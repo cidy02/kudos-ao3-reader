@@ -69,8 +69,9 @@ internal fun moveButtonTo(id: String, targetId: String): ArrangementEdit = { cur
 @Composable
 internal fun LibraryEditShelvesDialog(
     arrangement: LibraryPageArrangement,
-    counts: Map<LibraryShelf, Int>,
-    allWorksCount: Int,
+    // Null when the caller has no library counts (Settings › Library): the rows then show none.
+    counts: Map<LibraryShelf, Int>? = null,
+    allWorksCount: Int? = null,
     onEdit: (ArrangementEdit) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -82,8 +83,9 @@ internal fun LibraryEditShelvesDialog(
 @Composable
 internal fun LibraryEditShelvesContent(
     arrangement: LibraryPageArrangement,
-    counts: Map<LibraryShelf, Int>,
-    allWorksCount: Int,
+    // Null when the caller has no library counts (Settings › Library): the rows then show none.
+    counts: Map<LibraryShelf, Int>? = null,
+    allWorksCount: Int? = null,
     onEdit: (ArrangementEdit) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -139,7 +141,7 @@ internal fun LibraryEditShelvesContent(
                         actionTint = if (tokens.theme.isDarkFamily) Color(0xFF79CA81) else Color(0xFF2F8F3A),
                         actionLabel = "Show ${shelf.title} on the Library page",
                         onAction = { onEdit { it.addingToPage(shelf.id) } },
-                        count = counts[shelf] ?: 0
+                        count = counts?.let { it[shelf] ?: 0 }
                     )
                 }
                 item {
@@ -149,7 +151,7 @@ internal fun LibraryEditShelvesContent(
                         Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             LibraryShelfGlyph(null)
                             AllWorksNote()
-                            LibraryShelfCount(allWorksCount)
+                            allWorksCount?.let { LibraryShelfCount(it) }
                         }
                     } else {
                         Row(modifier, verticalAlignment = Alignment.CenterVertically,
@@ -157,7 +159,7 @@ internal fun LibraryEditShelvesContent(
                         ) {
                             LibraryShelfGlyph(null)
                             AllWorksNote(Modifier.weight(1f))
-                            LibraryShelfCount(allWorksCount)
+                            allWorksCount?.let { LibraryShelfCount(it) }
                         }
                     }
                 }

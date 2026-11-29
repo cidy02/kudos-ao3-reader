@@ -75,10 +75,10 @@ import io.github.cidy02.kudos.core.model.LibraryPageArrangement
 import io.github.cidy02.kudos.core.model.ReaderFontCatalog
 import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
 import io.github.cidy02.kudos.core.model.MatureContentMode
+import io.github.cidy02.kudos.core.model.LibraryShelf
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.CustomFontRepository
 import io.github.cidy02.kudos.library.LibraryEditShelvesDialog
-import io.github.cidy02.kudos.library.isShelfSupported
 import io.github.cidy02.kudos.reader.settings.ReaderSettingsMapper
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.network.ao3.AO3Error
@@ -110,7 +110,8 @@ import kotlinx.coroutines.withContext
 internal val EpubOpenMimeTypes = arrayOf("*/*")
 
 internal fun settingsShelvesShown(arrangement: LibraryPageArrangement): String =
-    "${arrangement.sections.count { isShelfSupported(it.id) }} shown"
+    // A shelf this build draws (A-LIB-1 draws every known shelf; a newer app's unknown id round-trips unseen).
+    "${arrangement.sections.count { LibraryShelf.fromId(it.id) != null }} shown"
 
 @Composable
 fun SettingsLibraryPage(repository: SettingsRepository, settings: KudosSettings) {
