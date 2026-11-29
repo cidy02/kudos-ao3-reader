@@ -37,6 +37,7 @@ import org.robolectric.shadows.ShadowContentResolver
 class FakeTempDocumentsProvider : ContentProvider() {
     /** Zero models the value DocumentFile exposes for an unknown provider date. */
     var reportedLastModified: Long? = null
+    var beforeOpen: (String, String) -> Unit = { _, _ -> }
     /** Every rename asked for, as "old -> new": a test can show a file was never renamed away. */
     val renames = mutableListOf<String>()
     /** Names passed through actual document deletion, for pruning assertions. */
@@ -197,6 +198,7 @@ class FakeTempDocumentsProvider : ContentProvider() {
         if (node.directory) {
             throw FileNotFoundException("Cannot open directory $docId")
         }
+        beforeOpen(node.name, mode)
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
         if (!node.file.exists() && (pfdMode and ParcelFileDescriptor.MODE_CREATE) != 0) {
             node.file.parentFile?.mkdirs()

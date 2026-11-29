@@ -23,7 +23,8 @@ data class KudosBackupPackage(
     /** `Originals/` by file name, as iOS names them: `<work>.<ext>` and `<work>.conversion.json`. */
     val originalFilesByName: Map<String, ByteArray> = emptyMap(),
     /** Raw JSON of `manifest.json` from an imported package so re-exports keep unknown fields. */
-    val rawManifestJson: JsonObject? = null
+    val rawManifestJson: JsonObject? = null,
+    val unreadableOriginalIds: Set<String> = emptySet()
 )
 
 data class BackupLibrarySnapshot(
@@ -139,7 +140,8 @@ data class BackupRestoreSummary(
     /** New queue snapshots newer than a local deletion (iOS `revivedQueues`). */
     val revivedQueues: Int = 0,
     /** Tombstone present, clock missing (iOS `ambiguousQueueConflicts`). */
-    val ambiguousQueueConflicts: Int = 0
+    val ambiguousQueueConflicts: Int = 0,
+    val failedOriginalIds: Set<String> = emptySet()
 )
 
 data class BackupMergeResult(

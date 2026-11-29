@@ -131,6 +131,18 @@ class WorkDetailSaveForLaterTest {
     private fun members() = runBlocking { queues.listWorks(queues.ensureSavedForLaterQueue().id) }
     @After fun close() { scope.cancel(); storeScope.cancel(); if (::database.isInitialized) database.close() }
 
+    @Test fun myCopyReportsAnOriginalMissingFromAnOlderConversion() {
+        // The fixture builder leaves Android's conversion fingerprint, with no sidecar or source.
+        open(false, 25, hasSeries = false, sourceLess = true)
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("More actions").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("My copy").performScrollTo().performClick()
+        await("Not on this device")
+        compose.onNodeWithText("Original file").assertExists()
+        compose.onNodeWithText("Import the file again to keep its original and rebuild it with the current converter.")
+            .assertExists()
+        assertTrue(reads.isEmpty())
+    }
+
     @Test fun aCheckedQueueInWorkDetailCanBeUnchecked() {
         open(false, 25, hasSeries = false)
         val queue = runBlocking { queues.createQueue("Parity queue").also { queues.addWork(it.id, anchor.id, enqueueMissingEpub = false) } }

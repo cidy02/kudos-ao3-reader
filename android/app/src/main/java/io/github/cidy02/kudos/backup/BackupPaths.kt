@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.backup
 
+import io.github.cidy02.kudos.works.WorkConversionRecord
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
@@ -48,14 +49,34 @@ object BackupPaths {
      * as iOS's restore ignores it.
      */
     fun parseOriginalFileName(fileName: String): Pair<String, Boolean>? {
-        if (!isSafeFontFileName(fileName)) return null
-        val base = fileName.substringBeforeLast('.', fileName)
-        val isRecord = base.endsWith(".conversion")
-        val id = if (isRecord) base.removeSuffix(".conversion") else base
+        if (!isSafeFontFileName(fileName) || fileName.length <= 36) return null
+        val id = fileName.take(36)
+        val suffix = fileName.drop(36)
+        val isRecord = suffix == CONVERSION_RECORD_SUFFIX
+        if (!isRecord && (!(suffix.startsWith('.') || suffix.startsWith('-')) ||
+                suffix.substringAfterLast('.', "").isEmpty())) return null
         // iOS `FolderSyncService.removeOrphanedOriginals` uses UUID(uuidString:).
         // Java also accepts short components ("1-1-1-1-1"); those are not our files.
         return runCatching { UUID.fromString(id).toString() }.getOrNull()
             ?.takeIf { it.equals(id, ignoreCase = true) }?.let { it to isRecord }
+    }
+
+    internal fun groupOriginalFiles(names: Set<String>): Map<String, OriginalEntries> =
+        names.sorted().mapNotNull { name ->
+            parseOriginalFileName(name)?.let { (id, record) -> Triple(id, record, name) }
+        }.groupBy { it.first }.mapValues { (_, files) ->
+            OriginalEntries(
+                documents = files.filterNot { it.second }.map { it.third },
+                record = files.firstOrNull { it.second }?.third
+            )
+        }
+
+    internal data class OriginalEntries(val documents: List<String>, val record: String?) {
+        fun documentName(workId: String, conversion: WorkConversionRecord?): String? {
+            if (documents.size == 1) return documents.single()
+            val extension = conversion?.originalPathExtension ?: return null
+            return documents.firstOrNull { it.equals(iosOriginalFileName(workId, extension), ignoreCase = true) }
+        }
     }
 
     fun canonicalUuid(value: String, field: String = "id"): String {

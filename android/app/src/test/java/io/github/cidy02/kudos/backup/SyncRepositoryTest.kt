@@ -2035,6 +2035,240 @@ class SyncRepositoryTest {
     }
 
     @Test
+    fun aNewerOriginalWrittenByIosReplacesAndroidsOlderOriginal() = runTest {
+        val fixture = iosSyncFolder()
+        val name = "2000ABCD-0000-4000-8000-00000000000A"
+        val workId = name.lowercase()
+        val original = File(fixture, "Originals/$name.html").readBytes()
+        val record = File(fixture, "Originals/$name.conversion.json").readBytes()
+        putFolder(fixture, ensureKudosLibrary())
+        seedOlderLocalWork(workId, REMOTE_EPUB)
+        workFileStore.writeOriginal(workId, "html", "An older source".toByteArray())
+        workFileStore.writeConversionRecord(workId, CONVERSION_RECORD)
+
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        val originals = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        assertArrayEquals("Keep the newer source in the shared folder", original,
+            readDocument(originals.findFile("$name.html")!!))
+        assertArrayEquals("Keep the newer record in the shared folder", record,
+            readDocument(originals.findFile("$name.conversion.json")!!))
+        assertArrayEquals(original, workFileStore.readOriginal(workId)?.second)
+        assertArrayEquals(record, workFileStore.readConversionRecord(workId))
+    }
+
+    @Test
+    fun syncReplacesEqualLengthOriginalsOnlyWhenTheirRecordAdvances() = runTest {
+        val older = "first".encodeToByteArray()
+        val newer = "fixed".encodeToByteArray()
+        val record = CONVERSION_RECORD.decodeToString().replace("\"convertedAt\":0", "\"convertedAt\":0.5")
+            .encodeToByteArray()
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", older)
+        workFileStore.writeConversionRecord(WORK_REMOTE, CONVERSION_RECORD)
+        seedFolderOriginal(WORK_REMOTE, "pdf", newer, record)
+
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        assertArrayEquals(newer, workFileStore.readOriginal(WORK_REMOTE)?.second)
+        assertArrayEquals(record, workFileStore.readConversionRecord(WORK_REMOTE))
+    }
+
+    @Test
+    fun syncUpLeavesAnOriginalThatAdvancedAfterSyncDown() = runTest {
+        seedFolderOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF, CONVERSION_RECORD)
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF)
+        workFileStore.writeConversionRecord(WORK_REMOTE, CONVERSION_RECORD)
+        seedLocalWork(WORK_A, "Unrelated work", REMOTE_EPUB)
+        val folder = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        val name = BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf")
+        val recordName = BackupPaths.iosConversionRecordFileName(WORK_REMOTE)
+        val correction = "The corrected source published during sync".encodeToByteArray()
+        val correctedRecord = CONVERSION_RECORD.decodeToString().replace("\"convertedAt\":0", "\"convertedAt\":1")
+            .encodeToByteArray()
+        provider.beforeOpen = { fileName, mode ->
+            if (fileName == BackupPaths.iosEpubAssetIdentifier(WORK_A) && 'w' in mode) {
+                provider.beforeOpen = { _, _ -> }
+                writeChild(folder, name, "application/octet-stream", correction)
+                writeChild(folder, recordName, "application/octet-stream", correctedRecord)
+            }
+        }
+
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        assertArrayEquals(correction, readDocument(folder.findFile(name)!!))
+        assertArrayEquals(correctedRecord, readDocument(folder.findFile(recordName)!!))
+    }
+
+    @Test
+    fun syncRetriesANewerOriginalWhenItsRecordCannotBeInstalled() = runTest {
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF)
+        workFileStore.writeConversionRecord(WORK_REMOTE, CONVERSION_RECORD)
+        val oldPath = workFileStore.originalFile(WORK_REMOTE)!!
+        val record = workFileStore.conversionRecordPath(WORK_REMOTE)
+        val blockingAside = record.resolveSibling("${record.fileName}${BackupFileUndo.UNDO_SUFFIX}")
+        Files.createDirectory(blockingAside)
+        val newer = "<html>Corrected original</html>".encodeToByteArray()
+        val newerRecord = """{"converterVersion":10,"format":"html","originalFileName":"story.html","convertedAt":1}"""
+            .encodeToByteArray()
+        seedFolderOriginal(WORK_REMOTE, "html", newer, newerRecord)
+
+        val failed = syncRepository.runSync() as SyncResult.Success
+        assertEquals("1 original couldn't be restored.", failed.warning)
+        assertArrayEquals(ORIGINAL_PDF, Files.readAllBytes(oldPath))
+        assertArrayEquals(CONVERSION_RECORD, Files.readAllBytes(record))
+        assertFalse(Files.exists(workFileStore.originalPath(WORK_REMOTE, "html")))
+        val folder = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        assertNull(folder.findFile(BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf")))
+
+        Files.delete(blockingAside)
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+        assertArrayEquals(newer, workFileStore.readOriginal(WORK_REMOTE)?.second)
+        assertArrayEquals(newerRecord, Files.readAllBytes(record))
+        assertFalse(Files.exists(oldPath))
+    }
+
+    @Test
+    fun syncLeavesAnIdenticalSourceAndRecordUntouched() = runTest {
+        seedFolderOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF, CONVERSION_RECORD)
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF)
+        workFileStore.writeConversionRecord(WORK_REMOTE, CONVERSION_RECORD)
+        val originalWrites = mutableListOf<String>()
+        val assetNames = setOf(
+            BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf"),
+            BackupPaths.iosConversionRecordFileName(WORK_REMOTE)
+        )
+        provider.beforeOpen = { name, mode ->
+            if ('w' in mode && name in assetNames) originalWrites += name
+        }
+
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        assertTrue(originalWrites.isEmpty())
+    }
+
+    @Test
+    fun anUnchangedSyncNeverOpensTheLargeOriginalInEitherDirection() = runTest {
+        val original = ORIGINAL_PDF.copyOf(32 * 1024 * 1024)
+        seedLocalWork(WORK_REMOTE, "Imported from a PDF", REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", original)
+        workFileStore.writeConversionRecord(WORK_REMOTE, CONVERSION_RECORD)
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+
+        val name = BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf")
+        var inputOpens = 0
+        provider.beforeOpen = { opened, mode ->
+            if (opened == name && mode == "r") inputOpens++
+        }
+
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+        assertEquals("Original input opens across sync-down and sync-up", 0, inputOpens)
+
+        // A different JSON encoding of the same conversion also needs no source reads.
+        val folder = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        val recordName = BackupPaths.iosConversionRecordFileName(WORK_REMOTE)
+        writeChild(folder, recordName, "application/json", CONVERSION_RECORD + '\n'.code.toByte())
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+        assertEquals("Original input opens with equal conversion dates", 0, inputOpens)
+    }
+
+    @Test
+    fun aLateRecordWithADifferentSizeSourceDoesNotOpenTheOriginal() = runTest {
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF + 'X'.code.toByte())
+        seedFolderOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF, CONVERSION_RECORD)
+        val name = BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf")
+        var inputOpens = 0
+        provider.beforeOpen = { opened, mode ->
+            if (opened == name && mode == "r") inputOpens++
+        }
+
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        assertNull(workFileStore.readConversionRecord(WORK_REMOTE))
+        assertEquals("A size mismatch rules out attaching the record", 0, inputOpens)
+    }
+
+    @Test
+    fun syncPublishesAnAndroidCorrectionEvenWhenItsOriginalIsTheSameSize() = runTest {
+        val older = "first".encodeToByteArray()
+        val newer = "fixed".encodeToByteArray()
+        val record = CONVERSION_RECORD.decodeToString().replace("\"convertedAt\":0", "\"convertedAt\":0.5")
+            .encodeToByteArray()
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", newer)
+        workFileStore.writeConversionRecord(WORK_REMOTE, record)
+        seedFolderOriginal(WORK_REMOTE, "pdf", older, CONVERSION_RECORD)
+
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        val folder = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        assertArrayEquals(newer, readDocument(folder.findFile(BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf"))!!))
+        assertArrayEquals(record, readDocument(folder.findFile(BackupPaths.iosConversionRecordFileName(WORK_REMOTE))!!))
+    }
+
+    @Test
+    fun aFolderRecordWriteFailureRollsBackTheOriginalAndRetries() = runTest {
+        val newer = "Corrected text".encodeToByteArray()
+        val record = CONVERSION_RECORD.decodeToString().replace("\"convertedAt\":0", "\"convertedAt\":1")
+            .encodeToByteArray()
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", newer)
+        workFileStore.writeConversionRecord(WORK_REMOTE, record)
+        seedFolderOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF, CONVERSION_RECORD)
+        val folder = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        val file = folder.findFile(BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf"))!!
+        val sidecar = folder.findFile(BackupPaths.iosConversionRecordFileName(WORK_REMOTE))!!
+        provider.beforeOpen = { name, mode ->
+            if (name == sidecar.name && 'w' in mode) {
+                provider.beforeOpen = { _, _ -> }
+                throw java.io.FileNotFoundException("Provider refused the conversion record")
+            }
+        }
+
+        val failed = syncRepository.runSync() as SyncResult.Success
+        assertTrue(failed.warning.orEmpty().contains("1 original file couldn't be included."))
+        assertArrayEquals(ORIGINAL_PDF, readDocument(file))
+        assertArrayEquals(CONVERSION_RECORD, readDocument(sidecar))
+
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+        assertArrayEquals(newer, readDocument(file))
+        assertArrayEquals(record, readDocument(sidecar))
+    }
+
+    @Test
+    fun aPendingOriginalKeepsItsArchivedIdListedUntilItCanMoveToTheLocalId() = runTest {
+        database.workDao().upsert(SavedWork(
+            id = WORK_A, title = "Already here", author = "Author", isSaved = true,
+            sourceUrl = "https://archiveofourown.org/works/999"
+        ).toEntity())
+        workFileStore.writeOriginal(WORK_A, "pdf", "Older source".encodeToByteArray())
+        workFileStore.writeConversionRecord(WORK_A, CONVERSION_RECORD)
+        val newerRecord = CONVERSION_RECORD.decodeToString().replace("\"convertedAt\":0", "\"convertedAt\":1")
+            .encodeToByteArray()
+        seedFolderOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF, newerRecord)
+        val originalName = BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf")
+        provider.beforeOpen = { name, mode ->
+            if (name == originalName && mode == "r") throw java.io.FileNotFoundException("Cloud file pending")
+        }
+
+        val pending = syncRepository.runSync() as SyncResult.Success
+        assertEquals("1 original file is still waiting to sync.", pending.warning)
+        val library = requireKudosLibrary()
+        val manifest = BackupValidator.decodeManifest(readDocument(library.findFile(BackupPaths.MANIFEST)!!))
+        assertEquals(setOf(WORK_A, WORK_REMOTE), manifest.works.map { BackupPaths.normalizeIdForComparison(it.id) }.toSet())
+
+        provider.beforeOpen = { _, _ -> }
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+        assertArrayEquals(ORIGINAL_PDF, workFileStore.readOriginal(WORK_A)?.second)
+        assertArrayEquals(newerRecord, workFileStore.readConversionRecord(WORK_A))
+        val folder = library.findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        assertArrayEquals(ORIGINAL_PDF, readDocument(folder.findFile(BackupPaths.iosOriginalFileName(WORK_A, "pdf"))!!))
+    }
+
+    @Test
     fun theFolderAndroidWritesIsTheFixtureIosReads() = runTest {
         // The EPUB iOS's own fixture carries, so iOS's check of an incoming EPUB accepts it.
         val epub = File(iosSyncFolder(), BackupPaths.WORKS_DIRECTORY).listFiles()!!

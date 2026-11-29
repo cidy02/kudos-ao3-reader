@@ -120,7 +120,8 @@ fun WorkDetailMyCopySheet(
     modifier: Modifier = Modifier,
     onFilterTag: (String) -> Unit = {},
     onRetryPreservation: () -> Unit = {},
-    conversionIsStale: Boolean = true
+    conversionIsStale: Boolean = true,
+    missingOriginal: Boolean = false
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val tokens = LocalKudosTokens.current
@@ -252,6 +253,7 @@ fun WorkDetailMyCopySheet(
                         work = work,
                         canRebuildFromOriginal = canRebuildFromOriginal,
                         conversionIsStale = conversionIsStale,
+                        missingOriginal = missingOriginal,
                         isWorking = isWorking,
                         palette = palette,
                         onRebuildFromOriginal = onRebuildFromOriginal
@@ -585,6 +587,7 @@ private fun MyCopyOriginSection(
     work: SavedWork,
     conversionIsStale: Boolean,
     canRebuildFromOriginal: Boolean,
+    missingOriginal: Boolean,
     isWorking: Boolean,
     palette: SubjectPalette,
     onRebuildFromOriginal: () -> Unit
@@ -662,6 +665,14 @@ private fun MyCopyOriginSection(
                     "Kudos has a newer way to build this work. Rebuilding reads the original " +
                         "file again and keeps your progress, tags, and collections."
                 else "Rebuilding reads the original file again. Your progress, tags, and collections are kept.",
+                fontSize = 12.sp,
+                color = tokens.secondaryInk
+            )
+        } else if (missingOriginal) {
+            MyCopyGroupHeader(title = "Conversion")
+            MyCopyValueRow(title = "Original file", value = "Not on this device")
+            Text(
+                text = "Import the file again to keep its original and rebuild it with the current converter.",
                 fontSize = 12.sp,
                 color = tokens.secondaryInk
             )

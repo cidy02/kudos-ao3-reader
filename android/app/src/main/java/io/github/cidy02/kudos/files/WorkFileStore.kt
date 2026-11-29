@@ -84,35 +84,72 @@ open class WorkFileStore(
      * Archives the bytes a converted work was built *from* (iOS
      * `UserDocumentImport` + `WorkConversionRecord`), so "Rebuild from Original"
      * can re-run a newer converter over the same source without asking the user
-     * to find the file again. Kept beside the EPUB and removed with it.
+     * to find the file again. Kept independently of the EPUB download.
      */
     suspend fun writeOriginal(workId: String, extension: String, bytes: ByteArray): FileWriteResult {
         if (bytes.isEmpty()) return FileWriteResult.Failure("Original file was empty.")
-        return withPersistenceGate { withContext(Dispatchers.IO) {
-            try {
-                Files.createDirectories(originalsDirectory)
-                val destination = originalPath(workId, extension)
-                // iOS `Storage.originalDocumentURL` / backup restore preserve local
-                // originals. A failed re-import must preserve them too: install first.
-                val previous = findOriginal(workId)
-                val temp = Files.createTempFile(originalsDirectory, ".$workId-", ".tmp")
+        return try {
+            withFileUndo { undo ->
+                val staged = stageOriginal(bytes)
                 try {
-                    Files.write(temp, bytes)
-                    try {
-                        Files.move(temp, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                    } catch (_: IOException) {
-                        Files.move(temp, destination, StandardCopyOption.REPLACE_EXISTING)
-                    }
-                    if (previous != null && previous != destination) Files.deleteIfExists(previous)
-                    Files.deleteIfExists(conversionRecordPath(workId))
-                    FileWriteResult.Success(destination)
+                    FileWriteResult.Success(installOriginal(workId, extension, staged, null, undo))
                 } finally {
-                    Files.deleteIfExists(temp)
+                    discardStagedOriginal(staged)
                 }
-            } catch (error: Exception) {
-                FileWriteResult.Failure(error.message ?: "Could not archive the original file.", error)
             }
-        } }
+        } catch (error: IOException) {
+            FileWriteResult.Failure(error.message ?: "Could not archive the original file.", error)
+        } catch (error: IllegalArgumentException) {
+            FileWriteResult.Failure(error.message ?: "Could not archive the original file.", error)
+        }
+    }
+
+    internal fun stageOriginal(bytes: ByteArray): Path {
+        Files.createDirectories(originalsDirectory)
+        val staged = Files.createTempFile(originalsDirectory, ".original-import-", ".tmp")
+        try {
+            return Files.write(staged, bytes)
+        } catch (error: IOException) {
+            discardStagedOriginal(staged)
+            throw error
+        }
+    }
+
+    internal fun discardStagedOriginal(staged: Path) {
+        runCatching { Files.deleteIfExists(staged) }
+    }
+
+    internal suspend fun <T> withFileUndo(action: suspend (BackupFileUndo) -> T): T =
+        withPersistenceGate {
+            withContext(Dispatchers.IO) {
+                val undo = BackupFileUndo()
+                try {
+                    action(undo).also { undo.discard() }
+                } catch (error: Throwable) {
+                    undo.rollback(error)
+                    throw error
+                }
+            }
+        }
+
+    /** Caller holds the persistence gate and owns the undo through its database commit. */
+    internal fun installOriginal(
+        workId: String, extension: String, staged: Path, record: ByteArray?, undo: BackupFileUndo,
+        clearMissingRecord: Boolean = true
+    ): Path {
+        if (Files.size(staged) == 0L) throw IOException("Original file was empty.")
+        val previous = findOriginal(workId)
+        val destination = originalPath(workId, extension)
+        undo.beforeWrite(destination, keepInPlace = true)
+        Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        val sidecar = conversionRecordPath(workId)
+        if (record != null || clearMissingRecord) {
+            undo.beforeWrite(sidecar, keepInPlace = true)
+            if (record == null) Files.deleteIfExists(sidecar)
+            else writeConversionRecordAtomically(sidecar, record)
+        }
+        if (previous != null && previous != destination) undo.beforeWrite(previous)
+        return destination
     }
 
     /** The archived original, if this work was converted from one. */
@@ -153,21 +190,18 @@ open class WorkFileStore(
 
     suspend fun writeConversionRecord(workId: String, bytes: ByteArray): Boolean = withPersistenceGate {
         withContext(Dispatchers.IO) {
-            runCatching {
-                Files.createDirectories(originalsDirectory)
-                val destination = conversionRecordPath(workId)
-                val temp = Files.createTempFile(originalsDirectory, ".conversion-", ".tmp")
-                try {
-                    Files.write(temp, bytes)
-                    try {
-                        Files.move(temp, destination, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-                    } catch (_: IOException) {
-                        Files.move(temp, destination, StandardCopyOption.REPLACE_EXISTING)
-                    }
-                } finally {
-                    Files.deleteIfExists(temp)
-                }
-            }.isSuccess
+            runCatching { writeConversionRecordAtomically(conversionRecordPath(workId), bytes) }.isSuccess
+        }
+    }
+
+    internal fun writeConversionRecordAtomically(destination: Path, bytes: ByteArray) {
+        Files.createDirectories(originalsDirectory)
+        val temp = Files.createTempFile(originalsDirectory, ".conversion-", ".tmp")
+        try {
+            Files.write(temp, bytes)
+            Files.move(temp, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temp)
         }
     }
 

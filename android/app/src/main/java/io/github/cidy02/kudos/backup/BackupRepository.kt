@@ -15,6 +15,7 @@ import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.FileWriteResult
 import io.github.cidy02.kudos.files.FontFileStore
 import io.github.cidy02.kudos.files.WorkFileStore
+import io.github.cidy02.kudos.works.WorkConversionRecord
 import io.github.cidy02.kudos.works.WorkIdentityIndex
 import io.github.cidy02.kudos.works.WorkRepository
 import io.github.cidy02.kudos.works.WorkSearchIndex
@@ -112,7 +113,14 @@ class BackupRepository(
                 }
             }
             val originalFiles = linkedMapOf<String, ByteArray>()
-            snapshot.works.forEach { work -> originalFiles += originalFilesOf(work.id) }
+            val omittedOriginals = mutableListOf<String>()
+            snapshot.works.forEach { work ->
+                try {
+                    originalFiles += originalFilesOf(work.id)
+                } catch (error: IOException) {
+                    omittedOriginals += work.title.ifBlank { work.id }
+                }
+            }
             val pack = KudosBackupPackage(
                 manifest = snapshot.toV2Manifest(exportedAt = clock(), appVersion = appVersion),
                 epubFilesByWorkId = epubFiles,
@@ -123,7 +131,8 @@ class BackupRepository(
                 BackupExporter.exportV2(pack, baseManifestJson = lastImportedManifestStore.load()),
                 omittedBooks,
                 omittedFonts,
-                pronunciationsUnreadable = snapshot.pronunciationsUnreadable
+                pronunciationsUnreadable = snapshot.pronunciationsUnreadable,
+                omittedOriginalTitles = omittedOriginals.sorted()
             )
         }
     }
@@ -165,8 +174,15 @@ class BackupRepository(
             prepareForImport(mode)
             val current = captureLibrarySnapshot(pack.fontFilesByFileName.keys, pack.fontFilesByFileName)
             val merge = mergePackage(current, pack, mode)
-            withOverlaysAside(mode) { applyMergeResultLocked(merge, pack.originalFilesByName) }.let { summary ->
-                recordAfterCommit(summary) { recordImportedManifest(pack.rawManifestJson, mode, replacePassthroughStore, folderUri) }
+            withOverlaysAside(mode) {
+                applyMergeResultLocked(merge, pack.originalFilesByName, fromSync = replacePassthroughStore)
+            }.let { summary ->
+                val withReadFailures = summary.copy(
+                    failedOriginalIds = summary.failedOriginalIds + pack.unreadableOriginalIds
+                )
+                recordAfterCommit(withReadFailures) {
+                    recordImportedManifest(pack.rawManifestJson, mode, replacePassthroughStore, folderUri)
+                }
             }
         }
     }
@@ -291,34 +307,42 @@ class BackupRepository(
         pendingImportManifestStore.dropAside()
     }
 
-    /**
-     * A work's original and its conversion record under the names iOS gives them (iOS
-     * `KudosBackupService.makeContents`). An original over the per-entry limit stays behind:
-     * it must not fail the export of everything else.
-     */
-    suspend fun originalFilesOf(workId: String): Map<String, ByteArray> = withContext(Dispatchers.IO) {
-        val file = workFileStore.originalFile(workId) ?: return@withContext emptyMap()
-        val size = runCatching { Files.size(file) }.getOrDefault(0L)
-        if (size == 0L || size > BackupLimits.MAX_ENTRY_BYTES) return@withContext emptyMap()
+    /** The original and its record under the names iOS uses, or an omission to report. */
+    internal suspend fun originalFilesOf(workId: String): Map<String, ByteArray> = withContext(Dispatchers.IO) {
+        val file = workFileStore.originalFile(workId)
+        val record = workFileStore.conversionRecordPath(workId)
+        if (file == null) {
+            if (Files.exists(record)) throw IOException("Original is missing for $workId")
+            return@withContext emptyMap()
+        }
         val extension = file.fileName.toString().substringAfterLast('.', "")
+        val name = BackupPaths.iosOriginalFileName(workId, extension)
+        val bytes = readOriginalAsset(file)
+        if (bytes.isEmpty()) throw IOException("Original is empty for $workId")
         buildMap {
-            put(BackupPaths.iosOriginalFileName(workId, extension), Files.readAllBytes(file))
-            workFileStore.readConversionRecord(workId)?.let {
-                put(BackupPaths.iosConversionRecordFileName(workId), it)
+            put(name, bytes)
+            // The source is useful even if its record cannot be read.
+            try {
+                if (Files.exists(record)) put(BackupPaths.iosConversionRecordFileName(workId), readOriginalAsset(record))
+            } catch (error: IOException) {
+                android.util.Log.w("BackupRepository", "An original's conversion record could not be read", error)
             }
         }
     }
 
-    /**
-     * Originals and conversion records from the sync folder, without merging [manifest] again:
-     * the sync has merged it already, or it is this device's own. [manifest] only says which
-     * work here each file's name means.
-     */
+    private fun readOriginalAsset(path: java.nio.file.Path): ByteArray {
+        if (!Files.isRegularFile(path) || Files.size(path) > BackupLimits.MAX_ENTRY_BYTES) {
+            throw IOException("Cannot read ${path.fileName}")
+        }
+        return Files.readAllBytes(path)
+    }
+
+    /** Restore folder assets even when this device already merged the manifest. */
     internal suspend fun importOriginalFiles(
         manifest: KudosBackupManifest,
         files: Map<String, ByteArray>,
         admit: suspend () -> Boolean = { true }
-    ) = persistenceGate.withLock {
+    ): Set<String> = persistenceGate.withLock {
         if (!admit()) throw ImportDeclined()
         val works = database.workDao().getAllIncludingDeleted().map { it.toDomain() }
         val identity = WorkIdentityIndex.snapshot(works)
@@ -326,89 +350,100 @@ class BackupRepository(
             identity.existingWork(archived.ao3WorkID?.toLong(), archived.sourceURL, archived.id)
                 ?.let { BackupPaths.normalizeIdForComparison(archived.id) to it.id }
         }.toMap()
-        restoreOriginals(files, remap, expectedWorks = works.associateBy { it.id })
+        restoreOriginals(files, remap, fromSync = true).failed
     }
 
-    /**
-     * iOS `KudosBackupService.restore`, the originals loop. A file belongs to the work its name
-     * gives, and is written under the id that work has here. Never over an original already
-     * here and never beside one: a local original is the file the reader imported on this
-     * device, and a work has one, whatever its extension.
-     *
-     * A conversion record this device lacks is taken with the original it describes: one this
-     * restore has just written, or one already here that is the same file as the incoming
-     * original (same size, then same SHA-256). A cloud folder delivers files in any order, so
-     * a record can arrive after its original. iOS takes a late record without that check,
-     * which can attach one device's record to another device's different original.
-     */
+    private data class OriginalRestore(val failed: Set<String>, val deferred: Set<String>)
+
     private suspend fun restoreOriginals(
         files: Map<String, ByteArray>,
         workIdRemap: Map<String, String>,
         blockedWorkIds: Set<String> = emptySet(),
         expectedWorks: Map<String, SavedWork> = emptyMap(),
         captured: BackupLibrarySnapshot? = null,
-        fileUndo: BackupFileUndo? = null
-    ): Set<String> {
+        fileUndo: BackupFileUndo? = null,
+        fromSync: Boolean = false
+    ): OriginalRestore {
+        val failed = mutableSetOf<String>()
         val deferred = mutableSetOf<String>()
-        val originalsById = files.mapNotNull { (name, bytes) ->
-            BackupPaths.parseOriginalFileName(name)?.takeIf { !it.second }?.let { it.first to bytes }
-        }.groupBy({ it.first }, { it.second })
-        files.entries.sortedBy { BackupPaths.parseOriginalFileName(it.key)?.second == true }.forEach { (name, bytes) ->
-            val (archivedId, isRecord) = BackupPaths.parseOriginalFileName(name) ?: return@forEach
+        BackupPaths.groupOriginalFiles(files.keys).forEach { (archivedId, entries) ->
             val workId = workIdRemap[archivedId] ?: return@forEach
-            database.withTransaction {
-                // Remapping at merge time is not proof that the work still exists.
+            suspend fun restore(undo: BackupFileUndo) = database.withTransaction {
                 val entity = database.workDao().getById(workId)
-                val originalRemoved = captured != null && workId in captured.originalWorkIds &&
-                    workFileStore.originalFile(workId) == null
+                val local = workFileStore.originalFile(workId)
+                val originalRemoved = captured != null && workId in captured.originalWorkIds && local == null
                 val downloadRemoved = captured != null && workId in captured.epubWorkIds &&
                     !workFileStore.workEpubExists(workId)
+                val recordPath = workFileStore.conversionRecordPath(workId)
+                val hasRecord = Files.isRegularFile(recordPath)
                 if (workId in blockedWorkIds || entity == null || originalRemoved || downloadRemoved ||
-                    (entity.isDeleted && expectedWorks[workId]?.isDeleted == false)
+                    (entity.isDeleted && expectedWorks[workId]?.isDeleted == false) ||
+                    (captured != null && workId in captured.conversionRecordWorkIds && !hasRecord)
                 ) {
                     deferred += workId
+                    if (fromSync) failed += archivedId
                     return@withTransaction
                 }
-                val local = workFileStore.originalFile(workId)
-                if (isRecord) {
-                    if (workFileStore.conversionRecordExists(workId)) {
-                        if (captured != null && workId !in captured.conversionRecordWorkIds &&
-                            workFileStore.readConversionRecord(workId)?.contentEquals(bytes) != true
-                        ) deferred += workId
-                        return@withTransaction
+                if (local != null && !fromSync && hasRecord) return@withTransaction
+                val recordBytes = entries.record?.let(files::getValue)
+                val incoming = WorkConversionRecord.decode(recordBytes)
+                val localRecord = WorkConversionRecord.decode(workFileStore.readConversionRecord(workId))
+                val newer = incoming != null && localRecord != null && incoming.convertedAt > localRecord.convertedAt
+                if (local != null && fromSync && incoming != null && localRecord != null &&
+                    localRecord.convertedAt > incoming.convertedAt
+                ) {
+                    if (archivedId != workId) readOriginalAsset(local)
+                    return@withTransaction
+                }
+
+                val name = entries.documentName(archivedId, incoming)
+                if (name == null) {
+                    if (entries.documents.isNotEmpty() || fromSync) throw IOException("No unambiguous original for $archivedId")
+                    if (!hasRecord && recordBytes != null) {
+                        undo.beforeWrite(recordPath, keepInPlace = true)
+                        workFileStore.writeConversionRecordAtomically(recordPath, recordBytes)
                     }
-                    if (captured != null && workId in captured.conversionRecordWorkIds) {
-                        deferred += workId // A captured record removed meanwhile stays removed.
-                        return@withTransaction
-                    }
-                    // Re-check the original at the record's write, not once in the earlier
-                    // original loop: an ungated importer may have changed it in between.
-                    val matches = local != null && originalsById[archivedId].orEmpty().any { originalBytes ->
-                        runCatching {
-                            Files.size(local) == originalBytes.size.toLong() &&
-                                BackupPaths.sha256(Files.readAllBytes(local)) == BackupPaths.sha256(originalBytes)
-                        }.getOrDefault(false)
-                    }
-                    if (matches) {
-                        fileUndo?.beforeWrite(workFileStore.conversionRecordPath(workId))
-                        if (!workFileStore.writeConversionRecord(workId, bytes)) {
-                            throw IOException("Could not write conversion record for $workId")
+                    return@withTransaction
+                }
+                val bytes = files.getValue(name)
+                if (local != null) {
+                    val identical = Files.size(local) == bytes.size.toLong() &&
+                        Files.newInputStream(local).use { it.hasExactly(bytes) }
+                    if (identical) {
+                        if (recordBytes != null && (!hasRecord || (fromSync && incoming != null && (localRecord == null || newer))) &&
+                            workFileStore.readConversionRecord(workId)?.contentEquals(recordBytes) != true
+                        ) {
+                            undo.beforeWrite(recordPath, keepInPlace = true)
+                            workFileStore.writeConversionRecordAtomically(recordPath, recordBytes)
                         }
+                        return@withTransaction
                     }
-                } else if (local == null) {
-                    fileUndo?.beforeWrite(workFileStore.originalPath(workId, name.substringAfterLast('.', "")))
-                    // writeOriginal also removes a conversion record, even an orphaned one.
-                    fileUndo?.beforeWrite(workFileStore.conversionRecordPath(workId))
-                    workFileStore.writeOriginal(workId, name.substringAfterLast('.', ""), bytes).orThrow()
-                } else if (captured != null && workId !in captured.originalWorkIds && !runCatching {
-                    Files.size(local) == bytes.size.toLong() &&
-                        BackupPaths.sha256(Files.readAllBytes(local)) == BackupPaths.sha256(bytes)
-                }.getOrDefault(false)) {
-                    deferred += workId
+                    if (!fromSync || !newer) {
+                        if (fromSync && archivedId != workId) throw IOException("Cannot order originals for $archivedId")
+                        if (captured != null && workId !in captured.originalWorkIds) deferred += workId
+                        return@withTransaction
+                    }
+                }
+                val staged = workFileStore.stageOriginal(bytes)
+                try {
+                    workFileStore.installOriginal(
+                        workId, name.substringAfterLast('.'), staged, recordBytes, undo,
+                        clearMissingRecord = !fromSync
+                    )
+                } finally {
+                    workFileStore.discardStagedOriginal(staged)
                 }
             }
+            try {
+                if (fileUndo != null) restore(fileUndo) else workFileStore.withFileUndo { restore(it) }
+            } catch (error: IOException) {
+                // Replace already promises to roll back every asset on failure.
+                if (fileUndo != null) throw error
+                failed += archivedId
+                android.util.Log.w("BackupRepository", "An imported original in this backup could not be restored", error)
+            }
         }
-        return deferred
+        return OriginalRestore(failed, deferred)
     }
 
     private fun FileWriteResult.orThrow() {
@@ -532,10 +567,11 @@ class BackupRepository(
     /** Public import entry points already hold the non-reentrant gate. */
     private suspend fun applyMergeResultLocked(
         merge: BackupMergeResult,
-        originalFiles: Map<String, ByteArray>
+        originalFiles: Map<String, ByteArray>,
+        fromSync: Boolean = false
     ): BackupRestoreSummary {
         if (merge.mode != BackupImportMode.REPLACE_LIBRARY) {
-            val summary = applyMergeResultWithFiles(merge, originalFiles)
+            val summary = applyMergeResultWithFiles(merge, originalFiles, fromSync = fromSync)
             return restorePronunciations(summary, merge)
         }
         val fileUndo = BackupFileUndo()
@@ -576,7 +612,8 @@ class BackupRepository(
     private suspend fun applyMergeResultWithFiles(
         merge: BackupMergeResult,
         originalFiles: Map<String, ByteArray>,
-        fileUndo: BackupFileUndo? = null
+        fileUndo: BackupFileUndo? = null,
+        fromSync: Boolean = false
     ): BackupRestoreSummary {
         val (applied, beforeApply, writtenWorks) = database.withTransaction {
             val stored = captureStoredRows()
@@ -677,14 +714,16 @@ class BackupRepository(
                 }
             }
         }
-        deferredFiles += restoreOriginals(
-            originalFiles, applied.workIdRemap, blockedWorkIds, installedWorks, merge.capturedSnapshot, fileUndo
-        ).map { "work:$it" }
+        val originals = restoreOriginals(
+            originalFiles, applied.workIdRemap, blockedWorkIds, installedWorks, merge.capturedSnapshot, fileUndo, fromSync
+        )
+        deferredFiles += originals.deferred.map { "work:$it" }
 
         if (applied.mode != BackupImportMode.REPLACE_LIBRARY) {
             settingsRepository.replaceAll(snapshot.settings.toSettings())
         }
         return applied.summary.copy(
+            failedOriginalIds = originals.failed,
             concurrentRowsDeferred = applied.summary.concurrentRowsDeferred +
                 (deferredFiles - applied.deferredRecordKeysForApply).size
         )
@@ -941,6 +980,7 @@ class BackupRepository(
 
 fun BackupRestoreSummary.toUserMessage(): String {
     val parts = buildList {
+        originalRestoreWarning(failedOriginalIds.size)?.let(::add)
         if (pronunciationsUnreadable) {
             add("local pronunciation corrections could not be read; their file was kept")
         }

@@ -6,11 +6,11 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
-/** Replace-only undo for atomic replacements and newly created assets. Never serialized. */
+/** Undo for atomic replacements and newly created library assets. Never serialized. */
 internal class BackupFileUndo {
     private val previous = linkedMapOf<Path, Path?>()
 
-    fun beforeWrite(destination: Path) {
+    fun beforeWrite(destination: Path, keepInPlace: Boolean = false) {
         if (destination in previous) return
         val undo = destination.resolveSibling("${destination.fileName}$UNDO_SUFFIX")
         if (Files.exists(undo, LinkOption.NOFOLLOW_LINKS)) {
@@ -24,7 +24,17 @@ internal class BackupFileUndo {
             throw IOException("Cannot replace a non-file: ${destination.fileName}")
         }
         // Android disallows hard links; a deterministic sibling survives process death.
-        Files.move(destination, undo, StandardCopyOption.ATOMIC_MOVE)
+        if (keepInPlace) {
+            // Keep the live file readable until its staged replacement is ready.
+            try {
+                Files.copy(destination, undo)
+            } catch (error: IOException) {
+                runCatching { Files.deleteIfExists(undo) }
+                throw error
+            }
+        } else {
+            Files.move(destination, undo, StandardCopyOption.ATOMIC_MOVE)
+        }
         previous[destination] = undo
     }
 
@@ -33,8 +43,11 @@ internal class BackupFileUndo {
         // undo; retain the aside if an exceptional filesystem error blocks undo.
         previous.entries.toList().asReversed().forEach { (destination, undo) ->
             try {
-                Files.deleteIfExists(destination)
-                if (undo != null) Files.move(undo, destination, StandardCopyOption.ATOMIC_MOVE)
+                if (undo == null) {
+                    Files.deleteIfExists(destination)
+                } else {
+                    Files.move(undo, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                }
                 previous.remove(destination)
             } catch (failure: Throwable) {
                 error.addSuppressed(failure)

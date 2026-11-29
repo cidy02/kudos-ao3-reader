@@ -212,6 +212,7 @@ fun WorkDetailScreen(
     var chapterIndexSheetOpen by remember { mutableStateOf(false) }
     var canRebuild by remember { mutableStateOf(false) }
     var conversionIsStale by remember { mutableStateOf(false) }
+    var missingOriginal by remember(state.local?.id, showingMyCopy) { mutableStateOf(false) }
     var rebuildWork by remember { mutableStateOf<SavedWork?>(null) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1044,6 +1045,11 @@ fun WorkDetailScreen(
         return
     }
 
+    LaunchedEffect(showingMyCopy, state.local?.id, state.local?.hasEpub, canRebuild) {
+        if (showingMyCopy) {
+            missingOriginal = state.local?.let { !canRebuild && workImporter.shouldShowMissingOriginal(it) } ?: false
+        }
+    }
     if (showingMyCopy) {
         val tokens = LocalKudosTokens.current
         val workHue = remember(state.fandoms, state.title) {
@@ -1076,6 +1082,7 @@ fun WorkDetailScreen(
             isWorking = state.working || state.queuingSeries,
             canRebuildFromOriginal = canRebuild,
             conversionIsStale = conversionIsStale,
+            missingOriginal = missingOriginal,
             palette = palette,
             newTagName = newTagName,
             onNewTagName = { newTagName = it },

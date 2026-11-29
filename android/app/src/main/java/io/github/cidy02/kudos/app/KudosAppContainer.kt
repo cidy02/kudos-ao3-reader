@@ -287,7 +287,10 @@ class KudosAppContainer(
             metadataRepository = metadataRepository,
             downloader = epubDownloader,
             fileStore = workFileStore,
-            cacheDir = appContext.cacheDir
+            cacheDir = appContext.cacheDir,
+            originalPreservationMessage = {
+                appContext.getString(io.github.cidy02.kudos.R.string.original_import_preservation_failed)
+            }
         )
     }
 
