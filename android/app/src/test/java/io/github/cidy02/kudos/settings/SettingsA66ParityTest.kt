@@ -51,7 +51,7 @@ class SettingsA66ParityTest {
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) { SettingsAppearancePage(repository, KudosSettings.Defaults) }
         }
-        for (label in listOf("Match App & Reader Theme", "Customize Theme…", "Accent colour")) {
+        for (label in listOf("Match app and reader theme", "Customize Theme", "Accent colour")) {
             compose.onNodeWithText(label).assertExists()
         }
         compose.onAllNodesWithText("Reset to AO3 Red").assertCountEquals(0)
@@ -59,7 +59,7 @@ class SettingsA66ParityTest {
         for (label in listOf("Line height", "Letter spacing", "Word spacing", "Margin")) {
             compose.onAllNodesWithText(label).assertCountEquals(0)
         }
-        compose.onNodeWithText("Customize Theme…").performClick()
+        compose.onNodeWithText("Customize Theme").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Line Spacing").fetchSemanticsNodes().isNotEmpty() }
         for (label in listOf("Customize", "Line Spacing", "Character Spacing", "Word Spacing", "Margins")) {
             compose.onNodeWithText(label).assertExists()
@@ -113,7 +113,8 @@ class SettingsA66ParityTest {
             }.value
             KudosTheme(KudosThemeMode.Light) { SettingsAppearancePage(repository, current) }
         }
-        compose.onNodeWithText("Beside the Title").performScrollTo().performClick()
+        compose.onNodeWithText("Work Symbols").performScrollTo().performClick()
+        compose.onNodeWithText("Beside the Title").performClick()
         compose.waitUntil(5_000) {
             runBlocking { repository.snapshot().app.workSymbolPlacement == WorkSymbolPlacement.Beside }
         }
@@ -140,8 +141,8 @@ class SettingsA66ParityTest {
         }
         compose.waitUntil(15_000) { compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Storage").assertExists()
-        compose.onAllNodesWithText("Downloads").assertCountEquals(0)
-        compose.onNodeWithText("Storage used").assertExists()
+        compose.onNodeWithText("Downloads").assertExists()
+        compose.onNodeWithText("Kudos on this device").assertExists()
         compose.onNodeWithText(expected).assertExists()
         for (label in listOf("Storage", "Keep works you read", "Download on subscribe")) {
             val layouts = mutableListOf<TextLayoutResult>()

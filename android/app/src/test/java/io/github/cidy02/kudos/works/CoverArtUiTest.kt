@@ -141,7 +141,8 @@ class CoverArtUiTest {
     @Test
     fun appearancePageCoversSectionScalesTo200PercentInDarkAndAllThemes() {
         val themeState = mutableStateOf(KudosThemeMode.Dark)
-        val footnote = "When this is off, every work shows its generated cover. A work's own page can choose for that work."
+        val footnote = "When this is off, Kudos uses generated covers by default. " +
+            "You can still choose a cover on a work’s page."
         compose.setContent {
             val density = LocalDensity.current
             val current = produceState(KudosSettings.Defaults) {

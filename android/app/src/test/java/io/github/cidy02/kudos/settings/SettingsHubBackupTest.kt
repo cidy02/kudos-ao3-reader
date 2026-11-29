@@ -35,7 +35,7 @@ class SettingsHubBackupTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun storageRowKeepsTheExistingDownloadsRoute() {
+    fun downloadsRowKeepsTheExistingStorageDestination() {
         val route = mutableStateOf("hub")
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
@@ -52,7 +52,7 @@ class SettingsHubBackupTest {
                 }
             }
         }
-        compose.onNodeWithText("Storage").assertExists().performClick()
+        compose.onNodeWithText("Downloads").assertExists().performClick()
         compose.waitForIdle()
         assertEquals("downloads", route.value)
         compose.onNodeWithText("Storage destination").assertExists()
