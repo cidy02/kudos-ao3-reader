@@ -164,7 +164,7 @@ fun SubjectWorkCoverCard(
         saved = work.readingProgressFraction()
     )
     val accessibility = isAccessibilityFontScale()
-    val chapterLengths = if (useChapterLengths && !obscured && resolvedProgress != null) {
+    val chapterLengths = if (useChapterLengths && metadataOverride == null && !obscured && resolvedProgress != null) {
         rememberChapterLengths(work)
     } else null
     val metaLine = if (metadataOverride != null) metadataOverride.ifBlank { null }

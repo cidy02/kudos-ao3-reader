@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -45,8 +47,10 @@ import io.github.cidy02.kudos.files.WorkFileStore
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import io.github.cidy02.kudos.works.WorkRepository
+import io.github.cidy02.kudos.works.detail.WorkDetailDates
 import java.nio.file.Files
 import java.time.Instant
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -106,7 +110,7 @@ class LibraryDashboardParityTest {
             title = "Second in the catalogue", author = "B writer", dateAdded = now.minusSeconds(10),
             sourceUrl = "https://www.fanfiction.net/s/123/1/example", isSaved = true, hasEpub = false,
             summary = "A summary for scanning.", wordCount = 1500, chapters = "2/3", kudos = 14,
-            dateUpdated = "2026-11-15",
+            dateUpdated = "15 Nov 2026",
             workFreeforms = listOf("Long summary disclosure would be incorrect in this layout")
         ))
         works.upsert(SavedWork(
@@ -137,7 +141,8 @@ class LibraryDashboardParityTest {
                 KudosTheme(theme.value) {
                     Column(Modifier.fillMaxSize().testTag("library-frame")) {
                         Row {
-                            if (chrome.hasSubjectHeader == false) chrome.customTitle?.let { Text(it, Modifier.weight(1f)) }
+                            val title = chrome.customTitle
+                            if (title == null) Spacer(Modifier.weight(1f)) else Text(title, Modifier.weight(1f))
                             chrome.trailingContent?.invoke(this)
                         }
                         Box(Modifier.weight(1f)) {
@@ -194,24 +199,40 @@ class LibraryDashboardParityTest {
         compose.onNodeWithText("A summary for scanning.").assertIsDisplayed()
         compose.onNodeWithText("♥ 14", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("14 kudos", substring = true).assertExists()
+        val expectedDate = WorkDetailDates.displayAbbreviatedDate("15 Nov 2026", Locale.getDefault())
+        compose.onNodeWithContentDescription("Updated $expectedDate", substring = true).assertExists()
         compose.onNodeWithContentDescription("Show more").assertDoesNotExist()
         compose.onNodeWithText("Queue-only work").assertDoesNotExist()
         compose.onNodeWithContentDescription("Filter").assertDoesNotExist()
-        compose.onNodeWithContentDescription("More").performClick()
-        compose.onNodeWithText("Layout").performClick()
-        compose.onNodeWithText("Grid").performClick()
+        chooseGrid()
         waitFor("3 works · Grid")
-        val first = compose.onNodeWithContentDescription("Local Edition, A writer, Original Work").fetchSemanticsNode()
-        val second = compose.onNodeWithContentDescription("Second in the catalogue, B writer", substring = true).fetchSemanticsNode()
-        assertEquals(first.boundsInRoot.top, second.boundsInRoot.top, 0f)
+        val first = compose.onNodeWithContentDescription("Local Edition, A writer, Original Work")
+        val second = compose.onNodeWithContentDescription("Second in the catalogue, B writer", substring = true)
+        val third = compose.onNodeWithContentDescription("Favourite from AO3, C writer, Doctor Who")
+        first.assertWidthIsEqualTo(138.dp)
+        second.assertWidthIsEqualTo(138.dp)
+        third.assertWidthIsEqualTo(138.dp)
+        assertEquals(first.fetchSemanticsNode().boundsInRoot.top, second.fetchSemanticsNode().boundsInRoot.top, 0f)
     }
 
     @Test fun importedCatalogueExcludesAO3AndReportsItsOwnCount() {
+        runBlocking {
+            works.upsert(SavedWork(
+                title = "Saved with an AO3 ID", author = "Another writer", dateAdded = now,
+                sourceUrl = "", ao3WorkID = 512, isSaved = true, hasEpub = false
+            ))
+            works.upsert(SavedWork(
+                title = "AO3 short host", author = "Another writer", dateAdded = now,
+                sourceUrl = "https://ao3.org/works/513", isSaved = true, hasEpub = false
+            ))
+        }
         show(LibrarySectionKind.Imported)
         waitFor("2 works · newest first")
         assertTrue(top("Local Edition") < top("Second in the catalogue"))
         compose.onNodeWithText("Favourite from AO3").assertDoesNotExist()
         compose.onNodeWithText("Queue-only work").assertDoesNotExist()
+        compose.onNodeWithText("Saved with an AO3 ID").assertDoesNotExist()
+        compose.onNodeWithText("AO3 short host").assertDoesNotExist()
     }
 
     @Test fun shelfSortTalliesFollowTheFilterAndGridState() {
@@ -223,6 +244,35 @@ class LibraryDashboardParityTest {
         compose.onNodeWithContentDescription("Done").performClick()
         waitFor("1 work")
         compose.onNodeWithText("1 work · most recently read or added first").assertDoesNotExist()
+        chooseGrid()
+        waitFor("1 work · Grid")
+    }
+
+    @Test fun fandomFilterNarrowsDownloadedWithoutChangingTheAllWorksLink() {
+        show()
+        waitFor("3 works · 1 downloaded · 2 KB")
+        compose.onNodeWithText("Doctor Who").performClick()
+        waitFor("Download a work to read it without an internet connection.")
+        compose.onNodeWithText("3 works · 1 downloaded · 2 KB").assertIsDisplayed()
+        compose.onNodeWithContentDescription("See All Downloaded").assertDoesNotExist()
+    }
+
+    @Test fun largestTextKeepsOneShelfTitleAndStacksGridCards() {
+        show(LibrarySectionKind.AllWorks)
+        waitFor("3 works · newest first")
+        chooseGrid()
+        compose.runOnIdle { fontScale.value = 2f }
+        compose.onAllNodesWithText("All Works").assertCountEquals(1)
+        val first = compose.onNodeWithContentDescription("Local Edition, A writer, Original Work")
+        val second = compose.onNodeWithContentDescription("Second in the catalogue, B writer", substring = true)
+        first.assertWidthIsEqualTo(288.dp)
+        assertTrue(first.fetchSemanticsNode().boundsInRoot.bottom <= second.fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    private fun chooseGrid() {
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Layout").performClick()
+        compose.onNodeWithText("Grid").performClick()
     }
 
     @Test fun largestTextStacksShelfTilesAndKeepsTargetsReachableInEveryTheme() {
@@ -278,7 +328,8 @@ class LibraryDashboardParityTest {
         compose.onNodeWithText("As shelf buttons").assertExists()
         compose.onNode(hasText("2") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         compose.onNodeWithContentDescription("Show Imported on the Library page").performClick()
-        reach(hasContentDescription("Remove Imported from the Library page"), inEditor = true)
+        val removeImported = hasContentDescription("Remove Imported from the Library page") and hasAnyAncestor(isDialog())
+        compose.waitUntil(15_000) { compose.onAllNodes(removeImported).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasContentDescription("List") and hasAnyAncestor(hasContentDescription("Imported layout")))
             .performClick()
         reach(hasText("Always in the Library header"), inEditor = true)

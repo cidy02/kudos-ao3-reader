@@ -36,6 +36,7 @@ import kotlinx.coroutines.ensureActive
 /** Every queue with its work count, as the Library's dashboard and its Add to Queue dialog list them. */
 internal suspend fun ReadingQueueRepository.queuePreviews(): List<LibraryQueuePreview> {
     ensureSavedForLaterQueue()
+    val tagsByQueue = tagsByQueue()
     return listQueues().map { queue ->
         val works = listWorks(queue.id)
         LibraryQueuePreview(
@@ -46,7 +47,8 @@ internal suspend fun ReadingQueueRepository.queuePreviews(): List<LibraryQueuePr
             colorHex = queue.colorHex,
             previewWorks = works.mapNotNull { it.work },
             isSystemQueue = queue.kindRaw == ReadingQueueKind.SAVED_FOR_LATER,
-            notes = queue.notes
+            notes = queue.notes,
+            tags = tagsByQueue[queue.id].orEmpty().map { it.name }
         )
     }
 }

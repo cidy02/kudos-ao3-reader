@@ -468,8 +468,11 @@ fun LibraryScreen(
         )
     }
 
-    val arrangement by (settingsRepository?.settings?.map { it.app.libraryPageArrangement }
-        ?: kotlinx.coroutines.flow.flowOf(null)).collectAsState(initial = null)
+    val arrangementFlow = remember(settingsRepository) {
+        settingsRepository?.settings?.map { it.app.libraryPageArrangement }
+            ?: kotlinx.coroutines.flow.flowOf(null)
+    }
+    val arrangement by arrangementFlow.collectAsState(initial = null)
     val effectiveArrangement = arrangement ?: LibraryPageArrangement.Default
     val downloads = remember(state.collectionMembers, section) {
         if (section != null && section != LibrarySectionKind.Downloaded) emptyList()
@@ -868,7 +871,7 @@ private fun LibraryContent(
                         }
                     }
                 }
-                item(key = "shelf-buttons") {
+                if (arrangement.buttons.any { LibraryShelf.fromId(it) != null }) item(key = "shelf-buttons") {
                     LibraryShelfButtons(
                         buttons = arrangement.buttons.mapNotNull(LibraryShelf::fromId),
                         counts = shelfCounts,
@@ -1063,9 +1066,9 @@ internal fun LibrarySubjectWorkCard(
     val obscured = display.privacyVisibility == LibraryPrivacyVisibility.Obscured
     var menuOpen by remember(work.id) { mutableStateOf(false) }
     val progress = work.readingProgressFraction()
-    Box {
+    Box(modifier, propagateMinConstraints = true) {
         Box(
-            modifier.combinedClickable(
+            Modifier.combinedClickable(
                 onClick = {
                     when {
                         selecting -> actions.onSelect(work.id)
@@ -1569,7 +1572,7 @@ private fun LibrarySectionContent(
 
     ProvidePushedShellChrome(
         hasSubjectHeader = !kind.usesListGrid || stackedHeader,
-        customTitle = if (kind.usesListGrid) kind.title else null,
+        customTitle = if (kind.usesListGrid && !stackedHeader) kind.title else null,
         hideTabBar = state.selectionMode,
         onBack = if (state.selectionMode) {
             { onExitSelection() }
@@ -1883,15 +1886,17 @@ private fun RecentlyDeletedRow(count: Int, onClick: () -> Unit) {
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .subjectPanel()
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Icon(Icons.Outlined.Delete, contentDescription = null, tint = tokens.secondaryInk, modifier = Modifier.size(18.dp))
-        Text("Recently Deleted", color = tokens.primaryInk, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.weight(1f))
-        Text(count.toString(), color = tokens.secondaryInk, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+        Text("Recently Deleted", Modifier.weight(1f), color = tokens.primaryInk, fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold)
+        Text(count.compactCount(), color = tokens.secondaryInk,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"), fontSize = 13.sp)
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = tokens.tertiaryInk)
     }
 }
@@ -2506,6 +2511,9 @@ private fun LibraryQueueShelfRow(queue: LibraryQueuePreview, onClick: () -> Unit
         if (large) LibraryShelfCount(queue.workCount, compact = true)
         Text(HomeFacts.queueCardFooter(queue.previewWorks), fontSize = 13.sp, color = tokens.secondaryInk)
         Text(ReadingQueueFacts.legend(progress, queue.previewWorks.count { it.hasEpub }), fontSize = 13.sp, color = tokens.secondaryInk)
+        if (queue.tags.isNotEmpty()) {
+            Text(queue.tags.joinToString(" · "), fontSize = 13.sp, color = tokens.secondaryInk)
+        }
         queue.notes?.trim()?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 13.sp, color = tokens.secondaryInk) }
     }
 }

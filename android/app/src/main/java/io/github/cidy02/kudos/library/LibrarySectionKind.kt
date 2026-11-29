@@ -1,7 +1,6 @@
 package io.github.cidy02.kudos.library
 
-import io.github.cidy02.kudos.network.ao3.AO3URLResolver
-import java.net.URI
+import io.github.cidy02.kudos.ui.components.WorkOrigin
 
 enum class LibrarySectionKind(
     val id: String,
@@ -91,7 +90,7 @@ enum class LibrarySectionKind(
             visible.filter { display ->
                 val work = display.item.work
                 !work.isDeleted && !work.isQueueOnlyWork &&
-                    (this != Imported || !isLibraryAo3Source(work.sourceUrl))
+                    (this != Imported || WorkOrigin.of(work) != WorkOrigin.ARCHIVE_OF_OUR_OWN)
             },
             LibrarySort.RecentlyAdded
         )
@@ -99,12 +98,4 @@ enum class LibrarySectionKind(
     companion object {
         fun fromId(id: String?): LibrarySectionKind? = entries.firstOrNull { it.id == id }
     }
-}
-
-// iOS WorkOrigin includes AO3's short host and treats mirrors and other sites as imports.
-private fun isLibraryAo3Source(sourceUrl: String): Boolean {
-    val url = sourceUrl.trim()
-    if (AO3URLResolver.isTrustedAo3Host(url)) return true
-    val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return false
-    return host == "ao3.org" || host.endsWith(".ao3.org")
 }

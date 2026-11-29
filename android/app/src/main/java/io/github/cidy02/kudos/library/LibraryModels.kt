@@ -44,7 +44,8 @@ data class LibraryQueuePreview(
     val colorHex: String? = null,
     val previewWorks: List<SavedWork> = emptyList(),
     val isSystemQueue: Boolean = false,
-    val notes: String? = null
+    val notes: String? = null,
+    val tags: List<String> = emptyList()
 )
 
 data class LibraryUiState(

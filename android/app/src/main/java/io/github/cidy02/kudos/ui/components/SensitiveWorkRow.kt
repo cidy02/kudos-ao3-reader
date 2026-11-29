@@ -129,10 +129,10 @@ private fun sensitiveRowBlendOver(base: Color, overlay: Color): Color {
 }
 
 
-@OptIn(ExperimentalFoundationApi::class)
 /** The Library uses the same ledger inside a card or on a shelf's plain list. */
 enum class LibraryLedgerChrome { Card, Plain }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SensitiveWorkRow(
     id: String,
@@ -1064,7 +1064,11 @@ fun SensitiveWorkRow(
         mutedHistory = mutedHistory,
         neutralCard = neutralCard,
         ledger = ledger,
-        dateText = if (libraryLedger != null) libraryLedgerDate(work.dateUpdated) else "",
+        dateText = if (libraryLedger != null) {
+            io.github.cidy02.kudos.works.detail.WorkDetailDates.displayAbbreviatedDate(
+                work.dateUpdated.trim(), java.util.Locale.getDefault()
+            )
+        } else "",
         footer = footer,
         rankingSignal = rankingSignal,
         savedWork = true,
@@ -1087,14 +1091,4 @@ fun SensitiveWorkRow(
         newChapterCount = newChapterCount,
         libraryLedger = libraryLedger
     )
-}
-
-private fun libraryLedgerDate(raw: String): String {
-    val date = raw.trim()
-    if (date.isEmpty()) return date
-    return runCatching {
-        java.time.LocalDate.parse(date).format(
-            java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
-        )
-    }.getOrDefault(date)
 }

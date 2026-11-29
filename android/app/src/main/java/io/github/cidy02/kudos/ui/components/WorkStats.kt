@@ -569,13 +569,16 @@ fun ledgerMetadata(
     language?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
     val isFullBlurb = wordCount != null && !localLibraryStyle
     val showZeros = showsZeroStats && (!localLibraryStyle || (wordCount ?: 0) > 0)
+    val locale = if (localLibraryStyle) java.util.Locale.getDefault() else java.util.Locale.US
     fun figure(value: Int?, singular: String, plural: String = "${singular}s") {
         val count = value ?: return
-        if (count > 0 || showZeros) add("${"%,d".format(java.util.Locale.US, count)} ${if (count == 1) singular else plural}")
+        if (count > 0 || showZeros && (!localLibraryStyle || count == 0)) {
+            add("${"%,d".format(locale, count)} ${if (count == 1) singular else plural}")
+        }
     }
     fun count(value: Int?) = value ?: if (isFullBlurb) 0 else null
     if (localLibraryStyle && (wordCount ?: 0) > 0) {
-        add("${"%,d".format(java.util.Locale.US, wordCount)} words")
+        add("${"%,d".format(locale, wordCount)} words")
     } else if (!localLibraryStyle) figure(wordCount, "word")
     chapters.trim().takeIf { it.isNotEmpty() }?.let {
         add(if (localLibraryStyle && !it.contains("ch", ignoreCase = true)) "$it ch" else it)
@@ -583,7 +586,7 @@ fun ledgerMetadata(
     if (!includesPerformance) return@buildList
     figure(count(comments), "comment")
     if (localLibraryStyle) {
-        if (kudos != null && (kudos > 0 || showZeros)) add("♥ ${"%,d".format(java.util.Locale.US, kudos)}")
+        if (kudos != null && (kudos > 0 || kudos == 0 && showZeros)) add("♥ ${"%,d".format(locale, kudos)}")
     } else figure(count(kudos), "kudos", "kudos")
     figure(count(bookmarks), "bookmark")
     figure(count(hits), "hit")

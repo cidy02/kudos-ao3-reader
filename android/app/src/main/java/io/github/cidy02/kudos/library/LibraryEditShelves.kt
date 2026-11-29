@@ -235,7 +235,8 @@ private fun EditRow(
                     style = MaterialTheme.typography.bodyLarge)
             }
             if (style != null && !inlinePicker) {
-                ShelfLayoutPicker(title, style, onStyle, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                val pickerModifier = if (large) Modifier.fillMaxWidth() else Modifier
+                ShelfLayoutPicker(title, style, onStyle, pickerModifier.padding(horizontal = 12.dp, vertical = 4.dp))
             }
         }
     }
