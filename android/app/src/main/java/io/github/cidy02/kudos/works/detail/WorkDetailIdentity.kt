@@ -1,18 +1,15 @@
 package io.github.cidy02.kudos.works.detail
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -35,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -45,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.home.HomeFacts
@@ -54,7 +51,7 @@ import io.github.cidy02.kudos.ui.components.ChapterBarScale
 import io.github.cidy02.kudos.ui.components.ChapterBars
 import io.github.cidy02.kudos.ui.components.ChapterBarsLegend
 import io.github.cidy02.kudos.ui.components.GeneratedCoverRecipe
-import io.github.cidy02.kudos.ui.components.GeneratedCoverView
+import io.github.cidy02.kudos.ui.components.WorkReadingCardBackground
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.ReaderTheme
 import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
@@ -64,7 +61,6 @@ import io.github.cidy02.kudos.ui.subject.WorkReadingOrDownloadRing
 import io.github.cidy02.kudos.ui.subject.downloadDimmed
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.works.ChapterLengths
-import io.github.cidy02.kudos.works.EMBEDDED_COVER_ART_IMAGE_TAG
 
 /**
  * Port of iOS `WorkWarningStatus` (`WorkStatLabel.swift:857`).
@@ -153,11 +149,17 @@ internal fun VerifiedAuthorByline(
     authorNames: List<String> = io.github.cidy02.kudos.works.resolveTappableAuthorNames(null, author),
     compact: Boolean = false,
     onOpenAuthor: (String) -> Unit = LocalOpenAuthor.current,
-    includesBy: Boolean = false
+    includesBy: Boolean = false,
+    onGradient: Boolean = false,
+    wrapNames: Boolean = false,
+    interactive: Boolean = true
 ) {
-    AuthorBylineRow(authorNames, author, LocalKudosTokens.current.scopePalette.controlInk,
+    val tokens = LocalKudosTokens.current
+    AuthorBylineRow(authorNames, author, if (onGradient) Color.White else tokens.scopePalette.controlInk,
         compact = compact, includesBy = includesBy,
-        isLinked = { io.github.cidy02.kudos.network.ao3.author.AO3AuthorIdentities.byline(identities, it) != null },
+        secondaryInk = if (onGradient) Color.White.copy(alpha = 0.85f) else tokens.secondaryInk,
+        wrapNames = wrapNames,
+        isLinked = { interactive && io.github.cidy02.kudos.network.ao3.author.AO3AuthorIdentities.byline(identities, it) != null },
         onOpenAuthor = { name ->
             io.github.cidy02.kudos.network.ao3.author.AO3AuthorIdentities.byline(identities, name)?.let(onOpenAuthor)
         })
@@ -216,16 +218,17 @@ private fun AuthorBylineRow(
     isLinked: (String) -> Boolean,
     onOpenAuthor: (String) -> Unit,
     compact: Boolean = false,
-    includesBy: Boolean = false
+    includesBy: Boolean = false,
+    secondaryInk: Color = LocalKudosTokens.current.secondaryInk,
+    wrapNames: Boolean = false
 ) {
-    val tokens = LocalKudosTokens.current
     val fontSize = if (compact) 12.sp else 15.5.sp
     if (authorNames.isEmpty()) {
         Text(
             text = (if (includesBy) "by " else "") + displayAuthor.ifBlank { "Anonymous" },
-            color = tokens.secondaryInk,
+            color = secondaryInk,
             fontSize = fontSize,
-            maxLines = if (compact) 1 else 2,
+            maxLines = if (wrapNames) Int.MAX_VALUE else if (compact) 1 else 2,
             overflow = TextOverflow.Ellipsis
         )
         return
@@ -239,7 +242,7 @@ private fun AuthorBylineRow(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically
     ) {
-        if (includesBy) Text("by", color = tokens.secondaryInk, fontSize = fontSize)
+        if (includesBy) Text("by", color = secondaryInk, fontSize = fontSize)
         authorNames.forEachIndexed { index, name ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // A name AO3 never linked to an account (a file from elsewhere, an old copy not yet
@@ -248,10 +251,10 @@ private fun AuthorBylineRow(
                 val linked = isLinked(name)
                 Text(
                     text = name,
-                    color = if (linked) accent else tokens.secondaryInk,
+                    color = if (linked) accent else secondaryInk,
                     fontSize = fontSize,
                     fontWeight = if (compact) FontWeight.Normal else FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = if (wrapNames) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f, fill = false)
@@ -262,7 +265,7 @@ private fun AuthorBylineRow(
                 if (index < authorNames.lastIndex) {
                     Text(
                         text = ",",
-                        color = tokens.secondaryInk,
+                        color = secondaryInk,
                         fontSize = fontSize
                     )
                 }
@@ -314,26 +317,12 @@ fun WorkDetailResumeCard(
             .border(0.5.dp, Color.White.copy(alpha = 0.12f), shape)
             .clickable(enabled = !isBusy, onClick = onPrimaryClick)
     ) {
-        BoxWithConstraints(Modifier.matchParentSize()) {
-            if (coverArt != null) {
-                Image(
-                    bitmap = coverArt,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().testTag(EMBEDDED_COVER_ART_IMAGE_TAG)
-                )
-            } else {
-                GeneratedCoverView(
-                    recipe = recipe,
-                    width = maxWidth,
-                    height = maxHeight,
-                    modifier = Modifier.testTag("workDetailGeneratedCover"),
-                    showsWords = false,
-                    cornerRadius = 0.dp
-                )
-            }
-            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.60f)))
-        }
+        WorkReadingCardBackground(
+            recipe = recipe,
+            coverArt = coverArt,
+            modifier = Modifier.matchParentSize(),
+            generatedModifier = Modifier.testTag("workDetailGeneratedCover")
+        )
 
         Column(
             modifier = Modifier
@@ -471,26 +460,26 @@ fun WorkDetailResumeCard(
 }
 
 @Composable
-private fun ResumePrimaryPill(
+internal fun ResumePrimaryPill(
     actionTitle: String,
     spokenTitle: String,
     ink: Color,
     isBusy: Boolean,
     accessible: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stackIcon: Boolean = false,
+    enabled: Boolean = !isBusy,
+    labelSize: TextUnit = 15.sp
 ) {
-    Row(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .background(Color.White, CircleShape)
-            .clickable(enabled = !isBusy, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .semantics { contentDescription = spokenTitle },
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    val actionModifier = modifier
+        .heightIn(min = 48.dp)
+        .clip(CircleShape)
+        .background(Color.White, CircleShape)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 10.dp)
+        .semantics { contentDescription = spokenTitle }
+    val icon: @Composable () -> Unit = {
         if (isBusy) {
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
@@ -505,20 +494,40 @@ private fun ResumePrimaryPill(
                 modifier = Modifier.size(18.dp)
             )
         }
+    }
+    val label: @Composable () -> Unit = {
         Text(
             text = actionTitle,
-            fontSize = 15.sp,
+            fontSize = labelSize,
             fontWeight = FontWeight.SemiBold,
             color = ink,
             maxLines = if (accessible) Int.MAX_VALUE else 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 6.dp)
+            overflow = TextOverflow.Ellipsis
         )
+    }
+    if (stackIcon) {
+        Column(
+            modifier = actionModifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            icon()
+            label()
+        }
+    } else {
+        Row(
+            modifier = actionModifier,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            icon()
+            label()
+        }
     }
 }
 
 @Composable
-private fun ResumeCircleAction(
+internal fun ResumeCircleAction(
     icon: ImageVector,
     accessibilityLabel: String,
     enabled: Boolean,
