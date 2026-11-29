@@ -80,7 +80,6 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import io.github.cidy02.kudos.ui.components.DestructiveConfirmation
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -257,14 +256,13 @@ fun LibraryScreen(
     val localContext = LocalContext.current
     val activity = localContext as? androidx.fragment.app.FragmentActivity
     val scope = rememberCoroutineScope()
-    var confirmBulkRemove by remember { mutableStateOf(false) }
+    var bulkDeletion by remember { mutableStateOf(emptyList<LibraryDisplayItem>()) }
+    var bulkExportError by remember { mutableStateOf<String?>(null) }
     var confirmRemoveOne by remember { mutableStateOf<String?>(null) }
     var createCollectionName by remember { mutableStateOf<String?>(null) }
     var addToQueueWorkId by remember { mutableStateOf<String?>(null) }
     var addToCollectionWorkId by remember { mutableStateOf<String?>(null) }
-    var bulkAddToQueueOpen by remember { mutableStateOf(false) }
-    var bulkTagOpen by remember { mutableStateOf(false) }
-    var bulkAddToCollectionOpen by remember { mutableStateOf(false) }
+    var bulkPicker by remember { mutableStateOf<Pair<LibraryBulkPicker, List<SavedWork>>?>(null) }
     var showFilters by remember { mutableStateOf(false) }
     var editShelvesOpen by rememberSaveable { mutableStateOf(false) }
     val onEditShelves = remember(settingsRepository) {
@@ -329,52 +327,54 @@ fun LibraryScreen(
         }
     }
 
-    if (bulkTagOpen) {
-        // iOS `WorkBulkTagSheet`: the Library's Actions had no Tag (brief 3ck).
-        WorkBulkTagSheet(
-            workRepository = workRepository,
-            workIds = state.selectedWorkIds.toList(),
-            palette = LocalKudosTokens.current.scopePalette,
-            onDismiss = { bulkTagOpen = false }
-        )
+    bulkPicker?.let { (picker, works) ->
+        when (picker) {
+            LibraryBulkPicker.Tag -> WorkBulkTagSheet(
+                workRepository = workRepository,
+                workIds = works.map { it.id },
+                palette = LocalKudosTokens.current.scopePalette,
+                onDismiss = { bulkPicker = null }
+            )
+            LibraryBulkPicker.Queue -> QueueMembershipDialog(
+                works = works,
+                repository = queueRepository, importer = workImporter,
+                onChanged = { scope.launch { viewModel.refresh() } },
+                onDismiss = { bulkPicker = null }
+            )
+            LibraryBulkPicker.Collection -> io.github.cidy02.kudos.ui.components.AddSelectionToCollectionDialog(
+                selectedWorks = works, workRepository = workRepository,
+                onAdded = {}, onDismiss = { bulkPicker = null }
+            )
+        }
     }
 
-    if (bulkAddToQueueOpen) {
-        QueueMembershipDialog(
-            works = state.collectionMembers.filter { it.item.work.id in state.selectedWorkIds }.map { it.item.work },
-            repository = queueRepository, importer = workImporter,
-            onChanged = { scope.launch { viewModel.refresh() } },
-            onDismiss = { bulkAddToQueueOpen = false }
+    bulkExportError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { bulkExportError = null },
+            title = { Text("Export EPUBs") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { bulkExportError = null }) { Text("OK") } }
         )
     }
-    if (bulkAddToCollectionOpen) {
-        io.github.cidy02.kudos.ui.components.AddSelectionToCollectionDialog(
-            selectedWorks = state.collectionMembers.filter { it.item.work.id in state.selectedWorkIds }.map { it.item.work },
-            workRepository = workRepository,
-            onAdded = {}, onDismiss = { bulkAddToCollectionOpen = false }
+    if (bulkDeletion.isNotEmpty()) {
+        val visibility = bulkDeletion.associate { it.item.work.id to it.privacyVisibility }
+        DestructiveConfirmation(
+            show = true,
+            title = if (bulkDeletion.size == 1) "Delete 1 work?" else "Delete ${bulkDeletion.size} works?",
+            text = workDeletionMessage(
+                bulkDeletion.map { it.item.work },
+                fileStore = workRepository.fileStore,
+                visibility = { work -> visibility.getValue(work.id) }
+            ),
+            confirmText = "Delete",
+            confirmBeforeDelete = true,
+            onConfirm = {
+                viewModel.bulkSoftDelete(visibility.keys)
+                bulkDeletion = emptyList()
+            },
+            onDismissRequest = { bulkDeletion = emptyList() }
         )
     }
-
-    val selectedCollectionMembers = state.collectionMembers.filter { it.item.work.id in state.selectedWorkIds }
-    DestructiveConfirmation(
-        show = confirmBulkRemove,
-        title = if (state.selectedCount == 1) "Delete 1 work?" else "Delete ${state.selectedCount} works?",
-        text = workDeletionMessage(
-            selectedCollectionMembers.map { it.item.work },
-            fileStore = workRepository.fileStore,
-            visibility = { work ->
-                selectedCollectionMembers.firstOrNull { it.item.work.id == work.id }?.privacyVisibility
-                    ?: LibraryPrivacyVisibility.Visible
-            }
-        ),
-        confirmText = "Delete",
-        confirmBeforeDelete = true,
-        onConfirm = {
-            confirmBulkRemove = false
-            viewModel.bulkSoftDelete()
-        },
-        onDismissRequest = { confirmBulkRemove = false }
-    )
 
     DestructiveConfirmation(
         show = confirmRemoveFromQueues != null,
@@ -487,23 +487,14 @@ fun LibraryScreen(
             workRepository.fileStore.workEpubSize(work.id)?.let { work.id to it }
         }.toMap()
     }
-    val allWorksCount = remember(state.collectionMembers, section) {
-        if (section == null) state.collectionMembers.count { !it.item.work.isQueueOnlyWork && !it.item.work.isDeleted } else 0
+    val allWorksCount = remember(section, state.collectionMembers) {
+        if (section == null) state.libraryAllWorksCount else 0
     }
-    val importedShelf = remember(state.collectionMembers, state.searchQuery, state.filters, section) {
-        if (section == null) {
-            LibraryQuery.filterOnly(LibrarySectionKind.Imported.items(state), state.searchQuery, state.filters)
-        } else emptyList()
+    val importedShelf = remember(section, state.collectionMembers, state.searchQuery, state.filters) {
+        if (section == null) libraryImportedShelf(state) else emptyList()
     }
     val userQueues = remember(state.readingQueues) { state.readingQueues.filterNot { it.isSystemQueue } }
-    val shelfCounts = if (section == null) LibraryShelf.entries.associateWith { shelf ->
-        when (shelf) {
-            LibraryShelf.Collections -> state.collections.size
-            LibraryShelf.Queues -> userQueues.size
-            LibraryShelf.Imported -> importedShelf.size
-            else -> shelfKind(shelf).items(state).size
-        }
-    } else emptyMap()
+    val shelfCounts = if (section == null) libraryShelfCounts(state, userQueues.size, importedShelf.size) else emptyMap()
     val headerFacts = LibraryHeaderFacts(
         workCount = allWorksCount,
         downloadedCount = downloads.size,
@@ -551,18 +542,19 @@ fun LibraryScreen(
         onExitSelection = viewModel::exitSelectionMode,
         onToggleSelection = viewModel::toggleWorkSelection,
         onSetSelection = viewModel::setSelection,
-        onBulkFavorite = { viewModel.bulkSetFavorite(true) },
-        onBulkUnfavorite = { viewModel.bulkSetFavorite(false) },
-        onBulkSave = { viewModel.bulkSetSaved(true) },
-        onBulkUnsave = { viewModel.bulkSetSaved(false) },
-        onBulkAddToQueue = { bulkAddToQueueOpen = true },
-        onBulkAddToCollection = { bulkAddToCollectionOpen = true },
-        onBulkTag = { bulkTagOpen = true },
-        onBulkMarkFinished = { viewModel.bulkSetFinished(true) },
-        onBulkMarkUnfinished = { viewModel.bulkSetFinished(false) },
-        onBulkRemove = { confirmBulkRemove = true },
-        onBulkSaveForLater = viewModel::bulkAddToSaveForLater,
-        onBulkRemoveFromSaveForLater = viewModel::bulkRemoveFromSaveForLater,
+        bulkActions = LibraryBulkActions(
+            onExport = { works ->
+                scope.launch { bulkExportError = shareLibraryEpubs(localContext, works) }
+            },
+            onAddToQueue = { bulkPicker = LibraryBulkPicker.Queue to it },
+            onAddToCollection = { bulkPicker = LibraryBulkPicker.Collection to it },
+            onWantToRead = viewModel::bulkSetWantToRead,
+            onTag = { bulkPicker = LibraryBulkPicker.Tag to it },
+            onSetFinished = viewModel::bulkSetFinished,
+            onSetDownloaded = viewModel::bulkSetSaved,
+            onSetFavorite = viewModel::bulkSetFavorite,
+            onDelete = { bulkDeletion = it }
+        ),
         onToggleFavoriteOne = viewModel::toggleFavoriteOne,
         onToggleFinishedOne = viewModel::toggleFinishedOne,
         onRemoveOne = { confirmRemoveOne = it },
@@ -605,12 +597,16 @@ fun LibraryScreen(
     )
 
     if (showFilters) {
+        val filterItems = remember(section, state.collectionMembers) {
+            section?.unfilteredItems(state) ?: state.collectionMembers
+        }
         LibraryFilterPanel(
             filters = state.filters,
             sort = state.sort,
             userTags = state.userTags,
             collections = state.collections,
-            works = state.collectionMembers.map { it.item.work },
+            works = filterItems.filter { it.privacyVisibility == LibraryPrivacyVisibility.Visible }.map { it.item.work },
+            matchingItems = filterItems,
             onFiltersChange = viewModel::updateFilters,
             onSortChange = viewModel::updateSort,
             onApply = { showFilters = false },
@@ -646,18 +642,7 @@ private fun LibraryContent(
     onExitSelection: () -> Unit,
     onToggleSelection: (String) -> Unit,
     onSetSelection: (Set<String>) -> Unit,
-    onBulkFavorite: () -> Unit,
-    onBulkUnfavorite: () -> Unit,
-    onBulkSave: () -> Unit,
-    onBulkUnsave: () -> Unit,
-    onBulkAddToQueue: () -> Unit,
-    onBulkAddToCollection: () -> Unit,
-    onBulkTag: () -> Unit,
-    onBulkMarkFinished: () -> Unit,
-    onBulkMarkUnfinished: () -> Unit,
-    onBulkRemove: () -> Unit,
-    onBulkSaveForLater: () -> Unit,
-    onBulkRemoveFromSaveForLater: () -> Unit,
+    bulkActions: LibraryBulkActions,
     onToggleFavoriteOne: (String) -> Unit,
     onToggleFinishedOne: (String) -> Unit,
     onRemoveOne: (String) -> Unit,
@@ -731,18 +716,7 @@ private fun LibraryContent(
             onExitSelection = onExitSelection,
             onToggleSelection = onToggleSelection,
             onSetSelection = onSetSelection,
-            onBulkFavorite = onBulkFavorite,
-            onBulkUnfavorite = onBulkUnfavorite,
-            onBulkSave = onBulkSave,
-            onBulkUnsave = onBulkUnsave,
-            onBulkAddToQueue = onBulkAddToQueue,
-            onBulkAddToCollection = onBulkAddToCollection,
-            onBulkTag = onBulkTag,
-            onBulkMarkFinished = onBulkMarkFinished,
-            onBulkMarkUnfinished = onBulkMarkUnfinished,
-            onBulkRemove = onBulkRemove,
-            onBulkSaveForLater = onBulkSaveForLater,
-            onBulkRemoveFromSaveForLater = onBulkRemoveFromSaveForLater,
+            bulkActions = bulkActions,
             onRemoveFromHistory = onRemoveFromHistory,
             onRemoveFromAllQueues = onRemoveFromAllQueues,
             onFavoriteScopeChange = onFavoriteScopeChange,
@@ -821,11 +795,16 @@ private fun LibraryContent(
 
             if (state.selectionMode) {
                 items(state.items, key = { "sel-${it.item.work.id}" }) { display ->
-                    SelectableWorkRow(
+                    LibrarySubjectLedgerRow(
                         display = display,
+                        kind = LibrarySectionKind.AllWorks,
+                        actions = cardActions,
+                        onRemoveFromHistory = onRemoveFromHistory,
+                        onRemoveFromAllQueues = onRemoveFromAllQueues,
+                        selecting = true,
                         selected = display.item.work.id in state.selectedWorkIds,
-                        onToggle = { onToggleSelection(display.item.work.id) },
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        showsZeroStats = state.showsZeroStats,
+                        shelfLedger = LibraryLedgerChrome.Plain
                     )
                 }
             } else {
@@ -900,20 +879,9 @@ private fun LibraryContent(
 
         if (state.selectionMode) {
             LibrarySelectionActionBar(
-                hasSelection = state.hasSelection,
-                onFavorite = onBulkFavorite,
-                onUnfavorite = onBulkUnfavorite,
-                onSave = onBulkSave,
-                onUnsave = onBulkUnsave,
-                onAddToQueue = onBulkAddToQueue,
-                onAddToCollection = onBulkAddToCollection,
-                onTag = onBulkTag,
-                onMarkFinished = onBulkMarkFinished,
-                onMarkUnfinished = onBulkMarkUnfinished,
-                onRemove = onBulkRemove,
-                onSaveForLater = onBulkSaveForLater,
-                onRemoveFromSaveForLater = onBulkRemoveFromSaveForLater,
-                onCancel = onExitSelection,
+                selection = state.items.filter { it.item.work.id in state.selectedWorkIds },
+                actions = bulkActions,
+                onDone = onExitSelection,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -969,7 +937,7 @@ private fun LibraryOnAO3Panel(countFor: (AccountListType) -> String?, onOpen: (A
     }
 }
 
-private fun shelfKind(shelf: LibraryShelf): LibrarySectionKind = when (shelf) {
+internal fun shelfKind(shelf: LibraryShelf): LibrarySectionKind = when (shelf) {
     LibraryShelf.Favourites -> LibrarySectionKind.Favorites
     LibraryShelf.Downloaded -> LibrarySectionKind.Downloaded
     LibraryShelf.WantToRead -> LibrarySectionKind.SavedForLater
@@ -1001,9 +969,9 @@ private fun LibraryDashboardWorkSection(
     val favouriteFooters = remember(shelf, readingSessions) {
         if (shelf == LibraryShelf.Favourites) libraryFavouriteFooters(readingSessions) else emptyMap()
     }
-    LibraryDashboardShelf(shelf.title, items.size, kind.emptyMessage, onSeeAll, countText, kind.emptyStateIcon) {
+    LibraryDashboardShelf(shelf.displayTitle, items.size, kind.emptyMessage, onSeeAll, countText, kind.emptyStateIcon) {
         if (layout == WorkSectionLayout.Shelves) {
-            LibraryShelfCarousel(shelf.title, items, key = { it.item.work.id }, onSeeAll = onSeeAll) { display, modifier ->
+            LibraryShelfCarousel(shelf.displayTitle, items, key = { it.item.work.id }, onSeeAll = onSeeAll) { display, modifier ->
                 val work = display.item.work
                 LibrarySubjectWorkCard(
                     display, kind, actions,
@@ -1151,7 +1119,8 @@ internal fun LibrarySubjectLedgerRow(
                     onLongClick = { if (!obscured && !selecting) menuOpen = true },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     chapterBarLayout = chapterBarLayout,
-                    chapterProgressLabel = chapterProgressLabel
+                    chapterProgressLabel = chapterProgressLabel,
+                    circularSelection = true
                 )
             } else {
                 SensitiveWorkRow(
@@ -1167,6 +1136,7 @@ internal fun LibrarySubjectLedgerRow(
                     expandAll = expandAll,
                     ledger = shelfLedger != null,
                     libraryLedger = shelfLedger,
+                    circularSelection = true,
                     onSelect = { actions.onSelect(work.id) },
                     onReveal = { actions.onReveal(work.id) },
                     onLongClick = { if (!obscured && !selecting) menuOpen = true },
@@ -1405,18 +1375,7 @@ private fun LibrarySectionContent(
     onExitSelection: () -> Unit,
     onToggleSelection: (String) -> Unit,
     onSetSelection: (Set<String>) -> Unit,
-    onBulkFavorite: () -> Unit,
-    onBulkUnfavorite: () -> Unit,
-    onBulkSave: () -> Unit,
-    onBulkUnsave: () -> Unit,
-    onBulkAddToQueue: () -> Unit,
-    onBulkAddToCollection: () -> Unit,
-    onBulkTag: () -> Unit,
-    onBulkMarkFinished: () -> Unit,
-    onBulkMarkUnfinished: () -> Unit,
-    onBulkRemove: () -> Unit,
-    onBulkSaveForLater: () -> Unit,
-    onBulkRemoveFromSaveForLater: () -> Unit,
+    bulkActions: LibraryBulkActions,
     onRemoveFromHistory: (String) -> Unit,
     onRemoveFromAllQueues: (String) -> Unit,
     onRefresh: suspend (List<SavedWork>) -> Unit,
@@ -1535,7 +1494,16 @@ private fun LibrarySectionContent(
     val untimedHistoryDisplays = unrecordedDisplays.filter {
         !ReadingAbandonment.isAbandoned(it.item.work, now)
     }
-    val ids = if (showsAffinityList) emptySet() else sectionItems.mapTo(linkedSetOf()) { it.item.work.id }
+    val ids = when {
+        showsAffinityList -> emptySet()
+        historyTimeline != null -> buildSet {
+            addAll(historyTimeline.unrecordedWorkIDs.filter { it in itemsById })
+            for (day in historyTimeline.days) {
+                day.sittings.mapNotNullTo(this) { it.workID.takeIf(itemsById::containsKey) }
+            }
+        }
+        else -> sectionItems.mapTo(linkedSetOf()) { it.item.work.id }
+    }
     val allSelected = ids.isNotEmpty() && state.selectedWorkIds.containsAll(ids)
     // A selection acts on what is on screen (iOS `selectedWorks`). A row a quick filter hides
     // leaves the selection: Delete used to count and take works the reader could no longer
@@ -1570,9 +1538,13 @@ private fun LibrarySectionContent(
     var expandAll by rememberSaveable(kind) { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
+    val heading = if (state.selectionMode) {
+        val selectedCount = state.selectedWorkIds.count { it in ids }
+        if (selectedCount == 0) "Select Works" else "$selectedCount Selected"
+    } else kind.title
     ProvidePushedShellChrome(
         hasSubjectHeader = !kind.usesListGrid || stackedHeader,
-        customTitle = if (kind.usesListGrid && !stackedHeader) kind.title else null,
+        customTitle = if (kind.usesListGrid && !stackedHeader) heading else null,
         hideTabBar = state.selectionMode,
         onBack = if (state.selectionMode) {
             { onExitSelection() }
@@ -1581,9 +1553,6 @@ private fun LibrarySectionContent(
             if (state.selectionMode) {
                 TextButton(onClick = { onSetSelection(if (allSelected) emptySet() else ids) }) {
                     Text(if (allSelected) "Deselect All" else "Select All", color = tokens.scopePalette.controlInk)
-                }
-                TextButton(onClick = onExitSelection) {
-                    Text("Done", color = tokens.scopePalette.controlInk)
                 }
             } else {
                 if (!kind.isCatalogue && (!showsFavoriteScopes || hasWorkContent)) FilterButton(
@@ -1671,14 +1640,14 @@ private fun LibrarySectionContent(
                 )
                 if (kind.usesListGrid) {
                     if (stackedHeader) item {
-                        SubjectHeaderBlock(kicker = "", title = kind.title, palette = tokens.scopePalette)
+                        SubjectHeaderBlock(kicker = "", title = heading, palette = tokens.scopePalette)
                     }
                     if (!state.loading && state.error == null && hasWorkContent) item {
                         Text(tally, color = tokens.secondaryInk, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp))
                     }
                 } else {
                     item {
-                        SubjectHeaderBlock(kicker = "Library", title = kind.title, subtitle = tally, palette = tokens.scopePalette)
+                        SubjectHeaderBlock(kicker = "Library", title = heading, subtitle = tally, palette = tokens.scopePalette)
                     }
                 }
                 if (showsFavoriteScopes && hasWorkContent) {
@@ -1830,20 +1799,9 @@ private fun LibrarySectionContent(
         }
         if (state.selectionMode) {
             LibrarySelectionActionBar(
-                hasSelection = state.hasSelection,
-                onFavorite = onBulkFavorite,
-                onUnfavorite = onBulkUnfavorite,
-                onSave = onBulkSave,
-                onUnsave = onBulkUnsave,
-                onAddToQueue = onBulkAddToQueue,
-                onAddToCollection = onBulkAddToCollection,
-                onTag = onBulkTag,
-                onMarkFinished = onBulkMarkFinished,
-                onMarkUnfinished = onBulkMarkUnfinished,
-                onRemove = onBulkRemove,
-                onSaveForLater = onBulkSaveForLater,
-                onRemoveFromSaveForLater = onBulkRemoveFromSaveForLater,
-                onCancel = onExitSelection,
+                selection = sectionItems.filter { it.item.work.id in ids && it.item.work.id in state.selectedWorkIds },
+                actions = bulkActions,
+                onDone = onExitSelection,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -2652,141 +2610,5 @@ private fun QueueShelfTile(
             maxLines = if (accessibility) Int.MAX_VALUE else 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-private fun SelectableWorkRow(
-    display: LibraryDisplayItem,
-    selected: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val work = display.item.work
-    // Still obscured, so still unnamed: it can be selected, as on iOS (audit A19-8), but
-    // Select mode used to list it by title and author.
-    val obscured = display.privacyVisibility == LibraryPrivacyVisibility.Obscured
-    val title = LibraryPrivacy.shownTitle(display)
-    Surface(
-        onClick = onToggle,
-        tonalElevation = if (selected) 2.dp else 0.dp,
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        shape = MaterialTheme.shapes.medium,
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics {
-                contentDescription = if (selected) {
-                    "Selected $title"
-                } else {
-                    "Not selected $title"
-                }
-            }
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val accent = io.github.cidy02.kudos.ui.subject.LocalKudosTokens.current.accent
-            Checkbox(
-                checked = selected,
-                onCheckedChange = { onToggle() },
-                colors = androidx.compose.material3.CheckboxDefaults.colors(
-                    checkedColor = accent,
-                    checkmarkColor = io.github.cidy02.kudos.ui.subject.SubjectPalette.label(accent)
-                )
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!obscured) Text(
-                    work.author.ifBlank { "Anonymous" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (work.isDownloaded) {
-                Icon(
-                    Icons.AutoMirrored.Outlined.MenuBook,
-                    contentDescription = "Downloaded",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibrarySelectionActionBar(
-    hasSelection: Boolean,
-    onFavorite: () -> Unit,
-    onUnfavorite: () -> Unit,
-    onSave: () -> Unit,
-    onUnsave: () -> Unit,
-    onAddToQueue: () -> Unit,
-    onAddToCollection: () -> Unit,
-    onTag: () -> Unit,
-    onMarkFinished: () -> Unit,
-    onMarkUnfinished: () -> Unit,
-    onRemove: () -> Unit,
-    onSaveForLater: () -> Unit,
-    onRemoveFromSaveForLater: () -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var overflowExpanded by remember { mutableStateOf(false) }
-    Surface(
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = onRemove, enabled = hasSelection) {
-                Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                Text("Delete", color = MaterialTheme.colorScheme.error)
-            }
-            Box {
-                TextButton(onClick = { overflowExpanded = true }, enabled = hasSelection) {
-                    Icon(Icons.Default.MoreVert, contentDescription = null)
-                    Text("Actions")
-                }
-                DropdownMenu(expanded = overflowExpanded, onDismissRequest = { overflowExpanded = false }) {
-                    DropdownMenuItem(text = { Text("Download") }, onClick = { overflowExpanded = false; onSave() })
-                    DropdownMenuItem(text = { Text("Favorite") }, onClick = { overflowExpanded = false; onFavorite() })
-                    DropdownMenuItem(text = { Text("Save for Later") }, onClick = { overflowExpanded = false; onSaveForLater() })
-                    DropdownMenuItem(text = { Text("Add to Queue") }, onClick = { overflowExpanded = false; onAddToQueue() })
-                    DropdownMenuItem(text = { Text("Add to Collection") }, onClick = { overflowExpanded = false; onAddToCollection() })
-                    DropdownMenuItem(text = { Text("Tag") }, onClick = { overflowExpanded = false; onTag() })
-                    DropdownMenuItem(text = { Text(finishedActionLabel(false)) }, onClick = { overflowExpanded = false; onMarkFinished() })
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("Unfavorite") }, onClick = { overflowExpanded = false; onUnfavorite() })
-                    DropdownMenuItem(text = { Text("Remove Download") }, onClick = { overflowExpanded = false; onUnsave() })
-                    DropdownMenuItem(text = { Text("Remove from Saved for Later") }, onClick = { overflowExpanded = false; onRemoveFromSaveForLater() })
-                    DropdownMenuItem(text = { Text(finishedActionLabel(true)) }, onClick = { overflowExpanded = false; onMarkUnfinished() })
-                }
-            }
-            TextButton(onClick = onCancel) {
-                Icon(Icons.Outlined.CheckCircle, contentDescription = null)
-                Text("Done")
-            }
-        }
     }
 }

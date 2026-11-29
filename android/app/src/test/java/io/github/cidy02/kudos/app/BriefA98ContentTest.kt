@@ -171,7 +171,7 @@ class BriefA98ContentTest {
         compose.runOnIdle { assertEquals(listOf(3), picked); assertTrue(dismissed) }
     }
 
-    @Test fun libraryChoicesUseTheAppPaletteUnlessExplicitlyOverriddenAndStillApplyLive() {
+    @Test fun libraryChoicesUseTheAppPaletteAndCommitOnShowWorks() {
         var filters by mutableStateOf(LibraryFilterState())
         var sort by mutableStateOf(LibrarySort.Natural)
         var applied = false
@@ -193,9 +193,9 @@ class BriefA98ContentTest {
         }
         compose.onNodeWithText("Default").performClick()
         compose.onNodeWithText("Title", useUnmergedTree = true).performClick()
-        compose.runOnIdle { assertEquals(LibrarySort.Title, sort) }
-        compose.onNodeWithContentDescription("Done").performClick()
-        compose.runOnIdle { assertTrue(applied) }
+        compose.runOnIdle { assertEquals(LibrarySort.Natural, sort); assertFalse(applied) }
+        compose.onNodeWithText("Show 0 Works").performClick()
+        compose.runOnIdle { assertEquals(LibrarySort.Title, sort); assertTrue(applied) }
     }
 
     @Test fun challengeEditUsesTheTitlePaletteOrSlugFallbackAndPreservesKnownCountWithoutExtraReads() {

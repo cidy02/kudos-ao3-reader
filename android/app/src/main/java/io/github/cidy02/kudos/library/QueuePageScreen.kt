@@ -538,10 +538,12 @@ fun QueuePageScreen(
     }
 
     if (showFilters) {
+        val filterWorks = works.filterNot { isHiddenMature(it, shownSettings, reveal) }
         LibraryFilterPanel(
             palette = palette,
             filters = filters, sort = sort, userTags = index.userTags, collections = index.collections,
-            works = works, searchQuery = filterText, onSearchQueryChange = { filterText = it },
+            works = filterWorks, searchQuery = filterText, onSearchQueryChange = { filterText = it },
+            matchingItems = remember(filterWorks, index) { LibraryQuery.scopedItems(filterWorks, index) },
             onFiltersChange = { filters = it }, onSortChange = { sort = it },
             onClear = { filters = LibraryFilterState(); sort = LibrarySort.Natural; filterText = "";
                 quick = QueueQuickFilter.All; onlyTag = null },

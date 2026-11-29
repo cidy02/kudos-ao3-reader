@@ -216,7 +216,8 @@ internal fun WorkDetailQueueForm(
     onCancel: () -> Unit,
     onClose: () -> Unit,
     workingQueueId: String? = null,
-    registerShellChrome: Boolean = true
+    registerShellChrome: Boolean = true,
+    queueDetails: Map<String, String> = emptyMap()
 ) {
     DetailForm("Add to Queue", onClose, allowDismiss = !working, registerShellChrome = registerShellChrome,
         actions = { FormToolbarAction("Done", !working, onClose) }) {
@@ -231,17 +232,35 @@ internal fun WorkDetailQueueForm(
             footnote = "A queue with Keep works offline turned on keeps its works downloaded for you.") {
             queues.forEachIndexed { index, queue ->
                 if (index > 0) SubjectRowSeparator()
-                SubjectFormRow(queue.displayName,
-                    leadingIcon = if (queue.kindRaw == io.github.cidy02.kudos.core.model.ReadingQueueKind.SAVED_FOR_LATER)
-                        WorkActionLabels.savedForLaterIcon else Icons.AutoMirrored.Outlined.ListAlt,
-                    // iOS: the queue's Label is .primary, its icon too (ReadingQueues.swift:482).
-                    statusInk = LocalKudosTokens.current.primaryInk,
-                    onClick = { if (!working && !preserving) onAdd(queue) }, trailing = {
-                    if (queue.id == workingQueueId) CircularProgressIndicator(color = LocalKudosTokens.current.scopePalette.controlInk,
-                        trackColor = LocalKudosTokens.current.separator, modifier = Modifier.size(20.dp))
-                    else if (queue.id in selected) Text("✓", color = LocalKudosTokens.current.scopePalette.controlInk, fontSize = 15.sp, lineHeight = 21.sp,
-                        modifier = Modifier.semantics { contentDescription = "In this queue" })
-                })
+                val detail = queueDetails[queue.id]
+                val action = { if (!working && !preserving) onAdd(queue) }
+                Column(
+                    if (detail == null) Modifier else Modifier.fillMaxWidth().clickable(
+                        enabled = !working && !preserving, onClick = action
+                    )
+                ) {
+                    SubjectFormRow(
+                        queue.displayName,
+                        leadingIcon = if (queue.kindRaw == io.github.cidy02.kudos.core.model.ReadingQueueKind.SAVED_FOR_LATER)
+                            WorkActionLabels.savedForLaterIcon else Icons.AutoMirrored.Outlined.ListAlt,
+                        statusInk = LocalKudosTokens.current.primaryInk,
+                        onClick = action.takeIf { detail == null },
+                        trailing = {
+                            if (queue.id == workingQueueId) CircularProgressIndicator(
+                                color = LocalKudosTokens.current.scopePalette.controlInk,
+                                trackColor = LocalKudosTokens.current.separator, modifier = Modifier.size(20.dp)
+                            ) else if (queue.id in selected) Text(
+                                "✓", color = LocalKudosTokens.current.scopePalette.controlInk,
+                                fontSize = 15.sp, lineHeight = 21.sp,
+                                modifier = Modifier.semantics { contentDescription = "In this queue" }
+                            )
+                        }
+                    )
+                    if (detail != null) Text(
+                        detail, modifier = Modifier.padding(start = 43.dp, end = 13.dp, bottom = 10.dp),
+                        color = LocalKudosTokens.current.secondaryInk, fontSize = 13.sp
+                    )
+                }
             }
         } }
         if (hasSeries) item { SettingsSection(label = "Series",

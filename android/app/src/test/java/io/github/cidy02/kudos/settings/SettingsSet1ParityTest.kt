@@ -223,7 +223,7 @@ class SettingsSet1ParityTest {
         compose.onNodeWithText("Grid").performClick().assertIsSelected()
         assertEquals(WorkSymbolPlacement.Beside, runBlocking { repository.snapshot().app.workSymbolPlacement })
         compose.onNodeWithText("Edit Shelves").performClick()
-        compose.onNodeWithContentDescription("Show Favourites on the Library page").performClick()
+        compose.onNodeWithContentDescription("Show Favorites on the Library page").performClick()
         // A-LIB-1's Edit Shelves closes with a Material check icon labelled "Done".
         compose.onNodeWithContentDescription("Done").performClick()
         compose.onNodeWithText("2 shown").assertExists()

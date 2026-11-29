@@ -20,6 +20,7 @@ import io.github.cidy02.kudos.data.local.entity.toDomain
 import io.github.cidy02.kudos.data.local.entity.toEntity
 import io.github.cidy02.kudos.works.WorkRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
@@ -57,6 +58,10 @@ class ReadingQueueRepository(
     suspend fun listQueues(): List<ReadingQueue> {
         return queueDao.getActiveQueues().map { it.toDomain() }
     }
+
+    internal fun observeUserQueueCount() = queueDao.observeActiveQueues()
+        .map { queues -> queues.count { it.kindRaw != ReadingQueueKind.SAVED_FOR_LATER } }
+        .distinctUntilChanged()
 
     suspend fun getQueue(queueId: String): ReadingQueue? {
         return queueDao.getQueueById(queueId)?.toDomain()

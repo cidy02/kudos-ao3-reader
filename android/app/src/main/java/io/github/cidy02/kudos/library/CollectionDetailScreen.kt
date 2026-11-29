@@ -578,10 +578,18 @@ fun CollectionDetailScreen(
     }
 
     if (showFilterDialog) {
+        val filterItems = remember(orderedWorks, index, privacy, reveal) {
+            LibraryQuery.scopedItems(orderedWorks, index).mapNotNull { item ->
+                val visibility = LibraryPrivacy.visibility(item.item.work, privacy, reveal)
+                if (visibility == LibraryPrivacyVisibility.Hidden) null else item.copy(privacyVisibility = visibility)
+            }
+        }
         LibraryFilterPanel(
             palette = palette,
             filters = filters, sort = sort, userTags = index.userTags, collections = index.collections,
-            works = orderedWorks, searchQuery = filterText, onSearchQueryChange = { filterText = it },
+            works = filterItems.filter { it.privacyVisibility == LibraryPrivacyVisibility.Visible }.map { it.item.work },
+            matchingItems = filterItems,
+            searchQuery = filterText, onSearchQueryChange = { filterText = it },
             onFiltersChange = { filters = it }, onSortChange = { sort = it },
             onClear = ::clearFilters, onApply = { showFilterDialog = false },
             onDismiss = { showFilterDialog = false }

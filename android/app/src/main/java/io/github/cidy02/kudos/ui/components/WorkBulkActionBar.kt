@@ -321,8 +321,9 @@ internal fun AddSelectionToCollectionDialog(
     var working by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     suspend fun reload() {
+        val ids = selectedWorks.map { it.id }
         collections = workRepository.allCollections()
-        memberIds = sharedMemberships(selectedWorks.map { work -> workRepository.collectionsForWork(work.id).map { it.id }.toSet() })
+        memberIds = collections.filter { it.workIds.containsAll(ids) }.mapTo(mutableSetOf()) { it.id }
     }
     fun change(action: suspend () -> Unit) {
         working = true
@@ -339,12 +340,12 @@ internal fun AddSelectionToCollectionDialog(
     }
     AlertDialog(
         onDismissRequest = { if (!working) onDismiss() },
-        title = { Text("Add Selection to Collection") },
+        title = { Text("Add to Collection") },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = newName, onValueChange = { newName = it },
-                    label = { Text("New collection") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    label = { Text("New Collection") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 TextButton(enabled = !working && newName.trim().isNotEmpty(), onClick = {
                     change {
                         val collection = workRepository.createCollection(newName.trim())
@@ -352,9 +353,14 @@ internal fun AddSelectionToCollectionDialog(
                         selectedWorks.forEach { workRepository.addWorkToCollection(it.id, collection.id) }
                     }
                 }) { Text("Add") }
+                if (!working && collections.isEmpty()) {
+                    Text("You have no collections yet. Create one above to group works together.")
+                } else if (collections.isNotEmpty()) {
+                    Text("Collections", style = MaterialTheme.typography.labelLarge)
+                }
                 collections.forEach { collection ->
                     val member = collection.id in memberIds
-                    Row(Modifier.fillMaxWidth().toggleable(value = member,
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = member,
                         enabled = !working && selectedWorks.isNotEmpty(), role = androidx.compose.ui.semantics.Role.Checkbox) {
                         change {
                             selectedWorks.forEach { work ->
@@ -363,7 +369,15 @@ internal fun AddSelectionToCollectionDialog(
                             }
                         }
                     }, verticalAlignment = Alignment.CenterVertically) {
-                        Text(collection.name, Modifier.weight(1f))
+                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                            Text(collection.name)
+                            val count = collection.workIds.size
+                            Text(
+                                "$count ${if (count == 1) "work" else "works"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         val accent = io.github.cidy02.kudos.ui.subject.LocalKudosTokens.current.accent
                         Checkbox(
                             checked = member,

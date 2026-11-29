@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -164,7 +165,8 @@ fun WorkLedgerRow(
     selecting: Boolean = false,
     muted: Boolean = false,
     chapterBarLayout: ChapterBarLayout? = null,
-    chapterProgressLabel: String? = null
+    chapterProgressLabel: String? = null,
+    circularSelection: Boolean = false
 ) {
     val tokens = LocalKudosTokens.current
     val fontScale = LocalDensity.current.fontScale
@@ -187,11 +189,16 @@ fun WorkLedgerRow(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .then(
                 if (obscured) Modifier.hiddenMatureWorkSemantics(true, selecting, selected)
-                else Modifier.semantics { contentDescription = "$title, by ${author.ifBlank { "Anonymous" }}" }
+                else Modifier.semantics {
+                    contentDescription = "$title, by ${author.ifBlank { "Anonymous" }}"
+                    if (selecting && circularSelection) this.selected = selected
+                }
             )
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (selecting) {
+            if (selecting && circularSelection) {
+                WorkSelectionBubble(selected, Modifier.padding(start = 14.dp))
+            } else if (selecting) {
                 androidx.compose.material3.Checkbox(
                     checked = selected,
                     onCheckedChange = { onClick() },

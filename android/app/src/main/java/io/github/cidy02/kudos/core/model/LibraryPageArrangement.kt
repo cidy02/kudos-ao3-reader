@@ -21,6 +21,9 @@ enum class LibraryShelf(val id: String, val title: String) {
     History("history", "History"),
     Imported("imported", "Imported");
 
+    val displayTitle: String
+        get() = if (this == Favourites) "Favorites" else title
+
     companion object {
         fun fromId(id: String): LibraryShelf? = entries.firstOrNull { it.id == id }
     }

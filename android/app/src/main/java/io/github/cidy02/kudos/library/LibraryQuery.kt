@@ -22,13 +22,20 @@ object LibraryQuery {
         filters: LibraryFilterState,
         sort: LibrarySort
     ): List<SavedWork> {
-        val filtered = filterOnly(works.map { work ->
-            LibraryDisplayItem(LibraryWorkListItem(work,
-                userTags = index.tagsByWork[work.id].orEmpty(),
-                collections = index.collectionsByWork[work.id].orEmpty(),
-                inSavedForLater = work.id in index.savedForLaterIds))
-        }, searchQuery, filters)
+        val filtered = filterOnly(scopedItems(works, index), searchQuery, filters)
         return (if (sort == LibrarySort.Natural) filtered else sortDisplayItems(filtered, sort)).map { it.item.work }
+    }
+
+    internal fun scopedItems(
+        works: List<SavedWork>,
+        index: io.github.cidy02.kudos.works.WorkLibraryIndex
+    ): List<LibraryDisplayItem> = works.map { work ->
+        LibraryDisplayItem(LibraryWorkListItem(
+            work,
+            userTags = index.tagsByWork[work.id].orEmpty(),
+            collections = index.collectionsByWork[work.id].orEmpty(),
+            inSavedForLater = work.id in index.savedForLaterIds
+        ))
     }
 
     fun buildState(

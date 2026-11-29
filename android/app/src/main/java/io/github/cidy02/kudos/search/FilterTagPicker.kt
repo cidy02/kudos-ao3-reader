@@ -375,7 +375,7 @@ private fun FilterTagCapsule(tag: String, state: FilterSelectionState, onClick: 
 
 // Exact semantic colors in iOS UIComponents/SemanticThemeColors.swift, including Dark/OLED/Sepia.
 @Composable
-private fun selectionColor(state: FilterSelectionState): Color {
+internal fun selectionColor(state: FilterSelectionState): Color {
     val theme = LocalKudosTokens.current.theme
     return if (state == FilterSelectionState.EXCLUDED) when (theme) {
         ReaderTheme.Light -> Color(0.80f, 0.15f, 0.15f)

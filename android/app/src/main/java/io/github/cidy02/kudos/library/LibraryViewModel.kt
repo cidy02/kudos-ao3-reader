@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class LibraryViewModel(
     private val repository: LibraryRepository,
@@ -250,19 +252,16 @@ class LibraryViewModel(
         selectedWorkIds.value = workIds
     }
 
-    fun bulkSetFavorite(favorite: Boolean) {
-        val ids = selectedWorkIds.value
+    fun bulkSetFavorite(favorite: Boolean, ids: Set<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
                 workRepository.setFavorite(id, favorite)
             }
-            exitSelectionMode()
         }
     }
 
-    fun bulkSetSaved(saved: Boolean) {
-        val ids = selectedWorkIds.value
+    fun bulkSetSaved(saved: Boolean, ids: Set<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
@@ -280,23 +279,19 @@ class LibraryViewModel(
                     workRepository.setSaved(id, false)
                 }
             }
-            exitSelectionMode()
         }
     }
 
-    fun bulkSetFinished(finished: Boolean) {
-        val ids = selectedWorkIds.value
+    fun bulkSetFinished(finished: Boolean, ids: Set<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
                 workRepository.setFinished(id, finished)
             }
-            exitSelectionMode()
         }
     }
 
-    fun bulkSoftDelete() {
-        val ids = selectedWorkIds.value
+    fun bulkSoftDelete(ids: Set<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
@@ -306,26 +301,19 @@ class LibraryViewModel(
         }
     }
 
-    fun bulkRemoveFromSaveForLater() {
-        val ids = selectedWorkIds.value
-        val repo = queueRepository ?: return
-        if (ids.isEmpty()) return
-        viewModelScope.launch {
-            for (id in ids) {
-                repo.removeFromSavedForLater(id)
-            }
-            exitSelectionMode()
-        }
-    }
+    private val bulkWantToReadLock = Mutex()
 
-    fun bulkAddToSaveForLater() {
-        val ids = selectedWorkIds.value
+    fun bulkSetWantToRead(queued: Boolean, ids: Set<String>) {
         val repo = queueRepository ?: return
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            for (id in ids) runCatching { repo.addToSavedForLater(id) }
-            queueRefreshTick.update { it + 1 }
-            exitSelectionMode()
+            bulkWantToReadLock.withLock {
+                for (id in ids) {
+                    if (!queued) repo.removeFromSavedForLater(id)
+                    else if (!repo.isInSavedForLater(id)) repo.addToSavedForLater(id)
+                }
+                queueRefreshTick.update { it + 1 }
+            }
         }
     }
 

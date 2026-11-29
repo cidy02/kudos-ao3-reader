@@ -100,7 +100,7 @@ data class LibraryFilterDrop(
     val remainingFilters: LibraryFilterState
 )
 
-private data class LibraryFilterMember(
+internal data class LibraryFilterMember(
     val id: String,
     val label: String,
     val facet: String,
@@ -108,7 +108,7 @@ private data class LibraryFilterMember(
 )
 
 /** Same member order and same one-predicate removal as LibraryFilters.swift:217–259. */
-private fun LibraryFilterState.activeMembers(
+internal fun LibraryFilterState.activeMembers(
     userTagNames: Map<String, String>,
     collectionNames: Map<String, String>
 ): List<LibraryFilterMember> {
