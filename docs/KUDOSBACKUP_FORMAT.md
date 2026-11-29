@@ -39,6 +39,11 @@ This layout matches the historical directory-package tree so the same payload mo
 - JSON object; schema version in `version` (currently **8**; decoders accept 1…8).
 - Dates: ISO-8601; writers should emit fractional seconds; readers fall back to whole seconds.
 - Merge / tombstone / progress rules live in app code (`KudosBackupService.restore`), not in the container.
+- Android Replace treats `collections`, `readingQueues`, `readingQueueMemberships`, `annotations`,
+  `savedSearches`, `readingSessions`, `readingFavorites`, and `fandomReadWatermarks` as independent
+  snapshots. A missing or null key keeps local rows and creates no deletion markers. A present
+  array, including `[]`, uses that kind's existing Replace rules. Android library exports write
+  all eight arrays.
 
 ## Platform notes
 

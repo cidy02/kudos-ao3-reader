@@ -23,16 +23,18 @@ data class KudosBackupManifest(
     val fonts: List<BackupFont> = emptyList(),
     val settings: BackupSettingsPayload = BackupSettingsPayload(),
     val exportedBy: BackupExportedBy? = null,
-    val collections: List<BackupCollection> = emptyList(),
-    val savedSearches: List<BackupSavedSearch> = emptyList(),
+    // For Replace, null leaves this kind alone and an empty array clears it.
+    // BackupLibrarySnapshot.toV2Manifest supplies an array for every kind on export.
+    val collections: List<BackupCollection>? = null,
+    val savedSearches: List<BackupSavedSearch>? = null,
     /** Apple v3+ reading queues — decoded and applied by [io.github.cidy02.kudos.backup.BackupMergeService]. */
-    val readingQueues: List<BackupReadingQueue> = emptyList(),
-    val readingQueueMemberships: List<BackupReadingQueueMembership> = emptyList(),
+    val readingQueues: List<BackupReadingQueue>? = null,
+    val readingQueueMemberships: List<BackupReadingQueueMembership>? = null,
     /** Apple v8+ in-book annotations — decoded and applied by [io.github.cidy02.kudos.backup.BackupMergeService]. */
-    val annotations: List<BackupAnnotation> = emptyList(),
-    val readingSessions: List<BackupReadingSession> = emptyList(),
-    val readingFavorites: List<BackupReadingFavorite> = emptyList(),
-    val fandomReadWatermarks: List<BackupFandomReadWatermark> = emptyList(),
+    val annotations: List<BackupAnnotation>? = null,
+    val readingSessions: List<BackupReadingSession>? = null,
+    val readingFavorites: List<BackupReadingFavorite>? = null,
+    val fandomReadWatermarks: List<BackupFandomReadWatermark>? = null,
     /** Apple sync tombstones — decoded so we do not fail on v5+ archives. */
     val tombstones: List<BackupTombstone> = emptyList(),
     val pronunciations: io.github.cidy02.kudos.reader.speech.PronunciationCorrections =
