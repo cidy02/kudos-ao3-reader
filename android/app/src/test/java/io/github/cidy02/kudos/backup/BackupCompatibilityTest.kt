@@ -44,8 +44,8 @@ class BackupV1ManifestDecodeTest {
         assertNull(manifest.works.single().comments)
         assertNull(manifest.works.single().hits)
         assertNull(manifest.works.single().knownChapterCount)
-        assertTrue(manifest.collections.isEmpty())
-        assertTrue(manifest.savedSearches.isEmpty())
+        assertNull(manifest.collections)
+        assertNull(manifest.savedSearches)
     }
 
     @Test
@@ -126,8 +126,8 @@ class BackupV2ZipExportTest {
         val manifest = BackupImporter.decodeManifest(entries.getValue(BackupPaths.MANIFEST))
         assertEquals(BackupVersion.CURRENT, manifest.version)
         assertEquals("android", manifest.exportedBy?.platform)
-        assertEquals(COLLECTION_ID, manifest.collections.single().id)
-        assertEquals(SEARCH_ID, manifest.savedSearches.single().id)
+        assertEquals(COLLECTION_ID, requireNotNull(manifest.collections).single().id)
+        assertEquals(SEARCH_ID, requireNotNull(manifest.savedSearches).single().id)
     }
 }
 
@@ -1856,8 +1856,8 @@ class BackupQueueApplyTest {
             )
         )
         val imported = BackupImporter.importV2Zip(bytes)
-        assertEquals(1, imported.manifest.readingQueues.size)
-        assertEquals(1, imported.manifest.readingQueueMemberships.size)
+        assertEquals(1, requireNotNull(imported.manifest.readingQueues).size)
+        assertEquals(1, requireNotNull(imported.manifest.readingQueueMemberships).size)
     }
 }
 
@@ -1893,8 +1893,8 @@ class BackupAppleV8CompatibilityTest {
         val imported = BackupImporter.importV2Zip(bytes)
         assertEquals(BackupVersion.CURRENT, imported.manifest.version)
         // Export rewrites at CURRENT; annotations are carried when present on the package.
-        assertEquals(1, imported.manifest.annotations.size)
-        assertEquals(locator, imported.manifest.annotations.single().locatorString)
+        assertEquals(1, requireNotNull(imported.manifest.annotations).size)
+        assertEquals(locator, requireNotNull(imported.manifest.annotations).single().locatorString)
 
         val merged = BackupMergeService.merge(BackupLibrarySnapshot(), imported)
         assertEquals(1, merged.snapshot.works.size)
@@ -1989,7 +1989,7 @@ class BackupAppleV8CompatibilityTest {
         val imported = BackupImporter.importV2Zip(zip)
         assertEquals(8, imported.manifest.version)
         assertEquals("From iPhone", imported.manifest.works.single().title)
-        assertEquals(1, imported.manifest.annotations.size)
+        assertEquals(1, requireNotNull(imported.manifest.annotations).size)
         assertArrayEquals(EPUB_BYTES, imported.epubFilesByWorkId[WORK_ID])
 
         val merged = BackupMergeService.merge(BackupLibrarySnapshot(), imported)

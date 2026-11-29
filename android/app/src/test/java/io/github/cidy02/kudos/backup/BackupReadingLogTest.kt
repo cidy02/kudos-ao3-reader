@@ -171,7 +171,7 @@ class BackupReadingLogTest {
             queueTagNamesByQueueId = mapOf(QUEUE_ID to listOf("Zeta", "Alpha"))
         ).toV2Manifest(EXPORT_DATE)
 
-        assertEquals(listOf("Alpha", "Zeta"), manifest.readingQueues.single().tagNames)
+        assertEquals(listOf("Alpha", "Zeta"), requireNotNull(manifest.readingQueues).single().tagNames)
     }
 
     @Test
@@ -303,10 +303,10 @@ class BackupReadingLogTest {
 
         val manifest = BackupJson.decodeFromString<KudosBackupManifest>(json)
 
-        assertEquals(WORK_ID, manifest.readingSessions.single().workID)
-        assertEquals("tag", manifest.readingFavorites.single().kindRaw)
-        assertEquals("Fandom", manifest.fandomReadWatermarks.single().fandomName)
-        assertEquals(listOf("Comfort"), manifest.readingQueues.single().tagNames)
+        assertEquals(WORK_ID, requireNotNull(manifest.readingSessions).single().workID)
+        assertEquals("tag", requireNotNull(manifest.readingFavorites).single().kindRaw)
+        assertEquals("Fandom", requireNotNull(manifest.fandomReadWatermarks).single().fandomName)
+        assertEquals(listOf("Comfort"), requireNotNull(manifest.readingQueues).single().tagNames)
     }
 
     private suspend fun queueTagNames(): Set<String> {

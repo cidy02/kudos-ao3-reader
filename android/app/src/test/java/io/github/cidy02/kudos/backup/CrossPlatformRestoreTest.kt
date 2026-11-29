@@ -144,8 +144,8 @@ class CrossPlatformRestoreTest {
      */
     @Test
     fun androidWritesASavedSearchsFiltersTheWayIosDoes() {
-        val ios = BackupImporter.importV2Zip(resourceBytes("cross-platform/ios-export.kudosbackup"))
-            .manifest.savedSearches.single().filters
+        val iosManifest = BackupImporter.importV2Zip(resourceBytes("cross-platform/ios-export.kudosbackup")).manifest
+        val ios = requireNotNull(iosManifest.savedSearches).single().filters
         assertEquals(37, ios.size)
         val decoded = SearchFiltersCodec.decode(ios.toString())
         val android = BackupJson.parseToJsonElement(
@@ -181,7 +181,7 @@ class CrossPlatformRestoreTest {
     }
 
     private fun canonical(manifest: KudosBackupManifest): KudosBackupManifest {
-        val systemQueue = manifest.readingQueues.firstOrNull { it.kindRaw == "savedForLater" }
+        val systemQueue = requireNotNull(manifest.readingQueues).firstOrNull { it.kindRaw == "savedForLater" }
         val canonicalSystemId = "00000000-0000-0000-0000-000000000000"
         return manifest.copy(
             exportedAt = "",
@@ -200,7 +200,7 @@ class CrossPlatformRestoreTest {
                 it.copy(id = it.id?.let(::canonicalId))
             }.sortedBy { it.id ?: it.urlString },
             fonts = manifest.fonts.sortedBy { it.fileName },
-            collections = manifest.collections.map {
+            collections = requireNotNull(manifest.collections).map {
                 it.copy(
                     id = canonicalId(it.id),
                     workIDs = it.workIDs.map(::canonicalId),
@@ -210,16 +210,16 @@ class CrossPlatformRestoreTest {
                     permanentDeletionScheduledAt = null
                 )
             }.sortedBy { it.id },
-            savedSearches = manifest.savedSearches.map {
+            savedSearches = requireNotNull(manifest.savedSearches).map {
                 it.copy(id = canonicalId(it.id))
             }.sortedBy { it.id },
-            readingQueues = manifest.readingQueues.map {
+            readingQueues = requireNotNull(manifest.readingQueues).map {
                 it.copy(
                     id = if (it.kindRaw == "savedForLater") canonicalSystemId else canonicalId(it.id),
                     permanentDeletionScheduledAt = null
                 )
             }.sortedBy { it.id },
-            readingQueueMemberships = manifest.readingQueueMemberships.map {
+            readingQueueMemberships = requireNotNull(manifest.readingQueueMemberships).map {
                 it.copy(
                     id = canonicalId(it.id),
                     queueID = if (canonicalId(it.queueID) == systemQueue?.id?.let(::canonicalId)) {
@@ -230,16 +230,16 @@ class CrossPlatformRestoreTest {
                     workID = canonicalId(it.workID)
                 )
             }.sortedBy { it.id },
-            annotations = manifest.annotations.map {
+            annotations = requireNotNull(manifest.annotations).map {
                 it.copy(id = canonicalId(it.id), workID = canonicalId(it.workID))
             }.sortedBy { it.id },
-            readingSessions = manifest.readingSessions.map {
+            readingSessions = requireNotNull(manifest.readingSessions).map {
                 it.copy(id = canonicalId(it.id), workID = canonicalId(it.workID))
             }.sortedBy { it.id },
-            readingFavorites = manifest.readingFavorites.map {
+            readingFavorites = requireNotNull(manifest.readingFavorites).map {
                 it.copy(id = canonicalId(it.id))
             }.sortedBy { it.id },
-            fandomReadWatermarks = manifest.fandomReadWatermarks.map {
+            fandomReadWatermarks = requireNotNull(manifest.fandomReadWatermarks).map {
                 it.copy(id = canonicalId(it.id))
             }.sortedBy { it.id },
             tombstones = manifest.tombstones.map {

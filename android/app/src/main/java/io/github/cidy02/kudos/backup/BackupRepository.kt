@@ -140,8 +140,8 @@ class BackupRepository(
     /**
      * Import a ZIP archive (bytes from SAF). Default is [BackupImportMode.RECONCILE]
      * (folder-sync LWW). File Merge uses [BackupImportMode.MERGE] (add-only).
-     * [BackupImportMode.REPLACE_LIBRARY] makes this device's library match the
-     * snapshot without persisting the file's tombstones.
+     * [BackupImportMode.REPLACE_LIBRARY] replaces the library data carried by
+     * the snapshot without persisting the file's tombstones.
      */
     suspend fun importV2ZipBytes(
         bytes: ByteArray,
@@ -887,7 +887,7 @@ class BackupRepository(
         snapshot.readingQueueMemberships.forEach {
             database.readingQueueDao().upsertMembership(it.toEntity())
         }
-        if (merge.mode == BackupImportMode.REPLACE_LIBRARY) {
+        if (merge.mode == BackupImportMode.REPLACE_LIBRARY && merge.sourceManifest.readingQueueMemberships != null) {
             val keepMemberships = snapshot.readingQueueMemberships
                 .map { BackupPaths.normalizeIdForComparison(it.id) }
                 .toSet()

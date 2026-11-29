@@ -2564,7 +2564,7 @@ class SyncRepositoryTest {
         val pack = KudosBackupPackage(remoteManifest(
             listOf(database.workDao().getById(WORK_A)!!.toDomain().toBackupWork()),
             BackupValidator.formatInstant(FIXED_CLOCK)
-        ))
+        ).copy(collections = emptyList(), readingQueues = emptyList(), readingQueueMemberships = emptyList()))
 
         backupRepository.importPackage(pack, BackupImportMode.REPLACE_LIBRARY)
 
@@ -2607,7 +2607,8 @@ class SyncRepositoryTest {
         database.readingQueueDao().upsertMembership(membership)
 
         backupRepository.importPackage(KudosBackupPackage(remoteManifest(emptyList(),
-            BackupValidator.formatInstant(FIXED_CLOCK))), BackupImportMode.REPLACE_LIBRARY)
+            BackupValidator.formatInstant(FIXED_CLOCK)).copy(readingQueues = emptyList(), readingQueueMemberships = emptyList())),
+            BackupImportMode.REPLACE_LIBRARY)
 
         assertEquals(queue, database.readingQueueDao().getQueueById(queue.id))
         assertEquals(listOf(membership), database.readingQueueDao().getMembershipsForQueue(queue.id))
@@ -2622,7 +2623,8 @@ class SyncRepositoryTest {
             selectedText = "Kept highlight", note = "Kept note", createdAt = FIXED_CLOCK
         ).toEntity()
         database.annotationDao().upsert(annotation)
-        val pack = KudosBackupPackage(remoteManifest(emptyList(), BackupValidator.formatInstant(FIXED_CLOCK)))
+        val pack = KudosBackupPackage(remoteManifest(emptyList(), BackupValidator.formatInstant(FIXED_CLOCK))
+            .copy(annotations = emptyList()))
 
         backupRepository.importPackage(pack, BackupImportMode.REPLACE_LIBRARY)
 

@@ -1082,7 +1082,7 @@ class BackupTrustPhase2Test {
 
     private suspend fun capturedReplace(): BackupMergeResult = BackupMergeService.merge(
         backupRepository.captureLibrarySnapshot(),
-        KudosBackupPackage(KudosBackupManifest(version = BackupVersion.CURRENT, exportedAt = CLOCK.toString())),
+        KudosBackupPackage(BackupLibrarySnapshot().toV2Manifest(CLOCK)),
         mode = BackupImportMode.REPLACE_LIBRARY,
         now = CLOCK
     )
@@ -1118,7 +1118,8 @@ class BackupTrustPhase2Test {
         database.syncTombstoneDao().upsert(local.toEntity())
         val captured = backupRepository.captureLibrarySnapshot()
         val merge = BackupMergeService.merge(captured, KudosBackupPackage(KudosBackupManifest(
-            version = BackupVersion.CURRENT, exportedAt = CLOCK.toString(), tombstones = listOf(incoming))),
+            version = BackupVersion.CURRENT, exportedAt = CLOCK.toString(),
+            tombstones = listOf(incoming), savedSearches = emptyList())),
             mode = BackupImportMode.REPLACE_LIBRARY, now = CLOCK, trustedPublicKeys = setOf(pub))
         val adopted = merge.snapshot.tombstones.single { it.signerPublicKey == pub }
         assertFalse(adopted.id in merge.replaceOmissionTombstoneIds)
