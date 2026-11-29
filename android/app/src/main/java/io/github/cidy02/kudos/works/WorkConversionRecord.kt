@@ -2,6 +2,7 @@ package io.github.cidy02.kudos.works
 
 import io.github.cidy02.kudos.files.ImportedFileFormat
 import java.time.Instant
+import kotlinx.serialization.Required
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -9,15 +10,18 @@ import kotlinx.serialization.json.Json
 /** iOS WorkConversionRecord's sidecar; converter versions are independent for each app. */
 @Serializable
 data class WorkConversionRecord(
-    val converterVersion: Int = CURRENT_VERSION,
+    @Required val converterVersion: Int = CURRENT_VERSION,
     val format: String,
     val originalFileName: String,
     // Swift JSONEncoder's default Date: seconds since 2001-01-01, including fractions.
-    val convertedAt: Double = appleDate(Instant.now()),
+    @Required val convertedAt: Double = appleDate(Instant.now()),
     val converterPlatform: String? = null
 ) {
     // Each app judges only its own version scale; legacy and foreign stamps ask before rebuilding.
     val isStale: Boolean get() = converterPlatform == "android" && converterVersion < CURRENT_VERSION
+
+    val originalPathExtension: String
+        get() = originalFileName.substringAfterLast('/').drop(1).substringAfterLast('.', "").ifEmpty { format }
 
     fun encode(): ByteArray = json.encodeToString(this).encodeToByteArray()
 

@@ -15,10 +15,13 @@ import io.github.cidy02.kudos.BuildConfig
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.WorkFileStore
 import io.github.cidy02.kudos.files.FontFileStore
+import io.github.cidy02.kudos.works.WorkConversionRecord
+import io.github.cidy02.kudos.works.WorkIdentityIndex
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.text.Normalizer
@@ -259,6 +262,17 @@ class SyncRepository(
             // and the next device to prune would delete another device's font. They go back
             // into the manifest as they were found.
             val pendingFonts = linkedMapOf<String, BackupFont>()
+            val originalDownloads = OriginalDownloads()
+            val originalRetryWorks = linkedMapOf<String, BackupWork>()
+            fun trackOriginals(manifest: KudosBackupManifest, downloads: OriginalDownloads) {
+                originalDownloads.pending += downloads.pending
+                originalDownloads.failed += downloads.failed
+                val unavailable = downloads.unavailable
+                manifest.works.forEach { work ->
+                    val id = BackupPaths.normalizeIdForComparison(work.id)
+                    if (id in unavailable) originalRetryWorks[id] = work
+                }
+            }
             // Pruning needs a current and complete view of the folder (iOS `performSyncUp`,
             // `viewIsCurrent`): this run read the live manifest, took what it lists, and left
             // no conflict copy unfolded. Without that view the run still publishes, and only
@@ -299,14 +313,15 @@ class SyncRepository(
                 val ownManifest = liveReadable && liveDigest ==
                     settingsRepository.settings.first().sync.lastManifestDigest
                 if (ownManifest) {
+                    val manifest = decodedLive
                     // An older Android wrote these as unknown keys. Its digest can match
                     // without ever having restored them into the newly added local store.
                     if (!ownPronunciations) {
-                        backupRepository.applyPronunciations(decodedLive!!.pronunciations)
+                        backupRepository.applyPronunciations(manifest.pronunciations)
                     }
                     folderViewIsCurrent = true
                     // Files can land in the folder after the manifest that lists their work.
-                    importOriginals(syncDir, decodedLive!!)
+                    trackOriginals(manifest, importOriginals(syncDir, manifest))
                 } else {
                     val fallbackBackup = if (!liveReadable) decodeManifestWithRawOrNull(backupManifest) else null
                     val manifest = decodedLive ?: fallbackBackup?.first
@@ -327,6 +342,7 @@ class SyncRepository(
                         ) else it
                         val outcome = importManifest(syncDir, incoming)
                         pendingFonts += outcome.pendingFonts
+                        trackOriginals(incoming, outcome.originals)
                         absorbed = absorbed.absorb(outcome.summary)
                         folderViewIsCurrent = liveReadable && outcome.complete
                     }
@@ -338,8 +354,9 @@ class SyncRepository(
                     if (outcome != null) {
                         hasUsableFolderManifest = true
                         pendingFonts += outcome.pendingFonts
+                        trackOriginals(decodedConflict.first, outcome.originals)
                         absorbed = absorbed.absorb(outcome.summary)
-                        decodedConflict?.second?.let { conflictJson ->
+                        decodedConflict.second?.let { conflictJson ->
                             manifestCopies += RawManifestCopy(
                                 json = conflictJson,
                                 modifiedAtMillis = file.lastModified(),
@@ -374,6 +391,7 @@ class SyncRepository(
                             if (summary.pronunciationsRestoreFailed) {
                                 throw IOException("Could not save pronunciation corrections. The sync folder was kept; try again.")
                             }
+                            originalRestoreWarning(summary.failedOriginalIds.size)?.let { throw IOException(it) }
                             extractManifestJsonFromZip(bytes)?.let { zipJson ->
                                 readManifestJson = zipJson
                                 hasUsableFolderManifest = true
@@ -388,6 +406,7 @@ class SyncRepository(
             decodedLive = null
 
             // 2. Export incrementally
+            val omittedOriginalTitles = mutableListOf<String>()
             val pronunciationsUnreadable = persistenceGate.withLock {
                 // iOS holds its gate for the whole run, so a Replace can never come between a
                 // run's check and its write-up. Here the gate is taken again for the export: a
@@ -465,28 +484,36 @@ class SyncRepository(
                     }
                 }
 
-                // The original of each converted import, and the record of its conversion,
-                // under iOS's names (`writeSyncDirectoryContents`).
-                var originalsDir = syncDir.findFile(BackupPaths.ORIGINALS_DIRECTORY)
-                if (originalsDir == null) originalsDir = syncDir.createDirectory(BackupPaths.ORIGINALS_DIRECTORY)
-                if (originalsDir != null) {
-                    val remoteOriginals = originalsDir.childrenByLowercaseName()
-                    snapshot.works.forEach { work ->
-                        val local = workFileStore.originalFile(work.id) ?: return@forEach
-                        val name = BackupPaths.iosOriginalFileName(
-                            work.id,
-                            local.fileName.toString().substringAfterLast('.', "")
-                        )
-                        copyIfSizeDiffers(originalsDir, name, local, remoteOriginals[name.lowercase(Locale.ROOT)])
-                        workFileStore.readConversionRecord(work.id)?.let { record ->
-                            val recordName = BackupPaths.iosConversionRecordFileName(work.id)
-                            writeIfChanged(
-                                originalsDir, recordName, "application/octet-stream", record,
-                                existing = remoteOriginals[recordName.lowercase(Locale.ROOT)]
-                            )
+                val originalsDir = syncDir.findFile(BackupPaths.ORIGINALS_DIRECTORY)
+                    ?: syncDir.createDirectory(BackupPaths.ORIGINALS_DIRECTORY)
+                val originalGroups = originalsDir?.let(::listOriginals)
+                val unavailableOriginals = originalDownloads.unavailable
+                val identities = WorkIdentityIndex.snapshot(snapshot.works)
+                val heldOriginalIds = unavailableOriginals.mapTo(HashSet()) { id ->
+                    // The incoming work may have merged into a different local UUID.
+                    val incoming = originalRetryWorks[id]
+                    identities.existingWork(incoming?.ao3WorkID?.toLong(), incoming?.sourceURL, id)
+                        ?.id?.let(BackupPaths::normalizeIdForComparison) ?: id
+                }
+                snapshot.works.forEach { work ->
+                    val id = BackupPaths.normalizeIdForComparison(work.id)
+                    if (id in heldOriginalIds) return@forEach
+                    try {
+                        val files = backupRepository.originalFilesOf(id)
+                        if (files.isNotEmpty()) {
+                            if (originalsDir == null || originalGroups == null) {
+                                throw IOException("Could not open Originals")
+                            }
+                            writeSyncOriginal(originalsDir, originalGroups, id, files)
                         }
+                    } catch (error: IOException) {
+                        omittedOriginalTitles += work.title.ifBlank { work.id }
+                        android.util.Log.w("SyncRepository", "An imported original could not be included", error)
                     }
                 }
+                val localWorkIds = manifestOut.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
+                val retryWorks = originalRetryWorks.filterKeys { it !in localWorkIds }.values
+                retryWorks.forEach { expectedWorks.add(BackupPaths.iosEpubAssetIdentifier(it.id)) }
 
                 // iOS `performSyncUp` needs a current index. A provider's dates can be
                 // absent, coarse, or the time of a download, so compare the bytes: if another
@@ -502,7 +529,7 @@ class SyncRepository(
                         works = manifestOut.works.map { work ->
                             epubDigests[BackupPaths.normalizeIdForComparison(work.id)]
                                 ?.let { work.copy(epubDigest = it) } ?: work
-                        },
+                        } + retryWorks,
                         fonts = manifestOut.fonts + pendingFonts.values.filter {
                             BackupPaths.fontFileNameKey(it.fileName) !in localFontKeys
                         }
@@ -552,10 +579,11 @@ class SyncRepository(
                 // Remembered only when nothing is outstanding (iOS withholds its stamp the same
                 // way): a work still owed an EPUB, or one whose file has gone missing from this
                 // device, is looked for again by the next sync.
-                val settled = folderViewIsCurrent && snapshot.works.none { work ->
-                    work.remoteEpubPending ||
-                        (work.hasEpub && BackupPaths.normalizeIdForComparison(work.id) !in snapshot.epubWorkIds)
-                }
+                val settled = folderViewIsCurrent && unavailableOriginals.isEmpty() && omittedOriginalTitles.isEmpty() &&
+                    snapshot.works.none { work ->
+                        work.remoteEpubPending ||
+                            (work.hasEpub && BackupPaths.normalizeIdForComparison(work.id) !in snapshot.epubWorkIds)
+                    }
                 // Written before the sync reports success, hence commit.
                 context.getSharedPreferences("pronunciation-sync", Context.MODE_PRIVATE).edit(commit = true) {
                     putString("nativeManifestDigest", BackupPaths.sha256(manifestBytes))
@@ -572,10 +600,10 @@ class SyncRepository(
                 if (folderViewIsCurrent) {
                     worksDir?.let { removeOrphans(it, expectedWorks) }
                     fontsDir?.let { removeOrphans(it, expectedFonts) }
-                    originalsDir?.let { directory ->
+                    originalsDir?.takeIf { omittedOriginalTitles.isEmpty() }?.let { directory ->
                         removeOrphanedOriginals(
                             directory,
-                            manifestOut.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
+                            localWorkIds + originalRetryWorks.keys
                         )
                     }
                 }
@@ -583,10 +611,19 @@ class SyncRepository(
             }
 
             settingsRepository.updateSyncLastSyncAt(clock())
-            settingsRepository.updateSyncHasPendingChanges(false)
+            settingsRepository.updateSyncHasPendingChanges(
+                originalDownloads.unavailable.isNotEmpty() || omittedOriginalTitles.isNotEmpty()
+            )
+            val waitingCount = (originalDownloads.pending - originalDownloads.failed).size
+            val subject = if (waitingCount == 1) "original file is" else "original files are"
             return absorbed.copy(
                 foldedConflicts = foldedConflicts.size,
-                warning = PRONUNCIATIONS_EXPORT_WARNING.takeIf { pronunciationsUnreadable }
+                warning = listOfNotNull(
+                    PRONUNCIATIONS_EXPORT_WARNING.takeIf { pronunciationsUnreadable },
+                    originalRestoreWarning(originalDownloads.failed.size),
+                    "$waitingCount $subject still waiting to sync.".takeIf { waitingCount > 0 },
+                    originalExportWarning(omittedOriginalTitles.sorted())
+                ).takeIf { it.isNotEmpty() }?.joinToString("\n")
             )
         } catch (e: CancellationException) {
             throw e
@@ -701,7 +738,8 @@ class SyncRepository(
          * The first batch's summary. Later batches re-merge the same manifest,
          * so absorbing each one would count every work again.
          */
-        val summary: BackupRestoreSummary
+        val summary: BackupRestoreSummary,
+        val originals: OriginalDownloads
     )
 
     /**
@@ -799,64 +837,97 @@ class SyncRepository(
             fontFiles.clear()
         } while (next < manifest.works.size)
 
-        importOriginals(syncDir, manifest)
-        return ImportOutcome(complete && pendingFonts.isEmpty(), pendingFonts, manifestSummary)
+        val originals = importOriginals(syncDir, manifest)
+        return ImportOutcome(
+            complete && pendingFonts.isEmpty() && originals.unavailable.isEmpty(),
+            pendingFonts, manifestSummary, originals
+        )
     }
 
-    /**
-     * What this device lacks from the folder's `Originals`, for the works [manifest] lists: an
-     * original, when it holds none (iOS `readChangedRemoteAssets`, its last loop), and a
-     * conversion record, when it holds the original without one. A cloud folder delivers files
-     * in any order, so a record can arrive a sync after its original; taken only together with
-     * its original, as it was, it was then never taken.
-     *
-     * The restore attaches a late record only if the folder's original is the same file as the
-     * local one, so that original is read again for the comparison, and only when its size
-     * already matches. An original this device does not take is not at risk: the prune keeps
-     * every listed work's originals, held here or not.
-     */
-    private suspend fun importOriginals(syncDir: DocumentFile, manifest: KudosBackupManifest) {
-        val directory = syncDir.findFile(BackupPaths.ORIGINALS_DIRECTORY) ?: return
-        val listed = manifest.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
-        val inFolder = linkedMapOf<String, MutableList<DocumentFile>>()
-        directory.listFiles().forEach { file ->
-            val name = file.name ?: return@forEach
-            if (name.startsWith(".")) return@forEach
-            val (workId, _) = BackupPaths.parseOriginalFileName(name) ?: return@forEach
-            if (workId in listed) inFolder.getOrPut(workId) { mutableListOf() }.add(file)
-        }
-        val wanted = inFolder.filter { (workId, files) ->
-            val local = workFileStore.originalFile(workId) ?: return@filter true
-            if (workFileStore.conversionRecordExists(workId)) return@filter false
-            val isRecord = { file: DocumentFile -> BackupPaths.parseOriginalFileName(file.name!!)?.second == true }
-            files.any(isRecord) && files.any { !isRecord(it) && it.length() == Files.size(local) }
-        }
+    private class OriginalDownloads {
+        val pending = mutableSetOf<String>()
+        val failed = mutableSetOf<String>()
+        val unavailable: Set<String> get() = pending + failed
+    }
 
+    private class OriginalListing(
+        val files: Map<String, DocumentFile>,
+        val groups: Map<String, BackupPaths.OriginalEntries>
+    )
+
+    private fun listOriginals(directory: DocumentFile): OriginalListing {
+        val files = directory.listFiles().mapNotNull { file -> file.name?.let { it to file } }.toMap()
+        val names = files.keys.mapNotNull { name ->
+            when {
+                name.startsWith(".") && name.endsWith(".icloud") -> name.removePrefix(".").removeSuffix(".icloud")
+                name.startsWith(".") -> null
+                else -> name
+            }
+        }.toSet()
+        return OriginalListing(files, BackupPaths.groupOriginalFiles(names))
+    }
+
+    private fun readOriginalDocument(listing: OriginalListing, name: String): ByteArray =
+        withOriginalInput(listing, name) { it.readLimitedBytes(name, BackupLimits.MAX_ENTRY_BYTES) }
+
+    private fun <T> withOriginalInput(listing: OriginalListing, name: String, read: (InputStream) -> T): T {
+        val file = listing.files[name] ?: throw IOException("Waiting for $name")
+        if (!file.isFile || file.length() > BackupLimits.MAX_ENTRY_BYTES) throw IOException("Cannot read $name")
+        return try {
+            context.contentResolver.openInputStream(file.uri)?.use(read) ?: throw IOException("Cannot read $name")
+        } catch (error: BackupError.EntryTooLarge) {
+            throw IOException(error.message, error)
+        } catch (error: SecurityException) {
+            throw IOException("Cannot read $name", error)
+        }
+    }
+
+    private suspend fun importOriginals(syncDir: DocumentFile, manifest: KudosBackupManifest): OriginalDownloads {
+        val result = OriginalDownloads()
+        val directory = syncDir.findFile(BackupPaths.ORIGINALS_DIRECTORY) ?: return result
+        val listing = listOriginals(directory)
+        val listed = manifest.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
         var batch = mutableMapOf<String, ByteArray>()
         var batchBytes = 0L
         suspend fun flush() {
             if (batch.isEmpty()) return
-            backupRepository.importOriginalFiles(manifest, batch, admit = this::folderImportStillAllowed)
+            result.failed += backupRepository.importOriginalFiles(manifest, batch, admit = this::folderImportStillAllowed)
             batch = mutableMapOf()
             batchBytes = 0L
         }
-        wanted.values.forEach { files ->
-            files.forEach { file ->
-                // The size a provider reports can be zero or unknown, so the stream is limited
-                // too (iOS `KudosBackupContents` limits the bytes it reads); the reported size
-                // still saves reading 128 MB of a file that says it is larger.
-                if (file.length() > BackupLimits.MAX_ENTRY_BYTES) return@forEach
-                val bytes = runCatching {
-                    context.contentResolver.openInputStream(file.uri)?.use {
-                        it.readLimitedBytes(file.name.orEmpty(), BackupLimits.MAX_ENTRY_BYTES)
-                    }
-                }.getOrNull() ?: return@forEach
-                batch[file.name!!] = bytes
+        listing.groups.forEach { (id, entries) ->
+            if (id !in listed) return@forEach
+            val record = try {
+                entries.record?.let { readOriginalDocument(listing, it) }
+            } catch (error: IOException) {
+                result.pending += id
+                null
+            }
+            try {
+                val incoming = WorkConversionRecord.decode(record)
+                val name = entries.documentName(id, incoming)
+                if (name == null) {
+                    val local = WorkConversionRecord.decode(workFileStore.readConversionRecord(id))
+                    // A sender can refill a sidecar-only folder with its matching or newer source.
+                    if (entries.documents.isEmpty() && incoming != null && local != null &&
+                        (local == incoming || local.convertedAt > incoming.convertedAt) && workFileStore.originalExists(id)
+                    ) return@forEach
+                    throw IOException("Waiting for original of $id")
+                }
+                val bytes = readOriginalDocument(listing, name)
+                batch[name] = bytes
                 batchBytes += bytes.size
+                if (entries.record != null && record != null) {
+                    batch[entries.record] = record
+                    batchBytes += record.size
+                }
+            } catch (error: IOException) {
+                result.pending += id
             }
             if (batchBytes >= maxEpubBatchBytes) flush()
         }
         flush()
+        return result
     }
 
     /**
@@ -921,31 +992,117 @@ class SyncRepository(
     }
 
     /** Writes [bytes] as the whole of [file], and has them on disk before returning. */
-    private fun writeDurably(file: DocumentFile, bytes: ByteArray) {
+    private fun writeDurably(file: DocumentFile, bytes: ByteArray) = writeDurably(file) { it.write(bytes) }
+
+    private fun writeDurably(file: DocumentFile, write: (OutputStream) -> Unit) {
         val descriptor = context.contentResolver.openFileDescriptor(file.uri, "wt")
             ?: throw IOException("Could not open ${file.name} for writing.")
         ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
-            output.write(bytes)
+            write(output)
             output.flush()
             descriptor.fileDescriptor.sync()
         }
     }
 
-    /**
-     * Copies [local] into [dir] as [fileName] unless a file of that name and size is already
-     * there, without holding it in memory: an original can be a large PDF.
-     */
-    private fun copyIfSizeDiffers(dir: DocumentFile, fileName: String, local: Path, existing: DocumentFile?) {
-        var file = existing
-        // ponytail: size is the change signal. An original is written once and replaced only by
-        // a re-import; one re-imported at exactly the same size is not uploaded again. Compare
-        // a digest if that ever matters.
-        if (file != null && file.length() == Files.size(local)) return
-        if (file == null) file = dir.createFile("application/octet-stream", fileName)
-        val target = file ?: throw IOException("Could not create $fileName.")
-        val output = context.contentResolver.openOutputStream(target.uri, "wt")
-            ?: throw IOException("Could not write $fileName.")
-        output.use { Files.newInputStream(local).use { input -> input.copyTo(it) } }
+    private fun writeSyncOriginal(
+        directory: DocumentFile, listing: OriginalListing, id: String, files: Map<String, ByteArray>
+    ) {
+        val recordName = BackupPaths.iosConversionRecordFileName(id)
+        val name = files.keys.first { it != recordName }
+        val source = files.getValue(name)
+        val recordBytes = files[recordName]
+        val record = WorkConversionRecord.decode(recordBytes)
+        val previous = listing.groups[id]
+        val previousRecordName = previous?.record
+        val previousRecordBytes = previousRecordName?.let { readOriginalDocument(listing, it) }
+        val previousRecord = WorkConversionRecord.decode(previousRecordBytes)
+        // Sync-down can have read an older revision of the folder.
+        if (previousRecord != null && record != null && previousRecord.convertedAt > record.convertedAt) return
+        val previousName = previous?.documentName(id, previousRecord)
+        if (previousName == null && !previous?.documents.isNullOrEmpty()) throw IOException("Ambiguous original for $id")
+        val isNewer = previousRecord != null && record != null && record.convertedAt > previousRecord.convertedAt
+
+        fun stillHasExpectedRecord(): Boolean {
+            if (previousRecordName == null || previousRecordBytes == null) return true
+            return readOriginalDocument(listing, previousRecordName).contentEquals(previousRecordBytes)
+        }
+        if (previousName != null && withOriginalInput(listing, previousName) { it.hasExactly(source) }) {
+            if (recordBytes != null && (previousRecordBytes == null || isNewer)) {
+                if (!stillHasExpectedRecord()) return
+                val recordWrite = OriginalWrite(previousRecordName ?: recordName, recordBytes, previousRecordBytes)
+                writeOriginalPair(directory, listing, record = recordWrite)
+            }
+            return
+        }
+        val canRefill = previousName == null && record != null && record == previousRecord
+        if (previous != null && !isNewer && !canRefill) throw IOException("Cannot order originals for $id")
+        val destination = previousName?.takeIf { it.equals(name, ignoreCase = true) } ?: name
+        val recordWrite = recordBytes?.takeUnless { previousRecordBytes?.contentEquals(it) == true }?.let {
+            OriginalWrite(previousRecordName ?: recordName, it, previousRecordBytes)
+        }
+        if (!stillHasExpectedRecord()) return
+        writeOriginalPair(
+            directory, listing,
+            source = OriginalWrite(destination, source, null),
+            record = recordWrite,
+            obsoleteSource = previousName?.takeIf { it != destination }?.let(listing.files::getValue),
+            canWriteSource = ::stillHasExpectedRecord
+        )
+    }
+
+    private data class OriginalWrite(val name: String, val bytes: ByteArray, val previous: ByteArray?)
+
+    /** SAF has no atomic replace. Restore touched documents if publishing either half fails. */
+    private fun writeOriginalPair(
+        directory: DocumentFile,
+        listing: OriginalListing,
+        source: OriginalWrite? = null,
+        record: OriginalWrite? = null,
+        obsoleteSource: DocumentFile? = null,
+        canWriteSource: () -> Boolean = { true }
+    ) {
+        val undo = mutableListOf<() -> Unit>()
+        val stagedCopies = mutableListOf<Path>()
+        fun write(asset: OriginalWrite, canWrite: () -> Boolean = { true }) {
+            val (name, bytes, previous) = asset
+            if (previous?.contentEquals(bytes) == true) return
+            val existing = listing.files[name]
+            val staged = if (existing != null && previous == null) {
+                // A PDF can be large. Keep rollback bytes on disk, not beside the new source in memory.
+                Files.createTempFile(context.cacheDir.toPath(), ".original-sync-", ".tmp").also { path ->
+                    stagedCopies.add(path)
+                    withOriginalInput(listing, name) { input ->
+                        Files.newOutputStream(path).use { input.copyLimitedTo(it, name, BackupLimits.MAX_ENTRY_BYTES) }
+                    }
+                    if (Files.newInputStream(path).use { it.hasExactly(bytes) }) return
+                }
+            } else null
+            if (!canWrite()) throw IOException("Conversion record changed while preparing $name")
+            val target = existing ?: directory.createFile("application/octet-stream", name)
+                ?: throw IOException("Could not create $name")
+            undo += {
+                if (existing == null) {
+                    if (!target.delete()) throw IOException("Could not remove $name")
+                } else if (previous != null) {
+                    writeDurably(target, previous)
+                } else if (staged != null) {
+                    writeDurably(target) { output -> Files.newInputStream(staged).use { it.copyTo(output) } }
+                }
+            }
+            writeDurably(target, bytes)
+        }
+        try {
+            source?.let { write(it, canWriteSource) }
+            record?.let { write(it) }
+            if (obsoleteSource != null && !obsoleteSource.delete()) throw IOException("Could not remove old original")
+        } catch (error: IOException) {
+            undo.asReversed().forEach { restore ->
+                runCatching(restore).onFailure(error::addSuppressed)
+            }
+            throw error
+        } finally {
+            stagedCopies.forEach { runCatching { Files.deleteIfExists(it) } }
+        }
     }
 
     /**
@@ -957,7 +1114,9 @@ class SyncRepository(
         directory.listFiles().forEach { file ->
             val name = file.name ?: return@forEach
             if (name.startsWith(".")) return@forEach
-            val (workId, _) = BackupPaths.parseOriginalFileName(name) ?: return@forEach
+            val (workId, isRecord) = BackupPaths.parseOriginalFileName(name) ?: return@forEach
+            // Legacy suffixed files can be restored, but iOS only prunes canonical paths.
+            if (!isRecord && !name.substringBeforeLast('.').equals(workId, ignoreCase = true)) return@forEach
             if (workId !in keepingWorkIds) file.delete()
         }
     }
@@ -1093,6 +1252,11 @@ sealed interface SyncResult {
 
 internal fun InputStream.readLimitedBytes(path: String, limit: Long): ByteArray {
     val output = ByteArrayOutputStream()
+    copyLimitedTo(output, path, limit)
+    return output.toByteArray()
+}
+
+private fun InputStream.copyLimitedTo(output: OutputStream, path: String, limit: Long) {
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     var total = 0L
     while (true) {
@@ -1104,7 +1268,6 @@ internal fun InputStream.readLimitedBytes(path: String, limit: Long): ByteArray 
         }
         output.write(buffer, 0, count)
     }
-    return output.toByteArray()
 }
 
 /** True when the stream holds exactly [expected], read in blocks. */

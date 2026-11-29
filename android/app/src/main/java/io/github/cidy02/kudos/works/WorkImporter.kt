@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.works
 
+import io.github.cidy02.kudos.backup.readLimitedBytes
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.files.FileWriteResult
 import io.github.cidy02.kudos.files.ImportedFileFormat
@@ -13,8 +14,15 @@ import io.github.cidy02.kudos.network.ao3.work.AO3EpubDownloader
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadata
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import java.util.Locale
+import java.util.zip.ZipFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 sealed interface WorkImportResult {
     data class Success(val work: SavedWork) : WorkImportResult
@@ -27,7 +35,10 @@ class WorkImporter(
     private val downloader: AO3EpubDownloader,
     private val fileStore: WorkFileStore,
     private val cacheDir: File,
-    private val merger: WorkMetadataMerger = WorkMetadataMerger()
+    private val merger: WorkMetadataMerger = WorkMetadataMerger(),
+    private val originalPreservationMessage: () -> String = {
+        "Kudos couldn't keep a copy of the original file, so it didn't import it. Check free space and try again."
+    }
 ) {
     private val pdfConverter get() = io.github.cidy02.kudos.works.converters.PDFWorkConverter(cacheDir)
 
@@ -233,11 +244,40 @@ class WorkImporter(
             )
         }
 
-        val title = titleFromDisplayName(displayName)
-
-        // Sniff the real format rather than trusting the extension: files that
-        // travel through Discord/Reddit arrive renamed (`fic.epub.zip`).
+        // Sniff the real format rather than trusting the extension (for example fic.epub.zip).
         val format = ImportedFileFormat.sniff(bytes, displayName)
+        if (format == ImportedFileFormat.EPUB) return importLocalDocument(displayName, bytes, format, downloadedAt)
+        if (!format.isConvertible) {
+            return WorkImportResult.Failure(null, AO3Error.Validation(unsupportedMessage(format, displayName)))
+        }
+
+        return withContext(Dispatchers.IO) {
+            val staged = try {
+                fileStore.stageOriginal(bytes)
+            } catch (error: IOException) {
+                return@withContext originalPreservationFailure(error)
+            }
+            try {
+                val stagedBytes = try {
+                    Files.readAllBytes(staged)
+                } catch (error: IOException) {
+                    return@withContext originalPreservationFailure(error)
+                }
+                importLocalDocument(displayName, stagedBytes, format, downloadedAt, staged)
+            } finally {
+                fileStore.discardStagedOriginal(staged)
+            }
+        }
+    }
+
+    private suspend fun importLocalDocument(
+        displayName: String?,
+        bytes: ByteArray,
+        format: ImportedFileFormat,
+        downloadedAt: Instant,
+        staged: Path? = null
+    ): WorkImportResult {
+        val title = titleFromDisplayName(displayName)
         val finalBytes = when (format) {
             ImportedFileFormat.EPUB -> bytes
             ImportedFileFormat.PDF ->
@@ -336,25 +376,73 @@ class WorkImporter(
             work = epubMetadata.applyTo(work, fillOnly = false).withImportedAo3Ids()
         }
 
-        // Converted imports keep their source so "Rebuild from Original" can re-run
-        // a newer converter later. A plain EPUB import has nothing to rebuild from.
-        if (format != ImportedFileFormat.EPUB) {
-            fileStore.writeOriginal(work.id, format.name.lowercase(Locale.ROOT), bytes)
+        if (staged != null) {
+            return saveConvertedImport(work.withImportedAo3Ids(), finalBytes, staged, format, displayName ?: title)
         }
-
         return when (val write = fileStore.writeWorkEpub(work.id, finalBytes)) {
-            is FileWriteResult.Failure -> WorkImportResult.Failure(
-                work,
-                AO3Error.Validation(write.message)
-            )
-            is FileWriteResult.Success -> {
-                val saved = workRepository.upsert(work)
-                if (format != ImportedFileFormat.EPUB) {
-                    recordConversion(saved.id, format, displayName ?: title)
-                }
-                WorkImportResult.Success(saved)
-            }
+            is FileWriteResult.Failure -> WorkImportResult.Failure(work, AO3Error.Validation(write.message))
+            is FileWriteResult.Success -> WorkImportResult.Success(workRepository.upsert(work))
         }
+    }
+
+    private suspend fun saveConvertedImport(
+        imported: SavedWork, epub: ByteArray, staged: Path, format: ImportedFileFormat, name: String
+    ): WorkImportResult {
+        return try {
+            fileStore.withFileUndo { undo ->
+                workRepository.withImportTransaction {
+                    val duplicate = WorkIdentityIndex.findImportedEpub(
+                        imported.sourceUrl, imported.title, imported.author, epub.size.toLong(),
+                        workRepository::listWorksForIdentity, fileStore::workEpubSize
+                    )
+                    val workId = duplicate?.id ?: imported.id
+                    val replacesEpub = duplicate?.hasEpub != true || !fileStore.workEpubExists(workId)
+                    val record = WorkConversionRecord(
+                        converterVersion = if (replacesEpub) WorkConversionRecord.CURRENT_VERSION else 0,
+                        format = WorkConversionRecord.formatName(format),
+                        originalFileName = name,
+                        convertedAt = WorkConversionRecord.appleDate(workRepository.currentInstant()),
+                        converterPlatform = "android"
+                    )
+                    try {
+                        fileStore.installOriginal(workId, record.originalPathExtension, staged, record.encode(), undo)
+                    } catch (error: IOException) {
+                        throw OriginalPreservationException(error)
+                    }
+
+                    if (replacesEpub) {
+                        undo.beforeWrite(fileStore.workEpubPath(workId), keepInPlace = true)
+                        val write = fileStore.writeWorkEpub(workId, epub)
+                        if (write is FileWriteResult.Failure) throw IOException(write.message, write.cause)
+                    }
+                    val existing = duplicate?.let {
+                        if (it.isDeleted) workRepository.restoreFromRecentlyDeleted(workId) else it
+                    }
+                    val work = existing?.copy(
+                        isSaved = true,
+                        hasEpub = true,
+                        remoteEpubPending = false,
+                        downloadedAt = existing.downloadedAt ?: imported.downloadedAt,
+                        lastModifiedAt = workRepository.currentInstant()
+                    ) ?: imported
+                    WorkImportResult.Success(workRepository.upsert(work))
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: OriginalPreservationException) {
+            originalPreservationFailure(error)
+        } catch (error: Exception) {
+            android.util.Log.w("WorkImporter", "Could not save the converted import", error)
+            WorkImportResult.Failure(null, AO3Error.Validation("Could not save the imported work."))
+        }
+    }
+
+    private class OriginalPreservationException(cause: IOException) : IOException(cause)
+
+    private fun originalPreservationFailure(cause: IOException): WorkImportResult.Failure {
+        android.util.Log.w("WorkImporter", "Couldn't preserve the original import", cause)
+        return WorkImportResult.Failure(null, AO3Error.Validation(originalPreservationMessage()))
     }
 
     /**
@@ -364,16 +452,44 @@ class WorkImporter(
     suspend fun canRebuildFromOriginal(work: SavedWork): Boolean =
         fileStore.originalExists(work.id)
 
+    /** Older conversions may have lost both the original and its record. */
+    internal suspend fun shouldShowMissingOriginal(work: SavedWork): Boolean = withContext(Dispatchers.IO) {
+        !fileStore.originalExists(work.id) &&
+            (WorkConversionRecord.decode(fileStore.readConversionRecord(work.id)) != null || hasConvertedPackage(work.id))
+    }
+
+    private fun hasConvertedPackage(workId: String): Boolean = runCatching {
+        ZipFile(fileStore.workEpubPath(workId).toFile()).use { zip ->
+            fun read(name: String): String? = zip.getEntry(name)?.let { entry ->
+                zip.getInputStream(entry).use { it.readLimitedBytes(name, 128 * 1024L).decodeToString() }
+            }
+            val container = read("META-INF/container.xml") ?: return@use false
+            val packagePath = "OEBPS/content.opf"
+            if (!container.contains("full-path=\"$packagePath\"")) return@use false
+            val opf = read(packagePath) ?: return@use false
+            val iosConversion = zip.getEntry("OEBPS/nav.xhtml") != null &&
+                zip.getEntry("OEBPS/chapter-1.xhtml") != null && opf.contains("unique-identifier=\"bookid\"") &&
+                opf.contains("<item id=\"nav\" href=\"nav.xhtml\"") &&
+                opf.contains("<item id=\"chapter-1\" href=\"chapter-1.xhtml\"")
+            val androidConversion = zip.getEntry("OEBPS/content.html") != null &&
+                zip.getEntry("OEBPS/toc.ncx") != null && opf.contains("unique-identifier=\"pub-id\"") &&
+                opf.contains("<dc:identifier id=\"pub-id\">urn:uuid:12345</dc:identifier>") &&
+                opf.contains("<item id=\"content\" href=\"content.html\"")
+            iosConversion || androidConversion
+        }
+    }.getOrDefault(false)
+
     suspend fun conversionIsStale(work: SavedWork): Boolean =
         canRebuildFromOriginal(work) && WorkConversionRecord.isStale(
             WorkConversionRecord.decode(fileStore.readConversionRecord(work.id))
         )
 
     private suspend fun recordConversion(workId: String, format: ImportedFileFormat, originalName: String) {
-        // Best effort, like iOS: a missing stamp leaves a readable EPUB eligible for rebuilding.
+        // A rebuild already has a preserved source. Refresh only its conversion stamp.
         fileStore.writeConversionRecord(workId, WorkConversionRecord(
             format = WorkConversionRecord.formatName(format),
             originalFileName = originalName,
+            convertedAt = WorkConversionRecord.appleDate(workRepository.currentInstant()),
             converterPlatform = "android"
         ).encode())
     }

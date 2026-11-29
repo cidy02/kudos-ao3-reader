@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="original_import_preservation_failed">Kudos couldn\'t keep a copy of the original file, so it didn\'t import it. Check free space and try again.</string>
+</resources>

@@ -143,6 +143,41 @@ class OriginalsRoundTripTest {
         assertArrayEquals(RECORD, target.workFiles.readConversionRecord(WORK))
     }
 
+    @Test
+    fun backupNamesTheMissingOriginalAndExportsTheOtherOne() = runTest {
+        val source = deviceWithAnOriginal()
+        source.database.workDao().upsert(
+            SavedWork(id = WORK_HERE, title = "Missing Source", author = "Author", isSaved = true).toEntity()
+        )
+        source.workFiles.writeConversionRecord(WORK_HERE, RECORD)
+
+        val export = source.repository.exportV2Zip()
+
+        assertTrue(export.toUserMessage().contains("1 original file couldn't be included.\n• Missing Source"))
+        val entries = entryNames(export.bytes)
+        assertTrue("Originals/${WORK.uppercase()}.pdf" in entries)
+        assertFalse("Originals/${WORK_HERE.uppercase()}.conversion.json" in entries)
+    }
+
+    @Test
+    fun failedOriginalRestoreReportsTheFailureAndTheSameArchiveCanRetry() = runTest {
+        val archive = deviceWithAnOriginal().repository.exportV2ZipBytes()
+        val target = device()
+        val blockedRecord = target.workFiles.conversionRecordPath(WORK)
+        Files.createDirectories(blockedRecord)
+
+        val restore = target.repository.importV2ZipBytes(archive, BackupImportMode.MERGE)
+
+        assertTrue(restore.toUserMessage().contains("1 original couldn't be restored."))
+        assertTrue(target.database.workDao().getById(WORK) != null)
+        assertFalse(target.workFiles.originalExists(WORK))
+        Files.delete(blockedRecord)
+        val retry = target.repository.importV2ZipBytes(archive, BackupImportMode.MERGE)
+        assertFalse(retry.toUserMessage().contains("couldn't be restored"))
+        assertArrayEquals(PDF, target.workFiles.readOriginal(WORK)?.second)
+        assertArrayEquals(RECORD, target.workFiles.readConversionRecord(WORK))
+    }
+
     private suspend fun deviceWithAnOriginal() = device().apply {
         seedWork(WORK)
         workFiles.writeOriginal(WORK, "pdf", PDF)

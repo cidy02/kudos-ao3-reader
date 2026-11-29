@@ -31,6 +31,9 @@ import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3Result
 import io.github.cidy02.kudos.network.ao3.work.WorkTagsRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -265,6 +268,13 @@ class WorkRepository(
     suspend fun findBySourceUrl(sourceUrl: String): SavedWork? {
         if (sourceUrl.isBlank()) return null
         return workDao.getBySourceUrl(sourceUrl)?.toDomain()?.let { decorate(it) }
+    }
+
+    internal suspend fun <T> withImportTransaction(action: suspend () -> T): T {
+        currentCoroutineContext().ensureActive()
+        // Once the original moves into place, let the transaction report its commit
+        // before cancellation can send the file undo down the failure path.
+        return withContext(NonCancellable) { database.withTransaction(action) }
     }
 
     suspend fun upsert(work: SavedWork): SavedWork {
