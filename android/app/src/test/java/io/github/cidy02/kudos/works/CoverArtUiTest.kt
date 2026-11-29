@@ -284,7 +284,8 @@ class CoverArtUiTest {
             compose.onNodeWithTag(WORK_DETAIL_COVER_SECTION_TAG).assertDoesNotExist()
             compose.onNodeWithTag(EMBEDDED_COVER_ART_IMAGE_TAG, useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("workDetailGeneratedCover", useUnmergedTree = true).assertExists()
-            androidx.test.espresso.Espresso.pressBack()
+            // The menu stays open (Espresso, which could press Back, is not a test dependency here); step 2 opens
+            // it again for the work with art, and its items follow the shown work.
 
             fun openCoverChoices() {
                 compose.onNodeWithContentDescription("More actions").performClick()
