@@ -201,6 +201,32 @@ class WorkReadingCopyTest {
         assertEquals(0, downloads)
     }
 
+    // iOS WorkReconversion keeps the source's convertedAt on a rebuild (its date orders originals across
+    // devices); a legacy original without a record takes the work's dateAdded. A rebuild stamped "now"
+    // would make an old original look newer than a correction another device made in the meantime.
+    @Test fun rebuildingKeepsTheOriginalsConversionDate() = runBlocking {
+        val added = java.time.Instant.parse("2026-03-01T10:00:00Z")
+        val work = works.upsert(SavedWork(title = "Import", author = "A", dateAdded = added))
+        store.writeOriginal(work.id, "txt", "The original text.".toByteArray())
+        val converted = WorkConversionRecord.appleDate(java.time.Instant.parse("2026-04-02T08:30:00Z"))
+        store.writeConversionRecord(work.id, WorkConversionRecord(
+            converterVersion = 0, format = "plainText", originalFileName = "story.txt",
+            convertedAt = converted, converterPlatform = "android"
+        ).encode())
+        importer.rebuildFromOriginal(work) as WorkImportResult.Success
+        val rebuilt = WorkConversionRecord.decode(store.readConversionRecord(work.id))!!
+        assertEquals(converted, rebuilt.convertedAt, 0.0)
+        assertEquals(WorkConversionRecord.CURRENT_VERSION, rebuilt.converterVersion)
+        assertEquals("story.txt", rebuilt.originalFileName)
+
+        val legacy = works.upsert(SavedWork(title = "Legacy", author = "A", dateAdded = added))
+        store.writeOriginal(legacy.id, "txt", "Older text.".toByteArray())
+        importer.rebuildFromOriginal(legacy) as WorkImportResult.Success
+        assertEquals(WorkConversionRecord.appleDate(added),
+            WorkConversionRecord.decode(store.readConversionRecord(legacy.id))!!.convertedAt, 0.0)
+        assertEquals(0, downloads)
+    }
+
     @Test fun foreignConverterRecordsNeverOfferAnAutomaticRebuild() = runBlocking {
         val work = works.upsert(SavedWork(title = "Shared import", author = "A"))
         store.writeOriginal(work.id, "txt", "The original text.".toByteArray())
