@@ -7,7 +7,6 @@ import io.github.cidy02.kudos.library.LibraryFilterState
 import io.github.cidy02.kudos.library.LibraryQuery
 import io.github.cidy02.kudos.library.LibrarySnapshot
 import io.github.cidy02.kudos.library.LibrarySort
-import java.time.Instant
 
 data class HomeDashboardState(
     val loading: Boolean = true,
@@ -68,13 +67,8 @@ object HomeDashboard {
      * Apple `HomeSectionKind.recentlyUpdated` parity.
      */
     fun recentlyUpdated(items: List<LibraryDisplayItem>): List<LibraryDisplayItem> {
-        return items
-            .filter { it.item.work.hasUpdate }
-            .sortedWith(
-                compareByDescending<LibraryDisplayItem> {
-                    it.item.work.lastUpdateCheck ?: Instant.EPOCH
-                }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.item.work.title }
-                    .thenBy { it.item.work.id }
-            )
+        val byWork = items.associateBy { it.item.work }
+        return HomeSectionKind.RecentlyUpdated.works(byWork.keys.toList()) { true }
+            .map { byWork.getValue(it) }
     }
 }

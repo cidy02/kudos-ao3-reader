@@ -7,7 +7,7 @@ import java.time.Instant
  * A Home dashboard section, and the rule for which works belong in it.
  *
  * Direct port of iOS `HomeSectionKind` (`Features/Home/HomeSections.swift`).
- * The dashboard carousels cap the result; [works] itself is uncapped so the
+ * The dashboard previews cap the result; [works] itself is uncapped so the
  * "See all" screen can show the whole section.
  *
  * Subscriptions is deliberately not here: it is remote AO3 data, not SavedWorks,
@@ -21,7 +21,7 @@ enum class HomeSectionKind(val id: String, val title: String, val emptyMessage: 
     ),
     RecentlyUpdated(
         id = "recentlyUpdated",
-        title = "Recently Updated",
+        title = "New Chapters",
         emptyMessage = "None of the works in your Library has a new chapter yet."
     ),
     Favorites(
@@ -53,7 +53,11 @@ enum class HomeSectionKind(val id: String, val title: String, val emptyMessage: 
         // Works AO3 has added chapters to since the user last saw them.
         RecentlyUpdated -> from
             .filter { it.hasUpdate && !it.isQueueOnlyWork && visible(it) }
-            .sortedByDescending { it.lastUpdateCheck ?: Instant.EPOCH }
+            .sortedWith(
+                compareByDescending<SavedWork> { it.lastUpdateCheck ?: Instant.EPOCH }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                    .thenBy { it.id }
+            )
 
         // Anything actually opened, newest first.
         RecentlyOpened -> from

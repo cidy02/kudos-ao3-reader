@@ -102,7 +102,8 @@ fun QueueProgressStrip(
     palette: SubjectPalette,
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = 5.dp,
-    gap: androidx.compose.ui.unit.Dp = 3.dp
+    gap: androidx.compose.ui.unit.Dp = 3.dp,
+    fills: List<Float>? = null
 ) {
     Canvas(
         modifier
@@ -110,9 +111,9 @@ fun QueueProgressStrip(
             .height(height)
             .clip(CircleShape)
     ) {
-        val count = progress.total
+        val count = fills?.size ?: progress.total
         if (count <= 0) return@Canvas
-        val spacing = if (count > 40) 0f else gap.toPx()
+        val spacing = if (count > 40 || gap.toPx() * (count - 1) >= size.width) 0f else gap.toPx()
         val width = (size.width - spacing * (count - 1)) / count
         val radius = if (spacing == 0f) 0f else size.height / 2f
         for (index in 0 until count) {
@@ -121,7 +122,7 @@ fun QueueProgressStrip(
                 Size(width, size.height)
             )
             drawRoundRect(palette.accent.withOpacity(0.22), rect.topLeft, rect.size, CornerRadius(radius, radius))
-            val fill = when {
+            val fill = fills?.get(index) ?: when {
                 index < progress.finished -> 1f
                 index < progress.finished + progress.inProgress -> 0.45f
                 else -> 0f
