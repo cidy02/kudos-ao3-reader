@@ -70,13 +70,19 @@ fun HomeLocalWorkFrame(
     var canRebuild by remember(work.id) { mutableStateOf(false) }
     var rebuildOpen by remember(work.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    if (rebuildOpen && workImporter != null) {
+    if (rebuildOpen && !obscured && workImporter != null) {
         RebuildOriginalDialog(work, workImporter, onRebuilt = {
             scope.launch { controller.onChanged() }
         }, onDismiss = { rebuildOpen = false })
     }
-    LaunchedEffect(menuOpen, work.id) {
-        if (menuOpen && workImporter != null) {
+    LaunchedEffect(obscured) {
+        if (obscured) {
+            menuOpen = false
+            rebuildOpen = false
+        }
+    }
+    LaunchedEffect(menuOpen, obscured, work.id) {
+        if (menuOpen && !obscured && workImporter != null) {
             canRebuild = runCatching { workImporter.canRebuildFromOriginal(work) }.getOrDefault(false)
         }
     }
@@ -99,12 +105,12 @@ fun HomeLocalWorkFrame(
                 },
                 // Read and Work Details in this menu opened a work the blur was hiding, past
                 // the reveal and its device check (audit A19-6, the same on iOS).
-                onLongClick = { if (!obscured) menuOpen = true }
+                onLongClick = if (obscured) null else ({ menuOpen = true })
             )
         ) {
             content()
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        DropdownMenu(expanded = menuOpen && !obscured, onDismissRequest = { menuOpen = false }) {
             MenuItem("Read") {
                 menuOpen = false
                 onOpen(work)

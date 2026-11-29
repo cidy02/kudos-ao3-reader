@@ -98,11 +98,11 @@ data class ResumeCardModel(
         get() {
             if (postedChapters <= 0) return chapters
             val total = totalChapters ?: return "$postedChapters posted"
-            if (isOneChapter) return "One chapter"
             val unread = (progress ?: 0.0) <= 0.0
             if (total == postedChapters && unread) {
                 return "$postedChapters chapter${if (postedChapters == 1) "" else "s"}"
             }
+            if (isOneChapter) return "One chapter"
             return "$postedChapters of $total posted"
         }
 

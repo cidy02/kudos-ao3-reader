@@ -63,6 +63,7 @@ import io.github.cidy02.kudos.works.DownloadQueue
 import io.github.cidy02.kudos.works.DownloadQueueStatus
 import io.github.cidy02.kudos.works.EMBEDDED_COVER_ART_IMAGE_TAG
 import io.github.cidy02.kudos.works.WorkTags
+import io.github.cidy02.kudos.works.rememberChapterLengths
 import kotlin.math.roundToInt
 
 /** `CarouselCardMetrics`: 164 × 164√2, work corner 16, queue tile corner 12. */
@@ -128,7 +129,8 @@ fun SubjectWorkCoverCard(
     footer: String? = null,
     progress: Double? = null,
     isSelecting: Boolean = false,
-    isSelected: Boolean = false
+    isSelected: Boolean = false,
+    useChapterLengths: Boolean = false
 ) {
     val tokens = LocalKudosTokens.current
     val recipe = remember(
@@ -161,12 +163,16 @@ fun SubjectWorkCoverCard(
         saved = work.readingProgressFraction()
     )
     val accessibility = isAccessibilityFontScale()
-    val metaLine = remember(resolvedProgress, work.chapters, footer, work.wordCount) {
+    val chapterLengths = if (useChapterLengths && !obscured && resolvedProgress != null) {
+        rememberChapterLengths(work)
+    } else null
+    val metaLine = remember(resolvedProgress, work.chapters, footer, work.wordCount, chapterLengths) {
         workCoverMetaLine(
             progress = resolvedProgress,
             chapters = work.chapters,
             footer = footer,
-            words = work.wordCount
+            words = work.wordCount,
+            weights = chapterLengths?.positions?.map(Int::toDouble)
         )
     }
     val plusBadge = remember(footer) { footer?.let(::updateMarkerText) }
@@ -407,7 +413,8 @@ private fun workCoverMetaLine(
     progress: Double?,
     chapters: String,
     footer: String?,
-    words: Int
+    words: Int,
+    weights: List<Double>? = null
 ): String? {
     if (progress != null) {
         val posted = chapters.substringBefore('/').trim().toIntOrNull() ?: 0
@@ -415,7 +422,7 @@ private fun workCoverMetaLine(
         val fraction = progress.coerceIn(0.0, 1.0)
         val parts = buildList {
             if (posted > 0) {
-                val current = io.github.cidy02.kudos.ui.components.ChapterBarGeometry.readingChapter(posted, fraction, null)
+                val current = io.github.cidy02.kudos.ui.components.ChapterBarGeometry.readingChapter(posted, fraction, weights)
                 add(if (total != null) "Ch $current of $total" else "Ch $current")
             }
             add("${(fraction * 100.0).roundToInt()}%")
@@ -670,7 +677,7 @@ internal fun RevealCapsule(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(Icons.Outlined.VisibilityOff, contentDescription = null, tint = RevealCapsuleColors.ink, modifier = Modifier.size(14.dp))
-        Text("Tap to reveal", color = RevealCapsuleColors.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text("Tap to Reveal", color = RevealCapsuleColors.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
 

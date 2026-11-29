@@ -735,13 +735,18 @@ fun WorkProgressRing(
     state: String? = null,
     diameter: Dp = SubjectMetrics.ringDiameter,
     tint: Color? = null,
-    showsZeroPercent: Boolean = false
+    showsZeroPercent: Boolean = false,
+    onGradient: Boolean = false,
+    accessibilityLabel: String = "Reading progress"
 ) {
     BoxWithConstraints(
         modifier.sizeIn(maxWidth = diameter, maxHeight = diameter).aspectRatio(1f),
         contentAlignment = Alignment.Center
     ) {
-        WorkProgressRingSized(progress, state, minOf(maxWidth, maxHeight, diameter), tint, showsZeroPercent)
+        WorkProgressRingSized(
+            progress, state, minOf(maxWidth, maxHeight, diameter), tint, showsZeroPercent,
+            onGradient, accessibilityLabel
+        )
     }
 }
 
@@ -751,28 +756,32 @@ private fun WorkProgressRingSized(
     state: String?,
     diameter: Dp,
     tint: Color?,
-    showsZeroPercent: Boolean
+    showsZeroPercent: Boolean,
+    onGradient: Boolean,
+    accessibilityLabel: String
 ) {
     val modifier: Modifier = Modifier
     val tokens = LocalKudosTokens.current
     val clamped = progress.coerceIn(0.0, 1.0)
     val percent = (clamped * 100.0).roundToInt()
     val scaledStroke = diameter * (SubjectMetrics.ringStroke.value / SubjectMetrics.ringDiameter.value)
-    val stroke = if (scaledStroke < 2.5.dp) 2.5.dp else scaledStroke
-    val track = Color.Black.withOpacity(if (tokens.theme.isDarkFamily) 0.30 else 0.12)
+    val stroke = if (onGradient) 10.dp else scaledStroke.coerceAtLeast(2.5.dp)
+    val track = if (onGradient) Color.White.copy(alpha = 0.24f)
+        else Color.Black.withOpacity(if (tokens.theme.isDarkFamily) 0.30 else 0.12)
+    val labelScale = if (onGradient) diameter.value / 96f else diameter.value / SubjectMetrics.ringDiameter.value
     val progressColor = tint ?: if (tokens.theme.isDarkFamily) {
         Color.White
     } else {
         tokens.primaryInk.withOpacity(0.8)
     }
     val percentSize = with(LocalDensity.current) {
-        (diameter * (15f / SubjectMetrics.ringDiameter.value)).toSp()
+        (labelScale * (if (onGradient) 20f else 15f)).dp.toSp()
     }
     val stateSize = with(LocalDensity.current) {
-        (diameter * (8f / SubjectMetrics.ringDiameter.value)).toSp()
+        (labelScale * (if (onGradient) 11f else 8f)).dp.toSp()
     }
     val stateTracking = with(LocalDensity.current) {
-        (diameter * (0.09f * 8f / SubjectMetrics.ringDiameter.value)).toSp()
+        (labelScale * 0.72f).dp.toSp()
     }
     val spoken = when {
         state != null -> "$percent percent, $state"
@@ -787,7 +796,7 @@ private fun WorkProgressRingSized(
             .sizeIn(maxWidth = diameter, maxHeight = diameter)
             .aspectRatio(1f)
             .semantics {
-                contentDescription = "Reading progress"
+                contentDescription = accessibilityLabel
                 stateDescription = spoken
             },
         contentAlignment = Alignment.Center
@@ -830,7 +839,7 @@ private fun WorkProgressRingSized(
             if (state != null) {
                 Text(
                     text = state.uppercase(),
-                    color = tokens.secondaryInk,
+                    color = if (onGradient) Color.White else tokens.secondaryInk,
                     fontSize = stateSize,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = stateTracking,

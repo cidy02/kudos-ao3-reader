@@ -202,7 +202,12 @@ fun AppNavHost(
                 onOpenLibrary = { navController.navigate(Routes.Library) },
                 onOpenBrowse = { navController.navigate(Routes.Browse) },
                 onOpenSection = { kind, isSelecting, selection ->
-                    navController.navigate(Routes.homeSection(kind.id, isSelecting, selection))
+                    if (kind == io.github.cidy02.kudos.home.HomeSectionKind.ReadingNow) {
+                        navController.navigateShellRoot(Routes.Library)
+                        navController.navigate(Routes.librarySection(kind.id)) { launchSingleTop = true }
+                    } else {
+                        navController.navigate(Routes.homeSection(kind.id, isSelecting, selection))
+                    }
                 },
                 onOpenComments = { workId ->
                     navController.navigate(Routes.comments(workId))
