@@ -3,6 +3,8 @@ package io.github.cidy02.kudos.account
 import io.github.cidy02.kudos.ui.subject.SubjectSkeletonList
 import androidx.compose.foundation.combinedClickable
 
+import io.github.cidy02.kudos.ui.components.GeneratedCoverRecipe
+import io.github.cidy02.kudos.ui.subject.SubjectRemoteCoverCard
 import io.github.cidy02.kudos.ui.subject.SubjectWorkCoverCard
 import io.github.cidy02.kudos.library.readingProgressFraction
 import io.github.cidy02.kudos.ui.components.rememberStoredChoice
@@ -1330,6 +1332,7 @@ internal fun SubscriptionsBrowser(
                             expandAll = expandAll,
                             palette = palette,
                             newLabel = SubscriptionWatermarks.newChaptersLabel(work.remote, watermarks),
+                            newChapterCount = SubscriptionWatermarks.newChapterCount(work.remote, watermarks),
                             onOpenWork = onOpenWork,
                             unsubscribePath = unsubscribePaths[work.remote.id],
                             busyPath = busyPath,
@@ -1348,6 +1351,7 @@ internal fun SubscriptionsBrowser(
                                 expandAll = expandAll,
                                 palette = palette,
                                 newLabel = null,
+                                newChapterCount = 0,
                                 onOpenWork = onOpenWork,
                                 unsubscribePath = unsubscribePaths[work.remote.id],
                                 busyPath = busyPath,
@@ -1362,6 +1366,7 @@ internal fun SubscriptionsBrowser(
                             expandAll = expandAll,
                             palette = palette,
                             newLabel = SubscriptionWatermarks.newChaptersLabel(work.remote, watermarks),
+                            newChapterCount = SubscriptionWatermarks.newChapterCount(work.remote, watermarks),
                             onOpenWork = onOpenWork,
                             unsubscribePath = unsubscribePaths[work.remote.id],
                             busyPath = busyPath,
@@ -1484,6 +1489,7 @@ private fun SubscriptionWorkRow(
     expandAll: Boolean,
     palette: SubjectPalette,
     newLabel: String?,
+    newChapterCount: Int = 0,
     onOpenWork: (AO3WorkSummary) -> Unit,
     unsubscribePath: String?,
     busyPath: String?,
@@ -1494,7 +1500,13 @@ private fun SubscriptionWorkRow(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        PairedWorkRow(work = work, expandAll = expandAll, onOpenWork = onOpenWork, ledger = true)
+        PairedWorkRow(
+            work = work,
+            expandAll = expandAll,
+            onOpenWork = onOpenWork,
+            ledger = true,
+            newChapterCount = newChapterCount
+        )
 
         // A row that wraps: at twice the text size "2 chapters new" left the button
         // "Unsubscri…". There the button goes under the words.
@@ -1644,8 +1656,19 @@ private fun CompactWorkCovers(
                     io.github.cidy02.kudos.ui.components.RemoteWorkActionFrame(work.remote, environment, onOpenWork) {
                         matched, hidden, click, longClick ->
                         Box(Modifier.combinedClickable(onClick = click, onLongClick = longClick)) {
-                            SubjectWorkCoverCard(work = matched ?: work.remote.coverFace(), obscured = hidden,
-                                downloadFraction = null, progress = matched?.readingProgressFraction())
+                            if (matched != null) {
+                                SubjectWorkCoverCard(
+                                    work = matched,
+                                    obscured = hidden,
+                                    downloadFraction = null,
+                                    progress = matched.readingProgressFraction()
+                                )
+                            } else {
+                                SubjectRemoteCoverCard(
+                                    summary = work.remote,
+                                    obscured = hidden
+                                )
+                            }
                         }
                     }
                 } else Box(
@@ -1654,12 +1677,19 @@ private fun CompactWorkCovers(
                     }
                 ) {
                     // The saved copy's own cover, with its place in it; else one drawn from AO3's blurb.
-                    SubjectWorkCoverCard(
-                        work = local ?: work.remote.coverFace(),
-                        obscured = obscured,
-                        downloadFraction = null,
-                        progress = local?.readingProgressFraction()
-                    )
+                    if (local != null) {
+                        SubjectWorkCoverCard(
+                            work = local,
+                            obscured = obscured,
+                            downloadFraction = null,
+                            progress = local.readingProgressFraction()
+                        )
+                    } else {
+                        SubjectRemoteCoverCard(
+                            summary = work.remote,
+                            obscured = obscured
+                        )
+                    }
                 }
                 footer?.invoke(work)
             }
@@ -1673,11 +1703,20 @@ internal fun AO3WorkSummary.coverFace() = SavedWork(
     id = "ao3-$id",
     title = title,
     author = if (authors.any { it.isNotBlank() }) authorText else "",
+    hasEpub = false,
     rating = rating,
     isComplete = isComplete == true,
+    wordCount = wordCount ?: 0,
+    chapters = chapters,
+    seriesPosition = seriesPosition ?: 0,
+    seriesUrl = seriesUrl.orEmpty(),
+    ao3SeriesID = seriesUrl?.let(GeneratedCoverRecipe::parseAo3SeriesId)?.toInt(),
+    ao3WorkID = id.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt(),
     workFandoms = fandoms.filter { it.isNotBlank() },
     workCategories = categories,
-    workWarnings = warnings
+    workWarnings = warnings,
+    workFreeforms = freeforms,
+    workTagsFetched = true
 )
 
 /**
@@ -1735,6 +1774,7 @@ private fun PairedWorkRow(
     ledger: Boolean = false,
     /** This row's bookmark, on the Bookmarks list. */
     bookmark: AO3AuthorBookmark? = null,
+    newChapterCount: Int = 0,
     /** Drawn last inside the ledger card; told whether the row is blurred. */
     footer: (@Composable (obscured: Boolean) -> Unit)? = null
 ) {
@@ -1743,6 +1783,7 @@ private fun PairedWorkRow(
         val matched = environment.index.findMatch(work.remote)
         val obscured = matched != null && environment.visibility(matched) == LibraryPrivacyVisibility.Obscured
         EnrichingWorkRow(work.remote, expandAll, onOpenWork, ledger, bookmark,
+            newChapterCount = newChapterCount,
             footer = footer?.let { { it(obscured) } })
         return
     }
@@ -1769,7 +1810,7 @@ private fun PairedWorkRow(
         }
     } else {
         EnrichingWorkRow(work = work.remote, expandAll = expandAll, onOpenWork = onOpenWork, ledger = ledger,
-            bookmark = bookmark, footer = footer?.let { { it(false) } })
+            bookmark = bookmark, newChapterCount = newChapterCount, footer = footer?.let { { it(false) } })
     }
 }
 
@@ -1780,6 +1821,7 @@ private fun EnrichingWorkRow(
     onOpenWork: (AO3WorkSummary) -> Unit,
     ledger: Boolean = false,
     bookmark: AO3AuthorBookmark? = null,
+    newChapterCount: Int = 0,
     footer: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -1802,7 +1844,8 @@ private fun EnrichingWorkRow(
         ledger = ledger || bookmark != null,
         footer = footer,
         // A work not in the Library draws its bookmark inside the one card (iOS 1q).
-        bookmark = bookmark?.asLedgerBookmark()
+        bookmark = bookmark?.asLedgerBookmark(),
+        newChapterCount = newChapterCount
     )
 }
 

@@ -186,11 +186,17 @@ fun SavedWork.toBackupWork(
         dateUpdated = dateUpdated,
         ao3SeriesID = ao3SeriesID,
         ao3WorkID = ao3WorkID,
-        assetIdentifier = assetIdentifier.ifBlank { null }
+        assetIdentifier = assetIdentifier.ifBlank { null },
+        coverArtPreference = coverArtPreferenceRaw,
+        coverArtPreferenceChangedAt = coverArtPreferenceChangedAt?.let(BackupValidator::formatInstant)
     )
 }
 
-fun BackupWork.toSavedWork(hasEpub: Boolean, exportedAt: Instant? = null): SavedWork {
+fun BackupWork.toSavedWork(
+    hasEpub: Boolean,
+    exportedAt: Instant? = null,
+    now: Instant = Instant.now()
+): SavedWork {
     val added = if (dateAdded.isNotBlank()) {
         BackupValidator.parseInstant(dateAdded, "work.dateAdded", exportedAt)
     } else {
@@ -322,7 +328,13 @@ fun BackupWork.toSavedWork(hasEpub: Boolean, exportedAt: Instant? = null): Saved
         ao3WorkID = ao3WorkID,
         legacyReaderProgress = readerProgress,
         epubDigest = epubDigest.orEmpty(),
-        assetIdentifier = assetIdentifier.orEmpty()
+        assetIdentifier = assetIdentifier.orEmpty(),
+        coverArtPreferenceRaw = coverArtPreference,
+        coverArtPreferenceChangedAt = if (coverArtPreference != null) {
+            BackupValidator.parseClampedOptionalInstant(coverArtPreferenceChangedAt, now)
+        } else {
+            null
+        }
     )
 }
 
@@ -468,7 +480,8 @@ fun CoreBackupSettings.toBackupSettingsPayload(): BackupSettingsPayload {
         workSymbolPlacement = workSymbolPlacement,
         autoPreserveSmallSeriesOnSaveForLater = autoPreserveSmallSeriesOnSaveForLater,
         autoPreserveSeriesWorkThreshold = autoPreserveSeriesWorkThreshold,
-        libraryPageArrangement = libraryPageArrangement?.toJson()
+        libraryPageArrangement = libraryPageArrangement?.toJson(),
+        useEmbeddedCoverArt = useEmbeddedCoverArt
     )
 }
 
@@ -497,7 +510,8 @@ fun BackupSettingsPayload.toCoreBackupSettings(): CoreBackupSettings {
         autoPreserveSmallSeriesOnSaveForLater = autoPreserveSmallSeriesOnSaveForLater,
         autoPreserveSeriesWorkThreshold = autoPreserveSeriesWorkThreshold,
         libraryPageArrangement = io.github.cidy02.kudos.core.model.LibraryPageArrangement
-            .fromJson(libraryPageArrangement)
+            .fromJson(libraryPageArrangement),
+        useEmbeddedCoverArt = useEmbeddedCoverArt
     )
 }
 
@@ -523,23 +537,36 @@ fun ReadingQueue.toBackupReadingQueue(tagNames: List<String> = emptyList()): Bac
     )
 }
 
-fun ReadingSessionEntity.toBackupReadingSession(): BackupReadingSession = BackupReadingSession(
-    id = BackupPaths.canonicalUuid(id, "readingSession.id"),
-    workID = BackupPaths.canonicalUuid(workID, "readingSession.workID"),
-    ao3WorkID = ao3WorkID,
-    sourceURL = sourceURL,
-    workTitle = workTitle,
-    startedAt = BackupValidator.formatInstant(startedAt),
-    endedAt = BackupValidator.formatInstant(endedAt),
-    durationSeconds = durationSeconds,
-    lastSpineIndex = lastSpineIndex,
-    chapterTitle = chapterTitle,
-    endingProgress = endingProgress,
-    wordCount = wordCount,
-    chapterCountAtVisit = chapterCountAtVisit,
-    didFinish = didFinish,
-    lastModifiedAt = BackupValidator.formatInstant(lastModifiedAt)
-)
+fun ReadingSessionEntity.toBackupReadingSession(): BackupReadingSession {
+    // A sitting from before A-516/T-516 or an older build (rulesVersion 0) recorded none of
+    // these. Leave the keys out, so such an archive re-exports unchanged.
+    val recorded = rulesVersion > 0
+    return BackupReadingSession(
+        id = BackupPaths.canonicalUuid(id, "readingSession.id"),
+        workID = BackupPaths.canonicalUuid(workID, "readingSession.workID"),
+        ao3WorkID = ao3WorkID,
+        sourceURL = sourceURL,
+        workTitle = workTitle,
+        startedAt = BackupValidator.formatInstant(startedAt),
+        endedAt = BackupValidator.formatInstant(endedAt),
+        durationSeconds = durationSeconds,
+        tzOffsetSeconds = tzOffsetSeconds,
+        startProgress = startProgress,
+        startSpineIndex = startSpineIndex,
+        modeRaw = if (recorded) modeRaw else null,
+        playbackRate = playbackRate,
+        activeSeconds = activeSeconds,
+        deviceID = deviceID.ifEmpty { null },
+        rulesVersion = if (recorded) rulesVersion else null,
+        lastSpineIndex = lastSpineIndex,
+        chapterTitle = chapterTitle,
+        endingProgress = endingProgress,
+        wordCount = wordCount,
+        chapterCountAtVisit = chapterCountAtVisit,
+        didFinish = didFinish,
+        lastModifiedAt = BackupValidator.formatInstant(lastModifiedAt)
+    )
+}
 
 fun BackupReadingSession.toReadingSession(exportedAt: Instant? = null): ReadingSessionEntity {
     val started = startedAt.takeIf { it.isNotBlank() }?.let {
@@ -559,6 +586,14 @@ fun BackupReadingSession.toReadingSession(exportedAt: Instant? = null): ReadingS
         startedAt = started,
         endedAt = ended,
         durationSeconds = durationSeconds.coerceAtLeast(0.0),
+        tzOffsetSeconds = tzOffsetSeconds,
+        startProgress = startProgress,
+        startSpineIndex = startSpineIndex,
+        modeRaw = modeRaw ?: io.github.cidy02.kudos.data.local.entity.ReadingSessionMode.READ.rawValue,
+        playbackRate = playbackRate,
+        activeSeconds = activeSeconds,
+        deviceID = deviceID.orEmpty(),
+        rulesVersion = rulesVersion ?: 0,
         lastSpineIndex = lastSpineIndex,
         chapterTitle = chapterTitle,
         endingProgress = endingProgress.coerceIn(0.0, 1.0),
@@ -791,20 +826,7 @@ fun BackupTombstone.toSyncTombstone(exportedAt: Instant? = null): SyncTombstone 
         created
     }
     val type = recordTypeRaw.trim()
-    val knownTypes = setOf(
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.SAVED_WORK,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.WORK_COLLECTION,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_QUEUE,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_QUEUE_MEMBERSHIP,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.WORK_COLLECTION_MEMBERSHIP,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_ANNOTATION,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.BOOKMARK,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.SAVED_SEARCH,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_SESSION,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_FAVORITE,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.FANDOM_READ_WATERMARK
-    )
-    if (type.isEmpty() || type !in knownTypes) {
+    if (type.isEmpty() || type !in io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.KNOWN) {
         throw IllegalArgumentException("Invalid or unknown tombstone recordTypeRaw: $recordTypeRaw")
     }
     return SyncTombstone(

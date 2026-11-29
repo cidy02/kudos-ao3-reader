@@ -80,7 +80,9 @@ class KudosAppContainer(
                 KudosDatabaseMigrations.MIGRATION_10_11,
                 KudosDatabaseMigrations.MIGRATION_11_12,
                 KudosDatabaseMigrations.MIGRATION_12_13,
-                KudosDatabaseMigrations.MIGRATION_13_14
+                KudosDatabaseMigrations.MIGRATION_13_14,
+                KudosDatabaseMigrations.MIGRATION_14_15,
+                KudosDatabaseMigrations.MIGRATION_15_16
             )
             .build()
     }
@@ -140,7 +142,11 @@ class KudosAppContainer(
     }
 
     val writingDraftsRepository: io.github.cidy02.kudos.account.WritingDraftsRepository by lazy {
-        io.github.cidy02.kudos.account.WritingDraftsRepository(authenticatedClient, authRepository)
+        io.github.cidy02.kudos.account.WritingDraftsRepository(
+            authenticatedClient,
+            authRepository,
+            countsCache = accountListCountsCache
+        )
     }
 
     val accountListRepository: AccountListRepository by lazy {
@@ -195,6 +201,33 @@ class KudosAppContainer(
 
     val accountListCountsCache: AO3AccountListCountsCache by lazy {
         AO3AccountListCountsCache()
+    }
+
+    val writingTabStateStore: WritingTabStateStore by lazy {
+        SharedPreferencesWritingTabStateStore(
+            appContext.getSharedPreferences("ao3_writing_tab_state", Context.MODE_PRIVATE)
+        )
+    }
+
+    val writingTextRecovery: io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery by lazy {
+        io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery.inFilesDir(
+            appContext.filesDir.toPath()
+        ) { username ->
+            WritingTabEvents.notifyDraftSaved(username)
+        }
+    }
+
+    val writingTabController: WritingTabController by lazy {
+        WritingTabController(
+            writingStateStore = writingTabStateStore,
+            recoveryStore = writingTextRecovery,
+            countsCache = accountListCountsCache,
+            cachedHeaderForUser = { username ->
+                authorRepository.cachedDashboard(
+                    io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute(username)
+                )
+            }
+        )
     }
 
     val commentRepository: AO3CommentRepository by lazy {
@@ -292,7 +325,11 @@ class KudosAppContainer(
     }
 
     val readingLogService: ReadingLogService by lazy {
-        ReadingLogService(database.readingLogDao())
+        val prefs = appContext.getSharedPreferences("reading-log", Context.MODE_PRIVATE)
+        ReadingLogService(
+            dao = database.readingLogDao(),
+            deviceIdProvider = { ReadingLogService.deviceId(prefs) }
+        )
     }
 
     val annotationRepository: io.github.cidy02.kudos.reader.AnnotationRepository by lazy {

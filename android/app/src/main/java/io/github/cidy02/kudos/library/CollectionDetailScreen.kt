@@ -811,7 +811,7 @@ fun CollectionDetailScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CollectionWorkListItem(
+internal fun CollectionWorkListItem(
     work: SavedWork,
     collection: WorkCollection,
     displayMode: CollectionDisplayMode,
@@ -868,12 +868,13 @@ private fun CollectionWorkListItem(
                 } else {
                     // The row Home's lists draw (iOS `WorkRow.ledger`): the reading ring, the
                     // kicker and the tray. This page had a thinner copy of its own.
+                    val (chapterBarLayout, chapterProgressLabel) = io.github.cidy02.kudos.works.rememberWorkChapterBarState(work)
                     WorkLedgerRow(
                         downloadFraction = io.github.cidy02.kudos.ui.subject.rememberWorkDownloadFraction(work),
                         title = work.title,
                         author = work.author.ifBlank { "Anonymous" },
                         fandoms = work.workFandoms,
-                        metadata = HomeFacts.localWorkMetadata(work.author, work.wordCount, work.chapters)
+                        metadata = HomeFacts.localWorkFigures(work.wordCount, work.chapters)
                             .joinToString(" · "),
                         progress = work.readingProgressFraction() ?: 0.0,
                         progressState = when {
@@ -888,6 +889,7 @@ private fun CollectionWorkListItem(
                         obscured = obscured,
                         favorite = work.isFavorite,
                         selected = isSelecting && isSelected,
+                        selecting = isSelecting,
                         onClick = {
                             when {
                                 isSelecting -> onToggleSelection()
@@ -899,7 +901,9 @@ private fun CollectionWorkListItem(
                         onLongClick = {
                             // Not on a blurred work: its menu opens what the blur hides.
                             if (!isSelecting && !obscured) menuOpen = true
-                        }
+                        },
+                        chapterBarLayout = chapterBarLayout,
+                        chapterProgressLabel = chapterProgressLabel
                     )
                 }
             }

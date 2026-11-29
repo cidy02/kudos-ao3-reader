@@ -2,8 +2,9 @@ package io.github.cidy02.kudos.works.detail
 
 import androidx.compose.ui.graphics.Color
 import io.github.cidy02.kudos.ui.components.ChapterBarGeometry
-import io.github.cidy02.kudos.ui.components.ChapterBarItem
+import io.github.cidy02.kudos.ui.components.ChapterBarLayout
 import io.github.cidy02.kudos.ui.components.ChapterBarModel
+import io.github.cidy02.kudos.works.ChapterLengths
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -21,7 +22,8 @@ data class ResumeCardModel(
     val chapterName: String?,
     val newChapterCount: Int,
     val lastReadLabel: String? = null,
-    val chapterPositions: List<Int>? = null
+    val chapterPositions: List<Int>? = null,
+    val isFinished: Boolean = false
 ) {
     val progress: Double? = rawProgress?.coerceIn(0.0, 1.0)
     val chapterProgress: Double? = rawChapterProgress?.coerceIn(0.0, 1.0)
@@ -39,10 +41,15 @@ data class ResumeCardModel(
         }
 
     fun detailPrimaryTitle(fallback: String): String =
-        if (progress == null) fallback else "Resume Chapter $chapterNumber"
+        when {
+            progress == null -> fallback
+            isOneChapter -> "Resume"
+            else -> "Resume Chapter $chapterNumber"
+        }
 
     val postedChapters: Int get() = ChapterBarModel.postedChapterCount(chapters)
-    val plannedChapters: Int get() = maxOf(ChapterBarModel.totalChapterCount(chapters) ?: postedChapters, postedChapters)
+    val totalChapters: Int? get() = ChapterBarModel.totalChapterCount(chapters)?.takeIf { it >= postedChapters }
+    val isOneChapter: Boolean get() = postedChapters == 1 && totalChapters == 1
     val postedShortLabel: String
         get() = if (postedChapters > 0) {
             "$postedChapters of ${ChapterBarModel.totalChapterCount(chapters)?.toString() ?: "?"}"
@@ -75,7 +82,11 @@ data class ResumeCardModel(
     val detailChapterName: String
         get() {
             if (progress == null) return displayedChapterName
-            val raw = chapterName ?: return "Ch $chapterNumber"
+            val raw = chapterName
+            if (isOneChapter && (raw == null || CHAPTER_PREFIX_REGEX.replaceFirst(raw, "").isBlank())) {
+                return "One chapter"
+            }
+            if (raw == null) return "Ch $chapterNumber"
             if (raw.lowercase(Locale.US) in SPECIAL_CHAPTER_TITLES) return raw
             val name = CHAPTER_PREFIX_REGEX.replaceFirst(raw, "")
             return if (name.isEmpty()) "Ch $chapterNumber" else "Ch $chapterNumber, $name"
@@ -84,10 +95,10 @@ data class ResumeCardModel(
     val updateChapterValue: String
         get() = if (clampedNewChapterCount == 1) "1 new chapter" else "$clampedNewChapterCount new chapters"
 
-    fun chapterItems(lengths: ChapterLengths?): List<ChapterBarItem> = ChapterBarModel.items(
+    fun chapterBarLayout(lengths: ChapterLengths?): ChapterBarLayout = ChapterBarModel.layout(
         chapters = chapters,
         progress = progress,
-        isFinished = progress == 1.0,
+        isFinished = isFinished,
         weights = lengths?.positions,
         heights = lengths?.words,
         newChapterCount = 0

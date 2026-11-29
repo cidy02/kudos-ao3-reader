@@ -1,18 +1,20 @@
 package io.github.cidy02.kudos.works.detail
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -27,18 +29,21 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,9 +51,11 @@ import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.home.HomeFacts
 import io.github.cidy02.kudos.ui.components.AO3StatusTint
 import io.github.cidy02.kudos.ui.components.AO3TagPalette
-import io.github.cidy02.kudos.ui.components.ChapterBarRole
 import io.github.cidy02.kudos.ui.components.ChapterBarScale
 import io.github.cidy02.kudos.ui.components.ChapterBars
+import io.github.cidy02.kudos.ui.components.ChapterBarsLegend
+import io.github.cidy02.kudos.ui.components.GeneratedCoverRecipe
+import io.github.cidy02.kudos.ui.components.GeneratedCoverView
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.ReaderTheme
 import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
@@ -57,6 +64,8 @@ import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import io.github.cidy02.kudos.ui.subject.WorkReadingOrDownloadRing
 import io.github.cidy02.kudos.ui.subject.downloadDimmed
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
+import io.github.cidy02.kudos.works.ChapterLengths
+import io.github.cidy02.kudos.works.EMBEDDED_COVER_ART_IMAGE_TAG
 
 /**
  * Port of iOS `WorkWarningStatus` (`WorkStatLabel.swift:857`).
@@ -279,12 +288,18 @@ fun WorkDetailResumeCard(
     onContentsClick: () -> Unit,
     onReadAloudClick: () -> Unit,
     onUpdateDownloadClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    coverArt: ImageBitmap? = null,
+    coverRecipe: GeneratedCoverRecipe? = null
 ) {
     val accessible = isAccessibilityFontScale()
     val (startColor, endColor) = workArtGradientColors(model.fandoms, model.title)
-    val items = model.chapterItems(chapterLengths)
-    val initial = model.title.trim().firstOrNull()?.uppercaseChar()?.toString()
+    val barLayout = model.chapterBarLayout(chapterLengths)
+    val recipe = coverRecipe ?: remember(model.title, model.fandoms) {
+        GeneratedCoverRecipe.create(
+            id = null, title = model.title, author = "", fandoms = model.fandoms
+        )
+    }
     val shape = RoundedCornerShape(16.dp)
 
     Box(
@@ -296,18 +311,24 @@ fun WorkDetailResumeCard(
             .background(Brush.linearGradient(listOf(startColor, endColor)), shape)
             .border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
     ) {
-        if (initial != null) {
-            Text(
-                text = initial,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Bold,
-                fontSize = 112.sp,
-                color = Color.White.copy(alpha = 0.08f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = (-10).dp, y = 14.dp)
-                    .clearAndSetSemantics {}
-            )
+        BoxWithConstraints(Modifier.matchParentSize()) {
+            if (coverArt != null) {
+                Image(
+                    bitmap = coverArt,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().testTag(EMBEDDED_COVER_ART_IMAGE_TAG)
+                )
+            } else {
+                GeneratedCoverView(
+                    recipe = recipe,
+                    width = maxWidth,
+                    height = maxHeight,
+                    showsWords = false,
+                    cornerRadius = 0.dp
+                )
+            }
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.58f)))
         }
 
         Column(
@@ -355,24 +376,21 @@ fun WorkDetailResumeCard(
                 }
             }
 
-            if (items.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    val barsModifier = if (items.size in 1..9) {
-                        Modifier
-                            .widthIn(max = (items.size * 30).dp)
-                            .fillMaxWidth()
-                    } else {
-                        Modifier.fillMaxWidth()
-                    }
+            if (!barLayout.isEmpty) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChapterBars(
-                        items = items,
+                        layout = barLayout,
                         scale = ChapterBarScale.Card,
                         onGradient = true,
                         height = 34.dp,
-                        accessibilityLabel = model.chapterBarsLabel,
-                        modifier = barsModifier
+                        accessibilityLabel = model.chapterBarsLabel
                     )
-                    ChapterBarsLegend(hasUnposted = items.any { it.role is ChapterBarRole.NotPosted })
+                    ChapterBarsLegend(
+                        totalChapters = model.totalChapters,
+                        postedChapters = model.postedChapters,
+                        isOneChapter = model.isOneChapter,
+                        onGradient = true
+                    )
                 }
             }
 
@@ -550,78 +568,4 @@ private fun ResumeCircleAction(
             )
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChapterBarsLegend(hasUnposted: Boolean) {
-    FlowRow(
-        modifier = Modifier.clearAndSetSemantics {},
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        LegendChip(
-            swatch = {
-                Box(
-                    Modifier
-                        .size(width = 7.dp, height = 7.dp)
-                        .background(Color.White, RoundedCornerShape(1.5.dp))
-                )
-            },
-            label = "Read"
-        )
-        LegendDot()
-        LegendChip(
-            swatch = {
-                Box(
-                    Modifier
-                        .size(width = 3.dp, height = 7.dp)
-                        .background(Color.White.copy(alpha = 0.42f), RoundedCornerShape(1.dp))
-                )
-            },
-            label = "Posted"
-        )
-        if (hasUnposted) {
-            LegendDot()
-            LegendChip(
-                swatch = {
-                    Box(
-                        Modifier
-                            .size(width = 7.dp, height = 7.dp)
-                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(1.5.dp))
-                    )
-                },
-                label = "Not posted yet"
-            )
-        }
-    }
-}
-
-@Composable
-private fun LegendChip(
-    swatch: @Composable () -> Unit,
-    label: String
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        swatch()
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = Color.White.copy(alpha = 0.78f),
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun LegendDot() {
-    Text(
-        text = "·",
-        fontSize = 11.sp,
-        color = Color.White.copy(alpha = 0.6f),
-        maxLines = 1
-    )
 }

@@ -54,7 +54,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.home.HomeFacts
 import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
+import io.github.cidy02.kudos.search.LocalTagSearch
+import io.github.cidy02.kudos.ui.components.ChapterBarLayout
 import io.github.cidy02.kudos.ui.components.LocalWorkSymbolPlacement
+import io.github.cidy02.kudos.ui.components.WORK_STATUS_TRAY_TAG
+import io.github.cidy02.kudos.ui.components.WorkChapterBarLine
 import kotlinx.coroutines.launch
 
 enum class WorkSectionLayout { Shelves, Ledger }
@@ -138,6 +142,10 @@ fun WorkLedgerRow(
     title: String,
     author: String,
     fandoms: List<String>,
+    /**
+     * The figures line (words · chapters), without the author: the author is [author], on the
+     * line under the title (iOS T-509). Blank draws no figures line.
+     */
     metadata: String,
     progress: Double,
     progressState: String?,
@@ -154,12 +162,17 @@ fun WorkLedgerRow(
     modifier: Modifier = Modifier,
     downloadFraction: Double? = null,
     selecting: Boolean = false,
-    muted: Boolean = false
+    muted: Boolean = false,
+    chapterBarLayout: ChapterBarLayout? = null,
+    chapterProgressLabel: String? = null
 ) {
     val tokens = LocalKudosTokens.current
     val fontScale = LocalDensity.current.fontScale
     val accessibilityFontScale = isAccessibilityFontScale()
     val symbolPlacement = LocalWorkSymbolPlacement.current
+    // The fandom label opens that fandom, except where the card owns the tap: a hidden row
+    // reveals, a selecting row selects.
+    val openFandom = fandomOpener(interactive = !obscured && !selecting, search = LocalTagSearch.current)
     // iOS CoverArt.workHue, as every other work surface uses.
     val palette = remember(fandoms, title, tokens.theme) {
         SubjectPalette.fromHue(HomeFacts.workHue(fandoms, title), tokens.theme)
@@ -174,7 +187,7 @@ fun WorkLedgerRow(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .then(
                 if (obscured) Modifier.hiddenMatureWorkSemantics(true, selecting, selected)
-                else Modifier.semantics { contentDescription = "$title, by $author" }
+                else Modifier.semantics { contentDescription = "$title, by ${author.ifBlank { "Anonymous" }}" }
             )
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -197,29 +210,50 @@ fun WorkLedgerRow(
                             .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        SubjectKicker(
-                            text = HomeFacts.primaryFandom(fandoms) ?: "Library",
-                            palette = palette,
-                            trailingCount = (fandoms.count { it.isNotBlank() } - 1).coerceAtLeast(0),
-                            size = 9.sp,
-                            ruleSpacing = 4.dp
-                        )
+                        WorkFandomKicker(fandoms, palette, openFandom, ruleSpacing = 4.dp)
                         WorkReadingOrDownloadRing(downloadFraction, progress, state = if (downloadFraction != null) "Downloading" else progressState, diameter = 44.dp * fontScale, showsZeroPercent = true)
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                title,
-                                color = tokens.primaryInk,
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (favorite) Text("★", color = Color(0xFFFFC107), fontSize = 13.sp)
-                        }
                         if (symbolPlacement == WorkSymbolPlacement.UnderTitle) {
-                            HomeStatusTray(rating, categories, warnings, isComplete, HomeStatusArrangement.Row,
-                                tileSize = 24.dp, announces = true)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        title,
+                                        color = tokens.primaryInk,
+                                        fontSize = 16.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    HomeStatusTray(
+                                        rating, categories, warnings, isComplete, HomeStatusArrangement.Row,
+                                        tileSize = 24.dp, announces = true,
+                                        modifier = Modifier.testTag(WORK_STATUS_TRAY_TAG)
+                                    )
+                                    LedgerAuthorLine(author, wraps = true)
+                                }
+                                if (favorite) Text("★", color = Color(0xFFFFC107), fontSize = 13.sp)
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    title,
+                                    color = tokens.primaryInk,
+                                    fontSize = 16.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (favorite) Text("★", color = Color(0xFFFFC107), fontSize = 13.sp)
+                            }
+                            LedgerAuthorLine(author, wraps = true)
                         }
-                        Text(metadata, color = tokens.secondaryInk, fontSize = 11.5.sp)
+                        if (metadata.isNotBlank()) Text(metadata, color = tokens.secondaryInk, fontSize = 11.5.sp)
+                        if (chapterBarLayout != null && !chapterBarLayout.isEmpty) {
+                            WorkChapterBarLine(layout = chapterBarLayout, label = chapterProgressLabel)
+                        }
                         if (symbolPlacement == WorkSymbolPlacement.Beside) {
                             HomeStatusTray(rating, categories, warnings, isComplete, HomeStatusArrangement.Grid,
                                 tileSize = 24.dp, announces = true)
@@ -234,36 +268,61 @@ fun WorkLedgerRow(
                 ) {
                     WorkReadingOrDownloadRing(downloadFraction, progress, state = if (downloadFraction != null) "Downloading" else progressState, diameter = 44.dp * fontScale, showsZeroPercent = true)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        SubjectKicker(
-                            text = HomeFacts.primaryFandom(fandoms) ?: "Library",
-                            palette = palette,
-                            trailingCount = (fandoms.count { it.isNotBlank() } - 1).coerceAtLeast(0),
-                            size = 9.sp,
-                            ruleSpacing = 4.dp
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                title,
-                                color = tokens.primaryInk,
-                                fontSize = 16.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (favorite) Text("★", color = Color(0xFFFFC107), fontSize = 13.sp)
-                        }
                         if (symbolPlacement == WorkSymbolPlacement.UnderTitle) {
-                            HomeStatusTray(rating, categories, warnings, isComplete, HomeStatusArrangement.Row,
-                                tileSize = 24.dp, announces = true)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        WorkFandomKicker(fandoms, palette, openFandom, ruleSpacing = 4.dp)
+                                        Text(
+                                            title,
+                                            color = tokens.primaryInk,
+                                            fontSize = 16.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    HomeStatusTray(
+                                        rating, categories, warnings, isComplete, HomeStatusArrangement.Row,
+                                        tileSize = 24.dp, announces = true,
+                                        modifier = Modifier.testTag(WORK_STATUS_TRAY_TAG)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    LedgerAuthorLine(author, wraps = false)
+                                }
+                                if (favorite) Text("★", color = Color(0xFFFFC107), fontSize = 13.sp)
+                            }
+                        } else {
+                            WorkFandomKicker(fandoms, palette, openFandom, ruleSpacing = 4.dp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    title,
+                                    color = tokens.primaryInk,
+                                    fontSize = 16.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (favorite) Text("★", color = Color(0xFFFFC107), fontSize = 13.sp)
+                            }
+                            LedgerAuthorLine(author, wraps = false)
                         }
-                        Text(
+                        if (metadata.isNotBlank()) Text(
                             metadata,
                             color = tokens.secondaryInk,
                             fontSize = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (chapterBarLayout != null && !chapterBarLayout.isEmpty) {
+                            WorkChapterBarLine(layout = chapterBarLayout, label = chapterProgressLabel)
+                        }
                     }
                     if (symbolPlacement == WorkSymbolPlacement.Beside) {
                         HomeStatusTray(rating, categories, warnings, isComplete, HomeStatusArrangement.Grid,
@@ -274,6 +333,23 @@ fun WorkLedgerRow(
         }
         if (obscured && !selecting) RevealCapsule(Modifier.align(Alignment.Center))
     }
+}
+
+/**
+ * The grey line under a ledger row's title: the author and nothing else (iOS `ledgerByline`).
+ * No author, no line. [wraps] lets it run to several lines at accessibility font scales.
+ */
+@Composable
+internal fun LedgerAuthorLine(author: String, wraps: Boolean, modifier: Modifier = Modifier) {
+    if (author.isBlank()) return
+    Text(
+        text = author.trim(),
+        color = LocalKudosTokens.current.secondaryInk,
+        fontSize = 12.5.sp,
+        maxLines = if (wraps) Int.MAX_VALUE else 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
 }
 
 data class SwipeAction(

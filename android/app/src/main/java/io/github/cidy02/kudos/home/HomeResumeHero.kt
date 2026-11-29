@@ -28,9 +28,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.library.readingProgressFraction
+import io.github.cidy02.kudos.ui.components.ChapterBarScale
+import io.github.cidy02.kudos.ui.components.ChapterBars
 import io.github.cidy02.kudos.ui.subject.HomeStatusArrangement
 import io.github.cidy02.kudos.ui.subject.HomeStatusTray
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.ReaderTheme
 import io.github.cidy02.kudos.ui.subject.SubjectKicker
 import androidx.compose.ui.platform.LocalDensity
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
@@ -39,6 +42,9 @@ import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import io.github.cidy02.kudos.ui.subject.WorkReadingOrDownloadRing
 import io.github.cidy02.kudos.ui.subject.downloadDimmed
 import io.github.cidy02.kudos.ui.subject.withOpacity
+import io.github.cidy02.kudos.works.rememberChapterLengths
+import io.github.cidy02.kudos.works.rememberWorkEmbeddedCoverArt
+import androidx.compose.runtime.remember
 import java.time.Instant
 
 /**
@@ -59,6 +65,8 @@ fun HomeResumeHero(
     val tokens = LocalKudosTokens.current
     val hue = HomeFacts.workHue(work.workFandoms, work.title)
     val palette = SubjectPalette.fromHue(hue, tokens.theme)
+    val coverArt = rememberWorkEmbeddedCoverArt(work, enabled = !obscured)
+    val bodyPalette = if (coverArt != null) SubjectPalette.fromHue(hue, ReaderTheme.Dark) else palette
     val shape = RoundedCornerShape(SubjectMetrics.heroRadius)
     val dim by animateFloatAsState(
         targetValue = if (downloadFraction != null) 1f else 0f,
@@ -77,8 +85,20 @@ fun HomeResumeHero(
                 .then(if (obscured) Modifier.blur(6.dp) else Modifier)
                 .hiddenMatureWorkSemantics(obscured, isSelecting, isSelected)
         ) {
-            CoverSurface(palette = palette, shape = shape, hero = true, modifier = Modifier.fillMaxWidth()) {
-                HeroBody(work = work, palette = palette, downloadFraction = downloadFraction, now = now)
+            CoverSurface(
+                palette = palette,
+                shape = shape,
+                hero = true,
+                modifier = Modifier.fillMaxWidth(),
+                coverArt = coverArt
+            ) {
+                HeroBody(
+                    work = work,
+                    palette = bodyPalette,
+                    downloadFraction = downloadFraction,
+                    now = now,
+                    onPhoto = coverArt != null
+                )
             }
         }
         if (obscured && !isSelecting) {
@@ -95,10 +115,18 @@ private fun HeroBody(
     work: SavedWork,
     palette: SubjectPalette,
     downloadFraction: Double?,
-    now: Instant
+    now: Instant,
+    onPhoto: Boolean = false
 ) {
     val tokens = LocalKudosTokens.current
     val fraction = (work.readingProgressFraction() ?: 0.0).coerceIn(0.0, 1.0)
+    val chapterLengths = rememberChapterLengths(work)
+    val resumeModel = remember(work, chapterLengths, now) {
+        ResumeCardModel.fromWork(work, chapterLengths?.positions, now)
+    }
+    val chapterBarLayout = remember(resumeModel, chapterLengths) {
+        resumeModel.chapterBarLayout(chapterLengths, ChapterBarScale.Card)
+    }
     val place = HomeFacts.locatorTitle(work.readiumLocator)
         ?: if (work.lastReadDate == null) "Ready to resume" else "Last opened"
     val whenText = work.lastReadDate?.let { HomeFacts.relativeNamed(it, now) }
@@ -186,6 +214,33 @@ private fun HeroBody(
                 modifier = Modifier.padding(end = trayReserve)
             )
             MetadataLine(author = work.author, figures = figures)
+            if (!chapterBarLayout.isEmpty) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChapterBars(
+                        layout = chapterBarLayout,
+                        scale = ChapterBarScale.Card,
+                        onGradient = onPhoto,
+                        height = 52.dp
+                    )
+                    val chapterCaption = buildString {
+                        append(resumeModel.displayedChapterName)
+                        if (resumeModel.postedLabel.isNotBlank()) {
+                            append(" · ")
+                            append(resumeModel.postedLabel)
+                        }
+                        if (resumeModel.updated.isNotBlank()) {
+                            append(" · Updated ")
+                            append(resumeModel.updated)
+                        }
+                    }
+                    Text(
+                        text = chapterCaption,
+                        color = tokens.secondaryInk,
+                        fontSize = 12.sp,
+                        maxLines = if (large) Int.MAX_VALUE else 2
+                    )
+                }
+            }
             if (large) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -4,6 +4,9 @@ import io.github.cidy02.kudos.app.ReaderLaunchRequest
 import io.github.cidy02.kudos.ui.components.ChapterBarGeometry
 import io.github.cidy02.kudos.ui.components.ChapterBarModel
 import io.github.cidy02.kudos.ui.components.ChapterBarRole
+import io.github.cidy02.kudos.ui.components.ChapterBarScale
+import io.github.cidy02.kudos.works.ChapterLengthCache
+import io.github.cidy02.kudos.works.WorkReadingPosition
 import io.github.cidy02.kudos.works.launchReaderAfterRefresh
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -49,8 +52,24 @@ class WorkDetailResumeTest {
 
     @Test fun extremeChapterMetadataProducesBoundedBarsAndKeepsExactSpokenCounts() {
         val model = ResumeCardModel("T", emptyList(), "4/2147483647", 0.5, null, null, 0)
-        assertEquals(128, model.chapterItems(null).size)
+        val layout = model.chapterBarLayout(null)
+        assertEquals(ChapterBarScale.Card.defaultFit, layout.bars.size)
+        assertEquals(46_684_428, layout.chaptersPerBar)
+        assertTrue(layout.bars.first().role is ChapterBarRole.Current)
+        assertTrue(layout.bars.drop(1).all { it.role == ChapterBarRole.NotPosted })
         assertTrue(model.chapterBarsLabel!!.contains("4 of 2147483647 chapters posted"))
+    }
+
+    @Test fun extremePostedCountKeepsReadingPositionAndExactSpokenCounts() {
+        val model = ResumeCardModel("T", emptyList(), "2147483647/?", 0.5, null, null, 0)
+        val layout = model.chapterBarLayout(null)
+        assertEquals(ChapterBarScale.Card.defaultFit, layout.bars.size)
+        assertEquals(1_073_741_824, model.chapterNumber)
+        assertTrue(layout.showsOpenTotalDots)
+        assertEquals(
+            "50 percent read, 2147483647 chapters posted, total not set by the author",
+            model.chapterBarsLabel
+        )
     }
 
     @Test fun chapterBarsLabelHandlesUnknownTotalsRoundingAndUnpostedOrNewCounts() {
@@ -114,7 +133,7 @@ class WorkDetailResumeTest {
     fun chapterLengthCacheRejectsStaleTimestampOrByteCount() {
         val record = ChapterLengthCache.Record(
             byteCount = 4200L,
-            modifiedAtMillis = 123456L,
+            modifiedAt = 123456L,
             weights = listOf(10, 20)
         )
         assertEquals(listOf(10, 20), ChapterLengthCache.keptWeights(record, 4200L, 123456L))

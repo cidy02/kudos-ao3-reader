@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,6 +53,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -63,6 +68,7 @@ import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
 import io.github.cidy02.kudos.home.HomeFacts
 import io.github.cidy02.kudos.ui.components.LocalWorkSymbolPlacement
+import io.github.cidy02.kudos.ui.components.WORK_STATUS_TRAY_TAG
 import io.github.cidy02.kudos.ui.subject.HomeStatusArrangement
 import io.github.cidy02.kudos.ui.subject.HomeStatusTray
 import io.github.cidy02.kudos.ui.subject.RevealCapsule
@@ -70,7 +76,12 @@ import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.ReaderTheme
 import io.github.cidy02.kudos.ui.subject.SubjectChip
 import io.github.cidy02.kudos.ui.subject.SubjectChipStyle
+import io.github.cidy02.kudos.ui.subject.LedgerAuthorLine
 import io.github.cidy02.kudos.ui.subject.SubjectKicker
+import io.github.cidy02.kudos.ui.subject.WorkFandomKicker
+import io.github.cidy02.kudos.ui.subject.fandomOpener
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
+import io.github.cidy02.kudos.search.LocalTagSearch
 import io.github.cidy02.kudos.ui.subject.SubjectMetrics
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import io.github.cidy02.kudos.ui.subject.downloadDimmed
@@ -192,8 +203,8 @@ fun WorkLedgerCard(work: SavedWork, modifier: Modifier = Modifier, content: @Com
 
 /**
  * Up Next, and In Line while the page is a list. Port of `WorkRow(.ledger)` on
- * `WorkLedgerCardBackground`: ring, fandom kicker, title, author · words ·
- * chapters, and Home's status tray.
+ * `WorkLedgerCardBackground`: ring, fandom kicker (a link; none when the work has no fandom),
+ * title, the author under it, words · chapters on a line of their own, and Home's status tray.
  */
 @Composable
 fun QueueLedgerCard(
@@ -207,20 +218,112 @@ fun QueueLedgerCard(
     onStep: (Int) -> Unit = {}
 ) {
     val tokens = LocalKudosTokens.current
+    val accessibility = isAccessibilityFontScale()
+    val fontScale = LocalDensity.current.fontScale
     val symbolPlacement = LocalWorkSymbolPlacement.current
     val fandoms = work.workFandoms.filter { it.isNotBlank() }
-    val kicker = HomeFacts.primaryFandom(work.workFandoms)
+    val openFandom = fandomOpener(interactive = !obscured && !selecting && !drag, search = LocalTagSearch.current)
+    val kickerPalette = remember(fandoms, work.title, tokens.theme) {
+        SubjectPalette.fromHue(
+            ReadingQueueFacts.coverHue(fandoms.firstOrNull() ?: work.title),
+            tokens.theme
+        )
+    }
     val fraction = work.readingProgressFraction() ?: if (work.isFinished) 1.0 else 0.0
     val state = when {
         fraction >= 1.0 -> "Finished"
         fraction > 0.0 -> "Reading"
         else -> null
     }
-    val metadata = HomeFacts.localWorkMetadata(work.author, work.wordCount, work.chapters)
+    val figures = HomeFacts.localWorkFigures(work.wordCount, work.chapters)
     val tile = 24.dp
     WorkLedgerCard(work, modifier.downloadDimmed(if (downloadFraction != null) 1f else 0f)) {
         Box {
-            Row(
+            if (accessibility) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (obscured) Modifier.blur(8.dp) else Modifier)
+                        .padding(horizontal = 16.dp, vertical = 15.dp)
+                        .hiddenMatureWorkSemantics(obscured, selecting, selected),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // No fandom, no label: nothing is drawn, and no line is held open for it.
+                    WorkFandomKicker(
+                        fandoms = fandoms,
+                        palette = kickerPalette,
+                        onOpenFandom = openFandom
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WorkReadingOrDownloadRing(
+                            downloadFraction = downloadFraction,
+                            progress = fraction,
+                            state = state,
+                            diameter = tile * 2.12f * fontScale.coerceAtMost(1.8f)
+                        )
+                        if (selecting || drag) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selecting) SelectionBubble(selected)
+                                if (drag) DragGrip(Modifier.queueDragHandle(true, onStep))
+                            }
+                        }
+                    }
+                    if (symbolPlacement == WorkSymbolPlacement.UnderTitle) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = work.title,
+                                color = tokens.primaryInk,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            HomeStatusTray(
+                                rating = work.rating,
+                                categories = work.workCategories,
+                                warnings = work.workWarnings,
+                                isComplete = work.knownCompletion,
+                                arrangement = HomeStatusArrangement.Row,
+                                tileSize = tile,
+                                announces = true,
+                                modifier = Modifier.testTag(WORK_STATUS_TRAY_TAG)
+                            )
+                            LedgerAuthorLine(work.author, wraps = true)
+                        }
+                    } else {
+                        Text(
+                            text = work.title,
+                            color = tokens.primaryInk,
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        LedgerAuthorLine(work.author, wraps = true)
+                    }
+                    if (figures.isNotEmpty()) {
+                        Text(
+                            text = figures.joinToString("  ·  "),
+                            color = tokens.secondaryInk,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    if (symbolPlacement == WorkSymbolPlacement.Beside) {
+                        HomeStatusTray(
+                            rating = work.rating,
+                            categories = work.workCategories,
+                            warnings = work.workWarnings,
+                            isComplete = work.knownCompletion,
+                            arrangement = HomeStatusArrangement.Grid,
+                            tileSize = tile,
+                            announces = true
+                        )
+                    }
+                }
+            } else Row(
                 Modifier
                     .fillMaxWidth()
                     .then(if (obscured) Modifier.blur(8.dp) else Modifier)
@@ -236,39 +339,48 @@ fun QueueLedgerCard(
                     diameter = tile * 2.12f
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    SubjectKicker(
-                        text = kicker ?: " ",
-                        palette = SubjectPalette.fromHue(
-                            ReadingQueueFacts.coverHue(fandoms.firstOrNull() ?: work.title),
-                            tokens.theme
-                        ),
-                        trailingCount = (fandoms.size - 1).coerceAtLeast(0),
-                        size = 9.sp,
-                        ruleSpacing = 5.dp,
-                        modifier = Modifier.alpha(if (kicker == null) 0f else 1f)
-                    )
-                    Text(
-                        text = work.title,
-                        color = tokens.primaryInk,
-                        fontSize = 16.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    // No fandom, no label: nothing is drawn, and no line is held open for it.
+                    WorkFandomKicker(
+                        fandoms = fandoms,
+                        palette = kickerPalette,
+                        onOpenFandom = openFandom
                     )
                     if (symbolPlacement == WorkSymbolPlacement.UnderTitle) {
-                        HomeStatusTray(
-                            rating = work.rating,
-                            categories = work.workCategories,
-                            warnings = work.workWarnings,
-                            isComplete = work.knownCompletion,
-                            arrangement = HomeStatusArrangement.Row,
-                            tileSize = tile,
-                            announces = true
-                        )
-                    }
-                    if (metadata.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = work.title,
+                                color = tokens.primaryInk,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            HomeStatusTray(
+                                rating = work.rating,
+                                categories = work.workCategories,
+                                warnings = work.workWarnings,
+                                isComplete = work.knownCompletion,
+                                arrangement = HomeStatusArrangement.Row,
+                                tileSize = tile,
+                                announces = true,
+                                modifier = Modifier.testTag(WORK_STATUS_TRAY_TAG)
+                            )
+                            LedgerAuthorLine(work.author, wraps = false)
+                        }
+                    } else {
                         Text(
-                            text = metadata.joinToString("  ·  "),
+                            text = work.title,
+                            color = tokens.primaryInk,
+                            fontSize = 16.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        LedgerAuthorLine(work.author, wraps = false)
+                    }
+                    if (figures.isNotEmpty()) {
+                        Text(
+                            text = figures.joinToString("  ·  "),
                             color = tokens.secondaryInk,
                             fontSize = 11.5.sp,
                             maxLines = 1,
@@ -439,31 +551,45 @@ fun QueueSwipeRow(
 
 fun Modifier.queueDragHandle(enabled: Boolean, onStep: (Int) -> Unit): Modifier {
     if (!enabled) return this
-    return pointerInput(onStep) {
-        var accrued = 0f
-        val step = 56.dp.toPx()
-        detectVerticalDragGestures { _, drag ->
-            accrued += drag
-            while (accrued >= step) {
-                onStep(1)
-                accrued -= step
-            }
-            while (accrued <= -step) {
-                onStep(-1)
-                accrued += step
+    return this
+        .semantics {
+            customActions = listOf(
+                CustomAccessibilityAction("Move up") { onStep(-1); true },
+                CustomAccessibilityAction("Move down") { onStep(1); true }
+            )
+        }
+        .pointerInput(onStep) {
+            var accrued = 0f
+            val step = 56.dp.toPx()
+            detectVerticalDragGestures { _, drag ->
+                accrued += drag
+                while (accrued >= step) {
+                    onStep(1)
+                    accrued -= step
+                }
+                while (accrued <= -step) {
+                    onStep(-1)
+                    accrued += step
+                }
             }
         }
-    }
 }
 
 @Composable
 fun DragGrip(modifier: Modifier = Modifier) {
-    androidx.compose.material3.Icon(
-        imageVector = Icons.Filled.DragHandle,
-        contentDescription = "Reorder",
-        tint = LocalKudosTokens.current.secondaryInk,
-        modifier = modifier.size(22.dp)
-    )
+    Box(
+        modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .semantics(mergeDescendants = true) { },
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.material3.Icon(
+            imageVector = Icons.Filled.DragHandle,
+            contentDescription = "Reorder",
+            tint = LocalKudosTokens.current.secondaryInk,
+            modifier = Modifier.size(22.dp)
+        )
+    }
 }
 
 @Composable

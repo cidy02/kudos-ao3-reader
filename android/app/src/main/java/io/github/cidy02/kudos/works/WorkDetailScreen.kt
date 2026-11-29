@@ -114,8 +114,7 @@ import io.github.cidy02.kudos.ui.subject.SubjectMetrics
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
 import io.github.cidy02.kudos.ui.subject.subjectScreenWash
-import io.github.cidy02.kudos.works.detail.ChapterLengthCache
-import io.github.cidy02.kudos.works.detail.ChapterLengths
+import io.github.cidy02.kudos.ui.components.generatedCoverRecipe
 import io.github.cidy02.kudos.works.detail.DownloadedDateEditorDialog
 import io.github.cidy02.kudos.works.detail.ResumeCardModel
 import io.github.cidy02.kudos.works.detail.WorkDetailCommentsSection
@@ -131,7 +130,6 @@ import io.github.cidy02.kudos.works.detail.WorkDetailStatsCard
 import io.github.cidy02.kudos.works.detail.WorkDetailSummarySection
 import io.github.cidy02.kudos.works.detail.WorkDetailTagSections
 import io.github.cidy02.kudos.works.detail.WorkQueueLine
-import io.github.cidy02.kudos.works.detail.WorkReadingPosition
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.Job
@@ -1396,7 +1394,15 @@ fun WorkDetailScreen(
         onRevealSeriesWork = { privacyGate.reveal(it.id, activity) },
         onOpenMyCopy = { showingMyCopy = true },
         onEditDownloadedDate = { showingPageDateEditor = true },
-        onAddPageTag = { showingPageAddTag = true }
+        onAddPageTag = { showingPageAddTag = true },
+        globalUseEmbeddedCoverArt = settings.app.useEmbeddedCoverArt,
+        onSetCoverArtPreference = { preference ->
+            val work = state.local ?: return@WorkDetailContent
+            runWorkAction {
+                val updated = workRepository.updateCoverArtPreference(work.id, preference)
+                if (updated != null) refreshLocal(updated.id, state.remote)
+            }
+        }
     )
 }
 
@@ -1462,7 +1468,9 @@ private fun WorkDetailContent(
     seriesWorks: List<SavedWork>,
     seriesObscured: (SavedWork) -> Boolean,
     onOpenLocalWork: (String) -> Unit,
-    onRevealSeriesWork: (SavedWork) -> Unit
+    onRevealSeriesWork: (SavedWork) -> Unit,
+    globalUseEmbeddedCoverArt: Boolean,
+    onSetCoverArtPreference: (io.github.cidy02.kudos.core.model.CoverArtPreference) -> Unit
 ) {
     val tokens = LocalKudosTokens.current
     val context = LocalContext.current
@@ -1775,12 +1783,7 @@ private fun WorkDetailContent(
             val epubFile = remember(local?.id, local?.hasEpub) {
                 local?.takeIf { it.hasEpub }?.let { File(File(context.filesDir, "works"), "${it.id}.epub") }
             }
-            val chapterLengthsKey = ChapterLengthCache.taskKey(local, epubFile)
-            var chapterLengths by remember(chapterLengthsKey) { mutableStateOf<ChapterLengths?>(null) }
-            LaunchedEffect(chapterLengthsKey) {
-                val work = local ?: return@LaunchedEffect
-                chapterLengths = ChapterLengthCache.lengths(context, work)
-            }
+            val chapterLengths = rememberChapterLengths(local)
             val startedReading = local?.hasStartedReading == true
             val readingProgress = if (startedReading) {
                 if (local?.isFinished == true) 1.0 else (local?.readingProgress ?: 0.0)
@@ -1798,7 +1801,8 @@ private fun WorkDetailContent(
                 chapterName = WorkReadingPosition.title(local?.readiumLocator),
                 newChapterCount = newChapterCount,
                 lastReadLabel = local?.lastReadDate?.let { HomeFacts.relativeNamed(it, Instant.now()) },
-                chapterPositions = chapterLengths?.positions
+                chapterPositions = chapterLengths?.positions,
+                isFinished = local?.isFinished == true
             )
             val fallbackActionTitle = when {
                 busy -> "Opening…"
@@ -1806,7 +1810,15 @@ private fun WorkDetailContent(
                 else -> "Read"
             }
             val actionTitle = if (busy) "Opening…" else resumeModel.detailPrimaryTitle(fallbackActionTitle)
+            val hasEmbeddedCoverArt = rememberWorkHasEmbeddedCoverArt(local)
+            val resumeCoverArt = rememberWorkEmbeddedCoverArt(
+                work = state.local,
+                globalUseEmbeddedCoverArt = globalUseEmbeddedCoverArt
+            )
 
+            val coverRecipe = remember(local, state.remote) {
+                local?.generatedCoverRecipe() ?: state.remote?.generatedCoverRecipe()
+            }
             WorkDetailResumeCard(
                 actionTitle = actionTitle,
                 model = resumeModel,
@@ -1817,7 +1829,9 @@ private fun WorkDetailContent(
                 onPrimaryClick = onResumeClick,
                 onContentsClick = onContentsClick,
                 onReadAloudClick = onReadAloudClick,
-                onUpdateDownloadClick = if (canUpdateDownload) onDownload else null
+                onUpdateDownloadClick = if (canUpdateDownload) onDownload else null,
+                coverArt = resumeCoverArt,
+                coverRecipe = coverRecipe
             )
 
             // WorkDetailView.swift:328–356: progress, result and Cancel stay in Detail.
@@ -1903,6 +1917,18 @@ private fun WorkDetailContent(
                     onOpenSeries = onOpenSeries,
                     localWorks = seriesWorks, isObscured = seriesObscured,
                     onOpenLocalWork = onOpenLocalWork, onReveal = onRevealSeriesWork
+                )
+            }
+
+            // 12b. Cover Choice: shown only when the downloaded EPUB includes embedded cover art
+            if (state.local != null && hasEmbeddedCoverArt) {
+                Spacer(Modifier.height(20.dp))
+                io.github.cidy02.kudos.works.detail.WorkDetailCoverSection(
+                    selected = io.github.cidy02.kudos.core.model.CoverArtPreference.fromStorage(
+                        state.local.coverArtPreferenceRaw
+                    ),
+                    globalUseEmbeddedCoverArt = globalUseEmbeddedCoverArt,
+                    onSelect = onSetCoverArtPreference
                 )
             }
 
