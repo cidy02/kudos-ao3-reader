@@ -14,16 +14,18 @@ class LibrarySectionKindTest {
     }
 
     @Test
-    fun dashboardOrderMatchesIos() {
+    fun destinationNamesMatchIos() {
         assertEquals(
             listOf(
                 "Reading Now",
-                "Saved for Later",
+                "Want to Read",
                 "Finished",
                 "Collections",
                 "Downloaded",
                 "Reading History",
-                "Favorites"
+                "Favorites",
+                "All Works",
+                "Imported"
             ),
             LibrarySectionKind.entries.map { it.title }
         )

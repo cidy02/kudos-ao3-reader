@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.cidy02.kudos.core.model.ReadingQueueKind
 import io.github.cidy02.kudos.core.model.WorkCollection
 import io.github.cidy02.kudos.works.WorkRepository
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,7 @@ import kotlinx.coroutines.ensureActive
 /** Every queue with its work count, as the Library's dashboard and its Add to Queue dialog list them. */
 internal suspend fun ReadingQueueRepository.queuePreviews(): List<LibraryQueuePreview> {
     ensureSavedForLaterQueue()
+    val tagsByQueue = tagsByQueue()
     return listQueues().map { queue ->
         val works = listWorks(queue.id)
         LibraryQueuePreview(
@@ -43,7 +45,10 @@ internal suspend fun ReadingQueueRepository.queuePreviews(): List<LibraryQueuePr
             workCount = works.size,
             hue = queue.hue,
             colorHex = queue.colorHex,
-            previewWorks = works.mapNotNull { it.work }
+            previewWorks = works.mapNotNull { it.work },
+            isSystemQueue = queue.kindRaw == ReadingQueueKind.SAVED_FOR_LATER,
+            notes = queue.notes,
+            tags = tagsByQueue[queue.id].orEmpty().map { it.name }
         )
     }
 }

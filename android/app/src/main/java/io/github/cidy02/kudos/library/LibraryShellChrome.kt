@@ -6,13 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Queue
 import androidx.compose.material3.DropdownMenu
@@ -33,7 +32,6 @@ import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.ToolbarAddButton
 import io.github.cidy02.kudos.ui.subject.FilterButton
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
-import io.github.cidy02.kudos.ui.subject.WorkSectionLayout
 
 /**
  * Library's top-right chrome, drawn by MainScaffold on the large title's row so it matches iOS and Home.
@@ -64,6 +62,7 @@ class LibraryShellChrome {
         filterBadgeCount = 0
         washHue = null
         actions.onNewCollection = {}
+        actions.onEditShelves = null
         actions.onShowFilters = {}
         actions.onClearFilters = {}
         actions.onSelectAll = {}
@@ -77,6 +76,7 @@ class LibraryShellChrome {
 
 class LibraryShellActions {
     var onNewCollection: () -> Unit = {}
+    var onEditShelves: (() -> Unit)? by mutableStateOf(null)
     var onShowFilters: () -> Unit = {}
     var onClearFilters: () -> Unit = {}
     var onSelectAll: () -> Unit = {}
@@ -134,6 +134,13 @@ fun LibraryToolbarActions(chrome: LibraryShellChrome) {
                     Icon(Icons.Filled.MoreVert, contentDescription = null)
                 }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    chrome.actions.onEditShelves?.let { edit ->
+                        DropdownMenuItem(
+                            text = { Text("Edit Shelves") },
+                            leadingIcon = { Icon(Icons.Filled.GridView, contentDescription = null) },
+                            onClick = { open = false; edit() }
+                        )
+                    }
                     if (chrome.showPrivacyToggle) {
                         DropdownMenuItem(
                             text = { Text(if (chrome.revealAll) "Hide mature works" else "Show mature works") },
