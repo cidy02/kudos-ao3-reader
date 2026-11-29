@@ -19,6 +19,8 @@ import io.github.cidy02.kudos.works.WorkConversionRecord
 import io.github.cidy02.kudos.works.WorkIdentityIndex
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -499,12 +501,14 @@ class SyncRepository(
                     val id = BackupPaths.normalizeIdForComparison(work.id)
                     if (id in heldOriginalIds) return@forEach
                     try {
-                        val files = backupRepository.originalFilesOf(id)
-                        if (files.isNotEmpty()) {
+                        val source = workFileStore.originalFile(id)
+                        if (source != null) {
                             if (originalsDir == null || originalGroups == null) {
                                 throw IOException("Could not open Originals")
                             }
-                            writeSyncOriginal(originalsDir, originalGroups, id, files)
+                            writeSyncOriginal(originalsDir, originalGroups, id, source)
+                        } else if (Files.exists(workFileStore.conversionRecordPath(id))) {
+                            throw IOException("Original is missing for $id")
                         }
                     } catch (error: IOException) {
                         omittedOriginalTitles += work.title.ifBlank { work.id }
@@ -905,14 +909,19 @@ class SyncRepository(
             }
             try {
                 val incoming = WorkConversionRecord.decode(record)
+                // Use the folder's ID here. An original under a different UUID still has
+                // to go through BackupRepository's identity remap before its alias can be pruned.
+                val local = workFileStore.originalFile(id)
+                val localRecord = local?.let { WorkConversionRecord.decode(workFileStore.readConversionRecord(id)) }
+                if (localRecord != null && (incoming == null || incoming.convertedAt <= localRecord.convertedAt)) {
+                    return@forEach
+                }
                 val name = entries.documentName(id, incoming)
-                if (name == null) {
-                    val local = WorkConversionRecord.decode(workFileStore.readConversionRecord(id))
-                    // A sender can refill a sidecar-only folder with its matching or newer source.
-                    if (entries.documents.isEmpty() && incoming != null && local != null &&
-                        (local == incoming || local.convertedAt > incoming.convertedAt) && workFileStore.originalExists(id)
-                    ) return@forEach
-                    throw IOException("Waiting for original of $id")
+                    ?: throw IOException("Waiting for original of $id")
+                if (local != null && localRecord == null) {
+                    // A late record can be attached only if its source matches the local file.
+                    val remote = listing.files[name] ?: throw IOException("Waiting for $name")
+                    if (record == null || remote.length() != Files.size(local)) return@forEach
                 }
                 val bytes = readOriginalDocument(listing, name)
                 batch[name] = bytes
@@ -1005,95 +1014,124 @@ class SyncRepository(
     }
 
     private fun writeSyncOriginal(
-        directory: DocumentFile, listing: OriginalListing, id: String, files: Map<String, ByteArray>
+        directory: DocumentFile, listing: OriginalListing, id: String, source: Path
     ) {
+        val sourceSize = Files.size(source)
+        if (sourceSize !in 1..BackupLimits.MAX_ENTRY_BYTES) throw IOException("Cannot read ${source.fileName}")
+        val extension = source.fileName.toString().substringAfterLast('.', "")
+        val name = BackupPaths.iosOriginalFileName(id, extension)
         val recordName = BackupPaths.iosConversionRecordFileName(id)
-        val name = files.keys.first { it != recordName }
-        val source = files.getValue(name)
-        val recordBytes = files[recordName]
+        val recordPath = workFileStore.conversionRecordPath(id)
+        val recordBytes = try {
+            if (Files.notExists(recordPath)) null else {
+                if (!Files.isRegularFile(recordPath) || Files.size(recordPath) > BackupLimits.MAX_ENTRY_BYTES) {
+                    throw IOException("Cannot read $recordName")
+                }
+                Files.readAllBytes(recordPath)
+            }
+        } catch (error: IOException) {
+            android.util.Log.w("SyncRepository", "An original's conversion record could not be read", error)
+            null
+        }
         val record = WorkConversionRecord.decode(recordBytes)
         val previous = listing.groups[id]
         val previousRecordName = previous?.record
         val previousRecordBytes = previousRecordName?.let { readOriginalDocument(listing, it) }
         val previousRecord = WorkConversionRecord.decode(previousRecordBytes)
         // Sync-down can have read an older revision of the folder.
-        if (previousRecord != null && record != null && previousRecord.convertedAt > record.convertedAt) return
+        val order = if (previousRecord != null && record != null) {
+            record.convertedAt.compareTo(previousRecord.convertedAt)
+        } else null
+        if (order != null && order < 0) return
         val previousName = previous?.documentName(id, previousRecord)
         if (previousName == null && !previous?.documents.isNullOrEmpty()) throw IOException("Ambiguous original for $id")
-        val isNewer = previousRecord != null && record != null && record.convertedAt > previousRecord.convertedAt
+        val previousSize = previousName?.let {
+            val file = listing.files[it] ?: throw IOException("Waiting for $it")
+            if (!file.isFile) throw IOException("Cannot read $it")
+            file.length()
+        }
+        val recordsMatch = previousRecordBytes.contentEquals(recordBytes) || order == 0
+        if (recordsMatch && previousSize == sourceSize) return
 
         fun stillHasExpectedRecord(): Boolean {
             if (previousRecordName == null || previousRecordBytes == null) return true
             return readOriginalDocument(listing, previousRecordName).contentEquals(previousRecordBytes)
         }
-        if (previousName != null && withOriginalInput(listing, previousName) { it.hasExactly(source) }) {
-            if (recordBytes != null && (previousRecordBytes == null || isNewer)) {
-                if (!stillHasExpectedRecord()) return
-                val recordWrite = OriginalWrite(previousRecordName ?: recordName, recordBytes, previousRecordBytes)
+        // A missing or unreadable date cannot order different records. Compare streams
+        // only in that case, when the provider's reported size does not rule out a match.
+        if (order == null && !recordsMatch && previousName != null &&
+            (previousSize == 0L || previousSize == sourceSize) &&
+            withOriginalInput(listing, previousName) { it.hasExactly(source) }
+        ) {
+            if (recordBytes != null && previousRecordBytes == null) {
+                val recordWrite = OriginalRecordWrite(recordName, recordBytes, previous = null)
                 writeOriginalPair(directory, listing, record = recordWrite)
             }
             return
         }
         val canRefill = previousName == null && record != null && record == previousRecord
-        if (previous != null && !isNewer && !canRefill) throw IOException("Cannot order originals for $id")
+        if (previous != null && (order == null || order <= 0) && !canRefill) {
+            throw IOException("Cannot order originals for $id")
+        }
         val destination = previousName?.takeIf { it.equals(name, ignoreCase = true) } ?: name
         val recordWrite = recordBytes?.takeUnless { previousRecordBytes?.contentEquals(it) == true }?.let {
-            OriginalWrite(previousRecordName ?: recordName, it, previousRecordBytes)
+            OriginalRecordWrite(previousRecordName ?: recordName, it, previousRecordBytes)
         }
         if (!stillHasExpectedRecord()) return
         writeOriginalPair(
             directory, listing,
-            source = OriginalWrite(destination, source, null),
+            source = destination to source,
             record = recordWrite,
             obsoleteSource = previousName?.takeIf { it != destination }?.let(listing.files::getValue),
             canWriteSource = ::stillHasExpectedRecord
         )
     }
 
-    private data class OriginalWrite(val name: String, val bytes: ByteArray, val previous: ByteArray?)
+    private data class OriginalRecordWrite(val name: String, val bytes: ByteArray, val previous: ByteArray?)
 
     /** SAF has no atomic replace. Restore touched documents if publishing either half fails. */
     private fun writeOriginalPair(
         directory: DocumentFile,
         listing: OriginalListing,
-        source: OriginalWrite? = null,
-        record: OriginalWrite? = null,
+        source: Pair<String, Path>? = null,
+        record: OriginalRecordWrite? = null,
         obsoleteSource: DocumentFile? = null,
         canWriteSource: () -> Boolean = { true }
     ) {
         val undo = mutableListOf<() -> Unit>()
-        val stagedCopies = mutableListOf<Path>()
-        fun write(asset: OriginalWrite, canWrite: () -> Boolean = { true }) {
-            val (name, bytes, previous) = asset
-            if (previous?.contentEquals(bytes) == true) return
+        var stagedCopy: Path? = null
+        fun write(name: String, restore: (DocumentFile) -> Unit, content: (OutputStream) -> Unit) {
             val existing = listing.files[name]
-            val staged = if (existing != null && previous == null) {
-                // A PDF can be large. Keep rollback bytes on disk, not beside the new source in memory.
-                Files.createTempFile(context.cacheDir.toPath(), ".original-sync-", ".tmp").also { path ->
-                    stagedCopies.add(path)
-                    withOriginalInput(listing, name) { input ->
-                        Files.newOutputStream(path).use { input.copyLimitedTo(it, name, BackupLimits.MAX_ENTRY_BYTES) }
-                    }
-                    if (Files.newInputStream(path).use { it.hasExactly(bytes) }) return
-                }
-            } else null
-            if (!canWrite()) throw IOException("Conversion record changed while preparing $name")
             val target = existing ?: directory.createFile("application/octet-stream", name)
                 ?: throw IOException("Could not create $name")
             undo += {
                 if (existing == null) {
                     if (!target.delete()) throw IOException("Could not remove $name")
-                } else if (previous != null) {
-                    writeDurably(target, previous)
-                } else if (staged != null) {
-                    writeDurably(target) { output -> Files.newInputStream(staged).use { it.copyTo(output) } }
+                } else {
+                    restore(target)
                 }
             }
-            writeDurably(target, bytes)
+            writeDurably(target, content)
         }
         try {
-            source?.let { write(it, canWriteSource) }
-            record?.let { write(it) }
+            source?.let { (name, path) ->
+                val staged = if (name in listing.files) {
+                    // Keep a disk copy for rollback before replacing a provider's document.
+                    Files.createTempFile(context.cacheDir.toPath(), ".original-sync-", ".tmp").also { temp ->
+                        stagedCopy = temp
+                        withOriginalInput(listing, name) { input ->
+                            Files.newOutputStream(temp).use { input.copyLimitedTo(it, name, BackupLimits.MAX_ENTRY_BYTES) }
+                        }
+                    }
+                } else null
+                if (!canWriteSource()) throw IOException("Conversion record changed while preparing $name")
+                write(name, restore = { target ->
+                    writeDurably(target) { output -> Files.newInputStream(checkNotNull(staged)).use { it.copyTo(output) } }
+                }) { output -> Files.newInputStream(path).use { it.copyTo(output) } }
+            }
+            record?.let { (name, bytes, previous) ->
+                write(name, restore = { target -> writeDurably(target, checkNotNull(previous)) }) { it.write(bytes) }
+            }
             if (obsoleteSource != null && !obsoleteSource.delete()) throw IOException("Could not remove old original")
         } catch (error: IOException) {
             undo.asReversed().forEach { restore ->
@@ -1101,7 +1139,7 @@ class SyncRepository(
             }
             throw error
         } finally {
-            stagedCopies.forEach { runCatching { Files.deleteIfExists(it) } }
+            stagedCopy?.let { runCatching { Files.deleteIfExists(it) } }
         }
     }
 
@@ -1280,5 +1318,23 @@ internal fun InputStream.hasExactly(expected: ByteArray): Boolean {
         if (offset + count > expected.size) return false
         for (i in 0 until count) if (buffer[i] != expected[offset + i]) return false
         offset += count
+    }
+}
+
+private fun InputStream.hasExactly(expected: Path): Boolean {
+    val actual = DataInputStream(this)
+    val actualBytes = ByteArray(DEFAULT_BUFFER_SIZE)
+    val expectedBytes = ByteArray(DEFAULT_BUFFER_SIZE)
+    Files.newInputStream(expected).use { local ->
+        while (true) {
+            val count = local.read(expectedBytes)
+            if (count < 0) return actual.read() < 0
+            try {
+                actual.readFully(actualBytes, 0, count)
+            } catch (_: EOFException) {
+                return false
+            }
+            for (i in 0 until count) if (actualBytes[i] != expectedBytes[i]) return false
+        }
     }
 }

@@ -2150,6 +2150,48 @@ class SyncRepositoryTest {
     }
 
     @Test
+    fun anUnchangedSyncNeverOpensTheLargeOriginalInEitherDirection() = runTest {
+        val original = ORIGINAL_PDF.copyOf(32 * 1024 * 1024)
+        seedLocalWork(WORK_REMOTE, "Imported from a PDF", REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", original)
+        workFileStore.writeConversionRecord(WORK_REMOTE, CONVERSION_RECORD)
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+
+        val name = BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf")
+        var inputOpens = 0
+        provider.beforeOpen = { opened, mode ->
+            if (opened == name && mode == "r") inputOpens++
+        }
+
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+        assertEquals("Original input opens across sync-down and sync-up", 0, inputOpens)
+
+        // A different JSON encoding of the same conversion also needs no source reads.
+        val folder = requireKudosLibrary().findFile(BackupPaths.ORIGINALS_DIRECTORY)!!
+        val recordName = BackupPaths.iosConversionRecordFileName(WORK_REMOTE)
+        writeChild(folder, recordName, "application/json", CONVERSION_RECORD + '\n'.code.toByte())
+        assertNull((syncRepository.runSync() as SyncResult.Success).warning)
+        assertEquals("Original input opens with equal conversion dates", 0, inputOpens)
+    }
+
+    @Test
+    fun aLateRecordWithADifferentSizeSourceDoesNotOpenTheOriginal() = runTest {
+        seedOlderLocalWork(WORK_REMOTE, REMOTE_EPUB)
+        workFileStore.writeOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF + 'X'.code.toByte())
+        seedFolderOriginal(WORK_REMOTE, "pdf", ORIGINAL_PDF, CONVERSION_RECORD)
+        val name = BackupPaths.iosOriginalFileName(WORK_REMOTE, "pdf")
+        var inputOpens = 0
+        provider.beforeOpen = { opened, mode ->
+            if (opened == name && mode == "r") inputOpens++
+        }
+
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        assertNull(workFileStore.readConversionRecord(WORK_REMOTE))
+        assertEquals("A size mismatch rules out attaching the record", 0, inputOpens)
+    }
+
+    @Test
     fun syncPublishesAnAndroidCorrectionEvenWhenItsOriginalIsTheSameSize() = runTest {
         val older = "first".encodeToByteArray()
         val newer = "fixed".encodeToByteArray()
