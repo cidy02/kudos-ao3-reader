@@ -54,7 +54,6 @@ import io.github.cidy02.kudos.search.SearchHeroPresentation
 import io.github.cidy02.kudos.search.SearchResultsHero
 import io.github.cidy02.kudos.search.SearchSummariesMenuItem
 import io.github.cidy02.kudos.search.SearchFilterSheet
-import io.github.cidy02.kudos.search.activeFilterCount
 import io.github.cidy02.kudos.search.collectLocalTagSuggestions
 import io.github.cidy02.kudos.ui.components.LocalWorkRowEnvironment
 import io.github.cidy02.kudos.ui.components.AO3ResultWorkRow
@@ -140,7 +139,9 @@ fun FandomWorksScreen(
     val heroSummary = loadedPage?.summary?.completing(fandomName, loadedPage.currentPage, loadedPage.works.size)
     // The fixed fandoms narrow this page even though the repository supplies them separately.
     val displayedFilters = if (isTag) filters else filters.copy(fandom = includedFandoms.joinToString(", "))
-    val activeFilters = activeFilterCount(displayedFilters, excluding = heroSummary?.subject)
+    val filterLabels = summaryLabels(
+        displayedFilters, excluding = heroSummary?.subject ?: fandomName, includesSort = false
+    )
     val narrowed = filters != browseDefault
     val palette = io.github.cidy02.kudos.ui.subject.SubjectPalette.fromHue(
         io.github.cidy02.kudos.home.HomeFacts.coverHue(heroSummary?.subject ?: fandomName), LocalKudosTokens.current.theme)
@@ -202,8 +203,9 @@ fun FandomWorksScreen(
             FilterButton(
                 filtersActive = narrowed,
                 onClick = { showFilterSheet = true },
-                badgeCount = if (narrowed) activeFilters else 0,
-                onClearFilters = { filters = browseDefault; load() }
+                badgeCount = filterLabels.size,
+                onClearFilters = { filters = browseDefault; load() },
+                accessibilityName = "${filterLabels.size} Filters"
             )
             Box {
                 ToolbarCircleButton(
@@ -314,7 +316,7 @@ fun FandomWorksScreen(
                                 SearchResultsHero(
                                     presentation = SearchHeroPresentation.SubjectPage,
                                     summary = heroSummary,
-                                    filterLabels = summaryLabels(displayedFilters, excluding = heroSummary?.subject ?: fandomName),
+                                    filterLabels = filterLabels,
                                     sort = filters.sort,
                                     sortOptions = AO3SearchSort.entries.filter { it != AO3SearchSort.RELEVANCE },
                                     onSortSelected = { sort -> filters = filters.withSort(sort); load() },
