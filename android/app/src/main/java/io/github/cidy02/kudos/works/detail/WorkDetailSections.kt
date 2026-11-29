@@ -21,7 +21,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
@@ -47,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -97,18 +102,18 @@ fun WorkDetailSummarySection(
     Column(
         modifier = modifier.fillMaxWidth()
     ) {
-        SectionRuleHeader(title = "Summary")
+        SectionRuleHeader(title = "Summary", modifier = Modifier.semantics { heading() })
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = SubjectMetrics.panelGutter)
+                .padding(horizontal = SubjectMetrics.gutter)
                 .padding(top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = summary,
-                fontSize = 15.5.sp,
+                fontSize = 17.sp,
                 lineHeight = 22.sp,
                 color = tokens.primaryInk,
                 maxLines = if (expanded) Int.MAX_VALUE else 3,
@@ -239,7 +244,7 @@ fun WorkDetailDisclosureHeader(
                     onClickLabel = if (expanded) "Collapse $title" else "Expand $title",
                     onClick = onToggle
                 )
-                .padding(vertical = 10.dp)
+                .padding(vertical = 8.dp)
                 .clearAndSetSemantics {
                     heading()
                     contentDescription = "$title, $digest"
@@ -250,7 +255,7 @@ fun WorkDetailDisclosureHeader(
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     text = title,
@@ -334,7 +339,7 @@ fun WorkDetailTagSections(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter)
+            .padding(horizontal = SubjectMetrics.gutter)
     ) {
         if (onToggleExpanded != null) {
             WorkDetailDisclosureHeader(
@@ -357,8 +362,8 @@ fun WorkDetailTagSections(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (onToggleExpanded != null) 2.dp else 0.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(top = if (onToggleExpanded != null) 2.dp else 0.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     groups.forEach { group ->
                         val annotated = buildAnnotatedString {
@@ -393,7 +398,7 @@ fun WorkDetailTagSections(
                                 text = group.title,
                                 fontSize = 13.sp,
                                 color = tokens.secondaryInk,
-                                modifier = Modifier.semantics { heading() }
+                                modifier = Modifier.padding(top = 1.dp).semantics { heading() }
                             )
                             Text(
                                 text = annotated,
@@ -425,25 +430,61 @@ fun WorkDetailCommentsSection(
     modifier: Modifier = Modifier,
     onComments: () -> Unit
 ) {
-    val countText = commentsCount?.let { NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) }.orEmpty()
-    Box(
+    val tokens = LocalKudosTokens.current
+    val countText = commentsCount?.let { NumberFormat.getIntegerInstance().format(it) }
+    val accessible = isAccessibilityFontScale()
+    val title: @Composable () -> Unit = {
+        Text("Comments", fontSize = 17.sp, color = tokens.primaryInk)
+    }
+    val count: @Composable () -> Unit = {
+        countText?.let {
+            Text(
+                text = it,
+                fontSize = 17.sp,
+                color = tokens.secondaryInk,
+                style = TextStyle(fontFeatureSettings = "tnum")
+            )
+        }
+    }
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter)
+            .padding(horizontal = SubjectMetrics.gutter)
             .subjectPanel(cornerRadius = SubjectMetrics.panelRadius)
-    ) {
-        SubjectFormRow(
-            label = "Comments",
-            value = countText,
-            showsDisclosure = true,
-            onClick = onComments,
-            modifier = Modifier.semantics {
-                contentDescription = if (countText.isEmpty()) {
-                    "Comments, comments load only when you open them"
-                } else {
-                    "Comments, $countText, comments load only when you open them"
-                }
+            .clip(RoundedCornerShape(SubjectMetrics.panelRadius))
+            .defaultMinSize(minHeight = 52.dp)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Open comments",
+                onClick = onComments
+            )
+            .clearAndSetSemantics {
+                contentDescription = if (countText == null) "Comments" else "Comments, $countText"
             }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.ChatBubbleOutline,
+            contentDescription = null,
+            tint = tokens.accentInk,
+            modifier = Modifier.size(20.dp)
+        )
+        if (accessible) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                title()
+                count()
+            }
+        } else {
+            Box(Modifier.weight(1f)) { title() }
+            count()
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = tokens.tertiaryInk,
+            modifier = Modifier.size(16.dp)
         )
     }
 }
@@ -547,7 +588,7 @@ fun WorkDetailSeriesSection(
         val work: SavedWork?
     )
 
-    val sortedEntries = remember(seriesWorksKey(localWorks), seriesPosition, currentWorkTitle) {
+    val sortedEntries = remember(localWorks, seriesPosition, currentWorkTitle) {
         val raw = buildList {
             localWorks.forEach { add(SeriesEntry(it.id, it.seriesPosition, it.title, it)) }
             add(SeriesEntry("current", seriesPosition, currentWorkTitle.ifBlank { seriesTitle }, null))
@@ -565,7 +606,7 @@ fun WorkDetailSeriesSection(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter)
+            .padding(horizontal = SubjectMetrics.gutter)
     ) {
         if (onToggleExpanded != null) {
             WorkDetailDisclosureHeader(
@@ -580,7 +621,7 @@ fun WorkDetailSeriesSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 14.dp),
+                    .padding(top = 2.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Column(
@@ -588,14 +629,33 @@ fun WorkDetailSeriesSection(
                         .fillMaxWidth()
                         .subjectPanel(cornerRadius = 14.dp)
                 ) {
-                    SubjectFormRow(
-                        label = seriesTitle,
-                        value = if (seriesPosition > 0) "Part $seriesPosition" else null,
-                        showsDisclosure = seriesUrl.isNotBlank(),
-                        onClick = if (seriesUrl.isNotBlank()) {
-                            { onOpenSeries(seriesUrl) }
-                        } else null
-                    )
+                    val opensSeries = seriesUrl.isNotBlank()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .then(if (opensSeries) Modifier.clickable(
+                                role = Role.Button, onClick = { onOpenSeries(seriesUrl) }
+                            ) else Modifier.semantics(mergeDescendants = true) {})
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(seriesTitle, fontSize = 17.sp, color = tokens.primaryInk)
+                            if (seriesPosition > 0) {
+                                Text("Part $seriesPosition", fontSize = 13.sp, color = tokens.secondaryInk)
+                            }
+                        }
+                        if (opensSeries) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = tokens.tertiaryInk,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
 
                     sortedEntries.forEach { entry ->
                         SubjectRowSeparator(inset = 14.dp)
@@ -623,7 +683,9 @@ fun WorkDetailSeriesSection(
                                 label = if (queuingSeries) "Fetching series…" else "Download Whole Series",
                                 value = null,
                                 showsDisclosure = false,
-                                onClick = onDownloadSeries,
+                                onClick = onDownloadSeries.takeUnless { queuingSeries },
+                                leadingIcon = Icons.Outlined.DownloadForOffline,
+                                statusInk = tokens.accentInk,
                                 trailing = if (queuingSeries) {
                                     { CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp) }
                                 } else null
@@ -634,8 +696,10 @@ fun WorkDetailSeriesSection(
                         SubjectFormRow(
                             label = "View Full Series on AO3",
                             value = null,
-                            showsDisclosure = true,
-                            onClick = { onOpenSeries(seriesUrl) }
+                            showsDisclosure = false,
+                            onClick = { onOpenSeries(seriesUrl) },
+                            leadingIcon = Icons.Outlined.OpenInBrowser,
+                            statusInk = tokens.accentInk
                         )
                     }
                 }
@@ -651,9 +715,6 @@ fun WorkDetailSeriesSection(
         }
     }
 }
-
-private fun seriesWorksKey(works: List<SavedWork>): List<String> =
-    works.map { "${it.id}:${it.seriesPosition}:${it.title}" }
 
 const val WORK_DETAIL_COVER_SECTION_TAG = "workDetailCoverSection"
 
@@ -778,7 +839,7 @@ fun WorkDetailMyCopySection(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter)
+            .padding(horizontal = SubjectMetrics.gutter)
     ) {
         WorkDetailDisclosureHeader(
             title = "My copy",
@@ -791,7 +852,7 @@ fun WorkDetailMyCopySection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 14.dp),
+                    .padding(top = 2.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (accessible) {
@@ -890,7 +951,7 @@ private fun WorkDetailMyCopyCell(
                 text = cell.label,
                 fontSize = 12.sp,
                 color = secondaryInk,
-                maxLines = 1,
+                maxLines = if (accessible) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
@@ -909,7 +970,7 @@ private fun WorkDetailMyCopyCell(
             fontSize = 14.5.sp,
             color = primaryInk,
             maxLines = if (accessible) Int.MAX_VALUE else 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.MiddleEllipsis
         )
     }
 }

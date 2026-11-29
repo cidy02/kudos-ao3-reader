@@ -1,5 +1,8 @@
 package io.github.cidy02.kudos.works.detail
 
+import androidx.compose.ui.unit.dp
+import io.github.cidy02.kudos.works.workDetailUsesTwoPanes
+
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
@@ -10,6 +13,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WorkDetailBoard19Test {
+    @Test
+    fun detailPanesRequireEnoughRoomForBothColumnsAndTheirGutter() {
+        assertFalse(workDetailUsesTwoPanes(703.dp, 600.dp, accessibilitySize = false))
+        assertTrue(workDetailUsesTwoPanes(704.dp, 480.dp, accessibilitySize = false))
+        assertFalse(workDetailUsesTwoPanes(1100.dp, 479.dp, accessibilitySize = false))
+        assertFalse(workDetailUsesTwoPanes(983.dp, 600.dp, accessibilitySize = true))
+        assertTrue(workDetailUsesTwoPanes(984.dp, 480.dp, accessibilitySize = true))
+    }
+
     @Test
     fun tagsDigestCountsThreeWorkGroups() {
         assertEquals(

@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,8 @@ import androidx.compose.ui.unit.Density
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import io.github.cidy02.kudos.app.LocalPushedShellChrome
+import io.github.cidy02.kudos.app.PushedShellChrome
 import io.github.cidy02.kudos.core.model.CoverArtPreference
 import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.core.model.SavedWork
@@ -241,24 +244,31 @@ class CoverArtUiTest {
             }
 
             val sourceState = mutableStateOf<WorkDetailSource>(WorkDetailSource.LocalWork(plainWorkId))
+            val chrome = PushedShellChrome()
             compose.setContent {
                 val current = produceState(KudosSettings.Defaults) {
                     repository.settings.collect { value = it }
                 }.value
-                CompositionLocalProvider(LocalUseEmbeddedCoverArt provides current.app.useEmbeddedCoverArt) {
+                CompositionLocalProvider(
+                    LocalUseEmbeddedCoverArt provides current.app.useEmbeddedCoverArt,
+                    LocalPushedShellChrome provides chrome
+                ) {
                     KudosTheme(KudosThemeMode.Light) {
-                        WorkDetailScreen(
-                            source = sourceState.value,
-                            workRepository = workRepo,
-                            workImporter = importer,
-                            downloadQueue = downloadQueue,
-                            writeRepository = writeRepo,
-                            readingQueueRepository = queueRepo,
-                            settingsRepository = repository,
-                            onLogin = {},
-                            onOpenComments = {},
-                            onOpenReader = {}
-                        )
+                        Column {
+                            Row { chrome.trailingContent?.invoke(this) }
+                            WorkDetailScreen(
+                                source = sourceState.value,
+                                workRepository = workRepo,
+                                workImporter = importer,
+                                downloadQueue = downloadQueue,
+                                writeRepository = writeRepo,
+                                readingQueueRepository = queueRepo,
+                                settingsRepository = repository,
+                                onLogin = {},
+                                onOpenComments = {},
+                                onOpenReader = { true }
+                            )
+                        }
                     }
                 }
             }
@@ -269,16 +279,26 @@ class CoverArtUiTest {
                     EmbeddedCoverArtLoader.shared(context).peekHasArt(plainEpub) == false
             }
             compose.waitForIdle()
+            compose.onNodeWithContentDescription("More actions").performClick()
+            compose.onNodeWithText("Cover").assertDoesNotExist()
             compose.onNodeWithTag(WORK_DETAIL_COVER_SECTION_TAG).assertDoesNotExist()
             compose.onNodeWithTag(EMBEDDED_COVER_ART_IMAGE_TAG, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("workDetailGeneratedCover", useUnmergedTree = true).assertExists()
+            androidx.test.espresso.Espresso.pressBack()
+
+            fun openCoverChoices() {
+                compose.onNodeWithContentDescription("More actions").performClick()
+                compose.onNodeWithText("Cover").performClick()
+                compose.onNodeWithTag(WORK_DETAIL_COVER_SECTION_TAG).assertExists()
+            }
 
             // 2. Work WITH embedded art: Cover section appears and Resume card renders embedded cover art.
             sourceState.value = WorkDetailSource.LocalWork(artWorkId)
             compose.waitUntil(5_000) {
-                compose.onAllNodesWithTag(WORK_DETAIL_COVER_SECTION_TAG).fetchSemanticsNodes().isNotEmpty() &&
-                    compose.onAllNodesWithTag(EMBEDDED_COVER_ART_IMAGE_TAG, useUnmergedTree = true)
-                        .fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithTag(EMBEDDED_COVER_ART_IMAGE_TAG, useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
             }
+            openCoverChoices()
             compose.onNodeWithContentDescription("Cover: Follow Settings, Currently Work's Art")
                 .performScrollTo()
                 .assertIsSelected()
@@ -296,7 +316,8 @@ class CoverArtUiTest {
             assertEquals("generated", afterGenerated.coverArtPreferenceRaw)
             assertNotNull(afterGenerated.coverArtPreferenceChangedAt)
             assertEquals(workClock, afterGenerated.lastModifiedAt)
-            compose.onNodeWithTag(WORK_DETAIL_COVER_SECTION_TAG).assertExists()
+            compose.onNodeWithTag("workDetailGeneratedCover", useUnmergedTree = true).assertExists()
+            openCoverChoices()
             compose.onNodeWithContentDescription("Cover: Generated").assertIsSelected()
 
             // 4. Tapping "Work's Art" restores photo live, and survives toggling global setting off.
@@ -309,11 +330,12 @@ class CoverArtUiTest {
                         .fetchSemanticsNodes().isNotEmpty()
             }
             runBlocking { repository.updateUseEmbeddedCoverArt(false) }
+            compose.onNodeWithTag(EMBEDDED_COVER_ART_IMAGE_TAG, useUnmergedTree = true).assertExists()
+            openCoverChoices()
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithText("Currently Generated", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag(EMBEDDED_COVER_ART_IMAGE_TAG, useUnmergedTree = true).assertExists()
 
             // 5. Tapping "Follow Settings" writes "follow" and hides photo live (global is now off).
             compose.onNodeWithContentDescription("Cover: Follow Settings, Currently Generated")

@@ -156,7 +156,7 @@ fun WorkDetailStatsCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter)
+            .padding(horizontal = SubjectMetrics.gutter)
             .subjectPanel(cornerRadius = SubjectMetrics.panelRadius)
     ) {
         if (accessible) {

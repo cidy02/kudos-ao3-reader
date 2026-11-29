@@ -33,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -181,7 +180,7 @@ fun WorkDetailIdentityHeader(
     onOpenAuthor: (String) -> Unit = {}
 ) {
     val namedFandoms = fandoms.filter { it.isNotBlank() }
-    val primaryFandom = HomeFacts.primaryFandom(namedFandoms) ?: "Work"
+    val primaryFandom = HomeFacts.primaryFandom(namedFandoms).orEmpty()
     val kickerCount = (namedFandoms.size - 1).coerceAtLeast(0)
 
     SubjectHeaderBlock(
@@ -190,16 +189,18 @@ fun WorkDetailIdentityHeader(
         palette = palette,
         modifier = modifier,
         kickerTrailingCount = kickerCount,
-        gutter = SubjectMetrics.headerGutter,
-        trailing = {
-            AuthorBylineRow(
-                authorNames = authorNames,
-                displayAuthor = author,
-                accent = palette.controlInk,
-                isLinked = isLinked,
-                onOpenAuthor = onOpenAuthor
-            )
-        }
+        gutter = SubjectMetrics.gutter,
+        trailing = if (authorNames.isNotEmpty() || author.isNotBlank()) {
+            {
+                AuthorBylineRow(
+                    authorNames = authorNames,
+                    displayAuthor = author,
+                    accent = palette.controlInk,
+                    isLinked = isLinked,
+                    onOpenAuthor = onOpenAuthor
+                )
+            }
+        } else null
     )
 }
 
@@ -293,7 +294,8 @@ fun WorkDetailResumeCard(
     coverRecipe: GeneratedCoverRecipe? = null
 ) {
     val accessible = isAccessibilityFontScale()
-    val (startColor, endColor) = workArtGradientColors(model.fandoms, model.title)
+    val actionInk = SubjectPalette.fromHue(HomeFacts.workHue(model.fandoms, model.title), ReaderTheme.Light).controlInk
+    val primaryTitle = if (isBusy) actionTitle else model.detailPrimaryTitle(actionTitle)
     val barLayout = model.chapterBarLayout(chapterLengths)
     val recipe = coverRecipe ?: remember(model.title, model.fandoms) {
         GeneratedCoverRecipe.create(
@@ -306,10 +308,11 @@ fun WorkDetailResumeCard(
         modifier = modifier
             .fillMaxWidth()
             .downloadDimmed(if (downloadFraction != null) 1f else 0f)
-            .padding(horizontal = SubjectMetrics.panelGutter)
+            .padding(horizontal = SubjectMetrics.gutter)
             .clip(shape)
-            .background(Brush.linearGradient(listOf(startColor, endColor)), shape)
-            .border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
+            .background(actionInk, shape)
+            .border(0.5.dp, Color.White.copy(alpha = 0.12f), shape)
+            .clickable(enabled = !isBusy, onClick = onPrimaryClick)
     ) {
         BoxWithConstraints(Modifier.matchParentSize()) {
             if (coverArt != null) {
@@ -324,11 +327,12 @@ fun WorkDetailResumeCard(
                     recipe = recipe,
                     width = maxWidth,
                     height = maxHeight,
+                    modifier = Modifier.testTag("workDetailGeneratedCover"),
                     showsWords = false,
                     cornerRadius = 0.dp
                 )
             }
-            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.58f)))
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.60f)))
         }
 
         Column(
@@ -361,16 +365,14 @@ fun WorkDetailResumeCard(
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
-                        maxLines = if (accessible) 3 else 1,
+                        maxLines = if (accessible) Int.MAX_VALUE else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     model.detailProgressLine?.let { line ->
                         Text(
                             text = line,
                             fontSize = 12.5.sp,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = if (accessible) 3 else 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = Color.White.copy(alpha = 0.85f)
                         )
                     }
                 }
@@ -405,7 +407,7 @@ fun WorkDetailResumeCard(
                         accessibilityValue = model.postedShortLabel.takeIf { it.isNotBlank() }?.let { "$it chapters" },
                         enabled = !isBusy,
                         badge = null,
-                        badgeInk = startColor,
+                        badgeInk = actionInk,
                         onClick = onContentsClick
                     )
                     ResumeCircleAction(
@@ -413,7 +415,7 @@ fun WorkDetailResumeCard(
                         accessibilityLabel = "Read Aloud",
                         enabled = !isBusy,
                         badge = null,
-                        badgeInk = startColor,
+                        badgeInk = actionInk,
                         onClick = onReadAloudClick
                     )
                     if (canUpdateDownload && onUpdateDownloadClick != null) {
@@ -423,7 +425,7 @@ fun WorkDetailResumeCard(
                             accessibilityLabel = spoken,
                             enabled = !isBusy,
                             badge = model.clampedNewChapterCount.takeIf { it > 0 }?.toString(),
-                            badgeInk = startColor,
+                            badgeInk = actionInk,
                             onClick = onUpdateDownloadClick
                         )
                     }
@@ -436,9 +438,9 @@ fun WorkDetailResumeCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ResumePrimaryPill(
-                        actionTitle = actionTitle,
-                        spokenTitle = "$actionTitle, ${model.detailChapterName}",
-                        ink = startColor,
+                        actionTitle = primaryTitle,
+                        spokenTitle = "$primaryTitle, ${model.detailChapterName}",
+                        ink = actionInk,
                         isBusy = isBusy,
                         accessible = true,
                         onClick = onPrimaryClick,
@@ -453,9 +455,9 @@ fun WorkDetailResumeCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ResumePrimaryPill(
-                        actionTitle = actionTitle,
-                        spokenTitle = "$actionTitle, ${model.detailChapterName}",
-                        ink = startColor,
+                        actionTitle = primaryTitle,
+                        spokenTitle = "$primaryTitle, ${model.detailChapterName}",
+                        ink = actionInk,
                         isBusy = isBusy,
                         accessible = false,
                         onClick = onPrimaryClick,
@@ -508,7 +510,7 @@ private fun ResumePrimaryPill(
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             color = ink,
-            maxLines = if (accessible) 2 else 1,
+            maxLines = if (accessible) Int.MAX_VALUE else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 6.dp)
         )

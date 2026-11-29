@@ -1,12 +1,10 @@
 package io.github.cidy02.kudos.works.detail
 
-import androidx.compose.ui.graphics.Color
 import io.github.cidy02.kudos.ui.components.ChapterBarGeometry
 import io.github.cidy02.kudos.ui.components.ChapterBarLayout
 import io.github.cidy02.kudos.ui.components.ChapterBarModel
 import io.github.cidy02.kudos.works.ChapterLengths
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -60,7 +58,9 @@ data class ResumeCardModel(
     val chapterNumber: Int
         get() {
             chapterName?.let { name ->
-                CHAPTER_NUMBER_REGEX.find(name)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+                CHAPTER_NUMBER_REGEX.find(name)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+                    return if (postedChapters > 0) it.coerceAtMost(postedChapters) else it
+                }
             }
             return ChapterBarGeometry.readingChapter(
                 posted = postedChapters,
@@ -129,57 +129,4 @@ data class ResumeCardModel(
         private val CHAPTER_PREFIX_REGEX = Regex("""(?i)^ch(?:apter)?\s*\d+\s*[:.,\-]?\s*""")
         private val SPECIAL_CHAPTER_TITLES = setOf("preface", "summary", "afterword")
     }
-}
-
-/**
- * Generated cover gradient colors matching iOS `CoverArt.workGradient(fandoms:title:)`
- * (`CarouselCardStyle.swift`), always rich enough for white text and controls.
- */
-internal fun workArtGradientColors(fandoms: List<String>, title: String): Pair<Color, Color> {
-    val fandom = fandoms.firstOrNull { it.isNotBlank() }
-    val familyHue = hueDegrees(fandom ?: title)
-    val seed = coverSeed(title)
-    val shade = (seed % 25u).toInt() - 12
-    val hue = (familyHue + shade + 360) % 360
-    return hslColor(hue.toDouble(), 0.46, 0.27) to hslColor(((hue + 22) % 360).toDouble(), 0.50, 0.41)
-}
-
-private fun hueDegrees(text: String): Int {
-    var hash = 5381UL
-    var index = 0
-    while (index < text.length) {
-        val cp = text.codePointAt(index)
-        hash = hash * 33u + cp.toULong()
-        index += Character.charCount(cp)
-    }
-    return (hash % 360u).toInt()
-}
-
-private fun coverSeed(text: String): UInt {
-    var seed = 7u
-    for (ch in text) {
-        seed = seed * 31u + ch.code.toUInt()
-    }
-    return seed
-}
-
-private fun hslColor(hue: Double, saturation: Double, lightness: Double): Color {
-    val chroma = (1.0 - abs(2.0 * lightness - 1.0)) * saturation
-    val normalizedHue = ((hue % 360.0) + 360.0) % 360.0
-    val sector = normalizedHue / 60.0
-    val second = chroma * (1.0 - abs(sector % 2.0 - 1.0))
-    val (r, g, b) = when {
-        sector < 1.0 -> Triple(chroma, second, 0.0)
-        sector < 2.0 -> Triple(second, chroma, 0.0)
-        sector < 3.0 -> Triple(0.0, chroma, second)
-        sector < 4.0 -> Triple(0.0, second, chroma)
-        sector < 5.0 -> Triple(second, 0.0, chroma)
-        else -> Triple(chroma, 0.0, second)
-    }
-    val match = lightness - chroma / 2.0
-    return Color(
-        red = (r + match).toFloat().coerceIn(0f, 1f),
-        green = (g + match).toFloat().coerceIn(0f, 1f),
-        blue = (b + match).toFloat().coerceIn(0f, 1f)
-    )
 }
