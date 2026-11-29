@@ -3,9 +3,13 @@ package io.github.cidy02.kudos.settings
 import io.github.cidy02.kudos.app.DebugShotEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,10 +18,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -33,14 +41,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,9 +68,11 @@ import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import io.github.cidy02.kudos.ui.subject.SubjectSegmentedControl
 import io.github.cidy02.kudos.ui.subject.SubjectToggle
 import io.github.cidy02.kudos.ui.subject.toStoredHex
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.ui.theme.AppAccents
 import io.github.cidy02.kudos.ui.theme.DefaultAccentHex
 import io.github.cidy02.kudos.ui.theme.parseAccentColor
+import java.time.Instant
 import kotlinx.coroutines.launch
 
 @Composable
@@ -71,6 +85,7 @@ fun SettingsAppearancePage(
     var showCustomizeTheme by remember { mutableStateOf(false) }
     var showCustomWarning by remember { mutableStateOf(false) }
     var showCustomPicker by remember { mutableStateOf(false) }
+    var showSymbolChoices by remember { mutableStateOf(false) }
     DebugShotEffect("appearance") { showCustomizeTheme = true }
 
     val matched = settings.reader.matchAppReaderTheme
@@ -85,49 +100,32 @@ fun SettingsAppearancePage(
     SettingsPage(title = "Appearance") {
         item {
             SettingsSection(label = "Theme", footnote = themeFootnote) {
-                SubjectSegmentedControl(
-                    options = ThemeChipOption.entries,
-                    selected = appOption,
-                    onSelect = { option -> scope.launch { repository.updateAppTheme(option.setting) } },
+                if (!matched) SettingsDetailLabel("App Theme")
+                SettingsThemeTiles(
+                    options = ThemeChipOption.entries.filter { it != ThemeChipOption.System },
+                    selection = appOption,
                     title = { it.label },
-                    contentDescription = "App Theme",
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                    onSelect = { option -> scope.launch { repository.updateAppTheme(option.setting) } }
                 )
-                SubjectRowSeparator()
-                SubjectFormRow(
-                    "Match App & Reader Theme",
-                    trailing = {
-                        SubjectToggle(
-                            checked = matched,
-                            onCheckedChange = { scope.launch { repository.updateMatchAppReaderTheme(it) } }
-                        )
-                    }
-                )
-                if (!matched) {
-                    SubjectRowSeparator()
-                    Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
-                        Text(
-                            text = "Reader Theme",
-                            color = tokens.secondaryInk,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                        SubjectSegmentedControl(
-                            options = ReaderThemeSetting.entries,
-                            selected = settings.reader.readerTheme,
-                            onSelect = { theme -> scope.launch { repository.updateReaderTheme(theme) } },
-                            title = { if (it.storageValue == "oled") "OLED" else it.storageValue.replaceFirstChar { char -> char.uppercase() } },
-                            contentDescription = "Reader Theme"
-                        )
-                    }
+                SettingsThemeSystemRow(appOption == ThemeChipOption.System) {
+                    scope.launch { repository.updateAppTheme(ThemeChipOption.System.setting) }
                 }
                 SubjectRowSeparator()
-                SettingsActionRow(
-                    label = "Customize Theme…",
-                    icon = Icons.Outlined.Tune,
-                    onClick = { showCustomizeTheme = true }
-                )
+                SettingsToggleRow("Match app and reader theme", matched) {
+                    scope.launch { repository.updateMatchAppReaderTheme(it) }
+                }
+                if (!matched) {
+                    SubjectRowSeparator()
+                    SettingsDetailLabel("Reader Theme")
+                    SettingsThemeTiles(
+                        options = ReaderThemeSetting.entries,
+                        selection = settings.reader.readerTheme,
+                        title = { settingsThemeTitle(it.storageValue) },
+                        onSelect = { theme -> scope.launch { repository.updateReaderTheme(theme) } }
+                    )
+                }
                 SubjectRowSeparator()
+                SettingsDetailLabel("Reader Text Size")
                 TextSizeSlider(
                     value = settings.reader.readerFontPt.toFloat().coerceIn(12f, 28f),
                     onValueChangeFinished = { value ->
@@ -157,16 +155,23 @@ fun SettingsAppearancePage(
                 footnote = "Where work lists show the rating, category, warnings and status symbols. " +
                     "Under the Title puts them in a row under the title and gives the text the full width."
             ) {
-                SubjectSegmentedControl(
-                    options = WorkSymbolPlacement.entries,
-                    selected = settings.app.workSymbolPlacement,
-                    onSelect = { placement ->
-                        scope.launch { repository.updateWorkSymbolPlacement(placement) }
-                    },
-                    title = { it.title },
-                    contentDescription = "Work Symbols",
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                )
+                Box {
+                    SubjectFormRow(
+                        label = "Work Symbols",
+                        value = settings.app.workSymbolPlacement.title,
+                        showsChoice = true,
+                        valueMaxLines = 3,
+                        onClick = { showSymbolChoices = true }
+                    )
+                    DropdownMenu(expanded = showSymbolChoices, onDismissRequest = { showSymbolChoices = false }) {
+                        WorkSymbolPlacement.entries.forEach { placement ->
+                            DropdownMenuItem(text = { Text(placement.title) }, onClick = {
+                                showSymbolChoices = false
+                                scope.launch { repository.updateWorkSymbolPlacement(placement) }
+                            })
+                        }
+                    }
+                }
             }
         }
         item {
@@ -174,18 +179,14 @@ fun SettingsAppearancePage(
                 label = "Covers",
                 footnote = "When this is off, every work shows its generated cover. A work's own page can choose for that work."
             ) {
-                SubjectFormRow(
-                    label = "Use art from the work when there is some",
-                    trailing = {
-                        SubjectToggle(
-                            checked = settings.app.useEmbeddedCoverArt,
-                            onCheckedChange = { enabled ->
-                                scope.launch { repository.updateUseEmbeddedCoverArt(enabled) }
-                            },
-                            contentDescription = "Use art from the work when there is some"
-                        )
-                    }
-                )
+                SettingsToggleRow("Use art from the work when there is some", settings.app.useEmbeddedCoverArt) {
+                    scope.launch { repository.updateUseEmbeddedCoverArt(it) }
+                }
+            }
+        }
+        item {
+            SettingsSection(footnote = null) {
+                SettingsValueRow("Customize Theme", onClick = { showCustomizeTheme = true })
             }
         }
     }
@@ -234,6 +235,82 @@ fun SettingsAppearancePage(
 }
 
 @Composable
+private fun SettingsDetailLabel(label: String) {
+    Text(label, color = LocalKudosTokens.current.secondaryInk, fontSize = 14.sp, lineHeight = 20.sp,
+        modifier = Modifier.padding(start = 13.dp, end = 13.dp, top = 10.dp))
+}
+
+@Composable
+private fun <T> SettingsThemeTiles(
+    options: List<T>,
+    selection: T,
+    title: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    val tokens = LocalKudosTokens.current
+    val columns = if (isAccessibilityFontScale()) 2 else 4
+    Column(Modifier.padding(13.dp).selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { option ->
+                    val name = title(option)
+                    val checked = option == selection
+                    val (paper, ink) = when (name) {
+                        "Sepia" -> Color(0xFFF4E8D7) to Color(0xFF574434)
+                        "Dark" -> Color(0xFF16161A) to Color.White
+                        "OLED" -> Color.Black to Color.White
+                        else -> Color.White to Color.Black
+                    }
+                    val border = if (checked) tokens.accentInk else tokens.theme.separator
+                    Column(
+                        Modifier.weight(1f)
+                            .selectable(selected = checked, role = Role.RadioButton, onClick = { onSelect(option) })
+                            .semantics { contentDescription = "$name theme" },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val shape = RoundedCornerShape(10.dp)
+                        Box(
+                            Modifier.fillMaxWidth().height(80.dp)
+                                .clip(shape).background(paper).border(if (checked) 2.dp else 1.dp, border, shape)
+                                .padding(9.dp).drawBehind {
+                                    listOf(0.70f, 0.90f, 0.80f, 0.60f).forEachIndexed { index, fraction ->
+                                        drawRoundRect(
+                                            ink.copy(alpha = if (index == 0) 0.8f else 0.45f),
+                                            Offset(0f, 9.dp.toPx() * index),
+                                            Size(size.width * fraction, 4.dp.toPx()),
+                                            CornerRadius(2.dp.toPx())
+                                        )
+                                    }
+                                }
+                        )
+                        Text(name, Modifier.clearAndSetSemantics {}, color = tokens.primaryInk, fontSize = 13.sp,
+                            lineHeight = 18.sp, textAlign = TextAlign.Center,
+                            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The existing Android-only setting follows the device theme.
+@Composable
+private fun SettingsThemeSystemRow(checked: Boolean, onClick: () -> Unit) {
+    SubjectFormRow("System", modifier = Modifier.semantics { selected = checked }, onClick = onClick, trailing = {
+        if (checked) Icon(Icons.Filled.Check, contentDescription = null,
+            tint = LocalKudosTokens.current.accentInk, modifier = Modifier.size(18.dp))
+    })
+}
+
+@Composable
+internal fun SettingsToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    SubjectFormRow(label, trailing = {
+        SubjectToggle(checked = checked, onCheckedChange = onCheckedChange, contentDescription = label)
+    })
+}
+
+@Composable
 private fun AccentColourPicker(
     accentHex: String,
     onSelectNamed: (String) -> Unit,
@@ -270,37 +347,28 @@ private fun AccentColourPicker(
                 )
             }
         }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            AppAccents.all.forEach { accent ->
-                val isSelected = selectedFill == accent.fillHex
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = accent.name
-                            role = Role.Button
-                            selected = isSelected
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = if (maxWidth >= 44.dp * (AppAccents.all.size + 1)) AppAccents.all.size + 1 else 4
+            val options = AppAccents.all + listOf(null)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                options.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        row.forEach { accent ->
+                            val isSelected = if (accent == null) customHex != null else selectedFill == accent.fillHex
+                            val choose = if (accent == null) onCustom else { { onSelectNamed(accent.fillHex) } }
+                            Box(
+                                Modifier.weight(1f).heightIn(min = 44.dp)
+                                    .selectable(selected = isSelected, role = Role.RadioButton, onClick = choose)
+                                    .semantics { contentDescription = accent?.name ?: "Custom colour" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (accent == null) AccentCustomWell(selectedHex = customHex)
+                                else AccentSwatch(fill = accent.fill, isSelected = isSelected)
+                            }
                         }
-                        .clickable { onSelectNamed(accent.fillHex) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    AccentSwatch(fill = accent.fill, isSelected = isSelected)
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 44.dp)
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = "Custom colour"
-                        role = Role.Button
-                        selected = customHex != null
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    .clickable(onClick = onCustom),
-                contentAlignment = Alignment.Center
-            ) {
-                AccentCustomWell(selectedHex = customHex)
+                }
             }
         }
     }
@@ -433,51 +501,123 @@ fun SettingsReaderPage(repository: SettingsRepository, settings: KudosSettings) 
 
 @Composable
 fun SettingsDownloadsPage(
-    repository: SettingsRepository, settings: KudosSettings,
-    footprintScanner: LocalDataFootprintScanner? = null
+    repository: SettingsRepository,
+    settings: KudosSettings,
+    footprintScanner: LocalDataFootprintScanner? = null,
+    lastAvailabilityCheck: Instant? = null,
+    onOpenReadingQueues: (() -> Unit)? = null,
+    onOpenAvailabilitySweep: (() -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
-    var storageUsed by remember(footprintScanner) { mutableStateOf("…") }
-    LaunchedEffect(footprintScanner) {
-        storageUsed = footprintScanner?.measure()?.let { LocalStorageFootprint.formatted(it.totalBytes) } ?: "—"
-    }
+    var footprint by remember(footprintScanner) { mutableStateOf<LocalStorageFootprint?>(null) }
+    LaunchedEffect(footprintScanner) { footprint = footprintScanner?.measure() }
     SettingsPage(title = "Storage") {
         item {
-            SettingsSection(
-                footnote = "When this is on, every work you open stays downloaded, as if you tapped " +
-                    "Download. When it's off, finishing a work removes its copy unless you " +
-                    "downloaded, favorited, or queued it. It stays in your history, and you " +
-                    "can download it again."
-            ) {
-                SubjectFormRow(
-                    "Keep works you read",
-                    trailing = {
-                        SubjectToggle(
-                            checked = settings.app.keepsWorksYouRead,
-                            onCheckedChange = { scope.launch { repository.updateKeepsWorksYouRead(it) } }
-                        )
-                    }
-                )
+            SettingsSection(footnote = null) {
+                SettingsStorageSummary(footprint, measuring = footprintScanner != null && footprint == null)
             }
         }
         item {
             SettingsSection(
+                label = "Downloads",
                 footnote = "When you subscribe to a work already in your Library, Kudos downloads it " +
-                    "if no copy is stored. Privacy and Local Data shows what uses space and " +
-                    "lets you remove individual downloads."
+                    "if no copy is stored. Keep works you read keeps every work you open downloaded; " +
+                    "when it's off, finishing a work removes its copy unless you downloaded, favorited, or queued it."
             ) {
-                SubjectFormRow(
-                    "Download on subscribe",
-                    trailing = {
-                        SubjectToggle(
-                            checked = settings.app.downloadOnSubscribe,
-                            onCheckedChange = { scope.launch { repository.updateDownloadOnSubscribe(it) } }
-                        )
-                    }
-                )
+                SettingsToggleRow("Download on subscribe", settings.app.downloadOnSubscribe) {
+                    scope.launch { repository.updateDownloadOnSubscribe(it) }
+                }
                 SubjectRowSeparator()
-                SubjectFormRow("Storage used", value = storageUsed)
+                SettingsToggleRow("Keep works you read", settings.app.keepsWorksYouRead) {
+                    scope.launch { repository.updateKeepsWorksYouRead(it) }
+                }
+                if (onOpenReadingQueues != null) {
+                    SubjectRowSeparator()
+                    val seriesValue = if (settings.app.autoPreserveSmallSeriesOnSaveForLater) {
+                        "Up to ${settings.app.autoPreserveSeriesWorkThreshold} works"
+                    } else "Ask first"
+                    SettingsValueRow("Preserve series", value = seriesValue, onClick = onOpenReadingQueues)
+                }
             }
+        }
+        item {
+            SettingsSection(label = "Library", footnote = null) {
+                SettingsToggleRow("Show zero counts", settings.app.showsZeroStats) {
+                    scope.launch { repository.updateShowsZeroStats(it) }
+                }
+                SubjectRowSeparator()
+                SettingsToggleRow("Confirm before deleting", settings.app.confirmBeforeDelete) {
+                    scope.launch { repository.updateConfirmBeforeDelete(it) }
+                }
+            }
+        }
+        if (onOpenAvailabilitySweep != null) {
+            item {
+                SettingsSection(label = "AO3", footnote = null) {
+                    SettingsValueRow(
+                        "Check Availability",
+                        value = lastAvailabilityCheck?.let { "Last run ${settingsAvailabilityDate(it)}" },
+                        actionInk = true,
+                        onClick = onOpenAvailabilitySweep
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun settingsStorageSegments(footprint: LocalStorageFootprint): List<Triple<String, Long, Int>> =
+    listOf(
+        Triple("EPUBs", footprint.downloadedWorkBytes + footprint.readingCopyBytes, 0),
+        Triple("Original files", footprint.preservedOriginalBytes, 1),
+        Triple("Fonts, cache", footprint.importedFontBytes + footprint.cacheBytes + footprint.draftRecoveryBytes, 2)
+    ).filter { (_, bytes) -> bytes > 0 }
+
+@Composable
+private fun SettingsStorageSummary(footprint: LocalStorageFootprint?, measuring: Boolean) {
+    val tokens = LocalKudosTokens.current
+    SubjectFormRow(
+        label = "Kudos on this device",
+        value = if (measuring) null else footprint?.let { LocalStorageFootprint.formatted(it.totalBytes) } ?: "—",
+        valueMaxLines = 2,
+        trailing = if (measuring) {
+            { CircularProgressIndicator(Modifier.size(18.dp), color = tokens.accentInk, strokeWidth = 2.dp) }
+        } else null
+    )
+    val segments = footprint?.let(::settingsStorageSegments).orEmpty()
+    if (segments.isEmpty()) return
+    val colors = listOf(tokens.accentInk, Color(0xFFD88322), Color(0xFF8E8E93))
+    Column(Modifier.padding(start = 13.dp, end = 13.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(10.dp).clip(CircleShape),
+            horizontalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            segments.forEach { (_, bytes, color) ->
+                Box(Modifier.weight(bytes.toFloat()).height(10.dp).background(colors[color]))
+            }
+        }
+        val stackLegend = isAccessibilityFontScale()
+        val legend: @Composable () -> Unit = {
+            segments.forEach { (label, bytes, color) ->
+                Row(
+                    modifier = if (stackLegend) Modifier.fillMaxWidth() else Modifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(Modifier.size(8.dp).background(colors[color], CircleShape))
+                    Text(
+                        "$label ${LocalStorageFootprint.formatted(bytes)}",
+                        modifier = if (stackLegend) Modifier.weight(1f) else Modifier,
+                        color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp
+                    )
+                }
+            }
+        }
+        if (stackLegend) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { legend() }
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) { legend() }
         }
     }
 }

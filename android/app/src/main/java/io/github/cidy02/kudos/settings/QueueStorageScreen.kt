@@ -68,7 +68,8 @@ fun QueueStorageScreen(
     settingsRepository: SettingsRepository,
     workFileStore: WorkFileStore
 ) {
-    val works by workRepository.observeSavedWorks().collectAsState(initial = emptyList())
+    val workFlow = remember(workRepository) { workRepository.observeLibraryWorks() }
+    val works by workFlow.collectAsState(initial = emptyList())
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val tokens = LocalKudosTokens.current

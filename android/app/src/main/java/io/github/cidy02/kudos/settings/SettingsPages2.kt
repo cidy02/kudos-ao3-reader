@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,10 +27,12 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Cancel
-import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Sync
@@ -43,6 +46,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +56,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,9 +70,16 @@ import io.github.cidy02.kudos.backup.PairingCard
 import io.github.cidy02.kudos.backup.SyncResult
 import io.github.cidy02.kudos.core.model.AppThemeSetting
 import io.github.cidy02.kudos.core.model.KudosSettings
+import io.github.cidy02.kudos.core.model.LibraryPageArrangement
+import io.github.cidy02.kudos.core.model.ReaderFontCatalog
+import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
 import io.github.cidy02.kudos.core.model.MatureContentMode
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.CustomFontRepository
+import io.github.cidy02.kudos.library.LibraryEditShelvesDialog
+import io.github.cidy02.kudos.library.isShelfSupported
+import io.github.cidy02.kudos.reader.settings.ReaderSettingsMapper
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.ui.components.LogOutConfirmation
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
@@ -79,9 +93,14 @@ import io.github.cidy02.kudos.update.AppUpdateRepository
 import io.github.cidy02.kudos.update.AppUpdateState
 import io.github.cidy02.kudos.works.WorkImportResult
 import io.github.cidy02.kudos.works.WorkImporter
+import io.github.cidy02.kudos.works.WorkRepository
+import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -92,32 +111,81 @@ internal val EpubOpenMimeTypes = arrayOf("*/*")
 @Composable
 fun SettingsLibraryPage(repository: SettingsRepository, settings: KudosSettings) {
     val scope = rememberCoroutineScope()
+    val arrangement = settings.app.libraryPageArrangement ?: LibraryPageArrangement.Default
+    val shown = arrangement.sections.count { isShelfSupported(it.id) }
+    var editShelves by rememberSaveable { mutableStateOf(false) }
     SettingsPage(title = "Library") {
+        item {
+            SettingsSection(label = "Shelves", footnote = null) {
+                SettingsValueRow(
+                    "Edit Shelves", value = "$shown shown", icon = Icons.AutoMirrored.Outlined.LibraryBooks,
+                    tile = Color(0xFFC25E00), onClick = { editShelves = true }
+                )
+            }
+        }
+        item {
+            SettingsSection(
+                label = "Work lists",
+                footnote = "Row puts the four symbols under the title. Grid keeps them in a square beside it."
+            ) {
+                val symbols: @Composable () -> Unit = {
+                    SubjectSegmentedControl(
+                        options = listOf(WorkSymbolPlacement.UnderTitle, WorkSymbolPlacement.Beside),
+                        selected = settings.app.workSymbolPlacement,
+                        onSelect = { scope.launch { repository.updateWorkSymbolPlacement(it) } },
+                        title = { if (it == WorkSymbolPlacement.UnderTitle) "Row" else "Grid" },
+                        contentDescription = "Symbols"
+                    )
+                }
+                val tokens = LocalKudosTokens.current
+                val label: @Composable () -> Unit = {
+                    Text("Symbols", color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp)
+                }
+                val insets = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp)
+                if (isAccessibilityFontScale()) {
+                    Column(insets, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        label()
+                        symbols()
+                    }
+                } else {
+                    Row(insets, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.weight(1f)) { label() }
+                        Box(Modifier.weight(1f)) { symbols() }
+                    }
+                }
+            }
+        }
+        item {
+            SettingsSection(label = "Recently Deleted", footnote = null) {
+                SettingsValueRow(
+                    "Keep deleted works for",
+                    value = "${WorkRepository.RECOVERY_WINDOW.toDays()} days",
+                    icon = Icons.Outlined.Delete,
+                    tile = Color(0xFF8E8E93)
+                )
+            }
+        }
         item {
             SettingsSection(
                 footnote = "Confirm before deleting asks before a swipe removes a work from your Library. " +
                     "Show zero counts keeps empty stats on work cards; turn it off to hide them."
             ) {
-                SubjectFormRow(
-                    "Confirm before deleting",
-                    trailing = {
-                        SubjectToggle(
-                            checked = settings.app.confirmBeforeDelete,
-                            onCheckedChange = { scope.launch { repository.updateConfirmBeforeDelete(it) } }
-                        )
-                    }
-                )
-                SubjectFormRow(
-                    "Show zero counts",
-                    trailing = {
-                        SubjectToggle(
-                            checked = settings.app.showsZeroStats,
-                            onCheckedChange = { scope.launch { repository.updateShowsZeroStats(it) } }
-                        )
-                    }
-                )
+                SettingsToggleRow("Confirm before deleting", settings.app.confirmBeforeDelete) {
+                    scope.launch { repository.updateConfirmBeforeDelete(it) }
+                }
+                SubjectRowSeparator()
+                SettingsToggleRow("Show zero counts", settings.app.showsZeroStats) {
+                    scope.launch { repository.updateShowsZeroStats(it) }
+                }
             }
         }
+    }
+    if (editShelves) {
+        LibraryEditShelvesDialog(
+            arrangement = arrangement,
+            onEdit = { transform -> scope.launch { repository.editLibraryPageArrangement(transform) } },
+            onDismiss = { editShelves = false }
+        )
     }
 }
 
@@ -134,19 +202,15 @@ fun SettingsImportPage(workImporter: WorkImporter?) {
 
     SettingsPage(title = "Import") {
         item {
-            Column(Modifier.padding(top = 22.dp)) {
-                SettingsPanel {
-                    SettingsActionRow(
-                        label = "Import Files",
-                        icon = Icons.Outlined.NoteAdd,
-                        enabled = workImporter != null,
-                        onClick = { importEpubLauncher.launch(EpubOpenMimeTypes) }
-                    )
-                }
-                SettingsFootnote(
-                    "Import downloaded works, web pages, text files, or zipped chapters into your " +
-                        "Library. Kudos prepares supported files for reading, keeps the original, " +
-                        "and stores both so you can read offline."
+            SettingsSection(
+                label = "Import",
+                footnote = "Add EPUBs and other books from Files. They join your library like any work."
+            ) {
+                SettingsActionRow(
+                    label = "Import Files…",
+                    icon = Icons.AutoMirrored.Outlined.NoteAdd,
+                    enabled = workImporter != null,
+                    onClick = { importEpubLauncher.launch(EpubOpenMimeTypes) }
                 )
             }
         }
@@ -154,26 +218,44 @@ fun SettingsImportPage(workImporter: WorkImporter?) {
 }
 
 @Composable
-fun SettingsPreservationPage(onOpenAvailabilitySweep: () -> Unit) {
+fun SettingsPreservationPage(onOpenAvailabilitySweep: () -> Unit, lastAvailabilityCheck: Instant? = null) {
     SettingsPage(title = "Preservation") {
         item {
-            // Deliberately a button that opens a screen, never a background task and never a
-            // check that starts at a tap: it is one AO3 request per work, and the screen
-            // states that cost before any is sent (iOS `SettingsPreservationPage`).
             SettingsSection(
-                footnote = "Checks which saved works are still on AO3 and marks missing ones as the " +
-                    "last copy you have. Kudos checks one work at a time and waits between " +
-                    "checks, so start it when you have time."
+                label = "Works that leave AO3",
+                footnote = "Kudos never deletes a work because AO3 lost it."
             ) {
-                SettingsActionRow(
-                    label = "Check Availability…",
-                    icon = Icons.Outlined.Sync,
-                    contentDescription = "Check library for deleted/hidden works on AO3.",
+                SettingsValueRow(
+                    label = "Check what’s still on AO3",
+                    value = lastAvailabilityCheck?.let { "Last: ${settingsAvailabilityDate(it)}" },
+                    icon = Icons.Outlined.Language,
+                    tile = Color(0xFF1E63C8),
                     onClick = onOpenAvailabilitySweep
                 )
             }
         }
     }
+}
+
+@Composable
+internal fun settingsLastAvailabilityCheck(repository: WorkRepository?): Instant? {
+    val checks = remember(repository) {
+        repository?.let {
+            combine(it.observeLibraryWorks(), it.observeRecentlyDeleted()) { active, deleted ->
+                listOfNotNull(
+                    active.mapNotNull { work -> work.lastAvailabilityCheck }.maxOrNull(),
+                    deleted.mapNotNull { work -> work.lastAvailabilityCheck }.maxOrNull()
+                ).maxOrNull()
+            }.distinctUntilChanged()
+        } ?: flowOf(null)
+    }
+    return checks.collectAsState(initial = null).value
+}
+
+internal fun settingsAvailabilityDate(instant: Instant): String {
+    val locale = Locale.getDefault()
+    val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMd")
+    return DateTimeFormatter.ofPattern(pattern, locale).format(instant.atZone(ZoneId.systemDefault()))
 }
 
 @Composable
@@ -401,7 +483,6 @@ fun SettingsAboutPage(
 @Composable
 fun SettingsReadingQueuesPageWrapper(
     onOpenQueues: () -> Unit,
-    navController: NavController,
     repository: SettingsRepository,
     settings: KudosSettings
 ) {
@@ -411,36 +492,38 @@ fun SettingsReadingQueuesPageWrapper(
     SettingsPage(title = "Reading Queues") {
         item {
             SettingsSection(
-                footnote = "Saved for Later keeps a downloaded copy. When you save a series, Kudos " +
+                footnote = "Want to Read keeps a downloaded copy. When you save a series, Kudos " +
                     "asks before downloading each work unless this option is on and the series " +
                     "is within your limit."
             ) {
-                SettingsLinkRow(
+                SettingsValueRow(
                     label = "Queue Storage",
                     icon = Icons.Outlined.Storage,
+                    tile = Color(0xFF007AFF),
                     onClick = onOpenQueues
                 )
                 SubjectRowSeparator()
-                SubjectFormRow(
-                    "Auto-preserve small series",
-                    trailing = {
-                        SubjectToggle(
-                            checked = enabled,
-                            onCheckedChange = { scope.launch { repository.updateAutoPreserveSmallSeries(it) } }
-                        )
-                    }
-                )
+                SettingsToggleRow("Auto-preserve small series", enabled) {
+                    scope.launch { repository.updateAutoPreserveSmallSeries(it) }
+                }
                 SubjectRowSeparator()
-                SubjectFormRow(
-                    label = "Series limit: $limit",
-                    trailing = {
-                        SeriesLimitStepper(
-                            value = limit,
-                            enabled = enabled,
-                            onChange = { scope.launch { repository.updateAutoPreserveSeriesThreshold(it) } }
-                        )
+                val stepper: @Composable () -> Unit = {
+                    SeriesLimitStepper(
+                        value = limit,
+                        enabled = enabled,
+                        onChange = { scope.launch { repository.updateAutoPreserveSeriesThreshold(it) } }
+                    )
+                }
+                if (isAccessibilityFontScale()) {
+                    Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Series limit: $limit", color = LocalKudosTokens.current.primaryInk,
+                            fontSize = 16.sp, lineHeight = 22.sp)
+                        stepper()
                     }
-                )
+                } else {
+                    SubjectFormRow("Series limit: $limit", trailing = stepper)
+                }
             }
         }
     }
@@ -474,7 +557,7 @@ internal fun ReaderFontSection(
     val context = LocalContext.current
     val importedFonts by customFontRepository.observeImported().collectAsState(initial = emptyList())
     val options = remember(importedFonts) {
-        io.github.cidy02.kudos.core.model.ReaderFontCatalog.options(importedFonts)
+        ReaderFontCatalog.options(importedFonts)
     }
     var fontBusy by remember { mutableStateOf(false) }
     var fontStatus by remember { mutableStateOf<String?>(null) }
@@ -538,59 +621,66 @@ internal fun ReaderFontSection(
     }
 
     Column(Modifier.padding(top = 22.dp)) {
-        SettingsGroupLabel("Font")
+        SettingsGroupLabel("Reading fonts")
         SettingsPanel {
             options.forEachIndexed { index, option ->
                 if (index > 0) SubjectRowSeparator()
-                SubjectFormRow(
-                    label = option.name,
-                    onClick = { onSelect(option.id) },
-                    trailing = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (fontId == option.id) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = "Selected",
-                                    tint = tokens.accentInk,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            if (option.isCustom) {
-                                IconButton(
-                                    onClick = {
-                                        scope.launch {
-                                            val fontToDelete = importedFonts.find { it.selectionId == option.id }
-                                            if (fontToDelete != null) {
-                                                fontBusy = true
-                                                fontStatus = null
-                                                try {
-                                                    customFontRepository.deleteImported(fontToDelete)
-                                                    fontStatusIsError = false
-                                                    fontStatus = "Removed “${fontToDelete.name}”."
-                                                } catch (error: Exception) {
-                                                    fontStatusIsError = true
-                                                    fontStatus = error.message ?: "Could not delete font."
-                                                } finally {
-                                                    fontBusy = false
-                                                }
-                                            }
-                                        }
-                                    },
-                                    enabled = !fontBusy
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = "Delete ${option.name}",
-                                        tint = tokens.secondaryInk
-                                    )
-                                }
-                            }
+                val customFont = importedFonts.firstOrNull { it.selectionId == option.id }
+                val customFamily by produceState<FontFamily?>(null, customFont, customFontRepository) {
+                    value = customFont?.let {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                FontFamily(android.graphics.Typeface.createFromFile(customFontRepository.fontPath(it).toFile()))
+                            }.getOrNull()
                         }
                     }
-                )
+                }
+                val chosen = fontId == option.id
+                Row(
+                    Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                        .clickable { onSelect(option.id) }
+                        .semantics { selected = chosen }
+                        .padding(start = 13.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        option.name, Modifier.weight(1f).padding(vertical = 8.dp),
+                        color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp,
+                        fontFamily = customFamily ?: settingsBuiltInFontFamily(option.id)
+                    )
+                    if (chosen) {
+                        Icon(Icons.Filled.Check, contentDescription = null,
+                            tint = tokens.accentInk, modifier = Modifier.size(18.dp))
+                    }
+                    if (customFont != null) {
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    fontBusy = true
+                                    fontStatus = null
+                                    try {
+                                        customFontRepository.deleteImported(customFont)
+                                        fontStatusIsError = false
+                                        fontStatus = "Removed “${customFont.name}”."
+                                    } catch (error: Exception) {
+                                        fontStatusIsError = true
+                                        fontStatus = error.message ?: "Could not delete font."
+                                    } finally {
+                                        fontBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !fontBusy
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = "Delete ${option.name}",
+                                tint = tokens.secondaryInk
+                            )
+                        }
+                    }
+                }
             }
             SubjectRowSeparator()
             SettingsActionRow(
@@ -619,10 +709,16 @@ internal fun ReaderFontSection(
                 fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = SubjectMetrics.accountGutter).padding(top = 8.dp)
             )
-        } else {
-            SettingsFootnote("Built-in families plus fonts you import (.ttf / .otf).")
         }
     }
+}
+
+/** Same platform family the reader uses for each existing portable font ID. */
+internal fun settingsBuiltInFontFamily(id: String): FontFamily = when (ReaderSettingsMapper.BUILT_IN_GENERIC_FAMILY[id]) {
+    "serif" -> FontFamily.Serif
+    "sans-serif" -> FontFamily.SansSerif
+    "monospace" -> FontFamily.Monospace
+    else -> FontFamily.Default
 }
 
 @Composable

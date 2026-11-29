@@ -1,207 +1,242 @@
 package io.github.cidy02.kudos.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Contrast
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FontDownload
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import io.github.cidy02.kudos.BuildConfig
 import io.github.cidy02.kudos.auth.AO3AuthRepository
 import io.github.cidy02.kudos.auth.AO3AuthState
-import io.github.cidy02.kudos.core.model.AppThemeSetting
 import io.github.cidy02.kudos.core.model.KudosSettings
-import io.github.cidy02.kudos.core.model.ReaderMode
 import io.github.cidy02.kudos.core.model.MatureContentMode
-import io.github.cidy02.kudos.data.preferences.SettingsRepository
-import io.github.cidy02.kudos.app.LocalPushedShellChrome
+import io.github.cidy02.kudos.core.model.ReaderMode
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
-import io.github.cidy02.kudos.ui.subject.LocalSubjectPalette
-import io.github.cidy02.kudos.ui.subject.SectionRuleHeader
-import io.github.cidy02.kudos.ui.subject.SubjectFormRow
-import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
 import io.github.cidy02.kudos.ui.subject.SubjectMetrics
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
-import io.github.cidy02.kudos.ui.subject.subjectPanel
-import io.github.cidy02.kudos.ui.subject.subjectScreenWash
-import io.github.cidy02.kudos.BuildConfig
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
+import kotlinx.coroutines.flow.flowOf
+
+private enum class SettingsHubEntry(
+    val route: String,
+    val title: String,
+    val icon: ImageVector,
+    val tile: Color?,
+    val searchTerms: String
+) {
+    Appearance("appearance", "Appearance", Icons.Outlined.Contrast, Color(0xFF5856D6), "theme light dark oled sepia accent colour color symbols lists covers art"),
+    Font("font", "Font", Icons.Outlined.FontDownload, Color(0xFF8E8E93), "typeface serif sans text size reading fonts"),
+    Reader("reader", "Reader", Icons.AutoMirrored.Outlined.MenuBook, Color(0xFFFF9500), "layout paged scrolled spread awake"),
+    Listening("listening", "Listening", Icons.AutoMirrored.Outlined.VolumeUp, Color(0xFFFF2D55), "tts voice speech read aloud speed pitch pronunciation"),
+    Storage("downloads", "Storage", Icons.Outlined.Download, null, "downloads offline space disk EPUB keep subscribe"),
+    Preservation("preservation", "Preservation", Icons.Outlined.Shield, Color(0xFF30B0C7), "availability check archive works still on AO3"),
+    Queues("reading_queues", "Reading Queues", Icons.AutoMirrored.Outlined.ListAlt, Color(0xFF007AFF), "auto-preserve series queue storage"),
+    Library("library", "Library", Icons.AutoMirrored.Outlined.LibraryBooks, Color(0xFFA2845E), "shelves edit shelves symbols delete zero counts"),
+    Backup("backup", "Backup", Icons.Outlined.Upload, Color(0xFF64D2FF), "export archive kudosbackup import restore"),
+    Sync("folder_sync", "Sync Folder", Icons.Outlined.Cloud, Color(0xFF007AFF), "cloud devices pair"),
+    Import("import_files", "Import", Icons.AutoMirrored.Outlined.NoteAdd, Color(0xFFAF52DE), "files EPUB PDF HTML TXT documents"),
+    Account("account", "AO3 Account", Icons.Outlined.Person, null, "login sign in username session"),
+    Privacy("privacy_settings", "Privacy", Icons.Outlined.Visibility, Color(0xFF3A3A3C), "mature explicit blur hide biometric lock"),
+    About("about", "About Kudos", Icons.Outlined.Info, Color(0xFF8E8E93), "version license legal source github"),
+    ReportBug("report_bug", "Report a Bug", Icons.Outlined.BugReport, Color(0xFFFF383C), "feedback about")
+}
+
+private val settingsHubGroups = listOf(
+    "Reading" to listOf(SettingsHubEntry.Appearance, SettingsHubEntry.Font, SettingsHubEntry.Reader, SettingsHubEntry.Listening),
+    "Downloads & storage" to listOf(SettingsHubEntry.Storage, SettingsHubEntry.Preservation, SettingsHubEntry.Queues),
+    "Library & sync" to listOf(SettingsHubEntry.Library, SettingsHubEntry.Backup, SettingsHubEntry.Sync, SettingsHubEntry.Import),
+    "Account & privacy" to listOf(SettingsHubEntry.Account, SettingsHubEntry.Privacy),
+    "About" to listOf(SettingsHubEntry.About, SettingsHubEntry.ReportBug)
+)
 
 @Composable
 fun SettingsHubScreen(
     navController: NavController,
     settings: KudosSettings,
     authRepository: AO3AuthRepository?,
-    /** The chosen reading font's name, as iOS's hub shows it. It always said "System". */
     fontName: String = "System",
-    /** Opens the backup exporter. One tap, as iOS's Backup page. Not a second settings page. */
+    onReportBug: (() -> Unit)? = null,
+    listeningSummary: String = "Automatic",
     onOpenBackup: () -> Unit
 ) {
-    val chrome = LocalPushedShellChrome.current
-    LaunchedEffect(Unit) {
-        chrome.customTitle = null
-        chrome.hasSubjectHeader = true
-    }
-
-    val palette = LocalSubjectPalette.current
-    val authState by (authRepository?.state ?: kotlinx.coroutines.flow.flowOf(AO3AuthState.SignedOut)).collectAsState(initial = AO3AuthState.SignedOut)
-
-    val themeMatched = settings.reader.matchAppReaderTheme
-    // iOS `ReaderTheme.title`: "OLED" in capitals, the others as words.
-    fun themeTitle(storage: String) = if (storage == "oled") "OLED" else storage.replaceFirstChar { it.uppercase() }
-    val appTheme = themeTitle(settings.app.appTheme.storageValue)
-    val readerTheme = themeTitle(settings.reader.readerTheme.storageValue)
-    val themeString = if (themeMatched || settings.app.appTheme.storageValue == settings.reader.readerTheme.storageValue) appTheme else "$appTheme, $readerTheme reader"
-    
-    val readingMode = when (settings.reader.readerMode) {
-        ReaderMode.Scroll -> "Scrolled"
-        ReaderMode.Paged -> "Paged"
-    }
-    
-    val keepWorks = settings.app.keepsWorksYouRead
-    // iOS SettingsRoute.downloads: keeping what you read names the row, then a subscribe's download.
-    val downloadsString = if (keepWorks) "Keep what you read" else if (settings.app.downloadOnSubscribe) "On subscribe" else "Manual"
-    val readingQueuesString = if (settings.app.autoPreserveSmallSeriesOnSaveForLater) "Auto up to ${settings.app.autoPreserveSeriesWorkThreshold} works" else "Ask first"
-    
-    val accountString = when (authState) {
-        is AO3AuthState.SignedIn -> (authState as AO3AuthState.SignedIn).username
-        AO3AuthState.Restoring -> "Checking…"
-        else -> "Not signed in"
-    }
-
-    val privacyString = if (settings.privacy.hideMatureContent) {
-        val modeTitle = when (settings.privacy.matureContentMode) {
-            // "Blur", as the Privacy page and iOS call it. The list said "Obscure mature works".
-            MatureContentMode.Obscure -> "Blur"
-            MatureContentMode.Hide -> "Hide"
-        }
-        "$modeTitle mature works"
+    val authState by (authRepository?.state ?: flowOf(AO3AuthState.SignedOut))
+        .collectAsState(initial = AO3AuthState.SignedOut)
+    var search by rememberSaveable { mutableStateOf("") }
+    val appTheme = settings.app.appTheme.storageValue
+    val readerTheme = settings.reader.readerTheme.storageValue
+    val themeSummary = if (settings.reader.matchAppReaderTheme || appTheme == readerTheme) {
+        settingsThemeTitle(appTheme)
     } else {
-        "Off"
+        "${settingsThemeTitle(appTheme)}, ${settingsThemeTitle(readerTheme)} reader"
     }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .subjectScreenWash(palette),
-        contentPadding = PaddingValues(bottom = 20.dp)
-    ) {
+    val values = mapOf(
+        SettingsHubEntry.Appearance to themeSummary,
+        SettingsHubEntry.Font to fontName,
+        SettingsHubEntry.Reader to if (settings.reader.readerMode == ReaderMode.Scroll) "Scrolled" else "Paged",
+        SettingsHubEntry.Listening to listeningSummary,
+        SettingsHubEntry.Storage to when {
+            settings.app.keepsWorksYouRead -> "Keep what you read"
+            settings.app.downloadOnSubscribe -> "On subscribe"
+            else -> "Manual"
+        },
+        SettingsHubEntry.Queues to if (settings.app.autoPreserveSmallSeriesOnSaveForLater) {
+            "Auto up to ${settings.app.autoPreserveSeriesWorkThreshold} works"
+        } else "Ask first",
+        SettingsHubEntry.Sync to when {
+            settings.sync.folderUri == null -> "Off"
+            !settings.sync.lastError.isNullOrBlank() -> "Error"
+            settings.sync.isEnabled -> "On"
+            else -> "Paused"
+        },
+        SettingsHubEntry.Account to when (val auth = authState) {
+            is AO3AuthState.SignedIn -> auth.username
+            AO3AuthState.Restoring -> "Checking…"
+            else -> "Not signed in"
+        },
+        SettingsHubEntry.Privacy to when {
+            !settings.privacy.hideMatureContent -> "Off"
+            settings.privacy.matureContentMode == MatureContentMode.Hide -> "Hide mature works"
+            else -> "Blur mature works"
+        },
+        SettingsHubEntry.About to "Version ${BuildConfig.VERSION_NAME}"
+    )
+    val query = search.trim()
+    val sections = settingsHubGroups.mapNotNull { (group, entries) ->
+        val matches = entries.filter { entry ->
+            (entry != SettingsHubEntry.ReportBug || onReportBug != null) &&
+                (entry.title.contains(query, ignoreCase = true) ||
+                    entry.searchTerms.contains(query, ignoreCase = true) ||
+                    values[entry]?.contains(query, ignoreCase = true) == true)
+        }
+        if (matches.isEmpty()) null else group to matches
+    }
+    SettingsPage(title = "Settings", kicker = "") {
         item {
-            Spacer(Modifier.height(WindowInsets.systemBars.asPaddingValues().calculateTopPadding() + 56.dp))
-            SubjectHeaderBlock(
-                kicker = "AO3 ACCOUNT",
-                title = "Settings",
-                subtitle = "Changes here affect Kudos, not your AO3 account",
-                palette = palette,
-                gutter = SubjectMetrics.accountGutter,
-                modifier = Modifier.padding(top = 0.dp)
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                label = { Text("Search") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = SubjectMetrics.accountGutter)
             )
         }
-
-        item {
-            Column(modifier = Modifier.padding(top = 22.dp)) {
-                SectionRuleHeader("Reading")
-                Column(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = SubjectMetrics.accountGutter)
-                        .subjectPanel()
+        sections.forEach { (group, entries) ->
+            item(key = group) {
+                SettingsSection(
+                    label = group,
+                    footnote = if (group == "Reading") "Changes here affect Kudos, not your AO3 account" else null
                 ) {
-                    SubjectFormRow("Appearance", value = themeString, showsDisclosure = true, onClick = { navController.navigate("appearance") })
-                    SubjectRowSeparator()
-                    SubjectFormRow("Font", value = fontName, showsDisclosure = true, onClick = { navController.navigate("font") })
-                    SubjectRowSeparator()
-                    SubjectFormRow("Reader", value = readingMode, showsDisclosure = true, onClick = { navController.navigate("reader") })
-                    SubjectRowSeparator()
-                    SubjectFormRow("Listening", value = "", showsDisclosure = true, onClick = { navController.navigate("listening") })
+                    entries.forEachIndexed { index, entry ->
+                        if (index > 0) SubjectRowSeparator(inset = 54.dp)
+                        SettingsValueRow(entry.title, values[entry], entry.icon, entry.tile ?: LocalKudosTokens.current.accent) {
+                            when (entry) {
+                                SettingsHubEntry.Backup -> onOpenBackup()
+                                SettingsHubEntry.ReportBug -> onReportBug?.invoke()
+                                else -> navController.navigate(entry.route)
+                            }
+                        }
+                    }
                 }
             }
         }
+        if (sections.isEmpty()) item { SettingsFootnote("No results") }
+    }
+}
 
-        item {
-            Column(modifier = Modifier.padding(top = 22.dp)) {
-                SectionRuleHeader("Downloads & Storage")
-                Column(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = SubjectMetrics.accountGutter)
-                        .subjectPanel()
-                ) {
-                    SubjectFormRow("Storage", value = downloadsString, showsDisclosure = true, onClick = { navController.navigate("downloads") })
-                    SubjectRowSeparator()
-                    SubjectFormRow("Preservation", value = "", showsDisclosure = true, onClick = { navController.navigate("preservation") })
-                    SubjectRowSeparator()
-                    SubjectFormRow("Reading Queues", value = readingQueuesString, showsDisclosure = true, onClick = { navController.navigate("reading_queues") })
+internal fun settingsThemeTitle(storageValue: String): String =
+    if (storageValue == "oled") "OLED" else storageValue.replaceFirstChar { it.uppercase() }
+
+/** A grouped form row with an optional icon tile, value and disclosure. */
+@Composable
+internal fun SettingsValueRow(
+    label: String,
+    value: String? = null,
+    icon: ImageVector? = null,
+    tile: Color? = null,
+    actionInk: Boolean = false,
+    onClick: (() -> Unit)? = null
+) {
+    val tokens = LocalKudosTokens.current
+    val stack = isAccessibilityFontScale()
+    val labelInk = if (actionInk) tokens.accentInk else tokens.primaryInk
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val valueLimit = maxWidth * 0.42f
+        Row(
+            Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick)
+                    else Modifier.semantics(mergeDescendants = true) {})
+                .padding(horizontal = 13.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null && tile != null) {
+                Box(Modifier.size(29.dp).background(tile, RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
                 }
             }
-        }
-
-        item {
-            Column(modifier = Modifier.padding(top = 22.dp)) {
-                SectionRuleHeader("Library & Sync")
-                Column(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = SubjectMetrics.accountGutter)
-                        .subjectPanel()
-                ) {
-                    SubjectFormRow("Library", showsDisclosure = true, onClick = { navController.navigate("library") })
-                    SubjectRowSeparator()
-                    SubjectFormRow("Backup", showsDisclosure = true, onClick = onOpenBackup)
-                    SubjectRowSeparator()
-                    SubjectFormRow(
-                        "Sync Folder",
-                        value = when {
-                            settings.sync.folderUri == null -> "Off"
-                            !settings.sync.lastError.isNullOrBlank() -> "Error"
-                            settings.sync.isEnabled -> "On"
-                            else -> "Paused"
-                        },
-                        showsDisclosure = true,
-                        onClick = { navController.navigate("folder_sync") }
-                    )
-                    SubjectRowSeparator()
-                    SubjectFormRow("Import", showsDisclosure = true, onClick = { navController.navigate("import_files") })
+            if (stack && value != null) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(label, color = labelInk, fontSize = 16.sp, lineHeight = 22.sp)
+                    Text(value, color = tokens.secondaryInk, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+            } else {
+                Text(label, Modifier.weight(1f), color = labelInk, fontSize = 16.sp, lineHeight = 22.sp)
+                if (value != null) {
+                    Text(value, Modifier.widthIn(max = valueLimit), color = tokens.secondaryInk,
+                        fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.End)
                 }
             }
-        }
-
-        item {
-            Column(modifier = Modifier.padding(top = 22.dp)) {
-                SectionRuleHeader("Account & Privacy")
-                Column(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = SubjectMetrics.accountGutter)
-                        .subjectPanel()
-                ) {
-                    SubjectFormRow("AO3 Account", value = accountString, showsDisclosure = true, onClick = { navController.navigate("account") })
-                    SubjectRowSeparator()
-                    SubjectFormRow("Privacy", value = privacyString, showsDisclosure = true, onClick = { navController.navigate("privacy_settings") })
-                }
-            }
-        }
-
-        item {
-            Column(modifier = Modifier.padding(top = 22.dp)) {
-                SectionRuleHeader("About")
-                Column(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .padding(horizontal = SubjectMetrics.accountGutter)
-                        .subjectPanel()
-                ) {
-                    SubjectFormRow("About", value = BuildConfig.VERSION_NAME, showsDisclosure = true, onClick = { navController.navigate("about") })
-                }
+            if (onClick != null) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                    tint = tokens.tertiaryInk, modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
