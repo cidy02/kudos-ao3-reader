@@ -187,7 +187,7 @@ object BackupValidator {
         }
 
         val collectionIds = mutableSetOf<String>()
-        val collections = manifest.collections.mapIndexed { index, collection ->
+        val collections = manifest.collections?.mapIndexed { index, collection ->
             val id = BackupPaths.canonicalUuid(collection.id, "collections[$index].id")
             if (!collectionIds.add(id)) {
                 throw BackupError.InvalidPackage("Duplicate collection id: $id")
@@ -204,7 +204,7 @@ object BackupValidator {
         }
 
         val savedSearchIds = mutableSetOf<String>()
-        val savedSearches = manifest.savedSearches.mapIndexed { index, savedSearch ->
+        val savedSearches = manifest.savedSearches?.mapIndexed { index, savedSearch ->
             val id = BackupPaths.canonicalUuid(savedSearch.id, "savedSearches[$index].id")
             if (!savedSearchIds.add(id)) {
                 throw BackupError.InvalidPackage("Duplicate saved search id: $id")
@@ -220,11 +220,7 @@ object BackupValidator {
             bookmarks = bookmarks,
             fonts = fonts,
             collections = collections,
-            savedSearches = savedSearches,
-            readingQueues = manifest.readingQueues,
-            readingQueueMemberships = manifest.readingQueueMemberships,
-            annotations = manifest.annotations,
-            tombstones = manifest.tombstones
+            savedSearches = savedSearches
         )
     }
 

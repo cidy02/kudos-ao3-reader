@@ -322,28 +322,24 @@ object BackupMergeService {
         )
 
         val collections = if (mode == BackupImportMode.REPLACE_LIBRARY) {
-            replaceCollections(current.collections, manifest.collections, workIdRemap, exportedAt).also {
-                summary = summary.copy(
-                    collectionsCreated = it.created,
-                    collectionsUpdated = it.updated
-                )
-            }.items
+            manifest.collections?.let { replaceCollections(current.collections, it, workIdRemap, exportedAt) }
+                ?: MergeItems(current.collections, 0, 0)
         } else {
             mergeCollections(
                 current.collections,
-                manifest.collections,
+                manifest.collections.orEmpty(),
                 tombstoneIndex,
                 mode,
                 exportedAt,
                 now,
                 workIdRemap
-            ).also {
-                summary = summary.copy(
-                    collectionsCreated = it.created,
-                    collectionsUpdated = it.updated
-                )
-            }.items
-        }
+            )
+        }.also {
+            summary = summary.copy(
+                collectionsCreated = it.created,
+                collectionsUpdated = it.updated
+            )
+        }.items
 
         val savedSearches = mergeSavedSearches(
             current.savedSearches,
@@ -399,13 +395,17 @@ object BackupMergeService {
             now = now,
             reconcilePreservation = normalizeQueuePreservation
         )
-        // Replace's absence cleanup never changes the omitted system queue.
-        val finishedQueues = finishRestoredQueues(queueMerge.queues, queueMerge.memberships).map { queue ->
-            if (mode == BackupImportMode.REPLACE_LIBRARY && queue.kindRaw == ReadingQueueKind.SAVED_FOR_LATER &&
-                manifest.readingQueues.none { it.kindRaw == ReadingQueueKind.SAVED_FOR_LATER }
-            ) {
-                current.readingQueues.firstOrNull { it.id == queue.id } ?: queue
-            } else queue
+        val finishedQueues = if (mode == BackupImportMode.REPLACE_LIBRARY && manifest.readingQueues == null) {
+            queueMerge.queues
+        } else {
+            // Replace's absence cleanup never changes the omitted system queue.
+            finishRestoredQueues(queueMerge.queues, queueMerge.memberships).map { queue ->
+                if (mode == BackupImportMode.REPLACE_LIBRARY && queue.kindRaw == ReadingQueueKind.SAVED_FOR_LATER &&
+                    manifest.readingQueues.orEmpty().none { it.kindRaw == ReadingQueueKind.SAVED_FOR_LATER }
+                ) {
+                    current.readingQueues.firstOrNull { it.id == queue.id } ?: queue
+                } else queue
+            }
         }
 
         val readingSessions = mergeReadingSessions(
@@ -665,7 +665,7 @@ object BackupMergeService {
             collections = retain("collection", captured.collections, result.snapshot.collections, fresh.collections, { it.id }) {
                 val live = it
                 resolved("collection", remerged.collections, live, { row -> row.id }, { row -> row.lastModifiedAt ?: row.dateAdded }) {
-                    result.sourceManifest.collections.firstOrNull { archived ->
+                    result.sourceManifest.collections?.firstOrNull { archived ->
                         BackupPaths.normalizeIdForComparison(archived.id) == BackupPaths.normalizeIdForComparison(live.id)
                     }?.let { archived -> fillCollectionFields(live, archived, incomingWins = false,
                         exportedAt = parseOptionalInstant(result.sourceManifest.exportedAt)) } ?: live
@@ -678,7 +678,7 @@ object BackupMergeService {
                         fresh.readingQueueMemberships.filter { member -> member.queueID == row.id }
                             .map { member -> member.lastModifiedAt ?: member.queuedAt })
                 }) {
-                    result.sourceManifest.readingQueues.firstOrNull { archived ->
+                    result.sourceManifest.readingQueues?.firstOrNull { archived ->
                         BackupPaths.normalizeIdForComparison(archived.id) == BackupPaths.normalizeIdForComparison(live.id) ||
                             (live.kindRaw == ReadingQueueKind.SAVED_FOR_LATER && archived.kindRaw == live.kindRaw)
                     }?.let { archived -> fillQueueFields(live, archived, incomingWins = false,
@@ -1604,13 +1604,15 @@ object BackupMergeService {
 
     private fun mergeSavedSearches(
         current: List<SavedSearch>,
-        incoming: List<BackupSavedSearch>,
+        incoming: List<BackupSavedSearch>?,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
         exportedAt: Instant? = null,
         now: Instant = Instant.now(),
         tombstonesById: MutableMap<String, SyncTombstone>
     ): MergeItems<SavedSearch> {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return MergeItems(current, 0, 0)
+
         val searchesById = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
@@ -1618,7 +1620,7 @@ object BackupMergeService {
         var created = 0
         var updated = 0
 
-        incoming.forEach { archived ->
+        incoming.orEmpty().forEach { archived ->
             val id = BackupPaths.canonicalUuid(archived.id, "savedSearch.id")
             if (mode != BackupImportMode.REPLACE_LIBRARY) {
                 val incomingModified = BackupValidator.parseInstant(
@@ -1670,7 +1672,7 @@ object BackupMergeService {
         }
 
         if (mode == BackupImportMode.REPLACE_LIBRARY) {
-            val incomingIds = incoming.mapTo(mutableSetOf()) {
+            val incomingIds = incoming.orEmpty().mapTo(mutableSetOf()) {
                 BackupPaths.canonicalUuid(it.id, "savedSearch.id")
             }
             searchesById.keys.toList().forEach { id ->
@@ -1713,8 +1715,8 @@ object BackupMergeService {
         currentQueues: List<ReadingQueue>,
         currentMemberships: List<ReadingQueueMembership>,
         currentQueueTagNames: Map<String, List<String>>,
-        incomingQueues: List<BackupReadingQueue>,
-        incomingMemberships: List<BackupReadingQueueMembership>,
+        incomingQueues: List<BackupReadingQueue>?,
+        incomingMemberships: List<BackupReadingQueueMembership>?,
         worksById: Map<String, SavedWork>,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
@@ -1736,7 +1738,7 @@ object BackupMergeService {
         // here — which is what this used to do — makes a queue whose memberships
         // changed but whose `dateUpdated` did not pick a different winner on
         // Android than on iOS, from the very same file.
-        val incomingMembershipTimes = incomingMemberships
+        val incomingMembershipTimes = incomingMemberships.orEmpty()
             .groupBy { BackupPaths.normalizeIdForComparison(it.queueID) }
             .mapValues { (_, memberships) ->
                 memberships.mapNotNull { membership ->
@@ -1764,7 +1766,7 @@ object BackupMergeService {
             .mapKeys { BackupPaths.normalizeIdForComparison(it.key) }
             .mapValuesTo(linkedMapOf()) { it.value.normalizedNames() }
 
-        incomingQueues.forEach { archived ->
+        incomingQueues.orEmpty().forEach { archived ->
             val incomingId = BackupPaths.canonicalUuid(archived.id, "queue.id")
             val isSystemQueue = archived.kindRaw == ReadingQueueKind.SAVED_FOR_LATER
             val id = if (isSystemQueue && localSystemQueueId != null) localSystemQueueId else incomingId
@@ -1890,7 +1892,7 @@ object BackupMergeService {
         var membershipsUpdated = 0
         var membershipsSuppressed = 0
 
-        incomingMemberships.forEach { archived ->
+        incomingMemberships.orEmpty().forEach { archived ->
             val id = BackupPaths.canonicalUuid(archived.id, "membership.id")
             val incomingQueueId = BackupPaths.canonicalUuid(archived.queueID, "membership.queueID")
             // Follow the system-queue remap above, or these memberships would point
@@ -1941,7 +1943,7 @@ object BackupMergeService {
             }
         }
 
-        if (mode == BackupImportMode.REPLACE_LIBRARY) {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incomingQueues != null) {
             val incomingQueueIds = incomingQueues.mapTo(mutableSetOf()) { archived ->
                 val incomingId = BackupPaths.canonicalUuid(archived.id, "queue.id")
                 queueIdRemap[incomingId] ?: incomingId
@@ -1953,6 +1955,9 @@ object BackupMergeService {
                 queuesById.remove(id)
                 queueTagNamesByQueueId.remove(id)
             }
+        }
+
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incomingMemberships != null) {
             val incomingMembershipIds = incomingMemberships.mapTo(mutableSetOf()) {
                 BackupPaths.canonicalUuid(it.id, "membership.id")
             }
@@ -2022,7 +2027,7 @@ object BackupMergeService {
 
     private fun mergeReadingSessions(
         current: List<ReadingSessionEntity>,
-        incoming: List<BackupReadingSession>,
+        incoming: List<BackupReadingSession>?,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode,
         exportedAt: Instant?,
@@ -2030,11 +2035,13 @@ object BackupMergeService {
         now: Instant,
         tombstonesById: MutableMap<String, SyncTombstone>
     ): List<ReadingSessionEntity> {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return current
+
         val byId = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
         val resolvedLocalIds = mutableSetOf<String>()
-        incoming.forEach { archived ->
+        incoming.orEmpty().forEach { archived ->
             val id = BackupPaths.canonicalUuid(archived.id, "readingSession.id")
             val restored = archived.toReadingSession(exportedAt).let { session ->
                 val archivedWorkId = BackupPaths.normalizeIdForComparison(session.workID)
@@ -2096,7 +2103,7 @@ object BackupMergeService {
 
     private fun mergeReadingFavorites(
         current: List<ReadingFavoriteEntity>,
-        incoming: List<BackupReadingFavorite>,
+        incoming: List<BackupReadingFavorite>?,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode,
         exportedAt: Instant?,
@@ -2104,12 +2111,14 @@ object BackupMergeService {
         now: Instant,
         tombstonesById: MutableMap<String, SyncTombstone>
     ): List<ReadingFavoriteEntity> {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return current
+
         val byId = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
         val byTarget = current.associateByTo(linkedMapOf()) { "${it.kindRaw}|${it.targetKey}" }
         val resolvedLocalIds = mutableSetOf<String>()
-        incoming.forEach { archived ->
+        incoming.orEmpty().forEach { archived ->
             val archivedId = BackupPaths.canonicalUuid(archived.id, "readingFavorite.id")
             val resolvedTarget = if (archived.kindRaw == "work") {
                 runCatching { BackupPaths.canonicalUuid(archived.targetKey, "readingFavorite.targetKey") }
@@ -2178,19 +2187,21 @@ object BackupMergeService {
 
     private fun mergeFandomReadWatermarks(
         current: List<FandomReadWatermarkEntity>,
-        incoming: List<BackupFandomReadWatermark>,
+        incoming: List<BackupFandomReadWatermark>?,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode,
         exportedAt: Instant?,
         now: Instant,
         tombstonesById: MutableMap<String, SyncTombstone>
     ): List<FandomReadWatermarkEntity> {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return current
+
         val byId = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
         val byName = current.associateByTo(linkedMapOf()) { it.fandomName }
         val resolvedLocalIds = mutableSetOf<String>()
-        incoming.forEach { archived ->
+        incoming.orEmpty().forEach { archived ->
             val archivedId = BackupPaths.canonicalUuid(archived.id, "fandomReadWatermark.id")
             val incomingWatermark = archived.toFandomReadWatermark(exportedAt)
             val incomingModified = parseOptionalInstant(archived.lastModifiedAt, exportedAt)
@@ -2244,7 +2255,7 @@ object BackupMergeService {
 
     private fun mergeAnnotations(
         current: List<ReadingAnnotation>,
-        incoming: List<BackupAnnotation>,
+        incoming: List<BackupAnnotation>?,
         worksById: Map<String, SavedWork>,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
@@ -2253,6 +2264,8 @@ object BackupMergeService {
         workIdRemap: Map<String, String> = emptyMap(),
         tombstonesById: MutableMap<String, SyncTombstone>
     ): AnnotationMerge {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return AnnotationMerge(current, 0, 0, 0)
+
         val byId = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
@@ -2261,7 +2274,7 @@ object BackupMergeService {
         var updated = 0
         var suppressed = 0
 
-        incoming.forEach { archived ->
+        incoming.orEmpty().forEach { archived ->
             val id = BackupPaths.canonicalUuid(archived.id, "annotation.id")
             val workId = remapWorkId(
                 BackupPaths.canonicalUuid(archived.workID, "annotation.workID"),
@@ -2321,7 +2334,7 @@ object BackupMergeService {
             }
         }
         if (mode == BackupImportMode.REPLACE_LIBRARY) {
-            val incomingIds = incoming.mapTo(mutableSetOf()) {
+            val incomingIds = incoming.orEmpty().mapTo(mutableSetOf()) {
                 BackupPaths.canonicalUuid(it.id, "annotation.id")
             }
             byId.keys.toList().forEach { id ->
@@ -2330,7 +2343,7 @@ object BackupMergeService {
         }
 
         // iOS runs this only after restoring at least one archived annotation.
-        if (incoming.isNotEmpty()) {
+        if (!incoming.isNullOrEmpty()) {
             dedupeSamePassageAnnotations(byId, preexistingIds, worksById.keys, tombstonesById, now)
         }
 

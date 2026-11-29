@@ -180,7 +180,7 @@ class AnnotationTombstoneTest {
     @Test
     fun displacedNoteStaysHiddenAndExportableBeyondTheWorkRecoveryWindow() = runTest {
         val pack = packageWithWorkAndAnnotation()
-        val archived = pack.manifest.annotations.single()
+        val archived = requireNotNull(pack.manifest.annotations).single()
         database.workDao().upsert(SavedWork(id = WORK_ID, title = "Work", author = "Writer", dateAdded = ANNOTATION_CREATED).toEntity())
         database.annotationDao().upsert(ReadingAnnotation(id = ANN_ID, workID = WORK_ID, kindRaw = "highlight",
             note = "displaced", locatorString = "original anchor", createdAt = ANNOTATION_CREATED,

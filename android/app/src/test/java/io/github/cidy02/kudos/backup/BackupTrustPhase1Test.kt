@@ -941,6 +941,7 @@ class BackupTrustPhase1Test {
                     schemaVersion = BackupVersion.CURRENT
                 ),
                 works = listOf(backupWork(workId, workTitle, ao3WorkId, lastModifiedAt)),
+                savedSearches = emptyList(),
                 tombstones = listOf(
                     BackupTombstone(
                         id = TOMBSTONE_ID,

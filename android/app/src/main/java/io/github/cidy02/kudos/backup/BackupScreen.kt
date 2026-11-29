@@ -456,9 +456,9 @@ internal fun ImportBackupChoices(
                         SubjectRowSeparator()
                         SubjectFormRow("Saved links", value = "${pending.manifest.bookmarks.size}")
                         SubjectRowSeparator()
-                        SubjectFormRow("Reading queues", value = "${pending.manifest.readingQueues.size}")
+                        SubjectFormRow("Reading queues", value = "${pending.manifest.readingQueues.orEmpty().size}")
                         SubjectRowSeparator()
-                        SubjectFormRow("Collections", value = "${pending.manifest.collections.size}")
+                        SubjectFormRow("Collections", value = "${pending.manifest.collections.orEmpty().size}")
                         SubjectRowSeparator()
                         SubjectFormRow("Custom fonts", value = "${pending.manifest.fonts.size}")
                     }
@@ -477,9 +477,10 @@ internal fun ImportBackupChoices(
                     SettingsSection(
                         footnote = "Replace only changes this device. Removed works go to Recently Deleted and " +
                             "can return through Merge; saved links, saved searches, reading history, stars, " +
-                            "and fandom visits are deleted completely and remembered as deleted, so Merge " +
-                            "will not bring them back. To restore everything, import the saved copy and " +
-                            "choose Replace."
+                            "and fandom visits the backup does not list are deleted completely and " +
+                            "remembered as deleted, so Merge will not bring them back; a kind of data an " +
+                            "older backup leaves out entirely is kept. To restore everything, import the " +
+                            "saved copy and choose Replace."
                     ) {
                         // iOS asks for acknowledgement even when the removal count is zero.
                         SubjectFormRow(
@@ -553,9 +554,9 @@ internal fun ImportBackupChoices(
                         }
                         SettingsSection(
                             footnote = "Replace makes this device match the backup. Your works, reading positions, " +
-                                "notes, collections, and queues change to match it, and anything missing from " +
-                                "the backup is removed. You will confirm before it starts, and Kudos saves a " +
-                                "copy of your current library first."
+                                "notes, collections, and queues change to match it. Items the backup does not list " +
+                                "are removed, but a kind of data the backup leaves out entirely is kept. You " +
+                                "will confirm before it starts, and Kudos saves a copy of your current library first."
                         ) {
                             SettingsActionRow(
                                 label = "Replace Library…",
