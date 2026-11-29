@@ -250,6 +250,11 @@ class AccountInboxViewModel(
         applyFilters(mapOf(fieldName to value))
     }
 
+    /** The sheet can outlive a login change, including a new session with the same username. */
+    internal fun applyStagedFilters(values: Map<String, String>, openedIn: AO3PageCache.Scope) {
+        if (openedIn == viewerScope()) applyFilters(values)
+    }
+
     fun applyFilters(values: Map<String, String>) {
         val state = mutableState.value
         if (state.isPerformingBulkAction) return

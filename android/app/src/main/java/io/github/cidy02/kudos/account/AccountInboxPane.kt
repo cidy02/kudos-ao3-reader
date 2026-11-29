@@ -3,8 +3,7 @@ package io.github.cidy02.kudos.account
 import io.github.cidy02.kudos.app.DebugShotEffect
 import io.github.cidy02.kudos.ui.subject.SubjectSkeletonList
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,13 +19,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,27 +55,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.TextUnit
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.cidy02.kudos.app.ProvidePushedShellChrome
+import io.github.cidy02.kudos.comments.AO3CommentTimestamp
 import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
+import io.github.cidy02.kudos.network.ao3.AO3PageCache
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentParticipantRole
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentWorkAuthor
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxBulkAction
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxFilterField
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxFilterForm
+import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxFilterOption
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxItem
 import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository
 import io.github.cidy02.kudos.ui.components.CommentAvatar
@@ -86,20 +91,23 @@ import io.github.cidy02.kudos.ui.components.ErrorStateCard
 import io.github.cidy02.kudos.ui.subject.FilterButton
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.LocalSubjectPalette
-import io.github.cidy02.kudos.ui.subject.SubjectChip
-import io.github.cidy02.kudos.ui.subject.SubjectChipStyle
 import io.github.cidy02.kudos.ui.subject.SubjectFieldLabel
 import io.github.cidy02.kudos.ui.subject.SubjectFormRow
 import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
 import io.github.cidy02.kudos.ui.subject.SubjectMetrics
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
+import io.github.cidy02.kudos.ui.subject.SubjectSegmentedControl
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
 import io.github.cidy02.kudos.ui.subject.WorkSelectionBubble
 import io.github.cidy02.kudos.ui.subject.subjectPanel
 import io.github.cidy02.kudos.ui.subject.subjectScreenWash
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import java.text.NumberFormat
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 /** Account › Activity › Inbox, drawn with the shared subject-page language. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -127,14 +135,16 @@ fun AccountInboxPane(
         ?: kotlinx.coroutines.flow.flowOf(KudosSettings.Defaults)
     val settings by settingsFlow.collectAsState(initial = KudosSettings.Defaults)
     val palette = LocalSubjectPalette.current
-    var showingFilters by remember { mutableStateOf(false) }
-    DebugShotEffect("inbox", ready = state.filterForm != null) { showingFilters = true }
+    var filtersOpenedIn by remember { mutableStateOf<AO3PageCache.Scope?>(null) }
+    val viewerScope = viewModel.viewerScope()
+    DebugShotEffect("inbox", ready = state.filterForm != null) { filtersOpenedIn = viewerScope }
 
     var pendingDelete by remember { mutableStateOf<PendingInboxDelete?>(null) }
     // A confirmation belongs to the session that showed it: the Inbox resets when the session
     // changes, and the dialog goes with it (Codex's A59 review).
     LaunchedEffect(state) {
         if (pendingDelete?.let { it.openedIn != viewModel.viewerScope() } == true) pendingDelete = null
+        if (filtersOpenedIn?.let { it != viewModel.viewerScope() } == true) filtersOpenedIn = null
     }
 
     ProvidePushedShellChrome(
@@ -166,16 +176,18 @@ fun AccountInboxPane(
         onDismissRequest = { pendingDelete = null }
     )
 
-    if (showingFilters) {
+    val openedIn = filtersOpenedIn
+    val filterForm = state.filterForm
+    if (openedIn != null && openedIn == viewerScope && filterForm != null) {
         AccountInboxFilterSheet(
-            fields = state.filterForm?.fields.orEmpty(),
-            selectedValues = state.filterValues,
+            fields = filterForm.fields,
+            selectedValues = state.currentFilterValues + state.filterValues,
             palette = palette,
-            onSelect = { fieldName, value ->
-                viewModel.applyFilter(fieldName, value)
-                showingFilters = false
+            canApply = !state.isPerformingBulkAction,
+            onApply = { values ->
+                viewModel.applyStagedFilters(values, openedIn)
             },
-            onDismiss = { showingFilters = false }
+            onDismiss = { filtersOpenedIn = null }
         )
     }
 
@@ -217,7 +229,8 @@ fun AccountInboxPane(
                     palette = palette,
                     onBeginSelection = viewModel::beginSelection,
                     onToggleSelectAll = viewModel::toggleSelectAllCurrentPage,
-                    onShowFilters = { showingFilters = true }
+                    onShowFilters = { filtersOpenedIn = viewerScope },
+                    onApplyQuickFilter = viewModel::applyFilters
                 )
             }
 
@@ -225,25 +238,14 @@ fun AccountInboxPane(
                 SubjectHeaderBlock(
                     kicker = "AO3 Account",
                     title = "Inbox",
-                    subtitle = inboxTally(state),
                     palette = palette,
                     gutter = 0.dp,
                     modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
                 )
             }
 
-            val pills = InboxQuickFilter.available(state.filterForm)
-            if (pills.isNotEmpty()) {
-                item {
-                    InboxPillRail(
-                        pills = pills,
-                        selected = InboxQuickFilter.selected(state.currentFilterValues),
-                        enabled = !state.isPerformingBulkAction &&
-                            state.phase != AccountInboxUiState.Phase.Loading,
-                        palette = palette,
-                        onFilter = viewModel::applyFilters
-                    )
-                }
+            inboxTally(state)?.let { tally ->
+                item { InboxTallyLine(tally, state.currentFilterValues, palette) }
             }
 
             state.actionNotice?.let { message ->
@@ -466,7 +468,8 @@ internal fun InboxToolbar(
     palette: SubjectPalette,
     onBeginSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
-    onShowFilters: () -> Unit
+    onShowFilters: () -> Unit,
+    onApplyQuickFilter: (Map<String, String>) -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -493,14 +496,7 @@ internal fun InboxToolbar(
             )
         } else {
             if (state.canFilter) {
-                FilterButton(
-                    filtersActive = InboxQuickFilter.selected(state.currentFilterValues) !=
-                        InboxQuickFilter.All,
-                    onClick = {
-                        if (!state.isPerformingBulkAction) onShowFilters()
-                    },
-                    badgeCount = 0
-                )
+                InboxFilterMenu(state, onShowFilters, onApplyQuickFilter)
             }
             if (state.canSelectItems) {
                 Spacer(Modifier.width(4.dp))
@@ -542,26 +538,50 @@ private fun InboxMoreMenu(
 }
 
 @Composable
-private fun InboxPillRail(
-    pills: List<InboxQuickFilter>,
-    selected: InboxQuickFilter?,
-    enabled: Boolean,
-    palette: SubjectPalette,
-    onFilter: (Map<String, String>) -> Unit
+private fun InboxFilterMenu(
+    state: AccountInboxUiState,
+    onShowFilters: () -> Unit,
+    onApplyQuickFilter: (Map<String, String>) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(top = 12.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        pills.forEach { pill ->
-            SubjectChip(
-                text = pill.title,
-                style = SubjectChipStyle.Pill(selected == pill),
-                palette = palette,
-                modifier = Modifier.clickable(enabled = enabled) { onFilter(pill.values) }
+    var expanded by remember { mutableStateOf(false) }
+    val current = state.currentFilterValues
+    val selected = InboxQuickFilter.selected(current)
+    val active = state.filterForm?.fields.orEmpty().any { field ->
+        val default = inboxFilterDefault(field.name)
+        default != null && current[field.name]?.let { it != default } == true
+    }
+    val label = when {
+        selected != null && selected != InboxQuickFilter.All -> "Filter, on: ${selected.title}"
+        active -> "Filter, active"
+        else -> "Filter"
+    }
+    Box {
+        FilterButton(
+            filtersActive = active,
+            onClick = { if (!state.isPerformingBulkAction) expanded = true },
+            accessibilityName = label
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            InboxQuickFilter.available(state.filterForm).forEach { filter ->
+                DropdownMenuItem(
+                    text = { Text(filter.title) },
+                    enabled = state.phase != AccountInboxUiState.Phase.Loading && !state.isPerformingBulkAction,
+                    trailingIcon = if (selected == filter) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null) }
+                    } else null,
+                    modifier = Modifier.semantics { this.selected = selected == filter },
+                    onClick = {
+                        expanded = false
+                        onApplyQuickFilter(filter.values)
+                    }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("More Filters…") },
+                onClick = {
+                    expanded = false
+                    onShowFilters()
+                }
             )
         }
     }
@@ -622,44 +642,57 @@ private fun InboxBulkActionBar(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AccountInboxFilterSheet(
+internal fun AccountInboxFilterSheet(
     fields: List<AO3InboxFilterField>,
     selectedValues: Map<String, String>,
     palette: SubjectPalette,
-    onSelect: (String, String) -> Unit,
+    canApply: Boolean,
+    onApply: (Map<String, String>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val tokens = LocalKudosTokens.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val initialValues = remember { selectedValues }
+    var draft by remember { mutableStateOf(initialValues) }
+    val accessibility = isAccessibilityFontScale()
+    val (segmented, listed) = fields.partition { !accessibility && it.options.size in 2..3 }
+    val defaults = remember(fields) {
+        fields.mapNotNull { field ->
+            val preferred = inboxFilterDefault(field.name)
+            field.options.firstOrNull { it.value == preferred }?.value
+                ?.let { field.name to it }
+                ?: field.options.firstOrNull()?.let { field.name to it.value }
+        }.toMap()
+    }
+    val canReset = defaults.any { (name, value) -> draft[name] != value }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color.Transparent,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = tokens.background
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .subjectScreenWash(palette)
-        ) {
+        Column(Modifier.fillMaxWidth().subjectScreenWash(palette)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Spacer(Modifier.size(48.dp))
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Cancel")
+                }
                 Text(
-                    text = "Inbox Filters",
+                    text = "Filter Inbox",
                     color = tokens.primaryInk,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Check, contentDescription = "Done")
-                }
+                TextButton(
+                    enabled = canApply,
+                    onClick = {
+                        if (draft.isNotEmpty() && draft != initialValues) onApply(draft)
+                        onDismiss()
+                    }
+                ) { Text("Apply", fontWeight = FontWeight.SemiBold) }
             }
 
             LazyColumn(
@@ -667,39 +700,94 @@ private fun AccountInboxFilterSheet(
                     start = SubjectMetrics.accountGutter,
                     top = 16.dp,
                     end = SubjectMetrics.accountGutter,
-                    bottom = 40.dp
+                    bottom = 32.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(24.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                itemsIndexed(fields, key = { _, field -> field.name }) { _, field ->
+                if (segmented.isNotEmpty()) item {
+                    Column(Modifier.fillMaxWidth().subjectPanel()) {
+                        segmented.forEachIndexed { index, field ->
+                            if (index > 0) SubjectRowSeparator()
+                            val label = inboxFilterFieldLabel(field)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(label, color = tokens.primaryInk, modifier = Modifier.weight(1f))
+                                SubjectSegmentedControl(
+                                    options = field.options,
+                                    selected = field.options.firstOrNull {
+                                        it.value == (draft[field.name] ?: field.selectedValue)
+                                    } ?: field.options.first(),
+                                    onSelect = { draft = draft + (field.name to it.value) },
+                                    title = { inboxFilterOptionLabel(field.name, it) },
+                                    modifier = Modifier.weight(3f),
+                                    contentDescription = label
+                                )
+                            }
+                        }
+                    }
+                }
+                itemsIndexed(listed, key = { _, field -> field.name }) { _, field ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SubjectFieldLabel(field.title)
+                        SubjectFieldLabel(inboxFilterFieldLabel(field))
                         Column(Modifier.fillMaxWidth().subjectPanel()) {
                             field.options.forEachIndexed { index, option ->
                                 if (index > 0) SubjectRowSeparator()
-                                val selected = (selectedValues[field.name]
-                                    ?: field.selectedValue) == option.value
+                                val isSelected = (draft[field.name] ?: field.selectedValue) == option.value
                                 SubjectFormRow(
-                                    label = option.label,
-                                    onClick = { onSelect(field.name, option.value) }
+                                    label = inboxFilterOptionLabel(field.name, option),
+                                    onClick = { draft = draft + (field.name to option.value) },
+                                    modifier = Modifier.semantics { selected = isSelected }
                                 ) {
-                                    if (selected) {
-                                        Icon(
-                                            Icons.Outlined.Check,
-                                            contentDescription = "Selected",
-                                            tint = palette.controlInk,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    if (isSelected) Icon(
+                                        Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = palette.controlInk,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
                     }
                 }
+                item {
+                    TextButton(
+                        enabled = canReset,
+                        onClick = { draft = defaults },
+                        modifier = Modifier.fillMaxWidth().subjectPanel()
+                    ) { Text("Reset Filters") }
+                }
             }
         }
     }
 }
+
+private fun inboxFilterDefault(field: String): String? = when (field) {
+    "filters[read]", "filters[replied_to]" -> "all"
+    "filters[date]" -> "desc"
+    else -> null
+}
+
+private fun inboxFilterFieldLabel(field: AO3InboxFilterField): String = when (field.name) {
+    "filters[read]" -> "Read"
+    "filters[replied_to]" -> "Replied"
+    "filters[date]" -> "Sort"
+    else -> field.title
+}
+
+private fun inboxFilterOptionLabel(field: String, option: AO3InboxFilterOption): String =
+    when (field to option.value) {
+        "filters[read]" to "all", "filters[replied_to]" to "all" -> "All"
+        "filters[read]" to "false" -> "Unread"
+        "filters[read]" to "true" -> "Read"
+        "filters[replied_to]" to "false" -> "Unreplied"
+        "filters[replied_to]" to "true" -> "Replied"
+        "filters[date]" to "desc" -> "Newest"
+        "filters[date]" to "asc" -> "Oldest"
+        else -> option.label
+    }
 
 @Composable
 internal fun InboxItemCard(
@@ -736,6 +824,7 @@ internal fun InboxItemCard(
         bottomEnd = if (isLast) SubjectMetrics.panelRadius else 0.dp,
         bottomStart = if (isLast) SubjectMetrics.panelRadius else 0.dp
     )
+    var menuOpen by remember(item.id) { mutableStateOf(false) }
     val clickModifier = when {
         // Selected or not is said, not only drawn.
         isSelecting -> Modifier.selectable(
@@ -743,7 +832,13 @@ internal fun InboxItemCard(
             enabled = isSelectable && !isPerformingAction,
             onClick = onToggleSelection
         )
-        !item.isUnavailable && item.workId != null -> Modifier.clickable(onClick = onOpen)
+        !item.isUnavailable -> Modifier.combinedClickable(
+            role = Role.Button,
+            onClickLabel = if (item.workId == null) "Open Comment" else "Open Thread",
+            onClick = onOpen,
+            onLongClickLabel = "Show comment actions",
+            onLongClick = { if (!isPerformingAction) menuOpen = true }
+        )
         else -> Modifier
     }
 
@@ -787,60 +882,48 @@ internal fun InboxItemCard(
                         .align(Alignment.CenterVertically)
                 )
             } else {
-                CommentAvatar(
-                    avatarUrl = item.avatarUrl,
-                    isGuest = item.isGuest,
-                    size = 40.dp,
-                    name = item.commenterName
+                Box(
+                    Modifier.padding(top = 6.dp).size(10.dp).clip(CircleShape)
+                        .then(if (item.isUnread) Modifier
+                            .background(LocalSubjectPalette.current.accent)
+                            .semantics { contentDescription = "Unread" } else Modifier)
                 )
-
+                // Keep loading custom icons already carried by AO3's Inbox response.
+                if (!item.isGuest && item.avatarUrl != null) {
+                    CommentAvatar(item.avatarUrl, isGuest = false, name = item.commenterName)
+                }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     InboxByline(item = item, role = role)
-
-                    if (item.subjectTitle.isNotEmpty()) {
-                        InboxSubjectLine(item)
-                    }
-
+                    if (item.subjectTitle.isNotEmpty()) InboxSubjectLine(item)
                     if (item.excerpt.isNotEmpty()) {
                         Text(
                             text = item.excerpt,
-                            color = tokens.primaryInk,
+                            color = tokens.secondaryInk,
                             fontSize = 14.sp,
-                            lineHeight = if (accessibility) 20.sp else TextUnit.Unspecified,
-                            maxLines = if (accessibility) Int.MAX_VALUE else 3,
+                            lineHeight = 19.sp,
+                            maxLines = if (accessibility) Int.MAX_VALUE else 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    if (!isSelecting) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // iOS's Reply on the card, as a comment's own row draws it.
-                            if (item.canReply) io.github.cidy02.kudos.comments.CommentReplyButton(
-                                accessibilityLabel = "Reply to ${item.commenterName}",
-                                enabled = !isPerformingAction,
-                                onClick = onReply
-                            )
-                            Spacer(Modifier.weight(1f))
-                            InboxItemOverflowMenu(
-                                item = item,
-                                enabled = !isPerformingAction,
-                                canMarkRead = canMarkRead,
-                                canMarkUnread = canMarkUnread,
-                                canDelete = canDelete,
-                                onOpen = onOpen,
-                                onOpenChapter = onOpenChapter,
-                                onMarkRead = onMarkRead,
-                                onMarkUnread = onMarkUnread,
-                                onDelete = onDelete
-                            )
-                        }
-                    }
+                }
+                if (!isSelecting && !isPerformingAction) {
+                    InboxItemMenu(
+                        item = item,
+                        expanded = menuOpen,
+                        onDismiss = { menuOpen = false },
+                        canMarkRead = canMarkRead,
+                        canMarkUnread = canMarkUnread,
+                        canDelete = canDelete,
+                        onOpen = onOpen,
+                        onReply = onReply,
+                        onOpenChapter = onOpenChapter,
+                        onMarkRead = onMarkRead,
+                        onMarkUnread = onMarkUnread,
+                        onDelete = onDelete
+                    )
                 }
             }
         }
@@ -863,86 +946,65 @@ private fun InboxByline(
     role: AO3CommentParticipantRole
 ) {
     val tokens = LocalKudosTokens.current
-    if (isAccessibilityFontScale()) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val accessibility = isAccessibilityFontScale()
+    val timestamp = remember(item.postedAgo) { inboxTimeLabel(item.postedAgo) }
+    val who: @Composable () -> Unit = {
+        Text(
+            text = item.commenterName,
+            color = tokens.primaryInk,
+            fontSize = 16.sp,
+            lineHeight = 21.sp,
+            fontWeight = if (item.isUnread) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = if (accessibility) Int.MAX_VALUE else 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+    val whenPosted: @Composable () -> Unit = {
+        if (item.isReplied) Icon(
+            Icons.AutoMirrored.Filled.Reply,
+            contentDescription = "Replied",
+            tint = tokens.secondaryInk,
+            modifier = Modifier.size(14.dp)
+        )
+        if (timestamp.isNotEmpty()) {
+            Text(
+                text = timestamp,
+                color = tokens.secondaryInk,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                maxLines = if (accessibility) Int.MAX_VALUE else 1,
+                modifier = if (timestamp != item.postedAgo) {
+                    Modifier.semantics { contentDescription = item.postedAgo }
+                } else Modifier
+            )
+        }
+    }
+    if (accessibility) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            who()
+            CommentParticipantBadge(role = role)
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) { whenPosted() }
+        }
+    } else {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (item.isUnread) {
-                    Box(
-                        Modifier.size(8.dp).clip(CircleShape)
-                            .background(LocalSubjectPalette.current.accent)
-                            .semantics { contentDescription = "Unread" }
-                    )
-                }
-                Text(
-                    text = item.commenterName,
-                    color = tokens.primaryInk,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
+                Box(Modifier.weight(1f, fill = false)) { who() }
+                CommentParticipantBadge(role = role)
             }
-            CommentParticipantBadge(role = role)
-            if (item.isReplied) {
-                SubjectChip(
-                    text = "Replied",
-                    style = SubjectChipStyle.Tinted,
-                    palette = LocalSubjectPalette.current
-                )
-            }
-            if (item.postedAgo.isNotEmpty()) {
-                Text(
-                    text = item.postedAgo,
-                    color = tokens.tertiaryInk,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp
-                )
-            }
-        }
-        return
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (item.isUnread) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(LocalSubjectPalette.current.accent)
-                    .semantics { contentDescription = "Unread" }
-            )
-        }
-        // The name and its badge share what the date and "Replied" leave. A spacer of equal
-        // weight had held the name to half of that, so "Driveby Guest" was cut with room to spare.
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = item.commenterName,
-                color = tokens.primaryInk,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            CommentParticipantBadge(role = role)
-        }
-        if (item.isReplied) InboxRepliedBadge()
-        if (item.postedAgo.isNotEmpty()) {
-            Text(
-                text = item.postedAgo,
-                color = tokens.tertiaryInk,
-                fontSize = 11.sp,
-                maxLines = 1
-            )
+            // AO3 can serve text outside the supported date formats. Keep it from taking the byline.
+            Row(
+                modifier = Modifier.widthIn(max = 120.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) { whenPosted() }
         }
     }
 }
@@ -950,154 +1012,110 @@ private fun InboxByline(
 @Composable
 private fun InboxSubjectLine(item: AO3InboxItem) {
     val tokens = LocalKudosTokens.current
-    val accessibility = isAccessibilityFontScale()
-    val chapter = item.chapterIndicatorTitle
-    if (chapter == null) {
-        Text(
-            text = "on ${item.subjectTitle}",
-            color = tokens.secondaryInk,
-            fontSize = 12.sp,
-            lineHeight = if (accessibility) 17.sp else TextUnit.Unspecified,
-            maxLines = if (accessibility) Int.MAX_VALUE else 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        return
-    }
-    if (accessibility) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("on", color = tokens.secondaryInk, fontSize = 12.sp, lineHeight = 17.sp)
-            SubjectChip(text = chapter, palette = LocalSubjectPalette.current)
-            Text(
-                text = "of ${item.workTitle}",
-                color = tokens.secondaryInk,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
+    val subject = item.chapterIndicatorTitle?.let { "${item.workTitle} · $it" } ?: item.subjectTitle
+    Text(
+        text = "on $subject",
+        color = tokens.primaryInk.copy(alpha = 0.8f),
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
+        maxLines = if (isAccessibilityFontScale()) Int.MAX_VALUE else 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+private val inboxRelativeTime = Regex("""(\d+|a|an) (minute|hour|day|week|month|year)s? ago""", RegexOption.IGNORE_CASE)
+
+internal fun inboxTimeLabel(raw: String, now: ZonedDateTime = ZonedDateTime.now()): String {
+    val text = raw.trim()
+    val date = AO3CommentTimestamp.parse(text)?.toInstant()?.atZone(now.zone)
+        ?: inboxRelativeTime.matchEntire(text)?.let { match ->
+            val number = match.groupValues[1]
+            val amount = if (number.equals("a", true) || number.equals("an", true)) 1L
+                else number.toLongOrNull() ?: return text
+            val unit = ChronoUnit.valueOf(match.groupValues[2].uppercase(Locale.ROOT) + "S")
+            runCatching { now.minus(amount, unit) }.getOrNull()
         }
-        return
+        ?: return text
+    val days = ChronoUnit.DAYS.between(date.toLocalDate(), now.toLocalDate())
+    val format = when {
+        days < 1 -> "jm"
+        days == 1L -> return "Yesterday"
+        days < 7 -> "EEE"
+        date.year == now.year -> "MMMd"
+        else -> "yMMMd"
     }
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("on", color = tokens.secondaryInk, fontSize = 12.sp)
-        Surface(
-            shape = CircleShape,
-            color = tokens.glassFill()
-        ) {
-            Text(
-                text = chapter,
-                color = tokens.secondaryInk,
-                fontSize = 11.sp,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-            )
-        }
-        Text(
-            text = "of ${item.workTitle}",
-            color = tokens.secondaryInk,
-            fontSize = 12.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+    val locale = Locale.getDefault()
+    val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, format)
+    return date.format(DateTimeFormatter.ofPattern(pattern, locale))
 }
 
 @Composable
-private fun InboxRepliedBadge() {
-    val green = Color(0xFF34C759)
-    Surface(
-        shape = CircleShape,
-        color = green.copy(alpha = 0.12f),
-        contentColor = green
-    ) {
-        Text(
-            text = "Replied",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
-    }
-}
-
-@Composable
-private fun InboxItemOverflowMenu(
+private fun InboxItemMenu(
     item: AO3InboxItem,
-    enabled: Boolean,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
     canMarkRead: Boolean,
     canMarkUnread: Boolean,
     canDelete: Boolean,
     onOpen: () -> Unit,
+    onReply: () -> Unit,
     onOpenChapter: (() -> Unit)?,
     onMarkRead: () -> Unit,
     onMarkUnread: () -> Unit,
     onDelete: () -> Unit
 ) {
     val tokens = LocalKudosTokens.current
-    var expanded by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    Box {
-        IconButton(onClick = { expanded = true }, enabled = enabled) {
-            Icon(
-                Icons.Outlined.MoreVert,
-                contentDescription = "More actions for ${item.commenterName}'s inbox comment"
-            )
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            // iOS: "Open Thread", or "Open Comment" (on AO3) when the Inbox did not name the work.
-            DropdownMenuItem(
-                text = { Text(if (item.workId != null) "Open Thread" else "Open Comment") },
-                onClick = {
-                    expanded = false
-                    onOpen()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text("Copy Link") },
-                onClick = {
-                    expanded = false
-                    // Android 13 and later say what was copied; nothing more is shown here.
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(commentThreadUrl(item.id)))
-                }
-            )
-            if (onOpenChapter != null) {
-                DropdownMenuItem(
-                    text = { Text("Chapter Comments") },
-                    onClick = {
-                        expanded = false
-                        onOpenChapter()
-                    }
-                )
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (item.canReply) DropdownMenuItem(
+            text = { Text("Reply") },
+            onClick = {
+                onDismiss()
+                onReply()
             }
-            if (item.isUnread && canMarkRead) {
-                DropdownMenuItem(
-                    text = { Text("Mark Read") },
-                    onClick = {
-                        expanded = false
-                        onMarkRead()
-                    }
-                )
+        )
+        DropdownMenuItem(
+            text = { Text(if (item.workId != null) "Open Thread" else "Open Comment") },
+            onClick = {
+                onDismiss()
+                onOpen()
             }
-            if (!item.isUnread && canMarkUnread) {
-                DropdownMenuItem(
-                    text = { Text("Mark Unread") },
-                    onClick = {
-                        expanded = false
-                        onMarkUnread()
-                    }
-                )
+        )
+        if (onOpenChapter != null) DropdownMenuItem(
+            text = { Text("Chapter Comments") },
+            onClick = {
+                onDismiss()
+                onOpenChapter()
             }
-            if (canDelete) {
-                DropdownMenuItem(
-                    text = { Text("Delete From Inbox", color = tokens.destructive) },
-                    onClick = {
-                        expanded = false
-                        onDelete()
-                    }
-                )
+        )
+        DropdownMenuItem(
+            text = { Text("Copy Link") },
+            onClick = {
+                onDismiss()
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(commentThreadUrl(item.id)))
             }
-        }
+        )
+        if (item.isUnread && canMarkRead) DropdownMenuItem(
+            text = { Text("Mark Read") },
+            onClick = {
+                onDismiss()
+                onMarkRead()
+            }
+        )
+        if (!item.isUnread && canMarkUnread) DropdownMenuItem(
+            text = { Text("Mark Unread") },
+            onClick = {
+                onDismiss()
+                onMarkUnread()
+            }
+        )
+        if (canDelete) DropdownMenuItem(
+            text = { Text("Delete From Inbox", color = tokens.destructive) },
+            onClick = {
+                onDismiss()
+                onDelete()
+            }
+        )
     }
 }
 
@@ -1131,6 +1149,23 @@ private fun inboxTally(state: AccountInboxUiState): String? {
         if (state.totalPages > 1) line += " on this page"
     }
     return line
+}
+
+@Composable
+private fun InboxTallyLine(tally: String, values: Map<String, String>, palette: SubjectPalette) {
+    val active = InboxQuickFilter.selected(values)?.takeUnless { it == InboxQuickFilter.All }
+    Text(
+        text = buildAnnotatedString {
+            append(tally)
+            if (active != null) {
+                append(" · showing ")
+                withStyle(SpanStyle(color = palette.controlInk)) { append(active.title) }
+            }
+        },
+        color = LocalKudosTokens.current.secondaryInk,
+        fontSize = 14.sp,
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp)
+    )
 }
 
 /** A comment's own page on AO3, which is its thread (iOS `AO3Client.commentThreadURL`). */

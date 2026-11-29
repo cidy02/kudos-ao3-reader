@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,6 +46,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,11 +69,15 @@ import androidx.compose.ui.platform.testTag
 import io.github.cidy02.kudos.ui.subject.subjectPanel
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -93,16 +99,13 @@ import io.github.cidy02.kudos.network.ao3.comments.AO3CommentWorkAuthor
 import io.github.cidy02.kudos.network.ao3.comments.CommentDraftStore
 import io.github.cidy02.kudos.network.ao3.writes.AO3WriteUrls
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
-import io.github.cidy02.kudos.ui.subject.SectionRuleHeader
 import io.github.cidy02.kudos.ui.subject.SubjectChip
 import io.github.cidy02.kudos.ui.subject.SubjectChipStyle
 import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
-import io.github.cidy02.kudos.ui.subject.SubjectStatCell
-import io.github.cidy02.kudos.ui.subject.SubjectStatStrip
-import io.github.cidy02.kudos.ui.subject.compactCount
 import io.github.cidy02.kudos.ui.subject.subjectScreenWash
 import kotlinx.coroutines.launch
+import java.text.NumberFormat
 
 /**
  * Comments screen matching iOS `CommentsView.swift` redesigned architecture and density.
@@ -180,8 +183,8 @@ fun CommentsScreen(
     val clipboard = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val configuration = LocalConfiguration.current
-    val screenWidth = configuration.screenWidthDp.dp
+    val density = LocalDensity.current
+    var contentWidth by remember { mutableStateOf(0) }
 
     var showingChapterPicker by remember { mutableStateOf(false) }
     DebugShotEffect("comments", ready = state is CommentsUiState.Loaded) {
@@ -369,9 +372,6 @@ fun CommentsScreen(
     val loadedFigures = remember(loadedThread) {
         loadedThread?.let { calculateFigures(it) }
     }
-    val allComments = remember(loadedThread) {
-        loadedThread?.let { flattenAll(it.comments) } ?: emptyList()
-    }
     val repliesByRoot = remember(loadedThread) {
         loadedThread?.comments?.associate { root ->
             (root.numericId ?: 0L) to CommentThreadGeometry.flattenedReplies(root)
@@ -403,21 +403,23 @@ fun CommentsScreen(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().onSizeChanged { contentWidth = it.width }
         ) {
             // Header kicker and work title
             item {
-                val kicker = if (scopeMode == CommentScope.ByChapter && selectedChapter != null) {
-                    "Chapter ${selectedChapter?.position}"
-                } else {
-                    "Comments"
-                }
+                val chapterContext = selectedChapter?.takeIf { scopeMode == CommentScope.ByChapter }
+                    ?.let { chapter ->
+                        val count = chapters.size
+                        if (count >= chapter.position) "Chapter ${chapter.position} of $count"
+                        else "Chapter ${chapter.position}"
+                    }
 
                 val authors = (state as? CommentsUiState.Loaded)?.thread?.workAuthors ?: emptyList()
 
                 SubjectHeaderBlock(
-                    kicker = kicker,
+                    kicker = "Comments",
                     title = workTitle,
+                    subtitle = chapterContext,
                     palette = palette,
                     // Below the floating back circle, as every pushed subject screen.
                     modifier = Modifier.padding(
@@ -445,61 +447,14 @@ fun CommentsScreen(
                 )
             }
 
-            // Stat strip & Signal scope note
             if (loadedThread != null && loadedFigures != null) {
-                val thread = loadedThread
-
                 item {
-                    val cells = mutableListOf<SubjectStatCell>()
-                    if (thread.totalComments != null) {
-                        cells.add(
-                            SubjectStatCell(
-                                value = thread.totalComments.compactCount(),
-                                label = "Comments"
-                            )
-                        )
-                    }
-                    cells.add(
-                        SubjectStatCell(
-                            value = loadedFigures.threads.compactCount(),
-                            label = "Threads"
-                        )
+                    CommentsTallyLine(
+                        total = loadedThread.totalComments ?: loadedFigures.comments,
+                        figures = loadedFigures,
+                        signedIn = currentUsername != null,
+                        palette = palette
                     )
-                    if (currentUsername != null) {
-                        cells.add(
-                            SubjectStatCell(
-                                value = loadedFigures.mine.compactCount(),
-                                label = "Yours",
-                                isHighlighted = loadedFigures.mine > 0
-                            )
-                        )
-                    }
-                    if (loadedFigures.latest != null) {
-                        cells.add(
-                            SubjectStatCell(
-                                value = loadedFigures.latest,
-                                label = "Latest"
-                            )
-                        )
-                    }
-
-                    if (cells.isNotEmpty()) {
-                        SubjectStatStrip(
-                            cells = cells,
-                            palette = palette,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
-
-                    if (thread.totalPages > 1) {
-                        Text(
-                            text = "Threads, Yours and Latest count only this page. The comment total covers the whole work.",
-                            fontSize = 11.5.sp,
-                            color = tokens.secondaryInk.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                            lineHeight = 16.sp
-                        )
-                    }
                 }
             }
 
@@ -573,6 +528,14 @@ fun CommentsScreen(
                 }
             }
 
+            item {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
+                    thickness = 0.5.dp,
+                    color = tokens.separator
+                )
+            }
+
             // Main Content Area
             when (val current = state) {
                 is CommentsUiState.Loading -> {
@@ -627,15 +590,6 @@ fun CommentsScreen(
                             )
                         }
                     } else {
-                        // Section Rule Header
-                        item {
-                            SectionRuleHeader(
-                                title = "Comments",
-                                count = allComments.size,
-                                modifier = Modifier.padding(top = 8.dp)
-                            )
-                        }
-
                         // Flattened lazy items
                         items(
                             items = rows,
@@ -651,7 +605,8 @@ fun CommentsScreen(
                                 onExpand = { viewModel.expandReplies(row.rootId) },
                                 onContinueThread = { pushedThreadRootId = row.rootId },
                                 onToggleCollapse = { viewModel.toggleCollapsed(row.rootId) },
-                                containerWidth = screenWidth
+                                containerWidth = with(density) { contentWidth.toDp() },
+                                showChapterBadge = scopeMode == CommentScope.All
                             )
                         }
 
@@ -704,6 +659,18 @@ fun CommentsScreen(
                 }
             }
 
+            if (loadedThread != null && loadedThread.totalPages > 1) {
+                item {
+                    Text(
+                        text = "Threads, Yours and Latest count only this page. The comment total covers the whole work.",
+                        fontSize = 11.5.sp,
+                        color = tokens.secondaryInk,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
             // Bottom clearance for floating CTA pill
             item {
                 Spacer(Modifier.height(84.dp))
@@ -713,7 +680,7 @@ fun CommentsScreen(
         // Floating "Write Comment" / "Log in to comment" pill at bottom
         if (state is CommentsUiState.Loaded) {
             val isLoggedIn = currentUsername != null
-            val title = if (isLoggedIn) "Write a comment" else "Log in to comment"
+            val title = if (isLoggedIn) "Comment on the work…" else "Log in to comment"
             val icon = if (isLoggedIn) Icons.Outlined.Edit else Icons.Outlined.Person
 
             Box(
@@ -734,7 +701,7 @@ fun CommentsScreen(
                     shape = RoundedCornerShape(percent = 50),
                     color = palette.tint,
                     shadowElevation = 6.dp,
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier.heightIn(min = 44.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 20.dp),
@@ -944,13 +911,38 @@ private data class LoadedFigures(
     val latest: String?
 )
 
+@Composable
+private fun CommentsTallyLine(total: Int, figures: LoadedFigures, signedIn: Boolean, palette: SubjectPalette) {
+    val tokens = LocalKudosTokens.current
+    val formatter = NumberFormat.getIntegerInstance()
+    val comments = if (total == 1) "1 comment" else "${formatter.format(total)} comments"
+    val threads = if (figures.threads == 1) "1 thread" else "${formatter.format(figures.threads)} threads"
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = tokens.primaryInk, fontWeight = FontWeight.SemiBold)) { append(comments) }
+            append(" · $threads")
+            if (signedIn) {
+                append(" · ")
+                val yours = "${formatter.format(figures.mine)} yours"
+                if (figures.mine > 0) {
+                    withStyle(SpanStyle(color = palette.controlInk, fontWeight = FontWeight.SemiBold)) { append(yours) }
+                } else append(yours)
+            }
+            figures.latest?.let { append(" · latest $it") }
+        },
+        color = tokens.secondaryInk,
+        fontSize = 13.sp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+    )
+}
+
 private fun calculateFigures(thread: AO3CommentThread): LoadedFigures {
     val all = flattenAll(thread.comments)
     val mine = all.count { it.editPath != null }
     // The newest of them, and how long ago, as iOS says it ("3mo ago"). This took the first
     // comment's date, which under "Oldest" is the oldest, and printed the day.
     val latestFormatted = all.mapNotNull { AO3CommentTimestamp.parse(it.date) }.maxOrNull()
-        ?.let { AO3CommentTimestamp.relativeNarrow(it) }
+        ?.let { AO3CommentTimestamp.relativeNarrow(it).let { age -> if (age == "now") "just now" else age } }
         ?: all.firstNotNullOfOrNull { it.date.takeIf { d -> d.isNotBlank() } }
 
     return LoadedFigures(

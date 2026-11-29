@@ -3,6 +3,7 @@ package io.github.cidy02.kudos.comments
 import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.asPaddingValues
@@ -10,10 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import io.github.cidy02.kudos.app.ProvidePushedShellChrome
 import io.github.cidy02.kudos.network.ao3.comments.AO3Comment
@@ -37,21 +39,7 @@ fun CommentThreadScreen(
 ) {
     BackHandler(onBack = onBack)
 
-    ProvidePushedShellChrome(
-        hasSubjectHeader = true,
-        hideTabBar = true,
-        onBack = onBack
-    )
-
-    val configuration = LocalConfiguration.current
-    val screenWidth = configuration.screenWidthDp.dp
     val swipeTracker = remember { CommentSwipeTracker() }
-
-    val threadSubtitle = remember(root) {
-        if (root == null) null
-        else listOfNotNull(root.chapterLabel?.takeIf { it.isNotBlank() }, root.author.name)
-            .joinToString(" · ")
-    }
 
     val rows = remember(root) {
         if (root == null) emptyList()
@@ -80,11 +68,22 @@ fun CommentThreadScreen(
         })
     }
 
-    Box(
+    val parentId = root?.parentCommentId
+    ProvidePushedShellChrome(
+        hasSubjectHeader = true,
+        hideTabBar = true,
+        onBack = onBack,
+        trailingContent = parentId?.let { id ->
+            { TextButton(onClick = { threadHandlers.onFocusThread(id) }) { Text("Parent Thread") } }
+        }
+    )
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .subjectScreenWash(palette, 480.dp)
     ) {
+        val containerWidth = maxWidth
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
@@ -93,7 +92,6 @@ fun CommentThreadScreen(
                 SubjectHeaderBlock(
                     kicker = workTitle,
                     title = "Thread",
-                    subtitle = threadSubtitle,
                     palette = palette,
                     // Below the floating back circle, as Comments and every pushed subject screen
                     // (it sat under the status bar with the back arrow over "Thread").
@@ -128,8 +126,7 @@ fun CommentThreadScreen(
                         onExpand = {},
                         onContinueThread = {},
                         onToggleCollapse = {},
-                        containerWidth = screenWidth,
-                        showChapterBadge = false
+                        containerWidth = containerWidth
                     )
                 }
             }

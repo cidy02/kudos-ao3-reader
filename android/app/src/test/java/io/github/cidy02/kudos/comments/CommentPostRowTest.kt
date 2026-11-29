@@ -81,6 +81,6 @@ class CommentPostRowTest {
             }
         }
         // With the reply guard removed this becomes two badges, even though both carry a chapter.
-        compose.onAllNodesWithText("Chapter 3", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithText("Ch 3", useUnmergedTree = true).assertCountEquals(1)
     }
 }

@@ -1,10 +1,15 @@
 package io.github.cidy02.kudos.comments
 
 import android.app.Application
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.cidy02.kudos.network.ao3.comments.AO3Comment
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentAuthor
@@ -40,12 +45,12 @@ class CommentThreadScreenTest {
         assertTrue("header top $top", top >= belowBackButton)
     }
 
-    /** As iOS's thread screen: no chapter badge on each comment and no fold (A80). */
-    @Test fun aThreadHasNoChapterBadgeAndNoFold() {
+    @Test fun aThreadShowsTheRootsChapterAndKeepsRepliesExpanded() {
         val reply = AO3Comment(id = "comment_2", author = AO3CommentAuthor("Calytrix"), date = "Jul 8, 2026",
-            body = "That moment was so tender to write.", depth = 1)
+            body = "That moment was so tender to write.", depth = 1, chapterLabel = "Chapter 3")
         val root = AO3Comment(id = "comment_1", author = AO3CommentAuthor("StarrySky"), date = "Jul 8, 2026",
-            body = "That quiet thank you said everything.", chapterLabel = "Chapter 3", replies = listOf(reply))
+            body = "That quiet thank you said everything.", chapterLabel = "Chapter 3 · A new day",
+            replies = listOf(reply))
         compose.setContent {
             KudosTheme(KudosThemeMode.Dark) {
                 CommentThreadScreen(
@@ -56,7 +61,43 @@ class CommentThreadScreenTest {
             }
         }
         compose.onAllNodesWithText("That moment was so tender to write.").assertCountEquals(1)
-        compose.onAllNodesWithText("Chapter 3").assertCountEquals(0)
+        compose.onAllNodesWithText("Ch 3", useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithContentDescription("Chapter 3 · A new day", useUnmergedTree = true).assertExists()
         compose.onAllNodesWithText("Hide").assertCountEquals(0)
+    }
+
+    @Test fun repliesIndentWithinTheLargeTextBudgetAndTheMenuCountsDescendants() {
+        val cutoff = AO3Comment(id = "cutoff", author = AO3CommentAuthor(""), date = "",
+            body = "", depth = 3, isThreadCutoff = true, cutoffCount = 4)
+        val deeper = AO3Comment(id = "comment_3", author = AO3CommentAuthor("Ada"), date = "",
+            body = "Nested reply body", depth = 2, replies = listOf(cutoff))
+        val reply = AO3Comment(id = "comment_2", author = AO3CommentAuthor("Calytrix"), date = "",
+            body = "First reply body", depth = 1, replies = listOf(deeper))
+        val root = AO3Comment(id = "comment_1", author = AO3CommentAuthor("StarrySky"), date = "",
+            body = "Root body", replies = listOf(reply), threadPath = "/comments/1",
+            canReply = true, editPath = "/comments/1/edit", deletePath = "/comments/1/delete")
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                KudosTheme(KudosThemeMode.Dark) {
+                    CommentThreadScreen(root, "A Test Work", emptyList(), emptyList(),
+                        LocalKudosTokens.current.scopePalette,
+                        CommentThreadHandlers({}, {}, {}, {}, {}, {}, {}), {})
+                }
+            }
+        }
+        fun left(body: String) = compose.onNodeWithText(body).fetchSemanticsNode().boundsInRoot.left
+        assertTrue(left("First reply body") > left("Root body"))
+        assertTrue(left("Nested reply body") > left("First reply body"))
+        val largeTextBudget = with(compose.density) { 280.dp.toPx() }
+        val pageWidth = with(compose.density) { 411.dp.toPx() }
+        assertTrue(pageWidth - left("Nested reply body") >= largeTextBudget)
+        compose.onNodeWithContentDescription("More actions for StarrySky's comment").performClick()
+        val labels = listOf("Reply", "Copy Link", "Share", "Show Thread", "Edit Comment", "Delete Comment")
+        val positions = labels.map {
+            compose.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
+        }
+        assertTrue(positions.zipWithNext().all { (above, below) -> above < below })
+        compose.onNodeWithText("6 replies", useUnmergedTree = true).assertExists()
     }
 }

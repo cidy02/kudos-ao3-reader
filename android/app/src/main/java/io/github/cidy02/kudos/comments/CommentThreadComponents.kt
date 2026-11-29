@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.comments
 
+import android.content.Intent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,10 +35,12 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -56,14 +59,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.network.ao3.comments.AO3Comment
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentParticipantRole
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentWorkAuthor
+import io.github.cidy02.kudos.network.ao3.writes.AO3WriteUrls
 import io.github.cidy02.kudos.ui.components.CommentAvatar
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
@@ -275,6 +278,7 @@ fun Modifier.threadConnectors(
 /**
  * One row in the conversation: Post, Expander, or ContinueThread.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CommentConversationRow(
     row: CommentConversationRowItem,
@@ -288,14 +292,16 @@ fun CommentConversationRow(
     onToggleCollapse: () -> Unit,
     containerWidth: Dp,
     modifier: Modifier = Modifier,
-    /** iOS `showChapterBadge`: off on the Thread screen, where every comment is one chapter's. */
+    /** The all-chapters list and an isolated thread show chapter context on their roots. */
     showChapterBadge: Boolean = true
 ) {
     val tokens = LocalKudosTokens.current
     val depth = row.depth
-    val indents = remember(containerWidth, depth) {
+    val fontScale = LocalDensity.current.fontScale
+    val accessibility = isAccessibilityFontScale()
+    val indents = remember(containerWidth, depth, fontScale, accessibility) {
         (0..maxOf(0, depth)).map {
-            CommentThreadGeometry.indent(it, containerWidth)
+            CommentThreadGeometry.indent(it, containerWidth, accessibility, isLarge = fontScale > 1f)
         }
     }
     val currentIndent = indents.getOrElse(depth) { 0.dp }
@@ -372,7 +378,7 @@ fun CommentConversationRow(
                     onClick = onExpand,
                     contentPadding = PaddingValues(0.dp),
                     // iOS's hint: "Expands nested replies for this comment".
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier.heightIn(min = 44.dp)
                         .semantics { onClick(label = "expand nested replies", action = null) }
                 ) {
                     Text(
@@ -384,15 +390,15 @@ fun CommentConversationRow(
             }
             is CommentConversationItem.ContinueThread -> {
                 val countText = if (item.hiddenCount == 1) "1 deeper reply" else "${item.hiddenCount} deeper replies"
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .heightIn(min = 44.dp)
                         // Here the rest of the thread opens in the app (iOS sends it to the website).
                         .clickable(onClick = onContinueThread)
                         .semantics(mergeDescendants = true) { contentDescription = "Continue thread, $countText" },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Continue thread",
@@ -527,16 +533,19 @@ fun CommentPostRow(
                     )
                 }
 
-                if (showChapterBadge && replyToAuthor == null && !comment.chapterLabel.isNullOrBlank()) {
+                val chapter = comment.chapterLabel?.trim().orEmpty()
+                if (showChapterBadge && depth == 0 && chapter.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(percent = 50),
                         color = tokens.glassFill(0.12)
                     ) {
                         Text(
-                            text = comment.chapterLabel,
+                            text = shortCommentChapterLabel(chapter),
                             fontSize = 10.sp,
                             color = tokens.secondaryInk,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier
+                                .semantics { contentDescription = chapter }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -773,7 +782,7 @@ fun CommentActionRowLayout(
     palette: SubjectPalette,
     handlers: CommentThreadHandlers
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
     val tokens = LocalKudosTokens.current
     val canReply = handlers.isSignedIn && comment.canReply && comment.numericId != null
@@ -837,40 +846,56 @@ fun CommentActionRowLayout(
                     )
                 }
 
-                if (comment.editPath != null) {
-                    DropdownMenuItem(
-                        text = { Text("Edit Comment") },
-                        leadingIcon = {
-                            Icon(Icons.Outlined.Edit, contentDescription = null)
-                        },
-                        onClick = {
-                            showMenu = false
-                            handlers.onEdit(comment)
-                        }
-                    )
-                }
-
                 DropdownMenuItem(
                     text = { Text("Copy Link") },
-                    leadingIcon = {
-                        Icon(Icons.Outlined.Link, contentDescription = null)
-                    },
+                    leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
                     onClick = {
                         showMenu = false
                         handlers.onCopyLink(comment)
                     }
                 )
 
-                if (comment.threadPath != null || comment.numericId != null) {
+                val threadUrl = comment.threadPath?.let(AO3WriteUrls::absoluteUrl)
+                if (threadUrl != null) {
                     DropdownMenuItem(
-                        text = { Text("Thread") },
+                        text = { Text("Share") },
+                        leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            val share = Intent(Intent.ACTION_SEND)
+                                .setType("text/plain")
+                                .putExtra(Intent.EXTRA_TEXT, threadUrl)
+                            context.startActivity(Intent.createChooser(share, null))
+                        }
+                    )
+                }
+
+                val commentId = comment.numericId
+                val showsThread = comment.threadPath != null && commentId != null
+                if (showsThread || comment.parentCommentId != null) HorizontalDivider()
+                if (showsThread && commentId != null) {
+                    val replies = remember(comment) {
+                        CommentConversationBuilder.representedCount(
+                            CommentThreadGeometry.flattenedReplies(comment).asSequence()
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text("Show Thread")
+                                if (replies > 0) Text(
+                                    text = if (replies == 1) "1 reply" else "$replies replies",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.secondaryInk
+                                )
+                            }
+                        },
                         leadingIcon = {
                             Icon(Icons.Outlined.Forum, contentDescription = null)
                         },
                         onClick = {
                             showMenu = false
-                            val id = comment.numericId ?: return@DropdownMenuItem
-                            handlers.onFocusThread(id)
+                            handlers.onFocusThread(commentId)
                         }
                     )
                 }
@@ -884,6 +909,18 @@ fun CommentActionRowLayout(
                         onClick = {
                             showMenu = false
                             handlers.onFocusThread(comment.parentCommentId)
+                        }
+                    )
+                }
+
+                if (comment.editPath != null || comment.deletePath != null) HorizontalDivider()
+                if (comment.editPath != null) {
+                    DropdownMenuItem(
+                        text = { Text("Edit Comment") },
+                        leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            handlers.onEdit(comment)
                         }
                     )
                 }
@@ -903,6 +940,13 @@ fun CommentActionRowLayout(
             }
         }
     }
+}
+
+private fun shortCommentChapterLabel(chapter: String): String {
+    val prefix = "Chapter "
+    if (!chapter.startsWith(prefix)) return chapter
+    val number = chapter.drop(prefix.length).takeWhile(Char::isDigit)
+    return if (number.isEmpty()) chapter else "Ch $number"
 }
 
 /**
@@ -996,7 +1040,7 @@ fun ContentUnavailableView(
     }
 }
 
-/** Threads use an accent arrow; Inbox retains iOS CommentReplyButton's labelled capsule. */
+/** Threads use an accent arrow, with a labelled capsule available for wider placements. */
 @Composable
 internal fun CommentReplyButton(
     accessibilityLabel: String,
