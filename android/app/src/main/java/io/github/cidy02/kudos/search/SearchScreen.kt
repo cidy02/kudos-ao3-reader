@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.search
 
 import io.github.cidy02.kudos.app.DebugShotEffect
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Delete
@@ -53,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -80,15 +83,17 @@ import io.github.cidy02.kudos.network.ao3.search.AO3SearchRepository
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchSort
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
 import io.github.cidy02.kudos.network.ao3.search.LastSeenKudosStore
+import io.github.cidy02.kudos.network.ao3.search.LoadedWorksRanking
 import io.github.cidy02.kudos.ui.components.LocalWorkRowEnvironment
 import io.github.cidy02.kudos.ui.components.SensitiveWorkRow
 import io.github.cidy02.kudos.ui.components.withoutHiddenRemote
 import io.github.cidy02.kudos.ui.components.GlassFieldBar
-import io.github.cidy02.kudos.ui.components.KudosPaginationBar
+import io.github.cidy02.kudos.ui.components.AO3ResultsLayout
+import io.github.cidy02.kudos.ui.components.AO3ResultWorkRow
 import io.github.cidy02.kudos.ui.components.KudosRefreshBox
-import io.github.cidy02.kudos.ui.components.SelectableRemoteWorkRow
 import io.github.cidy02.kudos.ui.components.WorkBulkActionBar
 import io.github.cidy02.kudos.ui.components.rememberRemoteWorkSelection
+import io.github.cidy02.kudos.ui.components.rememberStoredBool
 import io.github.cidy02.kudos.ui.subject.FilterButton
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.SectionRuleHeader
@@ -119,7 +124,11 @@ internal object KeptSearch {
 sealed interface SearchUiState {
     data object Idle : SearchUiState
     data object Loading : SearchUiState
-    data class Results(val page: AO3SearchPage, val works: List<CanonicalWork>) : SearchUiState
+    data class Results(
+        val page: AO3SearchPage,
+        val works: List<CanonicalWork>,
+        val sessionGeneration: Int = 0
+    ) : SearchUiState
     data class Error(
         val error: AO3Error,
         val page: Int,
@@ -142,7 +151,9 @@ fun SearchScreen(
     downloadQueue: DownloadQueue? = null,
     onOpenCollection: (String) -> Unit = {},
     onFilterLibraryFandom: (String) -> Unit = {},
-    onFilterLibraryTag: (String) -> Unit = {}
+    onFilterLibraryTag: (String) -> Unit = {},
+    onOpenSeries: ((String) -> Unit)? = null,
+    sessionGeneration: StateFlow<Int>? = null
 ) {
     val appContext = LocalContext.current.applicationContext
     val kudosStore = remember(appContext) {
@@ -164,7 +175,8 @@ fun SearchScreen(
                     LibraryPrivacy.visibility(work, privacy, reveal) == LibraryPrivacyVisibility.Hidden
                 }
             },
-            kudosStore = kudosStore
+            kudosStore = kudosStore,
+            sessionGeneration = { sessionGeneration?.value ?: 0 }
         )
     )
     // The Library's blur, for the matches that come from the reader's own library. Until the
@@ -218,6 +230,7 @@ fun SearchScreen(
     var localActionError by remember { mutableStateOf<String?>(null) }
     var expandAllCards by remember { mutableStateOf(false) }
     var moreExpanded by remember { mutableStateOf(false) }
+    var showsSummaries by rememberStoredBool("search.showSummaries", default = true)
     val scope = rememberCoroutineScope()
     val exitSearch = LocalSearchExit.current
     val overlay = LocalShellOverlayState.current
@@ -307,7 +320,23 @@ fun SearchScreen(
 
     val errorState = state as? SearchUiState.Error
     val resultsState = (state as? SearchUiState.Results) ?: errorState?.stale
-    val resultsPalette = resultsPalette(resultsState, filters)
+    val resultFilters = viewModel.resultFilters
+    val resultsPalette = resultsPalette(resultsState, resultFilters)
+    val session = sessionGeneration?.collectAsState()?.value ?: 0
+    val rankTop = remember(session, resultsState != null, resultFilters.copy(loadedWorksRanking = LoadedWorksRanking())) {
+        RankTopSearchPages()
+    }
+    val currentPage = resultsState?.page
+    val canUsePageForRanking = resultsState?.sessionGeneration == session
+    val rankablePage = currentPage.takeIf { canUsePageForRanking && errorState == null }
+    LaunchedEffect(rankTop, rankablePage) {
+        rankablePage?.let(rankTop::record)
+    }
+    val rankedWorks = rankTop.rankedWorks
+    val startRanking: (() -> Unit)? = if (currentPage == null) null else {
+        { scope.launch { rankTop.rank(currentPage) } }
+    }
+    val visibleWorks = rankedWorks?.map { CanonicalWork(local = null, remote = it) } ?: resultsState?.works.orEmpty()
     val selectingRemote = remoteSelection.isSelecting && resultsState != null
     val selectingLocal = localSelecting && showsLocal
 
@@ -342,6 +371,11 @@ fun SearchScreen(
             expandAllCards = expandAllCards,
             showExpand = resultsState != null && resultsState.works.isNotEmpty(),
             onToggleExpand = { expandAllCards = !expandAllCards },
+            summariesShown = showsSummaries,
+            onToggleSummaries = { showsSummaries = !showsSummaries },
+            onRankTop = startRanking,
+            canRankTop = currentPage != null && currentPage.totalPages > 1 &&
+                canUsePageForRanking && !isPaging && errorState == null && !rankTop.isRunning,
             onSelect = {
                 if (resultsState != null && resultsState.works.isNotEmpty()) {
                     remoteSelection.enter()
@@ -357,7 +391,7 @@ fun SearchScreen(
             },
             allSelected = when {
                 selectingRemote -> {
-                    val works = resultsState?.works.orEmpty()
+                    val works = visibleWorks
                     works.isNotEmpty() && remoteSelection.count == works.size
                 }
                 selectingLocal -> localMatches.works.isNotEmpty() &&
@@ -366,7 +400,7 @@ fun SearchScreen(
             },
             onToggleSelectAll = {
                 if (selectingRemote && resultsState != null) {
-                    remoteSelection.toggleSelectAll(resultsState.works.map { it.remote.id })
+                    remoteSelection.toggleSelectAll(visibleWorks.map { it.remote.id })
                 } else if (selectingLocal) {
                     localSelection = if (localSelection.size == localMatches.works.size) {
                         emptySet()
@@ -411,77 +445,51 @@ fun SearchScreen(
                 )
                 state is SearchUiState.Loading -> SearchSkeletonList()
                 resultsState != null -> {
-                    Box(Modifier.fillMaxSize()) {
-                        if (resultsState.works.isEmpty()) {
-                            Column(Modifier.fillMaxSize()) {
-                                SearchResultsHeader(
-                                    filters = filters,
-                                    page = resultsState.page,
-                                    palette = resultsPalette ?: LocalKudosTokens.current.scopePalette,
-                                    onPageCount = 0,
-                                    isPaging = isPaging,
-                                    onSortSelected = { sort ->
-                                        val next = filters.withSort(sort)
-                                        viewModel.updateFilters(next)
-                                        viewModel.runSearch(searchFilters = next)
-                                    },
-                                    onPage = { viewModel.loadPage(it) }
-                                )
-                                if (errorState == null) {
-                                    SearchEmpty(query = filters.query)
-                                } else {
-                                    SearchFailed(
-                                        message = errorState.error.displayMessage(),
-                                        onRetry = { viewModel.retry() }
-                                    )
-                                }
-                            }
-                        } else {
-                            SearchResultsList(
-                                works = resultsState.works,
-                                page = resultsState.page,
-                                palette = resultsPalette ?: LocalKudosTokens.current.scopePalette,
-                                filters = filters,
-                                previousKudos = previousKudos,
-                                expandAll = expandAllCards,
-                                isPaging = isPaging,
-                                selecting = remoteSelection.isSelecting,
-                                isSelected = { remoteSelection.isSelected(it) },
-                                onToggleSelection = { remoteSelection.toggle(it) },
-                                onOpenWork = onOpenWork,
-                                onPage = {
-                                    remoteSelection.exit()
-                                    viewModel.loadPage(it)
-                                },
-                                onTagClick = { field, tag ->
-                                    remoteSelection.exit()
-                                    viewModel.searchTag(field, tag)
-                                },
-                                onSortSelected = { sort ->
-                                    remoteSelection.exit()
-                                    val next = filters.withSort(sort)
-                                    viewModel.updateFilters(next)
-                                    viewModel.runSearch(searchFilters = next)
-                                },
-                                onRefresh = { viewModel.refreshCurrentPage() }
-                            )
+                    val page = resultsState.page
+                    val palette = resultsPalette ?: LocalKudosTokens.current.scopePalette
+                    AO3ResultsLayout(
+                        page = page,
+                        palette = palette,
+                        pagingEnabled = !isPaging,
+                        modifier = Modifier.fillMaxSize(),
+                        onPage = {
+                            rankTop.leaveRanking()
+                            remoteSelection.exit()
+                            viewModel.loadPage(it)
                         }
-                        if (errorState != null && resultsState.works.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        LocalKudosTokens.current.background.copy(alpha = 0.92f)
-                                    )
-                                    .clickable(onClick = {}),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                SearchFailed(
-                                    message = errorState.error.displayMessage(),
-                                    onRetry = { viewModel.retry() }
-                                )
+                    ) {
+                        SearchResultsList(
+                            works = visibleWorks,
+                            page = page,
+                            filters = resultFilters,
+                            rankedCount = rankedWorks?.size,
+                            rankStatus = rankTop.status,
+                            error = errorState?.error,
+                            onRetry = { viewModel.retry() },
+                            previousKudos = previousKudos,
+                            expandAll = expandAllCards,
+                            showsSummaries = showsSummaries,
+                            selecting = remoteSelection.isSelecting,
+                            isSelected = { remoteSelection.isSelected(it) },
+                            onToggleSelection = { remoteSelection.toggle(it) },
+                            onOpenWork = onOpenWork,
+                            onOpenSeries = onOpenSeries,
+                            onTagClick = { field, tag ->
+                                remoteSelection.exit()
+                                viewModel.searchTag(field, tag)
+                            },
+                            onEditFilters = { showFilterSheet = true },
+                            onSortSelected = { sort ->
+                                remoteSelection.exit()
+                                val next = filters.withSort(sort)
+                                viewModel.updateFilters(next)
+                                viewModel.runSearch(searchFilters = next)
+                            },
+                            onRefresh = {
+                                rankTop.leaveRanking()
+                                viewModel.refreshCurrentPage()
                             }
-                        }
+                        )
                     }
                 }
                 errorState != null -> SearchFailed(
@@ -523,7 +531,7 @@ fun SearchScreen(
         }
         if (workImporter != null && resultsState != null) {
             io.github.cidy02.kudos.ui.components.RemoteWorkSelectionActions(
-                remoteSelection, resultsState.works.map { it.remote }, workImporter, queueRepository)
+                remoteSelection, visibleWorks.map { it.remote }, workImporter, queueRepository)
         }
     }
 
@@ -633,6 +641,10 @@ private fun SearchChrome(
     expandAllCards: Boolean,
     showExpand: Boolean,
     onToggleExpand: () -> Unit,
+    summariesShown: Boolean,
+    onToggleSummaries: () -> Unit,
+    onRankTop: (() -> Unit)?,
+    canRankTop: Boolean,
     onSelect: () -> Unit,
     selectionTitle: String?,
     allSelected: Boolean,
@@ -717,6 +729,10 @@ private fun SearchChrome(
                             }
                         )
                         if (showExpand) {
+                            SearchSummariesMenuItem(summariesShown) {
+                                onMoreExpanded(false)
+                                onToggleSummaries()
+                            }
                             DropdownMenuItem(
                                 text = { Text(if (expandAllCards) "Collapse All Cards" else "Expand All Cards") },
                                 onClick = {
@@ -724,6 +740,15 @@ private fun SearchChrome(
                                     onToggleExpand()
                                 }
                             )
+                            if (onRankTop != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Rank Top 100") }, enabled = canRankTop,
+                                    onClick = {
+                                        onMoreExpanded(false)
+                                        onRankTop()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1062,118 +1087,89 @@ private fun MatchRow(
 }
 
 @Composable
-private fun SearchResultsHeader(
-    filters: AO3SearchFilters,
-    page: AO3SearchPage,
-    palette: SubjectPalette,
-    onPageCount: Int,
-    isPaging: Boolean,
-    onSortSelected: (AO3SearchSort) -> Unit,
-    onPage: (Int) -> Unit
-) {
-    val subject = filters.searchSubject()
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        page.summary?.let { summary ->
-            SearchResultsHero(
-                summary = summary.completing(
-                    subject = subject.text,
-                    page = page.currentPage,
-                    onPageCount = onPageCount
-                ),
-                filterLabels = summaryLabels(filters, excluding = subject.text),
-                presentation = SearchHeroPresentation.SubjectPage,
-                currentPage = page.currentPage,
-                totalPages = page.totalPages,
-                sort = filters.sort,
-                onSortSelected = onSortSelected
-            )
-        }
-        if (page.totalPages > 1) {
-            KudosPaginationBar(
-                currentPage = page.currentPage,
-                totalPages = page.totalPages,
-                onPageChange = onPage,
-                enabled = !isPaging,
-                palette = palette,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-        }
-    }
+internal fun SearchSummariesMenuItem(showsSummaries: Boolean, onToggle: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text("Show Summaries") },
+        trailingIcon = {
+            if (showsSummaries) Icon(Icons.Filled.Check, contentDescription = null)
+        },
+        modifier = Modifier.semantics { stateDescription = if (showsSummaries) "On" else "Off" },
+        onClick = onToggle
+    )
 }
 
 @Composable
 private fun SearchResultsList(
     works: List<CanonicalWork>,
     page: AO3SearchPage,
-    palette: SubjectPalette,
     filters: AO3SearchFilters,
+    rankedCount: Int?,
+    rankStatus: String?,
+    error: AO3Error?,
+    onRetry: () -> Unit,
     previousKudos: Map<Long, Int>,
     expandAll: Boolean,
-    isPaging: Boolean,
+    showsSummaries: Boolean,
     selecting: Boolean,
     isSelected: (Long) -> Boolean,
     onToggleSelection: (Long) -> Unit,
     onOpenWork: (AO3WorkSummary) -> Unit,
-    onPage: (Int) -> Unit,
+    onOpenSeries: ((String) -> Unit)?,
     onTagClick: (SearchSubjectField, String) -> Unit,
+    onEditFilters: () -> Unit,
     onSortSelected: (AO3SearchSort) -> Unit,
     onRefresh: suspend () -> Unit
 ) {
     val shown = works.withoutHiddenRemote(LocalWorkRowEnvironment.current, selecting)
     // Rank only what is shown: a hidden work must not move the visible ones.
-    val rows = rankSearchWorks(shown, filters.loadedWorksRanking, previousKudos)
-    val listState = rememberLazyListState()
-    LaunchedEffect(page.currentPage) {
-        listState.animateScrollToItem(0)
+    val rows = remember(shown, filters.loadedWorksRanking, previousKudos) {
+        rankSearchWorks(shown, filters.loadedWorksRanking, previousKudos)
     }
+    val listState = rememberLazyListState()
+    val statusLine = rankStatus ?: (error as? AO3Error.RateLimited)?.displayMessage()
+    LaunchedEffect(page.currentPage, rankedCount, statusLine != null) { listState.scrollToItem(0) }
+    val subject = filters.searchSubject()
     KudosRefreshBox(onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             item {
-                SearchResultsHeader(
-                    filters = filters,
-                    page = page,
-                    palette = palette,
-                    onPageCount = works.size,
-                    isPaging = isPaging,
+                SearchResultsHero(
+                    presentation = SearchHeroPresentation.SubjectPage,
+                    summary = page.summary?.completing(subject.text, page.currentPage, page.works.size),
+                    filterLabels = summaryLabels(filters, excluding = subject.text),
+                    sort = filters.sort,
                     onSortSelected = onSortSelected,
-                    onPage = onPage
+                    query = filters.query,
+                    rankedCount = rankedCount?.let { rows.size },
+                    rankStatus = statusLine,
+                    onEditFilters = onEditFilters,
+                    fallbackSubject = subject.text
                 )
             }
+            if (works.isEmpty() && error == null) item { SearchEmpty(query = filters.query) }
             items(rows, key = { it.work.remote.id }) { row ->
-                if (selecting) {
-                    SelectableRemoteWorkRow(
-                        work = row.work.remote,
-                        selected = isSelected(row.work.remote.id),
-                        onToggle = { onToggleSelection(row.work.remote.id) },
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                } else {
-                    SensitiveWorkRow(
-                        work = row.work.remote,
-                        onOpenWork = onOpenWork,
-                        expandAll = expandAll,
-                        onTagSearch = onTagClick,
-                        ledger = true,
-                        rankingSignal = row.signal,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
+                val id = row.work.remote.id
+                AO3ResultWorkRow(
+                    work = row.work.remote,
+                    onOpenWork = onOpenWork,
+                    expandAll = expandAll,
+                    showsSummary = showsSummaries,
+                    rankingSignal = row.signal,
+                    selected = selecting && isSelected(id),
+                    onToggleSelection = if (selecting) ({ onToggleSelection(id) }) else null,
+                    onTagSearch = onTagClick,
+                    onOpenSeries = onOpenSeries
+                )
             }
-            if (page.totalPages > 1) {
-                item {
-                    KudosPaginationBar(
-                        currentPage = page.currentPage,
-                        totalPages = page.totalPages,
-                        onPageChange = onPage,
-                        enabled = !isPaging,
-                        palette = palette,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    )
+            if (error != null) item {
+                if (error is AO3Error.RateLimited) {
+                    TextButton(onClick = onRetry, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Try Again") }
+                } else {
+                    SearchFailed(message = error.displayMessage(), onRetry = onRetry)
                 }
             }
         }

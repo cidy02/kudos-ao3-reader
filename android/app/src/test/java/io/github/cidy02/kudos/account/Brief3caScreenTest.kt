@@ -165,7 +165,7 @@ class Brief3caScreenTest {
         // A tag is in the address only; a fandom filter of its name asked for a fandom so named (A49 F12).
         assertEquals(if (isTag) null else "Test fandom",
             client.gets.first().toHttpUrl().queryParameter("work_search[fandom_names]"))
-        compose.onNodeWithContentDescription("Filter").performClick()
+        compose.onNode(hasContentDescription("0 Filters") and hasClickAction()).performClick()
         compose.onNodeWithTag("AO3 filter form").performScrollToNode(hasText("Completion"))
         compose.onNodeWithText("Completion").performClick()
         compose.onNodeWithText("Complete").performClick()

@@ -48,7 +48,8 @@ class SearchViewModel(
      * carries (audit A19-3; iOS `PrivacyGate.isHidden`, as Home applies it).
      */
     hiddenWorks: Flow<(SavedWork) -> Boolean> = flowOf({ false }),
-    private val kudosStore: KudosStringStore = MemoryKudosStringStore()
+    private val kudosStore: KudosStringStore = MemoryKudosStringStore(),
+    private val sessionGeneration: () -> Int = { 0 }
 ) : ViewModel() {
 
     private val _filters = MutableStateFlow(AO3SearchFilters())
@@ -180,12 +181,17 @@ class SearchViewModel(
     }
 
     fun loadPage(page: Int) {
-        val current = _state.value as? SearchUiState.Results ?: return
+        val current = when (val state = _state.value) {
+            is SearchUiState.Results -> state
+            is SearchUiState.Error -> state.stale
+            else -> null
+        } ?: return
         if (page == current.page.currentPage || page < 1 || page > current.page.totalPages) return
         if (_filters.value != lastFilters) {
             runSearch()
             return
         }
+        _state.value = current
         _selectedWorkIds.value = emptySet()
         launchSearch(page, lastFilters, keepResults = true)
     }
@@ -275,7 +281,7 @@ class SearchViewModel(
             _selectedWorkIds.value = emptySet()
             lastFilters = previous.filters
             _filters.value = previous.filters
-            _state.value = SearchUiState.Results(previous.page, previous.works)
+            _state.value = previous.results
             return true
         }
         if (_state.value !is SearchUiState.Idle) {
@@ -366,8 +372,7 @@ class SearchViewModel(
         filterHistory.addLast(
             FilterHistoryEntry(
                 filters = lastFilters,
-                page = current.page,
-                works = current.works
+                results = current
             )
         )
     }
@@ -398,6 +403,7 @@ class SearchViewModel(
         page: Int,
         stale: SearchUiState.Results?
     ): SearchUiState {
+        val pageSession = sessionGeneration()
         return when (val res = repository.search(searchFilters, page)) {
             is AO3Result.Success -> {
                 val localWorks = workRepository?.listSavedWorks().orEmpty()
@@ -406,7 +412,7 @@ class SearchViewModel(
                     CanonicalWork(local = local, remote = remote)
                 }
                 noteSightings(merged)
-                SearchUiState.Results(res.value, merged)
+                SearchUiState.Results(res.value, merged, pageSession)
             }
             is AO3Result.Failure -> SearchUiState.Error(res.error, page, stale)
         }
@@ -422,8 +428,7 @@ class SearchViewModel(
 
     private data class FilterHistoryEntry(
         val filters: AO3SearchFilters,
-        val page: AO3SearchPage,
-        val works: List<CanonicalWork>
+        val results: SearchUiState.Results
     )
 
     companion object {
@@ -432,10 +437,11 @@ class SearchViewModel(
             savedSearchRepository: SavedSearchRepository? = null,
             workRepository: WorkRepository? = null,
             hiddenWorks: Flow<(SavedWork) -> Boolean> = flowOf({ false }),
-            kudosStore: KudosStringStore = MemoryKudosStringStore()
+            kudosStore: KudosStringStore = MemoryKudosStringStore(),
+            sessionGeneration: () -> Int = { 0 }
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SearchViewModel(repository, savedSearchRepository, workRepository, hiddenWorks, kudosStore)
+                SearchViewModel(repository, savedSearchRepository, workRepository, hiddenWorks, kudosStore, sessionGeneration)
             }
         }
     }

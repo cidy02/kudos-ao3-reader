@@ -45,7 +45,8 @@ internal class WorkRowEnvironment(
     val toggleRevealAll: () -> Unit,
     val openDetails: (String) -> Unit,
     val openReader: (String) -> Unit,
-    val openComments: (Long) -> Unit
+    val openComments: (Long) -> Unit,
+    val savedForLaterIds: Set<String>
 )
 
 internal val LocalWorkRowEnvironment = compositionLocalOf<WorkRowEnvironment?> { null }
@@ -65,6 +66,8 @@ internal fun ProvideWorkRowActions(
 ) {
     val works by remember(repository) { repository.observeLibraryWorks() }.collectAsState(initial = null)
     val settings by settingsRepository.settings.collectAsState(initial = null)
+    val laterIds by remember(repository) { repository.observeSavedForLaterWorkIds() }
+        .collectAsState(initial = emptySet())
     val currentSettings = settings ?: KudosSettings()
     val reveal by privacyGate.state.collectAsState()
     val activity = LocalContext.current as? androidx.fragment.app.FragmentActivity
@@ -80,7 +83,7 @@ internal fun ProvideWorkRowActions(
         currentSettings.privacy, reveal,
         currentSettings.app.confirmBeforeDelete,
         currentSettings.privacy.hideMatureContent, reveal.revealAll, { privacyGate.toggleRevealAll(activity) },
-        openDetails, openReader, openComments
+        openDetails, openReader, openComments, laterIds
     ), content = content)
 }
 

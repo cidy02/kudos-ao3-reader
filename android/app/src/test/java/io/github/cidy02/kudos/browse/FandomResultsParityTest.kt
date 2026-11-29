@@ -101,16 +101,16 @@ class FandomResultsParityTest {
         val pending = CompletableDeferred<Unit>()
         gate = pending
         answer = AO3Result.Failure(AO3Error.Forbidden)
-        // Both top and bottom pagers have Next. Use the first one.
-        compose.onAllNodesWithContentDescription("Next Page")[0].performClick()
+        val nextPage = compose.onNodeWithContentDescription("Next Page")
+        nextPage.performClick()
         compose.waitUntil(5_000) { requests == 2 }
         compose.onNodeWithText("Original work").assertExists()
         compose.onNodeWithText("Select works").assertExists()
-        compose.onAllNodesWithContentDescription("Next Page")[0].assertIsNotEnabled()
+        nextPage.assertIsNotEnabled()
         pending.complete(Unit)
         compose.waitUntil(5_000) { compose.onAllNodesWithText(AO3Error.Forbidden.displayMessage()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Original work").assertExists()
-        compose.onAllNodesWithContentDescription("Next Page")[0].assertIsEnabled()
+        nextPage.assertIsEnabled()
     }
 
     @Test fun aFailedFandomIndexRefreshKeepsTheExistingRows() {
@@ -137,7 +137,7 @@ class FandomResultsParityTest {
 
     @Test fun aGenericTagsFilterOffersTheFandomPicker() {
         show(tag = true)
-        compose.onNodeWithContentDescription("Filter").performClick()
+        compose.onNode(hasContentDescription("0 Filters") and hasClickAction()).performClick()
         compose.onNodeWithTag("AO3 filter form").performScrollToNode(hasText("Fandoms"))
         compose.onNodeWithText("Fandoms").assertHasClickAction().performClick()
         compose.onNodeWithText("Type above to search AO3 fandoms.").assertExists()

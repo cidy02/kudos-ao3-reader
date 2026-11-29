@@ -1,7 +1,6 @@
 package io.github.cidy02.kudos.search
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Card
@@ -28,30 +26,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.cidy02.kudos.home.HomeFacts
+import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.network.ao3.search.AO3ResultSummary
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchSort
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
-import io.github.cidy02.kudos.ui.subject.LocalSubjectPalette
 import io.github.cidy02.kudos.ui.subject.SubjectChip
 import io.github.cidy02.kudos.ui.subject.SubjectChipStyle
-import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
-import io.github.cidy02.kudos.ui.subject.SubjectMetrics
-import io.github.cidy02.kudos.ui.subject.SubjectPalette
-import io.github.cidy02.kudos.ui.subject.SubjectStatCell
-import io.github.cidy02.kudos.ui.subject.SubjectStatStrip
-import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import java.text.NumberFormat
 
 /**
  * `.Card` is the tappable summary Browse still uses.
- * `.SubjectPage` is Search's artboard 1k header: count, subject, sort, figure
- * strip, and the filter rail. The dashed Filter chip is gone — the toolbar
- * Filter button is the one way into the panel.
+ * `.SubjectPage` is the shared Search and Browse result-list header.
  */
 enum class SearchHeroPresentation { Card, SubjectPage }
 
@@ -73,7 +66,7 @@ enum class SearchHeroPresentation { Card, SubjectPage }
  */
 @Composable
 fun SearchResultsHero(
-    summary: AO3ResultSummary,
+    summary: AO3ResultSummary?,
     modifier: Modifier = Modifier,
     filterLabels: List<SummaryLabel> = emptyList(),
     /**
@@ -84,25 +77,31 @@ fun SearchResultsHero(
     subjectCategory: AO3ResultSummary.SubjectCategory? = null,
     onEditFilters: (() -> Unit)? = null,
     presentation: SearchHeroPresentation = SearchHeroPresentation.Card,
-    currentPage: Int = 1,
-    totalPages: Int = 1,
     sort: AO3SearchSort? = null,
     sortOptions: List<AO3SearchSort> = AO3SearchSort.entries,
-    onSortSelected: ((AO3SearchSort) -> Unit)? = null
+    onSortSelected: ((AO3SearchSort) -> Unit)? = null,
+    query: String? = null,
+    rankedCount: Int? = null,
+    rankStatus: String? = null,
+    fallbackSubject: String? = null
 ) {
     if (presentation == SearchHeroPresentation.SubjectPage) {
         SearchSubjectPageHeader(
             summary = summary,
             filterLabels = filterLabels,
-            currentPage = currentPage,
-            totalPages = totalPages,
             sort = sort,
             sortOptions = sortOptions,
             onSortSelected = onSortSelected,
-            modifier = modifier
+            query = query,
+            rankedCount = rankedCount,
+            rankStatus = rankStatus,
+            onEditFilters = onEditFilters,
+            modifier = modifier,
+            fallbackSubject = fallbackSubject
         )
         return
     }
+    if (summary == null) return
     val count = "${NumberFormat.getIntegerInstance().format(summary.total)} " +
         if (summary.total == 1) "work" else "works"
     val spoken = buildList {
@@ -217,73 +216,67 @@ fun SearchResultsHero(
 private const val VISIBLE_CHIP_LIMIT = 6
 
 @Composable
-private fun SearchSubjectPageHeader(
-    summary: AO3ResultSummary,
+internal fun SearchSubjectPageHeader(
+    summary: AO3ResultSummary?,
     filterLabels: List<SummaryLabel>,
-    currentPage: Int,
-    totalPages: Int,
     sort: AO3SearchSort?,
     sortOptions: List<AO3SearchSort>,
     onSortSelected: ((AO3SearchSort) -> Unit)?,
-    modifier: Modifier = Modifier
+    query: String?,
+    rankedCount: Int?,
+    rankStatus: String?,
+    onEditFilters: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    fallbackSubject: String? = null
 ) {
     val tokens = LocalKudosTokens.current
-    val numberFormat = NumberFormat.getIntegerInstance()
-    val palette = summary.subject?.let {
-        SubjectPalette.fromHue(HomeFacts.coverHue(it), tokens.theme)
-    } ?: LocalSubjectPalette.current
-    val nonSort = filterLabels.filter { !it.text.startsWith("Sort: ") }
-    val worksLabel = if (summary.total == 1) "work" else "works"
-    val sortControl: (@Composable () -> Unit)? = if (sort == null) {
-        null
-    } else {
-        {
-            SortChip(
-                sort = sort,
-                options = sortOptions,
-                onSelected = onSortSelected
-            )
-        }
+    val title = (summary?.subject ?: fallbackSubject)?.trim().orEmpty()
+    val typed = query?.trim().orEmpty()
+    val headingText = when {
+        typed.isNotEmpty() && (title.isEmpty() || title == typed) -> "“$typed”"
+        title.isNotEmpty() -> title
+        else -> "Search Results"
     }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        val stackSort = isAccessibilityFontScale()
-        SubjectHeaderBlock(
-            kicker = "Search results",
-            title = "${numberFormat.format(summary.total)} $worksLabel",
-            subtitle = summary.subject,
-            palette = palette,
-            trailing = if (stackSort) null else sortControl
-        )
-        if (stackSort && sortControl != null) Box(Modifier.padding(horizontal = SubjectMetrics.headerGutter)) {
-            sortControl()
+    val rangeText = summary?.let {
+        val count = NumberFormat.getIntegerInstance()
+        val range = rankedCount?.takeIf { ranked -> ranked > 0 && it.total > 0 }
+            ?.let { ranked -> 1..minOf(ranked, it.total) } ?: it.range
+        val works = if (it.total == 1) "work" else "works"
+        val total = "${count.format(it.total)} $works on AO3"
+        range?.let { "${count.format(it.first)}–${count.format(it.last)} of $total" } ?: total
+    }
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                headingText, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
+                color = tokens.primaryInk, modifier = Modifier.semantics { heading() }
+            )
+            if (rangeText != null) Text(rangeText, fontSize = 15.sp, color = tokens.secondaryInk)
         }
-        SubjectStatStrip(
-            cells = listOf(
-                SubjectStatCell(numberFormat.format(summary.total), "Works"),
-                SubjectStatCell(nonSort.size.toString(), "Filters"),
-                SubjectStatCell(numberFormat.format(totalPages), "Pages"),
-                SubjectStatCell(numberFormat.format(currentPage), "Page", isHighlighted = true)
-            ),
-            palette = palette,
-            modifier = Modifier.padding(horizontal = SubjectMetrics.panelGutter)
-        )
-        if (nonSort.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = SubjectMetrics.headerGutter),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+        if (sort != null) SortChip(sort, sortOptions, onSortSelected)
+        val activeLabels = filterLabels.filter { !it.text.startsWith("Sort: ") }
+        if (activeLabels.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                nonSort.forEach { label ->
+                activeLabels.forEach { label ->
                     SubjectChip(
-                        text = label.text,
-                        style = SubjectChipStyle.Tinted,
-                        leadingIcon = label.icon,
-                        palette = palette
+                        text = label.text, style = SubjectChipStyle.Tinted, leadingIcon = label.icon,
+                        modifier = if (onEditFilters == null) Modifier
+                        else Modifier.clickable(onClick = onEditFilters)
                     )
                 }
             }
+        }
+        if (rankStatus != null) {
+            Text(
+                rankStatus, fontSize = 12.sp, lineHeight = 16.sp, color = tokens.secondaryInk,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
         }
     }
 }
