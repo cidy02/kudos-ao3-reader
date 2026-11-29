@@ -547,6 +547,8 @@ fun AppNavHost(
                     workImporter = container.workImporter,
                     readingQueueRepository = container.readingQueueRepository,
                     repository = container.browseRepository,
+                    onOpenSeries = { url -> navController.navigate(Routes.seriesWorks(url)) },
+                    sessionGeneration = container.authRepository.generation,
                     onOpenWork = { work ->
                         navigateToWorkDetail(WorkDetailSource.RemoteSummary(work))
                     }
@@ -570,6 +572,8 @@ fun AppNavHost(
                     workImporter = container.workImporter,
                     readingQueueRepository = container.readingQueueRepository,
                     repository = container.browseRepository,
+                    onOpenSeries = { url -> navController.navigate(Routes.seriesWorks(url)) },
+                    sessionGeneration = container.authRepository.generation,
                     onOpenWork = { work ->
                         navigateToWorkDetail(WorkDetailSource.RemoteSummary(work))
                     }
@@ -1165,6 +1169,8 @@ fun AppNavHost(
                 settingsRepository = container.settingsRepository,
                 privacyGate = container.privacyGate,
                 onOpenUrl = { url -> navController.navigate(Routes.webFallback(url)) },
+                onOpenSeries = { url -> navController.navigate(Routes.seriesWorks(url)) },
+                sessionGeneration = container.authRepository.generation,
                 fandomCatalogCache = container.fandomCatalogCache,
                 workImporter = container.workImporter,
                 queueRepository = container.readingQueueRepository,

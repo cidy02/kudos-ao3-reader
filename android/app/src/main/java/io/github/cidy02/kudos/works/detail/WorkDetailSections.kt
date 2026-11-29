@@ -366,51 +366,42 @@ fun WorkDetailTagSections(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     groups.forEach { group ->
-                        val annotated = buildAnnotatedString {
-                            val linkStyles = TextLinkStyles(
-                                style = SpanStyle(
-                                    color = palette.controlInk,
-                                    fontWeight = FontWeight.Normal
-                                )
-                            )
-                            group.tags.forEachIndexed { index, tag ->
-                                if (index > 0) append(", ")
-                                withLink(
-                                    LinkAnnotation.Clickable(
-                                        tag = WorkDetailTagLink.url(tag),
-                                        styles = linkStyles
-                                    ) {
-                                        searchTag(group.field, tag)
-                                    }
-                                ) {
-                                    append(tag)
-                                }
-                            }
-                        }
-
-                        // The group's name on its own line, its tags below at full width (owner,
-                        // 2026-11-16: "below - not next to - their header"), as on iOS.
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = group.title,
-                                fontSize = 13.sp,
-                                color = tokens.secondaryInk,
-                                modifier = Modifier.padding(top = 1.dp).semantics { heading() }
-                            )
-                            Text(
-                                text = annotated,
-                                fontSize = 15.sp,
-                                lineHeight = 21.sp,
-                                color = tokens.secondaryInk
-                            )
-                        }
+                        WorkDetailTagLinkGroup(group.title, group.tags, group.field, palette, searchTag)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun WorkDetailTagLinkGroup(
+    title: String,
+    tags: List<String>,
+    field: SearchSubjectField,
+    palette: SubjectPalette,
+    onTagSearch: (SearchSubjectField, String) -> Unit
+) {
+    val tokens = LocalKudosTokens.current
+    val annotated = buildAnnotatedString {
+        val linkStyles = TextLinkStyles(
+            style = SpanStyle(color = palette.controlInk, fontWeight = FontWeight.Normal)
+        )
+        tags.forEachIndexed { index, tag ->
+            if (index > 0) append(", ")
+            withLink(
+                LinkAnnotation.Clickable(tag = WorkDetailTagLink.url(tag), styles = linkStyles) {
+                    onTagSearch(field, tag)
+                }
+            ) { append(tag) }
+        }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            title, fontSize = 13.sp, color = tokens.secondaryInk,
+            modifier = Modifier.padding(top = 1.dp).semantics { heading() }
+        )
+        Text(annotated, fontSize = 15.sp, lineHeight = 21.sp, color = tokens.secondaryInk)
     }
 }
 

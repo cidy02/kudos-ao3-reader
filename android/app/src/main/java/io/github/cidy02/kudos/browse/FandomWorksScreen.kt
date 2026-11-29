@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Checklist
@@ -25,12 +26,12 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import io.github.cidy02.kudos.ui.components.navigationEntryState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,34 +39,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3Result
 import io.github.cidy02.kudos.app.ProvidePushedShellChrome
 import io.github.cidy02.kudos.network.ao3.browse.AO3BrowseRepository
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchFilters
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchPage
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
+import io.github.cidy02.kudos.network.ao3.search.AO3SearchSort
+import io.github.cidy02.kudos.network.ao3.search.LoadedWorksRanker
+import io.github.cidy02.kudos.network.ao3.search.LoadedWorksRanking
+import io.github.cidy02.kudos.search.RankTopSearchPages
+import io.github.cidy02.kudos.search.SearchHeroPresentation
+import io.github.cidy02.kudos.search.SearchResultsHero
+import io.github.cidy02.kudos.search.SearchSummariesMenuItem
 import io.github.cidy02.kudos.search.SearchFilterSheet
 import io.github.cidy02.kudos.search.activeFilterCount
 import io.github.cidy02.kudos.search.collectLocalTagSuggestions
 import io.github.cidy02.kudos.ui.components.LocalWorkRowEnvironment
-import io.github.cidy02.kudos.ui.components.SensitiveWorkRow
+import io.github.cidy02.kudos.ui.components.AO3ResultWorkRow
 import io.github.cidy02.kudos.ui.components.withoutHiddenRemote
-import io.github.cidy02.kudos.ui.components.KudosPaginationBar
+import io.github.cidy02.kudos.ui.components.AO3ResultsLayout
 import io.github.cidy02.kudos.ui.components.EmptyStateCard
-import io.github.cidy02.kudos.ui.components.KudosSectionHeader
 import io.github.cidy02.kudos.ui.subject.FilterButton
 import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
 import io.github.cidy02.kudos.ui.subject.subjectScreenWash
-import io.github.cidy02.kudos.ui.components.MetadataChipRow
 import io.github.cidy02.kudos.works.WorkRepository
 import io.github.cidy02.kudos.works.WorkImporter
 import io.github.cidy02.kudos.library.ReadingQueueRepository
 import io.github.cidy02.kudos.ui.components.rememberRemoteWorkSelection
-import io.github.cidy02.kudos.ui.components.SelectableRemoteWorkRow
+import io.github.cidy02.kudos.ui.components.rememberStoredBool
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import io.github.cidy02.kudos.search.summaryLabels
-import io.github.cidy02.kudos.search.SearchResultsHero
 import io.github.cidy02.kudos.network.ao3.displayMessage
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -82,7 +89,9 @@ fun FandomWorksScreen(
     /** Any tag's works (a tag tapped in a work's text), worded for a tag: iOS's `TagWorksView`
      *  is this page too. It had a page of its own of the old design (3eb). */
     isTag: Boolean = false,
-    includedFandoms: List<String> = listOf(fandomName)
+    includedFandoms: List<String> = listOf(fandomName),
+    onOpenSeries: ((String) -> Unit)? = null,
+    sessionGeneration: StateFlow<Int>? = null
 ) {
     var state by navigationEntryState<FandomWorksState>("tag:$fandomName:state") { FandomWorksState.Loading }
     // The *browse* baseline, not a bare AO3SearchFilters(): AO3's tag listing has no
@@ -96,14 +105,15 @@ fun FandomWorksScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var expandAllCards by navigationEntryState("tag:$fandomName:expandAllCards") { false }
+    val summaryKey = if (isTag) "browse.tagWorks.showSummaries" else "browse.fandomWorks.showSummaries"
+    var showsSummaries by rememberStoredBool(summaryKey, default = true)
     val selection = rememberRemoteWorkSelection()
     
     // Guards a fast Previous/Next double-tap from letting the first (older) page's
     // response land after the second (newer) one and overwrite it.
     var loadGeneration by navigationEntryState("tag:$fandomName:loadGeneration") { 0 }
     val scope = rememberCoroutineScope()
-    // The badge on a result you already have, and the filter's tag suggestions, are drawn from
-    // the Library: not from a work Hide Mature hides (audit A38; iOS leaves it out of the pairing).
+    // The filter suggestions omit works that Hide Mature keeps out of the Library.
     val allSavedWorks by workRepository.observeSavedWorks().collectAsState(initial = emptyList())
     val savedWorks = io.github.cidy02.kudos.library.rememberShownWorks(allSavedWorks, settingsRepository, privacyGate)
     var userTagNames by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -113,9 +123,20 @@ fun FandomWorksScreen(
     val localTagSuggestions = remember(savedWorks, userTagNames) {
         collectLocalTagSuggestions(savedWorks, userTagNames)
     }
-    val savedByUrl = remember(savedWorks) { BrowseLocalIndicators.index(savedWorks) }
     val browseDefault = remember { AO3BrowseRepository.browseBaseline() }
-    val loadedPage = (state as? FandomWorksState.Loaded)?.page
+    val loaded = state as? FandomWorksState.Loaded
+    val loadedPage = loaded?.page
+    val session = sessionGeneration?.collectAsState()?.value ?: 0
+    val rankTop = remember(session, fandomName, includedFandoms, loadedFilters.copy(loadedWorksRanking = LoadedWorksRanking())) {
+        RankTopSearchPages()
+    }
+    val canUsePageForRanking = loaded?.sessionGeneration == session
+    val rankablePage = loaded?.takeIf { canUsePageForRanking && !it.loading && it.error == null }?.page
+    LaunchedEffect(rankTop, rankablePage) {
+        rankablePage?.let(rankTop::record)
+    }
+    val rankedWorks = rankTop.rankedWorks
+    val results = rankedWorks ?: loadedPage?.works.orEmpty()
     val heroSummary = loadedPage?.summary?.completing(fandomName, loadedPage.currentPage, loadedPage.works.size)
     // The fixed fandoms narrow this page even though the repository supplies them separately.
     val displayedFilters = if (isTag) filters else filters.copy(fandom = includedFandoms.joinToString(", "))
@@ -133,15 +154,17 @@ fun FandomWorksScreen(
         if (isTag) repository.worksForTag(fandomName, page, with) else repository.worksForFandoms(includedFandoms, page, with)
 
     fun load(page: Int = 1) {
+        rankTop.leaveRanking()
         loadedFilters = filters
         val previous = state as? FandomWorksState.Loaded
         if (selection.isSelecting) selection.enter()
         state = previous?.copy(loading = true, error = null) ?: FandomWorksState.Loading
         val generation = ++loadGeneration
+        val pageSession = sessionGeneration?.value ?: 0
         scope.launch {
             val result = when (val result = fetch(page, filters)) {
-                is AO3Result.Success -> FandomWorksState.Loaded(result.value)
-                is AO3Result.Failure -> previous?.copy(loading = false, error = result.error.displayMessage())
+                is AO3Result.Success -> FandomWorksState.Loaded(result.value, sessionGeneration = pageSession)
+                is AO3Result.Failure -> previous?.copy(loading = false, error = result.error, failedPage = page)
                     ?: FandomWorksState.Error(result.error.displayMessage(), page)
             }
             if (generation == loadGeneration) state = result
@@ -155,12 +178,14 @@ fun FandomWorksScreen(
     suspend fun refresh() {
         val previous = state as? FandomWorksState.Loaded ?: return
         val page = previous.page.currentPage
+        rankTop.leaveRanking()
         if (selection.isSelecting) selection.enter()
         state = previous.copy(loading = true, error = null)
         val generation = ++loadGeneration
+        val pageSession = sessionGeneration?.value ?: 0
         val result = when (val result = fetch(page, loadedFilters)) {
-            is AO3Result.Success -> FandomWorksState.Loaded(result.value)
-            is AO3Result.Failure -> previous.copy(loading = false, error = result.error.displayMessage())
+            is AO3Result.Success -> FandomWorksState.Loaded(result.value, sessionGeneration = pageSession)
+            is AO3Result.Failure -> previous.copy(loading = false, error = result.error, failedPage = page)
         }
         if (generation == loadGeneration) state = result
     }
@@ -200,6 +225,12 @@ fun FandomWorksScreen(
                             }
                         )
                     }
+                    if (results.isNotEmpty()) {
+                        SearchSummariesMenuItem(showsSummaries) {
+                            showMenu = false
+                            showsSummaries = !showsSummaries
+                        }
+                    }
                     DropdownMenuItem(
                         text = { Text(if (expandAllCards) "Collapse All" else "Expand All") },
                         leadingIcon = {
@@ -213,6 +244,17 @@ fun FandomWorksScreen(
                             expandAllCards = !expandAllCards
                         }
                     )
+                    if (loadedPage != null && results.isNotEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("Rank Top 100") },
+                            enabled = loadedPage.totalPages > 1 && canUsePageForRanking && !loaded.loading &&
+                                loaded.error == null && !rankTop.isRunning,
+                            onClick = {
+                                showMenu = false
+                                scope.launch { rankTop.rank(loadedPage) }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -227,7 +269,7 @@ fun FandomWorksScreen(
         Spacer(Modifier.height(56.dp))
         // Until the works are in, the fandom names the page. Then the results' own head does,
         // as iOS's Browse page (spec 1k): there were two heads, this one over the old card.
-        if ((state as? FandomWorksState.Loaded)?.page?.summary == null) {
+        if (loadedPage == null) {
             SubjectHeaderBlock(
                 kicker = "Browse",
                 title = fandomName,
@@ -244,106 +286,86 @@ fun FandomWorksScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             )
             is FandomWorksState.Loaded -> {
-                val listed = current.page.works.withoutHiddenRemote(LocalWorkRowEnvironment.current, selection.isSelecting)
-                current.error?.let { Text(it, color = LocalKudosTokens.current.secondaryInk, modifier = Modifier.padding(16.dp)) }
-                if (current.page.works.isEmpty()) {
-                    EmptyStateCard(
-                        title = if (narrowed) "No matching works" else "No works found",
-                        message = if (narrowed) {
-                            if (isTag) "No works with this tag match your filters." else "No works in this fandom match your filters."
-                        } else {
-                            "AO3 has no works for this ${if (isTag) "tag" else "fandom"} right now."
-                        },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        primaryActionLabel = if (narrowed) "Clear Filters" else null,
-                        onPrimaryAction = if (narrowed) {
-                            { filters = browseDefault; load() }
-                        } else {
-                            null
-                        }
-                    )
-                } else {
+                val listed = results.withoutHiddenRemote(LocalWorkRowEnvironment.current, selection.isSelecting)
+                val ranking = loadedFilters.loadedWorksRanking
+                val rows = remember(listed, rankedWorks, ranking) {
+                    LoadedWorksRanker.rank(listed, if (rankedWorks == null) LoadedWorksRanking() else ranking)
+                }
+                val listState = rememberLazyListState()
+                val rankStatus = rankTop.status ?: (current.error as? AO3Error.RateLimited)?.displayMessage()
+                LaunchedEffect(current.page.currentPage, rankedWorks != null, rankStatus != null) { listState.scrollToItem(0) }
+                AO3ResultsLayout(
+                    page = current.page,
+                    palette = palette,
+                    onPage = { load(it) },
+                    pagingEnabled = !current.loading,
+                    modifier = Modifier.weight(1f)
+                ) {
                     io.github.cidy02.kudos.ui.components.KudosRefreshBox(
-                        onRefresh = { refresh() },
-                        // weight(fill = false) so the selection bar below keeps its
-                        // space when selecting, without stretching the list otherwise.
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
+                        onRefresh = { refresh() }, modifier = Modifier.fillMaxSize()
                     ) {
-                        // No side padding on the list: the results' head carries its own margins,
-                        // as on Search; the pagers and rows take theirs.
                         LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(vertical = 12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            state = listState,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            contentPadding = PaddingValues(bottom = 8.dp),
+                            modifier = Modifier.fillMaxSize()
                         ) {
                             item {
-                                current.page.summary?.let { summary ->
-                                    SearchResultsHero(
-                                        summary = summary.completing(
-                                            subject = fandomName,
-                                            page = current.page.currentPage,
-                                            onPageCount = current.page.works.size
-                                        ),
-                                        filterLabels = summaryLabels(displayedFilters, excluding = heroSummary?.subject),
-                                        subjectCategory = summary.subjectCategory(current.page.works),
-                                        onEditFilters = { showFilterSheet = true },
-                                        // iOS: the page's own head, with the sort beside the
-                                        // subject; a tag listing has no Best Match.
-                                        presentation = io.github.cidy02.kudos.search.SearchHeroPresentation.SubjectPage,
-                                        currentPage = current.page.currentPage,
-                                        totalPages = current.page.totalPages,
-                                        sort = filters.sort,
-                                        sortOptions = io.github.cidy02.kudos.network.ao3.search.AO3SearchSort.entries
-                                            .filter { it != io.github.cidy02.kudos.network.ao3.search.AO3SearchSort.RELEVANCE },
-                                        onSortSelected = { sort -> filters = filters.withSort(sort); load() },
-                                        modifier = Modifier.padding(bottom = 4.dp)
-                                    )
-                                }
-                                // Above the results as well as below, matching Apple:
-                                // the pager was reachable only after scrolling the
-                                // whole page, so changing page meant reading to the
-                                // bottom of one you had already decided to leave.
-                                KudosPaginationBar(
-                                    currentPage = current.page.currentPage,
-                                    totalPages = current.page.totalPages,
-                                    onPageChange = { load(it) },
-                                    enabled = !current.loading,
-                                    palette = palette,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                SearchResultsHero(
+                                    presentation = SearchHeroPresentation.SubjectPage,
+                                    summary = heroSummary,
+                                    filterLabels = summaryLabels(displayedFilters, excluding = heroSummary?.subject ?: fandomName),
+                                    sort = filters.sort,
+                                    sortOptions = AO3SearchSort.entries.filter { it != AO3SearchSort.RELEVANCE },
+                                    onSortSelected = { sort -> filters = filters.withSort(sort); load() },
+                                    query = null,
+                                    rankedCount = rankedWorks?.let { rows.size },
+                                    rankStatus = rankStatus,
+                                    onEditFilters = { showFilterSheet = true },
+                                    fallbackSubject = fandomName
                                 )
                             }
-                            items(listed, key = { it.id }) { work ->
-                                if (selection.isSelecting) {
-                                    SelectableRemoteWorkRow(
-                                        work = work,
-                                        selected = selection.isSelected(work.id),
-                                        onToggle = { selection.toggle(work.id) },
-                                        expandAll = expandAllCards,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
-                                } else {
-                                    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        LocalIndicatorRow(BrowseLocalIndicators.forWork(work, savedByUrl))
-                                        SensitiveWorkRow(
-                                            work = work,
-                                            onOpenWork = onOpenWork,
-                                            expandAll = expandAllCards,
-                                            ledger = true
+                            if (current.page.works.isEmpty() && current.error == null) item {
+                                EmptyStateCard(
+                                    title = if (narrowed) "No matching works" else "No works found",
+                                    message = when {
+                                        narrowed && isTag -> "No works with this tag match your filters."
+                                        narrowed -> "No works in this fandom match your filters."
+                                        isTag -> "AO3 has no works for this tag right now."
+                                        else -> "AO3 has no works for this fandom right now."
+                                    },
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    primaryActionLabel = if (narrowed) "Clear Filters" else null,
+                                    onPrimaryAction = if (narrowed) ({ filters = browseDefault; load() }) else null
+                                )
+                            }
+                            items(rows, key = { it.work.id }) { row ->
+                                val work = row.work
+                                AO3ResultWorkRow(
+                                    work = work,
+                                    onOpenWork = onOpenWork,
+                                    expandAll = expandAllCards,
+                                    showsSummary = showsSummaries,
+                                    rankingSignal = row.signal.takeIf { ranking.showsSignal },
+                                    selected = selection.isSelecting && selection.isSelected(work.id),
+                                    onToggleSelection = if (selection.isSelecting) ({ selection.toggle(work.id) }) else null,
+                                    onOpenSeries = onOpenSeries
+                                )
+                            }
+                            current.error?.let { error ->
+                                item {
+                                    val retry = { load(current.failedPage ?: current.page.currentPage) }
+                                    if (error is AO3Error.RateLimited) {
+                                        TextButton(onClick = retry, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Try Again") }
+                                    } else {
+                                        BrowseErrorBlock(
+                                            message = error.displayMessage(),
+                                            onRetry = retry,
+                                            title = "Couldn't load works",
+                                            modifier = Modifier.padding(horizontal = 16.dp)
                                         )
                                     }
                                 }
-                            }
-                            item {
-                                KudosPaginationBar(
-                                    currentPage = current.page.currentPage,
-                                    totalPages = current.page.totalPages,
-                                    onPageChange = { load(it) },
-                                    enabled = !current.loading,
-                                    palette = palette,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                )
                             }
                         }
                     }
@@ -352,7 +374,7 @@ fun FandomWorksScreen(
         }
         if (workImporter != null) {
             io.github.cidy02.kudos.ui.components.RemoteWorkSelectionActions(
-                selection, (state as? FandomWorksState.Loaded)?.page?.works.orEmpty(), workImporter, readingQueueRepository)
+                selection, results, workImporter, readingQueueRepository)
         }
     }
 
@@ -375,23 +397,14 @@ fun FandomWorksScreen(
     }
 }
 
-@Composable
-private fun LocalIndicatorRow(indicator: BrowseLocalIndicator) {
-    if (!indicator.any) return
-    val labels = buildList {
-        // isSaved ("kept permanently") is a finer distinction than hasEpub ("file is
-        // present") that belongs on Work Detail's own toggle, not a scan-list chip —
-        // showing both here read as a stale duplicate "Downloaded" after the isSaved
-        // wording rename (both used to say different things: "Saved" vs "Downloaded").
-        if (indicator.isDownloaded) add("Downloaded")
-        if (indicator.isFavorite) add("Favorite")
-        if (indicator.isFinished) add("Finished")
-    }
-    MetadataChipRow(labels = labels, prominent = true)
-}
-
 private sealed interface FandomWorksState {
     data object Loading : FandomWorksState
-    data class Loaded(val page: AO3SearchPage, val loading: Boolean = false, val error: String? = null) : FandomWorksState
+    data class Loaded(
+        val page: AO3SearchPage,
+        val loading: Boolean = false,
+        val error: AO3Error? = null,
+        val failedPage: Int? = null,
+        val sessionGeneration: Int = 0
+    ) : FandomWorksState
     data class Error(val message: String, val page: Int) : FandomWorksState
 }

@@ -873,7 +873,6 @@ fun SensitiveWorkRow(
     neutralCard: Boolean = false,
     newChapterCount: Int = 0
 ) {
-    val environment = LocalWorkRowEnvironment.current
     val row: @Composable (SavedWork?, Boolean, () -> Unit, () -> Unit) -> Unit = { local, obscured, click, longClick ->
         if (local != null) {
             Column {
@@ -929,6 +928,18 @@ fun SensitiveWorkRow(
             )
         }
     }
+    RemoteWorkRowFrame(work, onOpenWork, modifier, selecting, row)
+}
+
+@Composable
+internal fun RemoteWorkRowFrame(
+    work: AO3WorkSummary,
+    onOpenWork: (AO3WorkSummary) -> Unit,
+    modifier: Modifier,
+    selecting: Boolean,
+    row: @Composable (SavedWork?, Boolean, () -> Unit, () -> Unit) -> Unit
+) {
+    val environment = LocalWorkRowEnvironment.current
     Box(modifier) {
         if (selecting) {
             row(null, false, { onOpenWork(work) }, {})

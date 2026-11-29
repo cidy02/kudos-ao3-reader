@@ -3,6 +3,8 @@ package io.github.cidy02.kudos.ui.components
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import androidx.compose.foundation.text.TextAutoSize
 import io.github.cidy02.kudos.app.DebugShotEffect
+import io.github.cidy02.kudos.network.ao3.search.AO3ResultSummary
+import io.github.cidy02.kudos.network.ao3.search.AO3SearchPage
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.graphics.Color
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -326,4 +329,34 @@ internal fun nearbyPageWindow(page: Int, totalPages: Int, count: Int = 10): List
     val centred = page - (windowSize - 1) / 2
     val start = maxOf(1, minOf(centred, totalPages - windowSize + 1))
     return (start until start + windowSize).toList()
+}
+
+/** AO3 exposes at most 100,000 results (20 per page), even when its count is higher. */
+private const val AO3_MAX_RESULTS = 100_000
+
+@Composable
+internal fun AO3ResultsLayout(
+    page: AO3SearchPage,
+    palette: SubjectPalette,
+    onPage: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    pagingEnabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val lastPage = page.totalPages.coerceIn(1, AO3_MAX_RESULTS / AO3ResultSummary.WORKS_PER_PAGE)
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+        if (lastPage > 1) {
+            Surface(color = LocalKudosTokens.current.background) {
+                KudosPaginationBar(
+                    currentPage = page.currentPage.coerceIn(1, lastPage),
+                    totalPages = lastPage,
+                    onPageChange = onPage,
+                    enabled = pagingEnabled,
+                    palette = palette,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
 }
