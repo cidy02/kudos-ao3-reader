@@ -54,6 +54,7 @@ import io.github.cidy02.kudos.BuildConfig
 import io.github.cidy02.kudos.auth.AO3AuthRepository
 import io.github.cidy02.kudos.auth.AO3AuthState
 import io.github.cidy02.kudos.core.model.KudosSettings
+import io.github.cidy02.kudos.core.model.LibraryPageArrangement
 import io.github.cidy02.kudos.core.model.MatureContentMode
 import io.github.cidy02.kudos.core.model.ReaderMode
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
@@ -73,7 +74,7 @@ private enum class SettingsHubEntry(
     Font("font", "Font", Icons.Outlined.FontDownload, Color(0xFF8E8E93), "typeface serif sans text size reading fonts"),
     Reader("reader", "Reader", Icons.AutoMirrored.Outlined.MenuBook, Color(0xFFFF9500), "layout paged scrolled spread awake"),
     Listening("listening", "Listening", Icons.AutoMirrored.Outlined.VolumeUp, Color(0xFFFF2D55), "tts voice speech read aloud speed pitch pronunciation"),
-    Storage("downloads", "Storage", Icons.Outlined.Download, null, "downloads offline space disk EPUB keep subscribe"),
+    Downloads("downloads", "Downloads", Icons.Outlined.Download, null, "storage offline space disk EPUB keep subscribe"),
     Preservation("preservation", "Preservation", Icons.Outlined.Shield, Color(0xFF30B0C7), "availability check archive works still on AO3"),
     Queues("reading_queues", "Reading Queues", Icons.AutoMirrored.Outlined.ListAlt, Color(0xFF007AFF), "auto-preserve series queue storage"),
     Library("library", "Library", Icons.AutoMirrored.Outlined.LibraryBooks, Color(0xFFA2845E), "shelves edit shelves symbols delete zero counts"),
@@ -88,7 +89,7 @@ private enum class SettingsHubEntry(
 
 private val settingsHubGroups = listOf(
     "Reading" to listOf(SettingsHubEntry.Appearance, SettingsHubEntry.Font, SettingsHubEntry.Reader, SettingsHubEntry.Listening),
-    "Downloads & storage" to listOf(SettingsHubEntry.Storage, SettingsHubEntry.Preservation, SettingsHubEntry.Queues),
+    "Downloads & storage" to listOf(SettingsHubEntry.Downloads, SettingsHubEntry.Preservation, SettingsHubEntry.Queues),
     "Library & sync" to listOf(SettingsHubEntry.Library, SettingsHubEntry.Backup, SettingsHubEntry.Sync, SettingsHubEntry.Import),
     "Account & privacy" to listOf(SettingsHubEntry.Account, SettingsHubEntry.Privacy),
     "About" to listOf(SettingsHubEntry.About, SettingsHubEntry.ReportBug)
@@ -119,7 +120,7 @@ fun SettingsHubScreen(
         SettingsHubEntry.Font to fontName,
         SettingsHubEntry.Reader to if (settings.reader.readerMode == ReaderMode.Scroll) "Scrolled" else "Paged",
         SettingsHubEntry.Listening to listeningSummary,
-        SettingsHubEntry.Storage to when {
+        SettingsHubEntry.Downloads to when {
             settings.app.keepsWorksYouRead -> "Keep what you read"
             settings.app.downloadOnSubscribe -> "On subscribe"
             else -> "Manual"
@@ -127,6 +128,7 @@ fun SettingsHubScreen(
         SettingsHubEntry.Queues to if (settings.app.autoPreserveSmallSeriesOnSaveForLater) {
             "Auto up to ${settings.app.autoPreserveSeriesWorkThreshold} works"
         } else "Ask first",
+        SettingsHubEntry.Library to settingsShelvesShown(settings.app.libraryPageArrangement ?: LibraryPageArrangement.Default),
         SettingsHubEntry.Sync to when {
             settings.sync.folderUri == null -> "Off"
             !settings.sync.lastError.isNullOrBlank() -> "Error"

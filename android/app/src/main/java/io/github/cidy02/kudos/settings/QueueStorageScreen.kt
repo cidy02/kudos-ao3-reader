@@ -51,7 +51,6 @@ import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.SubjectFormRow
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import io.github.cidy02.kudos.works.WorkRepository
-import java.io.File
 import java.text.NumberFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,18 +77,18 @@ fun QueueStorageScreen(
     var savedForLaterIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingQueueRemoval by remember { mutableStateOf<SavedWork?>(null) }
 
-    val queuedWorks = QueueStorageLogic.queuedWorks(works)
-    val preservedWorks = remember(queuedWorks) {
-        QueueStorageLogic.preservedWorks(queuedWorks) { id ->
-            File(workFileStore.workEpubPath(id).toString()).exists()
-        }
-    }
+    val queuedWorks = remember(works) { QueueStorageLogic.queuedWorks(works) }
+    val preservedWorks = QueueStorageLogic.preservedWorks(queuedWorks, fileSizes::containsKey)
     val queueOnlyWorks = QueueStorageLogic.queueOnlyWorks(queuedWorks)
 
-    LaunchedEffect(preservedWorks) {
-        withContext(Dispatchers.IO) {
-            fileSizes = preservedWorks.associate { work ->
-                work.id to File(workFileStore.workEpubPath(work.id).toString()).length()
+    LaunchedEffect(queuedWorks, workFileStore, workRepository) {
+        fileSizes = withContext(Dispatchers.IO) {
+            buildMap {
+                for (work in queuedWorks) {
+                    if (work.hasEpub && workFileStore.workEpubExists(work.id)) {
+                        put(work.id, workFileStore.workEpubSize(work.id) ?: 0L)
+                    }
+                }
             }
         }
         savedForLaterIds = workRepository.savedForLaterWorkIds()

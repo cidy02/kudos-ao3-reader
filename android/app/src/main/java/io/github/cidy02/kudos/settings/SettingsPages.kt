@@ -81,7 +81,6 @@ fun SettingsAppearancePage(
     customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository? = null
 ) {
     val scope = rememberCoroutineScope()
-    val tokens = LocalKudosTokens.current
     var showCustomizeTheme by remember { mutableStateOf(false) }
     var showCustomWarning by remember { mutableStateOf(false) }
     var showCustomPicker by remember { mutableStateOf(false) }
@@ -177,7 +176,8 @@ fun SettingsAppearancePage(
         item {
             SettingsSection(
                 label = "Covers",
-                footnote = "When this is off, every work shows its generated cover. A work's own page can choose for that work."
+                footnote = "When this is off, Kudos uses generated covers by default. " +
+                    "You can still choose a cover on a work’s page."
             ) {
                 SettingsToggleRow("Use art from the work when there is some", settings.app.useEmbeddedCoverArt) {
                     scope.launch { repository.updateUseEmbeddedCoverArt(it) }
@@ -231,7 +231,6 @@ fun SettingsAppearancePage(
         io.github.cidy02.kudos.reader.CustomizeThemeSheet(repository, customFontRepository,
             onDismiss = { showCustomizeTheme = false })
     }
-
 }
 
 @Composable
@@ -521,8 +520,8 @@ fun SettingsDownloadsPage(
             SettingsSection(
                 label = "Downloads",
                 footnote = "When you subscribe to a work already in your Library, Kudos downloads it " +
-                    "if no copy is stored. Keep works you read keeps every work you open downloaded; " +
-                    "when it's off, finishing a work removes its copy unless you downloaded, favorited, or queued it."
+                    "if no copy is stored. Keep works you read keeps every work you open downloaded. " +
+                    "When it’s off, finished reading copies can be freed unless they’re kept offline."
             ) {
                 SettingsToggleRow("Download on subscribe", settings.app.downloadOnSubscribe) {
                     scope.launch { repository.updateDownloadOnSubscribe(it) }
@@ -661,7 +660,7 @@ internal fun TextSizeSlider(
 
 @Composable
 private fun accentSliderColors() = SliderDefaults.colors(
-    thumbColor = Color.White,
+    thumbColor = LocalKudosTokens.current.accentInk,
     activeTrackColor = LocalKudosTokens.current.accent,
     inactiveTrackColor = LocalKudosTokens.current.glassFill(0.28)
 )

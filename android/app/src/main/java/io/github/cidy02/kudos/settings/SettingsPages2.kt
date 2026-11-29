@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
@@ -108,17 +109,19 @@ import kotlinx.coroutines.withContext
 // iOS's .data catch-all: the importer, rather than the picker, explains unsupported files.
 internal val EpubOpenMimeTypes = arrayOf("*/*")
 
+internal fun settingsShelvesShown(arrangement: LibraryPageArrangement): String =
+    "${arrangement.sections.count { isShelfSupported(it.id) }} shown"
+
 @Composable
 fun SettingsLibraryPage(repository: SettingsRepository, settings: KudosSettings) {
     val scope = rememberCoroutineScope()
     val arrangement = settings.app.libraryPageArrangement ?: LibraryPageArrangement.Default
-    val shown = arrangement.sections.count { isShelfSupported(it.id) }
     var editShelves by rememberSaveable { mutableStateOf(false) }
     SettingsPage(title = "Library") {
         item {
             SettingsSection(label = "Shelves", footnote = null) {
                 SettingsValueRow(
-                    "Edit Shelves", value = "$shown shown", icon = Icons.AutoMirrored.Outlined.LibraryBooks,
+                    "Edit Shelves", value = settingsShelvesShown(arrangement), icon = Icons.AutoMirrored.Outlined.LibraryBooks,
                     tile = Color(0xFFC25E00), onClick = { editShelves = true }
                 )
             }
@@ -492,9 +495,9 @@ fun SettingsReadingQueuesPageWrapper(
     SettingsPage(title = "Reading Queues") {
         item {
             SettingsSection(
-                footnote = "Want to Read keeps a downloaded copy. When you save a series, Kudos " +
-                    "asks before downloading each work unless this option is on and the series " +
-                    "is within your limit."
+                footnote = "Want to Read keeps a downloaded copy. When you save a work from a series, " +
+                    "Kudos asks before downloading the rest of the series unless this option is on " +
+                    "and the series is within your limit."
             ) {
                 SettingsValueRow(
                     label = "Queue Storage",
@@ -555,7 +558,8 @@ internal fun ReaderFontSection(
     val scope = rememberCoroutineScope()
     val tokens = LocalKudosTokens.current
     val context = LocalContext.current
-    val importedFonts by customFontRepository.observeImported().collectAsState(initial = emptyList())
+    val importedFonts by remember(customFontRepository) { customFontRepository.observeImported() }
+        .collectAsState(initial = emptyList())
     val options = remember(importedFonts) {
         ReaderFontCatalog.options(importedFonts)
     }
@@ -626,13 +630,16 @@ internal fun ReaderFontSection(
             options.forEachIndexed { index, option ->
                 if (index > 0) SubjectRowSeparator()
                 val customFont = importedFonts.firstOrNull { it.selectionId == option.id }
-                val customFamily by produceState<FontFamily?>(null, customFont, customFontRepository) {
-                    value = customFont?.let {
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                FontFamily(android.graphics.Typeface.createFromFile(customFontRepository.fontPath(it).toFile()))
-                            }.getOrNull()
-                        }
+                val customFamily = customFont?.let { font ->
+                    key(font, customFontRepository) {
+                        produceState<FontFamily?>(null) {
+                            value = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val file = customFontRepository.fontPath(font).toFile()
+                                    FontFamily(android.graphics.Typeface.createFromFile(file))
+                                }.getOrNull()
+                            }
+                        }.value
                     }
                 }
                 val chosen = fontId == option.id
@@ -890,7 +897,9 @@ private fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     val tokens = LocalKudosTokens.current
     Box(
         Modifier
-            .clickable(enabled = enabled, onClick = onClick)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (label == "+") "Increase series limit" else "Decrease series limit" }
             .padding(horizontal = 14.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {

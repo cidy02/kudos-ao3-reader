@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -25,13 +26,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
@@ -39,6 +41,7 @@ import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import io.github.cidy02.kudos.works.WorkAvailabilitySweep
 import io.github.cidy02.kudos.works.WorkRepository
 import java.text.NumberFormat
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -67,12 +70,18 @@ fun AvailabilitySweepScreen(
     val reveal by privacyGate.state.collectAsState()
     val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.fragment.app.FragmentActivity
     val scope = rememberCoroutineScope()
-    val works by workRepository.observeLibraryWorks().collectAsState(initial = emptyList())
+    val works by remember(workRepository) { workRepository.observeLibraryWorks() }
+        .collectAsState(initial = emptyList())
     // Every work marked unavailable, not just the ones this run found: the mark lasts.
     val unavailableWorks = remember(works) {
         works
             .filter { it.ao3Unavailable && !it.isDeleted }
             .sortedBy { it.title.lowercase() }
+    }
+    val downloadedCopies by produceState(emptySet<String>(), unavailableWorks, workRepository) {
+        value = unavailableWorks.filter { work ->
+            work.hasEpub && workRepository.fileStore.workEpubExists(work.id)
+        }.mapTo(mutableSetOf()) { it.id }
     }
     var counts by remember { mutableStateOf(WorkAvailabilitySweep.Counts()) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -88,7 +97,7 @@ fun AvailabilitySweepScreen(
         summary = null
         completed = 0
         total = minOf(counts.pending, WorkAvailabilitySweep.DEFAULT_LIMIT)
-        job = scope.launch {
+        job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 summary = sweep.sweep { done, count ->
                     completed = done
@@ -98,10 +107,30 @@ fun AvailabilitySweepScreen(
                 job = null
             }
         }
+        job?.start()
     }
 
-    SettingsPage(title = "Check Availability", kicker = "") {
-        item {
+    SettingsPage(title = "What’s still on AO3", kicker = "") {
+        if (isRunning) {
+            item(key = "progress") {
+                SettingsSection(footnote = null) {
+                    Column(
+                        Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ResultLine(Icons.Outlined.Schedule, "Checking…")
+                        Caption("${completed.formatted()} of ${total.formatted()} · stops if you leave")
+                        LinearProgressIndicator(
+                            progress = { completed.toFloat() / maxOf(total, 1) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = tokens.accentInk,
+                            trackColor = tokens.glassStroke(0.13)
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "explanation") {
             SettingsSection(footnote = null, label = "Before you start") {
                 Column(
                     Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
@@ -136,24 +165,7 @@ fun AvailabilitySweepScreen(
                 }
             }
         }
-        if (isRunning) {
-            item {
-                SettingsSection(footnote = null) {
-                    Column(
-                        Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LinearProgressIndicator(
-                            progress = { completed.toFloat() / maxOf(total, 1) },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = tokens.accentInk,
-                            trackColor = tokens.glassStroke(0.13)
-                        )
-                        Caption("Checked ${completed.formatted()} of ${total.formatted()}")
-                    }
-                }
-            }
-        } else {
+        if (!isRunning) {
             summary?.let { result ->
                 item {
                     SettingsSection(footnote = null, label = if (result.cancelled) "Stopped" else "Finished") {
@@ -186,7 +198,7 @@ fun AvailabilitySweepScreen(
             item {
                 SettingsSection(
                     footnote = null,
-                    label = "No longer on AO3 (${unavailableWorks.size.formatted()})"
+                    label = "Gone from AO3 (${unavailableWorks.size.formatted()})"
                 ) {
                     unavailableWorks.forEachIndexed { index, work ->
                         if (index > 0) SubjectRowSeparator()
@@ -211,20 +223,21 @@ fun AvailabilitySweepScreen(
                                 .padding(horizontal = 13.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            work.workFandoms.firstOrNull()?.takeIf { it.isNotBlank() }?.let { fandom ->
+                                Text(fandom, color = tokens.accentInk, fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
                             Text(
                                 text = work.title,
                                 color = tokens.primaryInk,
                                 fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Text(
-                                text = work.author,
-                                color = tokens.secondaryInk,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Caption(if (work.hasEpub && work.id in downloadedCopies) {
+                                "Deleted or made private · your copy is safe"
+                            } else {
+                                "Deleted or made private"
+                            })
                         }
                     }
                 }
