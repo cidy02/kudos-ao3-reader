@@ -1026,12 +1026,13 @@ fun FilterButton(
     modifier: Modifier = Modifier,
     badgeCount: Int = 0,
     onClearFilters: (() -> Unit)? = null,
-    filterHelp: String? = null
+    filterHelp: String? = null,
+    accessibilityName: String? = null
 ) {
     val tokens = LocalKudosTokens.current
     val tint = if (filtersActive) tokens.accentInk else tokens.primaryInk
     var menuOpen by remember { mutableStateOf(false) }
-    val label = if (badgeCount > 0) "Filter, $badgeCount active" else "Filter"
+    val label = accessibilityName ?: if (badgeCount > 0) "Filter, $badgeCount active" else "Filter"
     Box(modifier) {
         Box(
             Modifier

@@ -609,14 +609,17 @@ fun HomeStatusTray(
  * ("Updated"). Primary ink: 13sp is not large text. Counts on an icon stay Material badges.
  */
 @Composable
-internal fun UpdateMarker(text: String, confirmed: Boolean = true, spoken: String = text) {
+internal fun UpdateMarker(text: String, confirmed: Boolean = true, spoken: String = text, maxLines: Int = 1) {
     val tokens = LocalKudosTokens.current
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.clearAndSetSemantics { contentDescription = spoken }
     ) {
-        Text(text, color = tokens.primaryInk, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(
+            text, color = tokens.primaryInk, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            maxLines = maxLines, modifier = if (maxLines == 1) Modifier else Modifier.weight(1f, fill = false)
+        )
         Box(
             Modifier
                 .size(8.dp)

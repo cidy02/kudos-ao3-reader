@@ -97,7 +97,7 @@ class Brief3hdPaletteTest {
         assertTrue("Next uses the page's ink in $mode ($matches matching pixels)", matches > 3)
     }
 
-    @Test fun searchHeaderAndFooterUseTheResultsSubjectInEveryTheme() {
+    @Test fun fixedSearchPagerUsesTheResultsSubjectInEveryTheme() {
         val client = object : AO3Client {
             override suspend fun get(url: String, headers: Map<String, String>) =
                 AO3Result.Success(AO3HttpResponse(url, 200, emptyMap(), worksPage()))
@@ -108,12 +108,13 @@ class Brief3hdPaletteTest {
         compose.onNode(hasSetTextAction()).performImeAction()
         awaitPager()
         val list = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+        val nextPage = compose.onNodeWithContentDescription("Next Page")
         for (theme in themes) {
             compose.runOnIdle { mode = theme }
             list.performScrollToIndex(0)
-            checkNext(compose.onAllNodesWithContentDescription("Next Page").onFirst(), HomeFacts.coverHue(subject))
-            list.performScrollToIndex(2) // header, one work, footer
-            checkNext(compose.onAllNodesWithContentDescription("Next Page").onLast(), HomeFacts.coverHue(subject))
+            checkNext(nextPage, HomeFacts.coverHue(subject))
+            list.performScrollToNode(hasText("Original work"))
+            checkNext(nextPage, HomeFacts.coverHue(subject))
         }
     }
 
