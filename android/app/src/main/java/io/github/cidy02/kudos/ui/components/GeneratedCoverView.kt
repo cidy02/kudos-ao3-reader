@@ -153,7 +153,8 @@ fun GeneratedCoverView(
     height: Dp? = null,
     showsWords: Boolean = true,
     showsArt: Boolean = true,
-    cornerRadius: Dp = width * 0.125f
+    cornerRadius: Dp = width * 0.125f,
+    artOpacity: Float = 1f
 ) {
     val coverHeight = height ?: (width * 1.42f)
     val context = LocalContext.current
@@ -202,6 +203,7 @@ fun GeneratedCoverView(
                 bitmap = embeddedImage,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                alpha = artOpacity,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag(EMBEDDED_COVER_ART_IMAGE_TAG)
@@ -235,6 +237,7 @@ fun GeneratedCoverView(
                         }
                     }
                     if (showsArt) {
+                        val motifInk = art.motifInk.copy(alpha = art.motifInk.alpha * artOpacity)
                         withTransform({
                             translate(left = art.centre.x, top = art.centre.y)
                             rotate(degrees = recipe.rotation.toFloat(), pivot = Offset.Zero)
@@ -246,13 +249,13 @@ fun GeneratedCoverView(
                             translate(left = -art.centre.x, top = -art.centre.y)
                         }) {
                             if (art.filled) {
-                                drawPath(art.motif, color = art.motifInk)
+                                drawPath(art.motif, color = motifInk)
                             } else {
-                                drawPath(art.motif, color = art.motifInk, style = art.motifStyle)
+                                drawPath(art.motif, color = motifInk, style = art.motifStyle)
                             }
                         }
                         art.ring?.let { ring ->
-                            drawPath(ring, color = art.ringInk, style = art.ringStyle)
+                            drawPath(ring, color = art.ringInk.copy(alpha = art.ringInk.alpha * artOpacity), style = art.ringStyle)
                         }
                     }
                 }

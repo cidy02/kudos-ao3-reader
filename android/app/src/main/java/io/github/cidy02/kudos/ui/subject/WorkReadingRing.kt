@@ -16,16 +16,20 @@ fun WorkReadingOrDownloadRing(
     modifier: Modifier = Modifier,
     diameter: Dp = SubjectMetrics.ringDiameter,
     tint: androidx.compose.ui.graphics.Color? = null,
-    showsZeroPercent: Boolean = false
+    showsZeroPercent: Boolean = false,
+    onGradient: Boolean = false,
+    downloadState: String = "Downloading"
 ) {
     if (downloadFraction != null) {
         WorkProgressRing(
             progress = downloadFraction,
-            state = if (state == null) null else "Downloading",
+            state = state?.let { downloadState },
             modifier = modifier,
             diameter = diameter,
             tint = tint,
-            showsZeroPercent = true
+            showsZeroPercent = true,
+            onGradient = onGradient,
+            accessibilityLabel = if (onGradient) "Download progress" else "Reading progress"
         )
     } else if (progress != null) {
         WorkProgressRing(
@@ -34,7 +38,8 @@ fun WorkReadingOrDownloadRing(
             modifier = modifier,
             diameter = diameter,
             tint = tint,
-            showsZeroPercent = showsZeroPercent
+            showsZeroPercent = showsZeroPercent,
+            onGradient = onGradient
         )
     }
 }

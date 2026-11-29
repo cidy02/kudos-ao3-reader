@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,12 +34,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.cidy02.kudos.account.AccountListRepository
 import io.github.cidy02.kudos.account.SubscriptionWatermarks
 import io.github.cidy02.kudos.app.PrivacyGate
+import io.github.cidy02.kudos.app.ReaderLaunchRequest
 import io.github.cidy02.kudos.auth.AO3AuthRepository
 import io.github.cidy02.kudos.core.model.ReadingQueue
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
@@ -148,9 +150,11 @@ fun HomeScreen(
         state.visibleItems.associateBy { it.item.work.id }
     }
     val visibleWorks = remember(state.visibleItems) { state.visibleItems.map { it.item.work } }
-    val readingNow = remember(visibleWorks) { HomeSectionKind.ReadingNow.works(visibleWorks) { true } }
+    val readingShelf = remember(state.visibleItems) { HomeReadingShelf(state.visibleItems) }
     val recentlyUpdated = remember(visibleWorks) { HomeSectionKind.RecentlyUpdated.works(visibleWorks) { true } }
-    val selectable = remember(readingNow, recentlyUpdated) { (readingNow + recentlyUpdated).distinctBy { it.id } }
+    val selectable = remember(readingShelf, recentlyUpdated) {
+        (readingShelf.ordered.map { it.item.work } + recentlyUpdated).distinctBy { it.id }
+    }
     val selectedWorks = selectable.filter { it.id in selection }
     val allSelected = selectable.isNotEmpty() && selectable.all { it.id in selection }
     val hideMature = state.hideMatureContent
@@ -195,7 +199,7 @@ fun HomeScreen(
             shellChrome.revealAll = privacyState.revealAll
             shellChrome.showSelect = selectable.isNotEmpty()
             shellChrome.bindAccount(signedInUsername, cachedAvatarUrl, cachedUnreadCount, onOpenAccount)
-            shellChrome.washHue = readingNow.firstOrNull()?.let { HomeFacts.workHue(it.workFandoms, it.title) }
+            shellChrome.washHue = readingShelf.hero?.item?.work?.let { HomeFacts.workHue(it.workFandoms, it.title) }
             shellChrome.actions.onNewQueue = { showNewQueue = true }
             shellChrome.actions.onSelectAll = {
                 selection = if (allSelected) emptySet() else selectable.map { it.id }.toSet()
@@ -209,10 +213,17 @@ fun HomeScreen(
         }
     }
 
-    fun openLocal(work: SavedWork) {
+    fun openLocal(work: SavedWork, startReadAloud: Boolean = false) {
         if (work.hasEpub) {
             viewModel.onOpenLocalWork(work.id)
-            onOpenReader(work.id)
+            ReaderLaunchRequest.request(work.id, startReadAloud = startReadAloud)
+            val token = ReaderLaunchRequest.tokenFor(work.id)
+            try {
+                onOpenReader(work.id)
+            } catch (failure: Exception) {
+                if (token != null) ReaderLaunchRequest.clearIfMatches(work.id, token)
+                throw failure
+            }
         } else {
             onOpenWork(work.id)
         }
@@ -275,10 +286,7 @@ fun HomeScreen(
             ) {
                 item {
                     ContinueReadingBlock(
-                        works = readingNow,
-                        displayById = displayById,
-                        stripCollapsed = collapsed["home.readingNow.strip"],
-                        onToggleStrip = { collapsed.toggle("home.readingNow.strip") },
+                        shelf = readingShelf,
                         isSelecting = isSelecting,
                         selection = selection,
                         downloadQueue = downloadQueue,
@@ -286,7 +294,8 @@ fun HomeScreen(
                         workRepository = workRepository,
                         queueRepository = queueRepository,
                         workImporter = workImporter,
-                        onOpen = ::openLocal,
+                        onOpen = { openLocal(it) },
+                        onReadAloud = { openLocal(it, startReadAloud = true) },
                         onDetails = { onOpenWork(it.id) },
                         onComments = onOpenComments,
                         onReveal = { viewModel.revealWork(it.id, activity) },
@@ -375,7 +384,7 @@ fun HomeScreen(
                             workRepository = workRepository,
                             queueRepository = queueRepository,
                             workImporter = workImporter,
-                            onOpen = ::openLocal,
+                            onOpen = { openLocal(it) },
                             onDetails = { onOpenWork(it.id) },
                             onComments = onOpenComments,
                             onReveal = { viewModel.revealWork(it.id, activity) },
@@ -415,7 +424,7 @@ fun HomeScreen(
                                 workRepository = workRepository,
                                 queueRepository = queueRepository,
                                 workImporter = workImporter,
-                                onOpen = ::openLocal,
+                                onOpen = { openLocal(it) },
                                 onDetails = { onOpenWork(it.id) },
                                 onComments = onOpenComments,
                                 onReveal = { viewModel.revealWork(it.id, activity) },
@@ -443,7 +452,7 @@ fun HomeScreen(
                         workRepository = workRepository,
                         queueRepository = queueRepository,
                         workImporter = workImporter,
-                        onOpen = ::openLocal,
+                        onOpen = { openLocal(it) },
                         onDetails = { onOpenWork(it.id) },
                         onComments = onOpenComments,
                         onReveal = { viewModel.revealWork(it.id, activity) },
@@ -472,10 +481,7 @@ fun HomeScreen(
 
 @Composable
 private fun ContinueReadingBlock(
-    works: List<SavedWork>,
-    displayById: Map<String, LibraryDisplayItem>,
-    stripCollapsed: Boolean,
-    onToggleStrip: () -> Unit,
+    shelf: HomeReadingShelf,
     isSelecting: Boolean,
     selection: Set<String>,
     downloadQueue: DownloadQueue?,
@@ -484,6 +490,7 @@ private fun ContinueReadingBlock(
     queueRepository: ReadingQueueRepository?,
     workImporter: WorkImporter?,
     onOpen: (SavedWork) -> Unit,
+    onReadAloud: (SavedWork) -> Unit,
     onDetails: (SavedWork) -> Unit,
     onComments: (Long) -> Unit,
     onReveal: (SavedWork) -> Unit,
@@ -493,83 +500,71 @@ private fun ContinueReadingBlock(
     onOpenBrowse: () -> Unit,
     onOpenLibrary: () -> Unit
 ) {
-    val hero = works.firstOrNull()
-    val strip = works.drop(1).take(4)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-        SectionRuleHeader(
-            title = "Continue Reading",
-            count = if (works.isEmpty()) null else works.size,
-            isCollapsed = stripCollapsed,
-            onToggleCollapse = if (strip.isEmpty()) null else onToggleStrip,
-            onSeeAll = if (works.size > 5) onSeeAll else null
-        )
-        if (hero == null) {
+    val heroItem = shelf.hero
+    if (heroItem == null) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            HomeReadingHeader(title = "Continue Reading")
             HomeSectionEmpty(
                 message = HomeSectionKind.ReadingNow.emptyMessage,
                 icon = HomeEmptyIcons.reading
             )
             ContinueReadingActions(onOpenBrowse = onOpenBrowse, onOpenLibrary = onOpenLibrary)
-        } else {
-            val heroItem = displayById[hero.id]
-            LocalFrame(
+        }
+        return
+    }
+
+    val hero = heroItem.item.work
+    val obscured = heroItem.privacyVisibility == LibraryPrivacyVisibility.Obscured
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        LocalFrame(
+            work = hero,
+            obscured = obscured,
+            allowSelect = true,
+            isSelecting = isSelecting,
+            controller = controller,
+            workRepository = workRepository,
+            queueRepository = queueRepository,
+            downloadQueue = downloadQueue,
+            workImporter = workImporter,
+            onOpen = onOpen,
+            onDetails = onDetails,
+            onComments = onComments,
+            onReveal = onReveal,
+            onToggleSelected = onToggleSelected,
+            onEnterSelect = onEnterSelect
+        ) {
+            HomeResumeHero(
                 work = hero,
-                obscured = heroItem?.privacyVisibility == LibraryPrivacyVisibility.Obscured,
-                allowSelect = true,
+                downloadFraction = rememberWorkDownloadFraction(hero, downloadQueue),
+                obscured = obscured,
                 isSelecting = isSelecting,
+                isSelected = hero.id in selection,
+                onResume = { onOpen(hero) },
+                onReadAloud = { onReadAloud(hero) }
+            )
+        }
+        HomeReadingStrip(shelf, onSeeAll) { item, width ->
+            val work = item.item.work
+            LocalCard(
+                item = item,
+                allowSelect = true,
+                footer = null,
+                progress = work.readingProgressFraction(),
+                isSelecting = isSelecting,
+                isSelected = work.id in selection,
+                downloadQueue = downloadQueue,
                 controller = controller,
                 workRepository = workRepository,
                 queueRepository = queueRepository,
-                downloadQueue = downloadQueue,
                 workImporter = workImporter,
                 onOpen = onOpen,
                 onDetails = onDetails,
                 onComments = onComments,
                 onReveal = onReveal,
                 onToggleSelected = onToggleSelected,
-                onEnterSelect = onEnterSelect
-            ) {
-                HomeResumeHero(
-                    work = hero,
-                    downloadFraction = rememberWorkDownloadFraction(hero, downloadQueue),
-                    obscured = heroItem?.privacyVisibility == LibraryPrivacyVisibility.Obscured,
-                    isSelecting = isSelecting,
-                    isSelected = hero.id in selection
-                )
-            }
-            if (strip.isNotEmpty() && !stripCollapsed) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 6.dp)
-                        .offset(y = (-8).dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    strip.forEach { work ->
-                        val item = displayById[work.id] ?: return@forEach
-                        LocalCard(
-                            item = item,
-                            allowSelect = true,
-                            footer = null,
-                            progress = work.readingProgressFraction(),
-                            isSelecting = isSelecting,
-                            isSelected = work.id in selection,
-                            downloadQueue = downloadQueue,
-                            controller = controller,
-                            workRepository = workRepository,
-                            queueRepository = queueRepository,
-                            workImporter = workImporter,
-                            onOpen = onOpen,
-                            onDetails = onDetails,
-                            onComments = onComments,
-                            onReveal = onReveal,
-                            onToggleSelected = onToggleSelected,
-                            onEnterSelect = onEnterSelect
-                        )
-                    }
-                }
-            }
+                onEnterSelect = onEnterSelect,
+                coverWidth = width
+            )
         }
     }
 }
@@ -791,7 +786,8 @@ private fun LocalCard(
     onComments: (Long) -> Unit,
     onReveal: (SavedWork) -> Unit,
     onToggleSelected: (SavedWork) -> Unit,
-    onEnterSelect: (SavedWork) -> Unit
+    onEnterSelect: (SavedWork) -> Unit,
+    coverWidth: Dp? = null
 ) {
     val work = item.item.work
     val obscured = item.privacyVisibility == LibraryPrivacyVisibility.Obscured
@@ -815,11 +811,13 @@ private fun LocalCard(
         SubjectWorkCoverCard(
             work = work,
             obscured = obscured,
+            modifier = if (coverWidth != null) Modifier.width(coverWidth) else Modifier,
             downloadFraction = rememberWorkDownloadFraction(work, downloadQueue),
             footer = footer,
             progress = progress,
             isSelecting = isSelecting,
-            isSelected = isSelected
+            isSelected = isSelected,
+            useChapterLengths = coverWidth != null
         )
     }
 }

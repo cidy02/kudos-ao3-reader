@@ -1,57 +1,75 @@
 package io.github.cidy02.kudos.home
 
-import io.github.cidy02.kudos.ui.components.hiddenMatureWorkSemantics
-import io.github.cidy02.kudos.ui.subject.SelectionChrome
-import io.github.cidy02.kudos.ui.subject.RevealCapsule
-import io.github.cidy02.kudos.ui.subject.CoverSurface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.os.ConfigurationCompat
 import io.github.cidy02.kudos.core.model.SavedWork
-import io.github.cidy02.kudos.library.readingProgressFraction
 import io.github.cidy02.kudos.ui.components.ChapterBarScale
 import io.github.cidy02.kudos.ui.components.ChapterBars
+import io.github.cidy02.kudos.ui.components.WorkReadingCardBackground
+import io.github.cidy02.kudos.ui.components.generatedCoverRecipe
+import io.github.cidy02.kudos.ui.components.hiddenMatureWorkSemantics
 import io.github.cidy02.kudos.ui.subject.HomeStatusArrangement
 import io.github.cidy02.kudos.ui.subject.HomeStatusTray
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.ReaderTheme
-import io.github.cidy02.kudos.ui.subject.SubjectKicker
-import androidx.compose.ui.platform.LocalDensity
-import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
-import io.github.cidy02.kudos.ui.subject.SubjectMetrics
-import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import io.github.cidy02.kudos.ui.subject.RevealCapsule
+import io.github.cidy02.kudos.ui.subject.SelectionChrome
 import io.github.cidy02.kudos.ui.subject.WorkReadingOrDownloadRing
 import io.github.cidy02.kudos.ui.subject.downloadDimmed
-import io.github.cidy02.kudos.ui.subject.withOpacity
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
+import io.github.cidy02.kudos.works.detail.ResumeCircleAction
+import io.github.cidy02.kudos.works.detail.ResumePrimaryPill
+import io.github.cidy02.kudos.works.detail.VerifiedAuthorByline
+import io.github.cidy02.kudos.works.detail.WorkDetailDates
 import io.github.cidy02.kudos.works.rememberChapterLengths
 import io.github.cidy02.kudos.works.rememberWorkEmbeddedCoverArt
-import androidx.compose.runtime.remember
+import java.text.NumberFormat
 import java.time.Instant
+import java.util.Locale
 
-/**
- * The top in-progress work. Port of `HomeResumeHero` / `UnblurredHomeResumeHero`.
- * The Resume capsule is drawn, not its own button: the whole card opens the reader.
- * The author name is text. Android Home has no author route wired on this card.
- */
+private val heroInk = Color.White
+private val heroSecondaryInk = Color.White.copy(alpha = 0.85f)
+
+/** Home's reading card. The frame handles card taps, reveal, selection and the long-press menu. */
 @Composable
 fun HomeResumeHero(
     work: SavedWork,
@@ -60,16 +78,16 @@ fun HomeResumeHero(
     isSelecting: Boolean,
     isSelected: Boolean,
     modifier: Modifier = Modifier,
-    now: Instant = Instant.now()
+    now: Instant = Instant.now(),
+    onResume: () -> Unit = {},
+    onReadAloud: () -> Unit = {}
 ) {
     val tokens = LocalKudosTokens.current
-    val hue = HomeFacts.workHue(work.workFandoms, work.title)
-    val palette = SubjectPalette.fromHue(hue, tokens.theme)
+    val recipe = remember(work) { work.generatedCoverRecipe() }
     val coverArt = rememberWorkEmbeddedCoverArt(work, enabled = !obscured)
-    val bodyPalette = if (coverArt != null) SubjectPalette.fromHue(hue, ReaderTheme.Dark) else palette
-    val shape = RoundedCornerShape(SubjectMetrics.heroRadius)
+    val shape = RoundedCornerShape(16.dp)
     val dim by animateFloatAsState(
-        targetValue = if (downloadFraction != null) 1f else 0f,
+        targetValue = if (downloadFraction != null && !obscured) 1f else 0f,
         animationSpec = tween(250),
         label = "heroDim"
     )
@@ -77,209 +95,237 @@ fun HomeResumeHero(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .padding(bottom = 4.dp)
+            .shadow(8.dp, shape)
+            .clip(shape)
             .downloadDimmed(dim)
+            .hiddenMatureWorkSemantics(obscured, isSelecting, isSelected)
     ) {
-        Box(
-            Modifier
-                .then(if (obscured) Modifier.blur(6.dp) else Modifier)
-                .hiddenMatureWorkSemantics(obscured, isSelecting, isSelected)
-        ) {
-            CoverSurface(
-                palette = palette,
-                shape = shape,
-                hero = true,
-                modifier = Modifier.fillMaxWidth(),
-                coverArt = coverArt
+        WorkReadingCardBackground(
+            recipe = recipe,
+            coverArt = coverArt,
+            modifier = Modifier.matchParentSize().then(if (obscured) Modifier.blur(6.dp) else Modifier),
+            generatedModifier = if (obscured) Modifier else Modifier.testTag("homeResumeGeneratedCover"),
+            showsArt = !obscured,
+            artOpacity = 0.4f
+        )
+        if (obscured) {
+            Spacer(Modifier.height(250.dp))
+            if (!isSelecting) RevealCapsule(Modifier.align(Alignment.Center))
+        } else {
+            // The cover stays dark in every theme, including for the shared work symbols.
+            CompositionLocalProvider(
+                LocalKudosTokens provides tokens.copy(theme = ReaderTheme.Dark),
+                LocalTextStyle provides TextStyle(letterSpacing = 0.sp)
             ) {
-                HeroBody(
-                    work = work,
-                    palette = bodyPalette,
-                    downloadFraction = downloadFraction,
-                    now = now,
-                    onPhoto = coverArt != null
-                )
+                HomeResumeContent(work, downloadFraction, now, !isSelecting, onResume, onReadAloud)
             }
         }
-        if (obscured && !isSelecting) {
-            RevealCapsule(Modifier.align(Alignment.Center))
-        }
-        if (isSelecting) {
-            SelectionChrome(isSelected = isSelected, shape = shape)
+        Box(Modifier.matchParentSize().border(0.5.dp, Color.White.copy(alpha = 0.12f), shape))
+        if (isSelecting) SelectionChrome(isSelected = isSelected, shape = shape)
+    }
+}
+
+@Composable
+private fun HomeResumeContent(
+    work: SavedWork,
+    downloadFraction: Double?,
+    now: Instant,
+    interactive: Boolean,
+    onResume: () -> Unit,
+    onReadAloud: () -> Unit
+) {
+    val chapterLengths = rememberChapterLengths(work)
+    val model = remember(work, chapterLengths, now) {
+        ResumeCardModel.fromWork(work, chapterLengths?.positions, now)
+    }
+    val barLayout = remember(model, chapterLengths) { model.chapterBarLayout(chapterLengths) }
+    val large = isAccessibilityFontScale()
+    val fontScale = LocalDensity.current.fontScale
+    val dial: @Composable () -> Unit = {
+        WorkReadingOrDownloadRing(
+            downloadFraction = downloadFraction,
+            progress = model.progress ?: 0.0,
+            state = "Read",
+            diameter = if (large) 130.dp else 96.dp,
+            tint = heroInk,
+            showsZeroPercent = true,
+            onGradient = true,
+            downloadState = "Download"
+        )
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(16.dp)) {
+        val stackActions = large || maxWidth < 280.dp * fontScale
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (large) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    dial()
+                    HomeResumeIdentity(work, large, interactive)
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    dial()
+                    HomeResumeIdentity(work, large, interactive, Modifier.weight(1f))
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ChapterBars(layout = barLayout, scale = ChapterBarScale.Card, onGradient = true, height = 52.dp)
+                HomeResumeChapterCaption(model, stacked = large)
+                model.lastReadLabel?.let { Text(it, Modifier.fillMaxWidth(), color = heroSecondaryInk, fontSize = 12.sp) }
+            }
+            HomeResumeActions(work, stackActions, large, interactive, onResume, onReadAloud)
         }
     }
 }
 
 @Composable
-private fun HeroBody(
+private fun HomeResumeIdentity(
     work: SavedWork,
-    palette: SubjectPalette,
-    downloadFraction: Double?,
-    now: Instant,
-    onPhoto: Boolean = false
+    large: Boolean,
+    interactive: Boolean,
+    modifier: Modifier = Modifier
 ) {
-    val tokens = LocalKudosTokens.current
-    val fraction = (work.readingProgressFraction() ?: 0.0).coerceIn(0.0, 1.0)
-    val chapterLengths = rememberChapterLengths(work)
-    val resumeModel = remember(work, chapterLengths, now) {
-        ResumeCardModel.fromWork(work, chapterLengths?.positions, now)
+    val fandom = HomeFacts.primaryFandom(work.workFandoms)
+    val extraFandoms = work.workFandoms.count { it.isNotBlank() } - 1
+    val locale = ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: Locale.getDefault()
+    val figures = remember(work.wordCount, work.kudos, locale) {
+        val number = NumberFormat.getIntegerInstance(locale)
+        buildList {
+            if (work.wordCount > 0) add("${number.format(work.wordCount)} words")
+            if (work.kudos > 0) add("♥ ${number.format(work.kudos)}")
+        }.joinToString(" · ")
     }
-    val chapterBarLayout = remember(resumeModel, chapterLengths) {
-        resumeModel.chapterBarLayout(chapterLengths, ChapterBarScale.Card)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (fandom != null) {
+            val label: @Composable (Modifier) -> Unit = {
+                Text(
+                    fandom.uppercase(locale), it, color = heroInk.copy(alpha = 0.9f),
+                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp,
+                    maxLines = if (large) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            val extra: @Composable () -> Unit = {
+                if (extraFandoms > 0) {
+                    Text("+$extraFandoms", color = heroInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (large) {
+                label(Modifier.fillMaxWidth())
+                extra()
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    label(Modifier.weight(1f, fill = false))
+                    extra()
+                }
+            }
+            Box(Modifier.padding(top = 2.dp, bottom = 3.dp).width(14.dp).height(2.dp)
+                .background(heroInk, RoundedCornerShape(1.dp)))
+        }
+        Text(
+            work.title, color = heroInk, fontSize = 22.sp, fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp,
+            maxLines = if (large) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+        VerifiedAuthorByline(
+            author = work.author, identities = work.authorIdentitiesJSON,
+            onGradient = true, wrapNames = large, interactive = interactive
+        )
+        if (figures.isNotEmpty()) Text(figures, color = heroSecondaryInk, fontSize = 13.sp)
     }
-    val place = HomeFacts.locatorTitle(work.readiumLocator)
-        ?: if (work.lastReadDate == null) "Ready to resume" else "Last opened"
-    val whenText = work.lastReadDate?.let { HomeFacts.relativeNamed(it, now) }
-    val figures = HomeFacts.localWorkMetadata(author = "", wordCount = work.wordCount, chapters = work.chapters)
-    // iOS `HomeResumeHero`: at accessibility text sizes the status tray joins the column above
-    // the kicker, the title is not limited to two lines, and the ring, the place and Resume
-    // stack instead of sharing a row. The ring grows with the text (`@ScaledMetric`).
-    val large = isAccessibilityFontScale()
-    val trayReserve = if (large) 0.dp else 78.dp
-    val tray: @Composable (Modifier) -> Unit = { trayModifier ->
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeResumeChapterCaption(model: ResumeCardModel, stacked: Boolean) {
+    val place = listOf(model.displayedChapterName, model.postedLabel).filter { it.isNotBlank() }.joinToString(" · ")
+    val locale = ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: Locale.getDefault()
+    val updated = model.updated.takeIf { it.isNotBlank() }?.let {
+        "Updated ${WorkDetailDates.displayAbbreviatedDate(it, locale)}"
+    }
+    if (stacked || updated == null) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(place, Modifier.fillMaxWidth(), color = heroSecondaryInk, fontSize = 12.sp)
+            if (updated != null) {
+                Text(updated, Modifier.fillMaxWidth(), color = heroSecondaryInk, fontSize = 12.sp)
+            }
+        }
+    } else {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(place, Modifier.padding(end = 8.dp), color = heroSecondaryInk, fontSize = 12.sp)
+            Text(updated, color = heroSecondaryInk, fontSize = 12.sp)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeResumeActions(
+    work: SavedWork,
+    stacked: Boolean,
+    large: Boolean,
+    interactive: Boolean,
+    onResume: () -> Unit,
+    onReadAloud: () -> Unit
+) {
+    val status: @Composable () -> Unit = {
         HomeStatusTray(
             rating = work.rating,
             categories = work.workCategories,
             warnings = work.workWarnings,
             isComplete = work.knownCompletion,
-            arrangement = HomeStatusArrangement.Grid,
-            tileSize = 24.dp,
+            arrangement = HomeStatusArrangement.Strip,
+            tileSize = 22.dp,
             announces = true,
-            modifier = trayModifier
+            backed = false
         )
     }
-    val ring: @Composable () -> Unit = {
-        WorkReadingOrDownloadRing(
-            downloadFraction = downloadFraction,
-            progress = fraction,
-            state = if (fraction >= 1.0) "Finished" else "Reading",
-            diameter = SubjectMetrics.ringDiameter * LocalDensity.current.fontScale
+    val controls: @Composable () -> Unit = {
+        ResumeCircleAction(
+            icon = Icons.AutoMirrored.Filled.VolumeUp,
+            accessibilityLabel = "Read Aloud",
+            enabled = interactive,
+            badge = null,
+            badgeInk = heroInk,
+            onClick = onReadAloud
+        )
+        ResumePrimaryPill(
+            actionTitle = "Resume",
+            spokenTitle = "Resume",
+            ink = LocalKudosTokens.current.accent,
+            isBusy = false,
+            labelSize = 17.sp,
+            enabled = interactive,
+            accessible = large,
+            onClick = onResume,
+            stackIcon = large
         )
     }
-    val placeLines: @Composable (Modifier) -> Unit = { placeModifier ->
-        Column(placeModifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                text = place,
-                color = tokens.primaryInk,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = if (large) Int.MAX_VALUE else 2
-            )
-            if (whenText != null) {
-                Text(
-                    text = whenText,
-                    color = tokens.primaryInk.withOpacity(0.6),
-                    fontSize = 12.sp,
-                    maxLines = if (large) Int.MAX_VALUE else 1
-                )
-            }
+    if (stacked) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            status()
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) { controls() }
         }
-    }
-    val resume: @Composable () -> Unit = {
-        Text(
-            text = "Resume",
-            color = palette.solidButtonLabel,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-                .background(palette.solidButtonFill, RoundedCornerShape(percent = 50))
-                .padding(horizontal = 18.dp, vertical = 10.dp)
-        )
-    }
-    Box(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    } else {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (large) tray(Modifier)
-            val fandom = HomeFacts.primaryFandom(work.workFandoms)
-            if (fandom != null) {
-                SubjectKicker(
-                    text = fandom,
-                    palette = palette,
-                    size = 9.5.sp,
-                    ruleSpacing = 7.dp,
-                    modifier = Modifier.padding(end = trayReserve)
-                )
-            }
-            Text(
-                text = work.title,
-                color = tokens.primaryInk,
-                fontSize = 31.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.62).sp,
-                maxLines = if (large) Int.MAX_VALUE else 2,
-                modifier = Modifier.padding(end = trayReserve)
-            )
-            MetadataLine(author = work.author, figures = figures)
-            if (!chapterBarLayout.isEmpty) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ChapterBars(
-                        layout = chapterBarLayout,
-                        scale = ChapterBarScale.Card,
-                        onGradient = onPhoto,
-                        height = 52.dp
-                    )
-                    val chapterCaption = buildString {
-                        append(resumeModel.displayedChapterName)
-                        if (resumeModel.postedLabel.isNotBlank()) {
-                            append(" · ")
-                            append(resumeModel.postedLabel)
-                        }
-                        if (resumeModel.updated.isNotBlank()) {
-                            append(" · Updated ")
-                            append(resumeModel.updated)
-                        }
-                    }
-                    Text(
-                        text = chapterCaption,
-                        color = tokens.secondaryInk,
-                        fontSize = 12.sp,
-                        maxLines = if (large) Int.MAX_VALUE else 2
-                    )
-                }
-            }
-            if (large) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ring()
-                        placeLines(Modifier.fillMaxWidth())
-                    }
-                    resume()
-                }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    ring()
-                    placeLines(Modifier.weight(1f))
-                    resume()
-                }
-            }
-        }
-        if (!large) tray(Modifier.align(Alignment.TopEnd).padding(14.dp))
-    }
-}
-
-@Composable
-private fun MetadataLine(author: String, figures: List<String>) {
-    val ink = LocalKudosTokens.current.primaryInk
-    val name = author.trim()
-    val segments = buildList {
-        if (name.isNotEmpty()) add(name)
-        addAll(figures)
-    }
-    if (segments.isEmpty()) return
-    val line = buildAnnotatedString {
-        segments.forEachIndexed { index, segment ->
-            if (index > 0) {
-                withStyle(SpanStyle(color = ink.withOpacity(0.35))) { append("  ·  ") }
-            }
-            withStyle(SpanStyle(color = ink.withOpacity(0.75))) { append(segment) }
+            status()
+            Spacer(Modifier.weight(1f))
+            controls()
         }
     }
-    Text(text = line, fontSize = 13.sp)
 }

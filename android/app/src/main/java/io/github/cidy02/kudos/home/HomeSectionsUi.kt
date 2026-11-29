@@ -9,6 +9,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -189,21 +192,24 @@ fun NewQueueDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContinueReadingActions(onOpenBrowse: () -> Unit, onOpenLibrary: () -> Unit) {
     val tokens = LocalKudosTokens.current
-    Row(
+    FlowRow(
         Modifier.padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Button(
             onClick = onOpenBrowse,
+            modifier = Modifier.heightIn(min = 48.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = tokens.accent,
                 contentColor = io.github.cidy02.kudos.ui.subject.SubjectPalette.label(tokens.accent)
             )
         ) { Text("Browse AO3") }
-        OutlinedButton(onClick = onOpenLibrary) { Text("Open Library") }
+        OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.heightIn(min = 48.dp)) { Text("Open Library") }
     }
 }
 

@@ -2,6 +2,7 @@ package io.github.cidy02.kudos.works.detail
 
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.time.format.ResolverStyle
 import java.util.Locale
 
@@ -12,11 +13,12 @@ object WorkDetailDates {
     }
     private val display = DateTimeFormatter.ofPattern("MM/dd/uuuu", Locale.US)
 
-    fun displayDate(raw: String): String {
-        for (parser in parsers) {
-            val date = runCatching { LocalDate.parse(raw, parser) }.getOrNull() ?: continue
-            return date.format(display)
-        }
-        return raw
+    fun displayDate(raw: String): String = parse(raw)?.format(display) ?: raw
+
+    fun displayAbbreviatedDate(raw: String, locale: Locale): String =
+        parse(raw)?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)) ?: raw
+
+    private fun parse(raw: String): LocalDate? = parsers.firstNotNullOfOrNull { parser ->
+        runCatching { LocalDate.parse(raw, parser) }.getOrNull()
     }
 }
