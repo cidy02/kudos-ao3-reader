@@ -484,12 +484,15 @@ class WorkImporter(
             WorkConversionRecord.decode(fileStore.readConversionRecord(work.id))
         )
 
-    private suspend fun recordConversion(workId: String, format: ImportedFileFormat, originalName: String) {
-        // A rebuild already has a preserved source. Refresh only its conversion stamp.
+    private suspend fun recordConversion(
+        workId: String, format: ImportedFileFormat, originalName: String, convertedAt: Double
+    ) {
+        // A rebuild already has a preserved source. Refresh its converter stamp, not its date: the
+        // date orders originals across devices (iOS WorkReconversion keeps it too).
         fileStore.writeConversionRecord(workId, WorkConversionRecord(
             format = WorkConversionRecord.formatName(format),
             originalFileName = originalName,
-            convertedAt = WorkConversionRecord.appleDate(workRepository.currentInstant()),
+            convertedAt = convertedAt,
             converterPlatform = "android"
         ).encode())
     }
@@ -530,7 +533,11 @@ class WorkImporter(
                     current.copy(hasEpub = true, remoteEpubPending = false, lastModifiedAt = Instant.now())
                 )
                 val previous = WorkConversionRecord.decode(fileStore.readConversionRecord(work.id))
-                recordConversion(work.id, format, previous?.originalFileName ?: "${work.id}.$extension")
+                recordConversion(
+                    work.id, format, previous?.originalFileName ?: "${work.id}.$extension",
+                    // A legacy original without a record dates from the work's import (iOS: dateAdded).
+                    previous?.convertedAt ?: WorkConversionRecord.appleDate(work.dateAdded)
+                )
                 WorkImportResult.Success(saved)
             }
         }
