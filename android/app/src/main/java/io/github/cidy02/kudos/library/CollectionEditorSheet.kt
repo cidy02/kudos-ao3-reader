@@ -351,7 +351,7 @@ internal fun CollectionEditorContent(
             }
             FormFootnote(
                 "Keep downloads keeps a downloaded copy of every work in this collection. " +
-                    "Show on Home adds the collection above Recently Updated."
+                    "Show on Home adds a shelf below Queues."
             )
 
             if (!editing) FormFootnote(

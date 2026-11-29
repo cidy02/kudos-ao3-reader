@@ -6,6 +6,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -52,7 +55,7 @@ class CustomizeThemeSheetTest {
             }
         }
         compose.onAllNodesWithText("Accent Color").assertCountEquals(0)
-        openAndCheckSharedSheet()
+        openAndCheckSharedSheet(entry = "Customize Theme")
     }
 
     @Test fun readerEntryOpensTheSameControlsAndResetPreservesTextSize() {
@@ -90,9 +93,9 @@ class CustomizeThemeSheetTest {
         } }
     }
 
-    private fun openAndCheckSharedSheet() {
-        compose.onNodeWithText("Customize Theme…").performScrollTo().performClick()
-        compose.onNodeWithText("Customize Theme").assertExists()
+    private fun openAndCheckSharedSheet(entry: String = "Customize Theme…") {
+        compose.onNodeWithText(entry).performScrollTo().performClick()
+        compose.onNode(hasText("Customize Theme") and !hasClickAction()).assertIsDisplayed()
         compose.onNodeWithContentDescription("More colours").assertExists()
         compose.onNodeWithText("Bold Text").assertExists()
         compose.onNodeWithText("Customize").performScrollTo().assertExists()

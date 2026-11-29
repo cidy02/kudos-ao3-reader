@@ -1,12 +1,5 @@
 package io.github.cidy02.kudos.home
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,9 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Notifications
@@ -29,6 +25,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,55 +44,84 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.cidy02.kudos.library.LibraryDisplayItem
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
-import io.github.cidy02.kudos.ui.subject.SectionRuleHeader
 import io.github.cidy02.kudos.ui.subject.hsb
 
-private val SectionMotion = tween<Float>(durationMillis = 220)
+internal object HomeBoardCopy {
+    const val subscriptionRowLimit = 4
+    const val newChapterRowLimit = 3
+    const val queueRowLimit = 3
+    const val pinnedCollectionCardLimit = 4
+    const val queuesTitle = "Queues"
+    const val queuesActionTitle = "Organise"
 
-/** Header, optional collapse, and a horizontal row. Empty copy replaces the row. */
-@Composable
-fun <T> HomeCarouselSection(
-    title: String,
-    items: List<T>,
-    collapsed: Boolean,
-    onToggleCollapse: (() -> Unit)?,
-    onSeeAll: (() -> Unit)?,
-    count: Int? = if (items.isEmpty()) null else items.size,
-    emptyIcon: ImageVector,
-    emptyMessage: String,
-    modifier: Modifier = Modifier,
-    card: @Composable (T) -> Unit
+    fun moreUpdatesLabel(count: Int) = if (count == 1) "1 more update" else "$count more updates"
+    fun moreQueuesLabel(count: Int) = if (count == 1) "1 more queue" else "$count more queues"
+}
+
+internal fun LazyListScope.homeBelowReading(
+    collections: List<HomeCollectionShelf>,
+    subscriptions: @Composable () -> Unit,
+    newChapters: @Composable () -> Unit,
+    queues: @Composable () -> Unit,
+    pinnedShelf: @Composable (HomeCollectionShelf) -> Unit
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        SectionRuleHeader(
-            title = title,
-            count = count,
-            isCollapsed = collapsed,
-            onToggleCollapse = onToggleCollapse,
-            onSeeAll = onSeeAll
+    item(key = "home.subscriptions") { subscriptions() }
+    item(key = "home.newChapters") { newChapters() }
+    item(key = "home.queues") { queues() }
+    items(collections, key = { "home.collection.${it.id}" }) { pinnedShelf(it) }
+}
+
+@Composable
+internal fun HomePinnedShelf(
+    shelf: HomeCollectionShelf,
+    onSeeAll: () -> Unit,
+    card: @Composable (LibraryDisplayItem, Dp) -> Unit
+) {
+    HomeCoverShelf(
+        title = shelf.name,
+        cards = shelf.works.take(HomeBoardCopy.pinnedCollectionCardLimit),
+        total = shelf.works.size,
+        pinned = true,
+        onSeeAll = onSeeAll,
+        card = card
+    )
+}
+
+@Composable
+internal fun HomeLedgerDivider(start: Dp = 16.dp, end: Dp = 0.dp) {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = start, end = end),
+        color = LocalKudosTokens.current.separator
+    )
+}
+
+@Composable
+internal fun HomeListMoreRow(label: String, inset: Dp, onClick: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = inset, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f, fill = false),
+            color = tokens.accentInk,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold
         )
-        AnimatedVisibility(
-            visible = !collapsed,
-            enter = expandVertically(animationSpec = tween(220)) + fadeIn(SectionMotion),
-            exit = shrinkVertically(animationSpec = tween(220)) + fadeOut(SectionMotion)
-        ) {
-            if (items.isEmpty()) {
-                HomeSectionEmpty(message = emptyMessage, icon = emptyIcon)
-            } else {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items.forEach { card(it) }
-                }
-            }
-        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = tokens.accentInk)
     }
 }
 
@@ -218,6 +245,6 @@ object HomeEmptyIcons {
     val reading: ImageVector = Icons.Outlined.Book
     val queues: ImageVector = Icons.Outlined.Queue
     val collections: ImageVector = Icons.Outlined.CollectionsBookmark
-    val updated: ImageVector = Icons.Outlined.Book
+    val updated: ImageVector = Icons.Outlined.AutoAwesome
     val subscriptions: ImageVector = Icons.Outlined.Notifications
 }

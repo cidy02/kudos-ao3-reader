@@ -16,6 +16,8 @@ import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.CustomFontRepository
 import io.github.cidy02.kudos.network.ao3.browse.FandomCatalogCache
+import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
+import io.github.cidy02.kudos.reader.settings.ReaderTTSEngineKind
 import io.github.cidy02.kudos.update.AppUpdateRepository
 import io.github.cidy02.kudos.works.WorkImporter
 import io.github.cidy02.kudos.works.WorkRepository
@@ -65,9 +67,14 @@ fun SettingsScreen(
         composable("hub") {
             val importedFonts by remember(customFontRepository) { customFontRepository.observeImported() }
                 .collectAsState(initial = emptyList())
-            SettingsHubScreen(navController, settings, authRepository,
+            val speech by repository.speechPreferences.collectAsState(initial = ReaderSpeechPreferences())
+            SettingsHubScreen(
+                navController, settings, authRepository,
                 fontName = io.github.cidy02.kudos.core.model.ReaderFontCatalog.name(settings.reader.readerFontId, importedFonts),
-                onOpenBackup = onOpenBackup)
+                onReportBug = onReportBug,
+                listeningSummary = ReaderTTSEngineKind.from(speech.engine)?.displayName ?: "Automatic",
+                onOpenBackup = onOpenBackup
+            )
         }
         composable("appearance") {
             SettingsAppearancePage(repository, settings, customFontRepository)
@@ -82,10 +89,15 @@ fun SettingsScreen(
             SettingsListeningPage(repository)
         }
         composable("downloads") {
-            SettingsDownloadsPage(repository, settings, footprintScanner)
+            SettingsDownloadsPage(
+                repository, settings, footprintScanner,
+                lastAvailabilityCheck = settingsLastAvailabilityCheck(workRepository),
+                onOpenReadingQueues = { navController.navigate("reading_queues") },
+                onOpenAvailabilitySweep = onOpenAvailabilitySweep
+            )
         }
         composable("preservation") {
-            SettingsPreservationPage(onOpenAvailabilitySweep)
+            SettingsPreservationPage(onOpenAvailabilitySweep, settingsLastAvailabilityCheck(workRepository))
         }
         composable("library") {
             SettingsLibraryPage(repository, settings)
@@ -97,7 +109,7 @@ fun SettingsScreen(
             SettingsImportPage(workImporter)
         }
         composable("reading_queues") {
-            SettingsReadingQueuesPageWrapper(onOpenQueueStorage, navController, repository, settings)
+            SettingsReadingQueuesPageWrapper(onOpenQueueStorage, repository, settings)
         }
         composable("account") {
             SettingsAccountPage(authRepository, onLogin)

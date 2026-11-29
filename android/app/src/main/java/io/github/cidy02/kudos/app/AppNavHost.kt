@@ -193,7 +193,7 @@ fun AppNavHost(
                 onOpenRemoteWork = { summary ->
                     navigateToWorkDetail(WorkDetailSource.RemoteSummary(summary))
                 },
-                onOpenSubscriptionsList = {
+                onOpenFollowing = {
                     navController.navigate(
                         Routes.accountList(
                             NavArgCodecs.encodeAccountListType(AccountListType.Subscriptions)

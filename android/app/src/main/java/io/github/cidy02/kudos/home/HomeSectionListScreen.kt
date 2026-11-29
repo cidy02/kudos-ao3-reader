@@ -855,7 +855,7 @@ private val HomeSectionKind.hasQuickPills: Boolean
 private val HomeSectionKind.groupTitle: String
     get() = when (this) {
         HomeSectionKind.ReadingNow -> "In progress"
-        HomeSectionKind.RecentlyUpdated -> "New chapters"
+        HomeSectionKind.RecentlyUpdated -> "New Chapters"
         HomeSectionKind.Favorites -> "Favorites"
         HomeSectionKind.RecentlyOpened -> "Recently opened"
     }

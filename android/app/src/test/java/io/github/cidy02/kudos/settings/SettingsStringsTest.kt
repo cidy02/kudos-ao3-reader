@@ -12,11 +12,11 @@ import java.io.File
 class SettingsStringsTest {
     private val restored = listOf(
         "App Theme", "Reader Theme",
-        "Text size", "Customize Theme…", "Import font",
+        "Text size", "Customize Theme", "Import font",
         "Could not import font.", "Could not delete font.",
         // Import results now come from the app-wide import path (KudosApp), not this page.
         "Check Now",
-        "Check library for deleted/hidden works on AO3.",
+        "Check what’s still on AO3",
         "Auto Sync", "Disconnect", "Select sync folder", "Change sync folder", "Sync Now",
         "Require biometric to reveal", "Clear Reading History", "Clear Browse Cache",
         "Reset settings to defaults", "Software Update", "Install Update", "Source on GitHub",
@@ -36,7 +36,7 @@ class SettingsStringsTest {
         val appearance = File("src/main/java/io/github/cidy02/kudos/settings/SettingsPages.kt")
             .readText().substringBefore("fun SettingsReaderPage")
         assertTrue(appearance.contains("TextSizeSlider("))
-        assertTrue(appearance.contains("Customize Theme…"))
+        assertTrue(appearance.contains("Customize Theme"))
         assertTrue(!appearance.contains("updateReaderCustomize(true)"))
         for (label in listOf("Line height", "Letter spacing", "Word spacing", "Margin")) {
             assertTrue(!appearance.contains("label = \"$label\""))
