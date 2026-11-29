@@ -5,7 +5,8 @@ data class BackupExportResult(
     val bytes: ByteArray,
     val omittedBookTitles: List<String> = emptyList(),
     val omittedFontNames: List<String> = emptyList(),
-    val pronunciationsUnreadable: Boolean = false
+    val pronunciationsUnreadable: Boolean = false,
+    val omittedOriginalTitles: List<String> = emptyList()
 ) {
     fun toUserMessage(): String = buildString {
         append("Exported ${bytes.size / 1024} KB as a v${BackupVersion.CURRENT} .kudosbackup ZIP.")
@@ -18,6 +19,7 @@ data class BackupExportResult(
         if (pronunciationsUnreadable) {
             append(" $PRONUNCIATIONS_EXPORT_WARNING")
         }
+        originalExportWarning(omittedOriginalTitles)?.let { append("\n$it") }
     }
 
     private fun omission(values: List<String>, noun: String): String {
@@ -35,6 +37,18 @@ data class BackupExportResult(
         }
         return "${values.size} $reason: $names"
     }
+}
+
+internal fun originalExportWarning(titles: List<String>): String? {
+    if (titles.isEmpty()) return null
+    val subject = if (titles.size == 1) "original file" else "original files"
+    return "${titles.size} $subject couldn't be included.\n" + titles.joinToString("\n") { "• $it" }
+}
+
+internal fun originalRestoreWarning(count: Int): String? {
+    if (count == 0) return null
+    val subject = if (count == 1) "original" else "originals"
+    return "$count $subject couldn't be restored."
 }
 
 internal const val PRONUNCIATIONS_EXPORT_WARNING =

@@ -11,6 +11,7 @@ import io.github.cidy02.kudos.network.ao3.AO3Client
 import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3HttpResponse
 import io.github.cidy02.kudos.network.ao3.AO3Result
+import io.github.cidy02.kudos.network.ao3.displayMessage
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
 import io.github.cidy02.kudos.network.ao3.work.AO3EpubDownloader
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
@@ -212,6 +213,36 @@ class WorkReadingCopyTest {
             }
         }
         assertEquals(0, downloads)
+    }
+
+    @Test fun aConvertedImportFailsWhenItsSourceCannotBeStaged() = runBlocking {
+        Files.write(store.originalsDirectory, byteArrayOf(1))
+        val result = importer.importLocalEpub("story.txt", "Original story.".encodeToByteArray())
+        assertTrue(result is WorkImportResult.Failure)
+        assertEquals(
+            "Kudos couldn't keep a copy of the original file, so it didn't import it. Check free space and try again.",
+            (result as WorkImportResult.Failure).error.displayMessage()
+        )
+        assertTrue(works.listSavedWorks().isEmpty())
+    }
+
+    @Test fun aFailedConvertedImportSaveRestoresThePreviousOriginalAndRecord() = runBlocking {
+        val first = "Story: Example\nAuthor: Writer\nStorylink: https://archiveofourown.org/works/123\nOlder text."
+            .encodeToByteArray()
+        val work = (importer.importLocalEpub("story.txt", first) as WorkImportResult.Success).work
+        val previousRecord = store.readConversionRecord(work.id)
+        val previousEpub = Files.readAllBytes(store.workEpubPath(work.id))
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_work_save BEFORE INSERT ON works BEGIN SELECT RAISE(ABORT, 'save failed'); END"
+        )
+        val updated = first.decodeToString().replace("Older text.", "Corrected original.").encodeToByteArray()
+
+        assertTrue(importer.importLocalEpub("corrected.txt", updated) is WorkImportResult.Failure)
+
+        assertArrayEquals(first, store.readOriginal(work.id)?.second)
+        assertArrayEquals(previousRecord, store.readConversionRecord(work.id))
+        assertArrayEquals(previousEpub, Files.readAllBytes(store.workEpubPath(work.id)))
+        Files.list(store.originalsDirectory).use { assertEquals(2, it.count().toInt()) }
     }
 
 }

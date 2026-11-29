@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -654,6 +655,28 @@ class WorkLifecycleRepositoryTest {
             clockNow.plusSeconds(1),
             repository.getWork(futureId)!!.permanentDeletionScheduledAt
         )
+    }
+
+    @Test
+    fun removingTheEpubAndSoftDeletingKeepTheOriginalUntilThePurge() = runTest {
+        repository.upsert(sampleSavedWork().copy(hasEpub = true))
+        fileStore.writeWorkEpub(workUuid, epubBytes)
+        val original = "Chapter 1".encodeToByteArray()
+        val record = WorkConversionRecord(format = "plainText", originalFileName = "story.txt").encode()
+        fileStore.writeOriginal(workUuid, "txt", original)
+        fileStore.writeConversionRecord(workUuid, record)
+
+        repository.deleteLocalEpub(workUuid)
+        assertFalse(fileStore.workEpubExists(workUuid))
+        repository.softDelete(workUuid)
+        assertEquals(0, repository.sweepExpiredSoftDeletes())
+        assertArrayEquals(original, fileStore.readOriginal(workUuid)?.second)
+        assertArrayEquals(record, fileStore.readConversionRecord(workUuid))
+
+        clockNow = clockNow.plus(WorkRepository.RECOVERY_WINDOW)
+        assertEquals(1, repository.sweepExpiredSoftDeletes())
+        assertNull(fileStore.originalFile(workUuid))
+        assertNull(fileStore.readConversionRecord(workUuid))
     }
 
     @Test

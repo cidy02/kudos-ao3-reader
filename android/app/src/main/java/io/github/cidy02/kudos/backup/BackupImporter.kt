@@ -27,6 +27,8 @@ object BackupImporter {
         val epubFiles = mutableMapOf<String, ByteArray>()
         val fontFiles = mutableMapOf<String, ByteArray>()
         val originalFiles = mutableMapOf<String, ByteArray>()
+        val unreadableOriginalIds = mutableSetOf<String>()
+        val unreadableDocumentIds = mutableSetOf<String>()
         var totalFontBytes = 0L
         val seenEntries = mutableSetOf<String>()
         val seenFontFileNames = mutableSetOf<String>()
@@ -50,11 +52,13 @@ object BackupImporter {
                         // names them, or is over this device's per-entry limit, is left
                         // out: it must not fail the restore of everything else.
                         val name = path.removePrefix("${BackupPaths.ORIGINALS_DIRECTORY}/")
-                        if (BackupPaths.parseOriginalFileName(name) != null) {
+                        val original = BackupPaths.parseOriginalFileName(name)
+                        if (original != null) {
                             try {
                                 originalFiles[name] = zip.readEntryBytes(path)
                             } catch (_: BackupError.EntryTooLarge) {
-                                // Left out.
+                                unreadableOriginalIds += original.first
+                                if (!original.second) unreadableDocumentIds += original.first
                             }
                         }
                         zip.closeEntry()
@@ -113,8 +117,13 @@ object BackupImporter {
             manifest = manifest,
             epubFilesByWorkId = epubFiles,
             fontFilesByFileName = fontFiles,
-            originalFilesByName = originalFiles,
-            rawManifestJson = rawManifestJson
+            originalFilesByName = originalFiles.filterKeys {
+                BackupPaths.parseOriginalFileName(it)?.first !in unreadableDocumentIds
+            },
+            rawManifestJson = rawManifestJson,
+            unreadableOriginalIds = unreadableOriginalIds.intersect(
+                manifest.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
+            )
         )
     }
 

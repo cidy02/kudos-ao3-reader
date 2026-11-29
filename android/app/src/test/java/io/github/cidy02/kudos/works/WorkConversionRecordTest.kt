@@ -8,6 +8,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkConversionRecordTest {
+    @Test fun aRecordWithoutAConversionDateCannotClaimToBeNewer() {
+        val undated = """{"converterVersion":10,"format":"html","originalFileName":"story.html"}"""
+        assertNull(WorkConversionRecord.decode(undated.encodeToByteArray()))
+    }
+
     @Test fun onlyOlderAndroidStampsAreStale() {
         assertFalse(WorkConversionRecord.isStale(null))
         val local = WorkConversionRecord(format = "plainText", originalFileName = "story.txt", converterPlatform = "android")
