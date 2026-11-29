@@ -111,7 +111,7 @@ class WorkDetailSaveForLaterTest {
                         Row { chrome.trailingContent?.invoke(this) }
                         WorkDetailScreen(WorkDetailSource.LocalWork(anchor.id), works, importer, downloads,
                             AO3WriteRepository(auth), queues, settingsRepository = settings, seriesRepository = series,
-                            onLogin = { throw AssertionError("Opened login") }, onOpenComments = {}, onOpenReader = {},
+                            onLogin = { throw AssertionError("Opened login") }, onOpenComments = {}, onOpenReader = { true },
                             onDismiss = { dismissed = true })
                     }
                 }
@@ -135,7 +135,10 @@ class WorkDetailSaveForLaterTest {
         // The fixture builder leaves Android's conversion fingerprint, with no sidecar or source.
         open(false, 25, hasSeries = false, sourceLess = true)
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("More actions").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("My copy").performScrollTo().performClick()
+        // Version E (A-511): My copy is a disclosure; its Storage and History cell opens the sheet.
+        compose.onNodeWithContentDescription("My copy, Private to this device").performScrollTo().performClick()
+        compose.onNode(hasText("Storage and History") or hasContentDescription("Storage and History", substring = true))
+            .performScrollTo().performClick()
         await("Not on this device")
         compose.onNodeWithText("Original file").assertExists()
         compose.onNodeWithText("Import the file again to keep its original and rebuild it with the current converter.")

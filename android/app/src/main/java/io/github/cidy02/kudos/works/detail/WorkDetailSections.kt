@@ -2,32 +2,30 @@ package io.github.cidy02.kudos.works.detail
 
 import io.github.cidy02.kudos.works.finishedActionLabel
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Bookmark
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
@@ -41,158 +39,254 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.cidy02.kudos.home.HomeFacts
 import io.github.cidy02.kudos.core.model.CoverArtPreference
 import io.github.cidy02.kudos.core.model.CoverArtResolution
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.search.LocalTagSearch
 import io.github.cidy02.kudos.search.SearchSubjectField
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
-import io.github.cidy02.kudos.ui.subject.SubjectChip
-import io.github.cidy02.kudos.ui.subject.SubjectChipStyle
+import io.github.cidy02.kudos.ui.subject.SectionRuleHeader
 import io.github.cidy02.kudos.ui.subject.SubjectFieldLabel
 import io.github.cidy02.kudos.ui.subject.SubjectFormRow
 import io.github.cidy02.kudos.ui.subject.SubjectMetrics
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
-import io.github.cidy02.kudos.ui.subject.SubjectStatCell
-import io.github.cidy02.kudos.ui.subject.SubjectStatStrip
-import io.github.cidy02.kudos.ui.subject.compactCount
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.ui.subject.subjectPanel
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.text.NumberFormat
 
 /**
- * Artboard 1a's Summary section (`WorkDetailOverviewSections.swift:33`).
- * 16sp serif font, 25.6sp line-height (CSS 1.6), and 8-line collapse.
+ * Version E's Summary section (`WorkDetailOverviewSections.swift`): sans-serif body clamped to
+ * 3 lines with `More` / `Less` shown only when the 3-line layout actually truncates, plus an
+ * inline `Notes` button opening the work on AO3 when `ao3WorkId != null`.
  */
 @Composable
 fun WorkDetailSummarySection(
     summary: String,
     palette: SubjectPalette,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ao3WorkId: Long? = null,
+    onOpenNotes: (() -> Unit)? = null
 ) {
     if (summary.isBlank()) return
     val tokens = LocalKudosTokens.current
-    var expanded by remember { mutableStateOf(false) }
-    val collapses = summary.length > 600
+    val uriHandler = LocalUriHandler.current
+    var expanded by remember(summary) { mutableStateOf(false) }
+    var truncated by remember(summary) { mutableStateOf(false) }
+    val notesAction = onOpenNotes ?: ao3WorkId?.let { id ->
+        { uriHandler.openUri("https://archiveofourown.org/works/$id") }
+    }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = modifier.fillMaxWidth()
     ) {
-        Text(
-            text = summary,
-            fontFamily = FontFamily.Serif,
-            fontSize = 16.sp,
-            lineHeight = 25.6.sp,
-            color = tokens.primaryInk.copy(alpha = 0.82f),
-            maxLines = if (collapses && !expanded) 8 else Int.MAX_VALUE,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.animateContentSize()
-        )
-        if (collapses) {
+        SectionRuleHeader(title = "Summary", modifier = Modifier.semantics { heading() })
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = SubjectMetrics.gutter)
+                .padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             Text(
-                text = if (expanded) "Show Less" else "Show More",
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.controlInk,
-                modifier = Modifier
-                    .semantics { contentDescription = if (expanded) "Show less summary" else "Show more summary" }
-                    .clickable { expanded = !expanded }
+                text = summary,
+                fontSize = 17.sp,
+                lineHeight = 22.sp,
+                color = tokens.primaryInk,
+                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    truncated = if (expanded) {
+                        result.lineCount > 3 || result.hasVisualOverflow
+                    } else {
+                        result.hasVisualOverflow
+                    }
+                },
+                modifier = Modifier.animateContentSize()
             )
+            if (truncated || notesAction != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (truncated) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = if (expanded) "Collapse summary" else "Expand summary"
+                                ) { expanded = !expanded }
+                                .padding(horizontal = 2.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = if (expanded) "Less" else "More",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.controlInk
+                            )
+                        }
+                    }
+                    if (truncated && notesAction != null) {
+                        Text(
+                            text = "·",
+                            fontSize = 15.5.sp,
+                            color = tokens.secondaryInk,
+                            modifier = Modifier.clearAndSetSemantics {}
+                        )
+                    }
+                    if (notesAction != null) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Opens this work on AO3, where the author's notes are"
+                                ) { notesAction() }
+                                .padding(horizontal = 2.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = "Notes",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.controlInk
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 /**
- * Artboard 1a's ON AO3 chips (`WorkDetailAO3Actions.swift:15`).
- * Four archive actions: Kudos, Subscribe, Bookmark, Mark for Later.
+ * Pure Version E disclosure digest helpers (`WorkDetailOverviewSections.swift`).
  */
-@OptIn(ExperimentalLayoutApi::class)
+object WorkDetailDisclosure {
+    fun tagsDigest(relationships: Int, characters: Int, additional: Int): String {
+        val parts = buildList {
+            if (relationships > 0) {
+                add("$relationships relationship${if (relationships == 1) "" else "s"}")
+            }
+            if (characters > 0) {
+                add("$characters character${if (characters == 1) "" else "s"}")
+            }
+            if (additional > 0) {
+                add("$additional more")
+            }
+        }
+        return if (parts.isEmpty()) "No AO3 tags" else parts.joinToString(" · ")
+    }
+
+    /** Device only knows downloaded parts, so Series claims no total work or word count. */
+    fun seriesDigest(title: String, position: Int): String =
+        if (position > 0) "$title · part $position" else title
+}
+
+/** Round-trip tag link encoding matching iOS `WorkDetailTagLink`. */
+object WorkDetailTagLink {
+    const val SCHEME = "kudos-tag"
+
+    fun url(tag: String): String =
+        "$SCHEME:${URLEncoder.encode(tag, "UTF-8").replace("+", "%20")}"
+
+    fun tagFromUrl(url: String): String? {
+        if (!url.startsWith("$SCHEME:")) return null
+        return runCatching { URLDecoder.decode(url.removePrefix("$SCHEME:"), "UTF-8") }.getOrNull()
+    }
+
+    fun joinedText(tags: List<String>): String = tags.joinToString(", ")
+}
+
 @Composable
-fun WorkDetailAo3ActionChips(
-    kudosCount: Int?,
-    hasGivenKudos: Boolean,
-    isSubscribed: Boolean?,
-    isBookmarked: Boolean,
-    isWorking: Boolean,
-    palette: SubjectPalette,
-    onKudos: () -> Unit,
-    onSubscribe: () -> Unit,
-    onBookmark: () -> Unit,
-    onMarkForLater: () -> Unit,
+fun WorkDetailDisclosureHeader(
+    title: String,
+    digest: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val kudosLabel = if (kudosCount != null && kudosCount > 0) {
-        "Kudos · ${HomeFacts.compactFigure(kudosCount)}"
-    } else {
-        "Kudos"
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
-    ) {
-        SubjectFieldLabel(text = "ON AO3")
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    val tokens = LocalKudosTokens.current
+    val accessible = isAccessibilityFontScale()
+    Column(modifier = modifier.fillMaxWidth()) {
+        SubjectRowSeparator(inset = 0.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 52.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (expanded) "Collapse $title" else "Expand $title",
+                    onClick = onToggle
+                )
+                .padding(vertical = 8.dp)
+                .clearAndSetSemantics {
+                    heading()
+                    contentDescription = "$title, $digest"
+                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                },
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            SubjectChip(
-                text = kudosLabel,
-                style = if (hasGivenKudos) SubjectChipStyle.Tinted else SubjectChipStyle.Neutral,
-                leadingIcon = if (hasGivenKudos) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                palette = palette,
-                modifier = Modifier.clickable(enabled = !isWorking, onClick = onKudos)
-            )
-
-            val subscribed = isSubscribed == true
-            SubjectChip(
-                text = if (subscribed) "Subscribed" else "Subscribe",
-                style = if (subscribed) SubjectChipStyle.Tinted else SubjectChipStyle.Neutral,
-                leadingIcon = if (subscribed) Icons.Outlined.NotificationsOff else Icons.Outlined.Notifications,
-                palette = palette,
-                modifier = Modifier.clickable(enabled = !isWorking, onClick = onSubscribe)
-            )
-
-            SubjectChip(
-                text = if (isBookmarked) "Edit Bookmark" else "Bookmark",
-                style = if (isBookmarked) SubjectChipStyle.Tinted else SubjectChipStyle.Neutral,
-                leadingIcon = if (isBookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                palette = palette,
-                modifier = Modifier.clickable(enabled = !isWorking, onClick = onBookmark)
-            )
-
-            SubjectChip(
-                text = "Mark for Later",
-                style = SubjectChipStyle.Neutral,
-                leadingIcon = Icons.Outlined.Schedule,
-                palette = palette,
-                modifier = Modifier.clickable(enabled = !isWorking, onClick = onMarkForLater)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.primaryInk
+                )
+                Text(
+                    text = digest,
+                    fontSize = 12.5.sp,
+                    color = tokens.secondaryInk,
+                    maxLines = if (accessible) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = tokens.secondaryInk,
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(if (expanded) 180f else 0f)
             )
         }
     }
 }
 
 /**
- * Artboard 1a's tag clusters (`WorkDetailSections.swift:12`).
- * Categorized AO3 tags. Exactly one cluster — Relationships — is tinted.
+ * Version E's Tags section (`WorkDetailSections.swift`): collapsible with persisted app-wide
+ * state, opening to AO3-style rows (grey category label column + comma-separated inline links).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkDetailTagSections(
     warnings: List<String>,
@@ -202,72 +296,117 @@ fun WorkDetailTagSections(
     freeforms: List<String>,
     palette: SubjectPalette,
     modifier: Modifier = Modifier,
-    hasAo3WorkId: Boolean = true
+    hasAo3WorkId: Boolean = true,
+    flatTags: List<String> = emptyList(),
+    expanded: Boolean = true,
+    onToggleExpanded: (() -> Unit)? = null
 ) {
     val searchTag = LocalTagSearch.current
     val tokens = LocalKudosTokens.current
 
-    data class TagCluster(
+    data class TagGroup(
         val title: String,
         val tags: List<String>,
-        val field: SearchSubjectField,
-        val isTinted: Boolean = false
+        val field: SearchSubjectField
     )
 
-    val clusters = listOf(
-        TagCluster("Archive Warnings", warnings, SearchSubjectField.WARNING),
-        TagCluster("Fandoms", fandoms, SearchSubjectField.FANDOM),
-        TagCluster("Relationships", relationships, SearchSubjectField.RELATIONSHIP, isTinted = true),
-        TagCluster("Characters", characters, SearchSubjectField.CHARACTER),
-        TagCluster("Additional Tags", freeforms, SearchSubjectField.FREEFORM)
+    val categorized = listOf(
+        TagGroup("Relationships", relationships, SearchSubjectField.RELATIONSHIP),
+        TagGroup("Characters", characters, SearchSubjectField.CHARACTER),
+        TagGroup("Additional tags", freeforms, SearchSubjectField.FREEFORM),
+        TagGroup("Warnings", warnings, SearchSubjectField.WARNING),
+        TagGroup("Fandoms", fandoms, SearchSubjectField.FANDOM)
     ).filter { it.tags.isNotEmpty() }
 
-    if (clusters.isEmpty()) {
-        Text(
-            text = noWorkTagsMessage(hasAo3WorkId),
-            color = tokens.secondaryInk,
-            fontSize = 15.sp,
-            modifier = modifier.fillMaxWidth().padding(horizontal = SubjectMetrics.panelGutter)
-        )
-        return
+    val groups = when {
+        categorized.isNotEmpty() -> categorized
+        flatTags.isNotEmpty() -> listOf(TagGroup("Tags", flatTags, SearchSubjectField.FREEFORM))
+        else -> emptyList()
+    }
+
+    val baseDigest = WorkDetailDisclosure.tagsDigest(
+        relationships = relationships.size,
+        characters = characters.size,
+        additional = freeforms.size
+    )
+    val totalTags = groups.sumOf { it.tags.size }
+    val digest = if (baseDigest == "No AO3 tags" && totalTags > 0) {
+        "$totalTags tag${if (totalTags == 1) "" else "s"}"
+    } else {
+        baseDigest
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+            .padding(horizontal = SubjectMetrics.gutter)
     ) {
-        clusters.forEachIndexed { index, cluster ->
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SubjectFieldLabel(text = cluster.title)
-                    if (cluster.tags.size > 4) {
-                        Text(
-                            text = "${cluster.tags.size}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = tokens.tertiaryInk
-                        )
-                    }
-                }
+        if (onToggleExpanded != null) {
+            WorkDetailDisclosureHeader(
+                title = "Tags",
+                digest = digest,
+                expanded = expanded,
+                onToggle = onToggleExpanded
+            )
+        }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+        if (expanded) {
+            if (groups.isEmpty()) {
+                Text(
+                    text = noWorkTagsMessage(hasAo3WorkId),
+                    color = tokens.secondaryInk,
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (onToggleExpanded != null) 2.dp else 0.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    cluster.tags.forEach { tag ->
-                        SubjectChip(
-                            text = tag,
-                            style = if (cluster.isTinted) SubjectChipStyle.Tinted else SubjectChipStyle.Neutral,
-                            palette = palette,
-                            modifier = Modifier.clickable(onClickLabel = "search AO3 for works with this tag") {
-                                searchTag(cluster.field, tag)
+                    groups.forEach { group ->
+                        val annotated = buildAnnotatedString {
+                            val linkStyles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = palette.controlInk,
+                                    fontWeight = FontWeight.Normal
+                                )
+                            )
+                            group.tags.forEachIndexed { index, tag ->
+                                if (index > 0) append(", ")
+                                withLink(
+                                    LinkAnnotation.Clickable(
+                                        tag = WorkDetailTagLink.url(tag),
+                                        styles = linkStyles
+                                    ) {
+                                        searchTag(group.field, tag)
+                                    }
+                                ) {
+                                    append(tag)
+                                }
                             }
-                        )
+                        }
+
+                        // The group's name on its own line, its tags below at full width (owner,
+                        // 2026-11-16: "below - not next to - their header"), as on iOS.
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = group.title,
+                                fontSize = 13.sp,
+                                color = tokens.secondaryInk,
+                                modifier = Modifier.padding(top = 1.dp).semantics { heading() }
+                            )
+                            Text(
+                                text = annotated,
+                                fontSize = 15.sp,
+                                lineHeight = 21.sp,
+                                color = tokens.secondaryInk
+                            )
+                        }
                     }
                 }
             }
@@ -282,205 +421,75 @@ internal fun noWorkTagsMessage(hasAo3WorkId: Boolean): String = if (hasAo3WorkId
 }
 
 /**
- * Artboard 1a's grouped facts card (`WorkDetailFactsSections.swift:24`).
- * Outlined, unfilled panel on the wash with Series, Headline facts, and Published date.
- */
-@Composable
-fun WorkDetailFactsCard(
-    seriesTitle: String,
-    seriesPosition: Int,
-    seriesUrl: String,
-    language: String,
-    wordCount: Int,
-    updatedDate: String,
-    publishedDate: String,
-    modifier: Modifier = Modifier,
-    onOpenSeries: (String) -> Unit = {}
-) {
-    val hasSeries = seriesTitle.isNotBlank()
-    val headlineSegments = buildList {
-        if (language.isNotBlank()) add(language)
-        if (wordCount > 0) add("${NumberFormat.getIntegerInstance().format(wordCount)} words")
-    }
-    val hasHeadline = headlineSegments.isNotEmpty()
-    val hasPublished = publishedDate.isNotBlank()
-
-    if (!hasSeries && !hasHeadline && !hasPublished) return
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter)
-            .subjectPanel(cornerRadius = 16.dp, isFilled = false)
-    ) {
-        var needsDivider = false
-
-        if (hasSeries) {
-            val partText = if (seriesPosition > 0) "Part $seriesPosition" else "Series"
-            SubjectFormRow(
-                label = seriesTitle,
-                value = partText,
-                showsDisclosure = seriesUrl.isNotBlank(),
-                onClick = if (seriesUrl.isNotBlank()) {
-                    { onOpenSeries(seriesUrl) }
-                } else null
-            )
-            needsDivider = true
-        }
-
-        if (hasHeadline) {
-            if (needsDivider) SubjectRowSeparator(inset = 0.dp)
-            val updatedValue = if (updatedDate.isNotBlank()) "upd ${WorkDetailDates.displayDate(updatedDate)}" else null
-            SubjectFormRow(
-                label = headlineSegments.joinToString(" · "),
-                value = updatedValue
-            )
-            needsDivider = true
-        }
-
-        if (hasPublished) {
-            if (needsDivider) SubjectRowSeparator(inset = 0.dp)
-            SubjectFormRow(
-                label = "Published",
-                value = WorkDetailDates.displayDate(publishedDate)
-            )
-        }
-    }
-}
-
-/**
- * Artboard 1a's archive stats strip (`WorkDetailFactsSections.swift:128`).
- * Kudos, Comments (accented, opens discussion), Bookmarks, Hits.
- */
-@Composable
-fun WorkDetailArchiveStatsStrip(
-    kudosCount: Int?,
-    commentsCount: Int?,
-    bookmarksCount: Int?,
-    hitsCount: Int?,
-    palette: SubjectPalette,
-    hasAO3Work: Boolean,
-    modifier: Modifier = Modifier,
-    onComments: () -> Unit = {}
-) {
-    val cells = buildList {
-        if (kudosCount != null) {
-            add(
-                SubjectStatCell(
-                    value = kudosCount.compactCount(),
-                    label = "Kudos"
-                )
-            )
-        }
-        // iOS: only an AO3 work gets the accented, tappable cell ("—" when unknown).
-        if (hasAO3Work) {
-            add(
-                SubjectStatCell(
-                    value = commentsCount?.compactCount() ?: "—",
-                    label = "Comments",
-                    isHighlighted = true,
-                    onClick = onComments
-                )
-            )
-        } else if (commentsCount != null) {
-            add(SubjectStatCell(value = commentsCount.compactCount(), label = "Comments"))
-        }
-        if (bookmarksCount != null) {
-            add(
-                SubjectStatCell(
-                    value = bookmarksCount.compactCount(),
-                    label = "Bookmarks"
-                )
-            )
-        }
-        if (hitsCount != null) {
-            add(
-                SubjectStatCell(
-                    value = hitsCount.compactCount(),
-                    label = "Hits"
-                )
-            )
-        }
-    }
-
-    if (cells.isEmpty()) return
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter)
-    ) {
-        SubjectStatStrip(cells = cells, palette = palette)
-    }
-}
-
-/**
- * Artboard 1a's Comments section (`WorkDetailSections.swift:122`).
- * Form rows linking to All comments, Chapter comments, and Write a comment.
+ * Board 19's single Comments row (`WorkDetailSections.swift`): opens the native Comments screen
+ * (which provides By Chapter filtering and Write a comment without loading comments up front).
  */
 @Composable
 fun WorkDetailCommentsSection(
     commentsCount: Int?,
-    chapters: String,
     modifier: Modifier = Modifier,
-    onAllComments: () -> Unit,
-    onChapterComments: () -> Unit,
-    onWriteComment: () -> Unit
+    onComments: () -> Unit
 ) {
     val tokens = LocalKudosTokens.current
-    val hasMultipleChapters = chapters.contains('/') || (chapters.toIntOrNull() ?: 1) > 1
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
-    ) {
-        SubjectFieldLabel(text = "COMMENTS")
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .subjectPanel(cornerRadius = 14.dp)
-        ) {
-            SubjectFormRow(
-                label = "All comments",
-                value = commentsCount?.compactCount() ?: "",
-                showsDisclosure = true,
-                onClick = onAllComments
-            )
-
-            if (hasMultipleChapters) {
-                SubjectRowSeparator(inset = 14.dp)
-                SubjectFormRow(
-                    label = "Chapter comments",
-                    value = "",
-                    showsDisclosure = true,
-                    onClick = onChapterComments
-                )
-            }
-
-            SubjectRowSeparator(inset = 14.dp)
-            SubjectFormRow(
-                label = "Write a comment",
-                value = "",
-                showsDisclosure = true,
-                onClick = onWriteComment
+    val countText = commentsCount?.let { NumberFormat.getIntegerInstance().format(it) }
+    val accessible = isAccessibilityFontScale()
+    val title: @Composable () -> Unit = {
+        Text("Comments", fontSize = 17.sp, color = tokens.primaryInk)
+    }
+    val count: @Composable () -> Unit = {
+        countText?.let {
+            Text(
+                text = it,
+                fontSize = 17.sp,
+                color = tokens.secondaryInk,
+                style = TextStyle(fontFeatureSettings = "tnum")
             )
         }
-
-        Text(
-            text = "Comments load only when you open them.",
-            fontSize = 12.sp,
-            color = tokens.secondaryInk
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = SubjectMetrics.gutter)
+            .subjectPanel(cornerRadius = SubjectMetrics.panelRadius)
+            .clip(RoundedCornerShape(SubjectMetrics.panelRadius))
+            .defaultMinSize(minHeight = 52.dp)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Open comments",
+                onClick = onComments
+            )
+            .clearAndSetSemantics {
+                contentDescription = if (countText == null) "Comments" else "Comments, $countText"
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.ChatBubbleOutline,
+            contentDescription = null,
+            tint = tokens.accentInk,
+            modifier = Modifier.size(20.dp)
+        )
+        if (accessible) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                title()
+                count()
+            }
+        } else {
+            Box(Modifier.weight(1f)) { title() }
+            count()
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = tokens.tertiaryInk,
+            modifier = Modifier.size(16.dp)
         )
     }
 }
 
-/**
- * Artboard 1a's page outline buttons (`WorkDetailFactsSections.swift:182`).
- * "Mark as Finished" / "Mark as Still Reading", and "Open on AO3".
- */
+/** Retained for [io.github.cidy02.kudos.reader.ReaderFanMenuUiTest]. */
 @Composable
 fun WorkDetailPageActions(
     isFinished: Boolean,
@@ -548,7 +557,8 @@ fun WorkDetailOutlineButton(
 }
 
 /**
- * Artboard 1a's Series section (`WorkDetailOverviewSections.swift:145`).
+ * Version E's collapsible Series section (`WorkDetailOverviewSections.swift`).
+ * Digest claims only `<series> · part N`; the device lists only downloaded works it knows.
  */
 @Composable
 fun WorkDetailSeriesSection(
@@ -556,6 +566,10 @@ fun WorkDetailSeriesSection(
     seriesPosition: Int,
     seriesUrl: String,
     queuingSeries: Boolean,
+    currentWorkTitle: String = "",
+    hasLocalWork: Boolean = true,
+    expanded: Boolean = true,
+    onToggleExpanded: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onDownloadSeries: () -> Unit,
     onOpenSeries: (String) -> Unit,
@@ -567,62 +581,138 @@ fun WorkDetailSeriesSection(
     if (seriesTitle.isBlank()) return
     val tokens = LocalKudosTokens.current
 
+    data class SeriesEntry(
+        val id: String,
+        val position: Int,
+        val title: String,
+        val work: SavedWork?
+    )
+
+    val sortedEntries = remember(localWorks, seriesPosition, currentWorkTitle) {
+        val raw = buildList {
+            localWorks.forEach { add(SeriesEntry(it.id, it.seriesPosition, it.title, it)) }
+            add(SeriesEntry("current", seriesPosition, currentWorkTitle.ifBlank { seriesTitle }, null))
+        }
+        raw.withIndex()
+            .sortedWith(
+                compareBy<IndexedValue<SeriesEntry>>(
+                    { if (it.value.position > 0) it.value.position else Int.MAX_VALUE },
+                    { it.index }
+                )
+            )
+            .map { it.value }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
+            .padding(horizontal = SubjectMetrics.gutter)
     ) {
-        SubjectFieldLabel(text = "SERIES")
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .subjectPanel(cornerRadius = 14.dp)
-        ) {
-            val partText = if (seriesPosition > 0) "Part $seriesPosition" else ""
-            SubjectFormRow(
-                label = seriesTitle,
-                value = partText
+        if (onToggleExpanded != null) {
+            WorkDetailDisclosureHeader(
+                title = "Series",
+                digest = WorkDetailDisclosure.seriesDigest(seriesTitle, seriesPosition),
+                expanded = expanded,
+                onToggle = onToggleExpanded
             )
-
-            localWorks.forEach { work ->
-                val obscured = isObscured(work)
-                SubjectRowSeparator(inset = 14.dp)
-                SubjectFormRow(
-                    label = if (obscured) "Hidden mature work" else
-                        (if (work.seriesPosition > 0) "${work.seriesPosition}. " else "") + work.title,
-                    onClick = { if (obscured) onReveal(work) else onOpenLocalWork(work.id) }
-                )
-            }
-
-            if (seriesUrl.isNotBlank()) {
-                SubjectRowSeparator(inset = 14.dp)
-                SubjectFormRow(
-                    label = if (queuingSeries) "Fetching series…" else "Download Whole Series",
-                    value = null,
-                    showsDisclosure = false,
-                    onClick = onDownloadSeries,
-                    trailing = if (queuingSeries) {
-                        { CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp) }
-                    } else null
-                )
-
-                SubjectRowSeparator(inset = 14.dp)
-                SubjectFormRow(
-                    label = "View Full Series on AO3",
-                    value = null,
-                    showsDisclosure = true,
-                    onClick = { onOpenSeries(seriesUrl) }
-                )
-            }
         }
 
-        Text(
-            text = "When you download more works from this series, they will appear here.",
-            fontSize = 12.sp,
-            color = tokens.secondaryInk
-        )
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .subjectPanel(cornerRadius = 14.dp)
+                ) {
+                    val opensSeries = seriesUrl.isNotBlank()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .then(if (opensSeries) Modifier.clickable(
+                                role = Role.Button, onClick = { onOpenSeries(seriesUrl) }
+                            ) else Modifier.semantics(mergeDescendants = true) {})
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(seriesTitle, fontSize = 17.sp, color = tokens.primaryInk)
+                            if (seriesPosition > 0) {
+                                Text("Part $seriesPosition", fontSize = 13.sp, color = tokens.secondaryInk)
+                            }
+                        }
+                        if (opensSeries) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = tokens.tertiaryInk,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    sortedEntries.forEach { entry ->
+                        SubjectRowSeparator(inset = 14.dp)
+                        val numberPrefix = if (entry.position > 0) "${entry.position}. " else ""
+                        val other = entry.work
+                        if (other == null) {
+                            SubjectFormRow(
+                                label = numberPrefix + entry.title,
+                                value = "This work"
+                            )
+                        } else {
+                            val obscured = isObscured(other)
+                            SubjectFormRow(
+                                label = if (obscured) "Hidden mature work" else numberPrefix + other.title,
+                                showsDisclosure = !obscured,
+                                onClick = { if (obscured) onReveal(other) else onOpenLocalWork(other.id) }
+                            )
+                        }
+                    }
+
+                    if (seriesUrl.isNotBlank()) {
+                        if (hasLocalWork) {
+                            SubjectRowSeparator(inset = 14.dp)
+                            SubjectFormRow(
+                                label = if (queuingSeries) "Fetching series…" else "Download Whole Series",
+                                value = null,
+                                showsDisclosure = false,
+                                onClick = onDownloadSeries.takeUnless { queuingSeries },
+                                leadingIcon = Icons.Outlined.DownloadForOffline,
+                                statusInk = tokens.accentInk,
+                                trailing = if (queuingSeries) {
+                                    { CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp) }
+                                } else null
+                            )
+                        }
+
+                        SubjectRowSeparator(inset = 14.dp)
+                        SubjectFormRow(
+                            label = "View Full Series on AO3",
+                            value = null,
+                            showsDisclosure = false,
+                            onClick = { onOpenSeries(seriesUrl) },
+                            leadingIcon = Icons.Outlined.OpenInBrowser,
+                            statusInk = tokens.accentInk
+                        )
+                    }
+                }
+
+                if (hasLocalWork && localWorks.isEmpty()) {
+                    Text(
+                        text = "When you download more works from this series, they will appear here.",
+                        fontSize = 12.sp,
+                        color = tokens.secondaryInk
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -721,65 +811,167 @@ fun WorkDetailCoverSection(
 }
 
 /**
- * Artboard 1a's My copy row (`WorkDetailFactsSections.swift:252`).
- * Smartphone icon, "My copy", summary subtitle, and chevron into local details sheet.
+ * Version E's collapsible My copy section (`WorkDetailFactsSections.swift`):
+ * two-column compact cells (single-column at accessibility sizes) without the repeated Progress
+ * row, plus `"Storage and History"` opening the My copy detail sheet.
  */
 @Composable
-fun WorkDetailMyCopyRow(
+fun WorkDetailMyCopySection(
+    cells: List<WorkDetailPresentation.MyCopyRow>,
     summary: String,
-    onClick: () -> Unit,
+    palette: SubjectPalette,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onCellAction: (WorkDetailPresentation.MyCopyKind) -> Unit,
+    onOpenSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalKudosTokens.current
+    val accessible = isAccessibilityFontScale()
+    val storageCell = WorkDetailPresentation.MyCopyRow(
+        kind = WorkDetailPresentation.MyCopyKind.File,
+        label = "Storage and History",
+        value = "View details",
+        action = null
+    )
+    val allItems = cells.map { it to { onCellAction(it.kind) } } + listOf(storageCell to onOpenSheet)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SubjectMetrics.panelGutter)
-            .subjectPanel(cornerRadius = 14.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .semantics { contentDescription = "My copy: $summary" }
+            .padding(horizontal = SubjectMetrics.gutter)
+    ) {
+        WorkDetailDisclosureHeader(
+            title = "My copy",
+            digest = "Private to this device",
+            expanded = expanded,
+            onToggle = onToggleExpanded
+        )
+
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (accessible) {
+                    allItems.forEachIndexed { index, (cell, action) ->
+                        val isStorage = index == allItems.lastIndex
+                        WorkDetailMyCopyCell(
+                            cell = cell,
+                            palette = palette,
+                            accessible = true,
+                            tokensFill = tokens.glassFill(0.09),
+                            primaryInk = tokens.primaryInk,
+                            secondaryInk = tokens.secondaryInk,
+                            onClick = if (isStorage || cell.action != null) action else null,
+                            accessibilityOverride = if (isStorage) "Storage and History, $summary" else null
+                        )
+                    }
+                } else {
+                    allItems.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { (cell, action) ->
+                                val isStorage = cell === storageCell
+                                WorkDetailMyCopyCell(
+                                    cell = cell,
+                                    palette = palette,
+                                    accessible = false,
+                                    tokensFill = tokens.glassFill(0.09),
+                                    primaryInk = tokens.primaryInk,
+                                    secondaryInk = tokens.secondaryInk,
+                                    onClick = if (isStorage || cell.action != null) action else null,
+                                    accessibilityOverride = if (isStorage) "Storage and History, $summary" else null,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkDetailMyCopyCell(
+    cell: WorkDetailPresentation.MyCopyRow,
+    palette: SubjectPalette,
+    accessible: Boolean,
+    tokensFill: Color,
+    primaryInk: Color,
+    secondaryInk: Color,
+    onClick: (() -> Unit)?,
+    accessibilityOverride: String?,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val baseModifier = modifier
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = 56.dp)
+        .clip(shape)
+        .background(tokensFill, shape)
+        .then(
+            if (onClick != null) {
+                Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = cell.action?.let { "${it.title} ${cell.label.lowercase()}" },
+                    onClick = onClick
+                )
+            } else {
+                Modifier
+            }
+        )
+        .padding(horizontal = 12.dp, vertical = 8.dp)
+        .let { mod ->
+            if (accessibilityOverride != null) {
+                mod.clearAndSetSemantics { contentDescription = accessibilityOverride }
+            } else {
+                mod.semantics(mergeDescendants = true) {}
+            }
+        }
+
+    Column(
+        modifier = baseModifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Smartphone,
-                contentDescription = null,
-                tint = tokens.secondaryInk,
-                modifier = Modifier.size(20.dp)
+            Text(
+                text = cell.label,
+                fontSize = 12.sp,
+                color = secondaryInk,
+                maxLines = if (accessible) Int.MAX_VALUE else 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+            cell.action?.let { action ->
                 Text(
-                    text = "My copy",
-                    fontSize = 15.sp,
+                    text = action.title,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = tokens.primaryInk,
+                    color = palette.controlInk,
                     maxLines = 1
                 )
-                Text(
-                    text = summary,
-                    fontSize = 12.sp,
-                    color = tokens.secondaryInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
-
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = tokens.secondaryInk.copy(alpha = 0.7f),
-                modifier = Modifier.size(16.dp)
-            )
         }
+        Text(
+            text = cell.value,
+            fontSize = 14.5.sp,
+            color = primaryInk,
+            maxLines = if (accessible) Int.MAX_VALUE else 1,
+            overflow = TextOverflow.MiddleEllipsis
+        )
     }
 }
 

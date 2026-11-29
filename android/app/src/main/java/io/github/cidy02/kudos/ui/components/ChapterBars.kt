@@ -315,70 +315,46 @@ object ChapterBarGeometry {
         }
 
         fun usable(values: List<Double>?): List<Double>? =
-            values?.takeIf { it.size == safePosted && safePosted > 0 && it.all { v -> v > 0.0 } }
+            values?.takeIf { it.size == safePosted && safePosted > 0 && it.all { v -> v.isFinite() && v > 0.0 } }
 
         val known = usable(weights)
-        val postedWeights = List(safePosted) { known?.get(it) ?: 1.0 }
         val drawn = usable(heights) ?: known
-        val postedHeights = List(safePosted) { drawn?.get(it) ?: 1.0 }
-        val unpostedHeight = drawn?.let { it.sum() / it.size.toDouble() } ?: 1.0
-        val fresh = min(max(0, newChapterCount), safePosted)
+        val unpostedHeight = drawn?.average() ?: 1.0
+        val fresh = newChapterCount.coerceIn(0, safePosted)
         val freshStart = safePosted - fresh
 
-        val chapterRoles: List<ChapterBarRole>
-        val chapterFills: List<Double>
-        val readCount: Int
-        if (read != null) {
-            val clampedRead = if (isFinished) safePosted else min(max(0, read), safePosted)
-            val inChapter = if (clampedRead >= safePosted) 0.0 else min(max(chapterProgress, 0.0), 1.0)
-            val roles = ArrayList<ChapterBarRole>(safePosted)
-            val fills = ArrayList<Double>(safePosted)
-            for (index in 0 until safePosted) {
-                if (index < clampedRead) {
-                    roles.add(ChapterBarRole.Read)
-                    fills.add(1.0)
-                } else if (index == clampedRead && inChapter >= 1.0 - 0.000_001) {
-                    roles.add(ChapterBarRole.Read)
-                    fills.add(1.0)
-                } else if (index == clampedRead && inChapter > 0.000_001) {
-                    roles.add(ChapterBarRole.Current(inChapter))
-                    fills.add(inChapter)
-                } else {
-                    roles.add(ChapterBarRole.PostedUnread)
-                    fills.add(0.0)
+        // Keep the real chapter counts. An AO3 total (posted or planned) can be huge,
+        // so an unweighted plan must never allocate or visit each individual chapter.
+        val fraction = if (isFinished) 1.0 else progress?.coerceIn(0.0, 1.0)
+        val (readCount, partial) = when {
+            isFinished -> safePosted to 0.0
+            read != null -> {
+                val countRead = read.coerceIn(0, safePosted)
+                val fill = chapterProgress.coerceIn(0.0, 1.0)
+                when {
+                    countRead == safePosted -> countRead to 0.0
+                    fill >= 1.0 - 0.000_001 -> (countRead + 1) to 0.0
+                    fill > 0.000_001 -> countRead to fill
+                    else -> countRead to 0.0
                 }
             }
-            chapterRoles = roles
-            chapterFills = fills
-            readCount = roles.count { it is ChapterBarRole.Read }
-        } else {
-            val totalWeight = postedWeights.sum()
-            val fraction: Double? = if (isFinished) 1.0 else progress?.let { min(max(it, 0.0), 1.0) }
-            var remaining = (fraction ?: 0.0) * totalWeight
-            val roles = ArrayList<ChapterBarRole>(safePosted)
-            val fills = ArrayList<Double>(safePosted)
-            for (index in 0 until safePosted) {
-                val span = postedWeights[index]
-                if (fraction == null || fraction == 0.0) {
-                    roles.add(ChapterBarRole.PostedUnread)
-                    fills.add(0.0)
-                } else if (remaining >= span - 0.000_001) {
-                    roles.add(ChapterBarRole.Read)
-                    fills.add(1.0)
-                    remaining -= span
-                } else if (remaining > 0.000_001) {
-                    val fill = remaining / span
-                    roles.add(ChapterBarRole.Current(fill))
-                    fills.add(fill)
-                    remaining = 0.0
-                } else {
-                    roles.add(ChapterBarRole.PostedUnread)
-                    fills.add(0.0)
-                }
+            fraction == null || fraction == 0.0 -> 0 to 0.0
+            known == null -> {
+                val position = fraction * safePosted
+                val countRead = (position + 0.000_001).toInt().coerceAtMost(safePosted)
+                countRead to (position - countRead).coerceAtLeast(0.0)
             }
-            chapterRoles = roles
-            chapterFills = fills
-            readCount = roles.count { it is ChapterBarRole.Read }
+            else -> {
+                var remaining = fraction * known.sum()
+                var countRead = 0
+                while (countRead < safePosted && remaining >= known[countRead] - 0.000_001) {
+                    remaining -= known[countRead++]
+                }
+                val fill = if (countRead < safePosted && remaining > 0.000_001) {
+                    remaining / known[countRead]
+                } else 0.0
+                countRead to fill
+            }
         }
 
         if (total == 1 && safePosted == 1) {
@@ -424,51 +400,34 @@ object ChapterBarGeometry {
             }
             else -> scale.defaultFit
         }
-        val chaptersPerBar = max(1, ceil(count.toDouble() / resolvedFit.toDouble()).toInt())
-        val bars: List<ChapterBarItem> = if (chaptersPerBar == 1) {
-            List(count) { index ->
-                if (index >= safePosted) {
-                    ChapterBarItem(role = ChapterBarRole.NotPosted, weight = unpostedHeight)
+        val chaptersPerBar = ceil(count.toDouble() / resolvedFit.coerceAtMost(128)).toInt()
+        val barCount = ((count.toLong() + chaptersPerBar - 1) / chaptersPerBar).toInt()
+        val bars = List(barCount) { group ->
+            val from = group * chaptersPerBar
+            val liveEnd = min(from.toLong() + chaptersPerBar, safePosted.toLong()).toInt()
+            val live = liveEnd - from
+            if (live <= 0) {
+                ChapterBarItem(ChapterBarRole.NotPosted, unpostedHeight)
+            } else {
+                val weight = drawn?.let { values ->
+                    (from until liveEnd).sumOf { values[it] } / live
+                } ?: 1.0
+                val freshCount = (liveEnd - max(from, freshStart)).coerceAtLeast(0)
+                val role = if (freshCount == live) {
+                    ChapterBarRole.NewChapter
                 } else {
-                    val weight = postedHeights[index]
-                    if (index >= freshStart && fresh > 0) {
-                        ChapterBarItem(role = ChapterBarRole.NewChapter, weight = weight)
-                    } else {
-                        ChapterBarItem(role = chapterRoles[index], weight = weight)
+                    val ordinaryEnd = min(liveEnd, freshStart)
+                    val complete = (min(ordinaryEnd, readCount) - from).coerceAtLeast(0)
+                    val inChapter = if (readCount in from until ordinaryEnd) partial else 0.0
+                    val fill = (complete + inChapter + freshCount) / live
+                    when {
+                        fill >= 1.0 - 0.000_001 -> ChapterBarRole.Read
+                        fill > 0.000_001 -> ChapterBarRole.Current(fill)
+                        else -> ChapterBarRole.PostedUnread
                     }
                 }
+                ChapterBarItem(role, weight)
             }
-        } else {
-            val grouped = ArrayList<ChapterBarItem>()
-            var groupIndex = 0
-            while (groupIndex * chaptersPerBar < count) {
-                val from = groupIndex * chaptersPerBar
-                val to = min(count, from + chaptersPerBar)
-                val liveEnd = min(to, safePosted)
-                val live = max(0, liveEnd - from)
-                if (live == 0) {
-                    grouped.add(ChapterBarItem(role = ChapterBarRole.NotPosted, weight = unpostedHeight))
-                } else {
-                    val weight = (from until liveEnd).sumOf { postedHeights[it] } / live.toDouble()
-                    val freshInGroup = if (fresh > 0) (from until liveEnd).count { it >= freshStart } else 0
-                    val role: ChapterBarRole = if (freshInGroup == live) {
-                        ChapterBarRole.NewChapter
-                    } else {
-                        val onSum = (from until liveEnd).sumOf { i ->
-                            if (i >= freshStart && fresh > 0) 1.0 else chapterFills[i]
-                        }
-                        val fill = onSum / live.toDouble()
-                        when {
-                            fill >= 1.0 - 0.000_001 -> ChapterBarRole.Read
-                            fill > 0.000_001 -> ChapterBarRole.Current(fill)
-                            else -> ChapterBarRole.PostedUnread
-                        }
-                    }
-                    grouped.add(ChapterBarItem(role = role, weight = weight))
-                }
-                groupIndex += 1
-            }
-            grouped
         }
 
         val widthForMetrics = if (availableWidth > 0f) availableWidth else scale.defaultAvailableWidth
@@ -576,12 +535,11 @@ object ChapterBarGeometry {
         if (posted <= 0) return 1
         val fraction = min(max(progress, 0.0), 1.0)
         if (fraction >= 1.0) return posted
-        val known = weights?.takeIf { it.size == posted && it.all { w -> w > 0.0 } }
-        val postedWeights = List(posted) { known?.get(it) ?: 1.0 }
-        val total = postedWeights.sum()
-        var remaining = fraction * total
+        val known = weights?.takeIf { it.size == posted && it.all { w -> w.isFinite() && w > 0.0 } }
+            ?: return (fraction * posted + 0.000_001).toInt().coerceIn(0, posted - 1) + 1
+        var remaining = fraction * known.sum()
         for (index in 0 until posted) {
-            val weight = postedWeights[index]
+            val weight = known[index]
             if (remaining < weight - 0.000_001 || index == posted - 1) {
                 return index + 1
             }
@@ -691,8 +649,8 @@ fun ChapterBars(
     if (preview.isEmpty) return
 
     val readColor = if (onGradient) Color.White else tokens.accentInk
-    val faint = tokens.primaryInk.copy(alpha = if (onGradient) 0.28f else 0.14f)
-    val notPostedColor = tokens.primaryInk.copy(alpha = if (onGradient) 0.55f else 0.35f)
+    val faint = if (onGradient) Color.White.copy(alpha = 0.28f) else tokens.primaryInk.copy(alpha = 0.14f)
+    val notPostedColor = if (onGradient) Color.White.copy(alpha = 0.55f) else tokens.primaryInk.copy(alpha = 0.35f)
     val dotColor = if (onGradient) Color.White else tokens.secondaryInk
     val spoken = accessibilityLabel ?: preview.accessibilityLabel
 
@@ -959,8 +917,8 @@ fun ChapterBarsLegend(
     val tokens = LocalKudosTokens.current
     val textColor = if (onGradient) Color.White.copy(alpha = 0.85f) else tokens.secondaryInk
     val readSwatch = if (onGradient) Color.White else tokens.accentInk
-    val postedSwatch = tokens.primaryInk.copy(alpha = if (onGradient) 0.30f else 0.14f)
-    val notPostedColor = tokens.primaryInk.copy(alpha = if (onGradient) 0.65f else 0.40f)
+    val postedSwatch = if (onGradient) Color.White.copy(alpha = 0.30f) else tokens.primaryInk.copy(alpha = 0.14f)
+    val notPostedColor = if (onGradient) Color.White.copy(alpha = 0.65f) else tokens.primaryInk.copy(alpha = 0.40f)
     val dotColor = if (onGradient) Color.White else tokens.secondaryInk
 
     FlowRow(

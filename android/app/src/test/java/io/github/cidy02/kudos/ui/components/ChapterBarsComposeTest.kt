@@ -9,10 +9,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.home.HomeResumeHero
-import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.WorkLedgerRow
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
+import io.github.cidy02.kudos.works.detail.ResumeCardModel
 import io.github.cidy02.kudos.works.detail.WorkDetailResumeCard
 import java.time.Instant
 import org.junit.Rule
@@ -34,12 +34,20 @@ class ChapterBarsComposeTest {
                     actionTitle = "Read",
                     isBusy = false,
                     downloadFraction = null,
-                    readingProgress = 0.58,
-                    savedPositionTitle = "Ch 7",
-                    lastReadDate = null,
-                    palette = LocalKudosTokens.current.scopePalette,
-                    onClick = {},
-                    chapters = "12/?"
+                    model = ResumeCardModel(
+                        title = "Work",
+                        fandoms = emptyList(),
+                        chapters = "12/?",
+                        rawProgress = 0.58,
+                        rawChapterProgress = null,
+                        chapterName = "Ch 7",
+                        newChapterCount = 0
+                    ),
+                    chapterLengths = null,
+                    canUpdateDownload = false,
+                    onPrimaryClick = {},
+                    onContentsClick = {},
+                    onReadAloudClick = {}
                 )
             }
         }
@@ -57,12 +65,20 @@ class ChapterBarsComposeTest {
                     actionTitle = "Continue Reading",
                     isBusy = false,
                     downloadFraction = null,
-                    readingProgress = 0.38,
-                    savedPositionTitle = "Chapter 1",
-                    lastReadDate = null,
-                    palette = LocalKudosTokens.current.scopePalette,
-                    onClick = {},
-                    chapters = "1/1"
+                    model = ResumeCardModel(
+                        title = "Work",
+                        fandoms = emptyList(),
+                        chapters = "1/1",
+                        rawProgress = 0.38,
+                        rawChapterProgress = null,
+                        chapterName = "Chapter 1",
+                        newChapterCount = 0
+                    ),
+                    chapterLengths = null,
+                    canUpdateDownload = false,
+                    onPrimaryClick = {},
+                    onContentsClick = {},
+                    onReadAloudClick = {}
                 )
             }
         }
@@ -103,12 +119,20 @@ class ChapterBarsComposeTest {
                     actionTitle = "Continue Reading",
                     isBusy = false,
                     downloadFraction = null,
-                    readingProgress = 0.58,
-                    savedPositionTitle = "Ch 7, The Salt Road",
-                    lastReadDate = null,
-                    palette = LocalKudosTokens.current.scopePalette,
-                    onClick = {},
-                    chapters = "12/20"
+                    model = ResumeCardModel(
+                        title = "Work",
+                        fandoms = emptyList(),
+                        chapters = "12/20",
+                        rawProgress = 0.58,
+                        rawChapterProgress = null,
+                        chapterName = "Ch 7, The Salt Road",
+                        newChapterCount = 0
+                    ),
+                    chapterLengths = null,
+                    canUpdateDownload = false,
+                    onPrimaryClick = {},
+                    onContentsClick = {},
+                    onReadAloudClick = {}
                 )
             }
         }

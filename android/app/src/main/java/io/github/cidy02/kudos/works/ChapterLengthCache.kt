@@ -2,7 +2,9 @@ package io.github.cidy02.kudos.works
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import io.github.cidy02.kudos.core.model.SavedWork
@@ -21,9 +23,11 @@ import java.util.zip.ZipFile
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -61,12 +65,14 @@ object WorkReadingPosition {
         if (locatorJson.isNullOrBlank()) return null
         val root = runCatching { json.parseToJsonElement(locatorJson) }.getOrNull() as? JsonObject
             ?: return null
-        val target = (root["locator"] as? JsonObject) ?: root
-        val locations = target["locations"] as? JsonObject ?: return null
-        val value = locations["progression"] as? JsonPrimitive ?: return null
-        if (value.isString) return null
-        val progression = value.doubleOrNull ?: return null
+        val progression = progressionOf(root["locator"] as? JsonObject) ?: progressionOf(root) ?: return null
         return progression.coerceIn(0.0, 1.0)
+    }
+
+    private fun progressionOf(target: JsonObject?): Double? {
+        val locations = target?.get("locations") as? JsonObject ?: return null
+        val value = locations["progression"] as? JsonPrimitive ?: return null
+        return value.takeUnless { it.isString }?.doubleOrNull?.takeIf { it.isFinite() }
     }
 
     /** Readium's position weight for one ZIP entry: `max(1, ceil(bytes / 1024))`. */
@@ -79,10 +85,11 @@ object WorkReadingPosition {
  * Not-downloaded works receive `null`, keeping every bar the same height.
  */
 object ChapterLengthCache {
+    @OptIn(ExperimentalSerializationApi::class)
     @Serializable
     data class Record(
         val byteCount: Long,
-        val modifiedAt: Long,
+        @JsonNames("modifiedAtMillis") val modifiedAt: Long,
         val weights: List<Int>,
         val words: List<Int>? = null
     )
@@ -122,16 +129,15 @@ object ChapterLengthCache {
         val measured = storyChapterLengths(epubFile) ?: return null
 
         synchronized(lock) {
-            val current = stampOf(epubFile) ?: return null
+            if (stampOf(epubFile) != stamp) return null
             val fresh = load(cacheDir)
             fresh.works[workId] = Record(
-                byteCount = current.first,
-                modifiedAt = current.second,
+                byteCount = stamp.first,
+                modifiedAt = stamp.second,
                 weights = measured.positions,
                 words = measured.words
             )
             save(fresh, cacheDir)
-            if (current != stamp) return null
             return measured
         }
     }
@@ -341,13 +347,14 @@ object ChapterLengthCache {
 @Composable
 fun rememberChapterLengths(work: SavedWork?): ChapterLengths? {
     val context = LocalContext.current
-    val epubId = work?.takeIf { it.hasEpub }?.id
-    val lengths by produceState<ChapterLengths?>(initialValue = null, epubId) {
-        if (epubId == null) {
-            value = null
-            return@produceState
-        }
-        value = withContext(Dispatchers.IO) {
+    val activeWork = work?.takeIf { it.hasEpub }
+    val epubId = activeWork?.id
+    val digest = activeWork?.epubDigest
+    val downloadedAt = activeWork?.downloadedAt
+    var lengths by remember(context, epubId, digest, downloadedAt) { mutableStateOf<ChapterLengths?>(null) }
+    LaunchedEffect(context, epubId, digest, downloadedAt) {
+        if (epubId == null) return@LaunchedEffect
+        lengths = withContext(Dispatchers.IO) {
             val file = runCatching {
                 WorkFileStore(context.filesDir.toPath()).workEpubPath(epubId).toFile()
             }.getOrNull() ?: return@withContext null

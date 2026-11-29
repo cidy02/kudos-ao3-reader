@@ -123,6 +123,7 @@ import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
 import io.github.cidy02.kudos.reader.speech.ReaderSpeechController
 import io.github.cidy02.kudos.reader.speech.ReaderSpeechSeekSession
 import io.github.cidy02.kudos.reader.speech.SpeechStatus
+import io.github.cidy02.kudos.reader.speech.TTSService
 import io.github.cidy02.kudos.ui.components.ReaderPageSkeleton
 import io.github.cidy02.kudos.ui.components.workCardZoomDestination
 import io.github.cidy02.kudos.ui.subject.KudosTokens
@@ -130,6 +131,7 @@ import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.LocalSubjectPalette
 import io.github.cidy02.kudos.ui.subject.ReaderTheme
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -156,8 +158,22 @@ fun ReaderScreen(
     settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository? = null,
     /** An AO3 work, tag or author link tapped in the text: opened in the app, as iOS. */
     onOpenAo3Link: (ReaderLinkDestination) -> Unit = {},
-    customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository? = null
+    customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository? = null,
+    openPublication: (suspend (java.io.File) -> ReadiumOpenResult)? = null,
+    ttsService: TTSService? = null,
+    initialChromeVisible: Boolean = false
 ) {
+    val closeReader: () -> Unit = {
+        viewModel.cancelPendingLaunch()
+        onBack()
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.trackPendingLaunch()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.trackPendingLaunch()
+    }
+
     val uiState by viewModel.state.collectAsState()
     val effectiveSettingsRepository = settingsRepository ?: viewModel.readerSettingsRepository
     val settings by effectiveSettingsRepository
@@ -193,17 +209,18 @@ fun ReaderScreen(
             ReaderUiState.Loading -> ReaderPageSkeleton(message = "Opening…")
             is ReaderUiState.Error -> ReaderErrorView(
                 error = state.error,
-                onBack = onBack,
+                onBack = closeReader,
                 onRetry = { viewModel.load() },
                 onRemoveOfflineCopy = if (state.error is ReaderError.FileMissing) {
-                    { viewModel.markEpubMissing(); onBack() }
+                    { viewModel.markEpubMissing(); closeReader() }
                 } else {
                     null
                 }
             )
             is ReaderUiState.Reading -> ReaderReading(
-                state, viewModel, onBack, onOpenComments, onOpenWorkDetail, settings,
-                onOpenAo3Link, settingsRepository, customFontRepository, orientationLock
+                state, viewModel, closeReader, onOpenComments, onOpenWorkDetail, settings,
+                onOpenAo3Link, settingsRepository, customFontRepository, orientationLock,
+                openPublication, ttsService, initialChromeVisible
             )
         }
     }
@@ -221,7 +238,10 @@ private fun ReaderReading(
     onOpenAo3Link: (ReaderLinkDestination) -> Unit,
     settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository?,
     customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository?,
-    orientationLock: ReaderOrientationLockState
+    orientationLock: ReaderOrientationLockState,
+    openPublication: (suspend (java.io.File) -> ReadiumOpenResult)? = null,
+    ttsService: TTSService? = null,
+    initialChromeVisible: Boolean = false
 ) {
     val context = LocalContext.current
     val workActions = remember(context) { ReaderWorkActions(context) }
@@ -246,14 +266,16 @@ private fun ReaderReading(
         )
     }
     val haptics = LocalHapticFeedback.current
-    val opener = remember { ReadiumPublicationOpener(context) }
+    val openEpub: suspend (java.io.File) -> ReadiumOpenResult = remember(context, openPublication) {
+        openPublication ?: ReadiumPublicationOpener(context)::open
+    }
     val linkHandler = remember { ReaderLinkHandler() }
     val navigatorController = remember { ReadiumNavigatorController() }
     var attempt by remember { mutableIntStateOf(0) }
 
     // Floating chrome visibility state
     // iOS ReadiumBook.chromeHidden starts true: the reader opens immersive; a tap shows the chrome.
-    var chromeVisible by remember { mutableStateOf(false) }
+    var chromeVisible by remember { mutableStateOf(initialChromeVisible) }
     var dismissOffsetY by remember { mutableFloatStateOf(0f) }
     val keepScreenAwake by viewModel.keepScreenAwake.collectAsState()
     val readerView = androidx.compose.ui.platform.LocalView.current
@@ -289,14 +311,23 @@ private fun ReaderReading(
 
     val scope = rememberCoroutineScope()
 
-    val speechController = remember(context, viewModel) {
-        ReaderSpeechController(
-            context = context,
-            onUtteranceStart = { viewModel.noteReadingActivity() }
-        )
+    val speechController = remember(context, viewModel, ttsService) {
+        val noteActivity: (String) -> Unit = { viewModel.noteReadingActivity() }
+        if (ttsService != null) {
+            ReaderSpeechController(context, onUtteranceStart = noteActivity, tts = ttsService)
+        } else {
+            ReaderSpeechController(context, onUtteranceStart = noteActivity)
+        }
     }
     val speechStatus by speechController.status.collectAsState()
     val spokenText by speechController.spokenText.collectAsState()
+    var launchNonce by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.trackPendingLaunch()
+        if (io.github.cidy02.kudos.app.ReaderLaunchRequest.peek(state.work.id) != null) {
+            launchNonce++
+        }
+    }
     val writeMessage by viewModel.writeMessage.collectAsState()
     val kudosWorking by viewModel.kudosWorking.collectAsState()
 
@@ -339,9 +370,9 @@ private fun ReaderReading(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseReadingSession() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.resumeReadingSession() }
 
-    val opening by produceState<ReadiumOpenResult?>(initialValue = null, state.epubPath, attempt) {
+    val opening by produceState<ReadiumOpenResult?>(initialValue = null, state.epubPath, attempt, openEpub) {
         value = null
-        value = opener.open(state.epubPath.toFile())
+        value = openEpub(state.epubPath.toFile())
     }
 
 
@@ -387,6 +418,34 @@ private fun ReaderReading(
             }
             val tocEntries = remember(publication) { ReadiumTocAdapter.entries(publication) }
             val sections = remember(publication) { ReadiumTocAdapter.sections(publication) }
+            LaunchedEffect(publication, launchNonce) {
+                val pending = io.github.cidy02.kudos.app.ReaderLaunchRequest.peek(state.work.id)
+                    ?: return@LaunchedEffect
+                val resolvedStatus = if (pending.startReadAloud) {
+                    speechController.status.first { it != SpeechStatus.RESOLVING }
+                } else {
+                    speechController.status.value
+                }
+                val launch = io.github.cidy02.kudos.app.ReaderLaunchRequest.consumeWhenReady(
+                    state.work.id, resolvedStatus != SpeechStatus.RESOLVING
+                ) ?: return@LaunchedEffect
+                if (launch.openContents) {
+                    tocInitialTab = 0
+                    showTocSheet = true
+                }
+                if (launch.startReadAloud && ReaderContentText.isAvailable(publication)) {
+                    val active = resolvedStatus == SpeechStatus.PLAYING || resolvedStatus == SpeechStatus.PAUSED
+                    if (resolvedStatus == SpeechStatus.MODEL_NOT_DOWNLOADED) {
+                        showTtsControls = true
+                    } else if (resolvedStatus != SpeechStatus.UNAVAILABLE && !active) {
+                        val from = state.liveProgress?.locatorJson
+                            ?.let { ReadiumNavigatorController.locatorFromJson(it) }
+                        speechController.startReading(
+                            ReaderContentText.source(publication, from, viewModel.readsAuthorNotes())
+                        )
+                    }
+                }
+            }
             DebugShotEffect("reader", ready = state.liveProgress != null) { name ->
                 when (name) {
                     "readercontents" -> showTocSheet = true
@@ -701,14 +760,13 @@ private fun ReaderReading(
                                 ?.let { add(it) }
 
                             // Read Aloud
-                            val speechActive = speechStatus == SpeechStatus.PLAYING || speechStatus == SpeechStatus.PAUSED
                             add(
                                 readerReadAloudAction(
-                                    active = speechActive,
-                                    enabled = ReaderContentText.isAvailable(publication),
+                                    status = speechStatus,
+                                    contentAvailable = ReaderContentText.isAvailable(publication),
                                     onSettings = { settingsSheet = it },
                                     onToggle = {
-                                        if (speechActive) {
+                                        if (speechStatus == SpeechStatus.PLAYING || speechStatus == SpeechStatus.PAUSED) {
                                             speechController.stop()
                                             showTtsControls = false
                                         } else if (speechStatus == SpeechStatus.MODEL_NOT_DOWNLOADED) {
