@@ -563,20 +563,28 @@ fun ledgerMetadata(
     hits: Int?,
     showsZeroStats: Boolean,
     /** False on a bookmark's card (iOS 1q): language, words and chapters only. */
-    includesPerformance: Boolean = true
+    includesPerformance: Boolean = true,
+    localLibraryStyle: Boolean = false
 ): List<String> = buildList {
     language?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
-    val isFullBlurb = wordCount != null
+    val isFullBlurb = wordCount != null && !localLibraryStyle
+    val showZeros = showsZeroStats && (!localLibraryStyle || (wordCount ?: 0) > 0)
     fun figure(value: Int?, singular: String, plural: String = "${singular}s") {
         val count = value ?: return
-        if (count > 0 || showsZeroStats) add("${"%,d".format(java.util.Locale.US, count)} ${if (count == 1) singular else plural}")
+        if (count > 0 || showZeros) add("${"%,d".format(java.util.Locale.US, count)} ${if (count == 1) singular else plural}")
     }
     fun count(value: Int?) = value ?: if (isFullBlurb) 0 else null
-    figure(wordCount, "word")
-    chapters.trim().takeIf { it.isNotEmpty() }?.let(::add)
+    if (localLibraryStyle && (wordCount ?: 0) > 0) {
+        add("${"%,d".format(java.util.Locale.US, wordCount)} words")
+    } else if (!localLibraryStyle) figure(wordCount, "word")
+    chapters.trim().takeIf { it.isNotEmpty() }?.let {
+        add(if (localLibraryStyle && !it.contains("ch", ignoreCase = true)) "$it ch" else it)
+    }
     if (!includesPerformance) return@buildList
     figure(count(comments), "comment")
-    figure(count(kudos), "kudos", "kudos")
+    if (localLibraryStyle) {
+        if (kudos != null && (kudos > 0 || showZeros)) add("♥ ${"%,d".format(java.util.Locale.US, kudos)}")
+    } else figure(count(kudos), "kudos", "kudos")
     figure(count(bookmarks), "bookmark")
     figure(count(hits), "hit")
 }

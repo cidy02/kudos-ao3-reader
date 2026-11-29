@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,7 +132,10 @@ class FavoriteScopesScreenTest {
                             onOpenWork = { opened += "work:$it" }, onOpenReader = {}, section = kind.value,
                             onOpenAuthor = { opened += "author:$it" }, onFilterLibraryFandom = { opened += "fandom:$it" },
                             onFilterLibraryTag = { opened += "tag:$it" })
-                        Row(Modifier.align(Alignment.TopEnd).testTag("favorites-toolbar")) { chrome.trailingContent?.invoke(this) }
+                        Row(Modifier.align(Alignment.TopEnd).testTag("favorites-toolbar")) {
+                            if (chrome.hasSubjectHeader == false) chrome.customTitle?.let { Text(it) }
+                            chrome.trailingContent?.invoke(this)
+                        }
                     }
                 }
             }
@@ -277,7 +281,7 @@ class FavoriteScopesScreenTest {
             LibraryFilterRequest.requestFreeform("Slow Burn")
             kind.value = null
         }
-        awaitText("READING NOW")
+        awaitText("Reading Now")
         // Reading Now shelf uses SubjectWorkCoverCard -> GeneratedCoverView (iOS LibraryView / GeneratedCoverView
         // accessibilityElement(children: .ignore)), exposing "$title, $author, $fandom".
         compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasContentDescription("Read 0, alpha, Fandom 0"))

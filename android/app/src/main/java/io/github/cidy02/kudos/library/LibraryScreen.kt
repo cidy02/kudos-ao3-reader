@@ -11,6 +11,7 @@ import io.github.cidy02.kudos.core.model.LibraryShelf
 import io.github.cidy02.kudos.core.model.LibraryStyleList
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -39,6 +40,7 @@ import androidx.compose.foundation.lazy.items
 import io.github.cidy02.kudos.app.ProvidePushedShellChrome
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
@@ -84,7 +87,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,6 +99,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -116,6 +119,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.cidy02.kudos.core.model.SavedWork
+import io.github.cidy02.kudos.settings.LocalStorageFootprint
+import io.github.cidy02.kudos.ui.subject.compactCount
 import io.github.cidy02.kudos.account.AccountListType
 import io.github.cidy02.kudos.core.model.WorkDownloadAction
 import io.github.cidy02.kudos.core.model.WorkDownloadSemantics
@@ -140,10 +145,7 @@ import io.github.cidy02.kudos.works.DownloadQueue
 import io.github.cidy02.kudos.ui.components.KudosRefreshBox
 import io.github.cidy02.kudos.ui.subject.FilterButton
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
-import io.github.cidy02.kudos.settings.SettingsPanel
-import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
-import io.github.cidy02.kudos.ui.subject.SubjectFormRow
-import io.github.cidy02.kudos.ui.subject.SubjectMetrics
+import io.github.cidy02.kudos.ui.subject.ReaderTheme
 import io.github.cidy02.kudos.ui.subject.SubjectSegmentedControl
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import androidx.compose.ui.unit.Dp
@@ -153,9 +155,9 @@ import io.github.cidy02.kudos.ui.subject.SubjectChipStyle
 import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
 import io.github.cidy02.kudos.ui.subject.SwipeAction
 import io.github.cidy02.kudos.ui.subject.SwipeActionRow
-import io.github.cidy02.kudos.ui.subject.WorkCardCarousel
 import io.github.cidy02.kudos.ui.subject.SubjectWorkCoverCard
 import io.github.cidy02.kudos.home.HomeFacts
+import io.github.cidy02.kudos.ui.components.LibraryLedgerChrome
 import io.github.cidy02.kudos.ui.components.SensitiveWorkRow
 import io.github.cidy02.kudos.ui.subject.WorkSectionLayout
 import io.github.cidy02.kudos.ui.subject.subjectPanel
@@ -165,7 +167,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 
-private const val ShelfLimit = 12
+private const val ShelfLimit = LibraryShelfLimit
 private const val LibraryPreferences = "library-dashboard"
 private const val FavoriteQuickFilterPreference = "library.favorites.quickFilter"
 
@@ -202,7 +204,8 @@ fun LibraryScreen(
     onFilterLibraryTag: (String) -> Unit = {},
     authorNewestWorks: AuthorNewestWorkStore? = null,
     onOpenRemoteWork: (io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary) -> Unit = {},
-    metadataRefresh: io.github.cidy02.kudos.works.WorkMetadataRefresh? = null
+    metadataRefresh: io.github.cidy02.kudos.works.WorkMetadataRefresh? = null,
+    ao3ListCount: (AccountListType) -> String? = { null }
 ) {
     val viewModel: LibraryViewModel = viewModel(
         factory = LibraryViewModel.factory(
@@ -256,7 +259,6 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     var confirmBulkRemove by remember { mutableStateOf(false) }
     var confirmRemoveOne by remember { mutableStateOf<String?>(null) }
-    var createQueueName by remember { mutableStateOf<String?>(null) }
     var createCollectionName by remember { mutableStateOf<String?>(null) }
     var addToQueueWorkId by remember { mutableStateOf<String?>(null) }
     var addToCollectionWorkId by remember { mutableStateOf<String?>(null) }
@@ -264,6 +266,10 @@ fun LibraryScreen(
     var bulkTagOpen by remember { mutableStateOf(false) }
     var bulkAddToCollectionOpen by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
+    var editShelvesOpen by rememberSaveable { mutableStateOf(false) }
+    val onEditShelves = remember(settingsRepository) {
+        settingsRepository?.let { { editShelvesOpen = true } }
+    }
     DebugShotEffect("library", ready = !state.loading) { showFilters = true }
 
     var confirmRemoveFromHistory by remember { mutableStateOf<String?>(null) }
@@ -298,6 +304,7 @@ fun LibraryScreen(
             libraryChrome.washHue = state.continueReading.firstOrNull()?.item?.work
                 ?.let { io.github.cidy02.kudos.home.HomeFacts.workHue(it.workFandoms, it.title) }
             libraryChrome.actions.onNewCollection = { createCollectionName = "" }
+            libraryChrome.actions.onEditShelves = onEditShelves
             libraryChrome.actions.onShowFilters = { showFilters = true }
             libraryChrome.actions.onClearFilters = { viewModel.clearFilters(); viewModel.updateSearchQuery(""); viewModel.updateSort(LibrarySort.Natural) }
             libraryChrome.actions.onSelectAll = {
@@ -431,35 +438,6 @@ fun LibraryScreen(
         onDismissRequest = { confirmRemoveOne = null }
     )
 
-    createQueueName?.let { draft ->
-        AlertDialog(
-            onDismissRequest = { createQueueName = null },
-            title = { Text("New Queue") },
-            text = {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { createQueueName = it },
-                    label = { Text("Queue name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = draft.trim().isNotEmpty(),
-                    onClick = {
-                        val name = draft.trim()
-                        createQueueName = null
-                        viewModel.createQueue(name) { id -> onOpenQueue(id) }
-                    }
-                ) { Text("Create") }
-            },
-            dismissButton = {
-                TextButton(onClick = { createQueueName = null }) { Text("Cancel") }
-            }
-        )
-    }
-
     if (createCollectionName != null) {
         CollectionEditorSheet(
             workRepository = workRepository, existing = null, downloadQueue = downloadQueue,
@@ -492,11 +470,47 @@ fun LibraryScreen(
 
     val arrangement by (settingsRepository?.settings?.map { it.app.libraryPageArrangement }
         ?: kotlinx.coroutines.flow.flowOf(null)).collectAsState(initial = null)
-    var editShelvesOpen by remember { mutableStateOf(false) }
     val effectiveArrangement = arrangement ?: LibraryPageArrangement.Default
-    if (editShelvesOpen && settingsRepository != null) {
+    val downloads = remember(state.collectionMembers, section) {
+        if (section != null && section != LibrarySectionKind.Downloaded) emptyList()
+        else LibrarySectionKind.Downloaded.unfilteredItems(state).map { it.item.work }
+    }
+    val downloadKeys = remember(downloads) {
+        downloads.map { Triple(it.id, it.downloadedAt, it.epubDigest) }
+    }
+    // Read local file sizes only when the downloaded set or EPUB identity changes.
+    val downloadSizes by produceState(emptyMap<String, Long>(), workRepository, downloadKeys) {
+        value = downloads.mapNotNull { work ->
+            workRepository.fileStore.workEpubSize(work.id)?.let { work.id to it }
+        }.toMap()
+    }
+    val allWorksCount = remember(state.collectionMembers, section) {
+        if (section == null) state.collectionMembers.count { !it.item.work.isQueueOnlyWork && !it.item.work.isDeleted } else 0
+    }
+    val importedShelf = remember(state.collectionMembers, state.searchQuery, state.filters, section) {
+        if (section == null) {
+            LibraryQuery.filterOnly(LibrarySectionKind.Imported.items(state), state.searchQuery, state.filters)
+        } else emptyList()
+    }
+    val userQueues = remember(state.readingQueues) { state.readingQueues.filterNot { it.isSystemQueue } }
+    val shelfCounts = if (section == null) LibraryShelf.entries.associateWith { shelf ->
+        when (shelf) {
+            LibraryShelf.Collections -> state.collections.size
+            LibraryShelf.Queues -> userQueues.size
+            LibraryShelf.Imported -> importedShelf.size
+            else -> shelfKind(shelf).items(state).size
+        }
+    } else emptyMap()
+    val headerFacts = LibraryHeaderFacts(
+        workCount = allWorksCount,
+        downloadedCount = downloads.size,
+        byteText = LocalStorageFootprint.formatted(downloads.sumOf { downloadSizes[it.id] ?: 0L })
+    )
+    if (editShelvesOpen && settingsRepository != null && section == null) {
         LibraryEditShelvesDialog(
             arrangement = effectiveArrangement,
+            counts = shelfCounts,
+            allWorksCount = headerFacts.workCount,
             onEdit = { transform -> scope.launch { settingsRepository.editLibraryPageArrangement(transform) } },
             onDismiss = { editShelvesOpen = false }
         )
@@ -504,7 +518,12 @@ fun LibraryScreen(
 
     LibraryContent(
         arrangement = effectiveArrangement,
-        onEditShelves = { editShelvesOpen = settingsRepository != null },
+        onEditShelves = onEditShelves,
+        headerFacts = headerFacts,
+        shelfCounts = shelfCounts,
+        importedShelf = importedShelf,
+        userQueues = userQueues,
+        downloadSizes = downloadSizes,
         state = state,
         section = section,
         onShowFilters = { showFilters = true },
@@ -525,8 +544,6 @@ fun LibraryScreen(
         onOpenQueue = onOpenQueue,
         onOpenCollection = onOpenCollection,
         onOpenSection = onOpenSection,
-        onCreateQueue = { createQueueName = "" },
-        onCreateCollection = { createCollectionName = "" },
         onEnterSelection = { viewModel.enterSelectionMode() },
         onExitSelection = viewModel::exitSelectionMode,
         onToggleSelection = viewModel::toggleWorkSelection,
@@ -556,6 +573,7 @@ fun LibraryScreen(
         onAddToCollection = { addToCollectionWorkId = it },
         onOpenComments = onOpenComments,
         onOpenAO3List = onOpenAO3List,
+        ao3ListCount = ao3ListCount,
         canRebuildFromOriginal = { work ->
             workImporter?.canRebuildFromOriginal(work) == true
         },
@@ -621,8 +639,6 @@ private fun LibraryContent(
     onOpenQueue: (String) -> Unit,
     onOpenCollection: (String) -> Unit,
     onOpenSection: (LibrarySectionKind) -> Unit,
-    onCreateQueue: () -> Unit,
-    onCreateCollection: () -> Unit,
     onEnterSelection: () -> Unit,
     onExitSelection: () -> Unit,
     onToggleSelection: (String) -> Unit,
@@ -652,6 +668,7 @@ private fun LibraryContent(
     onAddToCollection: (String) -> Unit,
     onOpenComments: (Long) -> Unit,
     onOpenAO3List: (AccountListType) -> Unit,
+    ao3ListCount: (AccountListType) -> String?,
     canRebuildFromOriginal: suspend (SavedWork) -> Boolean,
     onRebuildFromOriginal: (SavedWork) -> Unit,
     onTogglePrivacy: () -> Unit,
@@ -663,11 +680,15 @@ private fun LibraryContent(
     onHistoryGroupingChange: (LibraryHistoryGrouping) -> Unit,
     onKeepInProgress: (String) -> Unit,
     onRefresh: suspend (List<SavedWork>) -> Unit,
-    arrangement: LibraryPageArrangement = LibraryPageArrangement.Default,
-    onEditShelves: () -> Unit = {}
+    arrangement: LibraryPageArrangement,
+    onEditShelves: (() -> Unit)?,
+    headerFacts: LibraryHeaderFacts,
+    shelfCounts: Map<LibraryShelf, Int>,
+    importedShelf: List<LibraryDisplayItem>,
+    userQueues: List<LibraryQueuePreview>,
+    downloadSizes: Map<String, Long>
 ) {
     val tokens = LocalKudosTokens.current
-    val collapsed = io.github.cidy02.kudos.ui.components.rememberCollapsedSections()
     val bottomPad = if (state.selectionMode) 88.dp else 12.dp
     val cardActions = LibraryCardActions(
         onOpenWork = onOpenWork,
@@ -693,6 +714,7 @@ private fun LibraryContent(
         LibrarySectionContent(
             kind = section,
             state = state,
+            downloadSizes = downloadSizes,
             cardActions = cardActions,
             onShowFilters = onShowFilters,
             onFiltersChange = onFiltersChange,
@@ -734,6 +756,7 @@ private fun LibraryContent(
 
     Box(
         modifier = Modifier.fillMaxSize()
+            .background(if (tokens.theme == ReaderTheme.Light) tokens.cardFill else tokens.background)
     ) {
         KudosRefreshBox(onRefresh = {
             val visible = if (state.selectionMode) state.items else
@@ -770,20 +793,18 @@ private fun LibraryContent(
                 return@LazyColumn
             }
 
+            if (!state.selectionMode) {
+                item(key = "all-works-link") {
+                    LibraryAllWorksLink(headerFacts) { onOpenSection(LibrarySectionKind.AllWorks) }
+                }
+            }
+
             if (!state.selectionMode &&
                 (state.topFandoms.isNotEmpty() || state.filters.hasActiveFilters)
             ) {
                 item {
-                    // iOS `washPalette`: the chips take the hero work's own colour in every theme,
-                    // Sepia included (its fixed brown is the app tint, not the page's wash).
-                    val chipTokens = io.github.cidy02.kudos.ui.subject.LocalKudosTokens.current
                     FandomFilterChips(
-                        palette = state.continueReading.firstOrNull()?.item?.work
-                            ?.let {
-                                io.github.cidy02.kudos.ui.subject.SubjectPalette.fromHue(
-                                    io.github.cidy02.kudos.home.HomeFacts.workHue(it.workFandoms, it.title), chipTokens.theme
-                                )
-                            } ?: chipTokens.scopePalette,
+                        palette = tokens.scopePalette,
                         topFandoms = state.topFandoms,
                         selectedFandom = state.filters.fandoms.singleOrNull(),
                         hasActiveFilters = state.filters.hasActiveFilters,
@@ -805,60 +826,63 @@ private fun LibraryContent(
                     )
                 }
             } else {
-                items(arrangement.sections, key = { "shelf-${it.id}" }) { shelf ->
-                    val layout = if (shelf.style == LibraryStyleList) WorkSectionLayout.Ledger else WorkSectionLayout.Shelves
-                    val kind = shelfKind(shelf.id)
-                    when {
-                        shelf.id == LibraryShelf.Collections.id -> CollectionsShelf(
+                items(arrangement.sections.filter { LibraryShelf.fromId(it.id) != null }, key = { "shelf-${it.id}" }) { section ->
+                    val shelf = requireNotNull(LibraryShelf.fromId(section.id))
+                    val layout = if (section.style == LibraryStyleList) WorkSectionLayout.Ledger else WorkSectionLayout.Shelves
+                    when (shelf) {
+                        LibraryShelf.Collections -> CollectionsShelf(
                             collections = state.collections,
                             allItems = state.collectionMembers,
                             layout = layout,
-                            collapsed = collapsed["collections"],
-                            onToggleCollapsed = { collapsed.toggle("collections") },
                             onSeeAll = onOpenCollections,
                             onOpenCollection = onOpenCollection,
                             onDeleteCollection = onDeleteCollection
                         )
-                        shelf.id == LibraryShelf.Queues.id -> ReadingQueuesShelf(
-                            queues = state.readingQueues,
+                        LibraryShelf.Queues -> ReadingQueuesShelf(
+                            queues = userQueues,
                             visibleWorkIds = remember(state.collectionMembers) {
                                 LibraryPrivacy.nameableWorks(state.collectionMembers).map { it.id }.toSet()
                             },
-                            collapsed = collapsed["queues"],
-                            onToggleCollapsed = { collapsed.toggle("queues") },
+                            layout = layout,
                             onSeeAll = onOpenReadingQueues,
-                            onCreate = onCreateQueue,
                             onOpenQueue = onOpenQueue
                         )
-                        kind != null -> LibraryDashboardWorkSection(
-                            kind = kind,
-                            items = kind.items(state),
-                            layout = layout,
-                            collapsed = collapsed[kind.id],
-                            showsZeroStats = state.showsZeroStats,
-                            onToggleCollapsed = { collapsed.toggle(kind.id) },
-                            onSeeAll = { onOpenSection(kind) },
-                            actions = cardActions,
-                            onRemoveFromHistory = onRemoveFromHistory,
-                            onRemoveFromAllQueues = onRemoveFromAllQueues
-                        )
+                        else -> {
+                            val kind = shelfKind(shelf)
+                            LibraryDashboardWorkSection(
+                                shelf = shelf,
+                                kind = kind,
+                                items = remember(kind, state.sort, importedShelf, kind.items(state)) {
+                                    val items = if (shelf == LibraryShelf.Imported) importedShelf else kind.items(state)
+                                    if (state.sort == LibrarySort.Natural) items else LibraryQuery.sortDisplayItems(items, state.sort)
+                                },
+                                layout = layout,
+                                showsZeroStats = state.showsZeroStats,
+                                readingSessions = state.readingSessions,
+                                downloadSizes = downloadSizes,
+                                onSeeAll = { onOpenSection(kind) },
+                                actions = cardActions,
+                                onRemoveFromHistory = onRemoveFromHistory,
+                                onRemoveFromAllQueues = onRemoveFromAllQueues
+                            )
+                        }
                     }
                 }
-                item {
+                item(key = "shelf-buttons") {
                     LibraryShelfButtons(
-                        buttons = arrangement.buttons,
-                        onOpen = { id ->
-                            val kind = shelfKind(id)
-                            when {
-                                kind != null -> onOpenSection(kind)
-                                id == LibraryShelf.Queues.id -> onOpenReadingQueues()
-                                id == LibraryShelf.Collections.id -> onOpenCollections()
+                        buttons = arrangement.buttons.mapNotNull(LibraryShelf::fromId),
+                        counts = shelfCounts,
+                        onOpen = { shelf ->
+                            when (shelf) {
+                                LibraryShelf.Queues -> onOpenReadingQueues()
+                                LibraryShelf.Collections -> onOpenCollections()
+                                else -> onOpenSection(shelfKind(shelf))
                             }
                         },
                         onEditShelves = onEditShelves
                     )
                 }
-                item { LibraryOnAO3Panel(onOpenAO3List) }
+                item { LibraryOnAO3Panel(ao3ListCount, onOpenAO3List) }
                 if (state.recentlyDeletedCount > 0) {
                     item {
                         RecentlyDeletedRow(
@@ -894,100 +918,101 @@ private fun LibraryContent(
 }
 
 @Composable
-private fun LibraryOnAO3Panel(onOpen: (AccountListType) -> Unit) {
-    SectionRuleHeader("On AO3", gutter = SubjectMetrics.accountGutter)
-    SettingsPanel(Modifier.padding(top = 8.dp)) {
-        SubjectFormRow(
-            "Marked for Later",
-            leadingIcon = Icons.Outlined.Schedule,
-            showsDisclosure = true,
-            onClick = { onOpen(AccountListType.MarkedForLater) }
-        )
-        SubjectRowSeparator()
-        SubjectFormRow(
-            "Bookmarks",
-            leadingIcon = Icons.Outlined.BookmarkBorder,
-            showsDisclosure = true,
-            onClick = { onOpen(AccountListType.Bookmarks) }
-        )
-        SubjectRowSeparator()
-        SubjectFormRow(
-            "Subscriptions",
-            leadingIcon = Icons.Outlined.NotificationsNone,
-            showsDisclosure = true,
-            onClick = { onOpen(AccountListType.Subscriptions) }
-        )
-        SubjectRowSeparator()
-        SubjectFormRow(
-            "AO3 History",
-            leadingIcon = Icons.Outlined.History,
-            showsDisclosure = true,
-            onClick = { onOpen(AccountListType.History) }
-        )
-    }
-}
-
-/** Shelf id (iOS `LibraryShelfID`) to this screen's section; null for ids with no work list here. */
-private fun shelfKind(id: String): LibrarySectionKind? = when (id) {
-    LibraryShelf.Favourites.id -> LibrarySectionKind.Favorites
-    LibraryShelf.Downloaded.id -> LibrarySectionKind.Downloaded
-    LibraryShelf.WantToRead.id -> LibrarySectionKind.SavedForLater
-    LibraryShelf.ReadingNow.id -> LibrarySectionKind.ReadingNow
-    LibraryShelf.Finished.id -> LibrarySectionKind.Finished
-    LibraryShelf.History.id -> LibrarySectionKind.History
-    else -> null
-}
-
-/** Shelves that are not sections: one 48 dp row each (unknown or unsupported ids are kept, not shown). */
-@Composable
-private fun LibraryShelfButtons(buttons: List<String>, onOpen: (String) -> Unit, onEditShelves: () -> Unit) {
-    val shown = buttons.filter(::isShelfSupported)
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        shown.forEach { id ->
-            TextButton(
-                onClick = { onOpen(id) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) {
-                Text(shelfTitle(id), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
+private fun LibraryOnAO3Panel(countFor: (AccountListType) -> String?, onOpen: (AccountListType) -> Unit) {
+    val tokens = LocalKudosTokens.current
+    val routes = listOf(
+        Triple(AccountListType.MarkedForLater, "Marked for Later", Icons.Outlined.Schedule),
+        Triple(AccountListType.Bookmarks, "Bookmarks", Icons.Outlined.BookmarkBorder),
+        Triple(AccountListType.Subscriptions, "Subscriptions", Icons.Outlined.NotificationsNone),
+        Triple(AccountListType.History, "AO3 History", Icons.Outlined.History)
+    )
+    val large = isAccessibilityFontScale()
+    Column {
+        LibraryShelfHeader("On AO3")
+        routes.forEachIndexed { index, (route, title, icon) ->
+            val count = countFor(route)
+            val text: @Composable (Modifier) -> Unit = { modifier ->
+                Text(title, modifier, fontSize = 16.sp, color = tokens.primaryInk)
+            }
+            val figure: @Composable () -> Unit = {
+                if (count != null) Text(count, color = tokens.secondaryInk, fontSize = 16.sp,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+            }
+            val chevron: @Composable () -> Unit = {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = tokens.tertiaryInk)
+            }
+            val row = Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(route) }
+                .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 6.dp)
+            if (large && count != null) {
+                Column(row, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    text(Modifier)
+                    figure()
+                }
+            } else {
+                Row(row, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!large) Icon(icon, null, Modifier.size(22.dp), tint = tokens.accentInk)
+                    text(Modifier.weight(1f))
+                    figure()
+                    chevron()
+                }
+            }
+            if (index < routes.lastIndex) {
+                HorizontalDivider(
+                    Modifier.padding(start = if (large) 16.dp else 50.dp, end = 16.dp),
+                    thickness = 0.5.dp, color = tokens.separator
+                )
             }
         }
-        TextButton(onClick = onEditShelves, modifier = Modifier.heightIn(min = 48.dp)) { Text("Edit Shelves") }
     }
+}
+
+private fun shelfKind(shelf: LibraryShelf): LibrarySectionKind = when (shelf) {
+    LibraryShelf.Favourites -> LibrarySectionKind.Favorites
+    LibraryShelf.Downloaded -> LibrarySectionKind.Downloaded
+    LibraryShelf.WantToRead -> LibrarySectionKind.SavedForLater
+    LibraryShelf.ReadingNow -> LibrarySectionKind.ReadingNow
+    LibraryShelf.Finished -> LibrarySectionKind.Finished
+    LibraryShelf.History -> LibrarySectionKind.History
+    LibraryShelf.Imported -> LibrarySectionKind.Imported
+    LibraryShelf.Collections, LibraryShelf.Queues -> error("Shelf has a dedicated destination")
 }
 
 @Composable
 private fun LibraryDashboardWorkSection(
+    shelf: LibraryShelf,
     kind: LibrarySectionKind,
     items: List<LibraryDisplayItem>,
     layout: WorkSectionLayout,
-    collapsed: Boolean,
     showsZeroStats: Boolean,
-    onToggleCollapsed: () -> Unit,
+    readingSessions: List<io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity>,
+    downloadSizes: Map<String, Long>,
     onSeeAll: () -> Unit,
     actions: LibraryCardActions,
     onRemoveFromHistory: (String) -> Unit,
     onRemoveFromAllQueues: (String) -> Unit
 ) {
-    io.github.cidy02.kudos.ui.subject.WorkCarouselSection(
-        title = kind.title,
-        count = items.size,
-        collapsed = collapsed,
-        onToggleCollapsed = onToggleCollapsed,
-        onSeeAll = onSeeAll,
-        emptyMessage = kind.emptyMessage,
-        layout = layout,
-        emptyIcon = kind.emptyStateIcon
-    ) {
+    val countText = if (shelf == LibraryShelf.Downloaded && items.isNotEmpty()) {
+        val bytes = items.sumOf { downloadSizes[it.item.work.id] ?: 0L }
+        "${items.size.compactCount()} · ${LocalStorageFootprint.formatted(bytes)}"
+    } else java.text.NumberFormat.getIntegerInstance().format(items.size)
+    val favouriteFooters = remember(shelf, readingSessions) {
+        if (shelf == LibraryShelf.Favourites) libraryFavouriteFooters(readingSessions) else emptyMap()
+    }
+    LibraryDashboardShelf(shelf.title, items.size, kind.emptyMessage, onSeeAll, countText, kind.emptyStateIcon) {
         if (layout == WorkSectionLayout.Shelves) {
-            WorkCardCarousel(items.take(ShelfLimit), key = { it.item.work.id }) { display ->
-                LibrarySubjectWorkCard(display, kind, actions)
+            LibraryShelfCarousel(shelf.title, items, key = { it.item.work.id }, onSeeAll = onSeeAll) { display, modifier ->
+                val work = display.item.work
+                LibrarySubjectWorkCard(
+                    display, kind, actions,
+                    footerOverride = favouriteFooters[work.id].takeIf { work.isFinished || (work.readingProgressFraction() ?: 0.0) <= 0.0 },
+                    modifier = if (isAccessibilityFontScale()) modifier else
+                        modifier.width(120.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale),
+                    dashboard = true,
+                    downloadMetadata = if (shelf == LibraryShelf.Downloaded) libraryDownloadedMetadata(work, downloadSizes) else null
+                )
             }
         } else {
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items.take(ShelfLimit).forEach { display ->
                     LibrarySubjectLedgerRow(
                         display = display,
@@ -995,13 +1020,31 @@ private fun LibraryDashboardWorkSection(
                         actions = actions,
                         onRemoveFromHistory = onRemoveFromHistory,
                         onRemoveFromAllQueues = onRemoveFromAllQueues,
-                        showsZeroStats = showsZeroStats
+                        showsZeroStats = showsZeroStats,
+                        shelfLedger = LibraryLedgerChrome.Card
                     )
                 }
             }
         }
     }
 }
+
+private fun libraryDownloadedMetadata(work: SavedWork, sizes: Map<String, Long>): String =
+    listOfNotNull(
+        work.downloadedAt?.let(::libraryShortDate),
+        sizes[work.id]?.let(LocalStorageFootprint::formatted)
+    ).joinToString(" · ")
+
+private fun libraryShortDate(date: Instant): String =
+    java.time.format.DateTimeFormatter.ofPattern("MMM d").withZone(java.time.ZoneId.systemDefault()).format(date)
+
+private fun libraryFavouriteFooters(
+    sessions: List<io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity>
+): Map<String, String> =
+    sessions.filter { it.didFinish }.groupBy { it.workID }.mapValues { (_, finishes) ->
+        val date = libraryShortDate(finishes.maxOf { it.endedAt })
+        if (finishes.size == 1) "Read $date" else "Read ×${finishes.size} · $date"
+    }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1011,15 +1054,18 @@ internal fun LibrarySubjectWorkCard(
     actions: LibraryCardActions,
     selected: Boolean = false,
     selecting: Boolean = false,
-    footerOverride: String? = null
+    footerOverride: String? = null,
+    modifier: Modifier = Modifier,
+    downloadMetadata: String? = null,
+    dashboard: Boolean = false
 ) {
     val work = display.item.work
     val obscured = display.privacyVisibility == LibraryPrivacyVisibility.Obscured
     var menuOpen by remember(work.id) { mutableStateOf(false) }
-    val progress = work.readingProgressFraction() ?: 0.0
+    val progress = work.readingProgressFraction()
     Box {
         Box(
-            Modifier.combinedClickable(
+            modifier.combinedClickable(
                 onClick = {
                     when {
                         selecting -> actions.onSelect(work.id)
@@ -1029,15 +1075,18 @@ internal fun LibrarySubjectWorkCard(
                     }
                 },
                 onLongClick = { if (!obscured && !selecting) menuOpen = true }
-            )
+            ),
+            propagateMinConstraints = true
         ) {
             SubjectWorkCoverCard(
                 work = work,
                 obscured = obscured,
-                footer = footerOverride ?: if (kind == LibrarySectionKind.Finished) "Finished" else null,
+                footer = footerOverride ?: if (dashboard && kind == LibrarySectionKind.Finished) "Finished" else null,
                 progress = if (kind == LibrarySectionKind.ReadingNow) progress else null,
                 isSelecting = selecting,
-                isSelected = selected
+                isSelected = selected,
+                useChapterLengths = true,
+                metadataOverride = downloadMetadata
             )
         }
         LibraryWorkMenu(menuOpen, { menuOpen = false }, work, actions)
@@ -1060,7 +1109,8 @@ internal fun LibrarySubjectLedgerRow(
     abandoned: Boolean = false,
     onKeepInProgress: (String) -> Unit = {},
     ledger: Boolean = kind.defaultsToLedgerRows,
-    summary: WorkReadingSummary? = null
+    summary: WorkReadingSummary? = null,
+    shelfLedger: LibraryLedgerChrome? = null
 ) {
     val work = display.item.work
     val obscured = display.privacyVisibility == LibraryPrivacyVisibility.Obscured
@@ -1068,7 +1118,7 @@ internal fun LibrarySubjectLedgerRow(
     val progress = work.readingProgressFraction() ?: 0.0
     val row: @Composable () -> Unit = {
         Column {
-            if (ledger) {
+            if (ledger && shelfLedger == null) {
                 val (chapterBarLayout, chapterProgressLabel) = io.github.cidy02.kudos.works.rememberWorkChapterBarState(work)
                 io.github.cidy02.kudos.ui.subject.WorkLedgerRow(
                     title = work.title,
@@ -1112,11 +1162,17 @@ internal fun LibrarySubjectLedgerRow(
                     selected = selected,
                     obscured = obscured,
                     expandAll = expandAll,
+                    ledger = shelfLedger != null,
+                    libraryLedger = shelfLedger,
                     onSelect = { actions.onSelect(work.id) },
                     onReveal = { actions.onReveal(work.id) },
                     onLongClick = { if (!obscured && !selecting) menuOpen = true },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
+            }
+            if (shelfLedger == LibraryLedgerChrome.Plain) {
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp,
+                    color = LocalKudosTokens.current.separator)
             }
             ReadingHistoryFactsStrip(summary, kind, work.postedChapterCount)
             if (abandoned && !selecting) {
@@ -1327,12 +1383,15 @@ private val LibrarySectionKind.emptyStateIcon: ImageVector
         LibrarySectionKind.Downloaded -> Icons.Outlined.Download
         LibrarySectionKind.History -> Icons.Outlined.History
         LibrarySectionKind.Favorites -> Icons.Outlined.Star
+        LibrarySectionKind.AllWorks -> Icons.AutoMirrored.Outlined.List
+        LibrarySectionKind.Imported -> Icons.Filled.Description
     }
 
 @Composable
 private fun LibrarySectionContent(
     kind: LibrarySectionKind,
     state: LibraryUiState,
+    downloadSizes: Map<String, Long>,
     cardActions: LibraryCardActions,
     onShowFilters: () -> Unit,
     onFiltersChange: (LibraryFilterState) -> Unit,
@@ -1369,8 +1428,11 @@ private fun LibrarySectionContent(
     val tokens = LocalKudosTokens.current
     val showsFavoriteScopes = kind == LibrarySectionKind.Favorites
     val showsAffinityList = showsFavoriteScopes && state.favoritePreferences.scope != FavoriteScope.Works
-    val baseItems = kind.items(state)
-    val unfilteredItems = kind.unfilteredItems(state)
+    val baseItems = if (kind.isCatalogue) remember(kind, state.collectionMembers) {
+        kind.items(state)
+    } else kind.items(state)
+    val unfilteredItems = if (kind.isCatalogue) baseItems else kind.unfilteredItems(state)
+    val filtered = !kind.isCatalogue && state.hasActiveQueryOrFilters
     val hasWorkContent = unfilteredItems.isNotEmpty()
     val hasPrivacyMenu = if (showsFavoriteScopes) state.hideMatureContent else state.showPrivacyToggle
     // Search is an Android-only control. Hold it fixed when offering predicate drops.
@@ -1424,7 +1486,7 @@ private fun LibrarySectionContent(
         else -> baseItems
     }
     val sectionItems = quickFilteredItems.let {
-        if (state.sort == LibrarySort.Natural) it else LibraryQuery.sortDisplayItems(it, state.sort)
+        if (kind.isCatalogue || state.sort == LibrarySort.Natural) it else LibraryQuery.sortDisplayItems(it, state.sort)
     }
     val now = Instant.now()
     val groupedItems = if (kind == LibrarySectionKind.History || sectionItems.isEmpty()) {
@@ -1482,20 +1544,32 @@ private fun LibrarySectionContent(
 
     BackHandler(enabled = state.selectionMode) { onExitSelection() }
 
+    val gridKey = "library.${kind.id}.arrangement"
     var displayMode by rememberSaveable(kind) {
-        mutableStateOf(if (kind.defaultsToLedgerRows) LibrarySectionDisplayMode.Ledger else LibrarySectionDisplayMode.Detailed)
+        mutableStateOf(when {
+            kind.usesListGrid && preferences.getString(gridKey, null) == "grid" -> LibrarySectionDisplayMode.Compact
+            kind.usesListGrid || kind.defaultsToLedgerRows -> LibrarySectionDisplayMode.Ledger
+            else -> LibrarySectionDisplayMode.Detailed
+        })
     }
-    val coverWidth = io.github.cidy02.kudos.ui.subject.HomeCardMetrics.width.value *
+    val stackedHeader = kind.usesListGrid && isAccessibilityFontScale()
+    val large = isAccessibilityFontScale()
+    val minCoverWidth = if (kind.usesListGrid) {
+        112 * androidx.compose.ui.platform.LocalDensity.current.fontScale
+    } else io.github.cidy02.kudos.ui.subject.HomeCardMetrics.width.value *
         io.github.cidy02.kudos.ui.subject.carouselCardScale()
     var showLayoutMenu by remember { mutableStateOf(false) }
-    val allowedModes = LibrarySectionDisplayMode.entries.filter {
-        it != LibrarySectionDisplayMode.Compact || kind == LibrarySectionKind.Favorites
+    val allowedModes = when {
+        kind.usesListGrid -> listOf(LibrarySectionDisplayMode.Ledger, LibrarySectionDisplayMode.Compact)
+        kind == LibrarySectionKind.Favorites -> LibrarySectionDisplayMode.entries
+        else -> listOf(LibrarySectionDisplayMode.Detailed, LibrarySectionDisplayMode.Ledger)
     }
     var expandAll by rememberSaveable(kind) { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
     ProvidePushedShellChrome(
-        hasSubjectHeader = true,
+        hasSubjectHeader = !kind.usesListGrid || stackedHeader,
+        customTitle = if (kind.usesListGrid) kind.title else null,
         hideTabBar = state.selectionMode,
         onBack = if (state.selectionMode) {
             { onExitSelection() }
@@ -1509,7 +1583,7 @@ private fun LibrarySectionContent(
                     Text("Done", color = tokens.scopePalette.controlInk)
                 }
             } else {
-                if (!showsFavoriteScopes || hasWorkContent) FilterButton(
+                if (!kind.isCatalogue && (!showsFavoriteScopes || hasWorkContent)) FilterButton(
                     filtersActive = state.hasActiveQueryOrFilters,
                     badgeCount = state.filters.activeCount + if (state.searchQuery.isBlank()) 0 else 1,
                     onClick = onShowFilters,
@@ -1545,9 +1619,20 @@ private fun LibrarySectionContent(
                     }
                     DropdownMenu(expanded = showLayoutMenu, onDismissRequest = { showLayoutMenu = false }) {
                         allowedModes.forEach { mode ->
-                            DropdownMenuItem(text = { Text(mode.name) },
+                            val label = when {
+                                !kind.usesListGrid -> mode.name
+                                mode == LibrarySectionDisplayMode.Compact -> "Grid"
+                                else -> "List"
+                            }
+                            DropdownMenuItem(text = { Text(label) },
                                 trailingIcon = { if (displayMode == mode) Text("✓", color = tokens.scopePalette.controlInk) },
-                                onClick = { displayMode = mode; showLayoutMenu = false })
+                                onClick = {
+                                    displayMode = mode
+                                    if (kind.usesListGrid) {
+                                        preferences.edit().putString(gridKey, label.lowercase(java.util.Locale.ROOT)).apply()
+                                    }
+                                    showLayoutMenu = false
+                                })
                         }
                     }
                 }
@@ -1560,40 +1645,38 @@ private fun LibrarySectionContent(
             .fillMaxSize()
             .subjectScreenWash(tokens.scopePalette)
     ) {
-        val coverColumns = ((maxWidth.value - 20) / (coverWidth + 12)).toInt().coerceAtLeast(1)
+        val coverColumns = if (large) 1 else ((maxWidth.value - 20) / (minCoverWidth + 12)).toInt().coerceAtLeast(1)
         if (showsAffinityList) {
             FavoriteAffinityList(state, onFavoriteScopeChange, onFavoriteOrderChange, onTagsUnreadChange, onOpenAffinity,
                 favoriteAuthors)
-        } else KudosRefreshBox(onRefresh = { onRefresh(sectionItems.map { it.item.work }) }, modifier = Modifier.fillMaxSize()) {
+        } else LibraryShelfRefreshContainer(kind.isCatalogue, onRefresh = { onRefresh(sectionItems.map { it.item.work }) }) {
             val topInset = WindowInsets.systemBars.asPaddingValues().calculateTopPadding()
             LazyColumn(
-                contentPadding = PaddingValues(top = topInset + 56.dp, bottom = if (state.selectionMode) 94.dp else 18.dp),
+                contentPadding = PaddingValues(
+                    top = if (kind.usesListGrid && !stackedHeader) 12.dp else topInset + 56.dp,
+                    bottom = if (state.selectionMode) 94.dp else 18.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item {
-                    SubjectHeaderBlock(
-                        kicker = "Library",
-                        title = kind.title,
-                        subtitle = if (state.hasActiveQueryOrFilters && sectionItems.isEmpty() && unfilteredItems.isNotEmpty()) {
-                            "${unfilteredItems.size} ${if (unfilteredItems.size == 1) "work" else "works"} · none match the current filters"
-                        } else {
-                            val sortLabel = if (state.hasActiveQueryOrFilters) null else {
-                                if (state.sort != LibrarySort.Natural) state.sort.label else when (kind) {
-                                    // iOS `LibrarySectionKind.orderDescription`: each says what
-                                    // `LibraryQuery` sorts that section by. Finished is by last
-                                    // read, not by when it was finished; Saved for Later by last
-                                    // read, else added; the other two by date added.
-                                    LibrarySectionKind.ReadingNow, LibrarySectionKind.Finished,
-                                    LibrarySectionKind.History -> "most recently read first"
-                                    LibrarySectionKind.SavedForLater -> "most recently read or added first"
-                                    LibrarySectionKind.Downloaded, LibrarySectionKind.Favorites -> "newest first"
-                                    else -> "default order"
-                                }
-                            }
-                            "${sectionItems.size} ${if (sectionItems.size == 1) "work" else "works"}" + (sortLabel?.let { " · $it" } ?: "")
-                        },
-                        palette = tokens.scopePalette
-                    )
+                val tally = libraryShelfTally(
+                    visibleCount = sectionItems.size,
+                    totalCount = unfilteredItems.size,
+                    order = kind.orderDescription,
+                    grid = displayMode == LibrarySectionDisplayMode.Compact,
+                    filtered = filtered,
+                    selectedCount = if (state.selectionMode) state.selectedWorkIds.count { it in ids } else null
+                )
+                if (kind.usesListGrid) {
+                    if (stackedHeader) item {
+                        SubjectHeaderBlock(kicker = "", title = kind.title, palette = tokens.scopePalette)
+                    }
+                    if (!state.loading && state.error == null && hasWorkContent) item {
+                        Text(tally, color = tokens.secondaryInk, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                } else {
+                    item {
+                        SubjectHeaderBlock(kicker = "Library", title = kind.title, subtitle = tally, palette = tokens.scopePalette)
+                    }
                 }
                 if (showsFavoriteScopes && hasWorkContent) {
                     item(key = "favorites-scope") {
@@ -1611,7 +1694,7 @@ private fun LibrarySectionContent(
                                     text = librarySectionQuickFilterLabel(kind, filter, countSource),
                                     style = SubjectChipStyle.Pill(filter == selectedQuickFilter),
                                     palette = tokens.scopePalette,
-                                    modifier = Modifier.clickable {
+                                    modifier = Modifier.heightIn(min = 48.dp).clickable {
                                         when (kind) {
                                             LibrarySectionKind.ReadingNow -> onCompletionFilterChange(
                                                 if (filter == LibrarySectionQuickFilter.Wip) {
@@ -1634,7 +1717,7 @@ private fun LibrarySectionContent(
                         }
                     }
                 }
-                if (kind != LibrarySectionKind.History && (!showsFavoriteScopes || hasWorkContent)) {
+                if (showsFavoriteScopes && hasWorkContent) {
                     item {
                         SectionRuleHeader(kind.groupTitle, count = sectionItems.size, modifier = Modifier.padding(top = 8.dp))
                     }
@@ -1701,8 +1784,18 @@ private fun LibrarySectionContent(
                             items(group.workIds.chunked(coverColumns), key = { "covers-${it.first()}" }) { rowIds ->
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     rowIds.forEach { id ->
-                                        LibrarySubjectWorkCard(display = itemsById.getValue(id), kind = kind, actions = cardActions,
-                                            selecting = state.selectionMode, selected = id in state.selectedWorkIds)
+                                        val display = itemsById.getValue(id)
+                                        LibrarySubjectWorkCard(
+                                            display = display, kind = kind, actions = cardActions,
+                                            selecting = state.selectionMode, selected = id in state.selectedWorkIds,
+                                            modifier = if (kind.usesListGrid) Modifier.weight(1f) else Modifier,
+                                            downloadMetadata = if (kind == LibrarySectionKind.Downloaded) {
+                                                libraryDownloadedMetadata(display.item.work, downloadSizes)
+                                            } else null
+                                        )
+                                    }
+                                    if (kind.usesListGrid) {
+                                        repeat(coverColumns - rowIds.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                             }
@@ -1720,7 +1813,12 @@ private fun LibrarySectionContent(
                                 ledger = displayMode == LibrarySectionDisplayMode.Ledger, expandAll = expandAll,
                                 summary = state.readingSummaries[id],
                                 abandoned = false,
-                                onKeepInProgress = onKeepInProgress
+                                onKeepInProgress = onKeepInProgress,
+                                shelfLedger = when {
+                                    kind.isCatalogue -> LibraryLedgerChrome.Card
+                                    kind.usesListGrid -> LibraryLedgerChrome.Plain
+                                    else -> null
+                                }
                             )
                         }
                     }
@@ -1747,6 +1845,16 @@ private fun LibrarySectionContent(
             )
         }
     }
+}
+
+@Composable
+private fun LibraryShelfRefreshContainer(
+    catalogue: Boolean,
+    onRefresh: suspend () -> Unit,
+    content: @Composable () -> Unit
+) {
+    if (catalogue) content()
+    else KudosRefreshBox(onRefresh, Modifier.fillMaxSize()) { content() }
 }
 
 @Composable
@@ -1967,6 +2075,7 @@ private fun FandomFilterChips(
         style = SubjectChipStyle.Pill(selected),
         palette = palette,
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .semantics { this.selected = selected }
             .clickable(onClick = onClick)
     )
@@ -1991,6 +2100,7 @@ private fun FandomFilterChips(
                 style = SubjectChipStyle.Pill(false),
                 leadingIcon = Icons.Default.Close,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .alpha(0.7f)
                     .semantics { contentDescription = "Reset filters" }
                     .clickable(onClick = onReset)
@@ -2342,58 +2452,61 @@ private fun ContextMenuItem(
 private fun ReadingQueuesShelf(
     queues: List<LibraryQueuePreview>,
     visibleWorkIds: Set<String>,
-    collapsed: Boolean,
-    onToggleCollapsed: () -> Unit,
+    layout: WorkSectionLayout,
     onSeeAll: () -> Unit,
-    onCreate: () -> Unit,
     onOpenQueue: (String) -> Unit
 ) {
-    val accessibility = isAccessibilityFontScale()
-    // Like CollectionCard: one tile width for the whole shelf, a full-width tile at accessibility sizes.
-    val cardWidth = if (accessibility) {
-        (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceAtLeast(1.dp)
-    } else {
-        io.github.cidy02.kudos.ui.subject.SubjectWorkCardMetrics.width
-    }
-    val tileHeight = cardWidth * (140f / 150f)
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        CollapsibleSectionHeader(
-            title = "Reading Queues",
-            collapsed = collapsed,
-            onToggleCollapsed = onToggleCollapsed,
-            onSeeAll = onSeeAll,
-            showSeeAll = true
-        )
-        AnimatedVisibility(visible = !collapsed) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(
-                    io.github.cidy02.kudos.ui.subject.SubjectWorkCardMetrics.coverStackSpacing
-                ),
-                verticalAlignment = Alignment.Top
-            ) {
-                item(key = "new-queue") {
-                    CreateShelfTile(
-                        title = "New Queue",
-                        subtitle = "Tap to create",
-                        width = cardWidth,
-                        tileHeight = tileHeight,
-                        accessibility = accessibility,
-                        onClick = onCreate
-                    )
-                }
-                items(queues, key = { "queue-${it.id}" }) { queue ->
+    val title = LibraryShelf.Queues.title
+    LibraryDashboardShelf(
+        title, queues.size, "You have no queues yet. Open Queues to add one.",
+        onSeeAll, emptyAction = "Open Queues"
+    ) {
+        if (layout == WorkSectionLayout.Shelves) {
+            LibraryShelfCarousel(title, queues, key = { it.id }, spacing = 16.dp, onSeeAll = onSeeAll) { queue, modifier ->
+                BoxWithConstraints(modifier) {
+                    val large = isAccessibilityFontScale()
+                    val width = if (large) maxWidth else 150.dp
                     QueueShelfTile(
                         queue = queue,
                         visibleBacks = queueBacks(queue.previewWorks, visibleWorkIds),
-                        width = cardWidth,
-                        tileHeight = tileHeight,
-                        accessibility = accessibility,
+                        width = width,
+                        tileHeight = width * (140f / 150f),
+                        accessibility = large,
                         onClick = { onOpenQueue(queue.id) }
                     )
                 }
             }
+        } else {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                queues.take(ShelfLimit).forEach { queue ->
+                    LibraryQueueShelfRow(queue, onClick = { onOpenQueue(queue.id) })
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun LibraryQueueShelfRow(queue: LibraryQueuePreview, onClick: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    val progress = ReadingQueueFacts.progress(queue.previewWorks)
+    val identity = queue.colorHex?.let { hex -> runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull() }
+        ?: Color.hsv(((queue.hue ?: 0.0) * 360).toFloat().coerceIn(0f, 360f), 0.55f, 0.72f)
+    Column(
+        Modifier.fillMaxWidth().background(tokens.cardFill, RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        val large = isAccessibilityFontScale()
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(10.dp).background(identity, CircleShape))
+            Text(queue.name, Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = tokens.primaryInk)
+            if (!large) LibraryShelfCount(queue.workCount, compact = true)
+        }
+        if (large) LibraryShelfCount(queue.workCount, compact = true)
+        Text(HomeFacts.queueCardFooter(queue.previewWorks), fontSize = 13.sp, color = tokens.secondaryInk)
+        Text(ReadingQueueFacts.legend(progress, queue.previewWorks.count { it.hasEpub }), fontSize = 13.sp, color = tokens.secondaryInk)
+        queue.notes?.trim()?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 13.sp, color = tokens.secondaryInk) }
     }
 }
 
@@ -2402,42 +2515,28 @@ private fun CollectionsShelf(
     collections: List<WorkCollection>,
     allItems: List<LibraryDisplayItem>,
     layout: WorkSectionLayout,
-    collapsed: Boolean,
-    onToggleCollapsed: () -> Unit,
     onSeeAll: () -> Unit,
     onOpenCollection: (String) -> Unit,
     onDeleteCollection: (String) -> Unit
 ) {
-    io.github.cidy02.kudos.ui.subject.WorkCarouselSection(
-        title = "Collections",
-        count = collections.size,
-        collapsed = collapsed,
-        onToggleCollapsed = onToggleCollapsed,
-        onSeeAll = onSeeAll,
-        emptyMessage = "Use + above to create a collection for works you want to group together.",
-        layout = layout
+    val title = LibraryShelf.Collections.title
+    LibraryDashboardShelf(
+        title, collections.size, "Use + above to create a collection for works you want to group together.", onSeeAll
     ) {
         if (layout == WorkSectionLayout.Shelves) {
-            WorkCardCarousel(
-                collections.take(ShelfLimit),
-                key = { it.id },
-                cardSpacing = io.github.cidy02.kudos.ui.subject.SubjectWorkCardMetrics.coverStackSpacing
-            ) { collection ->
-                CollectionDashboardCard(collection, allItems, onOpenCollection, onDeleteCollection)
+            LibraryShelfCarousel(
+                title, collections, key = { it.id }, onSeeAll = onSeeAll,
+                spacing = 16.dp
+            ) { collection, modifier ->
+                CollectionDashboardCard(
+                    collection, allItems, onOpenCollection, onDeleteCollection,
+                    if (isAccessibilityFontScale()) modifier else modifier.width(150.dp)
+                )
             }
         } else {
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 collections.take(ShelfLimit).forEach { collection ->
-                    CollectionDashboardCard(
-                        collection,
-                        allItems,
-                        onOpenCollection,
-                        onDeleteCollection,
-                        ledger = true
-                    )
+                    CollectionDashboardCard(collection, allItems, onOpenCollection, onDeleteCollection, ledger = true)
                 }
             }
         }
@@ -2450,6 +2549,7 @@ private fun CollectionDashboardCard(
     allItems: List<LibraryDisplayItem>,
     onOpenCollection: (String) -> Unit,
     onDeleteCollection: (String) -> Unit,
+    modifier: Modifier = Modifier,
     ledger: Boolean = false
 ) {
     var menuOpen by remember(collection.id) { mutableStateOf(false) }
@@ -2468,7 +2568,8 @@ private fun CollectionDashboardCard(
             collection = collection,
             previewWorks = previews,
             onClick = { onOpenCollection(collection.id) },
-            onLongClick = { menuOpen = true }
+            onLongClick = { menuOpen = true },
+            modifier = modifier
         )
     }
     CollectionCardMenu(menuOpen, { menuOpen = false }) { onDeleteCollection(collection.id) }
@@ -2493,59 +2594,6 @@ internal fun queueBacks(works: List<SavedWork>, visibleWorkIds: Set<String>): Li
     return (listOfNotNull(upNext) + inLine).take(CoverStackLayout.maxBacks)
 }
 
-/** Dashed + create tile (Apple NewCollectionCard / New Queue). */
-@Composable
-private fun CreateShelfTile(
-    title: String,
-    subtitle: String,
-    width: Dp,
-    tileHeight: Dp,
-    accessibility: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier.width(width),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Surface(
-            onClick = onClick,
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                width = 1.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(tileHeight)
-                .semantics { contentDescription = title }
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = if (accessibility) Int.MAX_VALUE else 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = if (accessibility) Int.MAX_VALUE else 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
 @Composable
 private fun QueueShelfTile(
     queue: LibraryQueuePreview,
@@ -2560,8 +2608,7 @@ private fun QueueShelfTile(
     val cardWidth = width
     val subtitle = when (queue.workCount) {
         0 -> "Empty"
-        1 -> "1 work"
-        else -> "${queue.workCount} works"
+        else -> HomeFacts.queueCardFooter(queue.previewWorks)
     }
     Column(
         modifier = modifier

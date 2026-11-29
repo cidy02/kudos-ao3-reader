@@ -36,6 +36,7 @@ import io.github.cidy02.kudos.account.AccountListType
 import io.github.cidy02.kudos.account.AccountScreen
 import io.github.cidy02.kudos.account.AccountViewModel
 import io.github.cidy02.kudos.account.BugReportScreen
+import io.github.cidy02.kudos.account.AO3AccountListCountsCache
 import io.github.cidy02.kudos.auth.AO3AuthState
 import io.github.cidy02.kudos.auth.AO3NativeLoginScreen
 import io.github.cidy02.kudos.auth.usernameOrNull
@@ -224,6 +225,11 @@ fun AppNavHost(
             )
         }
         sharedComposable(Routes.Library) {
+            val authState by container.authRepository.state.collectAsState()
+            val generation by container.authRepository.generation.collectAsState()
+            val accountScope = (authState as? AO3AuthState.SignedIn)?.username?.let {
+                AO3AccountListCountsCache.scope(it, generation)
+            }
             LibraryScreen(
                 repository = container.libraryRepository,
                 workRepository = container.workRepository,
@@ -259,7 +265,10 @@ fun AppNavHost(
                 onOpenAO3List = { type ->
                     navController.navigate(Routes.accountList(NavArgCodecs.encodeAccountListType(type)))
                 },
-                onOpenSection = { kind -> navController.navigate(Routes.librarySection(kind.id)) }
+                onOpenSection = { kind -> navController.navigate(Routes.librarySection(kind.id)) },
+                ao3ListCount = { kind ->
+                    accountScope?.let { container.accountListCountsCache.get(kind, it)?.displayText }
+                }
             )
         }
         sharedComposable(Routes.Collections) {

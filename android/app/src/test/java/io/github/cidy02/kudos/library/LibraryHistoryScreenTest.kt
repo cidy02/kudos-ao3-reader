@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,7 +99,10 @@ class LibraryHistoryScreenTest {
                     Box {
                         LibraryScreen(repository = library, workRepository = works, settingsRepository = settings, readingLogDao = database.readingLogDao(),
                             onOpenWork = { opened += it }, onOpenReader = { opened += it }, section = kind.value)
-                        Row(Modifier.align(Alignment.TopEnd).testTag("history-toolbar")) { chrome.trailingContent?.invoke(this) }
+                        Row(Modifier.align(Alignment.TopEnd).testTag("history-toolbar")) {
+                            if (chrome.hasSubjectHeader == false) chrome.customTitle?.let { Text(it) }
+                            chrome.trailingContent?.invoke(this)
+                        }
                     }
                 }
             }

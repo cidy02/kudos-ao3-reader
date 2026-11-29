@@ -60,6 +60,7 @@ import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
 import io.github.cidy02.kudos.works.CanonicalWork
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,6 +130,9 @@ private fun sensitiveRowBlendOver(base: Color, overlay: Color): Color {
 
 
 @OptIn(ExperimentalFoundationApi::class)
+/** The Library uses the same ledger inside a card or on a shelf's plain list. */
+enum class LibraryLedgerChrome { Card, Plain }
+
 @Composable
 fun SensitiveWorkRow(
     id: String,
@@ -199,8 +203,10 @@ fun SensitiveWorkRow(
     leadingProgress: (@Composable () -> Unit)? = null,
     chapterBarLayout: ChapterBarLayout? = null,
     chapterProgressLabel: String? = null,
-    newChapterCount: Int = 0
+    newChapterCount: Int = 0,
+    libraryLedger: LibraryLedgerChrome? = null
 ) {
+    val staticLedger = libraryLedger != null
     val resolvedChapterBarLayout = chapterBarLayout ?: remember(chapters, newChapterCount) {
         ChapterBarModel.layout(
             chapters = chapters,
@@ -219,9 +225,11 @@ fun SensitiveWorkRow(
     // several fandoms must be expandable too — otherwise it advertises more fandoms and
     // offers no way to reach them. Warnings stay behind `!savedCard` as before: that
     // predates A-509 and is not what this fixes.
-    val expandable = summary.length > 120 || discoveryTags.isNotEmpty() ||
-        relationships.isNotEmpty() || characters.isNotEmpty() || freeforms.isNotEmpty() ||
-        fandoms.size > 1 || (!savedCard && warnings.any { it.isNotBlank() })
+    val expandable = !staticLedger && (
+        summary.length > 120 || discoveryTags.isNotEmpty() ||
+            relationships.isNotEmpty() || characters.isNotEmpty() || freeforms.isNotEmpty() ||
+            fandoms.size > 1 || (!savedCard && warnings.any { it.isNotBlank() })
+        )
     
     val tokens = LocalKudosTokens.current
     val palette = SubjectPalette.fromHue(HomeFacts.workHue(fandoms, title), tokens.theme)
@@ -245,10 +253,16 @@ fun SensitiveWorkRow(
         val cardMod = Modifier
             .fillMaxWidth()
             .then(
-                if (selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.medium)
-                else Modifier
-                    .background(tokens.cardFill, MaterialTheme.shapes.medium)
-                    .then(if (mutedHistory || neutralCard) Modifier else Modifier.background(if (savedWork) palette.rowWash else palette.cardWash, MaterialTheme.shapes.medium))
+                when {
+                    selected -> Modifier.background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.medium)
+                    libraryLedger == LibraryLedgerChrome.Plain -> Modifier
+                    libraryLedger == LibraryLedgerChrome.Card -> Modifier
+                        .background(tokens.cardFill, MaterialTheme.shapes.medium)
+                        .border(0.5.dp, tokens.separator, MaterialTheme.shapes.medium)
+                    else -> Modifier
+                        .background(tokens.cardFill, MaterialTheme.shapes.medium)
+                        .then(if (mutedHistory || neutralCard) Modifier else Modifier.background(if (savedWork) palette.rowWash else palette.cardWash, MaterialTheme.shapes.medium))
+                }
             )
             .combinedClickable(
                 onClick = cardTap,
@@ -292,7 +306,7 @@ fun SensitiveWorkRow(
                         if (ledger) {
                             LedgerBody(
                                 title = title, author = author, fandoms = fandoms, summary = summary,
-                                tagGroups = buildList {
+                                tagGroups = if (staticLedger) emptyList() else buildList {
                                     val named = fandoms.filter { it.isNotBlank() }
                                     if (named.size > 1) add(Triple("Fandoms", named.drop(1), SearchSubjectField.FANDOM))
                                     val listed = warnings.filter { it.isNotBlank() }
@@ -304,8 +318,11 @@ fun SensitiveWorkRow(
                                         discoveryTags.isNotEmpty()) add(Triple("Tags", discoveryTags, SearchSubjectField.FREEFORM))
                                 },
                                 rating = rating, categories = categories, warnings = warnings, isComplete = isComplete,
-                                figures = ledgerMetadata(language, wordCount, chapters, comments, kudos, bookmarks, hits,
-                                    showsZeroStats, includesPerformance = bookmark == null && figuresIncludePerformance),
+                                figures = ledgerMetadata(
+                                    language, wordCount, chapters, comments, kudos, bookmarks, hits, showsZeroStats,
+                                    includesPerformance = bookmark == null && figuresIncludePerformance,
+                                    localLibraryStyle = staticLedger
+                                ),
                                 dateText = bookmark?.date ?: dateText,
                                 dateLabel = if (bookmark == null) "Updated" else "Bookmarked",
                                 badges = bookmark?.badges.orEmpty(), footnote = bookmark?.footnote,
@@ -318,7 +335,8 @@ fun SensitiveWorkRow(
                                 fandomIsLink = !selecting && !obscured,
                                 rankingSignal = rankingSignal,
                                 chapterBarLayout = resolvedChapterBarLayout,
-                                chapterProgressLabel = chapterProgressLabel
+                                chapterProgressLabel = chapterProgressLabel,
+                                staticLedger = staticLedger
                             )
                         } else {
                             // iOS `WorkPlainRow`: the 2x2 grid beside the title; at an accessibility size
@@ -661,7 +679,8 @@ private fun LedgerBody(
     fandomIsLink: Boolean,
     rankingSignal: String? = null,
     chapterBarLayout: ChapterBarLayout = ChapterBarLayout(),
-    chapterProgressLabel: String? = null
+    chapterProgressLabel: String? = null,
+    staticLedger: Boolean = false
 ) {
     val tokens = LocalKudosTokens.current
     val accessibility = isAccessibilityFontScale()
@@ -693,7 +712,7 @@ private fun LedgerBody(
             fontSize = 19.sp,
             lineHeight = 24.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = if (accessibility) 3 else 2,
+            maxLines = if (staticLedger && accessibility) Int.MAX_VALUE else if (accessibility) 3 else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = titleModifier
         )
@@ -705,11 +724,11 @@ private fun LedgerBody(
         }
     }
     val authorText: @Composable () -> Unit = {
-        Text(
-            text = "by ${author.ifBlank { "Anonymous" }}",
+        if (!staticLedger || author.isNotBlank()) Text(
+            text = if (staticLedger) author else "by ${author.ifBlank { "Anonymous" }}",
             style = MaterialTheme.typography.bodyMedium,
             color = tokens.secondaryInk,
-            maxLines = if (accessibility) 2 else 1,
+            maxLines = if (staticLedger && accessibility) Int.MAX_VALUE else if (accessibility) 2 else 1,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -776,7 +795,11 @@ private fun LedgerBody(
             text = summary,
             style = MaterialTheme.typography.bodyMedium,
             color = tokens.secondaryInk,
-            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            maxLines = when {
+                expanded || staticLedger && accessibility -> Int.MAX_VALUE
+                staticLedger -> 2
+                else -> 3
+            },
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -790,8 +813,18 @@ private fun LedgerBody(
         }
     }
 
-    val line = figures.joinToString("  ·  ")
-    if (line.isNotEmpty() || dateText.isNotBlank() || expandable) {
+    val line = figures.joinToString(if (staticLedger) " · " else "  ·  ")
+    if (staticLedger) {
+        val visible = listOf(line, dateText).filter { it.isNotBlank() }.joinToString(" · ")
+        if (visible.isNotEmpty()) {
+            val spoken = figures.map { if (it.startsWith("♥ ")) "${it.drop(2)} kudos" else it } +
+                listOfNotNull(dateText.takeIf { it.isNotBlank() }?.let { "Updated $it" })
+            Text(
+                visible, fontSize = 12.sp, color = tokens.secondaryInk,
+                modifier = Modifier.semantics { contentDescription = spoken.joinToString(", ") }
+            )
+        }
+    } else if (line.isNotEmpty() || dateText.isNotBlank() || expandable) {
         val date: @Composable () -> Unit = {
             if (dateText.isNotBlank()) {
                 Text(
@@ -983,7 +1016,8 @@ fun SensitiveWorkRow(
     ledger: Boolean = false,
     rankingSignal: String? = null,
     footer: (@Composable () -> Unit)? = null,
-    downloadFraction: Double? = rememberWorkDownloadFraction(work)
+    downloadFraction: Double? = rememberWorkDownloadFraction(work),
+    libraryLedger: LibraryLedgerChrome? = null
 ) {
     val newChapterCount = if (work.hasUpdate) {
         maxOf(0, work.postedChapterCount - (work.knownChapterCount ?: work.postedChapterCount))
@@ -1030,13 +1064,14 @@ fun SensitiveWorkRow(
         mutedHistory = mutedHistory,
         neutralCard = neutralCard,
         ledger = ledger,
+        dateText = if (libraryLedger != null) libraryLedgerDate(work.dateUpdated) else "",
         footer = footer,
         rankingSignal = rankingSignal,
         savedWork = true,
         // iOS `WorkRow.standardRow` hands `WorkPlainRow` the same 2x2 grid as an AO3 card.
         showsStatusTray = true,
         modifier = modifier.downloadDimmed(if (downloadFraction != null) 1f else 0f),
-        leadingProgress = if (downloadFraction != null || work.hasStartedReading) {
+        leadingProgress = if (libraryLedger == null && (downloadFraction != null || work.hasStartedReading)) {
             {
                 WorkReadingOrDownloadRing(
                     downloadFraction = downloadFraction,
@@ -1049,6 +1084,17 @@ fun SensitiveWorkRow(
         } else null,
         chapterBarLayout = chapterBarLayout,
         chapterProgressLabel = chapterProgressLabel,
-        newChapterCount = newChapterCount
+        newChapterCount = newChapterCount,
+        libraryLedger = libraryLedger
     )
+}
+
+private fun libraryLedgerDate(raw: String): String {
+    val date = raw.trim()
+    if (date.isEmpty()) return date
+    return runCatching {
+        java.time.LocalDate.parse(date).format(
+            java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
+        )
+    }.getOrDefault(date)
 }

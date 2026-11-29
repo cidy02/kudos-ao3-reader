@@ -130,7 +130,8 @@ fun SubjectWorkCoverCard(
     progress: Double? = null,
     isSelecting: Boolean = false,
     isSelected: Boolean = false,
-    useChapterLengths: Boolean = false
+    useChapterLengths: Boolean = false,
+    metadataOverride: String? = null
 ) {
     val tokens = LocalKudosTokens.current
     val recipe = remember(
@@ -166,7 +167,8 @@ fun SubjectWorkCoverCard(
     val chapterLengths = if (useChapterLengths && !obscured && resolvedProgress != null) {
         rememberChapterLengths(work)
     } else null
-    val metaLine = remember(resolvedProgress, work.chapters, footer, work.wordCount, chapterLengths) {
+    val metaLine = if (metadataOverride != null) metadataOverride.ifBlank { null }
+    else remember(resolvedProgress, work.chapters, footer, work.wordCount, chapterLengths) {
         workCoverMetaLine(
             progress = resolvedProgress,
             chapters = work.chapters,
