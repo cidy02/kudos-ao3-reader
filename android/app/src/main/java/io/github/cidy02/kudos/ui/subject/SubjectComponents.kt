@@ -818,7 +818,9 @@ private fun WorkProgressRingSized(
             if (showsZeroPercent || percent > 0 || state != null) {
                 Text(
                     text = "$percent%",
-                    color = tokens.primaryInk,
+                    // A tinted ring sits on its own surface (Work Detail's dark card): its label follows
+                    // the tint, as iOS's inherits the card's foreground.
+                    color = tint ?: tokens.primaryInk,
                     fontSize = percentSize,
                     fontWeight = FontWeight.SemiBold,
                     style = TextStyle(fontFeatureSettings = "tnum"),
