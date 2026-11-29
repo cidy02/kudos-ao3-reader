@@ -79,10 +79,10 @@ class HomeLowerSectionsComposeTest {
                     item { HomeReadingHeader("Also Reading") }
                     homeBelowReading(
                         collections = shelves,
-                        subscriptions = { Following(HomeUiState()) },
+                        subscriptions = { LowerHomeFollowing(HomeUiState()) },
                         newChapters = { HomeNewChaptersSection(emptyList(), {}) {} },
-                        queues = { Queues(HomeQueuePreview()) },
-                        pinnedShelf = { HomePinnedShelf(it, {}, ::Cover) }
+                        queues = { LowerHomeQueues(HomeQueuePreview()) },
+                        pinnedShelf = { HomePinnedShelf(it, {}, ::LowerHomeCover) }
                     )
                 }
             }
@@ -98,13 +98,13 @@ class HomeLowerSectionsComposeTest {
 
     @Test
     fun followingShowsFourRowsAndRoutesBothOverflowControlsAndTheRemoteRow() {
-        val remote = (1L..16L).map(::followingWork)
+        val remote = (1L..16L).map(::lowerHomeFollowingWork)
         val state = mutableStateOf(HomeUiState(subscriptions = remote, subscriptionsExactCount = remote.size, isSignedIn = true))
         val opened = mutableListOf<Long>()
         var following = 0
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
-                Following(state.value, onOpen = { opened += it.id }, onFollowing = { following++ })
+                LowerHomeFollowing(state.value, onOpen = { opened += it.id }, onFollowing = { following++ })
             }
         }
 
@@ -122,6 +122,8 @@ class HomeLowerSectionsComposeTest {
         headerCount("Subscriptions", "4").assertExists()
         compose.onNodeWithContentDescription("See All Subscriptions").assertDoesNotExist()
         text("12 more").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(subscriptions = remote.take(5), subscriptionsExactCount = 5) }
+        text("1 more").assertExists()
         compose.runOnIdle { state.value = state.value.copy(subscriptions = remote, subscriptionsExactCount = null) }
         headerCount("Subscriptions", "16").assertDoesNotExist()
         text("More subscriptions", unmerged = false).performClick()
@@ -132,7 +134,7 @@ class HomeLowerSectionsComposeTest {
     fun followingDistinguishesLoadingFailureAndEmptyAndKeepsStaleRowsDuringRefresh() {
         val state = mutableStateOf(HomeUiState())
         compose.setContent {
-            KudosTheme(KudosThemeMode.Dark) { Following(state.value) }
+            KudosTheme(KudosThemeMode.Dark) { LowerHomeFollowing(state.value) }
         }
         text(HomeSubscriptionsCopy.emptyMessage(false, false)).assertExists()
         compose.runOnIdle { state.value = HomeUiState(isSignedIn = true, subscriptionsLoading = true) }
@@ -141,23 +143,65 @@ class HomeLowerSectionsComposeTest {
         compose.runOnIdle { state.value = HomeUiState(isSignedIn = true, subscriptionsLoadFailed = true) }
         text(HomeSubscriptionsCopy.emptyMessage(true, true)).assertExists()
         compose.runOnIdle { state.value = HomeUiState(isSignedIn = true, subscriptionsExactCount = 0) }
+        headerCount("Subscriptions", "0").assertExists()
         text(HomeSubscriptionsCopy.emptyMessage(true, false)).assertExists()
         compose.runOnIdle {
             state.value = HomeUiState(
                 isSignedIn = true, subscriptionsLoading = true,
-                subscriptions = listOf(followingWork(1)), subscriptionsExactCount = 1
+                subscriptions = listOf(lowerHomeFollowingWork(1)), subscriptionsExactCount = 1
             )
         }
         text("Following 1").assertExists()
         compose.onNodeWithContentDescription("Loading Subscriptions").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(isSignedIn = false) }
+        text("Following 1").assertDoesNotExist()
+        headerCount("Subscriptions", "1").assertDoesNotExist()
+        text(HomeSubscriptionsCopy.emptyMessage(false, false)).assertExists()
+    }
+
+    @Test
+    fun followingUsesTheSavedCopyAndAppliesPrivacyBeforeCountingRows() {
+        val local = lowerHomeChapterWork(1, "Saved edition").copy(sourceUrl = "https://archiveofourown.org/works/1")
+        val remote = (1L..5L).map(::lowerHomeFollowingWork).map { if (it.id == 2L) it.copy(rating = "Explicit") else it }
+        val state = HomeUiState(
+            dashboard = lowerHomeDashboard(listOf(local)),
+            subscriptions = remote,
+            subscriptionsExactCount = remote.size,
+            isSignedIn = true
+        )
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            KudosTheme(KudosThemeMode.Light) {
+                HomeSubscriptionsSection(
+                    state = state,
+                    reveal = PrivacyRevealState(),
+                    downloadQueue = null,
+                    onOpenRemote = { opened += "remote/${it.id}" },
+                    onRevealRemote = {},
+                    onOpenFollowing = {}
+                ) { item, obscured ->
+                    val work = item.item.work
+                    Box(Modifier.clickable { opened += "local/${work.id}" }) {
+                        HomeChapterWorkRow(work, obscured, null)
+                    }
+                }
+            }
+        }
+        headerCount("Subscriptions", "4").assertExists()
+        text("Following 1").assertDoesNotExist()
+        text("Following 2").assertDoesNotExist()
+        compose.onNodeWithContentDescription("See All Subscriptions").assertDoesNotExist()
+        text("Saved edition", unmerged = false).performClick()
+        text("Following 5", unmerged = false).performClick()
+        compose.runOnIdle { assertEquals(listOf("local/${local.id}", "remote/5"), opened) }
     }
 
     @Test
     fun newChaptersShowsThreeLibraryRowsInCheckOrderAndBothOverflowControlsOpenTheList() {
-        val works = (1..15).map { chapterWork(it, "Chapter update $it") }
-        val hidden = chapterWork(0, "Hidden update").copy(rating = "Explicit")
-        val queueOnly = chapterWork(-1, "Queue-only update").copy(isQueuedForLater = true, isSaved = false)
-        val dashboard = dashboard(works.reversed() + listOf(hidden, queueOnly))
+        val works = (1..15).map { lowerHomeChapterWork(it, "Chapter update $it") }
+        val hidden = lowerHomeChapterWork(0, "Hidden update").copy(rating = "Explicit")
+        val queueOnly = lowerHomeChapterWork(-1, "Queue-only update").copy(isQueuedForLater = true, isSaved = false)
+        val dashboard = lowerHomeDashboard(works.reversed() + listOf(hidden, queueOnly))
         val items = mutableStateOf(dashboard.recentlyUpdated)
         var listOpens = 0
         var workOpened: String? = null
@@ -198,6 +242,8 @@ class HomeLowerSectionsComposeTest {
             headerCount("New Chapters", "3").assertExists()
             compose.onNodeWithContentDescription("See All New Chapters").assertDoesNotExist()
             text("12 more updates").assertDoesNotExist()
+            compose.runOnIdle { items.value = dashboard.recentlyUpdated.take(4) }
+            text("1 more update").assertExists()
             compose.runOnIdle { items.value = emptyList() }
             headerCount("New Chapters", "0").assertExists()
             text(HomeSectionKind.RecentlyUpdated.emptyMessage).assertExists()
@@ -210,7 +256,7 @@ class HomeLowerSectionsComposeTest {
     @Test
     fun chapterRowsUseUpdatedFallbackAndConcealTitleAndUpdateCountUntilReveal() {
         val concealed = mutableStateOf(true)
-        val work = chapterWork(1, "The unseen update")
+        val work = lowerHomeChapterWork(1, "The unseen update")
         compose.setContent {
             KudosTheme(KudosThemeMode.Dark) {
                 Column {
@@ -250,7 +296,7 @@ class HomeLowerSectionsComposeTest {
         val destinations = mutableListOf<String>()
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
-                Queues(
+                LowerHomeQueues(
                     state.value,
                     visibility = { LibraryPrivacy.visibility(it, obscuring) },
                     onOrganise = { destinations += "organiser" },
@@ -277,6 +323,8 @@ class HomeLowerSectionsComposeTest {
         }
         text("12 more queues").assertDoesNotExist()
         compose.onNodeWithContentDescription("Organise Queues").assertExists()
+        compose.runOnIdle { state.value = preview.copy(total = 4) }
+        text("1 more queue").assertExists()
         compose.runOnIdle { state.value = HomeQueuePreview() }
         text("No reading queues yet.").assertExists()
         compose.onNodeWithContentDescription("Organise Queues").assertDoesNotExist()
@@ -284,9 +332,9 @@ class HomeLowerSectionsComposeTest {
 
     @Test
     fun pinnedShelfCountsPrivacyEligibleWorksInReadingOrderAndRoutesHeaderAndTile() {
-        val visible = (1..14).map { chapterWork(it, "Shelf work $it") }
-        val hidden = chapterWork(15, "Private shelf work").copy(rating = "Explicit")
-        val deleted = chapterWork(16, "Deleted shelf work").copy(isDeleted = true)
+        val visible = (1..14).map { lowerHomeChapterWork(it, "Shelf work $it") }
+        val hidden = lowerHomeChapterWork(15, "Private shelf work").copy(rating = "Explicit")
+        val deleted = lowerHomeChapterWork(16, "Deleted shelf work").copy(isDeleted = true)
         val order = listOf(visible[3], visible[1], visible[2], visible[0]) + visible.drop(4)
         val collection = WorkCollection(
             "pinned", "Pinned stories",
@@ -294,14 +342,14 @@ class HomeLowerSectionsComposeTest {
             showsOnHome = true,
             workOrderRaw = (listOf(hidden, deleted) + order).joinToString(",") { it.id }
         )
-        val shelf = dashboard(visible + listOf(hidden, deleted), listOf(collection)).homeCollections.single()
+        val shelf = lowerHomeDashboard(visible + listOf(hidden, deleted), listOf(collection)).homeCollections.single()
         assertEquals(order.map { it.id }, shelf.works.map { it.item.work.id })
         val state = mutableStateOf(shelf)
         val routes = mutableListOf<String>()
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
                 HomePinnedShelf(state.value, { routes += "collection/${shelf.id}" }) { item, width ->
-                    Box(Modifier.clickable { routes += "work/${item.item.work.id}" }) { Cover(item, width) }
+                    Box(Modifier.clickable { routes += "work/${item.item.work.id}" }) { LowerHomeCover(item, width) }
                 }
             }
         }
@@ -313,7 +361,7 @@ class HomeLowerSectionsComposeTest {
         first.performScrollTo().assertIsDisplayed()
         assertTrue(first.fetchSemanticsNode().boundsInRoot.left <
             compose.onNodeWithTag(order[1].id, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left)
-        compose.onNode(hasClickAction() and hasAnyDescendant(hasTestTag(order[0].id))).performClick()
+        compose.onNode(hasClickAction() and hasAnyDescendant(hasTestTag(order[0].id)), useUnmergedTree = true).performClick()
         order.take(4).forEach { compose.onNodeWithTag(it.id, useUnmergedTree = true).assertExists() }
         (order.drop(4) + listOf(hidden, deleted)).forEach {
             compose.onNodeWithTag(it.id, useUnmergedTree = true).assertDoesNotExist()
@@ -334,7 +382,7 @@ class HomeLowerSectionsComposeTest {
     @Test
     fun largestFontStacksActionsWithoutClippingAt320Dp() {
         val title = "A very long work title that wraps across lines on a narrow phone"
-        val work = chapterWork(1, title)
+        val work = lowerHomeChapterWork(1, title)
         val items = listOf(LibraryDisplayItem(LibraryWorkListItem(work)))
         val queue = ReadingQueue("q1", "A long queue name about things to read")
         compose.setContent {
@@ -342,14 +390,14 @@ class HomeLowerSectionsComposeTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                 KudosTheme(KudosThemeMode.Sepia) {
                     Column(Modifier.width(320.dp).testTag("home-lower-narrow").verticalScroll(rememberScrollState())) {
-                        Following(
-                            HomeUiState(isSignedIn = true, subscriptions = (1L..5L).map(::followingWork), subscriptionsExactCount = 5)
+                        LowerHomeFollowing(
+                            HomeUiState(isSignedIn = true, subscriptions = (1L..5L).map(::lowerHomeFollowingWork), subscriptionsExactCount = 5)
                         )
                         HomeNewChaptersSection(items, {}) { HomeChapterWorkRow(it.item.work, false, null, isNewChapter = true) }
-                        Queues(HomeQueuePreview(listOf(queue to listOf(work)), 12))
+                        LowerHomeQueues(HomeQueuePreview(listOf(queue to listOf(work)), 12))
                         HomePinnedShelf(HomeCollectionShelf("pin", "A pinned collection with a long name", List(5) { index ->
-                            LibraryDisplayItem(LibraryWorkListItem(chapterWork(index, "Shelf $index")))
-                        }), {}, ::Cover)
+                            LibraryDisplayItem(LibraryWorkListItem(lowerHomeChapterWork(index, "Shelf $index")))
+                        }), {}, ::LowerHomeCover)
                     }
                 }
             }
@@ -380,14 +428,24 @@ class HomeLowerSectionsComposeTest {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue(layouts.isNotEmpty())
-        assertFalse(layouts.single().hasVisualOverflow)
+        val layout = layouts.single()
+        val label = layout.layoutInput.text
+        assertFalse("Vertically clipped: $label", layout.didOverflowHeight)
+        // Compose can wrap a Text tighter than its paragraph's layout width. Check the drawn lines.
+        for (line in 0 until layout.lineCount) {
+            assertFalse("Ellipsized: $label", layout.isLineEllipsized(line))
+            assertTrue(
+                "Horizontally clipped: $label",
+                layout.getLineLeft(line) >= -1f && layout.getLineRight(line) <= layout.size.width + 1f
+            )
+        }
     }
 }
 
 private val home2Date = Instant.parse("2026-11-29T12:00:00Z")
 private val obscuring = PrivacySettings(hideMatureContent = true, matureContentMode = MatureContentMode.Obscure)
 
-internal fun chapterWork(index: Int, title: String) = SavedWork(
+internal fun lowerHomeChapterWork(index: Int, title: String) = SavedWork(
     id = "local-$index", title = title, author = "Ink and Paper",
     dateAdded = home2Date.minusSeconds(index.toLong()), lastUpdateCheck = home2Date.minusSeconds(index.toLong()),
     isSaved = true, hasEpub = true, rating = "Teen And Up Audiences",
@@ -396,7 +454,7 @@ internal fun chapterWork(index: Int, title: String) = SavedWork(
     workWarnings = listOf("No Archive Warnings Apply"), ao3WorkID = 1000 + index
 )
 
-internal fun followingWork(id: Long) = AO3WorkSummary(
+internal fun lowerHomeFollowingWork(id: Long) = AO3WorkSummary(
     id, "Following $id", listOf("Ink and Paper"), listOf("Original Work"),
     "General Audiences", listOf("No Archive Warnings Apply"), listOf("Gen"), chapters = "7/?",
     isComplete = false, updatedDate = "2026-11-22"
@@ -404,15 +462,15 @@ internal fun followingWork(id: Long) = AO3WorkSummary(
 
 private fun queueWorks() = mapOf(
     "q1" to listOf(
-        chapterWork(0, "Concealed title").copy(rating = "Explicit"),
-        chapterWork(1, "Finished title").copy(isFinished = true),
-        chapterWork(2, "A place to return").copy(id = "resume", readiumLocator = """{"locations":{"totalProgression":0.25}}""")
+        lowerHomeChapterWork(0, "Concealed title").copy(rating = "Explicit"),
+        lowerHomeChapterWork(1, "Finished title").copy(isFinished = true),
+        lowerHomeChapterWork(2, "A place to return").copy(id = "resume", readiumLocator = """{"locations":{"totalProgression":0.25}}""")
     ),
-    "q2" to listOf(chapterWork(3, "Begin at the end").copy(id = "start", hasEpub = false)),
-    "q3" to listOf(chapterWork(4, "Finished volume").copy(isFinished = true))
+    "q2" to listOf(lowerHomeChapterWork(3, "Begin at the end").copy(id = "start", hasEpub = false)),
+    "q3" to listOf(lowerHomeChapterWork(4, "Finished volume").copy(isFinished = true))
 )
 
-internal fun dashboard(works: List<SavedWork>, collections: List<WorkCollection> = emptyList()) = HomeDashboard.buildState(
+internal fun lowerHomeDashboard(works: List<SavedWork>, collections: List<WorkCollection> = emptyList()) = HomeDashboard.buildState(
     LibrarySnapshot(
         items = works.map { LibraryWorkListItem(it) }, userTags = emptyList(), collections = collections,
         privacy = PrivacySettings(hideMatureContent = true, matureContentMode = MatureContentMode.Hide)
@@ -420,14 +478,14 @@ internal fun dashboard(works: List<SavedWork>, collections: List<WorkCollection>
 )
 
 @Composable
-internal fun Following(state: HomeUiState, onOpen: (AO3WorkSummary) -> Unit = {}, onFollowing: () -> Unit = {}) {
+internal fun LowerHomeFollowing(state: HomeUiState, onOpen: (AO3WorkSummary) -> Unit = {}, onFollowing: () -> Unit = {}) {
     HomeSubscriptionsSection(state, PrivacyRevealState(), null, onOpen, {}, onFollowing) { item, obscured ->
         HomeChapterWorkRow(item.item.work, obscured, null)
     }
 }
 
 @Composable
-internal fun Queues(
+internal fun LowerHomeQueues(
     preview: HomeQueuePreview,
     visibility: (SavedWork) -> LibraryPrivacyVisibility = { LibraryPrivacyVisibility.Visible },
     onOrganise: () -> Unit = {},
@@ -438,7 +496,7 @@ internal fun Queues(
 }
 
 @Composable
-internal fun Cover(item: LibraryDisplayItem, width: Dp) {
+internal fun LowerHomeCover(item: LibraryDisplayItem, width: Dp) {
     val work = item.item.work
     Box(Modifier.width(width).testTag(work.id)) {
         SubjectWorkCoverCard(

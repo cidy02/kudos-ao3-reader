@@ -95,12 +95,14 @@ internal fun HomeSubscriptionsSection(
     onOpenFollowing: () -> Unit,
     localRow: @Composable (LibraryDisplayItem, Boolean) -> Unit
 ) {
-    val showSkeleton = state.isSignedIn && state.subscriptionsLoading && state.subscriptions.isEmpty()
+    // Auth and the cached page come from separate flows during sign-out.
+    val subscriptions = state.subscriptions.takeIf { state.isSignedIn }.orEmpty()
+    val showSkeleton = state.isSignedIn && state.subscriptionsLoading && subscriptions.isEmpty()
     val localById = remember(state.visibleItems) { state.visibleItems.associateBy { it.item.work.id } }
-    val merged = remember(state.subscriptions, state.visibleItems) {
-        CanonicalWorkMerge.remoteLed(state.subscriptions, state.visibleItems.map { it.item.work })
+    val merged = remember(subscriptions, state.visibleItems) {
+        CanonicalWorkMerge.remoteLed(subscriptions, state.visibleItems.map { it.item.work })
     }
-    val environment = LocalWorkRowEnvironment.current
+    val environment = LocalWorkRowEnvironment.current?.takeIf { it.loaded }
     val shown = merged.mapNotNull { entry ->
         val match = entry.local ?: environment?.index?.findMatch(entry.remote)
         val visibility = LibraryPrivacy.remoteRowVisibility(
@@ -108,21 +110,21 @@ internal fun HomeSubscriptionsSection(
         )
         if (visibility == LibraryPrivacyVisibility.Hidden) null else entry to visibility
     }
-    val totalKnown = state.subscriptionsExactCount != null
+    val totalKnown = state.isSignedIn && state.subscriptionsExactCount != null
     val more = shown.size - HomeBoardCopy.subscriptionRowLimit
-    val hasMore = more > 0 || (!totalKnown && state.subscriptions.isNotEmpty())
+    val hasMore = more > 0 || (!totalKnown && subscriptions.isNotEmpty())
     val inset = homeChapterRowInset()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         HomeReadingHeader(
             title = "Subscriptions",
-            count = shown.size.takeIf { totalKnown && !showSkeleton && shown.isNotEmpty() },
+            count = shown.size.takeIf { totalKnown && !showSkeleton },
             onSeeAll = onOpenFollowing.takeIf { hasMore }
         )
         when {
             showSkeleton -> SubjectSkeletonList("Loading Subscriptions", count = 2, scrollable = false)
             shown.isEmpty() -> {
                 HomeSectionEmpty(
-                    message = if (state.subscriptions.isNotEmpty()) {
+                    message = if (subscriptions.isNotEmpty()) {
                         "No subscriptions to show."
                     } else {
                         HomeSubscriptionsCopy.emptyMessage(state.isSignedIn, state.subscriptionsLoadFailed)
@@ -133,7 +135,7 @@ internal fun HomeSubscriptionsSection(
             }
             else -> {
                 val context = LocalContext.current
-                val watermarks = remember(context, state.subscriptions) {
+                val watermarks = remember(context, subscriptions) {
                     SubscriptionWatermarks.load(context, SubscriptionWatermarks.NAMESPACE_SUBSCRIPTIONS)
                 }
                 Column {
@@ -148,7 +150,12 @@ internal fun HomeSubscriptionsSection(
                                 val newCount = SubscriptionWatermarks.newChapterCount(summary, watermarks)
                                 if (environment != null) {
                                     RemoteWorkActionFrame(summary, environment, onOpenRemote) { matched, obscured, click, longClick ->
-                                        Box(Modifier.combinedClickable(onClick = click, onLongClick = longClick)) {
+                                        Box(
+                                            Modifier.combinedClickable(
+                                                onClick = click,
+                                                onLongClick = longClick.takeUnless { obscured }
+                                            )
+                                        ) {
                                             if (matched != null) {
                                                 HomeChapterWorkRow(matched, obscured, downloadQueue)
                                             } else {
@@ -178,7 +185,7 @@ internal fun HomeSubscriptionsSection(
 
 @Composable
 private fun homeChapterRowInset() =
-    if (LocalWorkSymbolPlacement.current == WorkSymbolPlacement.UnderTitle) 16.dp else 79.dp
+    if (isAccessibilityFontScale() || LocalWorkSymbolPlacement.current == WorkSymbolPlacement.UnderTitle) 16.dp else 79.dp
 
 @Composable
 internal fun HomeChapterWorkRow(
@@ -215,6 +222,7 @@ internal fun HomeChapterWorkRow(
             scale = ChapterBarScale.Row
         ),
         update = update,
+        preservationBadge = work.preservationBadge,
         isSelecting = isSelecting,
         isSelected = isSelected,
         modifier = Modifier.downloadDimmed(if (rememberWorkDownloadFraction(work, downloadQueue) != null) 1f else 0f)
@@ -280,6 +288,7 @@ private fun HomeChapterRow(
     isComplete: Boolean?,
     layout: ChapterBarLayout,
     update: String?,
+    preservationBadge: String? = null,
     modifier: Modifier = Modifier,
     isSelecting: Boolean = false,
     isSelected: Boolean = false
@@ -320,9 +329,10 @@ private fun HomeChapterRow(
                 title,
                 color = tokens.primaryInk,
                 fontSize = 17.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = if (large) Int.MAX_VALUE else 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = if (large) TextOverflow.Clip else TextOverflow.Ellipsis
             )
             if (!symbolsBeside || large) symbols(HomeStatusArrangement.Row)
             if (!layout.isEmpty) {
@@ -333,9 +343,13 @@ private fun HomeChapterRow(
                     metaText,
                     color = tokens.secondaryInk,
                     fontSize = 13.sp,
+                    lineHeight = 16.sp,
                     maxLines = if (large) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = if (large) TextOverflow.Clip else TextOverflow.Ellipsis
                 )
+            }
+            if (preservationBadge != null) {
+                Text(preservationBadge, color = tokens.secondaryInk, fontSize = 11.sp, lineHeight = 14.sp)
             }
             if (large && update != null) UpdateMarker(update, confirmed = update != "Updated")
         }

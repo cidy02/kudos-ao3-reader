@@ -67,8 +67,8 @@ object HomeDashboard {
      * Apple `HomeSectionKind.recentlyUpdated` parity.
      */
     fun recentlyUpdated(items: List<LibraryDisplayItem>): List<LibraryDisplayItem> {
-        val byWork = items.associateBy { it.item.work }
-        return HomeSectionKind.RecentlyUpdated.works(byWork.keys.toList()) { true }
-            .map { byWork.getValue(it) }
+        val byId = items.associateBy { it.item.work.id }
+        return HomeSectionKind.RecentlyUpdated.works(items.map { it.item.work }) { true }
+            .map { byId.getValue(it.id) }
     }
 }

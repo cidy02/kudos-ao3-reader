@@ -53,11 +53,7 @@ enum class HomeSectionKind(val id: String, val title: String, val emptyMessage: 
         // Works AO3 has added chapters to since the user last saw them.
         RecentlyUpdated -> from
             .filter { it.hasUpdate && !it.isQueueOnlyWork && visible(it) }
-            .sortedWith(
-                compareByDescending<SavedWork> { it.lastUpdateCheck ?: Instant.EPOCH }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-                    .thenBy { it.id }
-            )
+            .sortedByDescending { it.lastUpdateCheck ?: Instant.EPOCH }
 
         // Anything actually opened, newest first.
         RecentlyOpened -> from

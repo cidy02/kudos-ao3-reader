@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.core.model.ReadingQueue
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
 import io.github.cidy02.kudos.core.model.SavedWork
+import io.github.cidy02.kudos.core.model.publicationProgress
 import io.github.cidy02.kudos.library.LibraryPrivacyVisibility
 import io.github.cidy02.kudos.library.QueueCardPress
 import io.github.cidy02.kudos.library.QueueProgressStrip
@@ -122,9 +124,8 @@ private fun HomeQueueCard(
     val tokens = LocalKudosTokens.current
     val large = isAccessibilityFontScale()
     val visible = works.filter { visibility(it) == LibraryPrivacyVisibility.Visible }
-    val upNext = visible.firstOrNull { !it.isFinished }
-    val backs = (listOfNotNull(upNext) + visible.filterNot { it.id == upNext?.id })
-        .take(CoverStackLayout.maxBacks)
+    val upNext = ReadingQueueFacts.nextUpPosition(visible)?.let { visible[it - 1] }
+    val backs = visible.asSequence().filterNot { it.isFinished }.take(CoverStackLayout.maxBacks).toList()
     val palette = queuePalette(tokens.theme, queue)
     val progress = remember(works) { ReadingQueueFacts.progress(works) }
     val fills = remember(works) {
@@ -136,7 +137,11 @@ private fun HomeQueueCard(
             }
         }
     }
-    val resume = upNext != null && (upNext.isInProgress || (upNext.readingProgressFraction() ?: 0.0) > 0.0)
+    // The legacy chapter ratio can be positive for a multi-chapter work that was never opened.
+    val resume = upNext != null && (
+        upNext.isInProgress || (upNext.publicationProgress ?: 0.0) > 0.0 ||
+            (upNext.hasStartedReading && (upNext.readingProgressFraction() ?: 0.0) > 0.0)
+    )
     val metadata = upNext?.let { homeQueueMetadata(it, resume) }.orEmpty()
     val lines = if (large) Int.MAX_VALUE else 1
 
@@ -159,8 +164,9 @@ private fun HomeQueueCard(
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        queue.displayName, color = palette.controlInk, fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = lines, overflow = TextOverflow.Ellipsis
+                        queue.displayName, color = palette.accent, fontSize = 13.sp, lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = lines,
+                        overflow = if (large) TextOverflow.Clip else TextOverflow.Ellipsis
                     )
                     val title = when {
                         upNext != null -> upNext.title
@@ -170,13 +176,14 @@ private fun HomeQueueCard(
                     }
                     Text(
                         title, color = if (upNext == null) tokens.secondaryInk else tokens.primaryInk,
-                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = lines, overflow = TextOverflow.Ellipsis
+                        fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = lines,
+                        overflow = if (large) TextOverflow.Clip else TextOverflow.Ellipsis
                     )
                     if (upNext != null) {
                         val left = "${progress.total - progress.finished} to go"
                         if (large) {
                             QueueProgressStrip(progress, palette, height = 4.dp, fills = fills)
-                            Text(left, color = tokens.secondaryInk, fontSize = 12.sp)
+                            Text(left, color = tokens.secondaryInk, fontSize = 12.sp, lineHeight = 14.sp)
                         } else {
                             Row(
                                 Modifier.padding(vertical = 2.dp),
@@ -184,13 +191,13 @@ private fun HomeQueueCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 QueueProgressStrip(progress, palette, Modifier.weight(1f), height = 4.dp, fills = fills)
-                                Text(left, color = tokens.secondaryInk, fontSize = 12.sp, maxLines = 1)
+                                Text(left, color = tokens.secondaryInk, fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1)
                             }
                         }
                         if (metadata.isNotEmpty()) {
                             Text(
-                                metadata, color = tokens.secondaryInk, fontSize = 13.sp,
-                                maxLines = lines, overflow = TextOverflow.Ellipsis
+                                metadata, color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 16.sp,
+                                maxLines = lines, overflow = if (large) TextOverflow.Clip else TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -219,6 +226,7 @@ private fun HomeQueueStart(work: SavedWork, resume: Boolean, modifier: Modifier,
     Box(
         modifier
             .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             .clip(CircleShape)
             .clickable(role = Role.Button) { onStart(work) }
             .semantics { contentDescription = "$action ${work.title}" },
@@ -232,6 +240,7 @@ private fun HomeQueueStart(work: SavedWork, resume: Boolean, modifier: Modifier,
                 .padding(horizontal = 14.dp, vertical = 7.dp),
             color = tokens.accentInk,
             fontSize = 15.sp,
+            lineHeight = 20.sp,
             fontWeight = FontWeight.SemiBold
         )
     }
