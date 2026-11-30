@@ -898,8 +898,9 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
         }
         .id(usesProminentSearchTab)
         .tabViewStyle(.sidebarAdaptable)
-        // Owner, 2026-10-01: the tab bar shrinks while you scroll down.
-        .tabBarMinimizeBehavior(.onScrollDown)
+        // Owner, 2026-10-01: the tab bar shrinks while you scroll down. Owner, 2026-11-30:
+        // only while something is playing, to make room for the player; otherwise it stays.
+        .tabBarMinimizeBehavior(speech.isSessionActive ? .onScrollDown : .never)
         .tabViewBottomAccessory(
             isEnabled: ReaderSpeechSessionPolicy.showsMiniPlayer(
                 sessionActive: speech.isSessionActive,
