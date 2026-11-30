@@ -25,26 +25,45 @@ struct StudioSectionBar: View {
                         segmentButton(section)
                     }
                 }
+                .padding(3)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(theme.appTheme.glassFill(0.10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(theme.appTheme.glassStroke(0.14), lineWidth: 0.5)
+                        )
+                )
             } else {
-                HStack(spacing: 2) {
+                // The system segmented control (owner, 2026-11-29: the Writing top bar should feel native).
+                // A segment can't draw the unread dot or the lock, and the four segments share one width, so a
+                // count in the title truncates ("Comments…"): the titles stay plain, the Comments section shows
+                // its unread count, and a locked section opens its sign-in panel as before (Claude's call).
+                Picker("Writing sections", selection: animatedSelection) {
                     ForEach(StudioSection.allCases) { section in
-                        segmentButton(section)
+                        Text(segmentTitle(section)).tag(section)
                     }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
         }
-        .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(theme.appTheme.glassFill(0.10))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(theme.appTheme.glassStroke(0.14), lineWidth: 0.5)
-                )
-        )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Writing sections")
     }
+
+    private var animatedSelection: Binding<StudioSection> {
+        Binding(
+            get: { selection },
+            set: { section in
+                withAnimationUnlessReduced(.snappy(duration: 0.22), reduceMotion: reduceMotion) {
+                    selection = section
+                }
+            }
+        )
+    }
+
+    private func segmentTitle(_ section: StudioSection) -> String { section.title }
 
     private func segmentButton(_ section: StudioSection) -> some View {
         let isSelected = selection == section
