@@ -101,18 +101,17 @@ struct WritingStudioView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                studioHeader
-                sectionBody
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            // The pseud line and section control ride the section's scroll view as a safe-area bar,
+            // so content scrolls under them and the navigation bar with the system Liquid Glass edge.
+            sectionBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaBar(edge: .top, spacing: 0) { studioHeader }
             .navigationTitle("Writing")
             #if os(iOS)
             .toolbarTitleDisplayMode(.inlineLarge)
             #endif
             .duoVerticalCompressionPrefersTabBar(duoLayout.hasVerticalBar)
             .subjectScreenSurface(.content, palette: theme.scopePalette)
-            .hidesNavigationBarChrome()
             .navigationDestination(for: WritingRoute.self, destination: writingDestination)
             .navigationDestination(for: ShellDestination.self, destination: shellDestination)
             .navigationDestination(for: SettingsRoute.self) { SettingsDestination(route: $0) }

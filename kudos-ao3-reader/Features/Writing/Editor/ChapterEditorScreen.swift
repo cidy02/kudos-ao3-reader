@@ -144,7 +144,9 @@ struct ChapterEditorScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if !os(iOS)
             headerView
+            #endif
             if statusSummary.ao3DraftChipText != nil || statusSummary.chapterWordCountText != nil {
                 EditorTopMetaStrip(summary: statusSummary)
             }
@@ -168,7 +170,7 @@ struct ChapterEditorScreen: View {
         .hidesFloatingTabBarInEditor()
         .modifier(phoneWritingModifier)
         #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
+        .editorSystemBar { editorToolbar }
         #else
         .navigationBarBackButtonHidden(true)
         #endif
@@ -550,6 +552,50 @@ extension ChapterEditorScreen {
 // MARK: - Subviews
 
 extension ChapterEditorScreen {
+    var chapterSwitcher: some View {
+        ChapterSwitcherMenu(
+            chapters: switcherChapters,
+            currentChapterID: currentSwitcherChapterID,
+            fallbackTitle: headerChapterTitle,
+            showsNewChapter: isLocalOnly && onNewLocalChapter != nil,
+            showsReorderChapters: false,
+            showsWorkDetails: canOpenWorkDetails,
+            actions: ChapterSwitcherActions(
+                onSelectChapter: { selectedID in
+                    guard isLocalOnly,
+                          let uuid = UUID(uuidString: selectedID),
+                          uuid != documentBridge.chapterID
+                    else { return }
+                    Task {
+                        _ = await commitAndPersist(kind: .edit)
+                        onSwitchLocalChapter?(uuid)
+                    }
+                },
+                onNewChapter: {
+                    guard let onNewLocalChapter else { return }
+                    Task {
+                        _ = await commitAndPersist(kind: .edit)
+                        onNewLocalChapter()
+                    }
+                },
+                onWorkDetails: { openWorkDetails() }
+            )
+        )
+    }
+
+    var moreMenu: some View {
+        EditorMoreMenu(
+            isPosted: isPosted,
+            hasUnpostedChanges: hasUnpostedChanges,
+            savedVersionCount: menuCapabilities.savedVersionCount,
+            visibleActions: menuCapabilities.visibleActions,
+            availableExportFormats: menuCapabilities.availableExportFormats,
+            actions: makeMoreMenuActions()
+        )
+    }
+
+    /// The editor's own header, used where there is no system navigation bar (macOS). iOS uses
+    /// `editorToolbar` in the system bar (owner, 2026-11-29: the Writing top bar should feel native).
     var headerView: some View {
         EditorHeader(
             workTitle: resolvedWorkTitle,
@@ -559,48 +605,52 @@ extension ChapterEditorScreen {
             onDone: { commitAndClose() },
             onNotes: { notesSheetTab = .storyNotes },
             onToggleChanges: isPosted ? { togglePostedChangesView() } : nil,
-            chapterTrigger: {
-                ChapterSwitcherMenu(
-                    chapters: switcherChapters,
-                    currentChapterID: currentSwitcherChapterID,
-                    fallbackTitle: headerChapterTitle,
-                    showsNewChapter: isLocalOnly && onNewLocalChapter != nil,
-                    showsReorderChapters: false,
-                    showsWorkDetails: canOpenWorkDetails,
-                    actions: ChapterSwitcherActions(
-                        onSelectChapter: { selectedID in
-                            guard isLocalOnly,
-                                  let uuid = UUID(uuidString: selectedID),
-                                  uuid != documentBridge.chapterID
-                            else { return }
-                            Task {
-                                _ = await commitAndPersist(kind: .edit)
-                                onSwitchLocalChapter?(uuid)
-                            }
-                        },
-                        onNewChapter: {
-                            guard let onNewLocalChapter else { return }
-                            Task {
-                                _ = await commitAndPersist(kind: .edit)
-                                onNewLocalChapter()
-                            }
-                        },
-                        onWorkDetails: { openWorkDetails() }
-                    )
-                )
-            },
-            moreTrigger: {
-                EditorMoreMenu(
-                    isPosted: isPosted,
-                    hasUnpostedChanges: hasUnpostedChanges,
-                    savedVersionCount: menuCapabilities.savedVersionCount,
-                    visibleActions: menuCapabilities.visibleActions,
-                    availableExportFormats: menuCapabilities.availableExportFormats,
-                    actions: makeMoreMenuActions()
-                )
-            }
+            chapterTrigger: { chapterSwitcher },
+            moreTrigger: { moreMenu }
         )
     }
+
+    #if os(iOS)
+    /// The same controls as `EditorHeader`, in the system navigation bar: Done (confirm) leading as the
+    /// board places it, the work and chapter switcher as the title, Changes, Notes and More trailing,
+    /// which iOS groups into one Liquid Glass capsule.
+    @ToolbarContentBuilder
+    var editorToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button(role: .confirm) { commitAndClose() } label: {
+                Label("Done", systemImage: "checkmark")
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 1) {
+                if !resolvedWorkTitle.isEmpty {
+                    Text(resolvedWorkTitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondaryInk)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                chapterSwitcher
+            }
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if isPosted {
+                Toggle(isOn: Binding(
+                    get: { isComparingPostedChanges },
+                    set: { _ in togglePostedChangesView() }
+                )) {
+                    Text("Changes")
+                }
+                .toggleStyle(.button)
+                .accessibilityLabel("Compare with the posted chapter")
+            }
+            Button { notesSheetTab = .storyNotes } label: {
+                Label("Notes", systemImage: "doc.text")
+            }
+            moreMenu
+        }
+    }
+    #endif
 
     @ViewBuilder
     var noticeBanner: some View {
@@ -822,3 +872,15 @@ extension ChapterEditorScreen {
         }
     }
 }
+
+#if os(iOS)
+private extension View {
+    /// The editor in the system navigation bar: no back button (Done saves and closes), inline title,
+    /// and the editor's controls as toolbar items. One modifier keeps `body` within the type checker.
+    func editorSystemBar<Content: ToolbarContent>(@ToolbarContentBuilder _ content: () -> Content) -> some View {
+        navigationBarBackButtonHidden(true)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(content: content)
+    }
+}
+#endif

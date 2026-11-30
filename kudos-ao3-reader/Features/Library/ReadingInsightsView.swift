@@ -146,12 +146,10 @@ struct ReadingInsightsView: View {
 
     var body: some View {
         let _ = libraryMirror.works = libraryWorks // refreshed on every body pass
-        VStack(spacing: 0) {
-            // Pinned header with tabs and period controls
-            headerView
-
-            // Main scrollable content
-            ScrollViewReader { proxy in
+        // The tabs and period controls ride the scroll view as a safe-area bar, so content scrolls
+        // under them and under the navigation bar with the system's Liquid Glass edge effect (as
+        // Screen Time), rather than stopping at an opaque header above the scroll view.
+        ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: CardListMetrics.interCardSpacing) {
                         if scopeState.mayDisplayLoadedData(hideMature: hideMature, revealed: gate.revealAll) {
@@ -172,6 +170,7 @@ struct ReadingInsightsView: View {
                     .padding(.bottom, 32)
                 }
                 .appThemedScroll()
+                .safeAreaBar(edge: .top, spacing: 0) { headerView }
                 #if DEBUG
                 .task {
                     guard DebugLaunchRoute.opensInsightsHidden else { return }
@@ -179,7 +178,6 @@ struct ReadingInsightsView: View {
                     proxy.scrollTo(Self.hiddenSectionID, anchor: .center)
                 }
                 #endif
-            }
         }
         .background(theme.appTheme.cardBackdrop.ignoresSafeArea())
         .navigationTitle("Reading Insights")
@@ -349,22 +347,27 @@ struct ReadingInsightsView: View {
             // Tab segment pill (Overview / Taste / Habits / Library)
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
-                    // Two-column grid at AX sizes so four scaled tab labels never crush.
+                    // Two-column grid at AX sizes so four scaled tab labels never crush (a segmented
+                    // control can't wrap).
                     LazyVGrid(
                         columns: [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)],
                         spacing: 2
                     ) {
                         tabButtons
                     }
+                    .padding(2)
+                    .background(Color.primary.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
                 } else {
-                    HStack(spacing: 0) {
-                        tabButtons
+                    Picker("Insights section", selection: $selectedTab) {
+                        ForEach(Tab.allCases) { tab in
+                            Text(tab.title).tag(tab)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
             }
-            .padding(2)
-            .background(Color.primary.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
             .padding(.horizontal, SubjectMetrics.gutter)
             .padding(.top, 4)
 
@@ -410,9 +413,8 @@ struct ReadingInsightsView: View {
                         .padding(.leading, 12)
                         .padding(.trailing, 10)
                         .frame(minHeight: 32)
-                        .background(Color.primary.opacity(0.08))
                         .foregroundStyle(.primary)
-                        .clipShape(SubjectMetrics.controlShape(dynamicTypeSize))
+                        .glassEffect(.regular.interactive(), in: SubjectMetrics.controlShape(dynamicTypeSize))
                     }
                     .accessibilityLabel("Period: \(range.title)")
 
@@ -424,8 +426,7 @@ struct ReadingInsightsView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.primary)
                             .frame(width: 32, height: 32)
-                            .background(Color.primary.opacity(0.08))
-                            .clipShape(Circle())
+                            .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Previous period")
@@ -438,8 +439,7 @@ struct ReadingInsightsView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(canGoNext ? AnyShapeStyle(Color.primary) : AnyShapeStyle(Color.secondary.opacity(0.3)))
                             .frame(width: 32, height: 32)
-                            .background(canGoNext ? Color.primary.opacity(0.08) : Color.primary.opacity(0.04))
-                            .clipShape(Circle())
+                            .glassEffect(canGoNext ? .regular.interactive() : .regular, in: .circle)
                     }
                     .buttonStyle(.plain)
                     .disabled(!canGoNext)
@@ -449,7 +449,6 @@ struct ReadingInsightsView: View {
             .padding(.horizontal, SubjectMetrics.gutter)
             .padding(.bottom, 4)
         }
-        .background(theme.appTheme.cardBackdrop)
     }
 
     @ViewBuilder
