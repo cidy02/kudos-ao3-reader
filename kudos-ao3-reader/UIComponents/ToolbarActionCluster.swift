@@ -19,6 +19,8 @@ import SwiftUI
 /// mirroring `@ViewBuilder`).
 struct ActionToolbar: ToolbarContent {
     var items: [AnyView]
+    /// The first button's sheet grows out of it (see `toolbarZoomSource`).
+    var firstItemZoom: (id: String, namespace: Namespace.ID)? = nil
     @Environment(\.duoLayout) private var duoLayout
 
     var body: some ToolbarContent {
@@ -36,6 +38,7 @@ struct ActionToolbar: ToolbarContent {
         } else {
             if !items.isEmpty {
                 ToolbarItem(placement: .primaryAction) { items[0].labelStyle(.iconOnly) }
+                    .toolbarZoomSource(firstItemZoom?.id ?? "", in: firstItemZoom?.namespace)
             }
             if items.count > 1 {
                 ToolbarSpacer(.fixed, placement: .primaryAction)

@@ -195,6 +195,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 // serves both entry points, which both flip the same flag.
                 .sheet(isPresented: $showingNewCollection) {
                     NewCollectionSheet()
+                        .workCardZoomDestination("newCollection", in: cardZoomNamespace)
                 }
                 .sheet(isPresented: $showingEditShelves) {
                     LibraryEditShelvesSheet(
@@ -1110,12 +1111,17 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     }
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
-                ToolbarItemGroup(placement: .primaryAction) {
+                // Two items, not a group, so New Collection's sheet can grow out of the +
+                // alone (audit #4); adjacent items in one placement still share the pill.
+                ToolbarItem(placement: .primaryAction) {
                     ToolbarIconButton(title: "New Collection", systemImage: "plus") {
                         showingNewCollection = true
                     }
                     .labelStyle(.iconOnly)
-                    if showsMoreMenu {
+                }
+                .toolbarZoomSource("newCollection", in: cardZoomNamespace)
+                if showsMoreMenu {
+                    ToolbarItem(placement: .primaryAction) {
                         libraryMoreMenu(showsMature: showsMature, showsSelect: showsSelect, showsStatistics: showsStatistics)
                     }
                 }

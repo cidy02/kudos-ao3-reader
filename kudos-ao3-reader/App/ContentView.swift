@@ -810,6 +810,8 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
     /// transitions so a single transient layout tick never rebuilds the `TabView`.
     @State private var latchedSeparatesSearchTab = false
     @State private var presentationBox = DuoAccountPresentationBox()
+    /// Account's sheet grows out of Home's avatar button (audit #4).
+    @Namespace private var accountZoom
 
     let destination: (AppTab) -> Destination
     /// The mini player opened the reader over everything: keep the player in place
@@ -925,6 +927,7 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
             }
         }
         .id(usesProminentSearchTab)
+        .environment(\.accountZoomNamespace, accountZoom)
         .tabViewStyle(.sidebarAdaptable)
         // Owner, 2026-10-01: the tab bar shrinks while you scroll down. Owner, 2026-11-30:
         // only while something is playing, to make room for the player; otherwise it stays.
@@ -951,6 +954,7 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
         }) {
             AccountView()
                 .duoAccountSheetSizing(isFormSheet: accountPresentation == .formSheet)
+                .workCardZoomDestination("account", in: accountZoom)
         }
         .onChange(of: router.selection) { _, selection in
             // Switching tabs from the live rail while Account's inspector is open

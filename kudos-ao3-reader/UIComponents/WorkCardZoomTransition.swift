@@ -96,3 +96,26 @@ extension View {
         #endif
     }
 }
+
+extension EnvironmentValues {
+    /// Set by the tab shell: Account's sheet grows out of Home's avatar button in it.
+    @Entry var accountZoomNamespace: Namespace.ID? = nil
+}
+
+extension ToolbarContent {
+    /// Marks a toolbar button as what its sheet grows out of (the Liquid Glass
+    /// morph). Pair with `workCardZoomDestination(_:in:)` on the sheet's content.
+    /// No-op without a namespace, and on macOS, where the API does not exist.
+    @ToolbarContentBuilder
+    func toolbarZoomSource(_ id: some Hashable, in namespace: Namespace.ID?) -> some ToolbarContent {
+        #if os(iOS)
+        if let namespace {
+            matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
