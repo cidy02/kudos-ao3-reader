@@ -391,6 +391,8 @@ struct AccountInboxItemRow: View {
             // so this glyph staying hidden no longer leaves selection unannounced.
             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                 .font(.title3)
+                .contentTransition(.symbolEffect(.replace))
+                .animation(unlessReduced: .snappy, value: isSelected)
                 .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondaryInk))
                 .frame(width: 24, height: 28)
                 .accessibilityHidden(true)

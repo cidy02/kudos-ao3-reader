@@ -340,6 +340,8 @@ struct SearchResultsHero: View {
                 HStack(spacing: 5) {
                     Image(systemName: isFollowingTag ? "bell.fill" : "bell")
                         .font(.caption2.weight(.semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(unlessReduced: .snappy, value: isFollowingTag)
                     Text(followTagLabel)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)

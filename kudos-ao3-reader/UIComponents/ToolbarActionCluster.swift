@@ -101,6 +101,17 @@ struct ToolbarIconButton: View {
     var help: String?
     var action: () -> Void
 
+    /// A state-swapped symbol (star / star.fill) morphs instead of snapping.
+    private var label: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: systemImage)
+                .contentTransition(.symbolEffect(.replace))
+                .animation(unlessReduced: .snappy, value: systemImage)
+        }
+    }
+
     var body: some View {
         // `.tint(_:)` is only applied when non-nil: calling it even with `nil` opts
         // this button out of the system's automatic Liquid Glass grouping with
@@ -108,14 +119,14 @@ struct ToolbarIconButton: View {
         // always-nil-tint button ends up rendered in its own isolated pill instead.
         if let tint {
             Button(role: role, action: action) {
-                Label(title, systemImage: systemImage)
+                label
             }
             .tint(tint)
             .disabled(isDisabled)
             .help(help ?? title)
         } else {
             Button(role: role, action: action) {
-                Label(title, systemImage: systemImage)
+                label
             }
             .disabled(isDisabled)
             .help(help ?? title)
