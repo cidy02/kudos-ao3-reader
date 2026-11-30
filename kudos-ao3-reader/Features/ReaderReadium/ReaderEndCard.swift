@@ -39,6 +39,7 @@ struct ReaderEndCard: View {
 
     @Environment(\.accentFill) private var fill
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var headingSize: CGFloat = 30
 
     private var content: some View {
@@ -164,6 +165,9 @@ struct ReaderEndCard: View {
             HStack(spacing: 8) {
                 Image(systemName: kudosGiven ? "heart.fill" : "heart")
                     .font(.system(size: 18, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: kudosGiven && !reduceMotion)
+                    .animation(unlessReduced: .snappy, value: kudosGiven)
                 Text(ReaderEndCopy.kudosButtonTitle(given: kudosGiven))
                     .font(.headline)
             }
@@ -317,12 +321,16 @@ struct ReaderEndSecondaryButton: View {
     let action: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: isCompact ? 5 : 7) {
                 Image(systemName: systemImage)
                     .font(.system(size: isCompact ? 17 : 18, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: isSelected && !reduceMotion)
+                    .animation(unlessReduced: .snappy, value: systemImage)
                 Text(title)
                     .font(font)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)

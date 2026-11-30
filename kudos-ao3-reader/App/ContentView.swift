@@ -9,6 +9,7 @@ import UIKit
 /// at the bottom of the sidebar; on iOS it's an adaptive tab bar / sidebar.
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
     @Namespace private var speechPlayerZoom
     /// The work the mini player opened, shown over the current tab.
@@ -616,6 +617,7 @@ struct ContentView: View {
                     } else {
                         Image(systemName: "waveform")
                             .foregroundStyle(.accentInk)
+                            .symbolEffect(.variableColor.iterative, isActive: speech.isPlaying && !reduceMotion)
                             .frame(width: 30)
                             .accessibilityHidden(true)
                     }
@@ -644,6 +646,8 @@ struct ContentView: View {
             Button { speech.toggle(from: nil) } label: {
                 Image(systemName: speech.isPlaying ? "pause.fill" : "play.fill")
                     .foregroundStyle(.primary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(unlessReduced: .snappy, value: speech.isPlaying)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }

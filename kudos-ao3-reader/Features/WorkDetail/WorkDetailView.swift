@@ -653,7 +653,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 ToolbarIconButton(
                     title: fav ? "Unfavorite" : "Favorite",
                     systemImage: fav ? "star.fill" : "star",
-                    tint: fav ? .yellow : nil
+                    // Never nil: a nil tint builds a different button, so the star
+                    // could only snap. One button lets it morph (audit #7).
+                    tint: fav ? .yellow : themeManager.effectiveTint
                 ) {
                     withLocalWork { work in
                         work.isFavorite.toggle()
