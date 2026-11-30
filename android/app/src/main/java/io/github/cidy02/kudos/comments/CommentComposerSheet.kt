@@ -7,16 +7,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.text.TextAutoSize
@@ -26,7 +30,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -38,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -88,6 +93,7 @@ fun CommentComposerSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CommentComposerContent(
     replyTarget: AO3Comment?,
@@ -147,6 +153,7 @@ internal fun CommentComposerContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .imePadding()
             .fillMaxHeight(0.85f)
             .subjectWash(palette, 320.dp)
     ) {
@@ -210,140 +217,127 @@ internal fun CommentComposerContent(
             }
         }
 
-        if (replyTarget != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-                    .background(tokens.glassFill(0.06), RoundedCornerShape(11.dp))
-            ) {
-                Box(
-                    Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(palette.accent)
+        // Keep Cancel, Post and formatting in view. Scroll the quote and editor above the IME.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val editorHeight = (maxHeight - 132.dp).coerceIn(108.dp, 256.dp)
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                if (replyTarget != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .background(tokens.glassFill(0.06), RoundedCornerShape(11.dp))
+                            .drawBehind {
+                                val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                                    1.dp.toPx()
+                                } else size.width - 1.dp.toPx()
+                                drawLine(palette.accent, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val author = replyTarget.author
+                            Text(
+                                text = author.name,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (author.username != null) palette.controlInk else tokens.primaryInk,
+                                modifier = author.username?.let { username ->
+                                    Modifier.clickable(onClickLabel = "View ${author.name}'s profile") {
+                                        onOpenAuthor(username)
+                                    }
+                                } ?: Modifier
+                            )
+                            if (!replyTarget.chapterLabel.isNullOrBlank()) {
+                                Text("· ${replyTarget.chapterLabel}", fontSize = 12.sp, color = tokens.secondaryInk)
+                            }
+                        }
+                        Text(
+                            text = replyTarget.body,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                            color = tokens.secondaryInk,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Leave a writing area even when the reply preview and keyboard share a short window.
+                BasicTextField(
+                    value = textFieldValue,
+                    onValueChange = send,
+                    maxLines = 8,
+                    // Lock the editor while sending so a successful post cannot erase newer typing.
+                    readOnly = submitting,
+                    textStyle = TextStyle(fontSize = 15.sp, lineHeight = 22.sp, color = tokens.primaryInk),
+                    cursorBrush = SolidColor(palette.controlInk),
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .focusRequester(textFocus)
+                        .semantics { contentDescription = if (isEdit) "Edit comment text" else "Comment text" },
+                    decorationBox = { editor ->
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = editorHeight)
+                                .background(tokens.glassFill(0.08), RoundedCornerShape(16.dp))
+                                .padding(12.dp)
+                        ) {
+                            if (textFieldValue.text.isEmpty()) {
+                                Text(
+                                    text = if (isReply) "Write your reply…" else "Share your thoughts…",
+                                    fontSize = 15.sp,
+                                    lineHeight = 22.sp,
+                                    color = tokens.secondaryInk
+                                )
+                            }
+                            editor()
+                        }
+                    }
                 )
+                // iOS raises the keyboard as the composer opens.
+                LaunchedEffect(Unit) { runCatching { textFocus.requestFocus() } }
+
+                // Posting scope, verification and identity
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    if (!isReply && !isEdit && isScopeByChapter) {
+                        Text(
+                            text = "New comments post to the whole work. AO3 shows them on its latest chapter.",
+                            fontSize = 11.sp,
+                            color = tokens.secondaryInk
+                        )
+                    }
+
+                    if (verifying) {
+                        Text("We're checking whether this posted before trying again…",
+                            fontSize = 11.sp, color = tokens.secondaryInk)
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = replyTarget.author.name,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.controlInk,
-                            modifier = Modifier
-                                .clickable { replyTarget.author.username?.let(onOpenAuthor) }
-                                .semantics { contentDescription = "View ${replyTarget.author.name}'s profile" }
+                            text = currentUsername?.let { "as $it" } ?: "Not signed in",
+                            fontSize = 11.5.sp,
+                            color = tokens.secondaryInk
                         )
-                        if (replyTarget.chapterLabel != null && replyTarget.chapterLabel.isNotBlank()) {
-                            Text(
-                                text = "· ${replyTarget.chapterLabel}",
-                                fontSize = 12.sp,
-                                color = tokens.secondaryInk
-                            )
-                        }
+                        Text(
+                            text = "%,d left".format(remainingCharacters),
+                            fontSize = 11.5.sp,
+                            color = if (remainingCharacters < 0) MaterialTheme.colorScheme.error else tokens.secondaryInk
+                        )
                     }
-                    Text(
-                        text = replyTarget.body,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = tokens.secondaryInk,
-                        maxLines = 3
-                    )
                 }
             }
         }
-
-        // Multiline Editor taking remaining room
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
-            if (textFieldValue.text.isEmpty()) {
-                Text(
-                    text = if (isReply) "Write your reply…" else "Share your thoughts…",
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                    color = tokens.secondaryInk
-                )
-            }
-
-            BasicTextField(
-                value = textFieldValue,
-                onValueChange = send,
-                // Not while it sends, as iOS: words typed then were erased when the earlier
-                // text was accepted (A50 F9).
-                readOnly = submitting,
-                textStyle = TextStyle(
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
-                    color = tokens.primaryInk
-                ),
-                cursorBrush = SolidColor(palette.controlInk),
-                // The field had no name: a screen reader said only "edit box" (iOS names it).
-                modifier = Modifier.fillMaxWidth()
-                    .focusRequester(textFocus)
-                    .semantics { contentDescription = if (isEdit) "Edit comment text" else "Comment text" }
-            )
-            // iOS raises the keyboard as the composer opens.
-            LaunchedEffect(Unit) { runCatching { textFocus.requestFocus() } }
-        }
-
-        // Honesty note & identity row & drag taller footer
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (!isReply && !isEdit && isScopeByChapter) {
-                Text(
-                    text = "New comments post to the whole work. AO3 shows them on its latest chapter.",
-                    fontSize = 11.sp,
-                    color = tokens.secondaryInk
-                )
-            }
-
-            if (verifying) {
-                Text("We're checking whether this posted before trying again…",
-                    fontSize = 11.sp, color = tokens.secondaryInk)
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = currentUsername?.let { "as $it" } ?: "Not signed in",
-                    fontSize = 11.5.sp,
-                    color = tokens.secondaryInk
-                )
-                Text(
-                    text = "%,d left".format(remainingCharacters),
-                    fontSize = 11.5.sp,
-                    color = if (remainingCharacters < 0) MaterialTheme.colorScheme.error else tokens.secondaryInk
-                )
-            }
-
-            Text(
-                text = "Drag the sheet taller",
-                fontSize = 11.sp,
-                color = tokens.secondaryInk
-            )
-        }
-
-        // Format bar directly above the bottom inset
         CommentFormatBar(
             value = textFieldValue,
             onValueChange = send,
