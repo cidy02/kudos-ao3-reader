@@ -75,22 +75,32 @@ class LargeTextScreensTest {
     fun inboxAtScaleTwoStacksIdentityStatusAndDateWithoutClipping() {
         val item = inboxItem(large = true)
         showInbox(2f, item)
-        listOf(item.commenterName, "Author", "Replied", item.postedAgo,
-            "on", "Chapter 12", "of ${item.workTitle}", item.excerpt).forEach(::assertReadable)
+        val subject = "on ${item.workTitle} · Chapter 12"
+        listOf(item.commenterName, "Author", item.postedAgo, subject, item.excerpt).forEach(::assertReadable)
         assertBelow("Author", item.commenterName)
-        assertBelow("Replied", "Author")
-        assertBelow(item.postedAgo, "Replied")
-        assertBelow("of ${item.workTitle}", "Chapter 12")
+        assertBelow(item.postedAgo, "Author")
+        assertBelow(subject, item.postedAgo)
+        assertBelow(item.excerpt, subject)
+        assertRepliedBeside(item.postedAgo)
         assertTrue(layout(item.commenterName).lineCount > 1)
-        assertTrue(layout("of ${item.workTitle}").lineCount > 2)
+        assertTrue(layout(subject).lineCount > 2)
     }
 
     @Test
     fun inboxAtScaleOneKeepsItsBylineAndChapterRows() {
         val item = inboxItem(large = false)
         showInbox(1f, item)
-        assertRow(item.commenterName, "Author", "Replied", item.postedAgo)
-        assertRow("on", "Chapter 12", "of ${item.workTitle}")
+        assertRow(item.commenterName, "Author", "Yesterday")
+        assertRepliedBeside("Yesterday")
+        assertReadable("on ${item.workTitle} · Chapter 12")
+        assertBelow("on ${item.workTitle} · Chapter 12", item.commenterName)
+    }
+
+    private fun assertRepliedBeside(time: String) {
+        val icon = compose.onNodeWithContentDescription("Replied", useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val timestamp = bounds(time)
+        assertTrue(icon.right <= timestamp.left && icon.top < timestamp.bottom && timestamp.top < icon.bottom)
     }
 
     @Test
@@ -274,7 +284,7 @@ class LargeTextScreensTest {
         commenterName = if (large) "A commenter with a very long display name that must wrap completely" else "Ada",
         subjectTitle = "Chapter 12 of " + if (large) longTitle else "Story",
         workId = 42L, excerpt = "Thank you for sharing this story.",
-        postedAgo = if (large) "Wednesday, September 30, 2026 at 11:45 in the evening" else "1d ago",
+        postedAgo = if (large) "Wednesday, September 30, 2026 at 11:45 in the evening" else "1 day ago",
         isUnread = true, isReplied = true, canReply = false
     )
 

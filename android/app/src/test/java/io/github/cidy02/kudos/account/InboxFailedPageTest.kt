@@ -201,4 +201,17 @@ class InboxFailedPageTest {
         assertEquals("true", now.filterValues["filters[replied_to]"])
         assertEquals(shown, now.currentFilterValues)
     }
+
+    @Test fun aFilterDraftFromThePreviousSessionSendsNoRequest() = runTest {
+        val client = Client()
+        val model = AccountInboxViewModel(AO3InboxRepository(client, pageCache = AO3PageCache()),
+            AO3CommentRepository(client, client)).also { this@InboxFailedPageTest.model = it }
+        model.load(1)!!.join()
+        val openedIn = model.viewerScope()
+        val requests = client.inboxReads
+        client.generation++
+        model.applyStagedFilters(mapOf("filters[date]" to "asc"), openedIn)
+        assertEquals(requests, client.inboxReads)
+        assertEquals("desc", model.uiState.value.filterValues["filters[date]"])
+    }
 }

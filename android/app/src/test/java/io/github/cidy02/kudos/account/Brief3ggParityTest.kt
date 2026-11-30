@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.account
 
 import android.app.Application
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -70,7 +71,9 @@ class Brief3ggParityTest {
             for (size in listOf(1f, 2f)) {
                 compose.runOnIdle { theme = mode; scale = size; item = reader; workAuthors = emptyList() }
                 compose.onAllNodesWithText("User").assertCountEquals(0)
-                compose.onNodeWithContentDescription("Reply to ReaderOne").assertIsDisplayed().performClick()
+                compose.onNodeWithText("ReaderOne").assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.OnLongClick)
+                compose.onNodeWithText("Reply").assertIsDisplayed().performClick()
                 compose.runOnIdle { item = reader.copy(isGuest = true, commenterUsername = null) }
                 compose.onNodeWithText("Guest").assertExists()
                 compose.runOnIdle {
@@ -91,9 +94,9 @@ class Brief3ggParityTest {
                 AO3InboxFilterOption("all", "All", false), AO3InboxFilterOption("false", "Unread", true)))
         ))
         compose.setContent { KudosTheme(KudosThemeMode.Light) {
-            InboxToolbar(AccountInboxUiState(filterForm = form), LocalSubjectPalette.current, {}, {}, {})
+            InboxToolbar(AccountInboxUiState(filterForm = form), LocalSubjectPalette.current, {}, {}, {}, {})
         } }
-        compose.onNodeWithContentDescription("Filter").assertExists()
+        compose.onNodeWithContentDescription("Filter, active").assertExists()
         compose.onAllNodesWithContentDescription("Filter, 1 active").assertCountEquals(0)
         compose.onAllNodesWithText("1").assertCountEquals(0)
     }
