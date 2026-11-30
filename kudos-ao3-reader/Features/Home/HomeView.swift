@@ -69,6 +69,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @State private var isHomeVisible = false
     @State private var followedTagCheckTask: Task<Void, Never>?
     @Namespace private var cardZoomNamespace
+    @Environment(\.accountZoomNamespace) private var accountZoomNamespace
     @State private var subscriptions: [AO3WorkSummary] = []
     @State private var accountAvatarURL: URL?
     /// True only while the remote subscriptions request is actually in flight, so the
@@ -476,6 +477,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         ToolbarItem(placement: .primaryAction) {
                             profileButton
                         }
+                        .toolbarZoomSource("account", in: accountZoomNamespace)
                     } else {
                         let hasMature = hideMature
                         // Gated as a whole, not just its inner pieces — an empty HStack
@@ -505,11 +507,12 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                                     }
                                 })
                                 : nil
-                        ].compactMap { $0 })
+                        ].compactMap { $0 }, firstItemZoom: ("newQueue", cardZoomNamespace))
                         // The Account button is the right-most control (owner, 2026-11-02).
                         ToolbarItem(placement: .primaryAction) {
                             profileButton
                         }
+                        .toolbarZoomSource("account", in: accountZoomNamespace)
                     }
                 }
                 // Sheet for the toolbar's New Queue (it was the carousel's card).
@@ -530,6 +533,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             showingNewQueue = false
                         }
                     )
+                    // Grows out of the toolbar's + (audit #4).
+                    .workCardZoomDestination("newQueue", in: cardZoomNamespace)
                 }
         }
         // Declared on the stack itself so the cards inside it and the screens
