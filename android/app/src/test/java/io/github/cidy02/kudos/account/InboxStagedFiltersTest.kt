@@ -66,6 +66,14 @@ class InboxStagedFiltersTest {
         assertEquals(1, client.inboxRequests.size)
 
         openSheet()
+        option("Unread").assertIsSelected()
+        option("Newest").assertIsSelected()
+        option("Unreplied").assertIsNotSelected()
+        compose.onNodeWithText("Apply").performClick()
+        compose.waitForIdle()
+        assertEquals(1, client.inboxRequests.size)
+
+        openSheet()
         option("Newest").assertIsSelected()
         option("Reset Filters").performClick()
         option("Unread").assertIsNotSelected()

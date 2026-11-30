@@ -75,14 +75,15 @@ class CommentThreadScreenTest {
             body = "First reply body", depth = 1, replies = listOf(deeper))
         val root = AO3Comment(id = "comment_1", author = AO3CommentAuthor("StarrySky"), date = "",
             body = "Root body", replies = listOf(reply), threadPath = "/comments/1",
-            canReply = true, editPath = "/comments/1/edit", deletePath = "/comments/1/delete")
+            parentCommentId = 42, canReply = true, editPath = "/comments/1/edit", deletePath = "/comments/1/delete")
+        var focusedId: Long? = null
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                 KudosTheme(KudosThemeMode.Dark) {
                     CommentThreadScreen(root, "A Test Work", emptyList(), emptyList(),
                         LocalKudosTokens.current.scopePalette,
-                        CommentThreadHandlers({}, {}, {}, {}, {}, {}, {}), {})
+                        CommentThreadHandlers({}, {}, {}, {}, { focusedId = it }, {}, {}), {})
                 }
             }
         }
@@ -93,11 +94,13 @@ class CommentThreadScreenTest {
         val pageWidth = with(compose.density) { 411.dp.toPx() }
         assertTrue(pageWidth - left("Nested reply body") >= largeTextBudget)
         compose.onNodeWithContentDescription("More actions for StarrySky's comment").performClick()
-        val labels = listOf("Reply", "Copy Link", "Share", "Show Thread", "Edit Comment", "Delete Comment")
+        val labels = listOf("Reply", "Copy Link", "Share", "Show Thread", "Parent Thread", "Edit Comment", "Delete Comment")
         val positions = labels.map {
             compose.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.y
         }
         assertTrue(positions.zipWithNext().all { (above, below) -> above < below })
         compose.onNodeWithText("6 replies", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Parent Thread").performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(42L, focusedId) }
     }
 }

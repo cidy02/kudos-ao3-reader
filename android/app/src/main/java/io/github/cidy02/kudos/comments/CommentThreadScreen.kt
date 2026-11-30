@@ -21,6 +21,7 @@ import io.github.cidy02.kudos.app.ProvidePushedShellChrome
 import io.github.cidy02.kudos.network.ao3.comments.AO3Comment
 import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.ui.subject.subjectScreenWash
 
 /**
@@ -91,6 +92,7 @@ fun CommentThreadScreen(
             item {
                 SubjectHeaderBlock(
                     kicker = workTitle,
+                    kickerMaxLines = if (isAccessibilityFontScale()) 2 else 1,
                     title = "Thread",
                     palette = palette,
                     // Below the floating back circle, as Comments and every pushed subject screen

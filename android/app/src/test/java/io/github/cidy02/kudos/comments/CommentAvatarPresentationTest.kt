@@ -81,14 +81,21 @@ class CommentAvatarPresentationTest {
             val canvas = Canvas(pixels)
             canvas.translate(-bounds.left, -bounds.top)
             view.draw(canvas)
-            assertTrue("$tag has no visible initial ink", (0 until pixels.height).any { y ->
-                (0 until pixels.width).any { x ->
-                    val actual = Color(pixels.getPixel(x, y))
-                    abs(actual.red - expected.red) < 0.02f &&
-                        abs(actual.green - expected.green) < 0.02f &&
-                        abs(actual.blue - expected.blue) < 0.02f
+            val background = Color(pixels.getPixel(pixels.width / 4, pixels.height / 2))
+            // At 22dp a glyph can be entirely antialiased, with no fully opaque ink pixel.
+            val inkTolerance = colorDistance(background, expected) / 4f
+            assertTrue(
+                "$tag has no readable initial ink in the center",
+                (pixels.height / 4 until 3 * pixels.height / 4).any { y ->
+                    (pixels.width / 4 until 3 * pixels.width / 4).any { x ->
+                        val actual = Color(pixels.getPixel(x, y))
+                        colorDistance(actual, expected) <= inkTolerance && contrastRatio(actual, background) >= 4.5
+                    }
                 }
-            })
+            )
         }
     }
+
+    private fun colorDistance(a: Color, b: Color): Float =
+        abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue)
 }

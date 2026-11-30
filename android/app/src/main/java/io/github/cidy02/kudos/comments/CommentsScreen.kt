@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -98,11 +100,13 @@ import io.github.cidy02.kudos.network.ao3.comments.AO3CommentThread
 import io.github.cidy02.kudos.network.ao3.comments.AO3CommentWorkAuthor
 import io.github.cidy02.kudos.network.ao3.comments.CommentDraftStore
 import io.github.cidy02.kudos.network.ao3.writes.AO3WriteUrls
+import io.github.cidy02.kudos.ui.components.GeneratedCoverRecipe
+import io.github.cidy02.kudos.ui.components.GeneratedCoverView
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.SubjectChip
 import io.github.cidy02.kudos.ui.subject.SubjectChipStyle
-import io.github.cidy02.kudos.ui.subject.SubjectHeaderBlock
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.ui.subject.subjectScreenWash
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -212,7 +216,7 @@ fun CommentsScreen(
         SubjectPalette.fromHue(workHue, tokens.theme)
     }
 
-    val handlers = remember(viewModel, onLogin, onOpenAuthor, currentUsername) {
+    val handlers = remember(viewModel, onLogin, onOpenAuthor, onOpenWeb, clipboard, currentUsername) {
         CommentThreadHandlers(
             onReply = { comment -> viewModel.openComposer(replyingTo = comment) },
             onEdit = { comment -> viewModel.openComposer(editing = comment) },
@@ -319,6 +323,7 @@ fun CommentsScreen(
     ProvidePushedShellChrome(
         hasSubjectHeader = true,
         hideTabBar = true,
+        customTitle = "Comments",
         onBack = onBack,
         trailingContent = if (isModal) {
             {
@@ -414,36 +419,14 @@ fun CommentsScreen(
                         else "Chapter ${chapter.position}"
                     }
 
-                val authors = (state as? CommentsUiState.Loaded)?.thread?.workAuthors ?: emptyList()
-
-                SubjectHeaderBlock(
-                    kicker = "Comments",
+                CommentsWorkHeader(
+                    workId = target?.workId,
                     title = workTitle,
-                    subtitle = chapterContext,
+                    authors = loadedThread?.workAuthors.orEmpty(),
+                    chapterContext = chapterContext,
                     palette = palette,
-                    // Below the floating back circle, as every pushed subject screen.
-                    modifier = Modifier.padding(
-                        top = androidx.compose.foundation.layout.WindowInsets.systemBars
-                            .asPaddingValues().calculateTopPadding() + 56.dp
-                    ),
-                    trailing = if (authors.isNotEmpty()) {
-                        {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                // "Calytrix, Second Pseud": without the comma two creators
-                                // read as one name.
-                                for ((index, author) in authors.withIndex()) {
-                                    Text(
-                                        text = author.displayName + if (index < authors.lastIndex) "," else "",
-                                        fontSize = 15.sp,
-                                        color = palette.controlInk,
-                                        modifier = Modifier.clickable {
-                                            author.username?.let(onOpenAuthor)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    } else null
+                    onOpenAuthor = onOpenAuthor,
+                    showCover = loadedThread != null
                 )
             }
 
@@ -662,7 +645,11 @@ fun CommentsScreen(
             if (loadedThread != null && loadedThread.totalPages > 1) {
                 item {
                     Text(
-                        text = "Threads, Yours and Latest count only this page. The comment total covers the whole work.",
+                        text = if (loadedThread.totalComments != null) {
+                            "Threads, Yours and Latest count only this page."
+                        } else {
+                            "These counts are for this page."
+                        },
                         fontSize = 11.5.sp,
                         color = tokens.secondaryInk,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -910,6 +897,60 @@ private data class LoadedFigures(
     val mine: Int,
     val latest: String?
 )
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CommentsWorkHeader(
+    workId: Long?,
+    title: String,
+    authors: List<AO3CommentWorkAuthor>,
+    chapterContext: String?,
+    palette: SubjectPalette,
+    onOpenAuthor: (String) -> Unit,
+    showCover: Boolean
+) {
+    val tokens = LocalKudosTokens.current
+    val largeText = isAccessibilityFontScale()
+    val topInset = androidx.compose.foundation.layout.WindowInsets.systemBars
+        .asPaddingValues().calculateTopPadding()
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = topInset + 60.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = if (largeText) Alignment.Top else Alignment.CenterVertically
+    ) {
+        if (showCover) {
+            val author = authors.firstOrNull()?.displayName.orEmpty()
+            val recipe = remember(workId, title, author) {
+                GeneratedCoverRecipe.create(id = workId, title = title, author = author, fandoms = emptyList())
+            }
+            GeneratedCoverView(recipe, width = 40.dp, height = 56.dp, showsWords = false)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title, color = tokens.primaryInk, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = if (largeText) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                authors.forEachIndexed { index, author ->
+                    val username = author.username
+                    Text(
+                        text = author.displayName + if (index < authors.lastIndex) "," else "",
+                        color = if (username == null) tokens.secondaryInk else palette.controlInk,
+                        fontSize = 13.sp,
+                        modifier = if (username == null) Modifier else Modifier.clickable { onOpenAuthor(username) }
+                    )
+                }
+                if (chapterContext != null && !largeText) {
+                    if (authors.isNotEmpty()) Text("·", color = tokens.secondaryInk, fontSize = 13.sp)
+                    Text(chapterContext, color = tokens.secondaryInk, fontSize = 13.sp)
+                }
+            }
+            if (chapterContext != null && largeText) {
+                Text(chapterContext, color = tokens.secondaryInk, fontSize = 13.sp)
+            }
+        }
+    }
+}
 
 @Composable
 private fun CommentsTallyLine(total: Int, figures: LoadedFigures, signedIn: Boolean, palette: SubjectPalette) {

@@ -97,7 +97,7 @@ class CommentComposerVerificationTest {
         val field = compose.onNodeWithContentDescription("Comment text", useUnmergedTree = true)
         field.performScrollTo().assertIsDisplayed().performTextInput("A reply above the keyboard.")
         val tools = compose.onNodeWithContentDescription("More formatting options")
-        tools.assertIsDisplayed()
+        tools.performScrollTo().assertIsDisplayed()
         val imeTop = with(compose.density) { 250.dp.toPx() }
         org.junit.Assert.assertTrue(tools.fetchSemanticsNode().boundsInRoot.bottom <= imeTop)
         compose.onNodeWithText("Cancel").assertIsDisplayed()
