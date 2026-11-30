@@ -22,6 +22,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -396,11 +398,43 @@ class LibraryDashboardParityTest {
         assertEquals("favourites", LibraryShelf.Favourites.id)
         assertEquals("Favourites", LibraryShelf.Favourites.title)
 
+        reach(hasContentDescription("Show Queues on the Library page"), inEditor = true)
+        compose.onNode(
+            hasText("1") and hasParent(hasAnyDescendant(hasContentDescription("Show Queues on the Library page"))) and editor
+        ).assertIsDisplayed()
         reach(hasContentDescription("Show Imported on the Library page"), inEditor = true)
-        compose.onNode(hasText("2") and editor).assertIsDisplayed()
+        compose.onNode(
+            hasText("2") and hasParent(hasAnyDescendant(hasContentDescription("Show Imported on the Library page"))) and editor
+        ).assertIsDisplayed()
         reach(hasText("Always in the Library header"), inEditor = true)
         compose.onNode(hasText("3") and editor).assertIsDisplayed()
-        assertEquals(1, runBlocking { queues.observeUserQueueCount().first() })
+    }
+
+    @Test fun selectAllAndBulkDeleteUseTheSelectedCountAndRecentlyDeleted() {
+        show(LibrarySectionKind.AllWorks)
+        waitFor("3 works · newest first")
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Select All").performClick()
+        waitFor("3 Selected")
+        compose.onNodeWithText("Deselect All").performClick()
+        waitFor("Select Works")
+
+        compose.onNodeWithContentDescription("Local Edition, by A writer").performClick().assertIsSelected()
+        compose.onNodeWithText("Actions").performClick()
+        assertTrue(top("Export EPUBs…") < top("Add to Queue"))
+        compose.onNodeWithText("Add to Queue").performClick()
+        waitFor("Short Reads")
+        compose.onNode(hasText("Done") and hasAnyAncestor(isDialog())).performClick()
+
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete 1 work?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("1 Selected").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        waitFor("2 works · newest first")
+        assertEquals(listOf("Local Edition"), runBlocking { works.listRecentlyDeleted().map { it.title } })
     }
 
 }

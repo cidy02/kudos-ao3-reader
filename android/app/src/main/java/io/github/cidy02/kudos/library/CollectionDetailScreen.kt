@@ -227,10 +227,11 @@ fun CollectionDetailScreen(
         }
     }
 
-    val visibleWorks = remember(orderedWorks, filterText, filters, sort, index, privacy, reveal) {
-        LibraryQuery.applyScoped(orderedWorks, index, filterText, filters, sort).filter { work ->
-            LibraryPrivacy.visibility(work, privacy, reveal) != LibraryPrivacyVisibility.Hidden
-        }
+    val filterItems = remember(orderedWorks, index, privacy, reveal) {
+        LibraryQuery.scopedItems(orderedWorks, index, privacy, reveal)
+    }
+    val visibleWorks = remember(filterItems, filterText, filters, sort) {
+        LibraryQuery.applyScoped(filterItems, filterText, filters, sort)
     }
 
     // Remove acts on what the filter still shows (audit A12-5, the same fault on iOS).
@@ -578,16 +579,9 @@ fun CollectionDetailScreen(
     }
 
     if (showFilterDialog) {
-        val filterItems = remember(orderedWorks, index, privacy, reveal) {
-            LibraryQuery.scopedItems(orderedWorks, index).mapNotNull { item ->
-                val visibility = LibraryPrivacy.visibility(item.item.work, privacy, reveal)
-                if (visibility == LibraryPrivacyVisibility.Hidden) null else item.copy(privacyVisibility = visibility)
-            }
-        }
         LibraryFilterPanel(
             palette = palette,
             filters = filters, sort = sort, userTags = index.userTags, collections = index.collections,
-            works = filterItems.filter { it.privacyVisibility == LibraryPrivacyVisibility.Visible }.map { it.item.work },
             matchingItems = filterItems,
             searchQuery = filterText, onSearchQueryChange = { filterText = it },
             onFiltersChange = { filters = it }, onSortChange = { sort = it },

@@ -103,7 +103,13 @@ fun LibraryFilterPanel(
     matchingItems: List<LibraryDisplayItem>? = null
 ) = SubjectPaletteTheme(palette) {
     val tokens = LocalKudosTokens.current
-    val languages = remember(works) { works.map { it.language }.filter { it.isNotEmpty() }.distinct().sorted() }
+    val facetWorks = remember(matchingItems, works) {
+        matchingItems?.filter { it.privacyVisibility == LibraryPrivacyVisibility.Visible }
+            ?.map { it.item.work } ?: works
+    }
+    val languages = remember(facetWorks) {
+        facetWorks.map { it.language }.filter { it.isNotEmpty() }.distinct().sorted()
+    }
     var draft by remember { mutableStateOf(filters) }
     var draftSort by remember { mutableStateOf(sort) }
     var draftSearch by remember { mutableStateOf(searchQuery.orEmpty()) }
@@ -211,23 +217,23 @@ fun LibraryFilterPanel(
                         ) { setDraft(draft.copy(userTagIds = it)) }
                         SubjectRowSeparator()
                     }
-                    LibraryTagRow("Fandoms", works, { it.workFandoms }, draft.fandoms) {
+                    LibraryTagRow("Fandoms", facetWorks, { it.workFandoms }, draft.fandoms) {
                         setDraft(draft.copy(fandoms = it))
                     }
                     SubjectRowSeparator()
-                    LibraryTagRow("Characters", works, { it.workCharacters }, draft.characters) {
+                    LibraryTagRow("Characters", facetWorks, { it.workCharacters }, draft.characters) {
                         setDraft(draft.copy(characters = it))
                     }
                     SubjectRowSeparator()
-                    LibraryTagRow("Relationships", works, { it.workRelationships }, draft.relationships) {
+                    LibraryTagRow("Relationships", facetWorks, { it.workRelationships }, draft.relationships) {
                         setDraft(draft.copy(relationships = it))
                     }
                     SubjectRowSeparator()
-                    LibraryTagRow("Additional Tags", works, { it.workFreeforms }, draft.freeforms) {
+                    LibraryTagRow("Additional Tags", facetWorks, { it.workFreeforms }, draft.freeforms) {
                         setDraft(draft.copy(freeforms = it))
                     }
                     SubjectRowSeparator()
-                    LibraryTagRow("Exclude Tags", works, { it.workTags }, draft.excludeTags, excluded = true) {
+                    LibraryTagRow("Exclude Tags", facetWorks, { it.workTags }, draft.excludeTags, excluded = true) {
                         setDraft(draft.copy(excludeTags = it))
                     }
                 }

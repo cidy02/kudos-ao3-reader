@@ -196,9 +196,11 @@ fun QueuePageScreen(
     val preservedIds = works.filter { it.hasEpub && (bytes[it.id] ?: 0L) > 0 }.map { it.id }.toSet()
     val narrowed = quick != QueueQuickFilter.All || filtersActive || onlyTag != null
     val hidesMature = works.any { isHiddenMature(it, shownSettings, reveal) }
-    val filtered = LibraryQuery.applyScoped(works, index, filterText, filters, sort).filter { work ->
-        !isHiddenMature(work, shownSettings, reveal) &&
-            quick.matches(work, work.id in preservedIds) &&
+    val filterItems = remember(works, index, shownSettings.privacy, reveal) {
+        LibraryQuery.scopedItems(works, index, shownSettings.privacy, reveal)
+    }
+    val filtered = LibraryQuery.applyScoped(filterItems, filterText, filters, sort).filter { work ->
+        quick.matches(work, work.id in preservedIds) &&
             (onlyTag == null || onlyTag in userTags[work.id].orEmpty())
     }
     val dragLive = ReadingQueueFacts.isDragLive(reordering && !hidesMature, selecting, narrowed)
@@ -538,12 +540,11 @@ fun QueuePageScreen(
     }
 
     if (showFilters) {
-        val filterWorks = works.filterNot { isHiddenMature(it, shownSettings, reveal) }
         LibraryFilterPanel(
             palette = palette,
             filters = filters, sort = sort, userTags = index.userTags, collections = index.collections,
-            works = filterWorks, searchQuery = filterText, onSearchQueryChange = { filterText = it },
-            matchingItems = remember(filterWorks, index) { LibraryQuery.scopedItems(filterWorks, index) },
+            searchQuery = filterText, onSearchQueryChange = { filterText = it },
+            matchingItems = filterItems,
             onFiltersChange = { filters = it }, onSortChange = { sort = it },
             onClear = { filters = LibraryFilterState(); sort = LibrarySort.Natural; filterText = "";
                 quick = QueueQuickFilter.All; onlyTag = null },

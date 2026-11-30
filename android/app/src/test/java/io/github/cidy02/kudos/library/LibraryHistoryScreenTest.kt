@@ -175,6 +175,7 @@ class LibraryHistoryScreenTest {
     }
 
     @Test fun timelineRowsKeepLongPressSelectionAndToolbar() {
+        val selectedWorkRows = isSelected() and hasContentDescription(", by ", substring = true)
         show()
         awaitText("3 works · most recently read first")
         reach("Dusty")
@@ -184,19 +185,23 @@ class LibraryHistoryScreenTest {
         awaitText("Select All")
         compose.onNodeWithText("Move back to In progress").assertDoesNotExist()
         reach("Dusty")
-        compose.onAllNodes(isToggleable()).filter(isOn()).assertCountEquals(1)
+        compose.onNodeWithContentDescription("Dusty, by A").assertIsSelected()
+        compose.onAllNodes(selectedWorkRows).assertCountEquals(1)
         compose.onNodeWithText("Deselect All").assertDoesNotExist()
         compose.runOnIdle { kind.value = LibrarySectionKind.Favorites }
-        awaitText("Favorites")
-        compose.waitUntil(15_000) { compose.onAllNodes(isOn()).fetchSemanticsNodes().isEmpty() }
+        awaitText("Select Works")
+        compose.onNodeWithText("Week").assertDoesNotExist()
+        reach("Active")
+        compose.waitUntil(15_000) { compose.onAllNodes(selectedWorkRows).fetchSemanticsNodes().isEmpty() }
         compose.runOnIdle { kind.value = LibrarySectionKind.History }
-        awaitText("Reading History")
+        awaitText("This week")
         reach("Dusty")
-        compose.onAllNodes(isOn()).assertCountEquals(0)
+        compose.onAllNodes(selectedWorkRows).assertCountEquals(0)
         compose.onNodeWithText("Select All").performClick()
         awaitText("Deselect All")
-        compose.onAllNodesWithText("Done").assertCountEquals(2)
-        compose.onNode(hasText("Done") and hasAnyAncestor(hasTestTag("history-toolbar"))).performClick()
+        compose.onAllNodesWithContentDescription("Done").assertCountEquals(1)
+        compose.onNodeWithContentDescription("Done").performClick()
+        awaitText("Reading History")
         compose.waitUntil(15_000) {
             compose.onAllNodesWithContentDescription("More").fetchSemanticsNodes().isNotEmpty()
         }

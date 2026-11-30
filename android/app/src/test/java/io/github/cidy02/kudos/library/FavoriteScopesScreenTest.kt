@@ -211,7 +211,7 @@ class FavoriteScopesScreenTest {
             compose.onNodeWithContentDescription("More").performClick()
             compose.onNodeWithText("Select").assertExists()
             compose.onNodeWithText("Select").performClick()
-            compose.onAllNodesWithText("Done").onFirst().performClick()
+            compose.onNodeWithContentDescription("Done").performClick()
         }
         selectScope(FavoriteScope.Works)
         assertEquals("Rereads", context.getSharedPreferences("library-dashboard", Context.MODE_PRIVATE)

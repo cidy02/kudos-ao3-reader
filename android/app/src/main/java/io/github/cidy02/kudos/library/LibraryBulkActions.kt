@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -67,7 +68,9 @@ internal fun LibrarySelectionActionBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = { actions.onDelete(selection) }, enabled = hasSelection) {
-                Text("Delete", color = if (hasSelection) tokens.destructive else tokens.tertiaryInk)
+                val ink = if (hasSelection) tokens.destructive else tokens.tertiaryInk
+                Icon(Icons.Outlined.Delete, contentDescription = null, tint = ink, modifier = Modifier.padding(end = 4.dp))
+                Text("Delete", color = ink)
             }
             Box {
                 TextButton(onClick = { menuOpen = true }, enabled = hasSelection) { Text("Actions") }

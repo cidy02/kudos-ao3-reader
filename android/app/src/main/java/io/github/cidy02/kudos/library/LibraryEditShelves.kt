@@ -221,7 +221,7 @@ private fun EditRow(
                 if (large) {
                     Spacer(Modifier.weight(1f))
                 } else {
-                    Text(title, Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.bodyLarge)
+                    Text(title, Modifier.weight(1f).padding(horizontal = 3.dp), style = MaterialTheme.typography.bodyLarge)
                 }
                 if (inlinePicker) ShelfLayoutPicker(title, requireNotNull(style), onStyle)
                 count?.let { LibraryShelfCount(it) }

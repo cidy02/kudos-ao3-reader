@@ -95,8 +95,7 @@ class LibrarySectionRowPresentationTest {
         compose.onNodeWithContentDescription("Hidden mature work").performClick()
         assertEquals(1, picked)
         compose.runOnIdle { obscured.value = false }
-        compose.onAllNodes(isToggleable()).filter(isOn()).assertCountEquals(1)
-        compose.onNodeWithContentDescription("A work, by A writer").performClick()
+        compose.onNodeWithContentDescription("A work, by A writer").assertIsSelected().performClick()
         assertEquals(2, picked)
         compose.runOnIdle { selecting.value = false }
         compose.onNodeWithContentDescription("A work, by A writer").performClick()

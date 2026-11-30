@@ -494,7 +494,9 @@ fun LibraryScreen(
         if (section == null) libraryImportedShelf(state) else emptyList()
     }
     val userQueues = remember(state.readingQueues) { state.readingQueues.filterNot { it.isSystemQueue } }
-    val shelfCounts = if (section == null) libraryShelfCounts(state, userQueues.size, importedShelf.size) else emptyMap()
+    val shelfCounts = remember(section, state, userQueues.size, importedShelf.size) {
+        if (section == null) libraryShelfCounts(state, userQueues.size, importedShelf.size) else emptyMap()
+    }
     val headerFacts = LibraryHeaderFacts(
         workCount = allWorksCount,
         downloadedCount = downloads.size,
@@ -598,14 +600,13 @@ fun LibraryScreen(
 
     if (showFilters) {
         val filterItems = remember(section, state.collectionMembers) {
-            section?.unfilteredItems(state) ?: state.collectionMembers
+            section?.unfilteredItems(state) ?: state.collectionMembers.filterNot { it.item.work.isQueueOnlyWork }
         }
         LibraryFilterPanel(
             filters = state.filters,
             sort = state.sort,
             userTags = state.userTags,
             collections = state.collections,
-            works = filterItems.filter { it.privacyVisibility == LibraryPrivacyVisibility.Visible }.map { it.item.work },
             matchingItems = filterItems,
             onFiltersChange = viewModel::updateFilters,
             onSortChange = viewModel::updateSort,

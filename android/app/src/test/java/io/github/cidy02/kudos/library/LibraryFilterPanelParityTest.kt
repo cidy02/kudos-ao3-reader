@@ -21,7 +21,6 @@ import io.github.cidy02.kudos.network.ao3.search.AO3Warning
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,7 +42,7 @@ class LibraryFilterPanelParityTest {
     private val open = mutableStateOf(true)
     private val applied = mutableStateOf(LibraryFilterState())
 
-    private fun show() {
+    private fun show(matchingItems: List<LibraryDisplayItem>? = null) {
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
                 if (open.value) {
@@ -52,7 +51,7 @@ class LibraryFilterPanelParityTest {
                         userTags = emptyList(), collections = emptyList(),
                         onFiltersChange = { applied.value = it }, onSortChange = {},
                         onApply = { open.value = false }, onClear = { applied.value = LibraryFilterState() },
-                        onDismiss = { open.value = false }, works = works
+                        onDismiss = { open.value = false }, works = works, matchingItems = matchingItems
                     )
                 }
             }
@@ -61,10 +60,10 @@ class LibraryFilterPanelParityTest {
 
     @Test fun warningsHaveSeparateGroupsAndSymbolCardsCycleInclusionAndExclusion() {
         show()
-        val overall = compose.onNodeWithText("Overall").performScrollTo()
-        val overallTop = overall.fetchSemanticsNode().boundsInRoot.top
-        val content = compose.onNodeWithText("Content")
-        assertTrue(content.fetchSemanticsNode().boundsInRoot.top > overallTop)
+        val headings = compose.onAllNodes(hasText("Overall") or hasText("Content")).fetchSemanticsNodes()
+        assertEquals(listOf("Overall", "Content"), headings.map { it.config[SemanticsProperties.Text].single().text })
+        compose.onNodeWithText("Overall").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Content").performScrollTo().assertIsDisplayed()
 
         val warning = AO3Warning.NO_WARNINGS
         val card = compose.onNodeWithContentDescription(warning.title)
@@ -101,6 +100,17 @@ class LibraryFilterPanelParityTest {
         length.performScrollTo().performClick()
         compose.onNodeWithText("Show 1 Work").performClick()
         assertEquals("50000", applied.value.wordsFrom)
+    }
+
+    @Test fun obscuredWorksCountWithoutContributingTheirFacetLabels() {
+        show(listOf(
+            LibraryDisplayItem(LibraryWorkListItem(works[0]), LibraryPrivacyVisibility.Visible),
+            LibraryDisplayItem(LibraryWorkListItem(works[1]), LibraryPrivacyVisibility.Obscured)
+        ))
+        compose.onNodeWithText("Show 2 Works").assertIsDisplayed()
+        compose.onNodeWithText("Additional Tags").performScrollTo().performClick()
+        compose.onNodeWithText("Your Library has no additional tags yet.").assertIsDisplayed()
+        compose.onNodeWithText("Angst").assertDoesNotExist()
     }
 
     private fun state(value: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
