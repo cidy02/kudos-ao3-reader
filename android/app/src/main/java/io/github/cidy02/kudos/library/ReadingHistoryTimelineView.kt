@@ -898,6 +898,7 @@ private fun SittingWorkAndFactsColumn(
                     favorite = work.isFavorite,
                     selected = selected,
                     selecting = selecting,
+                    circularSelection = true,
                     muted = muted,
                     onClick = {
                         when {
@@ -918,6 +919,7 @@ private fun SittingWorkAndFactsColumn(
                     mutedHistory = muted,
                     onOpenWork = { if (work.hasEpub) actions.onOpenReader(work.id) else actions.onOpenWork(work.id) },
                     selecting = selecting,
+                    circularSelection = true,
                     selected = selected,
                     obscured = obscured,
                     expandAll = expandAll,

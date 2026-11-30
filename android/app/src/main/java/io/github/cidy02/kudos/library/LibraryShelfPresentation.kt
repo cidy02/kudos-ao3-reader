@@ -61,11 +61,31 @@ import java.text.NumberFormat
 
 internal const val LibraryShelfLimit = 12
 
+internal val LibraryUiState.libraryAllWorksCount: Int
+    get() = collectionMembers.count { !it.item.work.isQueueOnlyWork && !it.item.work.isDeleted }
+
+internal fun libraryShelfCounts(
+    state: LibraryUiState,
+    userQueueCount: Int,
+    importedCount: Int = libraryImportedShelf(state).size
+): Map<LibraryShelf, Int> =
+    LibraryShelf.entries.associateWith { shelf ->
+        when (shelf) {
+            LibraryShelf.Collections -> state.collections.size
+            LibraryShelf.Queues -> userQueueCount
+            LibraryShelf.Imported -> importedCount
+            else -> shelfKind(shelf).items(state).size
+        }
+    }
+
 internal data class LibraryHeaderFacts(
     val workCount: Int,
     val downloadedCount: Int,
     val byteText: String
 )
+
+internal fun libraryImportedShelf(state: LibraryUiState): List<LibraryDisplayItem> =
+    LibraryQuery.filterOnly(LibrarySectionKind.Imported.items(state), state.searchQuery, state.filters)
 
 private fun workCountPhrase(count: Int) = "$count ${if (count == 1) "work" else "works"}"
 
@@ -233,7 +253,7 @@ internal fun LibraryShelfButtons(
                                 Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                                     .background(libraryShelfTileFill())
                                     .clickable(role = Role.Button) { onOpen(shelf) }
-                                    .semantics { contentDescription = "${shelf.title}, $count" }
+                                    .semantics { contentDescription = "${shelf.displayTitle}, $count" }
                                     .heightIn(min = 62.dp).padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -242,7 +262,7 @@ internal fun LibraryShelfButtons(
                                     Spacer(Modifier.weight(1f))
                                     LibraryShelfCount(count, compact = true, prominent = true)
                                 }
-                                Text(shelf.title, color = tokens.primaryInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(shelf.displayTitle, color = tokens.primaryInk, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }

@@ -11,24 +11,44 @@ import io.github.cidy02.kudos.search.filterWordBound
 import io.github.cidy02.kudos.search.matchesFacetText
 import io.github.cidy02.kudos.search.matchesRatingText
 import io.github.cidy02.kudos.search.matchesWarningText
+import io.github.cidy02.kudos.works.WorkLibraryIndex
 import java.time.Instant
 
 object LibraryQuery {
     /** Queues and collections keep their reading order until another sort is explicitly chosen. */
     fun applyScoped(
         works: List<SavedWork>,
-        index: io.github.cidy02.kudos.works.WorkLibraryIndex,
+        index: WorkLibraryIndex,
+        searchQuery: String,
+        filters: LibraryFilterState,
+        sort: LibrarySort
+    ): List<SavedWork> = applyScoped(scopedItems(works, index), searchQuery, filters, sort)
+
+    internal fun applyScoped(
+        items: List<LibraryDisplayItem>,
         searchQuery: String,
         filters: LibraryFilterState,
         sort: LibrarySort
     ): List<SavedWork> {
-        val filtered = filterOnly(works.map { work ->
-            LibraryDisplayItem(LibraryWorkListItem(work,
-                userTags = index.tagsByWork[work.id].orEmpty(),
-                collections = index.collectionsByWork[work.id].orEmpty(),
-                inSavedForLater = work.id in index.savedForLaterIds))
-        }, searchQuery, filters)
+        val filtered = filterOnly(items, searchQuery, filters)
         return (if (sort == LibrarySort.Natural) filtered else sortDisplayItems(filtered, sort)).map { it.item.work }
+    }
+
+    internal fun scopedItems(
+        works: List<SavedWork>,
+        index: WorkLibraryIndex,
+        privacy: PrivacySettings? = null,
+        reveal: PrivacyRevealState = PrivacyRevealState()
+    ): List<LibraryDisplayItem> = works.mapNotNull { work ->
+        val visibility = privacy?.let { LibraryPrivacy.visibility(work, it, reveal) }
+            ?: LibraryPrivacyVisibility.Visible
+        if (visibility == LibraryPrivacyVisibility.Hidden) return@mapNotNull null
+        LibraryDisplayItem(LibraryWorkListItem(
+            work,
+            userTags = index.tagsByWork[work.id].orEmpty(),
+            collections = index.collectionsByWork[work.id].orEmpty(),
+            inSavedForLater = work.id in index.savedForLaterIds
+        ), visibility)
     }
 
     fun buildState(

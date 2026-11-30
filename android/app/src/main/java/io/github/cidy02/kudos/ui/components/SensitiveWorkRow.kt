@@ -80,6 +80,7 @@ import io.github.cidy02.kudos.ui.subject.rememberWorkDownloadFraction
 import io.github.cidy02.kudos.library.readingProgressFraction
 import io.github.cidy02.kudos.works.rememberWorkChapterBarState
 import androidx.compose.material3.Checkbox
+import io.github.cidy02.kudos.ui.subject.WorkSelectionBubble
 
 
 /**
@@ -204,7 +205,8 @@ fun SensitiveWorkRow(
     chapterBarLayout: ChapterBarLayout? = null,
     chapterProgressLabel: String? = null,
     newChapterCount: Int = 0,
-    libraryLedger: LibraryLedgerChrome? = null
+    libraryLedger: LibraryLedgerChrome? = null,
+    circularSelection: Boolean = false
 ) {
     val staticLedger = libraryLedger != null
     val resolvedChapterBarLayout = chapterBarLayout ?: remember(chapters, newChapterCount) {
@@ -274,7 +276,10 @@ fun SensitiveWorkRow(
             // blurred (audit A18-5; iOS `SensitiveWorkRow`, the same words as `WorkLedgerRow`).
             .then(
                 if (obscured) Modifier.hiddenMatureWorkSemantics(true, selecting, selected)
-                else Modifier.semantics { contentDescription = "$title, by ${author.ifBlank { "Anonymous" }}" }
+                else Modifier.semantics {
+                    contentDescription = "$title, by ${author.ifBlank { "Anonymous" }}"
+                    if (selecting && circularSelection) this.selected = selected
+                }
             )
 
         Card(
@@ -284,7 +289,9 @@ fun SensitiveWorkRow(
         ) {
             Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (selecting) {
+                    if (selecting && circularSelection) {
+                        WorkSelectionBubble(selected, Modifier.padding(start = 16.dp))
+                    } else if (selecting) {
                         Checkbox(
                             checked = selected,
                             onCheckedChange = { onSelect?.invoke() },
@@ -1017,7 +1024,8 @@ fun SensitiveWorkRow(
     rankingSignal: String? = null,
     footer: (@Composable () -> Unit)? = null,
     downloadFraction: Double? = rememberWorkDownloadFraction(work),
-    libraryLedger: LibraryLedgerChrome? = null
+    libraryLedger: LibraryLedgerChrome? = null,
+    circularSelection: Boolean = false
 ) {
     val newChapterCount = if (work.hasUpdate) {
         maxOf(0, work.postedChapterCount - (work.knownChapterCount ?: work.postedChapterCount))
@@ -1089,6 +1097,7 @@ fun SensitiveWorkRow(
         chapterBarLayout = chapterBarLayout,
         chapterProgressLabel = chapterProgressLabel,
         newChapterCount = newChapterCount,
-        libraryLedger = libraryLedger
+        libraryLedger = libraryLedger,
+        circularSelection = circularSelection
     )
 }

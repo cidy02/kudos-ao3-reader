@@ -527,7 +527,7 @@ fun HomeSectionListScreen(
             sort = sort,
             userTags = snapshot?.userTags.orEmpty(),
             collections = snapshot?.collections.orEmpty(),
-            works = sectionItems.map { it.item.work },
+            matchingItems = sectionItems,
             onFiltersChange = { filters = it },
             onSortChange = { sort = it },
             onApply = { showFilters = false },

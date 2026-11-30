@@ -17,9 +17,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -44,6 +48,7 @@ import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.data.local.KudosDatabase
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.WorkFileStore
+import io.github.cidy02.kudos.settings.SettingsLibraryPage
 import io.github.cidy02.kudos.ui.theme.KudosTheme
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import io.github.cidy02.kudos.works.WorkRepository
@@ -175,14 +180,14 @@ class LibraryDashboardParityTest {
     @Test fun dashboardUsesTheStoredOrderAndTallyThenOpensTheSelectedShelf() {
         show()
         waitFor("3 works · 1 downloaded · 2 KB")
-        assertTrue(top("3 works · 1 downloaded · 2 KB") < top("Favourites"))
-        assertTrue(top("Favourites") < top("Collections"))
+        assertTrue(top("3 works · 1 downloaded · 2 KB") < top("Favorites"))
+        assertTrue(top("Favorites") < top("Collections"))
         assertTrue(top("Collections") < top("Downloaded"))
         compose.onNodeWithText("1 · 2 KB").assertIsDisplayed()
         compose.onNodeWithContentDescription("See All Collections").assertDoesNotExist()
         compose.onNodeWithContentDescription("All Works, 3 works · 1 downloaded · 2 KB")
             .assertHeightIsAtLeast(48.dp).performClick()
-        compose.onNodeWithContentDescription("See All Favourites")
+        compose.onNodeWithContentDescription("See All Favorites")
             .assertHeightIsAtLeast(48.dp).performClick()
         reach(hasContentDescription("Imported, 2"))
         compose.onNodeWithContentDescription("Queues, 1").assertIsDisplayed()
@@ -241,7 +246,7 @@ class LibraryDashboardParityTest {
         compose.onNodeWithContentDescription("Filter").performClick()
         compose.onNodeWithText("Default").performClick()
         compose.onNodeWithText("Title", useUnmergedTree = true).performClick()
-        compose.onNodeWithContentDescription("Done").performClick()
+        compose.onNodeWithText("Show 1 Work").performClick()
         waitFor("1 work")
         compose.onNodeWithText("1 work · most recently read or added first").assertDoesNotExist()
         chooseGrid()
@@ -316,14 +321,14 @@ class LibraryDashboardParityTest {
 
     @Test fun editShelvesShowsButtonAndAllWorksCountsAndPersistsReorderAndLayout() {
         show()
-        waitFor("Favourites")
+        waitFor("Favorites")
         reach(hasContentDescription("Edit Shelves"))
         compose.onNodeWithContentDescription("Edit Shelves").performClick()
         compose.onNodeWithText("On the Library page").assertIsDisplayed()
-        assertTrue(top("Favourites", inEditor = true) < top("Collections", inEditor = true))
+        assertTrue(top("Favorites", inEditor = true) < top("Collections", inEditor = true))
         compose.onNodeWithContentDescription("Move Collections up").performClick()
-        compose.waitUntil(15_000) { top("Collections", inEditor = true) < top("Favourites", inEditor = true) }
-        compose.onNodeWithContentDescription("Remove Favourites from the Library page").performClick()
+        compose.waitUntil(15_000) { top("Collections", inEditor = true) < top("Favorites", inEditor = true) }
+        compose.onNodeWithContentDescription("Remove Favorites from the Library page").performClick()
         reach(hasContentDescription("Show Imported on the Library page"), inEditor = true)
         compose.onNodeWithText("As shelf buttons").assertExists()
         compose.onNode(hasText("2") and hasAnyAncestor(isDialog())).assertIsDisplayed()
@@ -343,4 +348,93 @@ class LibraryDashboardParityTest {
         assertEquals(listOf("collections", "downloaded", "imported"), saved?.sections?.map { it.id })
         assertEquals("list", saved?.styleOf(LibraryShelf.Imported.id))
     }
+
+    @Test fun selectionKeepsFullRowsAndPutsOrganizingActionsFirst() {
+        show(LibrarySectionKind.AllWorks)
+        waitFor("3 works · newest first")
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Actions").assertIsNotEnabled()
+        val row = compose.onNodeWithContentDescription("Favourite from AO3, by C writer")
+        row.performClick().assertIsSelected()
+        waitFor("1 Selected")
+        compose.onNodeWithText("1 of 3 selected · newest first").assertIsDisplayed()
+        compose.onNodeWithText("Actions").performClick()
+        val order = listOf(
+            "Add to Queue", "Add to Collection", "Want to Read", "Tag",
+            "Mark as Finished", "Download All", "Favorited"
+        )
+        assertTrue(order.zipWithNext().all { (first, second) -> top(first) < top(second) })
+        compose.onNodeWithText("Want to Read").performClick()
+        waitFor("1 Selected")
+        compose.onNodeWithText("Actions").performClick()
+        waitFor("Remove from Want to Read")
+        compose.onNodeWithText("Remove from Want to Read").assertIsDisplayed().performClick()
+        compose.onNodeWithText("1 Selected").assertIsDisplayed()
+        compose.onNodeWithText("Actions").performClick()
+        compose.onNodeWithText("Mark as Finished").performClick()
+        waitFor("1 Selected")
+        compose.onNodeWithText("Actions").performClick()
+        waitFor("Mark as Still Reading")
+        compose.onNodeWithText("Mark as Still Reading").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Done").performClick()
+        waitFor("All Works")
+    }
+
+    @Test fun settingsEditorUsesRealCountsAndFavoritesKeepsItsArrangementIdentity() {
+        val arrangement = LibraryPageArrangement.normalized(emptyList(), LibraryPageArrangement.Default.buttons)
+        runBlocking { settings.updateLibraryPageArrangement(arrangement) }
+        val current = runBlocking { settings.snapshot() }
+        compose.setContent {
+            KudosTheme(KudosThemeMode.Light) {
+                SettingsLibraryPage(settings, current, library, queues, reveal = null)
+            }
+        }
+        compose.onNodeWithText("Edit Shelves").performClick()
+        reach(hasContentDescription("Show Favorites on the Library page"), inEditor = true)
+        val editor = hasAnyAncestor(isDialog())
+        compose.onNode(hasText("Favorites") and editor).assertIsDisplayed()
+        compose.onNodeWithText("Favourites").assertDoesNotExist()
+        assertEquals("favourites", LibraryShelf.Favourites.id)
+        assertEquals("Favourites", LibraryShelf.Favourites.title)
+
+        reach(hasContentDescription("Show Queues on the Library page"), inEditor = true)
+        compose.onNode(
+            hasText("1") and hasParent(hasAnyDescendant(hasContentDescription("Show Queues on the Library page"))) and editor
+        ).assertIsDisplayed()
+        reach(hasContentDescription("Show Imported on the Library page"), inEditor = true)
+        compose.onNode(
+            hasText("2") and hasParent(hasAnyDescendant(hasContentDescription("Show Imported on the Library page"))) and editor
+        ).assertIsDisplayed()
+        reach(hasText("Always in the Library header"), inEditor = true)
+        compose.onNode(hasText("3") and editor).assertIsDisplayed()
+    }
+
+    @Test fun selectAllAndBulkDeleteUseTheSelectedCountAndRecentlyDeleted() {
+        show(LibrarySectionKind.AllWorks)
+        waitFor("3 works · newest first")
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Select").performClick()
+        compose.onNodeWithText("Select All").performClick()
+        waitFor("3 Selected")
+        compose.onNodeWithText("Deselect All").performClick()
+        waitFor("Select Works")
+
+        compose.onNodeWithContentDescription("Local Edition, by A writer").performClick().assertIsSelected()
+        compose.onNodeWithText("Actions").performClick()
+        assertTrue(top("Export EPUBs…") < top("Add to Queue"))
+        compose.onNodeWithText("Add to Queue").performClick()
+        waitFor("Short Reads")
+        compose.onNode(hasText("Done") and hasAnyAncestor(isDialog())).performClick()
+
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete 1 work?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("1 Selected").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNode(hasText("Delete") and hasAnyAncestor(isDialog())).performClick()
+        waitFor("2 works · newest first")
+        assertEquals(listOf("Local Edition"), runBlocking { works.listRecentlyDeleted().map { it.title } })
+    }
+
 }

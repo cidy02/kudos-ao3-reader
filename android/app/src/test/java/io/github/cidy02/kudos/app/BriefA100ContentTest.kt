@@ -145,15 +145,15 @@ class BriefA100ContentTest {
             // A queue or collection colour stays on the page. Filter controls take the app colour.
             assertInk("Default", tokens.accentInk)
             assertInk("Any rating", tokens.accentInk)
-            val colors = compose.onNodeWithContentDescription("Done").fetchSemanticsNode().layoutInfo.getModifierInfo()
+            val colors = compose.onNodeWithText("Show 1 Work").fetchSemanticsNode().layoutInfo.getModifierInfo()
                 .flatMap { (it.modifier as? InspectableValue)?.inspectableElements?.toList().orEmpty() }
                 .filter { it.name == "color" }.map { it.value }
-            assertTrue("$screen Done fill should be ${tokens.accent}, was $colors", tokens.accent in colors)
+            assertTrue("$screen Show Work fill should be ${tokens.accent}, was $colors", tokens.accent in colors)
         }
         compose.onNodeWithText("Default").performClick()
         compose.onNodeWithText("Title", useUnmergedTree = true).performClick()
         compose.onNodeWithText("Title").assertExists()
-        compose.onNodeWithContentDescription("Done").performClick()
+        compose.onNodeWithText("Show 1 Work").performClick()
         compose.onNodeWithText("Filters").assertDoesNotExist()
     }
 

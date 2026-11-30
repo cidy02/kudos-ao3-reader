@@ -121,7 +121,7 @@ internal fun LibraryEditShelvesContent(
                         onDown = down?.let { { onEdit(moveSectionTo(shelf.id, it.id)) } },
                         actionIcon = Icons.Filled.RemoveCircle,
                         actionTint = tokens.destructive,
-                        actionLabel = "Remove ${shelf.title} from the Library page",
+                        actionLabel = "Remove ${shelf.displayTitle} from the Library page",
                         onAction = { onEdit { it.removingFromPage(shelf.id) } },
                         style = section.style,
                         onStyle = { style -> onEdit { it.settingStyle(shelf.id, style) } }
@@ -139,9 +139,9 @@ internal fun LibraryEditShelvesContent(
                         onDown = down?.let { { onEdit(moveButtonTo(shelf.id, it.id)) } },
                         actionIcon = Icons.Filled.AddCircle,
                         actionTint = if (tokens.theme.isDarkFamily) Color(0xFF79CA81) else Color(0xFF2F8F3A),
-                        actionLabel = "Show ${shelf.title} on the Library page",
+                        actionLabel = "Show ${shelf.displayTitle} on the Library page",
                         onAction = { onEdit { it.addingToPage(shelf.id) } },
-                        count = counts?.let { it[shelf] ?: 0 }
+                        count = counts?.get(shelf)
                     )
                 }
                 item {
@@ -202,7 +202,7 @@ private fun EditRow(
     style: String? = null,
     onStyle: (String) -> Unit = {}
 ) {
-    val title = shelf.title
+    val title = shelf.displayTitle
     val actions = buildList {
         if (onUp != null) add(CustomAccessibilityAction("Move $title up") { onUp(); true })
         if (onDown != null) add(CustomAccessibilityAction("Move $title down") { onDown(); true })
@@ -221,7 +221,7 @@ private fun EditRow(
                 if (large) {
                     Spacer(Modifier.weight(1f))
                 } else {
-                    Text(title, Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.bodyLarge)
+                    Text(title, Modifier.weight(1f).padding(horizontal = 3.dp), style = MaterialTheme.typography.bodyLarge)
                 }
                 if (inlinePicker) ShelfLayoutPicker(title, requireNotNull(style), onStyle)
                 count?.let { LibraryShelfCount(it) }

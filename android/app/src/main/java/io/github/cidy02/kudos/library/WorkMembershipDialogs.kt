@@ -27,11 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
+import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.WorkCollection
 import io.github.cidy02.kudos.works.WorkRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
+import kotlin.math.roundToLong
 
 /** Every queue with its work count, as the Library's dashboard and its Add to Queue dialog list them. */
 internal suspend fun ReadingQueueRepository.queuePreviews(): List<LibraryQueuePreview> {
@@ -189,6 +191,23 @@ internal fun AddToCollectionContent(
     }
 }
 
+/** Add to Queue uses total reading time, with an estimate only when every work has a count. */
+private fun libraryQueuePickerDetail(works: List<SavedWork>): String {
+    val count = works.size
+    if (count == 0) return "No works yet"
+    val detail = "$count ${if (count == 1) "work" else "works"}"
+    if (works.any { it.wordCount <= 0 }) return detail
+    val minutes = maxOf(5L, (works.sumOf { it.wordCount.toLong() } / 1000.0).roundToLong() * 5)
+    val hours = minutes / 60
+    val remainder = minutes % 60
+    val estimate = when {
+        hours == 0L -> "$minutes min"
+        remainder == 0L -> "$hours h"
+        else -> "$hours h $remainder min"
+    }
+    return "$detail · about $estimate"
+}
+
 /** Library and Work Detail use the same immediate membership toggles. */
 @Composable
 internal fun QueueMembershipDialog(
@@ -203,6 +222,7 @@ internal fun QueueMembershipDialog(
 ) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var queues by remember { mutableStateOf(emptyList<io.github.cidy02.kudos.core.model.ReadingQueue>()) }
+    var details by remember { mutableStateOf(emptyMap<String, String>()) }
     var members by remember { mutableStateOf(emptySet<String>()) }
     var name by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(true) }
@@ -228,10 +248,12 @@ internal fun QueueMembershipDialog(
         val repo = repository ?: return
         repo.ensureSavedForLaterQueue()
         queues = repo.listQueues()
-        members = queues.filter { queue ->
-            val ids = repo.listWorks(queue.id).map { it.membership.workID }.toSet()
+        val queueWorks = queues.associate { queue -> queue.id to repo.listWorks(queue.id) }
+        details = queueWorks.mapValues { (_, items) -> libraryQueuePickerDetail(items.mapNotNull { it.work }) }
+        members = queueWorks.filterValues { items ->
+            val ids = items.mapTo(hashSetOf()) { it.membership.workID }
             works.isNotEmpty() && works.all { it.id in ids }
-        }.map { it.id }.toSet()
+        }.keys
     }
     fun change(action: suspend () -> Unit) {
         working = true
@@ -283,7 +305,8 @@ internal fun QueueMembershipDialog(
         },
         onCancel = { seriesJob?.cancel(); preserving = false },
         onClose = { if (!working) { seriesJob?.cancel(); onDismiss() } },
-        registerShellChrome = false
+        registerShellChrome = false,
+        queueDetails = details
     )
     error?.let { message ->
         AlertDialog(onDismissRequest = { error = null }, title = { Text("Queue membership") },

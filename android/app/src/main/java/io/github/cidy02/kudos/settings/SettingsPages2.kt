@@ -78,7 +78,15 @@ import io.github.cidy02.kudos.core.model.MatureContentMode
 import io.github.cidy02.kudos.core.model.LibraryShelf
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.CustomFontRepository
+import io.github.cidy02.kudos.app.PrivacyRevealState
 import io.github.cidy02.kudos.library.LibraryEditShelvesDialog
+import io.github.cidy02.kudos.library.LibraryFilterState
+import io.github.cidy02.kudos.library.LibraryQuery
+import io.github.cidy02.kudos.library.LibraryRepository
+import io.github.cidy02.kudos.library.LibrarySort
+import io.github.cidy02.kudos.library.ReadingQueueRepository
+import io.github.cidy02.kudos.library.libraryAllWorksCount
+import io.github.cidy02.kudos.library.libraryShelfCounts
 import io.github.cidy02.kudos.reader.settings.ReaderSettingsMapper
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.network.ao3.AO3Error
@@ -103,6 +111,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -115,6 +124,20 @@ internal fun settingsShelvesShown(arrangement: LibraryPageArrangement): String =
 
 @Composable
 fun SettingsLibraryPage(repository: SettingsRepository, settings: KudosSettings) {
+    val container = (LocalContext.current.applicationContext as? KudosApplication)?.container
+    SettingsLibraryPage(
+        repository, settings, container?.libraryRepository, container?.readingQueueRepository, container?.privacyGate?.state
+    )
+}
+
+@Composable
+internal fun SettingsLibraryPage(
+    repository: SettingsRepository,
+    settings: KudosSettings,
+    library: LibraryRepository?,
+    queues: ReadingQueueRepository?,
+    reveal: StateFlow<PrivacyRevealState>?
+) {
     val scope = rememberCoroutineScope()
     val arrangement = settings.app.libraryPageArrangement ?: LibraryPageArrangement.Default
     var editShelves by rememberSaveable { mutableStateOf(false) }
@@ -185,8 +208,23 @@ fun SettingsLibraryPage(repository: SettingsRepository, settings: KudosSettings)
         }
     }
     if (editShelves) {
+        val snapshot by remember(library) { library?.observeSnapshot() ?: flowOf(null) }
+            .collectAsState(initial = library?.latestSnapshot())
+        val privacy by remember(reveal) { reveal ?: flowOf(PrivacyRevealState()) }
+            .collectAsState(initial = reveal?.value ?: PrivacyRevealState())
+        val queueCount: Int? by remember(queues) { queues?.observeUserQueueCount() ?: flowOf(0) }
+            .collectAsState(initial = null)
+        val state = remember(snapshot, privacy) {
+            snapshot?.let { LibraryQuery.buildState(it, "", LibraryFilterState(), LibrarySort.Natural, privacy) }
+        }
+        val counts = remember(state, queueCount) {
+            state?.let { libraryShelfCounts(it, queueCount ?: 0) }
+                ?.let { if (queueCount == null) it - LibraryShelf.Queues else it }
+        }
         LibraryEditShelvesDialog(
             arrangement = arrangement,
+            counts = counts,
+            allWorksCount = state?.libraryAllWorksCount,
             onEdit = { transform -> scope.launch { repository.editLibraryPageArrangement(transform) } },
             onDismiss = { editShelves = false }
         )
