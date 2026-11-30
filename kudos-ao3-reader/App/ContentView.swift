@@ -10,6 +10,11 @@ import UIKit
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Namespace private var speechPlayerZoom
+    /// The work the mini player opened, shown over the current tab.
+    @State private var speechReaderWork: SavedWork?
+    #endif
     @Environment(\.scenePhase) private var scenePhase
     @State private var router = AppRouter()
     @State private var externalImport = ExternalFileImport()
@@ -458,8 +463,24 @@ struct ContentView: View {
         #elseif os(iOS)
         IOSTabShell(
             destination: destination(for:),
-            speechAccessory: { readerSpeechAccessory }
+            readerCoverIsUp: speechReaderWork != nil,
+            speechAccessory: {
+                readerSpeechAccessory
+                    .matchedTransitionSource(id: "speechPlayer", in: speechPlayerZoom)
+            }
         )
+        // The mini player opens the reader over the current tab, growing out of the
+        // player and shrinking back into it, as Music does (owner audit, 2026-11-30).
+        .fullScreenCover(item: $speechReaderWork) { work in
+            NavigationStack {
+                BookReaderView(work: work)
+            }
+            .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
+        }
+        // A tag or author link inside that reader navigates the tabs underneath:
+        // close the reader so the user sees where they went.
+        .onChange(of: router.selection) { speechReaderWork = nil }
+        .onChange(of: router.authorProfileNavigationEpoch) { speechReaderWork = nil }
         .duoLayoutProbe()
         #else
         visionTabs
@@ -758,7 +779,7 @@ struct ContentView: View {
             speech.tearDown()
             return
         }
-        router.openReader(work)
+        speechReaderWork = work
     }
     #endif
 }
@@ -791,6 +812,9 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
     @State private var presentationBox = DuoAccountPresentationBox()
 
     let destination: (AppTab) -> Destination
+    /// The mini player opened the reader over everything: keep the player in place
+    /// underneath so closing the reader can zoom back into it.
+    let readerCoverIsUp: Bool
     @ViewBuilder let speechAccessory: () -> SpeechAccessory
 
     private var accountPresentation: DuoAccountPresentation {
@@ -908,7 +932,7 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
         .tabViewBottomAccessory(
             isEnabled: ReaderSpeechSessionPolicy.showsMiniPlayer(
                 sessionActive: speech.isSessionActive,
-                readerOpen: speech.isReaderOpen,
+                readerOpen: speech.isReaderOpen && !readerCoverIsUp,
                 commentAccessoryTab: router.commentAccessoryTab,
                 selectedTab: router.selection
             )

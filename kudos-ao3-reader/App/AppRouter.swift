@@ -431,9 +431,6 @@ final class AppRouter {
     /// A Library section to push on its next appearance (e.g. Home Resume "See all"
     /// → Reading Now). Consumed + cleared by `LibraryView`.
     var pendingLibrarySection: LibrarySectionKind?
-    /// An app-level request to reopen a local work in Home's existing reader path.
-    /// Read Aloud uses this after its reader-scoped navigation has been dismissed.
-    var pendingLocalWorkDestination: LocalWorkDestination?
     /// The focused Comments screen owns its tab's system accessory while its
     /// composer is available; Read Aloud remains visible on other tabs.
     var commentAccessoryTab: AppTab?
@@ -1106,11 +1103,6 @@ final class AppRouter {
         pendingLibrarySection = kind
         pendingLibrarySectionOrigin = origin
         selection = .library
-    }
-
-    func openReader(_ work: SavedWork) {
-        pendingLocalWorkDestination = .reader(work)
-        selection = .home
     }
 
     /// Switches to Search and runs an AO3 search for `value` in the given tag `field`
