@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Owner, 2026-10-01: scrolling down hides the top chrome and scrolling back up
 /// (or returning to the top) brings it back, as other apps do. The tab bar's
-/// half is `tabBarMinimizeBehavior(.onScrollDown)` on the root `TabView`.
+/// half is `tabBarMinimizeBehavior` on the root `TabView`, only while something plays.
 ///
 /// With `isHidden` bound, the caller hides its own chrome (Account floats a gear
 /// over a bar-less page) and the navigation bar is left alone.
