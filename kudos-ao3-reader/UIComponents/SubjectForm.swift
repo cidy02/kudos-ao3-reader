@@ -385,11 +385,10 @@ struct SubjectFormValue: View {
 /// Ascending / Descending, and the same shape wherever a form offers two or
 /// three mutually exclusive words.
 ///
-/// Not a `Picker(.segmented)`: `WorkDetailView`'s own notes record that a
-/// native segmented picker clips rather than reflows at accessibility text
-/// sizes. This one lets its labels scale and shrink instead. A capsule
-/// selection in a capsule on a glass ground, as the native one draws (T-484:
-/// the spec's 9pt over 7pt rounded rects predate the Rules board).
+/// The system segmented control (its drag-to-select and Liquid Glass), as
+/// Insights and Writing use since T-580 (owner audit #5, 2026-11-30). At
+/// accessibility text sizes the system one clips its labels (`WorkDetailView`'s
+/// notes), so there the options stack, one per row, at full Dynamic Type.
 struct SubjectSegmentedControl<Value: Hashable>: View {
     let options: [Value]
     let title: (Value) -> String
@@ -397,23 +396,32 @@ struct SubjectSegmentedControl<Value: Hashable>: View {
 
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var selectionAnimation
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.self) { option in
-                segment(for: option)
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: 2) {
+                ForEach(options, id: \.self) { option in
+                    segment(for: option)
+                }
             }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
+                    .fill(themeManager.appTheme.glassFill(0.09))
+            )
+        } else {
+            Picker(selection: $selection) {
+                ForEach(options, id: \.self) { option in
+                    Text(title(option)).tag(option)
+                }
+            } label: {
+                EmptyView()
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
         }
-        .padding(2)
-        .background(
-            Capsule()
-                .fill(themeManager.appTheme.glassFill(0.09))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(themeManager.appTheme.glassStroke(0.13), lineWidth: 0.5)
-                )
-        )
     }
 
     private func segment(for option: Value) -> some View {
@@ -424,12 +432,10 @@ struct SubjectSegmentedControl<Value: Hashable>: View {
             }
         } label: {
             Text(title(option))
-                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                .font(.subheadline.weight(isSelected ? .semibold : .medium))
                 .foregroundStyle(isSelected ? AnyShapeStyle(Color.primary) : AnyShapeStyle(.secondaryInk))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
                 .background(selectionBackground(isSelected: isSelected))
                 .contentShape(Rectangle())
         }
