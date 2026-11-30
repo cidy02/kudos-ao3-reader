@@ -58,6 +58,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     @Environment(\.modelContext) var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.workCardTransitionNamespace) private var zoomNamespace
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     @Environment(\.layoutDirection) var detailLayoutDirection
@@ -183,8 +184,19 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
     }
 
+    /// A remote work grows out of the cover card it was opened from, as a saved
+    /// work already does through `LocalWorkDestinationView` (audit #3). Saved
+    /// works pass no namespace here so the transition is never applied twice.
+    private var remoteZoom: (key: WorkZoomKey, namespace: Namespace.ID?) {
+        switch source {
+        case let .remote(summary): (summary.zoomKey, zoomNamespace)
+        case let .saved(work): (work.zoomKey, nil)
+        }
+    }
+
     var body: some View {
         detailContent
+        .workCardZoomDestination(remoteZoom.key, in: remoteZoom.namespace)
         // Rows at their own padding, not the List minimum (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .subjectScreenWash(palette: workPalette, role: .subjectWash)
