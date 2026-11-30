@@ -6,19 +6,15 @@ import SwiftUI
 ///
 /// Kept out of `ContentView` on purpose: seven live `@Query`s there re-rendered
 /// the entire `TabView` on every library mutation, which froze the tab bar's
-/// Liquid Glass morph mid-flight. This view is an invisible sibling — its
-/// queries only invalidate *this* observer, not the tab chrome.
+/// Liquid Glass morph mid-flight. It no longer holds those queries either: they
+/// refetched every row of seven tables after each save (79 ms per save at 2,000
+/// works, measured 2026-11-30, audit #9). It reads `changeToken` after each save.
 struct FolderSyncObserver: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    /// The library fingerprint at the last save; nil until the first reading.
+    @State private var lastChangeToken: String?
 
-    @Query private var folderSyncWorks: [SavedWork]
-    @Query private var folderSyncBookmarks: [Bookmark]
-    @Query private var folderSyncFonts: [CustomFont]
-    @Query private var folderSyncCollections: [WorkCollection]
-    @Query private var folderSyncQueues: [ReadingQueue]
-    @Query private var folderSyncMemberships: [ReadingQueueMembership]
-    @Query private var folderSyncTombstones: [SyncTombstone]
 
     @State private var folderSyncUpTask: Task<Void, Never>?
     @State private var lastForegroundFolderSyncAt: Date?
@@ -33,6 +29,7 @@ struct FolderSyncObserver: View {
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
             .task {
+                lastChangeToken = Self.changeToken(in: modelContext)
                 // T-541. Learn every synced setting's current value before anything can change
                 // one, so the first change after an upgrade is stamped and uploaded like any
                 // other. Values seen here for the first time get no stamp.
@@ -80,7 +77,11 @@ struct FolderSyncObserver: View {
                     break
                 }
             }
-            .onChange(of: folderSyncChangeToken) { _, _ in
+            .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: RunLoop.main)) { _ in
+                let token = Self.changeToken(in: modelContext)
+                guard let last = lastChangeToken else { lastChangeToken = token; return }
+                guard token != last else { return }
+                lastChangeToken = token
                 FolderSyncService.markDirty()
                 scheduleFolderSyncUp()
             }
@@ -109,28 +110,34 @@ struct FolderSyncObserver: View {
             }
     }
 
-    /// Fingerprint of library content that should mark the sync folder dirty.
+    /// Fingerprint of library content that should mark the sync folder dirty:
+    /// each synced table's row count and newest stamp. Two small fetches per table
+    /// rather than every row.
     ///
     /// Quantizes timestamps to whole seconds so high-frequency progress stamps
     /// (if any path still advances `lastModifiedAt` mid-read) cannot reschedule
     /// a full package `syncUp` many times per second. Debounced Readium writes
     /// deliberately leave `lastModifiedAt` alone; this is a second line of defense.
-    private var folderSyncChangeToken: String {
+    static func changeToken(in context: ModelContext) -> String {
         [
-            "\(folderSyncWorks.count):\(newestDate(folderSyncWorks.map(\.lastModifiedAt)))",
-            "\(folderSyncBookmarks.count):\(newestDate(folderSyncBookmarks.map(\.dateAdded)))",
-            "\(folderSyncFonts.count):\(newestDate(folderSyncFonts.map(\.dateAdded)))",
-            "\(folderSyncCollections.count):\(newestDate(folderSyncCollections.map(\.lastModifiedAt)))",
-            "\(folderSyncQueues.count):\(newestDate(folderSyncQueues.map(\.dateUpdated)))",
-            "\(folderSyncMemberships.count):\(newestDate(folderSyncMemberships.map(\.lastModifiedAt)))",
-            "\(folderSyncTombstones.count):\(newestDate(folderSyncTombstones.map(\.lastModifiedAt)))"
+            stamp(SavedWork.self, \.lastModifiedAt, in: context),
+            stamp(Bookmark.self, \.dateAdded, in: context),
+            stamp(CustomFont.self, \.dateAdded, in: context),
+            stamp(WorkCollection.self, \.lastModifiedAt, in: context),
+            stamp(ReadingQueue.self, \.dateUpdated, in: context),
+            stamp(ReadingQueueMembership.self, \.lastModifiedAt, in: context),
+            stamp(SyncTombstone.self, \.lastModifiedAt, in: context)
         ].joined(separator: "|")
     }
 
-    private func newestDate(_ dates: [Date]) -> TimeInterval {
-        // Floor to whole seconds: sub-second stamp churn is never a distinct
-        // sync-worthy event for the full-package uploader.
-        floor(dates.max()?.timeIntervalSince1970 ?? 0)
+    private static func stamp<Model: PersistentModel>(
+        _: Model.Type, _ date: KeyPath<Model, Date>, in context: ModelContext
+    ) -> String {
+        let count = (try? context.fetchCount(FetchDescriptor<Model>())) ?? 0
+        var newest = FetchDescriptor<Model>(sortBy: [SortDescriptor(date, order: .reverse)])
+        newest.fetchLimit = 1
+        let seconds = (try? context.fetch(newest))?.first.map { floor($0[keyPath: date].timeIntervalSince1970) } ?? 0
+        return "\(count):\(seconds)"
     }
 
     private func scheduleFolderSyncUp() {
