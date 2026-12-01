@@ -87,7 +87,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/cidy02/swift-toolkit.git",
       "state" : {
-        "revision" : "fe6ac0c7dd3f152c9c883d90fd2c558516f46589"
+        "revision" : "0a5ca9ce9832dc82435cc90da31568366bc85184"
       }
     },
     {
