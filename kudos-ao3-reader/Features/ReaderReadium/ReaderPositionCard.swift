@@ -4,10 +4,6 @@ import SwiftUI
 /// The bottom floating card: page-within-chapter, a slider that seeks within the
 /// chapter, and a summary line across the whole work.
 ///
-/// When read-aloud is active, the mini player sits above a hairline separator
-/// inside this same glass surface — one card, not a second floating bar. The
-/// separator is omitted entirely when no mini player is provided.
-///
 /// While scrubbing, `pageLabel` should be the live preview from the thumb, and
 /// `scrubOrigin` marks where the drag started (a `|` on the track) so the user
 /// can return to that point to cancel. The thumb magnets to the origin when
@@ -20,7 +16,7 @@ struct ReaderPositionCardCompact: Equatable {
     let chapter: String
 }
 
-struct ReaderPositionCard<MiniPlayer: View>: View {
+struct ReaderPositionCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accentInk) private var ink
     /// Current page (1-based) shown in "Page **N** of M".
@@ -45,9 +41,6 @@ struct ReaderPositionCard<MiniPlayer: View>: View {
     /// Disabled on a committed turn that will hide the controls, so the page digit
     /// and remaining time update in lockstep with the slider before the fade.
     let animatesNumericChanges: Bool
-    /// Optional read-aloud strip. Pass `EmptyView` (the default) when speech is
-    /// stopped — the separator only appears when a real mini player is provided.
-    @ViewBuilder private var miniPlayer: () -> MiniPlayer
 
     init(
         page: Int,
@@ -61,8 +54,7 @@ struct ReaderPositionCard<MiniPlayer: View>: View {
         scrubValuesEmphasized: Bool = false,
         compact: ReaderPositionCardCompact? = nil,
         animatesNumericChanges: Bool = true,
-        onEditingChanged: @escaping (Bool) -> Void,
-        @ViewBuilder miniPlayer: @escaping () -> MiniPlayer = { EmptyView() }
+        onEditingChanged: @escaping (Bool) -> Void
     ) {
         self.page = page
         self.pageCount = pageCount
@@ -76,7 +68,6 @@ struct ReaderPositionCard<MiniPlayer: View>: View {
         self.onEditingChanged = onEditingChanged
         self.compact = compact
         self.animatesNumericChanges = animatesNumericChanges
-        self.miniPlayer = miniPlayer
     }
 
     /// Full string for accessibility / value readout. Mirrors `pageTitleLabel`'s
@@ -86,10 +77,6 @@ struct ReaderPositionCard<MiniPlayer: View>: View {
     private var pageAccessibilityLabel: String {
         guard page >= 1, pageCount >= 1 else { return "Measuring pages" }
         return "Page \(page) of \(pageCount)"
-    }
-
-    private var showsMiniPlayer: Bool {
-        MiniPlayer.self != EmptyView.self
     }
 
     /// Slider binding that snaps onto the origin `|` as soon as the preview
@@ -109,20 +96,6 @@ struct ReaderPositionCard<MiniPlayer: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsMiniPlayer {
-                miniPlayer()
-                    .padding(.horizontal, SubjectMetrics.gutter)
-                    .padding(.top, 12)
-                    .padding(.bottom, 10)
-
-                // Only while the mini player is present — no orphan rule when
-                // speech is stopped.
-                Rectangle()
-                    .fill(Color.primary.opacity(0.12))
-                    .frame(height: 1)
-                    .padding(.horizontal, SubjectMetrics.gutter)
-            }
-
             Group {
                 if let compact {
                     compactBody(compact)
@@ -193,7 +166,7 @@ struct ReaderPositionCard<MiniPlayer: View>: View {
                 .animation(nil, value: workLine)
         }
         .padding(.horizontal, SubjectMetrics.gutter)
-        .padding(.top, showsMiniPlayer ? 12 : 13)
+        .padding(.top, 13)
         .padding(.bottom, 15)
     }
 
@@ -235,7 +208,7 @@ struct ReaderPositionCard<MiniPlayer: View>: View {
                 .animation(nil, value: page)
         }
         .padding(.horizontal, 18)
-        .padding(.top, showsMiniPlayer ? 12 : 10)
+        .padding(.top, 10)
         .padding(.bottom, 10)
     }
 

@@ -7,6 +7,91 @@ import ReadiumShared
 import SwiftUI
 import UIKit
 
+/// The text on the reader's page and what leads up to it, for Read Aloud to find the page
+/// in the chapter.
+nonisolated struct ReaderPageText {
+    let href: String
+    let before: String
+    let text: String
+    /// How far into the chapter the page is, in characters that aren't spaces: for text
+    /// that comes up more than once.
+    let offset: Int
+
+    /// `chapter` from the first sentence that begins on the page, or, on a page inside one
+    /// sentence, from that paragraph. `nil` when the page isn't in it.
+    func start(of chapter: [TTSSpeechUnit]) -> [TTSSpeechUnit]? {
+        let texts = chapter.map { Self.bare($0.text) }
+        let onPage = Self.bare(text), lead = String(Self.bare(before).suffix(60))
+        guard !onPage.isEmpty else { return nil }
+        // Without the lead too: a picture's description is in the chapter but not on the page.
+        let matches = [lead, ""].lazy.map { Self.places(of: String(onPage.prefix(60)), after: $0, in: texts.joined()) }
+            .first { !$0.isEmpty } ?? []
+        guard let start = matches.min(by: { abs($0 - self.offset) < abs($1 - self.offset) }) else { return nil }
+        let end = start + onPage.utf16.count
+        var offset = 0
+        for (index, unit) in chapter.enumerated() {
+            let unitEnd = offset + texts[index].utf16.count
+            defer { offset = unitEnd }
+            guard unitEnd > start else { continue }
+            guard offset < start else { return Array(chapter[index...]) }
+            // It began on an earlier page: from its first sentence on this one.
+            var sentence = offset
+            for text in KokoroUtterancePacker.completeSentences(in: unit.text) {
+                if sentence >= start, sentence < end {
+                    return [Self.unit(unit, dropping: sentence - offset)] + chapter[(index + 1)...]
+                }
+                sentence += Self.bare(text).utf16.count
+            }
+            return Array(unitEnd < end ? chapter[(index + 1)...] : chapter[index...])
+        }
+        return nil
+    }
+
+    private static func places(of text: String, after lead: String, in chapter: String) -> [Int] {
+        let whole = chapter as NSString
+        var places: [Int] = [], from = 0
+        while true {
+            let rest = NSRange(location: from, length: whole.length - from)
+            let match = whole.range(of: lead + text, options: .literal, range: rest)
+            guard match.location != NSNotFound else { return places }
+            places.append(match.location + lead.utf16.count)
+            from = match.location + 1
+        }
+    }
+
+    /// Without the characters a page and its markup disagree on: spaces, soft hyphens.
+    private static func bare(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter(isBare)))
+    }
+
+    private static func isBare(_ scalar: Unicode.Scalar) -> Bool {
+        !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint
+    }
+
+    private static func unit(_ unit: TTSSpeechUnit, dropping count: Int) -> TTSSpeechUnit {
+        let locator = unit.locator.map { locator in
+            guard let quote = locator.text.highlight, bare(quote) == bare(unit.text) else { return locator }
+            let rest = index(in: quote, after: count)
+            return locator.copy(text: { $0 = $0[rest ..< quote.endIndex] })
+        }
+        return TTSSpeechUnit(
+            text: String(unit.text[index(in: unit.text, after: count)...]),
+            locator: locator, pauseAfter: unit.pauseAfter
+        )
+    }
+
+    /// Where `text` has `count` bare UTF-16 units behind it, at the next bare character.
+    private static func index(in text: String, after count: Int) -> String.Index {
+        var left = count
+        return text.unicodeScalars.firstIndex { scalar in
+            guard isBare(scalar) else { return false }
+            if left <= 0 { return true }
+            left -= scalar.utf16.count
+            return false
+        } ?? text.endIndex
+    }
+}
+
 /// Read-aloud for the reader. The controller is the seam the fan-menu waveform
 /// and mini player call; it extracts the current chapter's text from Readium's
 /// `Publication.content(from:)` and hands it to a `TTSService`.
@@ -250,6 +335,8 @@ final class ReaderSpeechController {
     /// A fresh Read Aloud start is in flight: the chapter is being found or the engine
     /// is preparing its first output, but nothing is audible yet (`status` is still
     /// `.stopped`). The fan shows Stop for it so the start can be cancelled.
+    typealias PageTextProbe = @MainActor () async -> ReaderPageText?
+
     var isStartPending: Bool { status == .stopped && activeRequest != nil }
     var isPlaying: Bool { status == .playing }
     /// Mini player / fan "session on" — playing or paused, not fully stopped.
@@ -827,7 +914,8 @@ final class ReaderSpeechController {
         direction: ScanDirection = .forward,
         desiredState: DesiredPlaybackState = .playing,
         isUserInitiated: Bool = true,
-        isManualSkip: Bool = false
+        isManualSkip: Bool = false,
+        pageText: PageTextProbe? = nil
     ) {
         #if DEBUG
         let hasContentSource = publication != nil || testUnitProvider != nil
@@ -869,17 +957,25 @@ final class ReaderSpeechController {
             desiredState: desiredState,
             stage: .scanning
         )
-        launchSpeechRequest(request, from: startLoc)
+        launchSpeechRequest(request, from: startLoc, pageText: pageText)
     }
 
-    private func launchSpeechRequest(_ request: SpeechRequest, from startLoc: Locator?) {
+    private func launchSpeechRequest(
+        _ request: SpeechRequest, from startLoc: Locator?, pageText: PageTextProbe? = nil
+    ) {
         activeRequest = request
         reconcileTransport() // starting: remote targets live so Pause/Play reach it
         startTask?.cancel()
         let token = request.token
         startTask = Task {
             do {
-                guard let found = await speakableChapter(from: startLoc, direction: request.direction) else {
+                let onPage = await chapter(from: startLoc, onPage: pageText)
+                let found = if let onPage {
+                    onPage
+                } else {
+                    await speakableChapter(from: startLoc, direction: request.direction)
+                }
+                guard let found else {
                     Log.tts.error("No speakable text in requested direction")
                     guard !Task.isCancelled, let current = activeRequest, current.token == token else { return }
                     handleNothingToSpeak(current)
@@ -1071,6 +1167,23 @@ final class ReaderSpeechController {
         return nil
     }
 
+    /// The chapter from the first sentence that begins on the page. `nil` when the page's
+    /// text isn't found in it: the page's own place, a share of the pages, is close enough.
+    private func chapter(
+        from locator: Locator?, onPage probe: PageTextProbe?
+    ) async -> (start: Locator?, units: [TTSSpeechUnit], moved: Bool)? {
+        // The page's own chapter: after a turn, `locator` may still be in the one before.
+        guard let locator, let probe, let page = await probe(), !Task.isCancelled,
+              let href = AnyURL(string: page.href)
+        else { return nil }
+        let chapter = Locator(
+            href: href, mediaType: locator.mediaType, locations: Locator.Locations(progression: 0)
+        )
+        let whole = await units(at: chapter)
+        guard !Task.isCancelled, let rest = page.start(of: whole), Self.isSpeakable(rest) else { return nil }
+        return (Self.hrefsMatch(href, locator.href) ? locator : chapter, rest, false)
+    }
+
     /// `locator`'s chapter in `chapterStartLocators`, matched by normalized href.
     private func chapterIndex(of locator: Locator?) -> Int? {
         guard let locator else { return nil }
@@ -1128,7 +1241,9 @@ final class ReaderSpeechController {
         if !isReaderOpen { releasePreparedSession() }
     }
 
-    func toggle(from locator: Locator?) {
+    /// `pageText` is asked only for a fresh start, and as part of it: a second tap or a
+    /// closing reader cancels both.
+    func toggle(from locator: Locator?, pageText: PageTextProbe? = nil) {
         guard ttsService != nil else { return }
         applyPreferences()
         switch status {
@@ -1152,7 +1267,8 @@ final class ReaderSpeechController {
                 direction: .forward,
                 desiredState: .playing,
                 isUserInitiated: true,
-                isManualSkip: false
+                isManualSkip: false,
+                pageText: pageText
             )
         }
     }
@@ -2094,12 +2210,9 @@ final class ReaderSpeechController {
 
 }
 
-/// The read-aloud transport strip. When chrome is up it sits *inside*
-/// `ReaderPositionCard`; when chrome is dismissed mid-session it is shown alone
-/// in its own glass surface so transport stays reachable.
-///
-/// Layout: system `waveform` (left) · centered `<<` / play-pause / `>>` · stop
-/// (right); spoken caption on a second row underneath.
+/// Read Aloud's bar at the foot of the reader: system `waveform` (left) · centered
+/// `<<` / play-pause / `>>` · stop (right). The page ends above it (`speechBarHeight`),
+/// so it never stands on the text; the words being spoken are marked on the page itself.
 ///
 /// Skip controls follow Apple Music: tap `<<` restarts the chapter (or previous
 /// when near the start), tap `>>` goes to the next chapter, hold either seeks
@@ -2116,8 +2229,7 @@ struct ReaderSpeechMiniPlayer: View {
     let onSeekHoldStart: (_ forward: Bool) -> Void
     let onSeekHoldTick: (_ forward: Bool) -> Void
     let onSeekHoldEnd: () -> Void
-    /// Tap on non-control chrome (caption, waveform, gutters) — typically shows
-    /// the full reader chrome when only the mini player is visible.
+    /// Tap on the bar between its controls: shows the reader's controls.
     let onBackgroundTap: () -> Void
     /// Opens the reader's shared Read Aloud settings sheet (with cast ranking,
     /// pronunciation scan, and listening-rate log sync).
@@ -2128,74 +2240,61 @@ struct ReaderSpeechMiniPlayer: View {
     private static let hitSize: CGFloat = 44
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // ZStack keeps transport optically centered while waveform/stop
-            // pin to the leading/trailing edges (same width so the center holds).
-            ZStack {
-                HStack(spacing: 0) {
-                    playingWaveform
-                    Spacer(minLength: 0)
-                    stopButton
-                }
-
-                // Transport (skip/play-pause) is neutral, not the theme tint — no
-                // active state of its own to signal. Stop and the waveform below
-                // keep tint: both are deliberately left alone.
-                HStack(spacing: 4) {
-                    HoldableTransportButton(
-                        systemImage: "backward.fill",
-                        font: .body,
-                        tint: Color.primary,
-                        hitSize: Self.hitSize,
-                        accessibilityLabel: "Previous chapter",
-                        accessibilityHint: "Double-tap and hold to seek backward",
-                        onTap: onSkipBack,
-                        onHoldStart: { onSeekHoldStart(false) },
-                        onHoldTick: { onSeekHoldTick(false) },
-                        onHoldEnd: onSeekHoldEnd
-                    )
-
-                    Button { controller.toggle(from: nil) } label: {
-                        Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3)
-                            .contentTransition(.symbolEffect(.replace))
-                            .foregroundStyle(Color.primary)
-                            .frame(width: Self.hitSize, height: Self.hitSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
-
-                    HoldableTransportButton(
-                        systemImage: "forward.fill",
-                        font: .body,
-                        tint: Color.primary,
-                        hitSize: Self.hitSize,
-                        accessibilityLabel: "Next chapter",
-                        accessibilityHint: "Double-tap and hold to seek forward",
-                        onTap: onSkipForward,
-                        onHoldStart: { onSeekHoldStart(true) },
-                        onHoldTick: { onSeekHoldTick(true) },
-                        onHoldEnd: onSeekHoldEnd
-                    )
-                }
+        // ZStack keeps transport optically centered while waveform/stop
+        // pin to the leading/trailing edges (same width so the center holds).
+        ZStack {
+            HStack(spacing: 0) {
+                playingWaveform
+                Spacer(minLength: 0)
+                stopButton
             }
-            // The glyphs take text styles but sit in fixed 44pt buttons: at the accessibility
-            // sizes they grew past their buttons and into each other. They stop growing at the
-            // largest standard size; the caption below keeps growing.
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
-            Text(controller.spokenText)
-                .font(.footnote)
-                .foregroundStyle(.secondaryInk)
-                .tint(nil)
-                // Always reserve two lines so a short sentence (1 line) doesn't
-                // collapse the strip height under the transport row.
-                .lineLimit(2, reservesSpace: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Let the background tap handle caption hits (not a control).
-                .allowsHitTesting(false)
+            // Transport (skip/play-pause) is neutral, not the theme tint — no
+            // active state of its own to signal. Stop and the waveform below
+            // keep tint: both are deliberately left alone.
+            HStack(spacing: 4) {
+                HoldableTransportButton(
+                    systemImage: "backward.fill",
+                    font: .body,
+                    tint: Color.primary,
+                    hitSize: Self.hitSize,
+                    accessibilityLabel: "Previous chapter",
+                    accessibilityHint: "Double-tap and hold to seek backward",
+                    onTap: onSkipBack,
+                    onHoldStart: { onSeekHoldStart(false) },
+                    onHoldTick: { onSeekHoldTick(false) },
+                    onHoldEnd: onSeekHoldEnd
+                )
+
+                Button { controller.toggle(from: nil) } label: {
+                    Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: Self.hitSize, height: Self.hitSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
+
+                HoldableTransportButton(
+                    systemImage: "forward.fill",
+                    font: .body,
+                    tint: Color.primary,
+                    hitSize: Self.hitSize,
+                    accessibilityLabel: "Next chapter",
+                    accessibilityHint: "Double-tap and hold to seek forward",
+                    onTap: onSkipForward,
+                    onHoldStart: { onSeekHoldStart(true) },
+                    onHoldTick: { onSeekHoldTick(true) },
+                    onHoldEnd: onSeekHoldEnd
+                )
+            }
         }
+        // The glyphs take text styles but sit in fixed 44pt buttons: at the accessibility
+        // sizes they grew past their buttons and into each other. They stop growing at the
+        // largest standard size.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         // Claim empty space so taps don't fall through to the page; buttons
         // still win hit-testing over this gesture.
         .contentShape(Rectangle())
@@ -2211,9 +2310,7 @@ struct ReaderSpeechMiniPlayer: View {
     /// that screen out of reach for VoiceOver entirely.
     ///
     /// This does take the waveform out of `onBackgroundTap`'s area — a button
-    /// wins hit-testing over the strip's tap gesture — but the caption line and
-    /// both gutters still reveal chrome, so that gesture keeps most of its
-    /// target.
+    /// wins hit-testing over the bar's tap gesture.
     private var playingWaveform: some View {
         Button(action: onOpenSettings) {
             NowPlayingEqualizerBars(
