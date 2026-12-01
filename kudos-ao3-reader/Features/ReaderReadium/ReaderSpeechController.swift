@@ -23,15 +23,9 @@ nonisolated struct ReaderPageText {
         let texts = chapter.map { Self.bare($0.text) }
         let onPage = Self.bare(text), lead = String(Self.bare(before).suffix(60))
         guard !onPage.isEmpty else { return nil }
-        let whole = texts.joined() as NSString
-        var matches: [Int] = [], from = 0
-        while true {
-            let rest = NSRange(location: from, length: whole.length - from)
-            let match = whole.range(of: lead + String(onPage.prefix(60)), options: .literal, range: rest)
-            guard match.location != NSNotFound else { break }
-            matches.append(match.location + lead.utf16.count)
-            from = match.location + 1
-        }
+        // Without the lead too: a picture's description is in the chapter but not on the page.
+        let matches = [lead, ""].lazy.map { Self.places(of: String(onPage.prefix(60)), after: $0, in: texts.joined()) }
+            .first { !$0.isEmpty } ?? []
         guard let start = matches.min(by: { abs($0 - self.offset) < abs($1 - self.offset) }) else { return nil }
         let end = start + onPage.utf16.count
         var offset = 0
@@ -51,6 +45,18 @@ nonisolated struct ReaderPageText {
             return Array(unitEnd < end ? chapter[(index + 1)...] : chapter[index...])
         }
         return nil
+    }
+
+    private static func places(of text: String, after lead: String, in chapter: String) -> [Int] {
+        let whole = chapter as NSString
+        var places: [Int] = [], from = 0
+        while true {
+            let rest = NSRange(location: from, length: whole.length - from)
+            let match = whole.range(of: lead + text, options: .literal, range: rest)
+            guard match.location != NSNotFound else { return places }
+            places.append(match.location + lead.utf16.count)
+            from = match.location + 1
+        }
     }
 
     /// Without the characters a page and its markup disagree on: spaces, soft hyphens.
@@ -1166,14 +1172,16 @@ final class ReaderSpeechController {
     private func chapter(
         from locator: Locator?, onPage probe: PageTextProbe?
     ) async -> (start: Locator?, units: [TTSSpeechUnit], moved: Bool)? {
+        // The page's own chapter: after a turn, `locator` may still be in the one before.
         guard let locator, let probe, let page = await probe(), !Task.isCancelled,
-              let href = AnyURL(string: page.href), Self.hrefsMatch(href, locator.href)
+              let href = AnyURL(string: page.href)
         else { return nil }
-        let whole = await units(at: Locator(
-            href: locator.href, mediaType: locator.mediaType, locations: Locator.Locations(progression: 0)
-        ))
+        let chapter = Locator(
+            href: href, mediaType: locator.mediaType, locations: Locator.Locations(progression: 0)
+        )
+        let whole = await units(at: chapter)
         guard !Task.isCancelled, let rest = page.start(of: whole), Self.isSpeakable(rest) else { return nil }
-        return (locator, rest, false)
+        return (Self.hrefsMatch(href, locator.href) ? locator : chapter, rest, false)
     }
 
     /// `locator`'s chapter in `chapterStartLocators`, matched by normalized href.

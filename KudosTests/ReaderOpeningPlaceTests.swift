@@ -37,6 +37,7 @@ struct ReaderOpeningPlaceTests {
     private func reports(
         scroll: Bool,
         twoPages: Bool = false,
+        height: CGFloat = 768,
         epub: URL = Self.epub,
         chapterEnd: ReaderChapterEndWorkContext? = nil,
         text: Locator.Text = Locator.Text(),
@@ -74,7 +75,7 @@ struct ReaderOpeningPlaceTests {
         let navigator = try #require(book.navigator)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
-        window.frame = CGRect(x: 0, y: 0, width: twoPages ? 1024 : 402, height: 768)
+        window.frame = CGRect(x: 0, y: 0, width: twoPages ? 1024 : 402, height: height)
         window.rootViewController = navigator
         window.isHidden = false
         defer { window.isHidden = true }
@@ -350,6 +351,43 @@ struct ReaderOpeningPlaceTests {
                 #expect(page.href.contains("chapter-2"))
                 #expect(shown.prefix(2).contains { $0.contains(start) || start.contains($0) }, "\(start) / \(shown.first ?? "")")
                 #expect(shown.count > 5)
+            }
+        )
+    }
+
+    /// A scroll seek leaves its line under the status bar, also where the chapter ends too
+    /// soon to bring it all the way up.
+    @Test func aLineReadInScrollModeIsBelowTheTop() async throws {
+        _ = try await reports(
+            scroll: true, height: 800, epub: Self.shortEPUB, locations: Locator.Locations(progression: 0),
+            with: { book in
+                let navigator = try #require(book.navigator)
+                while navigator.viewport == nil { try await Task.sleep(for: .milliseconds(50)) }
+                book.updatePageBoxGeometry(
+                    size: CGSize(width: 402, height: 800), safeInsets: UIEdgeInsets(top: 62, left: 0, bottom: 0, right: 0)
+                )
+                try await Task.sleep(for: .seconds(1))
+                let chapter = try #require(book.currentLocator)
+                let page = try #require(ReadiumBook.allWKWebViews(in: navigator.view).first {
+                    navigator.view.bounds.contains($0.convert(CGPoint(x: 100, y: 100), to: navigator.view))
+                })
+                var tops: [Double] = []
+                for index in [60, 60] + Array(145 ..< 160) {
+                    book.goForSpeech(to: Locator(
+                        href: chapter.href, mediaType: .xhtml,
+                        locations: Locator.Locations(otherLocations: ["cssSelector": .string("#p\(index)")]),
+                        text: Locator.Text(highlight: "Marker\(index)x. The rain\n kept on over the harbour.")
+                    ))
+                    try await Task.sleep(for: .milliseconds(400))
+                    let inChapter = try #require(await navigator.evaluateJavaScript(
+                        "document.querySelector('#p\(index)').getBoundingClientRect().top + window.scrollY"
+                    ).get() as? Double)
+                    tops.append(inChapter - page.scrollView.contentOffset.y)
+                }
+                #expect(tops.allSatisfy { $0 > 58 }, "\(tops)")
+                #expect(tops[0] < 80 && abs(tops[0] - tops[1]) < 1)
+                // The last lines can't come up that far, and stay where they are.
+                #expect(tops.contains { $0 > 80 }, "\(tops)")
             }
         )
     }

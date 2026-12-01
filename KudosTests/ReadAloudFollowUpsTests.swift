@@ -556,6 +556,7 @@ struct ReadAloudFollowUpsTests {
         ]
         #expect(started(chapter, before: "", "* * *", offset: 13)?.count == 3)
         #expect(started(chapter, before: "", "* * *", offset: 0)?.count == 5)
+        #expect(started(chapter, before: "Grey light.", "Rain.", offset: 42)?.count == 1)
         let page = ReaderPageText(href: "ch1.xhtml", before: "* * *\n Grey li", text: "ght.\u{A0}Nobody came. Rain.", offset: 25)
         let start = try #require(page.start(of: chapter))
         #expect(start.map(\.text) == ["No\u{AD}body came.", "Rain."])
