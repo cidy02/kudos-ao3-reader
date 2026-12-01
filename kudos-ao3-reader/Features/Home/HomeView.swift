@@ -534,7 +534,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         }
                     )
                     // Grows out of the toolbar's + (audit #4).
-                    .workCardZoomDestination("newQueue", in: cardZoomNamespace)
+                    // On the Duo, New Queue sits in its section, not the toolbar.
+                    .workCardZoomDestination(
+                        "newQueue", in: duoLayout.hidesHomeSecondaryToolbarActions ? nil : cardZoomNamespace
+                    )
                 }
         }
         // Declared on the stack itself so the cards inside it and the screens
