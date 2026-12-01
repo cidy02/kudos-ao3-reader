@@ -69,20 +69,86 @@ final class TTSSpeechUnitTests: XCTestCase {
         XCTAssertEqual(wordLocator?.text.after, " continues.")
     }
 
-    func testSoftHyphenMismatchFallsBackInsteadOfRealigningRepeatedWords() {
+    /// Speech cleanup drops soft hyphens, and the quote keeps them: the words
+    /// still line up, each with its own occurrence.
+    func testSoftHyphensInTheSourceDoNotLoseTheWord() {
         let rawSource = "a\u{00AD}b. ab. ab. ab."
         let spokenText = "ab. ab. ab. ab."
-        let locator = makeLocator(highlight: rawSource)
-        let unit = TTSSpeechUnit(text: spokenText, locator: locator)
-        let thirdWordStart = spokenText.index(spokenText.startIndex, offsetBy: 8)
-        let thirdWordEnd = spokenText.index(thirdWordStart, offsetBy: 3)
+        let unit = TTSSpeechUnit(text: spokenText, locator: makeLocator(highlight: rawSource))
 
-        let result = unit.locator(
-            forSpokenRange: thirdWordStart ..< thirdWordEnd,
-            in: spokenText
+        XCTAssertEqual(words(of: unit).map(\.word), ["a\u{00AD}b.", "ab.", "ab.", "ab."])
+        XCTAssertNil(words(of: unit).last?.locator?.text.after)
+    }
+
+    /// Any other difference falls back to the stretch, never to a repeated word.
+    func testAMismatchFallsBackInsteadOfRealigningRepeatedWords() {
+        let locator = makeLocator(highlight: "a-b. ab. ab. ab.")
+        let unit = TTSSpeechUnit(text: "ab. ab. ab. ab.", locator: locator)
+
+        XCTAssertEqual(words(of: unit).map(\.locator), Array(repeating: locator, count: 4))
+    }
+
+    // MARK: - Every word of an utterance highlights itself
+
+    /// The bug: an utterance holds several short sentences but kept only the
+    /// first one's place, so every later word highlighted that whole sentence.
+    func testEveryWordOfPackedSentencesHighlightsItself() throws {
+        let first = "The kettle clicked off. Rose did not move. “You’re late,” she said."
+        let second = "“No—well, yes.” He laughed… and then he didn’t. No. No. No."
+        let chunks = TTSSpeechUnit.packedChunks(from: [
+            unit(first, selector: "p:nth-child(1)"), unit(second, selector: "p:nth-child(2)")
+        ]).map { $0.mapText(ReaderSpeechPreferences.cleanUtteranceText) }
+
+        XCTAssertEqual(chunks.count, 1)
+        let spoken = words(of: try XCTUnwrap(chunks.first))
+        XCTAssertEqual(spoken.map(\.word), (first + " " + second).split(separator: " ").map(String.init))
+        let firstCount = first.split(separator: " ").count
+        for (index, word) in spoken.enumerated() {
+            XCTAssertEqual(
+                word.locator?.locations.cssSelector,
+                index < firstCount ? "p:nth-child(1)" : "p:nth-child(2)", word.word
+            )
+        }
+        XCTAssertEqual(spoken.suffix(3).map { $0.locator?.text.after?.count }, [8, 4, nil], "three different No.s")
+    }
+
+    /// A heading has no full stop, so it is spoken with the paragraph after it.
+    func testASentenceAcrossElementsHighlightsInEach() throws {
+        let chunks = TTSSpeechUnit.packedChunks(from: [
+            unit("Chapter 1", selector: "h1"), unit("The kettle clicked off.", selector: "p")
+        ])
+        let spoken = words(of: try XCTUnwrap(chunks.first))
+
+        XCTAssertEqual(spoken.map(\.word), ["Chapter", "1", "The", "kettle", "clicked", "off."])
+        XCTAssertEqual(spoken.map { $0.locator?.locations.cssSelector }, ["h1", "h1", "p", "p", "p", "p"])
+    }
+
+    func testPackedWordsLineUpThroughCleanedText() throws {
+        let raw = "Nobody remem\u{00AD}bered\n      why. It did\u{00A0}not matter."
+        let chunks = TTSSpeechUnit.packedChunks(from: [
+            unit(raw.replacingOccurrences(of: "\n      ", with: " "), source: raw, selector: "p")
+        ]).map { $0.mapText(ReaderSpeechPreferences.cleanUtteranceText) }
+        let spoken = words(of: try XCTUnwrap(chunks.first))
+
+        XCTAssertEqual(
+            spoken.map(\.word), ["Nobody", "remem\u{00AD}bered", "why.", "It", "did", "not", "matter."]
         )
+    }
 
-        XCTAssertEqual(result, locator)
+    func testARangeWithNothingInItLeavesTheLastWord() {
+        let unit = TTSSpeechUnit(text: "The end. ", locator: makeLocator(highlight: "The end. "))
+        let end = unit.text.endIndex
+
+        XCTAssertNil(unit.locator(forSpokenRange: end ..< end, in: unit.text))
+        XCTAssertNil(unit.locator(forSpokenRange: unit.text.index(before: end) ..< end, in: unit.text))
+    }
+
+    /// What each whitespace-separated word of `unit` would highlight.
+    private func words(of unit: TTSSpeechUnit) -> [(word: String, locator: Locator?)] {
+        unit.text.split(separator: " ").map {
+            let locator = unit.locator(forSpokenRange: $0.startIndex ..< $0.endIndex, in: unit.text)
+            return (locator?.text.highlight ?? "nil", locator)
+        }
     }
 
     func testUnmatchedNormalizedTextKeepsElementLocator() {
@@ -347,14 +413,14 @@ final class TTSSpeechUnitTests: XCTestCase {
         XCTAssertEqual(chunks.map(\.pauseAfter), [.line, .paragraph])
     }
 
-    private func unit(_ text: String, selector: String) -> TTSSpeechUnit {
+    private func unit(_ text: String, source: String? = nil, selector: String) -> TTSSpeechUnit {
         TTSSpeechUnit(
             text: text,
             locator: Locator(
                 href: AnyURL(string: "chapter.xhtml")!,
                 mediaType: .xhtml,
                 locations: .init(otherLocations: ["cssSelector": .string(selector)]),
-                text: .init(highlight: text)
+                text: .init(highlight: source ?? text)
             )
         )
     }

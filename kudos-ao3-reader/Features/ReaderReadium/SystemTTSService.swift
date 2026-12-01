@@ -57,6 +57,8 @@ public final class SystemTTSService: TTSService {
     private var pauseWaiters: [CheckedContinuation<Void, Never>] = []
     private var activeUtteranceID: ObjectIdentifier?
     private var activeUtteranceUnit: TTSSpeechUnit?
+    /// Where the stretch being spoken starts in the utterance.
+    private var activeSourceStart: String.Index?
     #if DEBUG
     var testSpeakUtterance: ((TTSSpeechUnit) async -> Void)?
     var testSkipAudioSessionActivation = false
@@ -84,15 +86,7 @@ public final class SystemTTSService: TTSService {
         resetPlayback(notifyStopped: false)
 
         let prepared = TTSSpeechUnit.packedChunks(from: units)
-            .map { unit in
-                TTSSpeechUnit(
-                    text: ReaderSpeechPreferences.cleanUtteranceText(unit.text),
-                    locator: unit.locator,
-                    // Must be carried through: dropping it here silently
-                    // reverted every utterance to the flat pause.
-                    pauseAfter: unit.pauseAfter
-                )
-            }
+            .map { $0.mapText(ReaderSpeechPreferences.cleanUtteranceText) }
             .filter(\.hasSpeakableText)
         guard !prepared.isEmpty else { return false }
 
@@ -237,6 +231,7 @@ public final class SystemTTSService: TTSService {
     fileprivate func handleUtteranceStarted(utteranceID: ObjectIdentifier?) {
         if let utteranceID, utteranceID != activeUtteranceID { return }
         guard let unit = activeUtteranceUnit, status != .stopped, status != .unavailable else { return }
+        activeSourceStart = nil
         if let locator = unit.locator { onAudible?(locator) }
         spokenText = unit.text
     }
@@ -262,6 +257,14 @@ public final class SystemTTSService: TTSService {
         else { return }
 
         pulseSpeechEnergy(spokenFragment: String(utteranceText[range]))
+        // A sentence packed after the first is its own place: the page and the
+        // saved position follow the voice into it.
+        if status == .playing,
+           let (source, start) = unit.source(at: range.lowerBound, in: utteranceText),
+           start != activeSourceStart {
+            activeSourceStart = start
+            if start != utteranceText.startIndex, let locator = source.locator { onAudible?(locator) }
+        }
         if let locator = unit.locator(forSpokenRange: range, in: utteranceText) {
             onSpokenRange?(locator)
         }
