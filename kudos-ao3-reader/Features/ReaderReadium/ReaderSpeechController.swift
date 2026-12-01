@@ -100,6 +100,9 @@ final class ReaderSpeechController {
     /// Called with each utterance's locator so the reader can page along with
     /// the voice.
     var onAdvance: ((Locator) -> Void)?
+    /// Called when the voice goes on to another sentence of the utterance `onAdvance`
+    /// announced.
+    var onStretch: ((Locator) -> Void)?
     /// Called with the exact audible word/phrase locator when an engine can
     /// provide one, or its current sentence locator otherwise.
     var onSpokenRange: ((Locator) -> Void)?
@@ -405,6 +408,7 @@ final class ReaderSpeechController {
     func attachReader(
         workID: UUID,
         onAdvance: @escaping (Locator) -> Void,
+        onStretch: ((Locator) -> Void)? = nil,
         onSpokenRange: @escaping (Locator) -> Void,
         onSessionEnded: @escaping () -> Void,
         onChapterSkipCommitted: (() -> Void)? = nil,
@@ -414,6 +418,7 @@ final class ReaderSpeechController {
         guard openReaderWorkID == workID, sessionWorkID == workID else { return }
         resetDetachedPositionSaving()
         self.onAdvance = onAdvance
+        self.onStretch = onStretch
         self.onSpokenRange = onSpokenRange
         self.onSessionEnded = onSessionEnded
         self.onChapterSkipCommitted = onChapterSkipCommitted
@@ -576,6 +581,7 @@ final class ReaderSpeechController {
         service.onSpeechSpectrum = nil
         service.onAudible = nil
         service.onSpokenRange = nil
+        (service as? SystemTTSService)?.onAudibleStretch = nil
         if stop {
             service.stop()
         }
@@ -619,6 +625,14 @@ final class ReaderSpeechController {
         service.onAudible = { [weak self, weak service] locator in
             guard let self, let service, self.ttsService === service else { return }
             self.handleAudible(locator)
+        }
+
+        (service as? SystemTTSService)?.onAudibleStretch = { [weak self, weak service] locator in
+            guard let self, let service, self.ttsService === service else { return }
+            guard self.activeRequest == nil || self.enginePlaybackActive, self.isSessionActive else { return }
+            self.resumeLocator = locator
+            self.persistPosition(for: .utteranceBoundary)
+            self.onStretch?(locator)
         }
 
         service.onSpokenRange = { [weak self, weak service] locator in
@@ -1269,6 +1283,8 @@ final class ReaderSpeechController {
         startTask?.cancel()
         startTask = nil
         ttsService?.stop()
+        // The engine's own `.stopped` is ignored once `stoppedManually`: the mark goes here.
+        onSessionEnded?()
         status = ttsService == nil ? .unavailable : .stopped
         spokenText = ""
         clearSpeechEnergy()
@@ -1378,6 +1394,7 @@ final class ReaderSpeechController {
         startTask = nil
         onSessionEnded?()
         onAdvance = nil
+        onStretch = nil
         onSpokenRange = nil
         onSessionEnded = nil
         onChapterSkipCommitted = nil
@@ -1390,6 +1407,7 @@ final class ReaderSpeechController {
 
     private func detachReaderCallbacks() {
         onAdvance = nil
+        onStretch = nil
         onSpokenRange = nil
         onSessionEnded = nil
         onChapterSkipCommitted = nil

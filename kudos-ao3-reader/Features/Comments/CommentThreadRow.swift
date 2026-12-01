@@ -955,12 +955,6 @@ private struct CommentRowChrome: ViewModifier {
                 settleTask = nil
                 setSwiped(false)
             }
-            .listRowInsets(EdgeInsets(
-                top: topInset,
-                leading: CommentThreadGeometry.sideMargin + (resolved.last ?? 0),
-                bottom: 0,
-                trailing: CommentThreadGeometry.sideMargin
-            ))
             // The rails are the row's *background*, and a swipe translates the
             // whole row, background included (iOS 26.5), so a rail that meets its
             // neighbour at rest breaks mid-swipe. The swipe itself has no API, but
@@ -968,7 +962,16 @@ private struct CommentRowChrome: ViewModifier {
             // row's global minX leaves its resting value frame by frame and comes
             // back as it closes. So the swiped row's rails disappear while it is off
             // rest and return when it settles (owner, 2026-09-29).
-            .listRowBackground(rowBackground(indents: resolved))
+            .swipeLiftRow(
+                insets: EdgeInsets(
+                    top: topInset,
+                    leading: CommentThreadGeometry.sideMargin + (resolved.last ?? 0),
+                    bottom: 0,
+                    trailing: CommentThreadGeometry.sideMargin
+                ),
+                // The air above a conversation stays the page's.
+                fillTop: startsConversation ? CommentThreadGeometry.conversationGap * 1.5 : 0
+            ) { hidden in rowBackground(indents: resolved, hidesRule: hidden.contains(.top)) }
             .listRowSeparator(.hidden)
     }
 
@@ -1032,7 +1035,7 @@ private struct CommentRowChrome: ViewModifier {
     /// levels an accent ladder was the loudest thing on the screen, and this one
     /// token already holds up in Light, Dark, Sepia and OLED. 0.18 lands on 1f's
     /// own `#36363d` over the dark page.
-    private func rowBackground(indents: [CGFloat]) -> some View {
+    private func rowBackground(indents: [CGFloat], hidesRule: Bool) -> some View {
         ThreadConnectors(
             depth: depth,
             isLastSibling: isLastSibling,
@@ -1046,7 +1049,7 @@ private struct CommentRowChrome: ViewModifier {
         .stroke(theme.appTheme.glassStroke(0.18), lineWidth: CommentThreadGeometry.railWidth)
         .opacity(railOpacity)
         .overlay(alignment: .top) {
-            if startsConversation { conversationRule }
+            if startsConversation { conversationRule.opacity(hidesRule ? 0 : railOpacity) }
         }
         .accessibilityHidden(true)
     }

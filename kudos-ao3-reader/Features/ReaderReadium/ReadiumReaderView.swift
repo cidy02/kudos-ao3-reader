@@ -659,6 +659,12 @@ struct ReadiumReaderView: View {
                 ReadingLogService.noteActivity(for: work)
                 book.goForSpeech(to: locator)
             },
+            // The rest of an utterance is a few lines on: it can be on the next page,
+            // but in scroll it is already on screen, and a seek would move it.
+            onStretch: { locator in
+                guard book.isPagedReadingMode, !book.isLocatorIngestionBlocked, !speechSeekHolding else { return }
+                book.goForSpeech(to: locator)
+            },
             onSpokenRange: { locator in book.applySpeechDecoration(at: locator) },
             onSessionEnded: { book.applySpeechDecoration(at: nil) },
             onChapterSkipCommitted: { playSpeechChapterHaptic() },

@@ -404,6 +404,7 @@ struct WorkRowSeparator: View {
                 placement: placement, stacked: false, wide: false,
                 selectingInset: selecting ? WorkRow.selectingSeparatorInset : nil
             ))
+            .hidesWhileSwiped(.bottom)
             .accessibilityHidden(true)
     }
 }

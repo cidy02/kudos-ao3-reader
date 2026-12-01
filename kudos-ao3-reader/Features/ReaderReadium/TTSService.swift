@@ -78,14 +78,37 @@ public struct TTSSpeechUnit: Hashable, Sendable {
     /// any caller that builds units directly.
     public let pauseAfter: KokoroBoundary?
 
+    /// A stretch of `text` and the place it came from.
+    public struct Source: Hashable, Sendable {
+        public let text: String
+        public let locator: Locator?
+    }
+
+    /// The stretches of `text` in order, when there is more than one: sentences
+    /// packed into one utterance, or a sentence that runs across elements.
+    /// `locator` is only where the first one is.
+    public let sources: [Source]
+
     public init(
         text: String,
         locator: Locator? = nil,
-        pauseAfter: KokoroBoundary? = nil
+        pauseAfter: KokoroBoundary? = nil,
+        sources: [Source] = []
     ) {
         self.text = text
         self.locator = locator
         self.pauseAfter = pauseAfter
+        self.sources = sources.count > 1 ? sources : []
+    }
+
+    /// The same unit with its text, whole and in parts, rewritten.
+    func mapText(_ transform: (String) -> String) -> TTSSpeechUnit {
+        TTSSpeechUnit(
+            text: transform(text),
+            locator: locator,
+            pauseAfter: pauseAfter,
+            sources: sources.map { Source(text: transform($0.text), locator: $0.locator) }
+        )
     }
 
     /// Keeps the system engine's existing paragraph-oriented chunking while
@@ -130,8 +153,8 @@ public struct TTSSpeechUnit: Hashable, Sendable {
             let next = position + 1 < chunks.count ? chunks[position + 1] : nil
             let boundary: KokoroBoundary?
             if let next {
-                if unit.locator?.locations.cssSelector
-                    != next.locator?.locations.cssSelector {
+                if unit.stretches.last?.locator?.locations.cssSelector
+                    != next.stretches.first?.locator?.locations.cssSelector {
                     // Different source block: a paragraph break.
                     boundary = .paragraph
                 } else if !KokoroSemanticDocument.endsUtterance(unit.text) {
@@ -158,7 +181,7 @@ public struct TTSSpeechUnit: Hashable, Sendable {
                 boundary = isLastGroup ? .paragraph : .line
             }
             return TTSSpeechUnit(
-                text: unit.text, locator: unit.locator, pauseAfter: boundary
+                text: unit.text, locator: unit.locator, pauseAfter: boundary, sources: unit.sources
             )
         }
     }
@@ -217,13 +240,19 @@ public struct TTSSpeechUnit: Hashable, Sendable {
             ) ?? joined.text.range(of: sentence, range: searchStart ..< joined.text.endIndex)
             if let range {
                 searchStart = range.upperBound
+                let sources = sources(
+                    covering: range,
+                    in: joined,
+                    highlightSearchStart: &highlightSearchStart
+                )
                 return TTSSpeechUnit(
                     text: sentence,
-                    locator: locator(
-                        covering: range,
-                        in: joined,
-                        highlightSearchStart: &highlightSearchStart
-                    )
+                    locator: sources.count == 1
+                        ? sources[0].locator
+                        : sources.first?.locator?.copy(text: {
+                            $0 = Locator.Text(highlight: String(joined.text[range]))
+                        }),
+                    sources: sources
                 )
             }
             // Fall back to the span we are *currently* inside, not
@@ -252,25 +281,24 @@ public struct TTSSpeechUnit: Hashable, Sendable {
     ) -> [TTSSpeechUnit] {
         let maximumLength = max(1, maxLength)
         var packed: [TTSSpeechUnit] = []
-        var currentText = ""
-        var currentLocator: Locator?
 
         for sentence in sentences {
-            if currentText.isEmpty {
-                currentText = sentence.text
-                currentLocator = sentence.locator
-            } else if currentText.count + 1 + sentence.text.count <= maximumLength {
-                currentText += " " + sentence.text
+            if let last = packed.last, last.text.count + 1 + sentence.text.count <= maximumLength {
+                packed[packed.count - 1] = TTSSpeechUnit(
+                    text: last.text + " " + sentence.text,
+                    locator: last.locator,
+                    sources: last.stretches + sentence.stretches
+                )
             } else {
-                packed.append(TTSSpeechUnit(text: currentText, locator: currentLocator))
-                currentText = sentence.text
-                currentLocator = sentence.locator
+                packed.append(sentence)
             }
         }
-        if !currentText.isEmpty {
-            packed.append(TTSSpeechUnit(text: currentText, locator: currentLocator))
-        }
         return packed
+    }
+
+    /// `sources`, or the whole unit as the only one.
+    var stretches: [Source] {
+        sources.isEmpty ? [Source(text: text, locator: locator)] : sources
     }
 
     private struct JoinedSpeechText {
@@ -343,32 +371,41 @@ public struct TTSSpeechUnit: Hashable, Sendable {
         }
     }
 
+    /// One source for every element `range` overlaps.
     @MainActor
-    private static func locator(
+    private static func sources(
         covering range: Range<String.Index>,
         in joined: JoinedSpeechText,
         highlightSearchStart: inout [Int: String.Index]
-    ) -> Locator? {
-        guard let spanIndex = joined.spans.firstIndex(where: { $0.range.overlaps(range) }) else {
-            return nil
+    ) -> [Source] {
+        guard let first = joined.spans.firstIndex(where: { $0.range.overlaps(range) }) else {
+            return []
         }
         // Spans are in document order, so everything overlapping `range` is
-        // contiguous from `spanIndex`. A full `filter` rescanned every span in
+        // contiguous from `first`. A full `filter` rescanned every span in
         // the chapter for every sentence in it.
-        let overlapCount = joined.spans[spanIndex...]
-            .prefix { $0.range.overlaps(range) }
-            .count
-        let first = joined.spans[spanIndex]
-        guard overlapCount == 1, let locator = first.locator else {
-            return first.locator?.copy(text: {
-                $0 = Locator.Text(highlight: String(joined.text[range]))
-            })
+        return joined.spans[first...].prefix { $0.range.overlaps(range) }.indices.map { index in
+            let span = joined.spans[index]
+            let spoken = String(joined.text[range.clamped(to: span.range)])
+            return Source(
+                text: spoken,
+                locator: locator(
+                    of: spoken, at: index, from: span.locator, highlightSearchStart: &highlightSearchStart
+                )
+            )
         }
+    }
 
-        guard let source = locator.text.highlight, !source.isEmpty else {
+    @MainActor
+    private static func locator(
+        of spoken: String,
+        at spanIndex: Int,
+        from locator: Locator?,
+        highlightSearchStart: inout [Int: String.Index]
+    ) -> Locator? {
+        guard let locator, let source = locator.text.highlight, !source.isEmpty else {
             return locator
         }
-        let spoken = String(joined.text[range])
         let start = highlightSearchStart[spanIndex] ?? source.startIndex
         if let sliced = whitespaceInsensitiveRange(
             matchingWhitespaceIn: spoken,
@@ -381,13 +418,52 @@ public struct TTSSpeechUnit: Hashable, Sendable {
         return locator
     }
 
-    /// Resolves an AVSpeechSynthesizer word/phrase range back into this unit's
-    /// raw Readium locator quote. If normalization makes an exact alignment
-    /// impossible, the full unit remains the safe visual fallback.
+    /// Resolves an AVSpeechSynthesizer word/phrase range back into the raw
+    /// Readium locator quote of the stretch it is in. If normalization makes an
+    /// exact alignment impossible, that stretch remains the safe visual
+    /// fallback. `nil` for a range with nothing in it.
     @MainActor
     public func locator(
         forSpokenRange range: Range<String.Index>,
         in spokenText: String
+    ) -> Locator? {
+        guard !spokenText[range].allSatisfy(\.isWhitespace) else { return nil }
+        guard let (source, start) = source(at: range.lowerBound, in: spokenText) else {
+            return Self.locator(forSpokenRange: range, in: spokenText, from: locator)
+        }
+        let stretch = String(spokenText[start...])
+        let lower = spokenText.distance(from: start, to: max(range.lowerBound, start))
+        let upper = min(spokenText.distance(from: start, to: range.upperBound), source.text.count)
+        return Self.locator(
+            forSpokenRange: stretch.index(stretch.startIndex, offsetBy: lower)
+                ..< stretch.index(stretch.startIndex, offsetBy: max(lower, upper)),
+            in: stretch,
+            from: source.locator
+        )
+    }
+
+    /// The stretch being spoken at `index`, and where it starts.
+    func source(
+        at index: String.Index,
+        in spokenText: String
+    ) -> (source: Source, start: String.Index)? {
+        var start = spokenText.startIndex
+        for source in sources {
+            start = Self.firstNonWhitespaceIndex(in: spokenText, startingAt: start)
+            guard let end = spokenText.index(start, offsetBy: source.text.count, limitedBy: spokenText.endIndex),
+                  spokenText[start ..< end] == source.text
+            else { return nil }
+            if index < end { return (source, start) }
+            start = end
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func locator(
+        forSpokenRange range: Range<String.Index>,
+        in spokenText: String,
+        from locator: Locator?
     ) -> Locator? {
         guard let locator,
               let source = locator.text.highlight,
@@ -399,8 +475,8 @@ public struct TTSSpeechUnit: Hashable, Sendable {
         let prefix = String(spokenText[..<range.lowerBound])
         let start: String.Index
         if prefix.isEmpty {
-            start = Self.firstNonWhitespaceIndex(in: source, startingAt: source.startIndex)
-        } else if let prefixRange = Self.anchoredWhitespaceInsensitiveRange(
+            start = firstNonWhitespaceIndex(in: source, startingAt: source.startIndex)
+        } else if let prefixRange = anchoredWhitespaceInsensitiveRange(
             matchingWhitespaceIn: prefix,
             source: source,
             startingAt: source.startIndex
@@ -410,7 +486,7 @@ public struct TTSSpeechUnit: Hashable, Sendable {
             return locator
         }
 
-        guard let sourceRange = Self.matchingRange(
+        guard let sourceRange = matchingRange(
             of: String(spokenText[range]),
             in: source,
             startingAt: start
@@ -419,6 +495,8 @@ public struct TTSSpeechUnit: Hashable, Sendable {
         }
         return locator.copy(text: { $0 = $0[sourceRange] })
     }
+
+    private static let softHyphen: Character = "\u{00AD}"
 
     /// Finds `text` in an XHTML locator quote while treating every contiguous
     /// whitespace run as equivalent. Readium normalizes spoken text but keeps
@@ -441,8 +519,8 @@ public struct TTSSpeechUnit: Hashable, Sendable {
 
     /// Matches from the only valid source position. This is deliberately
     /// stricter than `whitespaceInsensitiveRange`: if speech cleanup changed a
-    /// non-whitespace character (for example a soft hyphen), callers must use
-    /// their full-unit fallback instead of re-aligning at a repeated phrase.
+    /// character the match doesn't know about, callers must use their fallback
+    /// instead of re-aligning at a repeated phrase.
     @MainActor
     private static func anchoredWhitespaceInsensitiveRange(
         matchingWhitespaceIn text: String,
@@ -455,7 +533,6 @@ public struct TTSSpeechUnit: Hashable, Sendable {
         return matchingRange(of: text, in: source, startingAt: sourceStart)
     }
 
-    @MainActor
     private static func firstNonWhitespaceIndex(
         in source: String,
         startingAt start: String.Index
@@ -477,6 +554,10 @@ public struct TTSSpeechUnit: Hashable, Sendable {
         var sourceIndex = start
 
         while textIndex < text.endIndex {
+            // `cleanUtteranceText` takes these out of what is spoken.
+            while text[textIndex] != softHyphen, sourceIndex < source.endIndex, source[sourceIndex] == softHyphen {
+                sourceIndex = source.index(after: sourceIndex)
+            }
             guard sourceIndex < source.endIndex else { return nil }
 
             if text[textIndex].isWhitespace {
@@ -484,7 +565,9 @@ public struct TTSSpeechUnit: Hashable, Sendable {
                 while textIndex < text.endIndex, text[textIndex].isWhitespace {
                     textIndex = text.index(after: textIndex)
                 }
-                while sourceIndex < source.endIndex, source[sourceIndex].isWhitespace {
+                let hyphenIsNext = textIndex < text.endIndex && text[textIndex] == softHyphen
+                while sourceIndex < source.endIndex,
+                      source[sourceIndex].isWhitespace || (source[sourceIndex] == softHyphen && !hyphenIsNext) {
                     sourceIndex = source.index(after: sourceIndex)
                 }
             } else {

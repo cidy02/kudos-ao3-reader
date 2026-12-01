@@ -265,6 +265,7 @@ private struct CardList: ViewModifier {
     @Environment(\.isOnSubjectWash) private var isOnSubjectWash
     @Environment(\.subjectScreenRole) private var screenRole
     @Environment(\.subjectWashScroll) private var subjectWashScroll
+    @State private var swipeTracker = ListSwipeTracker()
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -275,6 +276,7 @@ private struct CardList: ViewModifier {
                 : theme.appTheme.cardBackdrop
         let list = content
             .environment(\.subjectWashScroll, nil)
+            .environment(\.listSwipeTracker, swipeTracker)
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .contentMargins(.bottom, CardListMetrics.interCardSpacing, for: .scrollContent)
@@ -346,9 +348,7 @@ private struct CardRow: ViewModifier {
         var insets = EdgeInsets()
         insets.leading = gutter
         return content
-            .listRowSeparator(.hidden)
-            .listRowInsets(insets)
-            .listRowBackground(
+            .swipeLiftRow(insets: insets) { _ in
                 ZStack(alignment: .topLeading) {
                     Color.clear
                     if isSelected {
@@ -357,7 +357,8 @@ private struct CardRow: ViewModifier {
                     positionNumber
                         .padding(.top, 14)
                 }
-            )
+            }
+            .listRowSeparator(.hidden)
     }
 
     private func cardChrome(_ content: Content) -> some View {
