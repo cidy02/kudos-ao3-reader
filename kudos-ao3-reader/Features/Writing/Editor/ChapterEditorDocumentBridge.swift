@@ -58,7 +58,9 @@ final class ChapterEditorDocumentBridge {
     private(set) var lastError: String?
 
     @ObservationIgnored private var pendingSaveTask: Task<Bool, Never>?
-    @ObservationIgnored private var openTask: Task<ChapterEditorDocumentSnapshot?, Never>?
+    @ObservationIgnored private var opening: (
+        target: ChapterEditorDocumentTarget, task: Task<ChapterEditorDocumentSnapshot?, Never>
+    )?
 
     init(store: WritingDocumentStore = WritingDocumentStore(root: WritingDocumentStore.defaultRoot)) {
         self.store = store
@@ -85,14 +87,18 @@ final class ChapterEditorDocumentBridge {
         target: ChapterEditorDocumentTarget,
         initialPayload: ChapterEditorChapterPayload
     ) async -> ChapterEditorDocumentSnapshot? {
+        // The appearance task and Done can both ask: share one open, or an unsaved AO3 work gets two manuscripts.
+        if let opening, opening.target == target { return await opening.task.value }
         let task = Task { await performOpen(target: target, initialPayload: initialPayload) }
-        openTask = task
-        return await task.value
+        opening = (target, task)
+        let snapshot = await task.value
+        if opening?.task == task { opening = nil }
+        return snapshot
     }
 
     /// Waits for an open in flight: until it ends there is no chapter to save into.
     func finishOpening() async {
-        _ = await openTask?.value
+        _ = await opening?.task.value
     }
 
     private func performOpen(
@@ -103,6 +109,7 @@ final class ChapterEditorDocumentBridge {
         lastError = nil
         do {
             let work = try await resolveWork(for: target, title: initialPayload.workTitle)
+            if workID == nil { workID = work.id } // kept if the rest fails, so a retry finds it
             let chapterDoc = try await resolveChapter(
                 in: work,
                 target: target,
@@ -128,10 +135,12 @@ final class ChapterEditorDocumentBridge {
         _ payload: ChapterEditorChapterPayload,
         kind: WritingChapterSaveKind = .edit
     ) async -> Bool {
+        // The chapter this text came from: a switch may finish before the save's turn comes.
+        guard let workID, let chapterID else { return false }
         let previous = pendingSaveTask
         let task = Task { @MainActor [weak self] in
             _ = await previous?.value
-            return await self?.performSave(payload, kind: kind) ?? false
+            return await self?.performSave(payload, kind: kind, workID: workID, chapterID: chapterID) ?? false
         }
         pendingSaveTask = task
         return await task.value
@@ -148,9 +157,11 @@ final class ChapterEditorDocumentBridge {
         do {
             let work = try await store.openWork(workID)
             let loaded = try await store.loadChapter(workID: workID, chapterID: nextChapterID)
+            // Current only once all of it loaded: the screen still shows the old chapter until then, and its next
+            // save must not land in the new one.
+            _ = try await refreshSnapshot(work: work, activeDocument: loaded)
             chapterID = loaded.chapter.id
             activeChapter = loaded.chapter
-            _ = try await refreshSnapshot(work: work, activeDocument: loaded)
             syncState = .localOnly
             return loaded
         } catch {
@@ -171,9 +182,9 @@ final class ChapterEditorDocumentBridge {
             let created = try await store.addChapter(workID: workID, title: title)
             let work = try await store.openWork(workID)
             let loaded = WritingChapterDocument(chapter: created, bodyHTML: "")
+            _ = try await refreshSnapshot(work: work, activeDocument: loaded)
             chapterID = created.id
             activeChapter = created
-            _ = try await refreshSnapshot(work: work, activeDocument: loaded)
             syncState = .localOnly
             return loaded
         } catch {
@@ -193,9 +204,9 @@ final class ChapterEditorDocumentBridge {
             guard let fallbackID = remainingIDs.first else { return nil }
             let work = try await store.openWork(workID)
             let loaded = try await store.loadChapter(workID: workID, chapterID: fallbackID)
+            _ = try await refreshSnapshot(work: work, activeDocument: loaded)
             self.chapterID = loaded.chapter.id
             activeChapter = loaded.chapter
-            _ = try await refreshSnapshot(work: work, activeDocument: loaded)
             syncState = .localOnly
             return loaded
         } catch {
@@ -216,9 +227,10 @@ final class ChapterEditorDocumentBridge {
 
     private func performSave(
         _ payload: ChapterEditorChapterPayload,
-        kind: WritingChapterSaveKind
+        kind: WritingChapterSaveKind,
+        workID: UUID,
+        chapterID: UUID
     ) async -> Bool {
-        guard let workID, let chapterID else { return false }
         syncState = .saving
         lastError = nil
         do {
@@ -242,9 +254,12 @@ final class ChapterEditorDocumentBridge {
                 bodyHTML: payload.bodyHTML,
                 kind: kind
             )
-            activeChapter = saved.chapter
             chapters = try await store.listChapters(workID: workID)
-            versionCount = try await store.listVersions(workID: workID, chapterID: chapterID).count
+            let versions = try await store.listVersions(workID: workID, chapterID: chapterID).count
+            if self.chapterID == chapterID {
+                activeChapter = saved.chapter
+                versionCount = versions
+            }
             syncState = .localOnly
             return true
         } catch {
@@ -271,6 +286,10 @@ final class ChapterEditorDocumentBridge {
                 }
                 return existing
             }
+            // Not on AO3 yet, so only this bridge knows which manuscript is its own.
+            if ao3WorkID == nil, let workID, let own = try? await store.openWork(workID) {
+                return own
+            }
             return try await store.createWork(title: resolvedTitle, ao3WorkID: ao3WorkID)
         case let .local(existingWorkID, _):
             if let existingWorkID {
@@ -294,7 +313,7 @@ final class ChapterEditorDocumentBridge {
             } else if isChapterOne {
                 matched = existingChapters.first
             } else {
-                matched = nil
+                matched = existingChapters.first { $0.id == chapterID }
             }
             var chapter = if let matched {
                 matched
