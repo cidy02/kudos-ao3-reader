@@ -160,6 +160,7 @@ nonisolated enum ReaderChapterEndProgress {
                 var origW = Math.max(vw, Math.min(scrollW, (lastProsePage + 1) * vw));
                 return origW / scrollW;
             }
+            window.kudosContentRatio = originalContentRatio;
             if (window.readium && typeof window.readium.scrollToPosition === 'function') {
                 var origScrollToPosition = window.readium.scrollToPosition;
                 window.readium.scrollToPosition = function(position, dir, animated) {
