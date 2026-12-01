@@ -1849,7 +1849,7 @@ extension ReadiumBook {
         jump { [weak self] in
             guard let self else { return }
             let moved = await navigate(to: locator)
-            if moved { await clearTopOfScroll(of: locator) }
+            if moved, generation == speechNavigation.generation { await clearTopOfScroll(of: locator) }
             speechNavigation.endJump(generation: generation)
             guard moved else {
                 missedSpeechTarget = locator
