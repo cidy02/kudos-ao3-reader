@@ -3507,7 +3507,8 @@ enum KudosBackupService {
                 journal: journal
             )
             journal.discard()
-            if summary.reconciledCoverPins > 0 {
+            // Replace can move works to Recently Deleted without changing a row count or a stamp.
+            if summary.reconciledCoverPins > 0 || (mode == .replaceLibrary && !fromSync) {
                 FolderSyncService.markDirty(defaults: defaults)
                 NotificationCenter.default.post(name: .kudosSyncRelevantSettingChanged, object: nil)
             }

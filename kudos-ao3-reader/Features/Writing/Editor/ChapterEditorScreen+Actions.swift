@@ -387,8 +387,43 @@ extension ChapterEditorScreen {
         isClosing = true
         Task {
             _ = await commitAndPersist(kind: .edit)
-            dismiss()
-            action?()
+            guard documentBridge.syncState != .unsaved else {
+                isClosing = false
+                closeAfterFailedSave = { finishClosing(then: action) }
+                return
+            }
+            finishClosing(then: action)
+        }
+    }
+
+    var failedSaveMessage: String {
+        let consequence = "If you close now, changes since the last save on this \(ThisDevice.name) may be lost."
+        guard let error = documentBridge.lastError else { return consequence }
+        return error + " " + consequence
+    }
+
+    private func finishClosing(then action: (() -> Void)?) {
+        isClosing = true
+        dismiss()
+        action?()
+    }
+}
+
+/// Done couldn't save: stay, or close knowing what that costs. A modifier so `body` stays within the type checker.
+struct ChapterEditorFailedSaveAlert: ViewModifier {
+    @Binding var close: (() -> Void)?
+    let message: String
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Couldn't save this chapter",
+            isPresented: Binding(get: { close != nil }, set: { if !$0 { close = nil } }),
+            presenting: close
+        ) { close in
+            Button("Close Anyway", role: .destructive, action: close)
+            Button("Keep Editing", role: .cancel) {}
+        } message: { _ in
+            Text(message)
         }
     }
 }

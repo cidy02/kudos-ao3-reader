@@ -78,6 +78,8 @@ struct ChapterEditorScreen: View {
     @State var annotationSyncTask: Task<Void, Never>?
     @State var annotationSyncGeneration = 0
     @State var isClosing = false
+    /// Set when Done couldn't save: what "Close Anyway" does.
+    @State var closeAfterFailedSave: (() -> Void)?
     @State var sprintController = SprintController(outside: .system)
     @State var phoneWriting = ChapterEditorPhoneWriting()
     @State var localWorkAO3ID: Int?
@@ -169,6 +171,7 @@ struct ChapterEditorScreen: View {
         .background(appTheme.contentBackdrop.ignoresSafeArea())
         .hidesFloatingTabBarInEditor()
         .modifier(phoneWritingModifier)
+        .modifier(ChapterEditorFailedSaveAlert(close: $closeAfterFailedSave, message: failedSaveMessage))
         #if os(iOS)
         .editorSystemBar { editorToolbar }
         #else

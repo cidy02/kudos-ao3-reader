@@ -254,6 +254,8 @@ struct ReaderView: View {
                 flushProgress()
                 ReadingLogService.endSession(for: work, now: Date())
                 try? modelContext.save()
+                // Quitting can beat the sync observer's own notice of this save.
+                FolderSyncService.markDirty()
             }
             .onReceive(NotificationCenter.default.publisher(
                 for: NSApplication.didResignActiveNotification)) { _ in

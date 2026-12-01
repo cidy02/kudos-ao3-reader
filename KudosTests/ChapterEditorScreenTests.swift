@@ -435,6 +435,40 @@ struct ChapterEditorScreenTests {
 
     // MARK: - WritingDocumentStore device-local copy & account-free flow
 
+    /// Done keeps the editor open on this state: a failed save must never read as saved.
+    @Test func documentBridgeReportsAFailedSaveAndRecovers() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(
+            "chapter-editor-failed-save-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let away = root.appendingPathExtension("away")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: away)
+        }
+        let bridge = ChapterEditorDocumentBridge(store: WritingDocumentStore(root: root, deviceID: "test-device"))
+        var payload = ChapterEditorChapterPayload(
+            workTitle: "Harbour Notes", chapterTitle: "One", summary: "", notesBefore: "", notesAfter: "",
+            bodyHTML: "<p>First chapter.</p>", ao3ChapterID: nil, status: .local
+        )
+        _ = try #require(
+            await bridge.open(target: .local(workID: nil, chapterID: nil), initialPayload: payload)
+        )
+
+        // The folder is gone, so the save has nowhere to go.
+        try FileManager.default.moveItem(at: root, to: away)
+        payload.chapterTitle = "One, retitled"
+        await bridge.save(payload)
+        #expect(bridge.syncState == .unsaved)
+        #expect(bridge.lastError != nil)
+
+        try? FileManager.default.removeItem(at: root)
+        try FileManager.default.moveItem(at: away, to: root)
+        await bridge.save(payload)
+        #expect(bridge.syncState == .localOnly)
+        #expect(bridge.activeChapter?.title == "One, retitled")
+    }
+
     @Test func documentBridgeMirrorsAO3ChapterAndSupportsAccountFreeManuscripts() async throws {
         let root = URL.temporaryDirectory.appendingPathComponent(
             "chapter-editor-bridge-\(UUID().uuidString)",

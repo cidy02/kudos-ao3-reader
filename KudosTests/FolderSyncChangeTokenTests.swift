@@ -45,5 +45,23 @@ struct FolderSyncChangeTokenTests {
         try context.save()
         #expect(FolderSyncObserver.changeToken(in: context) == empty)
     }
+
+    /// A work dated ahead of this clock must not hide edits to the others.
+    @Test func aRowDatedAheadHidesNoLocalEdit() throws {
+        let context = try makeContext()
+        let now = Date(timeIntervalSince1970: 10_000)
+        let ahead = SavedWork(title: "Ahead", author: "Writer")
+        ahead.lastModifiedAt = now.addingTimeInterval(3_600)
+        let local = SavedWork(title: "Local", author: "Writer")
+        local.lastModifiedAt = now.addingTimeInterval(-60)
+        context.insert(ahead)
+        context.insert(local)
+        try context.save()
+        let before = FolderSyncObserver.changeToken(in: context, now: now)
+
+        local.lastModifiedAt = now
+        try context.save()
+        #expect(FolderSyncObserver.changeToken(in: context, now: now) != before)
+    }
 }
 }

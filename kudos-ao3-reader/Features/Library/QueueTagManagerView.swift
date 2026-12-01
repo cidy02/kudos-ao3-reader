@@ -537,6 +537,8 @@ struct QueueTagEditSheet: View {
         guard !next.isEmpty, next != tag.name, renameConflict == nil else { return }
         tag.name = next
         context.saveBestEffort(reason: "Renaming tag failed")
+        // Tags carry no stamp, so the sync observer can't see a rename.
+        NotificationCenter.default.post(name: .kudosSyncRelevantSettingChanged, object: nil)
         dismiss()
     }
 

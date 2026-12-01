@@ -118,23 +118,26 @@ struct FolderSyncObserver: View {
     /// (if any path still advances `lastModifiedAt` mid-read) cannot reschedule
     /// a full package `syncUp` many times per second. Debounced Readium writes
     /// deliberately leave `lastModifiedAt` alone; this is a second line of defense.
-    static func changeToken(in context: ModelContext) -> String {
+    ///
+    /// Only stamps up to `now` count: a row dated ahead of this clock (another device's, or a
+    /// backup's) would stay the newest and hide every local edit until that time came.
+    static func changeToken(in context: ModelContext, now: Date = Date()) -> String {
         [
-            stamp(SavedWork.self, \.lastModifiedAt, in: context),
-            stamp(Bookmark.self, \.dateAdded, in: context),
-            stamp(CustomFont.self, \.dateAdded, in: context),
-            stamp(WorkCollection.self, \.lastModifiedAt, in: context),
-            stamp(ReadingQueue.self, \.dateUpdated, in: context),
-            stamp(ReadingQueueMembership.self, \.lastModifiedAt, in: context),
-            stamp(SyncTombstone.self, \.lastModifiedAt, in: context)
+            stamp(\SavedWork.lastModifiedAt, #Predicate { $0.lastModifiedAt <= now }, in: context),
+            stamp(\Bookmark.dateAdded, #Predicate { $0.dateAdded <= now }, in: context),
+            stamp(\CustomFont.dateAdded, #Predicate { $0.dateAdded <= now }, in: context),
+            stamp(\WorkCollection.lastModifiedAt, #Predicate { $0.lastModifiedAt <= now }, in: context),
+            stamp(\ReadingQueue.dateUpdated, #Predicate { $0.dateUpdated <= now }, in: context),
+            stamp(\ReadingQueueMembership.lastModifiedAt, #Predicate { $0.lastModifiedAt <= now }, in: context),
+            stamp(\SyncTombstone.lastModifiedAt, #Predicate { $0.lastModifiedAt <= now }, in: context)
         ].joined(separator: "|")
     }
 
     private static func stamp<Model: PersistentModel>(
-        _: Model.Type, _ date: KeyPath<Model, Date>, in context: ModelContext
+        _ date: KeyPath<Model, Date>, _ notAhead: Predicate<Model>, in context: ModelContext
     ) -> String {
         let count = (try? context.fetchCount(FetchDescriptor<Model>())) ?? 0
-        var newest = FetchDescriptor<Model>(sortBy: [SortDescriptor(date, order: .reverse)])
+        var newest = FetchDescriptor<Model>(predicate: notAhead, sortBy: [SortDescriptor(date, order: .reverse)])
         newest.fetchLimit = 1
         let seconds = (try? context.fetch(newest))?.first.map { floor($0[keyPath: date].timeIntervalSince1970) } ?? 0
         return "\(count):\(seconds)"
@@ -146,7 +149,8 @@ struct FolderSyncObserver: View {
         folderSyncUpTask?.cancel()
         folderSyncUpTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 7_000_000_000)
-            guard !Task.isCancelled else { return }
+            // A sync that ran meanwhile has uploaded this change already.
+            guard !Task.isCancelled, FolderSyncService.snapshot().isDirty else { return }
             _ = try? await FolderSyncService.syncUp(in: modelContext)
         }
     }

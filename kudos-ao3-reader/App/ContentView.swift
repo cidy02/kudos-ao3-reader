@@ -365,7 +365,8 @@ struct ContentView: View {
     /// Something is about to show on the tabs underneath the reader cover.
     private var opensUnderReaderCover: Bool {
         router.pendingTagSearch != nil || router.pendingTagWorks != nil || router.pendingLibraryTag != nil
-            || router.isPresentingAccount || externalImport.pendingImport != nil || externalImport.notice != nil
+            || router.isPresentingAccount || newIdeaRequest.isPresenting
+            || externalImport.pendingImport != nil || externalImport.notice != nil
     }
     #endif
 
@@ -674,7 +675,7 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(SystemReadAloudBoardCopy.readerLabel(title: title, subtitle: subtitle))
-            .accessibilityHint("Opens the reader")
+            .accessibilityHint(concealed ? "Reveals the hidden work" : "Opens the reader")
 
             Button { speech.toggle(from: nil) } label: {
                 Image(systemName: speech.isPlaying ? "pause.fill" : "play.fill")
@@ -810,6 +811,11 @@ struct ContentView: View {
         descriptor.fetchLimit = 1
         guard let works = try? modelContext.fetch(descriptor), let work = works.first else {
             speech.tearDown()
+            return
+        }
+        // Re-hidden while it plays: the first tap reveals (asking for Face ID when that's on), like a blurred card.
+        guard !privacyGate.isConcealed(work, enabled: hideMature) else {
+            privacyGate.reveal(work)
             return
         }
         speechReaderWork = work
