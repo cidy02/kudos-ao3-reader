@@ -458,15 +458,50 @@ struct ChapterEditorScreenTests {
         // The folder is gone, so the save has nowhere to go.
         try FileManager.default.moveItem(at: root, to: away)
         payload.chapterTitle = "One, retitled"
-        await bridge.save(payload)
+        let failed = await bridge.save(payload)
+        #expect(!failed)
         #expect(bridge.syncState == .unsaved)
         #expect(bridge.lastError != nil)
 
         try? FileManager.default.removeItem(at: root)
         try FileManager.default.moveItem(at: away, to: root)
-        await bridge.save(payload)
+        let saved = await bridge.save(payload)
+        #expect(saved)
         #expect(bridge.syncState == .localOnly)
         #expect(bridge.activeChapter?.title == "One, retitled")
+    }
+
+    /// Done right after the editor appears: the save must wait for the open, or it has no chapter and writes nothing.
+    @Test func documentBridgeSavesAfterAnOpenInFlightAndAfterARetriedOpen() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(
+            "chapter-editor-open-race-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bridge = ChapterEditorDocumentBridge(store: WritingDocumentStore(root: root, deviceID: "test-device"))
+        let target = ChapterEditorDocumentTarget.ao3Mirror(ao3WorkID: 42, ao3ChapterID: 901, isChapterOne: true)
+        var payload = ChapterEditorChapterPayload(
+            workTitle: "What the Tide Keeps", chapterTitle: "Slack Water", summary: "", notesBefore: "",
+            notesAfter: "", bodyHTML: "<p>The tide had turned.</p>", ao3ChapterID: 901, status: .ao3Draft
+        )
+
+        // A file where the store's folder should be: the open fails, and a save has nowhere to go.
+        try Data().write(to: root)
+        let failedOpen = await bridge.open(target: target, initialPayload: payload)
+        #expect(failedOpen == nil)
+        let tooEarly = await bridge.save(payload)
+        #expect(!tooEarly)
+
+        try FileManager.default.removeItem(at: root)
+        let opening = payload
+        let retry = Task { await bridge.open(target: target, initialPayload: opening) }
+        await Task.yield()
+        payload.chapterTitle = "Slack Water, retitled"
+        await bridge.finishOpening()
+        let saved = await bridge.save(payload)
+        #expect(saved)
+        #expect(await retry.value != nil)
+        #expect(bridge.activeChapter?.title == "Slack Water, retitled")
     }
 
     @Test func documentBridgeMirrorsAO3ChapterAndSupportsAccountFreeManuscripts() async throws {

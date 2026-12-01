@@ -78,8 +78,9 @@ struct ChapterEditorScreen: View {
     @State var annotationSyncTask: Task<Void, Never>?
     @State var annotationSyncGeneration = 0
     @State var isClosing = false
-    /// Set when Done couldn't save: what "Close Anyway" does.
-    @State var closeAfterFailedSave: (() -> Void)?
+    @State var isSavingToLeave = false
+    /// Set when the save before leaving failed: what "Leave Anyway" does.
+    @State var leaveAfterFailedSave: (() -> Void)?
     @State var sprintController = SprintController(outside: .system)
     @State var phoneWriting = ChapterEditorPhoneWriting()
     @State var localWorkAO3ID: Int?
@@ -171,7 +172,7 @@ struct ChapterEditorScreen: View {
         .background(appTheme.contentBackdrop.ignoresSafeArea())
         .hidesFloatingTabBarInEditor()
         .modifier(phoneWritingModifier)
-        .modifier(ChapterEditorFailedSaveAlert(close: $closeAfterFailedSave, message: failedSaveMessage))
+        .modifier(ChapterEditorFailedSaveAlert(leave: $leaveAfterFailedSave, message: failedSaveMessage))
         #if os(iOS)
         .editorSystemBar { editorToolbar }
         #else
@@ -569,17 +570,11 @@ extension ChapterEditorScreen {
                           let uuid = UUID(uuidString: selectedID),
                           uuid != documentBridge.chapterID
                     else { return }
-                    Task {
-                        _ = await commitAndPersist(kind: .edit)
-                        onSwitchLocalChapter?(uuid)
-                    }
+                    saveThenLeave { onSwitchLocalChapter?(uuid) }
                 },
                 onNewChapter: {
                     guard let onNewLocalChapter else { return }
-                    Task {
-                        _ = await commitAndPersist(kind: .edit)
-                        onNewLocalChapter()
-                    }
+                    saveThenLeave { onNewLocalChapter() }
                 },
                 onWorkDetails: { openWorkDetails() }
             )

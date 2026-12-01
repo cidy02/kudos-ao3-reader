@@ -14,6 +14,8 @@ struct ContentView: View {
     @Namespace private var speechPlayerZoom
     /// The work the mini player opened, shown over the current tab.
     @State private var speechReaderWork: SavedWork?
+    /// True until the cover has finished closing: the tabs must not present a sheet it still holds.
+    @State private var readerCoverOnScreen = false
     #endif
     @Environment(\.scenePhase) private var scenePhase
     @State private var router = AppRouter()
@@ -355,7 +357,7 @@ struct ContentView: View {
 
     private var readerCoverIsUp: Bool {
         #if os(iOS)
-        speechReaderWork != nil
+        speechReaderWork != nil || readerCoverOnScreen
         #else
         false
         #endif
@@ -365,8 +367,7 @@ struct ContentView: View {
     /// Something is about to show on the tabs underneath the reader cover.
     private var opensUnderReaderCover: Bool {
         router.pendingTagSearch != nil || router.pendingTagWorks != nil || router.pendingLibraryTag != nil
-            || router.isPresentingAccount || newIdeaRequest.isPresenting
-            || externalImport.pendingImport != nil || externalImport.notice != nil
+            || router.isPresentingAccount || externalImport.pendingImport != nil || externalImport.notice != nil
     }
     #endif
 
@@ -501,8 +502,9 @@ struct ContentView: View {
         )
         // The mini player opens the reader over the current tab, growing out of the
         // player and shrinking back into it, as Music does (owner audit, 2026-11-30).
-        .fullScreenCover(item: $speechReaderWork) { work in
+        .fullScreenCover(item: $speechReaderWork, onDismiss: { readerCoverOnScreen = false }) { work in
             rootSheets(on: NavigationStack { BookReaderView(work: work) }, isHost: true)
+                .onAppear { readerCoverOnScreen = true }
                 .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
         }
         // A tag or author link inside that reader navigates the tabs underneath: close the
@@ -515,6 +517,7 @@ struct ContentView: View {
         .onChange(of: opensUnderReaderCover) { _, opens in
             if opens { speechReaderWork = nil }
         }
+        .onChange(of: newIdeaRequest.requestID) { speechReaderWork = nil }
         .duoLayoutProbe()
         #else
         visionTabs

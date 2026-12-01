@@ -57,7 +57,8 @@ final class ChapterEditorDocumentBridge {
     private(set) var syncState: EditorSyncState = .saved
     private(set) var lastError: String?
 
-    @ObservationIgnored private var pendingSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingSaveTask: Task<Bool, Never>?
+    @ObservationIgnored private var openTask: Task<ChapterEditorDocumentSnapshot?, Never>?
 
     init(store: WritingDocumentStore = WritingDocumentStore(root: WritingDocumentStore.defaultRoot)) {
         self.store = store
@@ -84,6 +85,20 @@ final class ChapterEditorDocumentBridge {
         target: ChapterEditorDocumentTarget,
         initialPayload: ChapterEditorChapterPayload
     ) async -> ChapterEditorDocumentSnapshot? {
+        let task = Task { await performOpen(target: target, initialPayload: initialPayload) }
+        openTask = task
+        return await task.value
+    }
+
+    /// Waits for an open in flight: until it ends there is no chapter to save into.
+    func finishOpening() async {
+        _ = await openTask?.value
+    }
+
+    private func performOpen(
+        target: ChapterEditorDocumentTarget,
+        initialPayload: ChapterEditorChapterPayload
+    ) async -> ChapterEditorDocumentSnapshot? {
         syncState = .saving
         lastError = nil
         do {
@@ -107,18 +122,19 @@ final class ChapterEditorDocumentBridge {
     }
 
     /// Persists the current chapter fields and canonical HTML body on the store actor.
-    /// Serialized so back-to-back checkpoints reach disk in order.
+    /// Serialized so back-to-back checkpoints reach disk in order. True when this payload was written.
+    @discardableResult
     func save(
         _ payload: ChapterEditorChapterPayload,
         kind: WritingChapterSaveKind = .edit
-    ) async {
+    ) async -> Bool {
         let previous = pendingSaveTask
         let task = Task { @MainActor [weak self] in
-            await previous?.value
-            await self?.performSave(payload, kind: kind)
+            _ = await previous?.value
+            return await self?.performSave(payload, kind: kind) ?? false
         }
         pendingSaveTask = task
-        await task.value
+        return await task.value
     }
 
     /// Saves the active chapter and loads `nextChapterID` in local multi-chapter mode.
@@ -201,8 +217,8 @@ final class ChapterEditorDocumentBridge {
     private func performSave(
         _ payload: ChapterEditorChapterPayload,
         kind: WritingChapterSaveKind
-    ) async {
-        guard let workID, let chapterID else { return }
+    ) async -> Bool {
+        guard let workID, let chapterID else { return false }
         syncState = .saving
         lastError = nil
         do {
@@ -230,9 +246,11 @@ final class ChapterEditorDocumentBridge {
             chapters = try await store.listChapters(workID: workID)
             versionCount = try await store.listVersions(workID: workID, chapterID: chapterID).count
             syncState = .localOnly
+            return true
         } catch {
             lastError = UserFacingError.message(for: error)
             syncState = .unsaved
+            return false
         }
     }
 
