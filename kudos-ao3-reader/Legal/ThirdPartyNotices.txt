@@ -328,7 +328,7 @@ fails the build if any pinned package identity has no entry here.
 6. Readium Swift Toolkit
    Package identity: swift-toolkit
    https://github.com/cidy02/swift-toolkit
-   Pinned revision: 0a5ca9ce9832dc82435cc90da31568366bc85184 (branch kudos/open-waits, Readium 3.9.0 + page transitions)
+   Pinned revision: f599dd84b1c6ad1dc1001543123f85c44416d04a (branch kudos/open-waits, Readium 3.9.0 + page transitions)
    License: BSD 3-Clause
 
    BSD 3-Clause License
