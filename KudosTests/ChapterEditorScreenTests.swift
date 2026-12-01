@@ -543,6 +543,15 @@ struct ChapterEditorScreenTests {
         #expect(second.bodyHTML == "<p>Second.</p>")
         let first = try await store.loadChapter(workID: opened.work.id, chapterID: one)
         #expect(first.bodyHTML == "<p>First, edited.</p>")
+
+        // Done tapped while a slow switch to chapter two ends: chapter one's screen still saves to chapter one.
+        _ = try #require(await bridge.switchChapter(to: two, savingCurrent: payload("One", "<p>First, edited.</p>")))
+        await bridge.save(payload("One", "<p>First, late.</p>"), chapterID: one)
+        let late = try await store.loadChapter(workID: opened.work.id, chapterID: one)
+        #expect(late.bodyHTML == "<p>First, late.</p>")
+        let untouched = try await store.loadChapter(workID: opened.work.id, chapterID: two)
+        #expect(untouched.bodyHTML == "<p>Second.</p>")
+        #expect(bridge.activeChapter?.id == two)
     }
 
     private func chapterDirectory(_ id: UUID, under root: URL) throws -> URL {

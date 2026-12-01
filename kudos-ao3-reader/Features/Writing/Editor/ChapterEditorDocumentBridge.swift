@@ -133,10 +133,12 @@ final class ChapterEditorDocumentBridge {
     @discardableResult
     func save(
         _ payload: ChapterEditorChapterPayload,
-        kind: WritingChapterSaveKind = .edit
+        kind: WritingChapterSaveKind = .edit,
+        chapterID ownChapterID: UUID? = nil
     ) async -> Bool {
-        // The chapter this text came from: a switch may finish before the save's turn comes.
-        guard let workID, let chapterID else { return false }
+        // The chapter this text came from (the screen's own, when it has one): a switch may finish before the
+        // save's turn comes.
+        guard let workID, let chapterID = ownChapterID ?? chapterID else { return false }
         let previous = pendingSaveTask
         let task = Task { @MainActor [weak self] in
             _ = await previous?.value
@@ -315,10 +317,12 @@ final class ChapterEditorDocumentBridge {
             } else {
                 matched = existingChapters.first { $0.id == chapterID }
             }
-            var chapter = if let matched {
-                matched
+            var chapter: WritingChapter
+            if let matched {
+                chapter = matched
             } else {
-                try await store.addChapter(workID: work.id, title: initialPayload.chapterTitle)
+                chapter = try await store.addChapter(workID: work.id, title: initialPayload.chapterTitle)
+                if chapterID == nil { chapterID = chapter.id } // kept if the first write fails, as `workID` is
             }
             chapter.title = initialPayload.chapterTitle
             chapter.summary = initialPayload.summary

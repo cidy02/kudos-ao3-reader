@@ -378,12 +378,20 @@ extension ChapterEditorScreen {
         } else {
             committedHTML = content
         }
-        let saved = await documentBridge.save(currentPayload(bodyOverride: committedHTML), kind: kind)
+        let saved = await documentBridge.save(
+            currentPayload(bodyOverride: committedHTML), kind: kind, chapterID: ownChapterID
+        )
         return (committedHTML, saved)
     }
 
+    /// A local chapter's screen saves only to its own chapter, even while the bridge is moving to another.
+    private var ownChapterID: UUID? {
+        if case let .local(_, chapterID) = localDocumentTarget { return chapterID }
+        return nil
+    }
+
     func persistLocalCopy(kind: WritingChapterSaveKind) async {
-        await documentBridge.save(currentPayload(), kind: kind)
+        await documentBridge.save(currentPayload(), kind: kind, chapterID: ownChapterID)
     }
 
     func commitAndClose(then action: (() -> Void)? = nil) {
