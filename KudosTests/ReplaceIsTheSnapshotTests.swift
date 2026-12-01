@@ -78,6 +78,22 @@ struct ReplaceIsTheSnapshotTests {
         #expect(local.queue.isPinned == false)
     }
 
+    /// Replace can move works to Recently Deleted with every row count and stamp unchanged, which the sync
+    /// observer can't see: it marks the folder for upload itself. A merge leaves that to the observer.
+    @Test func replaceMarksTheSyncFolderForUpload() throws {
+        let archive = try fixture(queueID: UUID(), workID: UUID(), at: Date(timeIntervalSince1970: 1_000))
+        let contents = try KudosBackupService.makeContents(
+            works: [archive.work], bookmarks: [], fonts: [],
+            readingQueues: [archive.queue], defaults: try testDefaults()
+        )
+        for (mode, marks) in [(BackupImportMode.replaceLibrary, true), (.merge, false)] {
+            let local = try fixture(queueID: UUID(), workID: UUID(), at: Date(timeIntervalSince1970: 9_000))
+            let defaults = try testDefaults()
+            _ = try KudosBackupService.restore(contents, into: local.context, defaults: defaults, mode: mode)
+            #expect(FolderSyncService.snapshot(defaults: defaults).isDirty == marks)
+        }
+    }
+
     /// Merge must still not read a stale archive's silence as a deletion —
     /// the guard on the fix above.
     @Test func mergeStillDoesNotUnpinAQueueTheArchiveOmits() throws {

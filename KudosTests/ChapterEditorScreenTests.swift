@@ -435,6 +435,155 @@ struct ChapterEditorScreenTests {
 
     // MARK: - WritingDocumentStore device-local copy & account-free flow
 
+    /// Done keeps the editor open on this state: a failed save must never read as saved.
+    @Test func documentBridgeReportsAFailedSaveAndRecovers() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(
+            "chapter-editor-failed-save-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let away = root.appendingPathExtension("away")
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: away)
+        }
+        let bridge = ChapterEditorDocumentBridge(store: WritingDocumentStore(root: root, deviceID: "test-device"))
+        var payload = ChapterEditorChapterPayload(
+            workTitle: "Harbour Notes", chapterTitle: "One", summary: "", notesBefore: "", notesAfter: "",
+            bodyHTML: "<p>First chapter.</p>", ao3ChapterID: nil, status: .local
+        )
+        _ = try #require(
+            await bridge.open(target: .local(workID: nil, chapterID: nil), initialPayload: payload)
+        )
+
+        // The folder is gone, so the save has nowhere to go.
+        try FileManager.default.moveItem(at: root, to: away)
+        payload.chapterTitle = "One, retitled"
+        let failed = await bridge.save(payload)
+        #expect(!failed)
+        #expect(bridge.syncState == .unsaved)
+        #expect(bridge.lastError != nil)
+
+        try? FileManager.default.removeItem(at: root)
+        try FileManager.default.moveItem(at: away, to: root)
+        let saved = await bridge.save(payload)
+        #expect(saved)
+        #expect(bridge.syncState == .localOnly)
+        #expect(bridge.activeChapter?.title == "One, retitled")
+    }
+
+    /// Done right after the editor appears: the save must wait for the open, or it has no chapter and writes nothing.
+    @Test func documentBridgeSavesAfterAnOpenInFlightAndAfterARetriedOpen() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(
+            "chapter-editor-open-race-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bridge = ChapterEditorDocumentBridge(store: WritingDocumentStore(root: root, deviceID: "test-device"))
+        let target = ChapterEditorDocumentTarget.ao3Mirror(ao3WorkID: 42, ao3ChapterID: 901, isChapterOne: true)
+        var payload = ChapterEditorChapterPayload(
+            workTitle: "What the Tide Keeps", chapterTitle: "Slack Water", summary: "", notesBefore: "",
+            notesAfter: "", bodyHTML: "<p>The tide had turned.</p>", ao3ChapterID: 901, status: .ao3Draft
+        )
+
+        // A file where the store's folder should be: the open fails, and a save has nowhere to go.
+        try Data().write(to: root)
+        let failedOpen = await bridge.open(target: target, initialPayload: payload)
+        #expect(failedOpen == nil)
+        let tooEarly = await bridge.save(payload)
+        #expect(!tooEarly)
+
+        try FileManager.default.removeItem(at: root)
+        let opening = payload
+        let retry = Task { await bridge.open(target: target, initialPayload: opening) }
+        await Task.yield()
+        payload.chapterTitle = "Slack Water, retitled"
+        await bridge.finishOpening()
+        let saved = await bridge.save(payload)
+        #expect(saved)
+        #expect(await retry.value != nil)
+        #expect(bridge.activeChapter?.title == "Slack Water, retitled")
+    }
+
+    /// The screen keeps showing chapter one when the switch fails: its next save must not land in chapter two.
+    @Test func aFailedChapterSwitchKeepsSavingIntoTheChapterOnScreen() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(
+            "chapter-editor-failed-switch-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WritingDocumentStore(root: root, deviceID: "test-device")
+        let bridge = ChapterEditorDocumentBridge(store: store)
+        func payload(_ title: String, _ body: String) -> ChapterEditorChapterPayload {
+            ChapterEditorChapterPayload(
+                workTitle: "Harbour Notes", chapterTitle: title, summary: "", notesBefore: "", notesAfter: "",
+                bodyHTML: body, ao3ChapterID: nil, status: .local
+            )
+        }
+        let opened = try #require(await bridge.open(
+            target: .local(workID: nil, chapterID: nil), initialPayload: payload("One", "<p>First.</p>")
+        ))
+        let one = opened.activeChapter.id
+        let two = try #require(await bridge.addChapter(savingCurrent: payload("One", "<p>First.</p>"), title: "Two"))
+            .chapter.id
+        await bridge.save(payload("Two", "<p>Second.</p>"))
+        _ = try #require(await bridge.switchChapter(to: one, savingCurrent: payload("Two", "<p>Second.</p>")))
+
+        // Chapter two's text loads; its version list doesn't.
+        let versions = WritingDocumentPaths.versions(try chapterDirectory(two, under: root))
+        try? FileManager.default.removeItem(at: versions)
+        try FileManager.default.createDirectory(at: versions, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: versions.path)
+        let switched = await bridge.switchChapter(to: two, savingCurrent: payload("One", "<p>First.</p>"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: versions.path)
+        #expect(switched == nil)
+        #expect(bridge.chapterID == one)
+
+        await bridge.save(payload("One", "<p>First, edited.</p>"))
+        let second = try await store.loadChapter(workID: opened.work.id, chapterID: two)
+        #expect(second.bodyHTML == "<p>Second.</p>")
+        let first = try await store.loadChapter(workID: opened.work.id, chapterID: one)
+        #expect(first.bodyHTML == "<p>First, edited.</p>")
+
+        // Done tapped while a slow switch to chapter two ends: chapter one's screen still saves to chapter one.
+        _ = try #require(await bridge.switchChapter(to: two, savingCurrent: payload("One", "<p>First, edited.</p>")))
+        await bridge.save(payload("One", "<p>First, late.</p>"), chapterID: one)
+        let late = try await store.loadChapter(workID: opened.work.id, chapterID: one)
+        #expect(late.bodyHTML == "<p>First, late.</p>")
+        let untouched = try await store.loadChapter(workID: opened.work.id, chapterID: two)
+        #expect(untouched.bodyHTML == "<p>Second.</p>")
+        #expect(bridge.activeChapter?.id == two)
+    }
+
+    private func chapterDirectory(_ id: UUID, under root: URL) throws -> URL {
+        let all = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        return try #require(all.compactMap { $0 as? URL }.first { $0.lastPathComponent == id.uuidString })
+    }
+
+    /// Two opens of an AO3 work that has no id yet (the appearance task and Done) make one manuscript.
+    @Test func openingAnUnsavedAO3WorkTwiceMakesOneManuscript() async throws {
+        let root = URL.temporaryDirectory.appendingPathComponent(
+            "chapter-editor-one-open-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WritingDocumentStore(root: root, deviceID: "test-device")
+        let bridge = ChapterEditorDocumentBridge(store: store)
+        let target = ChapterEditorDocumentTarget.ao3Mirror(ao3WorkID: nil, ao3ChapterID: nil, isChapterOne: false)
+        let payload = ChapterEditorChapterPayload(
+            workTitle: "New Work", chapterTitle: "One", summary: "", notesBefore: "", notesAfter: "",
+            bodyHTML: "<p>Start.</p>", ao3ChapterID: nil, status: .local
+        )
+        async let first = bridge.open(target: target, initialPayload: payload)
+        async let second = bridge.open(target: target, initialPayload: payload)
+        _ = await (first, second)
+        _ = await bridge.open(target: target, initialPayload: payload) // and once more after they ended
+
+        let works = try await store.listWorks()
+        #expect(works.count == 1)
+        let work = try #require(works.first)
+        #expect(try await store.listChapters(workID: work.id).count == 1)
+    }
+
     @Test func documentBridgeMirrorsAO3ChapterAndSupportsAccountFreeManuscripts() async throws {
         let root = URL.temporaryDirectory.appendingPathComponent(
             "chapter-editor-bridge-\(UUID().uuidString)",

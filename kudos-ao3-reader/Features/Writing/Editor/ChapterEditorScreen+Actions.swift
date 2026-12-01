@@ -364,6 +364,10 @@ extension ChapterEditorScreen {
 
     @discardableResult
     func commitAndPersist(kind: WritingChapterSaveKind) async -> String {
+        await commitAndSave(kind: kind).html
+    }
+
+    private func commitAndSave(kind: WritingChapterSaveKind) async -> (html: String, saved: Bool) {
         metadataSaveTask?.cancel()
         let committedHTML: String
         if let session {
@@ -374,21 +378,72 @@ extension ChapterEditorScreen {
         } else {
             committedHTML = content
         }
-        await documentBridge.save(currentPayload(bodyOverride: committedHTML), kind: kind)
-        return committedHTML
+        let saved = await documentBridge.save(
+            currentPayload(bodyOverride: committedHTML), kind: kind, chapterID: ownChapterID
+        )
+        return (committedHTML, saved)
+    }
+
+    /// A local chapter's screen saves only to its own chapter, even while the bridge is moving to another.
+    private var ownChapterID: UUID? {
+        if case let .local(_, chapterID) = localDocumentTarget { return chapterID }
+        return nil
     }
 
     func persistLocalCopy(kind: WritingChapterSaveKind) async {
-        await documentBridge.save(currentPayload(), kind: kind)
+        await documentBridge.save(currentPayload(), kind: kind, chapterID: ownChapterID)
     }
 
     func commitAndClose(then action: (() -> Void)? = nil) {
-        guard !isClosing else { return }
-        isClosing = true
-        Task {
-            _ = await commitAndPersist(kind: .edit)
+        saveThenLeave {
+            isClosing = true
             dismiss()
             action?()
+        }
+    }
+
+    /// Saves this chapter, then leaves it (Done, or another chapter). A failed save stays and asks first:
+    /// leaving would lose the edit.
+    func saveThenLeave(_ leave: @escaping () -> Void) {
+        guard !isSavingToLeave, !isClosing else { return }
+        isSavingToLeave = true
+        Task {
+            // An AO3 chapter's local copy opens as the editor appears: wait for it, and try again if it failed.
+            await documentBridge.finishOpening()
+            if documentBridge.chapterID == nil { await openDocumentBridge() }
+            let saved = await commitAndSave(kind: .edit).saved
+            isSavingToLeave = false
+            if saved {
+                leave()
+            } else {
+                leaveAfterFailedSave = leave
+            }
+        }
+    }
+
+    var failedSaveMessage: String {
+        let consequence = "If you leave now, changes since the last save on this \(ThisDevice.name) may be lost."
+        guard let error = documentBridge.lastError else { return consequence }
+        return error + " " + consequence
+    }
+}
+
+/// A save before leaving failed: stay, or leave knowing what that costs. A modifier so `body` stays within the
+/// type checker.
+struct ChapterEditorFailedSaveAlert: ViewModifier {
+    @Binding var leave: (() -> Void)?
+    let message: String
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Couldn't save this chapter",
+            isPresented: Binding(get: { leave != nil }, set: { if !$0 { leave = nil } }),
+            presenting: leave
+        ) { leave in
+            Button("Leave Anyway", role: .destructive, action: leave)
+            Button("Keep Editing", role: .cancel) {}
+        } message: { _ in
+            Text(message)
         }
     }
 }

@@ -14,6 +14,8 @@ struct ContentView: View {
     @Namespace private var speechPlayerZoom
     /// The work the mini player opened, shown over the current tab.
     @State private var speechReaderWork: SavedWork?
+    /// True until the cover has finished closing: the tabs must not present a sheet it still holds.
+    @State private var readerCoverOnScreen = false
     #endif
     @Environment(\.scenePhase) private var scenePhase
     @State private var router = AppRouter()
@@ -69,7 +71,7 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var router = router
-        content
+        rootSheets(on: content, isHost: !readerCoverIsUp)
             // Readers under the link-landing sheet must not present or clear the
             // shared panel. The sheet itself opts back in.
             .environment(\.readerPanelSuppressed, router.isPresentingLinkedWork)
@@ -94,43 +96,6 @@ struct ContentView: View {
                 AccountView()
             }
             #endif
-            // AO3 website sheet is root-hosted so `router.open` never switches the
-            // user into Browse — Done returns them to the tab they left.
-            .sheet(isPresented: router.webBrowserPresentation, onDismiss: {
-                router.webBrowserDidDismiss()
-            }) {
-                AO3WebBrowserView()
-            }
-            .sheet(isPresented: Binding(
-                get: {
-                    router.isPresentingLinkedWork && !router.isPresentingAccount
-                        && router.canPresentLinkedWorkOverPanel && !showingBugReport
-                        && whatsNewEntries.isEmpty && externalImport.pendingImport == nil
-                        && !onboardingPresented.wrappedValue && !syncFolderOnboardingPresented.wrappedValue
-                },
-                set: { router.isPresentingLinkedWork = $0 }
-            ), onDismiss: {
-                router.linkedWorkDidDismiss()
-            }) {
-                if let link = router.pendingWorkLink {
-                    LinkedWorkLandingView(workID: link.id, chapterID: link.chapterID)
-                        .id(router.workLinkEpoch)
-                }
-            }
-            .sheet(isPresented: $router.isPresentingLinkedWorkLogin, onDismiss: {
-                router.linkedWorkLoginSheetDidDismiss(
-                    isLoggedIn: auth.isLoggedIn,
-                    sessionGeneration: auth.sessionGeneration
-                )
-            }) {
-                if let link = router.pendingLoginWorkLink {
-                    AO3LoginView(
-                        contextMessage: "Restricted work",
-                        contextURL: AO3Client.workURL(workID: link.id),
-                        contextDetail: BrowseBoardCopy.restrictedWorkMessage
-                    )
-                }
-            }
             #if DEBUG
             .overlay {
                 if DebugLaunchRoute.value == "comments" { CommentsDemoView() }
@@ -279,17 +244,6 @@ struct ContentView: View {
                 #endif
                 showingBugReport = true
             }
-            .sheet(isPresented: $showingBugReport) {
-                #if os(iOS)
-                BugReportView(screenshot: bugReportScreenshot)
-                    .environment(theme)
-                    .accentTint(theme.effectiveTint, on: theme.appTheme)
-                #else
-                BugReportView()
-                    .environment(theme)
-                    .accentTint(theme.effectiveTint, on: theme.appTheme)
-                #endif
-            }
             .newIdeaSheetPresenter(request: newIdeaRequest, theme: theme)
             .onAppear {
                 #if DEBUG
@@ -339,6 +293,83 @@ struct ContentView: View {
             }
         #endif
     }
+
+    /// The sheets an AO3 link or a shake opens from anywhere, presented by whichever is on top: the
+    /// tabs, or the reader the mini player opened over them. SwiftUI holds a root sheet back until
+    /// that cover closes, so a work link in the book looked dead.
+    @ViewBuilder
+    private func rootSheets(on view: some View, isHost: Bool) -> some View {
+        @Bindable var router = router
+        view
+            // AO3 website sheet is root-hosted so `router.open` never switches the
+            // user into Browse — Done returns them to the tab they left.
+            .sheet(isPresented: hosted(router.webBrowserPresentation, isHost), onDismiss: {
+                router.webBrowserDidDismiss()
+            }) {
+                AO3WebBrowserView()
+            }
+            .sheet(isPresented: Binding(
+                get: {
+                    isHost && router.isPresentingLinkedWork && !router.isPresentingAccount
+                        && router.canPresentLinkedWorkOverPanel && !showingBugReport
+                        && whatsNewEntries.isEmpty && externalImport.pendingImport == nil
+                        && !onboardingPresented.wrappedValue && !syncFolderOnboardingPresented.wrappedValue
+                },
+                set: { router.isPresentingLinkedWork = $0 }
+            ), onDismiss: {
+                router.linkedWorkDidDismiss()
+            }) {
+                if let link = router.pendingWorkLink {
+                    LinkedWorkLandingView(workID: link.id, chapterID: link.chapterID)
+                        .id(router.workLinkEpoch)
+                }
+            }
+            .sheet(isPresented: hosted($router.isPresentingLinkedWorkLogin, isHost), onDismiss: {
+                router.linkedWorkLoginSheetDidDismiss(
+                    isLoggedIn: auth.isLoggedIn,
+                    sessionGeneration: auth.sessionGeneration
+                )
+            }) {
+                if let link = router.pendingLoginWorkLink {
+                    AO3LoginView(
+                        contextMessage: "Restricted work",
+                        contextURL: AO3Client.workURL(workID: link.id),
+                        contextDetail: BrowseBoardCopy.restrictedWorkMessage
+                    )
+                }
+            }
+            .sheet(isPresented: hosted($showingBugReport, isHost)) {
+                #if os(iOS)
+                BugReportView(screenshot: bugReportScreenshot)
+                    .environment(theme)
+                    .accentTint(theme.effectiveTint, on: theme.appTheme)
+                #else
+                BugReportView()
+                    .environment(theme)
+                    .accentTint(theme.effectiveTint, on: theme.appTheme)
+                #endif
+            }
+    }
+
+    private func hosted(_ binding: Binding<Bool>, _ isHost: Bool) -> Binding<Bool> {
+        Binding(get: { isHost && binding.wrappedValue }, set: { binding.wrappedValue = $0 })
+    }
+
+    private var readerCoverIsUp: Bool {
+        #if os(iOS)
+        speechReaderWork != nil || readerCoverOnScreen
+        #else
+        false
+        #endif
+    }
+
+    #if os(iOS)
+    /// Something is about to show on the tabs underneath the reader cover.
+    private var opensUnderReaderCover: Bool {
+        router.pendingTagSearch != nil || router.pendingTagWorks != nil || router.pendingLibraryTag != nil
+            || router.isPresentingAccount || externalImport.pendingImport != nil || externalImport.notice != nil
+    }
+    #endif
 
     /// Presents onboarding until the user completes it (persisted via `@AppStorage`).
     private var onboardingPresented: Binding<Bool> {
@@ -471,16 +502,22 @@ struct ContentView: View {
         )
         // The mini player opens the reader over the current tab, growing out of the
         // player and shrinking back into it, as Music does (owner audit, 2026-11-30).
-        .fullScreenCover(item: $speechReaderWork) { work in
-            NavigationStack {
-                BookReaderView(work: work)
-            }
-            .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
+        .fullScreenCover(item: $speechReaderWork, onDismiss: { readerCoverOnScreen = false }) { work in
+            rootSheets(on: NavigationStack { BookReaderView(work: work) }, isHost: true)
+                .onAppear { readerCoverOnScreen = true }
+                .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
         }
-        // A tag or author link inside that reader navigates the tabs underneath:
-        // close the reader so the user sees where they went.
+        // A tag or author link inside that reader navigates the tabs underneath: close the
+        // reader so the user sees where they went. The tab may already be the selected one.
         .onChange(of: router.selection) { speechReaderWork = nil }
-        .onChange(of: router.authorProfileNavigationEpoch) { speechReaderWork = nil }
+        .onChange(of: router.authorProfileNavigationEpoch) {
+            // A linked work's own sheet pushes the author itself.
+            if !router.isPresentingLinkedWork { speechReaderWork = nil }
+        }
+        .onChange(of: opensUnderReaderCover) { _, opens in
+            if opens { speechReaderWork = nil }
+        }
+        .onChange(of: newIdeaRequest.requestID) { speechReaderWork = nil }
         .duoLayoutProbe()
         #else
         visionTabs
@@ -641,7 +678,7 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(SystemReadAloudBoardCopy.readerLabel(title: title, subtitle: subtitle))
-            .accessibilityHint("Opens the reader")
+            .accessibilityHint(concealed ? "Reveals the hidden work" : "Opens the reader")
 
             Button { speech.toggle(from: nil) } label: {
                 Image(systemName: speech.isPlaying ? "pause.fill" : "play.fill")
@@ -777,6 +814,11 @@ struct ContentView: View {
         descriptor.fetchLimit = 1
         guard let works = try? modelContext.fetch(descriptor), let work = works.first else {
             speech.tearDown()
+            return
+        }
+        // Re-hidden while it plays: the first tap reveals (asking for Face ID when that's on), like a blurred card.
+        guard !privacyGate.isConcealed(work, enabled: hideMature) else {
+            privacyGate.reveal(work)
             return
         }
         speechReaderWork = work

@@ -11,6 +11,8 @@ struct LinkedWorkLandingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AO3AuthService.self) private var auth
     @Environment(AppRouter.self) private var router
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
     @State private var path = NavigationPath()
     @State private var localWork: SavedWork?
     @State private var summary: AO3WorkSummary?
@@ -22,8 +24,12 @@ struct LinkedWorkLandingView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if let localWork {
+                if let localWork, gate.isConcealed(localWork, enabled: hideMature) {
+                    concealed { gate.reveal(localWork) }
+                } else if let localWork {
                     WorkDetailView(work: localWork, linkedChapterID: chapterID)
+                } else if let summary, gate.isConcealed(summary, enabled: hideMature) {
+                    concealed { gate.reveal(summary) }
                 } else if let summary {
                     WorkDetailView(remote: summary, linkedChapterID: chapterID)
                 } else if needsLogin {
@@ -109,6 +115,15 @@ struct LinkedWorkLandingView: View {
         }
         .onChange(of: auth.sessionGeneration) { _, _ in
             if needsLogin && auth.isLoggedIn { Task { await load() } }
+        }
+    }
+
+    /// A link names or opens a hidden work no more than a card does, until it is revealed.
+    private func concealed(_ reveal: @escaping () -> Void) -> some View {
+        ContentUnavailableView {
+            Label("Hidden mature work", systemImage: "eye.slash")
+        } actions: {
+            Button("Reveal", action: reveal)
         }
     }
 
