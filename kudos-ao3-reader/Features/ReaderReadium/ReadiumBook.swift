@@ -277,6 +277,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     func cancelPageBoxRemeasure() {
         pageBoxRemeasureTask?.cancel()
         pageBoxRemeasureTask = nil
+        speechBarTask?.cancel()
+        speechBarTask = nil
         pendingStandardLayoutTask?.cancel()
         pendingStandardLayoutTask = nil
         pendingStandardGeometry = nil
@@ -1508,7 +1510,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             viewHeight: height,
             safeTop: pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions),
             safeBottom: pageBoxGeometry.safeInsets.bottom,
-            reserve: speechBarHeight,
+            reserve: isPagedReadingMode ? speechBarHeight : 0,
             lineHeight: CGFloat(renderedLineHeightPoints),
             // The live horizontal gutter, so bottom breathing room tracks the
             // margin the reader is actually rendering with (Customize → Margins).
@@ -1844,6 +1846,7 @@ extension ReadiumBook {
         turnAtLastSpeechSeek = speechNavigation.userTurns
         jump { [weak self] in
             guard let self else { return }
+            await noteScrollBeforeSpeechSeek()
             let moved = await navigate(to: locator)
             if moved { await clearTopOfScroll() }
             speechNavigation.endJump(generation: generation)
@@ -1862,11 +1865,28 @@ extension ReadiumBook {
     }
 
     /// A scroll seek puts its target on the screen's top edge, under the status bar and
-    /// the island: the spoken line moves below them.
+    /// the island: the spoken line moves below them. Not when the seek moved nothing (its
+    /// quote wasn't found), nor at the end of the document, where the target is lower down
+    /// already, nor under the reader's finger.
     private func clearTopOfScroll() async {
-        guard !isPagedReadingMode, let navigator else { return }
+        guard !isPagedReadingMode, let navigator, !Self.hasActiveScrollGesture(in: navigator.view) else { return }
         let top = pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions) + Self.minimumBottomInset
-        _ = await navigator.evaluateJavaScript("window.scrollBy({ top: \(-top), behavior: 'instant' });")
+        _ = await navigator.evaluateJavaScript("""
+        (function () {
+          const before = window.kudosSpeechScrollY;
+          delete window.kudosSpeechScrollY;
+          const atEnd = window.scrollY + window.innerHeight >= document.scrollingElement.scrollHeight - 1;
+          if (atEnd || (before !== undefined && Math.abs(window.scrollY - before) < 1)) { return; }
+          window.scrollBy({ top: -\(top), behavior: 'instant' });
+        })();
+        """)
+    }
+
+    /// Where the document was, for `clearTopOfScroll`. A seek into another chapter finds
+    /// none, which counts as having moved.
+    private func noteScrollBeforeSpeechSeek() async {
+        guard !isPagedReadingMode, let navigator else { return }
+        _ = await navigator.evaluateJavaScript("window.kudosSpeechScrollY = window.scrollY;")
     }
 
     /// Read Aloud's bar comes or goes. A paged book lays its pages out again, and columns
@@ -1876,32 +1896,45 @@ extension ReadiumBook {
         guard shows != showsSpeechBar else { return }
         speechBarTask?.cancel()
         speechBarTask = nil
-        let pageStart = currentLocator
-        let turn = speechNavigation.userTurns
-        let followed = turn == turnAtLastSpeechSeek
+        guard navigator != nil, isPagedReadingMode else {
+            showsSpeechBar = shows
+            relayoutPageBox()
+            return
+        }
         showsSpeechBar = shows
-        relayoutPageBox()
-        guard navigator != nil, isPagedReadingMode else { return }
+        let turn = speechNavigation.userTurns
+        let followsVoice = shows || turn == turnAtLastSpeechSeek
         speechBarTask = Task { @MainActor [weak self] in
+            // Read before the page changes: a turn just made has not been reported yet.
+            let page = followsVoice ? nil : await self?.leadingEdgeOfPage()
+            guard let self, !Task.isCancelled else { return }
+            relayoutPageBox()
             // As long as Readium's own anchor waits for a quiet layout.
             try? await Task.sleep(for: .milliseconds(150))
-            guard let self, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
             speechBarTask = nil
             guard turn == speechNavigation.userTurns, !isLocatorIngestionBlocked else { return }
             if shows {
                 if let spoken = voice() { goForSpeech(to: spoken) }
-            } else if let place = followed ? voice() : pageStart.map(Self.leadingEdge) {
+            } else if let place = followsVoice ? voice() : page {
                 jump { [weak self] in _ = await self?.navigate(to: place) }
             }
         }
     }
 
-    /// The place alone: a quote or an element would go to where it starts, which can be
-    /// on the page before.
-    private static func leadingEdge(of page: Locator) -> Locator {
-        Locator(
-            href: page.href, mediaType: page.mediaType,
-            locations: Locator.Locations(progression: page.locations.progression)
+    /// Where the page on screen begins. The place alone: a quote or an element would go to
+    /// where it starts, which can be on the page before.
+    private func leadingEdgeOfPage() async -> Locator? {
+        guard let navigator, let page = currentLocator,
+              case let .success(value) = await navigator.evaluateJavaScript(
+                  "[readium.link.href, Math.abs(window.scrollX) / document.scrollingElement.scrollWidth]"
+              ),
+              let measured = value as? [Any], measured.count == 2,
+              let href = (measured[0] as? String).flatMap({ AnyURL(string: $0) }),
+              let progression = (measured[1] as? NSNumber)?.doubleValue, progression.isFinite
+        else { return nil }
+        return Locator(
+            href: href, mediaType: page.mediaType, locations: Locator.Locations(progression: progression)
         )
     }
 

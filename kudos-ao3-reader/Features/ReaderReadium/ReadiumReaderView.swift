@@ -730,6 +730,9 @@ struct ReadiumReaderView: View {
                         onFixPronunciation: { beginPronunciationCorrection() }
                     )
                     .ignoresSafeArea()
+                    // Scroll ends above Read Aloud's bar by being shorter: what Readium calls
+                    // the end of the work is then on screen, not behind the bar.
+                    .padding(.bottom, readingMode == .scroll ? book.speechBarHeight : 0)
                     if !book.hasPresentedFirstPage {
                         ReaderPageSkeletonFill(background: readerPageColors.background)
                             .transition(.opacity)
@@ -1508,10 +1511,17 @@ struct ReadiumReaderView: View {
         }
     }
 
+    /// The accent's ink, unless the paper is too close to it: a custom paper can be any
+    /// colour, the accent's own included. 3:1 is WCAG's floor for a control's glyph.
+    private func speechBarTint(_ tint: SwiftUI.Color) -> SwiftUI.Color {
+        let ink = readerTheme.accentInk(for: tint)
+        return ink.contrastRatio(on: readerPageColors.background) >= 3 ? ink : readerPageColors.text
+    }
+
     private func speechMiniPlayer(tint: SwiftUI.Color) -> some View {
         ReaderSpeechMiniPlayer(
             controller: speech,
-            tint: readerTheme.accentInk(for: tint),
+            tint: speechBarTint(tint),
             onStop: { stopReadingAloud() },
             onSkipBack: { handleSpeechSkipBack() },
             onSkipForward: { handleSpeechSkipForward() },
