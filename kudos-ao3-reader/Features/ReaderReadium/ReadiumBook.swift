@@ -1846,9 +1846,9 @@ extension ReadiumBook {
         turnAtLastSpeechSeek = speechNavigation.userTurns
         jump { [weak self] in
             guard let self else { return }
-            await noteScrollBeforeSpeechSeek()
+            let before = await scrollPlace()
             let moved = await navigate(to: locator)
-            if moved { await clearTopOfScroll() }
+            if moved, generation == speechNavigation.generation { await clearTopOfScroll(from: before) }
             speechNavigation.endJump(generation: generation)
             guard moved else {
                 missedSpeechTarget = locator
@@ -1868,75 +1868,113 @@ extension ReadiumBook {
     /// the island: the spoken line moves below them. Not when the seek moved nothing (its
     /// quote wasn't found), nor at the end of the document, where the target is lower down
     /// already, nor under the reader's finger.
-    private func clearTopOfScroll() async {
+    private func clearTopOfScroll(from before: String?) async {
         guard !isPagedReadingMode, let navigator, !Self.hasActiveScrollGesture(in: navigator.view) else { return }
         let top = pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions) + Self.minimumBottomInset
         _ = await navigator.evaluateJavaScript("""
         (function () {
-          const before = window.kudosSpeechScrollY;
-          delete window.kudosSpeechScrollY;
+          const [page, y] = \(before ?? "[]");
+          const stayed = page === location.href + performance.timeOrigin && Math.abs(window.scrollY - y) < 1;
           const atEnd = window.scrollY + window.innerHeight >= document.scrollingElement.scrollHeight - 1;
-          if (atEnd || (before !== undefined && Math.abs(window.scrollY - before) < 1)) { return; }
+          if (stayed || atEnd) { return; }
           window.scrollBy({ top: -\(top), behavior: 'instant' });
         })();
         """)
     }
 
-    /// Where the document was, for `clearTopOfScroll`. A seek into another chapter finds
-    /// none, which counts as having moved.
-    private func noteScrollBeforeSpeechSeek() async {
-        guard !isPagedReadingMode, let navigator else { return }
-        _ = await navigator.evaluateJavaScript("window.kudosSpeechScrollY = window.scrollY;")
+    /// The document on screen and how far down it is, as JSON, for `clearTopOfScroll`.
+    private func scrollPlace() async -> String? {
+        guard !isPagedReadingMode, let navigator,
+              case let .success(place) = await navigator.evaluateJavaScript(
+                  "JSON.stringify([location.href + performance.timeOrigin, window.scrollY])"
+              )
+        else { return nil }
+        return place as? String
     }
 
     /// Read Aloud's bar comes or goes. A paged book lays its pages out again, and columns
     /// keep their offset, not their text: the page goes back to the voice, or, if the
-    /// reader has turned away from it, to where the page began. Scroll keeps its place.
+    /// reader has turned away from it, to the text the page began with. Scroll keeps its place.
     func setShowsSpeechBar(_ shows: Bool, voice: @escaping @MainActor () -> Locator?) {
         guard shows != showsSpeechBar else { return }
         speechBarTask?.cancel()
-        speechBarTask = nil
-        guard navigator != nil, isPagedReadingMode else {
-            showsSpeechBar = shows
+        showsSpeechBar = shows
+        guard let navigator, isPagedReadingMode else {
             relayoutPageBox()
+            speechBarTask = Task { @MainActor [weak navigator] in
+                // Readium works out what is on screen when it scrolls, not when its view
+                // gets shorter: the end of the chapter may have gone below the bar.
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                _ = await navigator?.evaluateJavaScript("window.dispatchEvent(new Event('scroll'));")
+            }
             return
         }
-        showsSpeechBar = shows
         let turn = speechNavigation.userTurns
         let followsVoice = shows || turn == turnAtLastSpeechSeek
         speechBarTask = Task { @MainActor [weak self] in
             // Read before the page changes: a turn just made has not been reported yet.
-            let page = followsVoice ? nil : await self?.leadingEdgeOfPage()
+            if !followsVoice { _ = await navigator.evaluateJavaScript(Self.notePageStartScript) }
             guard let self, !Task.isCancelled else { return }
             relayoutPageBox()
-            // As long as Readium's own anchor waits for a quiet layout.
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
+            // As long as Readium's own anchor waits for a quiet layout, and then for a
+            // seek under way: Readium turns a second one away.
+            repeat {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, turn == speechNavigation.userTurns, !isLocatorIngestionBlocked
+                else { return }
+            } while !shows && hasSpeechJumpInFlight
             speechBarTask = nil
-            guard turn == speechNavigation.userTurns, !isLocatorIngestionBlocked else { return }
-            if shows {
-                if let spoken = voice() { goForSpeech(to: spoken) }
-            } else if let place = followsVoice ? voice() : page {
-                jump { [weak self] in _ = await self?.navigate(to: place) }
+            if !followsVoice {
+                jump { _ = await navigator.evaluateJavaScript(Self.showPageStartScript) }
+            } else if let spoken = voice() {
+                if shows {
+                    goForSpeech(to: spoken)
+                } else {
+                    jump { [weak self] in _ = await self?.navigate(to: spoken) }
+                }
             }
         }
     }
 
-    /// Where the page on screen begins. The place alone: a quote or an element would go to
-    /// where it starts, which can be on the page before.
-    private func leadingEdgeOfPage() async -> Locator? {
-        guard let navigator, let page = currentLocator,
-              case let .success(value) = await navigator.evaluateJavaScript(
-                  "[readium.link.href, Math.abs(window.scrollX) / document.scrollingElement.scrollWidth]"
-              ),
-              let measured = value as? [Any], measured.count == 2,
-              let href = (measured[0] as? String).flatMap({ AnyURL(string: $0) }),
-              let progression = (measured[1] as? NSNumber)?.doubleValue, progression.isFinite
-        else { return nil }
-        return Locator(
-            href: href, mediaType: page.mediaType, locations: Locator.Locations(progression: progression)
-        )
-    }
+    /// Keeps the first character (or picture) on the page as a live range, which the new
+    /// layout moves. A share of the chapter would not do: its last page is never full, and
+    /// the end-of-chapter card has pages of its own.
+    private static let notePageStartScript = """
+    (function () {
+      const range = document.createRange();
+      const isOnPage = () => [...range.getClientRects()].some((rect) => {
+        const middle = rect.left + rect.width / 2;
+        return rect.width > 0 && middle >= 0 && middle < window.innerWidth;
+      });
+      const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      delete window.kudosPageStart;
+      for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+        const isText = node.nodeType === Node.TEXT_NODE;
+        if (!isText && !/^(img|svg)$/i.test(node.localName)) { continue; }
+        range.selectNode(node);
+        if (!isOnPage()) { continue; }
+        for (let i = 0; isText && i < node.length; i++) {
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          if (/\\S/.test(node.data[i]) && isOnPage()) { break; }
+        }
+        window.kudosPageStart = range;
+        return;
+      }
+    })();
+    """
+
+    private static let showPageStartScript = """
+    (function () {
+      const range = window.kudosPageStart;
+      delete window.kudosPageStart;
+      if (!range) { return; }
+      const rect = range.getBoundingClientRect();
+      const page = Math.floor((window.scrollX + rect.left + rect.width / 2) / window.innerWidth);
+      document.scrollingElement.scrollTo({ left: page * window.innerWidth, behavior: 'instant' });
+    })();
+    """
 
     fileprivate func navigate(to locator: Locator) async -> Bool {
         #if DEBUG

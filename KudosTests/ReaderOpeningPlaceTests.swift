@@ -15,9 +15,13 @@ import UIKit
 struct ReaderOpeningPlaceTests {
     private static let paragraphs = 600
 
-    private static let epub: URL = {
+    private static let epub = epub(paragraphs: paragraphs, sentences: 12)
+    /// A few pages a chapter, so the end-of-chapter card is a good part of it.
+    private static let shortEPUB = epub(paragraphs: 160, sentences: 1)
+
+    private static func epub(paragraphs: Int, sentences: Int) -> URL {
         let body = (0 ..< paragraphs).map { index in
-            "<p id=\"p\(index)\">Marker\(index)x. " + String(repeating: "The rain kept on over the harbour. ", count: 12) + "</p>"
+            "<p id=\"p\(index)\">Marker\(index)x. " + String(repeating: "The rain kept on over the harbour. ", count: sentences) + "</p>"
         }.joined(separator: "\n")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("opening-place-\(UUID().uuidString).epub")
         let data = try? EPUBBuilder.archive(
@@ -26,19 +30,21 @@ struct ReaderOpeningPlaceTests {
         )
         try? data?.write(to: url)
         return url
-    }()
+    }
 
     /// Opens the second chapter at `locations`, does `then`, and returns every
     /// place reported until the reports have been quiet for a second.
     private func reports(
         scroll: Bool,
         twoPages: Bool = false,
+        epub: URL = Self.epub,
+        chapterEnd: ReaderChapterEndWorkContext? = nil,
         text: Locator.Text = Locator.Text(),
         locations: Locator.Locations,
         with: ((ReadiumBook) async throws -> Void)? = nil,
         then: ((EPUBNavigatorViewController, EPUBPreferences) async throws -> Void)? = nil
     ) async throws -> [Locator] {
-        let publication = try await ReadiumPublicationLoader.openEPUB(at: Self.epub, chapterEnd: nil)
+        let publication = try await ReadiumPublicationLoader.openEPUB(at: epub, chapterEnd: chapterEnd)
         let locator = Locator(
             href: publication.readingOrder[1].url(),
             mediaType: .xhtml,
@@ -57,12 +63,13 @@ struct ReaderOpeningPlaceTests {
             twoPageSpread: twoPages
         )
         await book.open(
-            fileURL: Self.epub,
+            fileURL: epub,
             initialLocator: locator,
             config: EPUBNavigatorViewController.Configuration(
                 preferences: preferences,
                 readiumCSSRSProperties: ReadiumReaderStyleMapper.readingSystemProperties
-            )
+            ),
+            chapterEnd: chapterEnd
         )
         let navigator = try #require(book.navigator)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
@@ -232,6 +239,91 @@ struct ReaderOpeningPlaceTests {
         )
         #expect(heights == [ReadiumBook.speechBarHeight(safeBottom: 0), 0])
         expectPlace(places, at: 0.64, scroll ? "scroll" : "paged")
+    }
+
+    /// Stop, away from the voice, keeps the text that began the page, in a chapter whose
+    /// end-of-chapter card is pages of its own and on the card itself.
+    @Test func stoppingReadAloudKeepsThePageInAChapterWithAnEndCard() async throws {
+        let onPage = """
+        (function () {
+          const range = document.createRange();
+          const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          const texts = [];
+          while (nodes.nextNode()) {
+            range.selectNodeContents(nodes.currentNode);
+            const shows = [...range.getClientRects()].some((rect) =>
+              rect.width > 0 && rect.left + rect.width / 2 >= 0 && rect.left + rect.width / 2 < innerWidth);
+            if (shows && nodes.currentNode.data.trim()) { texts.push(nodes.currentNode.data.trim()); }
+          }
+          return texts;
+        })();
+        """
+        _ = try await reports(
+            scroll: false,
+            epub: Self.shortEPUB,
+            chapterEnd: ReaderChapterEndWorkContext(
+                chapterWordCounts: [960, 960, 960],
+                totalChapters: 3,
+                postedChapters: 3,
+                isComplete: true,
+                showsAO3Actions: true,
+                kudosState: ReaderChapterEndKudosState(isGiven: false)
+            ),
+            locations: Locator.Locations(progression: 0),
+            with: { book in
+                let navigator = try #require(book.navigator)
+                while navigator.viewport == nil { try await Task.sleep(for: .milliseconds(50)) }
+                try await Task.sleep(for: .seconds(1))
+                let chapter = try #require(book.currentLocator)
+                for target in ["p40", "p90", "p125", "p159", ReaderChapterEndHTML.anchorID] {
+                    book.setShowsSpeechBar(true) { nil }
+                    try await Task.sleep(for: .milliseconds(600))
+                    let place = Locator(
+                        href: chapter.href, mediaType: .xhtml, locations: Locator.Locations(fragments: [target])
+                    )
+                    #expect(await navigator.go(to: place))
+                    if target == ReaderChapterEndHTML.anchorID {
+                        _ = await navigator.goForward(options: NavigatorGoOptions())
+                    }
+                    try await Task.sleep(for: .milliseconds(600))
+                    let before = try #require(await navigator.evaluateJavaScript(onPage).get() as? [String])
+                    let first = try #require(before.first)
+                    book.setShowsSpeechBar(false) { nil }
+                    try await Task.sleep(for: .seconds(1))
+                    let after = try #require(await navigator.evaluateJavaScript(onPage).get() as? [String])
+                    #expect(after.contains(first), "\(target): began at \(first), now \(after.first ?? "") to \(after.last ?? "")")
+                }
+            }
+        )
+    }
+
+    /// Readium turns a seek away while another runs: Stop's comes after it.
+    @Test func stoppingReadAloudWaitsForASeekUnderWay() async throws {
+        _ = try await reports(
+            scroll: false, locations: Locator.Locations(progression: 0.64),
+            with: { book in
+                for _ in 0 ..< 100 where book.currentLocator?.locations.progression ?? 0 < 0.5 {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                let page = try #require(book.currentLocator)
+                let heard = locator(like: page, at: 0.65), stopped = locator(like: page, at: 0.66)
+                var asked: [Locator] = []
+                var isSeeking = true
+                book.testGoToLocator = { place in
+                    asked.append(place)
+                    while asked.count == 1, isSeeking { try? await Task.sleep(for: .milliseconds(10)) }
+                    return true
+                }
+                book.setShowsSpeechBar(true) { nil }
+                book.goForSpeech(to: heard)
+                book.setShowsSpeechBar(false) { stopped }
+                try await Task.sleep(for: .milliseconds(700))
+                #expect(asked == [heard])
+                isSeeking = false
+                try await Task.sleep(for: .milliseconds(700))
+                #expect(asked == [heard, stopped])
+            }
+        )
     }
 }
 #endif
