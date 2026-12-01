@@ -235,6 +235,16 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     @ObservationIgnored private var pendingStandardGeometry: PendingStandardGeometry?
     var pageBoxChromeSafeBottom: CGFloat { pageBoxGeometry.safeInsets.bottom }
 
+    /// Read Aloud's bar is up: the page ends above it.
+    private(set) var showsSpeechBar = false
+    @ObservationIgnored private var speechBarTask: Task<Void, Never>?
+    @ObservationIgnored private var turnAtLastSpeechSeek: Int?
+    /// A row of 44 pt buttons and a little air.
+    nonisolated static let speechBarRowHeight: CGFloat = 48
+    var speechBarHeight: CGFloat {
+        showsSpeechBar ? Self.speechBarHeight(safeBottom: pageBoxChromeSafeBottom) : 0
+    }
+
     @ObservationIgnored private(set) var pageBoxRemeasureTask: Task<Void, Never>?
 
     /// Called by the peel host for layout and safe-area changes, including a
@@ -1498,6 +1508,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             viewHeight: height,
             safeTop: pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions),
             safeBottom: pageBoxGeometry.safeInsets.bottom,
+            reserve: speechBarHeight,
             lineHeight: CGFloat(renderedLineHeightPoints),
             // The live horizontal gutter, so bottom breathing room tracks the
             // margin the reader is actually rendering with (Customize → Margins).
@@ -1539,12 +1550,14 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// - `top` = full `safeTop` (island / status) — first ink at content inset.
     /// - `bottom` ≥ `max(minimumEdge, safeBottom)` plus line remainder so the
     ///   band `viewHeight − top − bottom` is a whole number of `lineHeight`s.
+    /// - `reserve` is what stands at the foot of the page (Read Aloud's bar).
     /// - Customize **pageMargins are horizontal** in Readium CSS and are
     ///   intentionally **not** part of this vertical formula.
     nonisolated static func pageBoxContentInsets(
         viewHeight: CGFloat,
         safeTop: CGFloat,
         safeBottom: CGFloat,
+        reserve: CGFloat = 0,
         lineHeight: CGFloat,
         sideMargin: CGFloat = CGFloat(ReaderTextStyle.defaultMargin),
         minimumEdge: CGFloat = minimumBottomInset,
@@ -1560,7 +1573,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         // home indicator is fine — it is a thin translucent bar, not a bezel, and
         // this is what Books does — so the safe area is a *ceiling* here, not a
         // floor.
-        let bottom = max(minimumEdge, min(safeBottom, sideMargin))
+        let bottom = max(minimumEdge, min(safeBottom, sideMargin), reserve > 0 ? reserve + minimumEdge : 0)
         let top = max(0, safeTop)
         let availableForText = viewHeight - top - bottom
         // Scrolled mode has no page box to fit lines into — text runs continuously,
@@ -1586,6 +1599,11 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         // so it is its own change rather than a tweak here.
         let remainder = availableForText.truncatingRemainder(dividingBy: lineHeight)
         return (top, bottom + remainder)
+    }
+
+    /// Read Aloud's bar: the row, and the home indicator's strip less the air above the row.
+    nonisolated static func speechBarHeight(safeBottom: CGFloat) -> CGFloat {
+        speechBarRowHeight + max(minimumBottomInset, safeBottom - 10)
     }
 
     /// Legacy name kept for existing page-box tests. Bottom snap with
@@ -1698,6 +1716,12 @@ extension ReadiumBook {
             pageBoxGeometry = next
         }
         guard layoutChanged else { return }
+        relayoutPageBox()
+    }
+
+    /// The page box changed: the spreads take the new insets now, the page bar measures
+    /// once they are quiet.
+    fileprivate func relayoutPageBox() {
         // The page lays out again: a turn attempt begun before it no longer counts.
         invalidatePendingTurnAttribution()
         pageBoxRemeasureTask?.cancel()
@@ -1817,9 +1841,11 @@ extension ReadiumBook {
     /// flushes until the navigator settles onto its chapter or the user navigates.
     func goForSpeech(to locator: Locator) {
         let generation = speechNavigation.beginJump(to: locator, currentLocator: currentLocator)
+        turnAtLastSpeechSeek = speechNavigation.userTurns
         jump { [weak self] in
             guard let self else { return }
             let moved = await navigate(to: locator)
+            if moved { await clearTopOfScroll() }
             speechNavigation.endJump(generation: generation)
             guard moved else {
                 missedSpeechTarget = locator
@@ -1833,6 +1859,50 @@ extension ReadiumBook {
                 goForSpeech(to: missed)
             }
         }
+    }
+
+    /// A scroll seek puts its target on the screen's top edge, under the status bar and
+    /// the island: the spoken line moves below them.
+    private func clearTopOfScroll() async {
+        guard !isPagedReadingMode, let navigator else { return }
+        let top = pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions) + Self.minimumBottomInset
+        _ = await navigator.evaluateJavaScript("window.scrollBy({ top: \(-top), behavior: 'instant' });")
+    }
+
+    /// Read Aloud's bar comes or goes. A paged book lays its pages out again, and columns
+    /// keep their offset, not their text: the page goes back to the voice, or, if the
+    /// reader has turned away from it, to where the page began. Scroll keeps its place.
+    func setShowsSpeechBar(_ shows: Bool, voice: @escaping @MainActor () -> Locator?) {
+        guard shows != showsSpeechBar else { return }
+        speechBarTask?.cancel()
+        speechBarTask = nil
+        let pageStart = currentLocator
+        let turn = speechNavigation.userTurns
+        let followed = turn == turnAtLastSpeechSeek
+        showsSpeechBar = shows
+        relayoutPageBox()
+        guard navigator != nil, isPagedReadingMode else { return }
+        speechBarTask = Task { @MainActor [weak self] in
+            // As long as Readium's own anchor waits for a quiet layout.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let self, !Task.isCancelled else { return }
+            speechBarTask = nil
+            guard turn == speechNavigation.userTurns, !isLocatorIngestionBlocked else { return }
+            if shows {
+                if let spoken = voice() { goForSpeech(to: spoken) }
+            } else if let place = followed ? voice() : pageStart.map(Self.leadingEdge) {
+                jump { [weak self] in _ = await self?.navigate(to: place) }
+            }
+        }
+    }
+
+    /// The place alone: a quote or an element would go to where it starts, which can be
+    /// on the page before.
+    private static func leadingEdge(of page: Locator) -> Locator {
+        Locator(
+            href: page.href, mediaType: page.mediaType,
+            locations: Locator.Locations(progression: page.locations.progression)
+        )
     }
 
     fileprivate func navigate(to locator: Locator) async -> Bool {

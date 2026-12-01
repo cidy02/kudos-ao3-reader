@@ -475,6 +475,9 @@ struct ReadiumReaderView: View {
             // hide once the first page paints. Not dropped under Reduce Motion.
             .animation(ReaderChromeAutoHide.fade, value: hidesStatusBar)
             .animation(unlessReduced: .easeInOut(duration: 0.25), value: speech.isSessionActive)
+            .onChange(of: speech.isSessionActive, initial: true) { _, active in
+                book.setShowsSpeechBar(active) { speech.resumeLocator }
+            }
             // Readium's WebView swallows the system edge-swipe; add our own.
             .edgeSwipeToGoBack { dismissReader() }
             .task(id: bookLoadToken) {
@@ -1235,6 +1238,10 @@ struct ReadiumReaderView: View {
                 // (the rail stands in the system bar's column). Bottom bar sits
                 // under the settings scrim so it dims and stays inert while open.
                 .overlay(alignment: .bottom) { duoBottomLayer }
+                // Over the end card's full-bleed backdrop, under the settings scrim.
+                .overlay(alignment: .bottom) {
+                    speechBarLayer.padding(book.pageBoxGeometry.horizontalInsets(in: layoutDirection))
+                }
                 .overlay {
                     duoSettingsScrimLayer.animation(ReaderChromeAutoHide.fade, value: showsDuoSettingsPanel)
                 }
@@ -1335,43 +1342,32 @@ struct ReadiumReaderView: View {
 
     /// Bottom chrome stack:
     /// - **Chrome up, at the end of the work:** the end card, in place of the position card
-    ///   (with the mini player above it while speech is active)
-    /// - **Chrome up + speech:** colour bar (optional) + position card with mini player inside
-    /// - **Chrome down + speech:** mini player alone (decoupled; seek card hidden)
-    /// - **Chrome up, no speech:** position card only
-    /// - **Chrome down, no speech:** empty (the end card hides with the chrome, so a
-    ///   tap on the text never leaves it covering the closing lines)
+    /// - **Chrome up:** colour bar (optional) + position card
+    /// - **Chrome down:** empty (the end card hides with the chrome, so a tap on the text
+    ///   never leaves it covering the closing lines)
+    ///
+    /// Read Aloud's bar is not part of it (`speechBarLayer`): the stack stands above the bar.
     ///
     /// Colour bar lives in this VStack (not a magic `+ 88` offset) so it always
     /// clears the card cleanly.
     /// `left` / `right` are physical insets from the host's edges.
     @ViewBuilder
     private func bottomChromeLayer(left: CGFloat, right: CGFloat) -> some View {
-        let speechActive = speech.isSessionActive
         let atEnd = book.isAtPublicationEnd
         VStack(spacing: 10) {
             highlightColorBar
             // Every glass/material chrome surface stays mounted while its mode
-            // (`atEnd` / `speechActive`) holds and fades via opacity — removing
+            // (`atEnd`) holds and fades via opacity — removing
             // a `.glassEffect` or `.regularMaterial` view on `chromeVisible`
             // skips its fade and snaps in one frame (T-562b / fix1).
             ZStack(alignment: .bottom) {
-                if speechActive {
-                    standaloneMiniPlayer
-                        .opacity(chromeVisible ? 0 : 1)
-                        .allowsHitTesting(!chromeVisible)
-                        .accessibilityHidden(chromeVisible)
-                }
                 if atEnd {
-                    VStack(spacing: 10) {
-                        if speechActive { standaloneMiniPlayer }
-                        endOfWorkCard
-                    }
-                    .opacity(chromeVisible ? 1 : 0)
-                    .allowsHitTesting(chromeVisible)
-                    .accessibilityHidden(!chromeVisible)
+                    endOfWorkCard
+                        .opacity(chromeVisible ? 1 : 0)
+                        .allowsHitTesting(chromeVisible)
+                        .accessibilityHidden(!chromeVisible)
                 } else {
-                    positionCard(includeMiniPlayer: speechActive)
+                    positionCard
                         .opacity(chromeVisible ? 1 : 0)
                         .allowsHitTesting(chromeVisible)
                         .accessibilityHidden(!chromeVisible)
@@ -1381,7 +1377,7 @@ struct ReadiumReaderView: View {
         .padding(.top, atEnd ? 18 : 0)
         .padding(.leading, layoutDirection == .leftToRight ? left : right)
         .padding(.trailing, layoutDirection == .leftToRight ? right : left)
-        .padding(.bottom, book.pageBoxChromeSafeBottom + Self.chromeInset)
+        .padding(.bottom, max(book.pageBoxChromeSafeBottom, book.speechBarHeight) + Self.chromeInset)
         .background {
             if atEnd {
                 readerPageColors.background
@@ -1394,7 +1390,7 @@ struct ReadiumReaderView: View {
         // not reach in here, which is why the bars used to snap (T-562b). Keep
         // below `.background` so the end-of-work backdrop fades with the card.
         .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
-        .allowsHitTesting(chromeVisible || speechActive || colorBarAnnotationID != nil)
+        .allowsHitTesting(chromeVisible || colorBarAnnotationID != nil)
     }
 
     /// Subscribed state for this work under the current sign-in, or nil when not known.
@@ -1471,12 +1467,45 @@ struct ReadiumReaderView: View {
         }
     }
 
-    /// Mini player in its own glass when chrome is dismissed mid-TTS.
-    private var standaloneMiniPlayer: some View {
+    /// Read Aloud's bar, for as long as a session runs: controls shown or hidden, it stays
+    /// where it is, on the page's own colour, and the page ends above it.
+    private func speechBar(left: CGFloat, right: CGFloat) -> some View {
         speechMiniPlayer(tint: themeManager.effectiveTint)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
+            .frame(maxWidth: Self.speechBarMaxWidth)
+            .frame(maxWidth: .infinity)
+            .frame(height: ReadiumBook.speechBarRowHeight)
+            .padding(.leading, layoutDirection == .leftToRight ? left : right)
+            .padding(.trailing, layoutDirection == .leftToRight ? right : left)
+            .padding(.bottom, max(0, book.speechBarHeight - ReadiumBook.speechBarRowHeight))
+            .background(readerPageColors.background)
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(height: 0.5)
+            }
+            .environment(\.colorScheme, readerPageColors.colorScheme)
+    }
+
+    /// The controls stay under the thumbs on a wide screen.
+    private static let speechBarMaxWidth: CGFloat = 520
+
+    @ViewBuilder
+    private var speechBarLayer: some View {
+        if speech.isSessionActive {
+            Group {
+                if chromeLayout == .standard {
+                    speechBar(left: Self.chromeInset, right: Self.chromeInset)
+                } else {
+                    // Where the Duo's position bar stands, clear of the fold; the layer is
+                    // inside the page's own side insets.
+                    speechBar(
+                        left: max(0, duoPlacement.barLeft - book.pageBoxGeometry.safeInsets.left),
+                        right: max(0, duoPlacement.barRight - book.pageBoxGeometry.safeInsets.right)
+                    )
+                }
+            }
+            .transition(.opacity)
+        }
     }
 
     private func speechMiniPlayer(tint: SwiftUI.Color) -> some View {
@@ -1489,22 +1518,19 @@ struct ReadiumReaderView: View {
             onSeekHoldStart: { forward in handleSpeechSeekHoldStart(forward: forward) },
             onSeekHoldTick: { forward in handleSpeechSeekHoldTick(forward: forward) },
             onSeekHoldEnd: { handleSpeechSeekHoldEnd() },
-            // Empty areas of the strip (caption, waveform, gutters) show chrome —
-            // same idea as tapping the page when only the mini player is up.
+            // Empty areas of the bar show chrome, as tapping the page does.
             onBackgroundTap: { book.setChromeHidden(false) },
             onOpenSettings: { showingSpeechSettings = true }
         )
     }
 
-    /// Position card; when `includeMiniPlayer` the TTS strip sits above a
-    /// hairline separator inside the same glass surface. While the EPUB is
-    /// still opening (or before the first locator), show a glass skeleton so
-    /// the bottom chrome occupies its final layout immediately.
+    /// Position card. While the EPUB is still opening (or before the first locator),
+    /// show a glass skeleton so the bottom chrome occupies its final layout immediately.
     @ViewBuilder
-    private func positionCard(includeMiniPlayer: Bool) -> some View {
+    private var positionCard: some View {
         Group {
             if let summary = positionSummary {
-                positionCardContent(summary: summary, includeMiniPlayer: includeMiniPlayer)
+                positionCardContent(summary: summary)
             } else {
                 ReaderPositionCardSkeleton()
             }
@@ -1512,10 +1538,7 @@ struct ReadiumReaderView: View {
     }
 
     @ViewBuilder
-    private func positionCardContent(
-        summary: ReaderPositionSummary,
-        includeMiniPlayer: Bool
-    ) -> some View {
+    private func positionCardContent(summary: ReaderPositionSummary) -> some View {
         let tint = themeManager.effectiveTint
         // Always use readingPosition for both page and pageCount so we never mix
         // visual swipe pages (e.g. 95) with Readium ~1 KB chapter positions (e.g. 10).
@@ -1562,41 +1585,20 @@ struct ReadiumReaderView: View {
         // Until swipe-scale measure is ready: page=0 signals "Page …" (not 1 of 1).
         let cardPage = pageReady ? displayPage : 0
         let cardPageCount = pageReady ? pageCount : 0
-        Group {
-            if includeMiniPlayer {
-                ReaderPositionCard(
-                    page: cardPage,
-                    pageCount: cardPageCount,
-                    chapterRemainingMinutes: chapterRemainingMinutes,
-                    workLine: summary.workLine,
-                    tint: tint,
-                    sliderValue: scrubBinding,
-                    sliderEnabled: sliderEnabled,
-                    scrubOrigin: sliderScrubOrigin,
-                    scrubValuesEmphasized: scrubValuesEmphasized,
-                    compact: compactPositionBar(summary),
-                    animatesNumericChanges: !suppressCardNumericAnimation,
-                    onEditingChanged: handleSliderEditingChanged
-                ) {
-                    speechMiniPlayer(tint: tint)
-                }
-            } else {
-                ReaderPositionCard(
-                    page: cardPage,
-                    pageCount: cardPageCount,
-                    chapterRemainingMinutes: chapterRemainingMinutes,
-                    workLine: summary.workLine,
-                    tint: tint,
-                    sliderValue: scrubBinding,
-                    sliderEnabled: sliderEnabled,
-                    scrubOrigin: sliderScrubOrigin,
-                    scrubValuesEmphasized: scrubValuesEmphasized,
-                    compact: compactPositionBar(summary),
-                    animatesNumericChanges: !suppressCardNumericAnimation,
-                    onEditingChanged: handleSliderEditingChanged
-                )
-            }
-        }
+        ReaderPositionCard(
+            page: cardPage,
+            pageCount: cardPageCount,
+            chapterRemainingMinutes: chapterRemainingMinutes,
+            workLine: summary.workLine,
+            tint: tint,
+            sliderValue: scrubBinding,
+            sliderEnabled: sliderEnabled,
+            scrubOrigin: sliderScrubOrigin,
+            scrubValuesEmphasized: scrubValuesEmphasized,
+            compact: compactPositionBar(summary),
+            animatesNumericChanges: !suppressCardNumericAnimation,
+            onEditingChanged: handleSliderEditingChanged
+        )
         // Selection ticks only while scrubbing (trigger is 0 when not editing).
         .sensoryFeedback(.selection, trigger: scrubPreviewPage(pageCount: pageCount))
     }

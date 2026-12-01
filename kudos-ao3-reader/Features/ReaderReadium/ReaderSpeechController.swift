@@ -2094,12 +2094,9 @@ final class ReaderSpeechController {
 
 }
 
-/// The read-aloud transport strip. When chrome is up it sits *inside*
-/// `ReaderPositionCard`; when chrome is dismissed mid-session it is shown alone
-/// in its own glass surface so transport stays reachable.
-///
-/// Layout: system `waveform` (left) · centered `<<` / play-pause / `>>` · stop
-/// (right); spoken caption on a second row underneath.
+/// Read Aloud's bar at the foot of the reader: system `waveform` (left) · centered
+/// `<<` / play-pause / `>>` · stop (right). The page ends above it (`speechBarHeight`),
+/// so it never stands on the text; the words being spoken are marked on the page itself.
 ///
 /// Skip controls follow Apple Music: tap `<<` restarts the chapter (or previous
 /// when near the start), tap `>>` goes to the next chapter, hold either seeks
@@ -2116,8 +2113,7 @@ struct ReaderSpeechMiniPlayer: View {
     let onSeekHoldStart: (_ forward: Bool) -> Void
     let onSeekHoldTick: (_ forward: Bool) -> Void
     let onSeekHoldEnd: () -> Void
-    /// Tap on non-control chrome (caption, waveform, gutters) — typically shows
-    /// the full reader chrome when only the mini player is visible.
+    /// Tap on the bar between its controls: shows the reader's controls.
     let onBackgroundTap: () -> Void
     /// Opens the reader's shared Read Aloud settings sheet (with cast ranking,
     /// pronunciation scan, and listening-rate log sync).
@@ -2128,74 +2124,61 @@ struct ReaderSpeechMiniPlayer: View {
     private static let hitSize: CGFloat = 44
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // ZStack keeps transport optically centered while waveform/stop
-            // pin to the leading/trailing edges (same width so the center holds).
-            ZStack {
-                HStack(spacing: 0) {
-                    playingWaveform
-                    Spacer(minLength: 0)
-                    stopButton
-                }
-
-                // Transport (skip/play-pause) is neutral, not the theme tint — no
-                // active state of its own to signal. Stop and the waveform below
-                // keep tint: both are deliberately left alone.
-                HStack(spacing: 4) {
-                    HoldableTransportButton(
-                        systemImage: "backward.fill",
-                        font: .body,
-                        tint: Color.primary,
-                        hitSize: Self.hitSize,
-                        accessibilityLabel: "Previous chapter",
-                        accessibilityHint: "Double-tap and hold to seek backward",
-                        onTap: onSkipBack,
-                        onHoldStart: { onSeekHoldStart(false) },
-                        onHoldTick: { onSeekHoldTick(false) },
-                        onHoldEnd: onSeekHoldEnd
-                    )
-
-                    Button { controller.toggle(from: nil) } label: {
-                        Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3)
-                            .contentTransition(.symbolEffect(.replace))
-                            .foregroundStyle(Color.primary)
-                            .frame(width: Self.hitSize, height: Self.hitSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
-
-                    HoldableTransportButton(
-                        systemImage: "forward.fill",
-                        font: .body,
-                        tint: Color.primary,
-                        hitSize: Self.hitSize,
-                        accessibilityLabel: "Next chapter",
-                        accessibilityHint: "Double-tap and hold to seek forward",
-                        onTap: onSkipForward,
-                        onHoldStart: { onSeekHoldStart(true) },
-                        onHoldTick: { onSeekHoldTick(true) },
-                        onHoldEnd: onSeekHoldEnd
-                    )
-                }
+        // ZStack keeps transport optically centered while waveform/stop
+        // pin to the leading/trailing edges (same width so the center holds).
+        ZStack {
+            HStack(spacing: 0) {
+                playingWaveform
+                Spacer(minLength: 0)
+                stopButton
             }
-            // The glyphs take text styles but sit in fixed 44pt buttons: at the accessibility
-            // sizes they grew past their buttons and into each other. They stop growing at the
-            // largest standard size; the caption below keeps growing.
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
-            Text(controller.spokenText)
-                .font(.footnote)
-                .foregroundStyle(.secondaryInk)
-                .tint(nil)
-                // Always reserve two lines so a short sentence (1 line) doesn't
-                // collapse the strip height under the transport row.
-                .lineLimit(2, reservesSpace: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Let the background tap handle caption hits (not a control).
-                .allowsHitTesting(false)
+            // Transport (skip/play-pause) is neutral, not the theme tint — no
+            // active state of its own to signal. Stop and the waveform below
+            // keep tint: both are deliberately left alone.
+            HStack(spacing: 4) {
+                HoldableTransportButton(
+                    systemImage: "backward.fill",
+                    font: .body,
+                    tint: Color.primary,
+                    hitSize: Self.hitSize,
+                    accessibilityLabel: "Previous chapter",
+                    accessibilityHint: "Double-tap and hold to seek backward",
+                    onTap: onSkipBack,
+                    onHoldStart: { onSeekHoldStart(false) },
+                    onHoldTick: { onSeekHoldTick(false) },
+                    onHoldEnd: onSeekHoldEnd
+                )
+
+                Button { controller.toggle(from: nil) } label: {
+                    Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .contentTransition(.symbolEffect(.replace))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: Self.hitSize, height: Self.hitSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
+
+                HoldableTransportButton(
+                    systemImage: "forward.fill",
+                    font: .body,
+                    tint: Color.primary,
+                    hitSize: Self.hitSize,
+                    accessibilityLabel: "Next chapter",
+                    accessibilityHint: "Double-tap and hold to seek forward",
+                    onTap: onSkipForward,
+                    onHoldStart: { onSeekHoldStart(true) },
+                    onHoldTick: { onSeekHoldTick(true) },
+                    onHoldEnd: onSeekHoldEnd
+                )
+            }
         }
+        // The glyphs take text styles but sit in fixed 44pt buttons: at the accessibility
+        // sizes they grew past their buttons and into each other. They stop growing at the
+        // largest standard size.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         // Claim empty space so taps don't fall through to the page; buttons
         // still win hit-testing over this gesture.
         .contentShape(Rectangle())
@@ -2211,9 +2194,7 @@ struct ReaderSpeechMiniPlayer: View {
     /// that screen out of reach for VoiceOver entirely.
     ///
     /// This does take the waveform out of `onBackgroundTap`'s area — a button
-    /// wins hit-testing over the strip's tap gesture — but the caption line and
-    /// both gutters still reveal chrome, so that gesture keeps most of its
-    /// target.
+    /// wins hit-testing over the bar's tap gesture.
     private var playingWaveform: some View {
         Button(action: onOpenSettings) {
             NowPlayingEqualizerBars(

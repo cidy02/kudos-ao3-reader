@@ -35,6 +35,7 @@ struct ReaderOpeningPlaceTests {
         twoPages: Bool = false,
         text: Locator.Text = Locator.Text(),
         locations: Locator.Locations,
+        with: ((ReadiumBook) async throws -> Void)? = nil,
         then: ((EPUBNavigatorViewController, EPUBPreferences) async throws -> Void)? = nil
     ) async throws -> [Locator] {
         let publication = try await ReadiumPublicationLoader.openEPUB(at: Self.epub, chapterEnd: nil)
@@ -72,6 +73,7 @@ struct ReaderOpeningPlaceTests {
         defer { window.isHidden = true }
 
         try await then?(navigator, preferences)
+        try await with?(book)
 
         let end = ContinuousClock.now + .seconds(20)
         var quiet = ContinuousClock.now
@@ -209,6 +211,27 @@ struct ReaderOpeningPlaceTests {
         let last = try #require(places.last)
         expectPlace([last], at: 1, chapter: 1, "turned back")
         #expect(!places.contains { $0.href.string.contains("chapter-1") && ($0.locations.progression ?? 0) < 0.9 })
+    }
+
+    /// The bar shortens the page, so a paged book lays out again; scroll only ends sooner.
+    @Test(arguments: [true, false])
+    func readAloudsBarComingAndGoingKeepsThePlace(scroll: Bool) async throws {
+        var heights: [CGFloat] = []
+        let places = try await reports(
+            scroll: scroll, locations: Locator.Locations(progression: 0.64),
+            with: { book in
+                for _ in 0 ..< 100 where book.currentLocator?.locations.progression ?? 0 < 0.5 {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                for shows in [true, false] {
+                    book.setShowsSpeechBar(shows) { nil }
+                    heights.append(book.speechBarHeight)
+                    try await Task.sleep(for: .seconds(1.2))
+                }
+            }
+        )
+        #expect(heights == [ReadiumBook.speechBarHeight(safeBottom: 0), 0])
+        expectPlace(places, at: 0.64, scroll ? "scroll" : "paged")
     }
 }
 #endif

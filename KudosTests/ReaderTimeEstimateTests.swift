@@ -342,6 +342,22 @@ struct ReaderTimeEstimateTests {
         #expect(insets.bottom == 20, "bottom is the side margin exactly — no snap slack")
     }
 
+    /// Read Aloud's bar stands at the foot of the page: nothing of the page is under it.
+    @Test(arguments: [true, false])
+    func thePageEndsAboveReadAloudsBar(paged: Bool) {
+        for safeBottom in [CGFloat(0), 21, 34] {
+            let bar = ReadiumBook.speechBarHeight(safeBottom: safeBottom)
+            let insets = ReadiumBook.pageBoxContentInsets(
+                viewHeight: 874, safeTop: 62, safeBottom: safeBottom, reserve: bar, lineHeight: 29.7,
+                sideMargin: 20, snapsToLineGrid: paged
+            )
+            #expect(bar >= ReadiumBook.speechBarRowHeight + 8)
+            #expect(insets.bottom >= bar + 8)
+            #expect(insets.bottom < bar + 8 + (paged ? 29.7 : 0.01))
+            #expect(insets.top == 62)
+        }
+    }
+
     @Test func pageBoxInsetsMatchLegacySnapShape() {
         let viewH: CGFloat = 874
         let safeTop: CGFloat = 47

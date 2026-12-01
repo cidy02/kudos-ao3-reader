@@ -114,6 +114,8 @@ struct ReadiumSpeechNavigationState {
     private(set) var pendingHrefKey: String?
     private(set) var jumpsInFlight = 0
     private var generation: UInt64 = 0
+    /// Moves the reader made, not the voice.
+    private(set) var userTurns = 0
     private var jumpSettled = false
     /// Normalized href keys of chapters left behind by a pending speech jump.
     /// A late non-user settle in one of these chapters is a pre-jump echo.
@@ -156,6 +158,7 @@ struct ReadiumSpeechNavigationState {
 
     mutating func noteUserNavigation() {
         generation &+= 1
+        userTurns &+= 1
         clearPending()
     }
 
