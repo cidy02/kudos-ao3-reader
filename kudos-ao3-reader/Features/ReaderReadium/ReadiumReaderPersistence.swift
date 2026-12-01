@@ -113,7 +113,7 @@ struct ReadiumSpeechNavigationState {
     private(set) var pendingLocator: Locator?
     private(set) var pendingHrefKey: String?
     private(set) var jumpsInFlight = 0
-    private(set) var generation: UInt64 = 0
+    private var generation: UInt64 = 0
     /// Moves the reader made, not the voice.
     private(set) var userTurns = 0
     private var jumpSettled = false

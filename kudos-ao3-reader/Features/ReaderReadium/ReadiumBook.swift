@@ -239,7 +239,6 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     private(set) var showsSpeechBar = false
     @ObservationIgnored private var speechBarTask: Task<Void, Never>?
     @ObservationIgnored private var turnAtLastSpeechSeek: Int?
-    @ObservationIgnored private var overtakenScrollPlace: String?
     /// The bar's height in the layout on screen, while that layout is still being read.
     @ObservationIgnored private var heldSpeechBarHeight: CGFloat?
     /// A row of 44 pt buttons and a little air.
@@ -1846,20 +1845,11 @@ extension ReadiumBook {
     /// flushes until the navigator settles onto its chapter or the user navigates.
     func goForSpeech(to locator: Locator) {
         let generation = speechNavigation.beginJump(to: locator, currentLocator: currentLocator)
-        let turn = speechNavigation.userTurns
-        turnAtLastSpeechSeek = turn
+        turnAtLastSpeechSeek = speechNavigation.userTurns
         jump { [weak self] in
             guard let self else { return }
-            // A seek this one overtook left its line on the top edge, which is also where
-            // this one's may land.
-            let before = if let overtakenScrollPlace { overtakenScrollPlace } else { await scrollPlace() }
-            overtakenScrollPlace = nil
             let moved = await navigate(to: locator)
-            if moved, generation == speechNavigation.generation {
-                await clearTopOfScroll(from: before)
-            } else if moved, turn == speechNavigation.userTurns {
-                overtakenScrollPlace = before
-            }
+            if moved { await clearTopOfScroll(of: locator) }
             speechNavigation.endJump(generation: generation)
             guard moved else {
                 missedSpeechTarget = locator
@@ -1876,31 +1866,38 @@ extension ReadiumBook {
     }
 
     /// A scroll seek puts its target on the screen's top edge, under the status bar and
-    /// the island: the spoken line moves below them. Not when the seek moved nothing (its
-    /// quote wasn't found), nor at the end of the document, where the target is lower down
-    /// already, nor under the reader's finger.
-    private func clearTopOfScroll(from before: String?) async {
-        guard !isPagedReadingMode, let navigator, !Self.hasActiveScrollGesture(in: navigator.view) else { return }
+    /// the island: the spoken line moves below them. Only when it is there: the quote may
+    /// not be found, the chapter may end before it gets there, and a newer seek or the
+    /// reader's finger may have moved the page.
+    private func clearTopOfScroll(of locator: Locator) async {
+        guard !isPagedReadingMode, let navigator, !Self.hasActiveScrollGesture(in: navigator.view),
+              let quote = locator.text.highlight?.split(whereSeparator: \.isWhitespace).joined(separator: " "),
+              !quote.isEmpty
+        else { return }
         let top = pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions) + Self.minimumBottomInset
-        _ = await navigator.evaluateJavaScript("""
+        let selector = locator.locations.cssSelector ?? "body"
+        _ = await navigator.evaluateJavaScript(#"""
         (function () {
-          const [page, y] = \(before ?? "[]");
-          const stayed = page === location.href + performance.timeOrigin && Math.abs(window.scrollY - y) < 1;
-          const atEnd = window.scrollY + window.innerHeight >= document.scrollingElement.scrollHeight - 1;
-          if (stayed || atEnd) { return; }
-          window.scrollBy({ top: -\(top), behavior: 'instant' });
+          const words = \#(Self.javaScriptStringLiteral(quote)).split(' ');
+          const quote = new RegExp(words.map((word) => word.replace(/[^\p{L}\p{N}]/gu, '\\$&')).join('\\s+'), 'g');
+          const root = document.querySelector(\#(Self.javaScriptStringLiteral(selector))) || document.body;
+          const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          const texts = [];
+          while (nodes.nextNode()) { texts.push(nodes.currentNode); }
+          for (const match of texts.map((node) => node.data).join('').matchAll(quote)) {
+            let i = 0, offset = match.index;
+            while (offset >= texts[i].length) { offset -= texts[i].length; i++; }
+            range.setStart(texts[i], offset);
+            range.setEnd(texts[i], offset + 1);
+            const rect = range.getBoundingClientRect();
+            if (rect.top > -rect.height && rect.top < \#(top)) {
+              window.scrollBy({ top: rect.top - \#(top), behavior: 'instant' });
+              return;
+            }
+          }
         })();
-        """)
-    }
-
-    /// The document on screen and how far down it is, as JSON, for `clearTopOfScroll`.
-    private func scrollPlace() async -> String? {
-        guard !isPagedReadingMode, let navigator,
-              case let .success(place) = await navigator.evaluateJavaScript(
-                  "JSON.stringify([location.href + performance.timeOrigin, window.scrollY])"
-              )
-        else { return nil }
-        return place as? String
+        """#)
     }
 
     /// Read Aloud's bar comes or goes. A paged book lays its pages out again, and columns
@@ -2004,7 +2001,8 @@ extension ReadiumBook {
                 / document.scrollingElement.scrollWidth / kudosContentRatio()];
               """),
               let found = value as? [Any], found.first as? String == href,
-              let progression = (found.last as? NSNumber)?.doubleValue, progression.isFinite
+              let progression = (found.last as? NSNumber)?.doubleValue, progression.isFinite,
+              isPagedReadingMode
         else { return }
         let place = Locator(
             href: url, mediaType: mediaType,
@@ -2016,6 +2014,8 @@ extension ReadiumBook {
         _ = await navigator.evaluateJavaScript("""
         document.scrollingElement.scrollTo({ left: kudosPageStart() * window.innerWidth, behavior: 'instant' });
         delete window.kudosPageStart;
+        // Nothing to scroll is nothing Readium reports, and the page may still hold more.
+        window.dispatchEvent(new Event('scroll'));
         """)
     }
 
