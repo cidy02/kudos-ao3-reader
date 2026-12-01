@@ -197,6 +197,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     @ObservationIgnored private var turnAutoHide = TurnAutoHideState()
     /// Pending Read Aloud jump state so a close flush never lags behind heard speech.
     @ObservationIgnored var speechNavigation = ReadiumSpeechNavigationState()
+    /// The last speech seek Readium turned away. See `goForSpeech`.
+    @ObservationIgnored private var missedSpeechTarget: Locator?
     #if DEBUG
     /// Test seam replacing `navigator?.go(to:options:)` without a UIKit WebView.
     @ObservationIgnored var testGoToLocator: ((Locator) async -> Bool)?
@@ -1814,8 +1816,20 @@ extension ReadiumBook {
     func goForSpeech(to locator: Locator) {
         let generation = speechNavigation.beginJump(to: locator, currentLocator: currentLocator)
         jump { [weak self] in
-            _ = await self?.navigate(to: locator)
-            self?.speechNavigation.endJump(generation: generation)
+            guard let self else { return }
+            let moved = await navigate(to: locator)
+            speechNavigation.endJump(generation: generation)
+            guard moved else {
+                missedSpeechTarget = locator
+                return
+            }
+            // Readium turns a seek away while another runs. Catch up with the one it
+            // turned away meanwhile, unless the reader has gone elsewhere since.
+            let missed = missedSpeechTarget
+            missedSpeechTarget = nil
+            if let missed, missed == speechNavigation.pendingLocator, !isLocatorIngestionBlocked {
+                goForSpeech(to: missed)
+            }
         }
     }
 
@@ -1917,7 +1931,7 @@ extension ReadiumBook {
 
     /// True when the active book is in paged layout (uses submitted preferences
     /// when known, falling back to the stored reading mode).
-    fileprivate var isPagedReadingMode: Bool {
+    var isPagedReadingMode: Bool {
         if let scroll = lastSubmittedPreferences?.scroll { return !scroll }
         return UserDefaults.standard.string(forKey: "readerMode") == ReadingMode.paged.rawValue
     }

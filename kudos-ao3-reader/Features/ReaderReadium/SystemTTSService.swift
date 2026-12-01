@@ -47,6 +47,8 @@ public final class SystemTTSService: TTSService {
     public var onSpeechSpectrum: ((SpeechSpectrum) -> Void)?
     public var onAudible: ((Locator) -> Void)?
     public var onSpokenRange: ((Locator) -> Void)?
+    /// The voice went on to another stretch of the utterance `onAudible` announced.
+    var onAudibleStretch: ((Locator) -> Void)?
 
     private let synthesizer = AVSpeechSynthesizer()
     private let delegateProxy = DelegateProxy()
@@ -232,7 +234,9 @@ public final class SystemTTSService: TTSService {
         if let utteranceID, utteranceID != activeUtteranceID { return }
         guard let unit = activeUtteranceUnit, status != .stopped, status != .unavailable else { return }
         activeSourceStart = nil
-        if let locator = unit.locator { onAudible?(locator) }
+        // The first stretch, not `locator`: a sentence across elements has a quote
+        // neither of them holds.
+        if let locator = unit.stretches.first?.locator { onAudible?(locator) }
         spokenText = unit.text
     }
 
@@ -256,14 +260,14 @@ public final class SystemTTSService: TTSService {
               let unit = activeUtteranceUnit
         else { return }
 
+        guard !utteranceText[range].allSatisfy(\.isWhitespace) else { return }
         pulseSpeechEnergy(spokenFragment: String(utteranceText[range]))
-        // A sentence packed after the first is its own place: the page and the
-        // saved position follow the voice into it.
+        // A sentence packed after the first is its own place.
         if status == .playing,
            let (source, start) = unit.source(at: range.lowerBound, in: utteranceText),
            start != activeSourceStart {
             activeSourceStart = start
-            if start != utteranceText.startIndex, let locator = source.locator { onAudible?(locator) }
+            if start != utteranceText.startIndex, let locator = source.locator { onAudibleStretch?(locator) }
         }
         if let locator = unit.locator(forSpokenRange: range, in: utteranceText) {
             onSpokenRange?(locator)

@@ -153,8 +153,8 @@ public struct TTSSpeechUnit: Hashable, Sendable {
             let next = position + 1 < chunks.count ? chunks[position + 1] : nil
             let boundary: KokoroBoundary?
             if let next {
-                if unit.locator?.locations.cssSelector
-                    != next.locator?.locations.cssSelector {
+                if unit.stretches.last?.locator?.locations.cssSelector
+                    != next.stretches.first?.locator?.locations.cssSelector {
                     // Different source block: a paragraph break.
                     boundary = .paragraph
                 } else if !KokoroSemanticDocument.endsUtterance(unit.text) {
@@ -297,7 +297,7 @@ public struct TTSSpeechUnit: Hashable, Sendable {
     }
 
     /// `sources`, or the whole unit as the only one.
-    private var stretches: [Source] {
+    var stretches: [Source] {
         sources.isEmpty ? [Source(text: text, locator: locator)] : sources
     }
 
@@ -554,6 +554,10 @@ public struct TTSSpeechUnit: Hashable, Sendable {
         var sourceIndex = start
 
         while textIndex < text.endIndex {
+            // `cleanUtteranceText` takes these out of what is spoken.
+            while text[textIndex] != softHyphen, sourceIndex < source.endIndex, source[sourceIndex] == softHyphen {
+                sourceIndex = source.index(after: sourceIndex)
+            }
             guard sourceIndex < source.endIndex else { return nil }
 
             if text[textIndex].isWhitespace {
@@ -561,12 +565,10 @@ public struct TTSSpeechUnit: Hashable, Sendable {
                 while textIndex < text.endIndex, text[textIndex].isWhitespace {
                     textIndex = text.index(after: textIndex)
                 }
-                while sourceIndex < source.endIndex, source[sourceIndex].isWhitespace {
+                while sourceIndex < source.endIndex,
+                      source[sourceIndex].isWhitespace || source[sourceIndex] == softHyphen {
                     sourceIndex = source.index(after: sourceIndex)
                 }
-            } else if source[sourceIndex] == softHyphen, text[textIndex] != softHyphen {
-                // `cleanUtteranceText` takes these out of what is spoken.
-                sourceIndex = source.index(after: sourceIndex)
             } else {
                 guard text[textIndex] == source[sourceIndex] else { return nil }
                 textIndex = text.index(after: textIndex)

@@ -135,6 +135,26 @@ final class TTSSpeechUnitTests: XCTestCase {
         )
     }
 
+    func testASoftHyphenBesideASpaceDoesNotLoseTheWord() {
+        let unit = TTSSpeechUnit(
+            text: "Take this now.", locator: makeLocator(highlight: "Take\u{00AD} \u{00AD}this now.")
+        )
+
+        XCTAssertEqual(words(of: unit).map(\.word), ["Take", "this", "now."])
+    }
+
+    /// The utterance's first place decided it, so a break after a comma in the
+    /// second paragraph took the pause between paragraphs.
+    func testAPauseInsideTheLastPackedParagraphIsNotAParagraphPause() {
+        let chunks = TTSSpeechUnit.packedChunks(from: [
+            unit("A cat.", selector: "p:nth-child(1)"),
+            unit("It rained, and the wind never stopped coming.", selector: "p:nth-child(2)")
+        ], maxLength: 20)
+
+        XCTAssertEqual(chunks.first?.text, "A cat. It rained,")
+        XCTAssertEqual(chunks.first?.pauseAfter, .continuation)
+    }
+
     func testARangeWithNothingInItLeavesTheLastWord() {
         let unit = TTSSpeechUnit(text: "The end. ", locator: makeLocator(highlight: "The end. "))
         let end = unit.text.endIndex

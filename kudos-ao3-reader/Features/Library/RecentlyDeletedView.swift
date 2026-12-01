@@ -353,10 +353,12 @@ struct RecentlyDeletedView: View {
             },
             onDeletePermanently: { pendingPermanent = entry }
         )
-        .pageBodyRow(
-            top: entry.savedWork == nil ? 8 : 0,
-            gutter: entry.savedWork == nil ? SubjectMetrics.accountGutter : 0
-        )
+        .swipeLiftRow(
+            insets: entry.savedWork == nil
+                ? EdgeInsets(top: 8, leading: SubjectMetrics.accountGutter, bottom: 0, trailing: SubjectMetrics.accountGutter)
+                : EdgeInsets()
+        ) { _ in Color.clear }
+        .listRowSeparator(.hidden)
     }
 
     private func sectionNote(_ text: String) -> some View {

@@ -40,8 +40,6 @@ extension View {
 enum ListSwipeLift {
     /// Messages, iOS 27 (measured on the simulator).
     static let radius: CGFloat = 26
-    /// Through `glassFill`: lighter than a dark page, darker than a light one.
-    static let fillOpacity = 0.16
     static let lift: Animation = .easeOut(duration: 0.18)
     /// iOS sets a closing row's final position at once and only animates the
     /// drawing, so the fade runs alongside the slide.
@@ -56,6 +54,12 @@ enum ListSwipeLift {
         if abs(frame.minY - swiped.maxY) < 2 { edges.insert(.top) }
         return edges
     }
+}
+
+extension ReaderTheme {
+    /// Lighter than a dark page, darker than a light one, as Messages. Sepia's takes
+    /// less: its secondary ink is 5.0:1 on the page and has to stay above 4.5:1.
+    var swipeLiftFill: Color { glassFill(self == .sepia ? 0.08 : 0.16) }
 }
 
 private struct SwipeHiddenSeparator: ViewModifier {
@@ -76,6 +80,7 @@ private struct SwipeLiftRow<Background: View>: ViewModifier {
 
     @Environment(ThemeManager.self) private var theme
     @Environment(\.listSwipeTracker) private var tracker
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var place = RowPlace()
     @State private var isSwiped = false
 
@@ -95,6 +100,7 @@ private struct SwipeLiftRow<Background: View>: ViewModifier {
             .task(id: isSwiped) {
                 while isSwiped, !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled else { return }
                     track()
                 }
             }
@@ -103,7 +109,7 @@ private struct SwipeLiftRow<Background: View>: ViewModifier {
                 ZStack {
                     background(hidden)
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(theme.appTheme.glassFill(ListSwipeLift.fillOpacity))
+                        .fill(theme.appTheme.swipeLiftFill)
                         .padding(.horizontal, gutter)
                         .padding(.top, fillTop)
                         .opacity(isSwiped ? 1 : 0)
@@ -120,7 +126,9 @@ private struct SwipeLiftRow<Background: View>: ViewModifier {
 
     private func setSwiped(_ swiped: Bool) {
         guard swiped != isSwiped, let tracker else { return }
-        withAnimation(swiped ? ListSwipeLift.lift : ListSwipeLift.settle) {
+        withAnimationUnlessReduced(
+            swiped ? ListSwipeLift.lift : ListSwipeLift.settle, reduceMotion: reduceMotion
+        ) {
             isSwiped = swiped
             if swiped, let frame = place.frame {
                 tracker.swiped = (ObjectIdentifier(place), frame)

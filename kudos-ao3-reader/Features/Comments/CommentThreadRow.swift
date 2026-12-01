@@ -971,7 +971,7 @@ private struct CommentRowChrome: ViewModifier {
                 ),
                 // The air above a conversation stays the page's.
                 fillTop: startsConversation ? CommentThreadGeometry.conversationGap * 1.5 : 0
-            ) { _ in rowBackground(indents: resolved) }
+            ) { hidden in rowBackground(indents: resolved, hidesRule: hidden.contains(.top)) }
             .listRowSeparator(.hidden)
     }
 
@@ -1035,7 +1035,7 @@ private struct CommentRowChrome: ViewModifier {
     /// levels an accent ladder was the loudest thing on the screen, and this one
     /// token already holds up in Light, Dark, Sepia and OLED. 0.18 lands on 1f's
     /// own `#36363d` over the dark page.
-    private func rowBackground(indents: [CGFloat]) -> some View {
+    private func rowBackground(indents: [CGFloat], hidesRule: Bool) -> some View {
         ThreadConnectors(
             depth: depth,
             isLastSibling: isLastSibling,
@@ -1049,7 +1049,7 @@ private struct CommentRowChrome: ViewModifier {
         .stroke(theme.appTheme.glassStroke(0.18), lineWidth: CommentThreadGeometry.railWidth)
         .opacity(railOpacity)
         .overlay(alignment: .top) {
-            if startsConversation { conversationRule.opacity(railOpacity) }
+            if startsConversation { conversationRule.opacity(hidesRule ? 0 : railOpacity) }
         }
         .accessibilityHidden(true)
     }
