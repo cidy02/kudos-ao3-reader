@@ -796,8 +796,7 @@ struct AccountInboxSeeAllRow: View {
 private struct InboxPlainRow: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .listRowInsets(EdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 16))
-            .listRowBackground(Color.clear)
+            .swipeLiftRow(insets: EdgeInsets(top: 12, leading: 10, bottom: 12, trailing: 16)) { _ in Color.clear }
             .listRowSeparator(.visible, edges: .bottom)
     }
 }

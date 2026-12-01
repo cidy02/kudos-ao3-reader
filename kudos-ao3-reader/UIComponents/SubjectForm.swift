@@ -79,13 +79,6 @@ struct SubjectPanelSegmentRow: ViewModifier {
         let theme = themeManager.appTheme
         let top: CGFloat = isFirst ? cornerRadius : 0
         let bottom: CGFloat = isLast ? cornerRadius : 0
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: top,
-            bottomLeadingRadius: bottom,
-            bottomTrailingRadius: bottom,
-            topTrailingRadius: top,
-            style: .continuous
-        )
         let contentInset: CGFloat = padsContent ? 14 : 0
         let verticalInset: CGFloat = padsContent ? 11 : 0
         // With padded content the trailing inset is wider than the card's own
@@ -95,16 +88,27 @@ struct SubjectPanelSegmentRow: ViewModifier {
         return content
             .padding(.leading, contentInset)
             .padding(.vertical, verticalInset)
-            .listRowInsets(EdgeInsets(top: 0, leading: gutter, bottom: 0, trailing: trailing))
+            .swipeLiftRow(
+                insets: EdgeInsets(top: 0, leading: gutter, bottom: 0, trailing: trailing),
+                radius: cornerRadius, gutter: gutter
+            ) { hidden in
+                // The rows beside a swiped one round towards it, as it leaves the panel.
+                let top = hidden.contains(.top) ? cornerRadius : top
+                let bottom = hidden.contains(.bottom) ? cornerRadius : bottom
+                UnevenRoundedRectangle(
+                    topLeadingRadius: top,
+                    bottomLeadingRadius: bottom,
+                    bottomTrailingRadius: bottom,
+                    topTrailingRadius: top,
+                    style: .continuous
+                )
+                .fill(rowFill)
+                .overlay(alignment: .bottom) {
+                    if !isLast { SubjectRowSeparator().hidesWhileSwiped(.bottom) }
+                }
+                .padding(.horizontal, gutter)
+            }
             .listRowSeparator(.hidden)
-            .listRowBackground(
-                shape
-                    .fill(rowFill)
-                    .overlay(alignment: .bottom) {
-                        if !isLast { SubjectRowSeparator() }
-                    }
-                    .padding(.horizontal, gutter)
-            )
     }
 }
 
