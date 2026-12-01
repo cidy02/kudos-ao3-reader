@@ -565,8 +565,9 @@ public struct TTSSpeechUnit: Hashable, Sendable {
                 while textIndex < text.endIndex, text[textIndex].isWhitespace {
                     textIndex = text.index(after: textIndex)
                 }
+                let hyphenIsNext = textIndex < text.endIndex && text[textIndex] == softHyphen
                 while sourceIndex < source.endIndex,
-                      source[sourceIndex].isWhitespace || source[sourceIndex] == softHyphen {
+                      source[sourceIndex].isWhitespace || (source[sourceIndex] == softHyphen && !hyphenIsNext) {
                     sourceIndex = source.index(after: sourceIndex)
                 }
             } else {

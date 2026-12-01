@@ -485,7 +485,8 @@ struct ReadAloudFollowUpsTests {
         #expect(asked == ["ch2.xhtml", "ch3.xhtml", "ch3.xhtml"])
     }
 
-    @Test func aSeekTurnedAwayIsDroppedWhenTheReaderGoesElsewhere() async throws {
+    @Test(arguments: [false, true])
+    func aSeekTurnedAwayIsDroppedWhenTheReaderGoesElsewhereOrStops(stops: Bool) async throws {
         let (positions, _) = makeChapterPositions(chapterCount: 3)
         let book = ReadiumBook()
         book.seedChaptersForTests(positions, current: positions[0][0])
@@ -502,7 +503,7 @@ struct ReadAloudFollowUpsTests {
         #expect(await gate.waitUntilEntered())
         book.goForSpeech(to: positions[2][0])
         for _ in 0 ..< 50 where asked.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        _ = book.beginExplicitUserTurn()
+        if stops { book.applySpeechDecoration(at: nil) } else { _ = book.beginExplicitUserTurn() }
         gate.release()
         try await Task.sleep(for: .milliseconds(200))
 

@@ -143,6 +143,14 @@ final class TTSSpeechUnitTests: XCTestCase {
         XCTAssertEqual(words(of: unit).map(\.word), ["Take", "this", "now."])
     }
 
+    func testASoftHyphenTheSentenceKeepsIsStillFoundInItsSource() throws {
+        let raw = "First. Take \u{00AD}this now."
+        let chunks = TTSSpeechUnit.packedChunks(from: [unit(raw, selector: "p")])
+            .map { $0.mapText(ReaderSpeechPreferences.cleanUtteranceText) }
+
+        XCTAssertEqual(words(of: try XCTUnwrap(chunks.first)).map(\.word), ["First.", "Take", "this", "now."])
+    }
+
     /// The utterance's first place decided it, so a break after a comma in the
     /// second paragraph took the pause between paragraphs.
     func testAPauseInsideTheLastPackedParagraphIsNotAParagraphPause() {

@@ -118,6 +118,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// Draws one transient sentence-range decoration for read-aloud. It lives
     /// in its own group so speech state can never replace persisted annotations.
     func applySpeechDecoration(at locator: Locator?) {
+        // No voice left to catch up with.
+        if locator == nil { missedSpeechTarget = nil }
         let decorations = locator.map { locator in
             [
                 Decoration(

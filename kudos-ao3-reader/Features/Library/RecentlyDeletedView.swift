@@ -356,7 +356,11 @@ struct RecentlyDeletedView: View {
         .swipeLiftRow(
             insets: entry.savedWork == nil
                 ? EdgeInsets(top: 8, leading: SubjectMetrics.accountGutter, bottom: 0, trailing: SubjectMetrics.accountGutter)
-                : EdgeInsets()
+                : EdgeInsets(),
+            // A queue or collection is a card already: the lift stays behind it.
+            radius: entry.savedWork == nil ? SubjectMetrics.cornerRadius : ListSwipeLift.radius,
+            gutter: entry.savedWork == nil ? SubjectMetrics.accountGutter : 0,
+            fillTop: entry.savedWork == nil ? 8 : 0
         ) { _ in Color.clear }
         .listRowSeparator(.hidden)
     }
