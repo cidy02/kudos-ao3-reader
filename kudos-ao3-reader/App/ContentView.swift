@@ -954,7 +954,8 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
         }) {
             AccountView()
                 .duoAccountSheetSizing(isFormSheet: accountPresentation == .formSheet)
-                .workCardZoomDestination("account", in: accountZoom)
+                // The Duo rail's avatar is no zoom source.
+                .workCardZoomDestination("account", in: duoLayout.hasVerticalBar ? nil : accountZoom)
         }
         .onChange(of: router.selection) { _, selection in
             // Switching tabs from the live rail while Account's inspector is open

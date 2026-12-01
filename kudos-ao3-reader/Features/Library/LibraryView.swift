@@ -46,6 +46,10 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     @State private var path = NavigationPath()
     @Namespace private var cardZoomNamespace
+    /// The Duo rail's actions share one group, which can't mark a single button as a zoom source.
+    private var toolbarZoomNamespace: Namespace.ID? {
+        duoLayout.usesSingleRailActionGroup ? nil : cardZoomNamespace
+    }
     @State private var filters = LibraryFilters()
     @State private var showingNewCollection = false
     @State private var showingEditShelves = false
@@ -195,7 +199,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 // serves both entry points, which both flip the same flag.
                 .sheet(isPresented: $showingNewCollection) {
                     NewCollectionSheet()
-                        .workCardZoomDestination("newCollection", in: cardZoomNamespace)
+                        .workCardZoomDestination("newCollection", in: toolbarZoomNamespace)
                 }
                 .sheet(isPresented: $showingEditShelves) {
                     LibraryEditShelvesSheet(
@@ -212,7 +216,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 }
                 .filterPanelPresentation(
                     isPresented: router.isShowing(.libraryFilters),
-                    onDismiss: { router.panelDidDismiss() }
+                    onDismiss: { router.panelDidDismiss() },
+                    zoomNamespace: toolbarZoomNamespace
                 ) {
                     // The lists are drawn from what the Library can show: not a work Hide
                     // mode hides (its fandoms and tags were offered here). A queue's
@@ -1109,6 +1114,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                                      onClearFilters: { filters = LibraryFilters() })
                             .labelStyle(.iconOnly)
                     }
+                    .toolbarZoomSource("filters", in: cardZoomNamespace)
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
                 // Two items, not a group, so New Collection's sheet can grow out of the +

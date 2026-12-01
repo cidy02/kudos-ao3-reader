@@ -7,6 +7,7 @@ struct LibraryCollectionIndexView: View {
     let onNew: () -> Void
 
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.workCardTransitionNamespace) private var zoomNamespace
 
     var body: some View {
         List {
@@ -29,7 +30,7 @@ struct LibraryCollectionIndexView: View {
         .toolbar {
             ActionToolbar(items: [
                 AnyView(ToolbarIconButton(title: "New Collection", systemImage: "plus", action: onNew))
-            ])
+            ], firstItemZoom: zoomNamespace.map { ("newCollection", $0) })
         }
     }
 }

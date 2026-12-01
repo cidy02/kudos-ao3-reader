@@ -388,7 +388,8 @@ struct SubjectFormValue: View {
 /// The system segmented control (its drag-to-select and Liquid Glass), as
 /// Insights and Writing use since T-580 (owner audit #5, 2026-11-30). At
 /// accessibility text sizes the system one clips its labels (`WorkDetailView`'s
-/// notes), so there the options stack, one per row, at full Dynamic Type.
+/// notes), so there the options stack, one per row, at full Dynamic Type. They stack too when
+/// the titles don't fit the row: the system control cut "Gift exchange" beside its label.
 struct SubjectSegmentedControl<Value: Hashable>: View {
     let options: [Value]
     let title: (Value) -> String
@@ -401,27 +402,35 @@ struct SubjectSegmentedControl<Value: Hashable>: View {
 
     var body: some View {
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 2) {
-                ForEach(options, id: \.self) { option in
-                    segment(for: option)
-                }
-            }
-            .padding(2)
-            .background(
-                RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
-                    .fill(themeManager.appTheme.glassFill(0.09))
-            )
+            stack
         } else {
-            Picker(selection: $selection) {
-                ForEach(options, id: \.self) { option in
-                    Text(title(option)).tag(option)
+            ViewThatFits(in: .horizontal) {
+                Picker(selection: $selection) {
+                    ForEach(options, id: \.self) { option in
+                        Text(title(option)).tag(option)
+                    }
+                } label: {
+                    EmptyView()
                 }
-            } label: {
-                EmptyView()
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                stack
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         }
+    }
+
+    private var stack: some View {
+        VStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                segment(for: option)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
+                .fill(themeManager.appTheme.glassFill(0.09))
+        )
     }
 
     private func segment(for option: Value) -> some View {
