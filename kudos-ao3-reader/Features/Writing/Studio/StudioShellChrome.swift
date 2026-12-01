@@ -41,7 +41,9 @@ struct StudioSectionBar: View {
                 // its unread count, and a locked section opens its sign-in panel as before (Claude's call).
                 Picker("Writing sections", selection: animatedSelection) {
                     ForEach(StudioSection.allCases) { section in
-                        Text(segmentTitle(section)).tag(section)
+                        Text(section.title)
+                            .accessibilityLabel(spokenLabel(for: section))
+                            .tag(section)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -63,18 +65,10 @@ struct StudioSectionBar: View {
         )
     }
 
-    private func segmentTitle(_ section: StudioSection) -> String { section.title }
-
     private func segmentButton(_ section: StudioSection) -> some View {
         let isSelected = selection == section
         let isLocked = !isSignedIn && section.requiresAccount
         let showsUnreadDot = isSignedIn && section == .comments && unreadCommentCount > 0
-        let spokenLabel = accessibilityLabel(
-            for: section,
-            isLocked: isLocked,
-            showsUnreadDot: showsUnreadDot
-        )
-
         return Button {
             withAnimationUnlessReduced(.snappy(duration: 0.22), reduceMotion: reduceMotion) {
                 selection = section
@@ -114,7 +108,7 @@ struct StudioSectionBar: View {
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(spokenLabel)
+        .accessibilityLabel(spokenLabel(for: section))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -128,15 +122,11 @@ struct StudioSectionBar: View {
         return AnyShapeStyle(Color.primary.opacity(0.78))
     }
 
-    private func accessibilityLabel(
-        for section: StudioSection,
-        isLocked: Bool,
-        showsUnreadDot: Bool
-    ) -> String {
-        if isLocked {
+    private func spokenLabel(for section: StudioSection) -> String {
+        if !isSignedIn && section.requiresAccount {
             return "\(section.title), needs an AO3 account"
         }
-        if showsUnreadDot {
+        if isSignedIn && section == .comments && unreadCommentCount > 0 {
             return "\(section.title), \(unreadCommentCount.formatted()) unread"
         }
         return section.title

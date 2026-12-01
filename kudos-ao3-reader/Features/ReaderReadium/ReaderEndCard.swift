@@ -39,7 +39,7 @@ struct ReaderEndCard: View {
 
     @Environment(\.accentFill) private var fill
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var gaveKudos = false
     @ScaledMetric(relativeTo: .title) private var headingSize: CGFloat = 30
 
     private var content: some View {
@@ -161,12 +161,15 @@ struct ReaderEndCard: View {
     }
 
     private var kudosButton: some View {
-        Button(action: onKudos) {
+        Button {
+            gaveKudos = true
+            onKudos()
+        } label: {
             HStack(spacing: 8) {
                 Image(systemName: kudosGiven ? "heart.fill" : "heart")
                     .font(.system(size: 18, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: kudosGiven && !reduceMotion)
+                    .modifier(ReaderEndActionBounce(isOn: kudosGiven, acted: gaveKudos))
                     .animation(unlessReduced: .snappy, value: kudosGiven)
                 Text(ReaderEndCopy.kudosButtonTitle(given: kudosGiven))
                     .font(.headline)
@@ -321,15 +324,18 @@ struct ReaderEndSecondaryButton: View {
     let action: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var acted = false
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            acted = true
+            action()
+        } label: {
             HStack(spacing: isCompact ? 5 : 7) {
                 Image(systemName: systemImage)
                     .font(.system(size: isCompact ? 17 : 18, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: isSelected && !reduceMotion)
+                    .modifier(ReaderEndActionBounce(isOn: isSelected, acted: acted))
                     .animation(unlessReduced: .snappy, value: systemImage)
                 Text(title)
                     .font(font)
@@ -347,6 +353,23 @@ struct ReaderEndSecondaryButton: View {
         .minimumHitTarget()
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Bounces when the reader's own tap changes the state. A sync that changes it, or Reduce Motion
+/// being switched, is no tap (`.bounce` fires on any change of its value, either way).
+private struct ReaderEndActionBounce: ViewModifier {
+    let isOn: Bool
+    let acted: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bounces = 0
+
+    func body(content: Content) -> some View {
+        content
+            .symbolEffect(.bounce, value: bounces)
+            .onChange(of: isOn) { _, isOn in
+                if isOn, acted, !reduceMotion { bounces += 1 }
+            }
     }
 }
 

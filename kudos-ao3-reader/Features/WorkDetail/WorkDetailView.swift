@@ -83,6 +83,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// The resolved local record: the saved work itself, an existing library match for
     /// a remote summary, or the record created when a remote work is imported on tap.
     @State var localWork: SavedWork?
+    /// Own taps only: opening a favorite, or a sync changing it, plays no haptic.
+    @State private var favoriteToggles = 0
     @State private var refreshedRemote: AO3WorkSummary?
     /// Published date parsed by a remote pull-to-refresh. `AO3WorkSummary`
     /// doesn't carry it, so it's kept screen-local rather than widening the
@@ -350,7 +352,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             perform: deleteFromLibrary
         )
         .ao3WorkActions(workActions, workID: ao3WorkID, auth: auth, bookmarkContext: bookmarkContext)
-        .sensoryFeedback(.selection, trigger: localWork?.isFavorite ?? false)
+        .sensoryFeedback(.selection, trigger: favoriteToggles)
         .toolbar { detailToolbar }
         .screenTint(workPalette)
     }
@@ -671,6 +673,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 ) {
                     withLocalWork { work in
                         work.isFavorite.toggle()
+                        favoriteToggles += 1
                         work.markModified()
                         context.saveBestEffort(reason: "Saving favorite state failed")
                     }
