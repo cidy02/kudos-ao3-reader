@@ -38,6 +38,8 @@ private struct FilterPanelPresentation<Panel: View>: ViewModifier {
     var detents: Set<PresentationDetent>?
     /// A width swap can remove the compact sheet without SwiftUI's dismiss callback.
     var onDismiss: (() -> Void)? = nil
+    /// The compact sheet grows out of the toolbar item marked "filters" in it.
+    var zoomNamespace: Namespace.ID?
     @ViewBuilder var panel: () -> Panel
 
     /// The inspector's content lives in the host's view tree, so a panel built while
@@ -81,6 +83,7 @@ private struct FilterPanelPresentation<Panel: View>: ViewModifier {
                         .presentationDragIndicator(.visible)
                         // `[.large]` is what a sheet does when given no detents.
                         .presentationDetents(detents ?? [.large])
+                        .workCardZoomDestination("filters", in: zoomNamespace)
                 }
             }
         }
@@ -108,10 +111,12 @@ extension View {
         isDocked: Bool = false,
         detents: Set<PresentationDetent>? = nil,
         onDismiss: (() -> Void)? = nil,
+        zoomNamespace: Namespace.ID? = nil,
         @ViewBuilder panel: @escaping () -> some View
     ) -> some View {
         modifier(FilterPanelPresentation(
-            isPresented: isPresented, isDocked: isDocked, detents: detents, onDismiss: onDismiss, panel: panel
+            isPresented: isPresented, isDocked: isDocked, detents: detents, onDismiss: onDismiss,
+            zoomNamespace: zoomNamespace, panel: panel
         ))
     }
 }

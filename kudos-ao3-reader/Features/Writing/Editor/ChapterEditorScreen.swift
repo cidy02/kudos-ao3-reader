@@ -147,7 +147,9 @@ struct ChapterEditorScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            #if !os(iOS)
+            #if os(iOS)
+            if dynamicTypeSize.isAccessibilitySize { accessibilityTitleRow }
+            #else
             headerView
             #endif
             if statusSummary.ao3DraftChipText != nil || statusSummary.chapterWordCountText != nil {
@@ -619,17 +621,8 @@ extension ChapterEditorScreen {
                 Label("Done", systemImage: "checkmark")
             }
         }
-        ToolbarItem(placement: .principal) {
-            VStack(spacing: 1) {
-                if !resolvedWorkTitle.isEmpty {
-                    Text(resolvedWorkTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondaryInk)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                chapterSwitcher
-            }
+        if !dynamicTypeSize.isAccessibilitySize {
+            ToolbarItem(placement: .principal) { titleStack(alignment: .center, lines: 1) }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if isPosted {
@@ -647,6 +640,30 @@ extension ChapterEditorScreen {
             }
             moreMenu
         }
+    }
+    #endif
+
+    #if os(iOS)
+    private func titleStack(alignment: HorizontalAlignment, lines: Int) -> some View {
+        VStack(alignment: alignment, spacing: 1) {
+            if !resolvedWorkTitle.isEmpty {
+                Text(resolvedWorkTitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondaryInk)
+                    .lineLimit(lines)
+                    .truncationMode(.tail)
+            }
+            chapterSwitcher
+        }
+    }
+
+    /// At accessibility text sizes the title takes its own full-width row below the bar, as in
+    /// `EditorHeader`, so the chapter name never collapses into a few letters between buttons.
+    private var accessibilityTitleRow: some View {
+        titleStack(alignment: .leading, lines: 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, SubjectMetrics.gutter)
+            .padding(.vertical, 8)
     }
     #endif
 
