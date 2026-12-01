@@ -428,7 +428,7 @@ struct ReadiumReaderView: View {
                     settledCount: count
                 ),
                       let locator = book.currentLocator else { return }
-                if !speech.isSessionActive { speech.toggle(from: locator) }
+                if !speech.isSessionActive { speech.toggle(from: locator, pageText: book.pageText) }
             }
             // Voice changes from the Read Aloud sheet apply on the next utterance.
             .onChange(of: speechVoiceID) { _, _ in speech.applyPreferences() }
@@ -694,7 +694,7 @@ struct ReadiumReaderView: View {
         if speech.isSessionActive || speech.isStartPending {
             stopReadingAloud()
         } else {
-            speech.toggle(from: book.currentLocator)
+            speech.toggle(from: book.currentLocator, pageText: book.pageText)
         }
     }
 

@@ -1996,6 +1996,54 @@ extension ReadiumBook {
     })();
     """
 
+    /// The text on the page, without the end-of-chapter card, which the voice doesn't read.
+    func pageText() async -> ReaderPageText? {
+        let top = isPagedReadingMode ? 0 : pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions)
+        guard let navigator, case let .success(value) = await navigator.evaluateJavaScript("""
+        (function () {
+          const range = document.createRange();
+          const isOnPage = () => [...range.getClientRects()].some((rect) => {
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            return rect.width > 0 && x >= 0 && x < window.innerWidth && y >= \(top) && y < window.innerHeight;
+          });
+          const shows = (node, i) => {
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            return /\\S/.test(node.data[i]) && isOnPage();
+          };
+          const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          const page = document.createRange();
+          let last = null;
+          while (nodes.nextNode()) {
+            const node = nodes.currentNode;
+            if (!node.data.trim()) { continue; }
+            if (node.parentElement.closest('#\(ReaderChapterEndHTML.sectionID)')) { break; }
+            range.selectNodeContents(node);
+            if (!isOnPage()) { if (last) { break; } else { continue; } }
+            if (!last) {
+              let i = 0;
+              while (i < node.length && !shows(node, i)) { i++; }
+              if (i === node.length) { continue; }
+              page.setStart(node, i);
+            }
+            last = node;
+          }
+          if (!last) { return null; }
+          let end = last.length;
+          while (end > 0 && !shows(last, end - 1)) { end--; }
+          page.setEnd(last, end);
+          range.setStart(document.body, 0);
+          range.setEnd(page.startContainer, page.startOffset);
+          const before = range.toString();
+          return [readium.link.href, before.slice(-500), page.toString(), before.replace(/\\s/g, '').length];
+        })();
+        """), let found = value as? [Any], found.count == 4,
+            let href = found[0] as? String, let before = found[1] as? String, let text = found[2] as? String,
+            let offset = found[3] as? Int
+        else { return nil }
+        return ReaderPageText(href: href, before: before, text: text, offset: offset)
+    }
+
     /// Back to the text `notePageStartScript` kept, unless the chapter has changed.
     private func showPageStart(in href: String) async {
         guard let navigator, let mediaType = currentLocator?.mediaType, let url = AnyURL(string: href),

@@ -7,6 +7,85 @@ import ReadiumShared
 import SwiftUI
 import UIKit
 
+/// The text on the reader's page and what leads up to it, for Read Aloud to find the page
+/// in the chapter.
+nonisolated struct ReaderPageText {
+    let href: String
+    let before: String
+    let text: String
+    /// How far into the chapter the page is, in characters that aren't spaces: for text
+    /// that comes up more than once.
+    let offset: Int
+
+    /// `chapter` from the first sentence that begins on the page, or, on a page inside one
+    /// sentence, from that paragraph. `nil` when the page isn't in it.
+    func start(of chapter: [TTSSpeechUnit]) -> [TTSSpeechUnit]? {
+        let texts = chapter.map { Self.bare($0.text) }
+        let onPage = Self.bare(text), lead = String(Self.bare(before).suffix(60))
+        guard !onPage.isEmpty else { return nil }
+        let whole = texts.joined() as NSString
+        var matches: [Int] = [], from = 0
+        while true {
+            let rest = NSRange(location: from, length: whole.length - from)
+            let match = whole.range(of: lead + String(onPage.prefix(60)), options: .literal, range: rest)
+            guard match.location != NSNotFound else { break }
+            matches.append(match.location + lead.utf16.count)
+            from = match.location + 1
+        }
+        guard let start = matches.min(by: { abs($0 - self.offset) < abs($1 - self.offset) }) else { return nil }
+        let end = start + onPage.utf16.count
+        var offset = 0
+        for (index, unit) in chapter.enumerated() {
+            let unitEnd = offset + texts[index].utf16.count
+            defer { offset = unitEnd }
+            guard unitEnd > start else { continue }
+            guard offset < start else { return Array(chapter[index...]) }
+            // It began on an earlier page: from its first sentence on this one.
+            var sentence = offset
+            for text in KokoroUtterancePacker.completeSentences(in: unit.text) {
+                if sentence >= start, sentence < end {
+                    return [Self.unit(unit, dropping: sentence - offset)] + chapter[(index + 1)...]
+                }
+                sentence += Self.bare(text).utf16.count
+            }
+            return Array(unitEnd < end ? chapter[(index + 1)...] : chapter[index...])
+        }
+        return nil
+    }
+
+    /// Without the characters a page and its markup disagree on: spaces, soft hyphens.
+    private static func bare(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter(isBare)))
+    }
+
+    private static func isBare(_ scalar: Unicode.Scalar) -> Bool {
+        !scalar.properties.isWhitespace && !scalar.properties.isDefaultIgnorableCodePoint
+    }
+
+    private static func unit(_ unit: TTSSpeechUnit, dropping count: Int) -> TTSSpeechUnit {
+        let locator = unit.locator.map { locator in
+            guard let quote = locator.text.highlight, bare(quote) == bare(unit.text) else { return locator }
+            let rest = index(in: quote, after: count)
+            return locator.copy(text: { $0 = $0[rest ..< quote.endIndex] })
+        }
+        return TTSSpeechUnit(
+            text: String(unit.text[index(in: unit.text, after: count)...]),
+            locator: locator, pauseAfter: unit.pauseAfter
+        )
+    }
+
+    /// Where `text` has `count` bare UTF-16 units behind it, at the next bare character.
+    private static func index(in text: String, after count: Int) -> String.Index {
+        var left = count
+        return text.unicodeScalars.firstIndex { scalar in
+            guard isBare(scalar) else { return false }
+            if left <= 0 { return true }
+            left -= scalar.utf16.count
+            return false
+        } ?? text.endIndex
+    }
+}
+
 /// Read-aloud for the reader. The controller is the seam the fan-menu waveform
 /// and mini player call; it extracts the current chapter's text from Readium's
 /// `Publication.content(from:)` and hands it to a `TTSService`.
@@ -250,6 +329,8 @@ final class ReaderSpeechController {
     /// A fresh Read Aloud start is in flight: the chapter is being found or the engine
     /// is preparing its first output, but nothing is audible yet (`status` is still
     /// `.stopped`). The fan shows Stop for it so the start can be cancelled.
+    typealias PageTextProbe = @MainActor () async -> ReaderPageText?
+
     var isStartPending: Bool { status == .stopped && activeRequest != nil }
     var isPlaying: Bool { status == .playing }
     /// Mini player / fan "session on" — playing or paused, not fully stopped.
@@ -827,7 +908,8 @@ final class ReaderSpeechController {
         direction: ScanDirection = .forward,
         desiredState: DesiredPlaybackState = .playing,
         isUserInitiated: Bool = true,
-        isManualSkip: Bool = false
+        isManualSkip: Bool = false,
+        pageText: PageTextProbe? = nil
     ) {
         #if DEBUG
         let hasContentSource = publication != nil || testUnitProvider != nil
@@ -869,17 +951,25 @@ final class ReaderSpeechController {
             desiredState: desiredState,
             stage: .scanning
         )
-        launchSpeechRequest(request, from: startLoc)
+        launchSpeechRequest(request, from: startLoc, pageText: pageText)
     }
 
-    private func launchSpeechRequest(_ request: SpeechRequest, from startLoc: Locator?) {
+    private func launchSpeechRequest(
+        _ request: SpeechRequest, from startLoc: Locator?, pageText: PageTextProbe? = nil
+    ) {
         activeRequest = request
         reconcileTransport() // starting: remote targets live so Pause/Play reach it
         startTask?.cancel()
         let token = request.token
         startTask = Task {
             do {
-                guard let found = await speakableChapter(from: startLoc, direction: request.direction) else {
+                let onPage = await chapter(from: startLoc, onPage: pageText)
+                let found = if let onPage {
+                    onPage
+                } else {
+                    await speakableChapter(from: startLoc, direction: request.direction)
+                }
+                guard let found else {
                     Log.tts.error("No speakable text in requested direction")
                     guard !Task.isCancelled, let current = activeRequest, current.token == token else { return }
                     handleNothingToSpeak(current)
@@ -1071,6 +1161,21 @@ final class ReaderSpeechController {
         return nil
     }
 
+    /// The chapter from the first sentence that begins on the page. `nil` when the page's
+    /// text isn't found in it: the page's own place, a share of the pages, is close enough.
+    private func chapter(
+        from locator: Locator?, onPage probe: PageTextProbe?
+    ) async -> (start: Locator?, units: [TTSSpeechUnit], moved: Bool)? {
+        guard let locator, let probe, let page = await probe(), !Task.isCancelled,
+              let href = AnyURL(string: page.href), Self.hrefsMatch(href, locator.href)
+        else { return nil }
+        let whole = await units(at: Locator(
+            href: locator.href, mediaType: locator.mediaType, locations: Locator.Locations(progression: 0)
+        ))
+        guard !Task.isCancelled, let rest = page.start(of: whole), Self.isSpeakable(rest) else { return nil }
+        return (locator, rest, false)
+    }
+
     /// `locator`'s chapter in `chapterStartLocators`, matched by normalized href.
     private func chapterIndex(of locator: Locator?) -> Int? {
         guard let locator else { return nil }
@@ -1128,7 +1233,9 @@ final class ReaderSpeechController {
         if !isReaderOpen { releasePreparedSession() }
     }
 
-    func toggle(from locator: Locator?) {
+    /// `pageText` is asked only for a fresh start, and as part of it: a second tap or a
+    /// closing reader cancels both.
+    func toggle(from locator: Locator?, pageText: PageTextProbe? = nil) {
         guard ttsService != nil else { return }
         applyPreferences()
         switch status {
@@ -1152,7 +1259,8 @@ final class ReaderSpeechController {
                 direction: .forward,
                 desiredState: .playing,
                 isUserInitiated: true,
-                isManualSkip: false
+                isManualSkip: false,
+                pageText: pageText
             )
         }
     }

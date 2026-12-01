@@ -510,6 +510,58 @@ struct ReadAloudFollowUpsTests {
         #expect(asked == ["ch2.xhtml", "ch3.xhtml"])
     }
 
+    // MARK: - Where Read Aloud starts
+
+    private func unit(_ text: String, quote: String? = nil) throws -> TTSSpeechUnit {
+        TTSSpeechUnit(text: text, locator: Locator(
+            href: try #require(AnyURL(string: "ch1.xhtml")), mediaType: .xhtml,
+            text: Locator.Text(highlight: quote ?? text)
+        ))
+    }
+
+    private func started(_ chapter: [TTSSpeechUnit], before: String, _ text: String, offset: Int = 0) -> [String]? {
+        ReaderPageText(href: "ch1.xhtml", before: before, text: text, offset: offset)
+            .start(of: chapter)?.map(\.text)
+    }
+
+    @Test func readAloudStartsAtTheFirstSentenceThatBeginsOnThePage() throws {
+        let chapter = [
+            try unit("Chapter 1"),
+            try unit("The kettle clicked off. Rose did not move, not yet. “You’re late,” she said."),
+            try unit("It was raining."),
+        ]
+        // The page starts in the middle of a sentence, and of a word.
+        let page = ReaderPageText(
+            href: "ch1.xhtml", before: "Chapter 1\n  The kettle clicked off. Rose did not mo",
+            text: "ve, not\n yet. “You’re late,” she said.\n\nIt was rai", offset: 42
+        )
+        let start = try #require(page.start(of: chapter))
+        #expect(start.map(\.text) == ["“You’re late,” she said.", "It was raining."])
+        #expect(start.first?.locator?.text.highlight == "“You’re late,” she said.")
+        #expect(start.first?.locator?.text.before == "The kettle clicked off. Rose did not move, not yet. ")
+
+        #expect(started(chapter, before: "Chapter 1\n", "The kettle clicked off. Rose did")?.count == 2)
+        #expect(started(chapter, before: "", "Chapter 1\nThe kettle")?.first == "Chapter 1")
+        // Nothing begins on the page but the next paragraph, or not even that.
+        #expect(started(chapter, before: "“You’re late,” ", "she said.\nIt was")?.first == "It was raining.")
+        #expect(started(chapter, before: "The kettle ", "clicked")?.first == chapter[1].text)
+        #expect(started(chapter, before: "", "Continue to Chapter 2") == nil)
+        #expect(started(chapter, before: "The kettle", "") == nil)
+    }
+
+    @Test func readAloudFindsThePageAcrossMarkupAndRepeatedText() throws {
+        let chapter = [
+            try unit("* * *"), try unit("Grey light."), try unit("* * *"),
+            try unit("Grey light. No\u{AD}body came.", quote: "Grey\n   light. No\u{AD}body came."), try unit("Rain."),
+        ]
+        #expect(started(chapter, before: "", "* * *", offset: 13)?.count == 3)
+        #expect(started(chapter, before: "", "* * *", offset: 0)?.count == 5)
+        let page = ReaderPageText(href: "ch1.xhtml", before: "* * *\n Grey li", text: "ght.\u{A0}Nobody came. Rain.", offset: 25)
+        let start = try #require(page.start(of: chapter))
+        #expect(start.map(\.text) == ["No\u{AD}body came.", "Rain."])
+        #expect(start.first?.locator?.text.highlight == "No\u{AD}body came.")
+    }
+
     // MARK: - #5: Close flush never lags behind heard speech
 
     @Test func closeDuringUnsettledSpeechChapterSkipFlushesHeardChapterNotPreJumpLocator() async throws {

@@ -325,5 +325,33 @@ struct ReaderOpeningPlaceTests {
             }
         )
     }
+
+    /// What Read Aloud starts from is what the page shows.
+    @Test(arguments: [true, false])
+    func thePageTextIsTheTextOnThePage(scroll: Bool) async throws {
+        let chapter = (0 ..< 160).map {
+            TTSSpeechUnit(text: "Marker\($0)x. The rain kept on over the harbour. ", locator: nil)
+        }
+        _ = try await reports(
+            scroll: scroll, epub: Self.shortEPUB, locations: Locator.Locations(progression: 0.4),
+            with: { book in
+                for _ in 0 ..< 100 where book.currentLocator?.locations.progression ?? 0 < 0.3 {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                try await Task.sleep(for: .seconds(1))
+                let page = try #require(await book.pageText())
+                let start = try #require(page.start(of: chapter)?.first?.text)
+                let shown = try #require(await book.navigator?.evaluateJavaScript("""
+                [...document.querySelectorAll('p')].filter((p) => {
+                  const rect = p.getClientRects()[0];
+                  return rect && rect.left >= 0 && rect.left < innerWidth && rect.top > -rect.height / 2 && rect.top < innerHeight;
+                }).map((p) => p.textContent);
+                """).get() as? [String])
+                #expect(page.href.contains("chapter-2"))
+                #expect(shown.prefix(2).contains { $0.contains(start) || start.contains($0) }, "\(start) / \(shown.first ?? "")")
+                #expect(shown.count > 5)
+            }
+        )
+    }
 }
 #endif
