@@ -461,7 +461,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     private var showsEmptyLibrary: Bool {
         Self.showsEmptyLibraryState(
-            hasVisibleWorks: !visibleLibraryWorks.isEmpty,
+            // Every work that passes privacy, queue-only (Saved for Later) included — the same list Filter uses.
+            hasVisibleWorks: works.contains(where: passesPrivacy),
             collectionCount: collections.count,
             userQueueCount: shelfQueues.count,
             recentlyDeletedCount: recentlyDeletedCount
