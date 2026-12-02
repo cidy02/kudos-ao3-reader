@@ -63,11 +63,25 @@ struct FollowingListView: View {
         }
     }
 
+    /// Hide omits a work whose saved copy is known to be adult, as well as one whose own
+    /// rating is (the subscriptions index prints none).
     private var visible: [AO3WorkSummary] {
-        works
+        let adult = isWorksScope ? adultCopyRatings : [:]
+        return works
             .filter { !unfollowed.contains($0.id) }
             .filter { !privacyGate.isHidden($0, enabled: hideMature, mode: matureMode) }
+            .filter { work in
+                adult[work.id].map {
+                    !privacyGate.isHidden(remoteID: work.id, rating: $0, enabled: hideMature, mode: matureMode)
+                } ?? true
+            }
             .sorted(by: sort.areInOrder)
+    }
+
+    /// The adult rating of each work on this page whose saved copy has one.
+    private var adultCopyRatings: [Int: String] {
+        SubscriptionLibraryFacts.index(libraryWorks, ids: Set(works.map(\.id)))
+            .compactMapValues { WaitingListView.adultRating($0) }
     }
 
     private func isDeleted(_ work: AO3WorkSummary) -> Bool { deletedIDs.contains(work.id) }

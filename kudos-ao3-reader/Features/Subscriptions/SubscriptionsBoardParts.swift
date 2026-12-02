@@ -101,7 +101,9 @@ struct SubscriptionLibraryFacts: Equatable {
         let started = work.hasStartedReading || work.isFinished
         hasStarted = started
         isFinished = work.isFinished
-        readFraction = work.isFinished ? 1 : (started ? work.publicationProgress.map { min(max($0, 0), 1) } : 0)
+        // The line follows the reader's own position even once finished: Finished can be
+        // marked at 30%, and a longer download replaces the book under the flag.
+        readFraction = started ? work.publicationProgress.map { min(max($0, 0), 1) } : 0
         knownChapters = work.knownChapterCount
         rating = work.rating
         categories = work.workCategories

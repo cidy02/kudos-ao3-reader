@@ -62,6 +62,20 @@ struct WaitingListView: View {
         update.pinsTheWork ? Int(exactly: update.workID) : nil
     }
 
+    /// A saved copy's rating when it is adult; nil otherwise (a General copy must not
+    /// clear a row that carries no rating of its own).
+    static func adultRating(_ facts: SubscriptionLibraryFacts?) -> String? {
+        facts.flatMap { MatureContentRating.isAdult($0.rating) && !$0.rating.isEmpty ? $0.rating : nil }
+    }
+
+    /// Hide omits a first-look row whose saved copy is known to be adult.
+    private func shownBaselines(_ library: [Int: SubscriptionLibraryFacts]) -> [SubscriptionScanSnapshot] {
+        baselines.filter {
+            !privacyGate.isHidden(remoteID: $0.workID, rating: Self.adultRating(library[$0.workID]),
+                                  enabled: hideMature, mode: matureMode)
+        }
+    }
+
     private func shown(_ library: [Int: SubscriptionLibraryFacts]) -> [SubscriptionUpdate] {
         updates.filter {
             let rating = WaitingRow.privacyRating($0, library: Self.libraryID($0).flatMap { library[$0] })
@@ -143,11 +157,11 @@ struct WaitingListView: View {
                                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
                                 .listRowSeparator(.hidden)
                         }
-                        ForEach(baselines) { snapshot in
+                        ForEach(shownBaselines(library)) { snapshot in
                             WaitingBaselineRow(snapshot: snapshot, library: library[snapshot.workID])
-                                // A scan snapshot carries no rating.
+                                // A scan snapshot carries no rating; only a saved copy's adult one counts.
                                 .concealedForPrivacy(privacyGate.isBlurred(
-                                    remoteID: snapshot.workID, rating: nil,
+                                    remoteID: snapshot.workID, rating: Self.adultRating(library[snapshot.workID]),
                                     enabled: hideMature, mode: matureMode
                                 )) {
                                     privacyGate.reveal(remoteID: snapshot.workID)
@@ -277,7 +291,7 @@ private struct WaitingBaselineRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(snapshot.title.isEmpty ? "Work #\(snapshot.workID)" : snapshot.title)
                     .font(.headline)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 if !snapshot.author.isEmpty {
                     Text(snapshot.author)
                         .font(.footnote)

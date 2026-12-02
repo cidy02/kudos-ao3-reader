@@ -75,6 +75,7 @@ struct SubscriptionsView: View {
     @State private var reloadToken = 0
     /// The session whose series and author pages are loaded, so a pill switch keeps them.
     @State private var listsLoadedFor: String?
+    @State private var hasAppeared = false
     @State private var showingLogin = false
     @AppStorage("hideMatureContent") private var hideMature = true
 
@@ -271,6 +272,10 @@ struct SubscriptionsView: View {
             }
             .onAppear {
                 if hostTab == nil { hostTab = router.selection }
+                // Back from a series or author page, where an unsubscribe may have happened:
+                // their lists load again. A pill switch keeps them (no appearance).
+                if hasAppeared { listsLoadedFor = nil }
+                hasAppeared = true
                 isScreenVisible = true
                 startTagCheckIfNeeded()
             }
@@ -411,7 +416,8 @@ struct SubscriptionsView: View {
                 showsEmptyState: false,
                 scanStatus: scanStatus,
                 baselines: scan.partialBaselines,
-                alphabeticalNote: scan.partialBaselines.isEmpty
+                // The note describes a first look's alphabetical prefix, not a rescan's old rows.
+                alphabeticalNote: scan.partialBaselines.isEmpty || !isFirstLook
                     ? nil
                     : SubscriptionScanCopy.alphabeticalHonesty,
                 onCheck: canStartScan ? { startScan() } : nil,
@@ -652,8 +658,9 @@ struct SubscriptionsView: View {
     private func loadMore(_ kind: AO3SubscriptionListType) async {
         let expectedSessionGeneration = auth.sessionGeneration
         do {
+            // The session-scoped key: a re-verified session must not take an older page.
             try await followed.loadMore(kind, scope: {
-                AO3AuthorProfileFetcher.authenticationScope(for: auth)
+                AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
             }) { page in
                 try await auth.accountSubscriptionIndex(type: kind, page: page)
             }

@@ -170,6 +170,18 @@ struct SubscriptionsRebuildTests {
         #expect(FollowingBoardCopy.dormantInk.legible(on: .white).relativeLuminance < 0.3)
     }
 
+    /// Review 5: only a saved copy's adult rating may hide or blur a row with none of its own.
+    @Test func onlyAnAdultCopyRatingCounts() {
+        var copy = facts(read: 0.2)
+        copy.rating = "Mature"
+        #expect(WaitingListView.adultRating(copy) == "Mature")
+        copy.rating = "General Audiences"
+        #expect(WaitingListView.adultRating(copy) == nil)
+        copy.rating = ""
+        #expect(WaitingListView.adultRating(copy) == nil)
+        #expect(WaitingListView.adultRating(nil) == nil)
+    }
+
     @Test func aWorkTakesTheAppsOwnAccentHeldToTheSameLine() {
         let accent = Color(red: 0.2, green: 0.4, blue: 0.6)
         #expect(SubscriptionKind.work.ink(accentInk: accent, on: .white) == accent)
