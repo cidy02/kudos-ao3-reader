@@ -448,7 +448,7 @@ extension AO3AuthService {
             throw AO3Error.authenticationRequired
         }
         let existingBookmark = AO3Client.parseExistingBookmark(from: html)
-        if existingBookmark == nil, !AO3Client.hasCreateBookmarkForm(in: html) {
+        if existingBookmark == nil, !AO3Client.hasCreateBookmarkForm(in: html, workID: workID) {
             throw AO3Error.parse
         }
         return AO3WorkActionStates(
@@ -482,7 +482,7 @@ extension AO3AuthService {
         }
 
         let existing = AO3Client.parseExistingBookmark(from: html)
-        if existing == nil, !AO3Client.hasCreateBookmarkForm(in: html) {
+        if existing == nil, !AO3Client.hasCreateBookmarkForm(in: html, workID: workID) {
             throw AO3Error.parse
         }
         guard existing == expectedBookmark else { throw AO3BookmarkChanged(existing: existing) }

@@ -24,32 +24,34 @@ struct BookReaderView: View {
     var initialSpineIndex: Int? = nil
     @Environment(ThemeManager.self) private var theme
     @Environment(\.modelContext) private var context
-    @Environment(\.dismiss) private var dismiss
-    @Environment(PrivacyGate.self) private var privacyGate
-    @AppStorage("hideMatureContent") private var hideMature = true
+    var remote: AO3WorkSummary?
     @State private var recordedSeriesView = false
     @State private var hasRelocked = false
+    #if os(iOS)
+    @Environment(ReaderSpeechController.self) private var speech
+    #endif
+
+    private var privacyRemote: AO3WorkSummary? {
+        #if os(iOS)
+        remote ?? (speech.sessionWorkID == work.id ? speech.sessionRemoteWork : nil)
+        #else
+        remote
+        #endif
+    }
 
     var body: some View {
-        if privacyGate.isConcealed(work, enabled: hideMature) {
-            ConcealedMatureWorkView(
-                reveal: { privacyGate.reveal(work) },
-                close: { dismiss() }
-            )
+        reader.keepScreenAwakeWhileReading()
+            .accentTint(theme.effectiveTint, on: theme.readerChromeTheme)
             .onAppear {
-                if recordedSeriesView { hasRelocked = true }
+                guard !recordedSeriesView else { return }
+                recordedSeriesView = true
+                SavedSeriesWeeklyCheck.recordView(
+                    seriesID: work.ao3SeriesID ?? ReadingQueueService.ao3SeriesID(from: work.seriesURL), in: context
+                )
             }
-        } else {
-            reader.keepScreenAwakeWhileReading()
-                .accentTint(theme.effectiveTint, on: theme.readerChromeTheme)
-                .onAppear {
-                    guard !recordedSeriesView else { return }
-                    recordedSeriesView = true
-                    SavedSeriesWeeklyCheck.recordView(
-                        seriesID: work.ao3SeriesID ?? ReadingQueueService.ao3SeriesID(from: work.seriesURL), in: context
-                    )
-                }
-        }
+            .workPrivacyBoundary(.work(CanonicalWork(local: work, remote: privacyRemote)), onConceal: {
+                if recordedSeriesView { hasRelocked = true }
+            })
     }
 
     @ViewBuilder private var reader: some View {
@@ -59,10 +61,11 @@ struct BookReaderView: View {
         ReadiumReaderView(
             work: work,
             startsReadAloud: startsReadAloud && !hasRelocked,
-            initialSpineIndex: openingChapter
+            initialSpineIndex: openingChapter,
+            remote: privacyRemote
         )
         #else
-        ReaderView(work: work, initialSpineIndex: openingChapter)
+        ReaderView(work: work, initialSpineIndex: openingChapter, remote: remote)
         #endif
     }
 }
@@ -110,6 +113,10 @@ struct ReadiumReaderView: View {
     @Bindable var work: SavedWork
     var startsReadAloud = false
     var initialSpineIndex: Int? = nil
+    var remote: AO3WorkSummary?
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
+
 
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(AppRouter.self) private var router
@@ -337,12 +344,12 @@ struct ReadiumReaderView: View {
             // same update simply drops the editor. Handing it off here runs it
             // once the panel is really gone.
             .sheet(isPresented: readerPanelBinding, onDismiss: presentPendingNoteEditor) {
-                readerSheet
+                readerSheet.workPrivacyBoundary(privacyTarget, close: { router.panel = .none })
             }
             .commentsSheet(
                 isPresented: $showingComments,
                 workID: ao3WorkID ?? 0,
-                context: .init(savedWork: work),
+                context: remote.map(AO3CommentsWorkContext.init(remote:)) ?? .init(savedWork: work),
                 initialChapterPosition: commentsChapterOverride ?? currentAO3Chapter,
                 undimmed: true,
                 readerSections: book.sections,
@@ -366,9 +373,11 @@ struct ReadiumReaderView: View {
                     onScanChapter: scanChapterForPronunciation,
                     workContext: pronunciationWorkContext
                 )
+                .workPrivacyBoundary(privacyTarget, close: { showingSpeechSettings = false })
             }
             .sheet(item: $correctingPronunciation) { target in
                 ReaderPronunciationEditor(word: target.word, ipa: target.existing) { word, ipa in
+                    guard privacy.allows(privacyTarget) else { return false }
                     let store = KokoroPronunciationStore()
                     let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
                     let phonemes = ipa.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -376,12 +385,14 @@ struct ReadiumReaderView: View {
                     // A failed write keeps the editor open and says so.
                     return (try? store.setOverride(phonemes, for: trimmed)) != nil
                 }
+                .workPrivacyBoundary(privacyTarget, close: { correctingPronunciation = nil })
             }
             #if DEBUG
             .task { applyDebugShot() }
             #endif
             .sheet(item: $editingNote) { annotation in
                 ReaderNoteEditor(annotation: annotation) {
+                    guard privacy.allows(privacyTarget) else { return }
                     try? modelContext.save()
                     FolderSyncService.markDirty()
                     refreshHighlightDecorations()
@@ -389,6 +400,7 @@ struct ReadiumReaderView: View {
                     deleteAnnotation(annotation)
                     refreshHighlightDecorations()
                 }
+                .workPrivacyBoundary(privacyTarget, close: { editingNote = nil })
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled(upThrough: .large))
@@ -402,7 +414,7 @@ struct ReadiumReaderView: View {
             // avoids Detail→Reader→Detail stack bloat.
             .sheet(isPresented: $showingWorkDetail) {
                 NavigationStack {
-                    WorkDetailView(work: work, openedFromReader: true)
+                    WorkDetailView(work: work, remote: remote, openedFromReader: true)
                 }
                 .preferredColorScheme(readerPageColors.colorScheme)
                 .presentationDragIndicator(.visible)
@@ -415,7 +427,10 @@ struct ReadiumReaderView: View {
             .onChange(of: showingComments) { _, showing in
                 if !showing { commentsChapterOverride = nil }
             }
-            .ao3WorkActions(ao3Actions, workID: ao3WorkID, auth: auth, bookmarkContext: bookmarkContext)
+            .ao3WorkActions(
+                ao3Actions, workID: ao3WorkID, auth: auth,
+                privacyTarget: privacyTarget, bookmarkContext: bookmarkContext
+            )
             .sheet(isPresented: $showingBugReport) {
                 BugReportView()
                     .environment(themeManager)
@@ -650,7 +665,8 @@ struct ReadiumReaderView: View {
             author: work.author,
             totalPositions: book.positionsByReadingOrder.reduce(0) { $0 + $1.count },
             sections: book.sections,
-            chapterStartLocators: book.positionsByReadingOrder.map(\.first)
+            chapterStartLocators: book.positionsByReadingOrder.map(\.first),
+            remote: remote
         )
         #if DEBUG
         if DebugLaunchRoute.takeSheet("readercaughtup") {
@@ -866,6 +882,7 @@ struct ReadiumReaderView: View {
     }
 
     private func startRebuildFromError() {
+        guard privacy.allows(privacyTarget) else { return }
         guard !isRecoveringBook else { return }
         recoveryTask?.cancel()
         isRecoveringBook = true
@@ -990,6 +1007,7 @@ struct ReadiumReaderView: View {
     /// range Readium needs to redraw the highlight over the exact words — and
     /// `text.highlight` is stored alongside it as the passage snapshot.
     private func createAnnotationFromSelection(withNote: Bool) {
+        guard privacy.allows(privacyTarget) else { return }
         guard let selection = book.currentSelection,
               let locatorString = selection.locator.persistenceString
         else { return }
@@ -1040,6 +1058,7 @@ struct ReadiumReaderView: View {
     }
 
     private func applyHighlightColorRaw(_ raw: String, to annotation: ReadingAnnotation) {
+        guard privacy.allows(privacyTarget) else { return }
         let colorRaw = ReadingAnnotationColorStorage.normalizedRaw(raw)
         guard annotation.colorRaw != colorRaw else {
             colorBarAnnotationID = nil
@@ -1099,6 +1118,7 @@ struct ReadiumReaderView: View {
     /// older archive can't resurrect it (see the merge rules in
     /// `docs/DATA_AND_PERSISTENCE_INVARIANTS.md`).
     private func toggleBookmarkAtCurrentPosition() {
+        guard privacy.allows(privacyTarget) else { return }
         if let existing = bookmarkAtCurrentPosition {
             // Signed, as every other deletion is: an unsigned tombstone is dropped by
             // the other device (`TombstoneSigning.shouldAdopt`), so this one told
@@ -1245,6 +1265,7 @@ struct ReadiumReaderView: View {
     }
 
     private func deleteAnnotation(_ annotation: ReadingAnnotation) {
+        guard privacy.allows(privacyTarget) else { return }
         if editingNote?.id == annotation.id {
             editingNote = nil
         }
@@ -1457,7 +1478,10 @@ struct ReadiumReaderView: View {
             // QuickLook renders the archived original in place — a PDF stays a PDF, so
             // the reader can compare the conversion against the source, including the
             // images conversion drops.
-            .quickLookPreview($previewingOriginal)
+            .quickLookPreview(Binding(
+                get: { privacy.allows(privacyTarget) ? previewingOriginal : nil },
+                set: { previewingOriginal = $0 }
+            ))
             .alert(
                 "Couldn't Rebuild This Work",
                 isPresented: Binding(
@@ -1595,14 +1619,15 @@ struct ReadiumReaderView: View {
             isSubscribed: knownSubscribedState == true,
             subscribeEnabled: !ao3Actions.isWorking,
             onSubscribe: {
-                guard let ao3WorkID else { return }
+                guard privacy.allows(privacyTarget), let ao3WorkID else { return }
                 // Unknown state (a fresh reader, another account) subscribes: AO3 treats that as
                 // idempotent, and the answer then becomes known. No fetch happens on appearance.
                 ao3Actions.subscribe(workID: ao3WorkID, to: knownSubscribedState != true, auth: auth)
             },
             onKudos: { if let ao3WorkID { giveKudos(workID: ao3WorkID) } },
-            onComment: { showingComments = true },
+            onComment: { if privacy.allows(privacyTarget) { showingComments = true } },
             onBookmark: {
+                guard privacy.allows(privacyTarget) else { return }
                 if let ao3WorkID {
                     ao3Actions.startBookmark(workID: ao3WorkID, auth: auth)
                 } else {
@@ -2525,6 +2550,7 @@ extension ReadiumReaderView {
     }
 
     private func giveKudos(workID: Int) {
+        guard privacy.allows(privacyTarget) else { return }
         guard !kudosWorking, !work.hasGivenKudos else { return }
         kudosWorking = true
         Task {

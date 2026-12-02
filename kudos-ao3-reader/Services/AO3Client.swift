@@ -1364,7 +1364,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// with no `_method` override (`otwcode/otwarchive@452391b6`
     /// `app/views/bookmarks/_bookmark_form.html.erb`, `app/helpers/bookmarks_helper.rb`,
     /// `app/views/comments/_commentable.html.erb`).
-    static func hasCreateBookmarkForm(in html: String) -> Bool {
+    static func hasCreateBookmarkForm(in html: String, workID: Int) -> Bool {
         guard let doc = try? SwiftSoup.parse(html),
               let forms = try? doc.select("form[action*=/bookmarks]").array() else { return false }
         return forms.contains { form in
@@ -1376,8 +1376,8 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             guard methodOverride.isEmpty else { return false }
             guard let rawAction = try? form.attr("action") else { return false }
             let trimmed = rawAction.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let path = URLComponents(string: trimmed)?.path else { return false }
-            return path.contains("/works/") && path.hasSuffix("/bookmarks")
+            guard let path = URLComponents(string: trimmed)?.percentEncodedPath else { return false }
+            return path == "/works/\(workID)/bookmarks"
         }
     }
 

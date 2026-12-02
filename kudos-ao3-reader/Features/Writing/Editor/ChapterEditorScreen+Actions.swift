@@ -146,6 +146,7 @@ extension ChapterEditorScreen {
     }
 
     func openPostSheet(_ sheet: StudioEditorPostSheet) {
+        guard mayActOnWork else { return }
         guard isSignedInToAO3 else { return }
         Task {
             _ = await commitAndPersist(kind: .edit)
@@ -293,6 +294,7 @@ extension ChapterEditorScreen {
     }
 
     func confirmDeleteChapter() {
+        guard mayActOnWork else { return }
         if let deleteChapter = ao3Actions?.deleteChapter {
             commitAndClose(then: deleteChapter)
         } else if let onDeleteLocalChapter {

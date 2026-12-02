@@ -3,6 +3,12 @@ import SwiftData
 
 // swiftlint:disable file_length
 struct WorkEditView: View {
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget {
+        .ao3Work(id: form.workID, rating: originalRating, in: privacyContext)
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var theme
     @Environment(AO3AuthService.self) private var auth
@@ -47,9 +53,11 @@ struct WorkEditView: View {
     /// Called once AO3 has confirmed a save, a post or a delete, before the form closes: the list
     /// it was opened from showed the old title, or a work that no longer exists, until pulled.
     let onChanged: () -> Void
+    private let originalRating: String
 
     init(form: AO3WorkForm, onChanged: @escaping () -> Void = {}) {
         self.onChanged = onChanged
+        self.originalRating = form.ratingOptions.first { $0.value == form.rating }?.title ?? form.rating
         self._form = State(initialValue: form)
         self._loadedChapter = State(initialValue: form.chapter)
     }
@@ -238,7 +246,7 @@ struct WorkEditView: View {
             if let workID = form.workID {
                 OrphanSheet(
                     target: .work(workID),
-                    fallbackTitles: [form.title]
+                    fallbackTitles: [form.title], workRating: originalRating
                 ) { _ in
                     onChanged()
                     didOrphan = true
@@ -277,8 +285,16 @@ struct WorkEditView: View {
                     ),
                     post: { try await perform(submit: form.isPosted ? .update : Self.postSubmit) }
                 )
+                .workPrivacyBoundary(privacyTarget)
             }
         }
+        .workPrivacyBoundary(privacyTarget, onConceal: clearWorkConfirmations)
+    }
+
+    private func clearWorkConfirmations() {
+        showDeleteConfirmation = false
+        showRemoveMeConfirmation = false
+        showPostConfirmation = false
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -706,7 +722,8 @@ struct WorkEditView: View {
                     pushesWorkDetailsDestination: false,
                     canEditTags: false,
                     deleteChapterName: nil,
-                    deleteChapter: nil
+                    deleteChapter: nil,
+                    workRating: originalRating
                 )
             )
         }
@@ -770,12 +787,18 @@ struct WorkEditView: View {
                 label: "Chapters", value: form.chaptersPosted.map(String.init) ?? "", showsDisclosure: true
             )
             .subjectRowNavigation(accessibilityLabel: "Chapters") {
-                WritingChaptersView(workID: workID, workTitle: form.title) { needsPublicationRefresh = true }
+                WritingChaptersView(
+                    workID: workID, workTitle: form.title, workRating: originalRating
+                ) {
+                    needsPublicationRefresh = true
+                }
             }
             .panelSegment(afterText, of: count, gutter: gutter)
             SubjectFormRow(label: "Add Chapter", value: "", showsDisclosure: true)
                 .subjectRowNavigation(accessibilityLabel: "Add chapter") {
-                    WritingChapterDestination(workID: workID, workTitle: form.title) {
+                    WritingChapterDestination(
+                        workID: workID, workTitle: form.title, workRating: originalRating
+                    ) {
                         needsPublicationRefresh = true
                     }
                 }
@@ -875,6 +898,7 @@ struct WorkEditView: View {
     }
 
     private func removeMeAsCoCreator() {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = form.workID, !isRemovingCoCreator else { return }
         guard editingGeneration == auth.sessionGeneration else {
             errorMessage = AO3WorkWriteError.notSignedIn.localizedDescription
@@ -908,8 +932,10 @@ struct WorkEditView: View {
     }
 
     private func deleteWork() {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = form.workID else { return }
         Task {
+            guard privacy.allows(privacyTarget) else { return }
             do {
                 guard editingGeneration == auth.sessionGeneration else { throw AO3WorkWriteError.notSignedIn }
                 if form.isDraft {
@@ -934,7 +960,7 @@ extension WorkEditView {
     private func perform(submit: AO3WorkSubmitAction) async throws {
         // Checked here, not only in `save`: its Task starts a beat after the
         // tap, and a second tap in that beat must not post twice.
-        guard !isSaving && !isPosting else { return }
+        guard privacy.allows(privacyTarget), !isSaving, !isPosting else { return }
         guard editingGeneration == auth.sessionGeneration else {
             throw AO3WorkWriteError.rejected("Your AO3 session changed. Reopen this form before saving.")
         }
@@ -957,11 +983,19 @@ extension WorkEditView {
         switch id {
         case "chapters":
             if let workID = form.workID {
-                WritingChaptersView(workID: workID, workTitle: form.title) { needsPublicationRefresh = true }
+                WritingChaptersView(
+                    workID: workID, workTitle: form.title, workRating: originalRating
+                ) {
+                    needsPublicationRefresh = true
+                }
             }
         case "chapterform":
             if let workID = form.workID {
-                WritingChapterDestination(workID: workID, workTitle: form.title) { needsPublicationRefresh = true }
+                WritingChapterDestination(
+                    workID: workID, workTitle: form.title, workRating: originalRating
+                ) {
+                    needsPublicationRefresh = true
+                }
             }
         case "edittags":
             if let workID = form.workID {
@@ -1347,6 +1381,7 @@ extension WorkEditView {
     ]
 
     private func confirmDelete() {
+        guard privacy.allows(privacyTarget) else { return }
         Task {
             guard let workID = form.workID else { return }
             isCheckingDelete = true

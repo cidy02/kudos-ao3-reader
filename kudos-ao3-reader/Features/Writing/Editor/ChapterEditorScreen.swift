@@ -1,4 +1,5 @@
 import Combine
+import SwiftData
 import SwiftUI
 
 /// AO3 action callbacks provided by `AddChapterView` or `WorkEditView`.
@@ -19,6 +20,7 @@ struct ChapterEditorAO3Actions {
     var canEditTags: Bool = false
     var deleteChapterName: String?
     var deleteChapter: (() -> Void)?
+    var workRating = ""
 }
 
 /// Whole-chapter Rich Text editor screen (`Studio-Editor.dc.html`), gated behind
@@ -42,6 +44,13 @@ struct ChapterEditorScreen: View {
     let onSwitchLocalChapter: ((UUID) -> Void)?
     let onNewLocalChapter: (() -> Void)?
     let onDeleteLocalChapter: (() -> Void)?
+
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget {
+        .ao3Work(id: resolvedAO3WorkID, rating: ao3Actions?.workRating ?? "", in: privacyContext)
+    }
+    var mayActOnWork: Bool { privacy.allows(privacyTarget) }
 
     @Environment(\.dismiss) var dismiss
     @Environment(ThemeManager.self) var theme
@@ -300,17 +309,21 @@ struct ChapterEditorScreen: View {
                     scheduleAnnotationSync(useCurrentHTML: true)
                 }
             )
+            .workPrivacyBoundary(privacyTarget, close: { notesSheetTab = nil })
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $activeAnnotationSheet) { sheet in
             annotationSheetView(for: sheet)
+                .workPrivacyBoundary(privacyTarget, close: { activeAnnotationSheet = nil })
         }
         .sheet(isPresented: $showingBetaReadingSheet) {
             betaReadingSheetView
+                .workPrivacyBoundary(privacyTarget, close: { showingBetaReadingSheet = false })
         }
         .sheet(item: $activePostSheet) { sheet in
             studioPostSheetView(for: sheet)
+                .workPrivacyBoundary(privacyTarget, close: { activePostSheet = nil })
         }
         .navigationDestination(isPresented: $showingWorkDetailsDestination) {
             if let workID = resolvedAO3WorkID {
@@ -346,6 +359,10 @@ struct ChapterEditorScreen: View {
         } message: {
             Text(session?.lastSwitchChanges?.nonBlockingChangesSummary ?? "")
         }
+        .workPrivacyBoundary(privacyTarget, onConceal: {
+            showingDeleteConfirmation = false
+            showingDiscardChangesConfirmation = false
+        })
     }
 }
 

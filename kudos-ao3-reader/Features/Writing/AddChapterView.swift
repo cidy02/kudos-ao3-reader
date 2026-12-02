@@ -2,6 +2,12 @@ import SwiftUI
 import SwiftData
 
 struct AddChapterView: View {
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget {
+        .ao3Work(id: form.workID, rating: workRating, in: privacyContext)
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var theme
     @Environment(AO3AuthService.self) private var auth
@@ -23,15 +29,17 @@ struct AddChapterView: View {
     /// The work's chapter count when opened from its Chapters list; nil from
     /// Add chapter. Gates Delete chapter.
     let chapterCount: Int?
+    private let workRating: String
     var onSaved: () -> Void = {}
 
     init(
-        form: AO3ChapterForm, workTitle: String, chapterCount: Int? = nil,
+        form: AO3ChapterForm, workTitle: String, chapterCount: Int? = nil, workRating: String = "",
         onSaved: @escaping () -> Void = {}
     ) {
         self._form = State(initialValue: form)
         self.workTitle = workTitle
         self.chapterCount = chapterCount
+        self.workRating = workRating
         self.onSaved = onSaved
     }
 
@@ -142,8 +150,10 @@ struct AddChapterView: View {
                     // `update_button`; `chapters#update` takes either post name.
                     post: { try await perform(submit: posts ? .post : .update) }
                 )
+                .workPrivacyBoundary(privacyTarget)
             }
         }
+        .workPrivacyBoundary(privacyTarget)
     }
 
     @ViewBuilder
@@ -313,7 +323,8 @@ struct AddChapterView: View {
                     deleteChapterName: offersDelete
                         ? Self.chapterName(position: form.position, title: form.title)
                         : nil,
-                    deleteChapter: offersDelete ? { deleteChapter() } : nil
+                    deleteChapter: offersDelete ? { deleteChapter() } : nil,
+                    workRating: workRating
                 )
             )
         }
@@ -440,7 +451,7 @@ struct AddChapterView: View {
     private func perform(submit: AO3WorkSubmitAction) async throws {
         // Checked here, not only in `save`: its Task starts a beat after the
         // tap, and a second tap in that beat must not post twice.
-        guard !isSaving && !isPosting else { return }
+        guard privacy.allows(privacyTarget), !isSaving, !isPosting else { return }
         guard editingGeneration == auth.sessionGeneration else {
             throw AO3WorkWriteError.rejected("Your AO3 session changed. Reopen this form before saving.")
         }
@@ -458,6 +469,7 @@ struct AddChapterView: View {
                     savedTotal = total
                 }
                 try await AO3RequestCoordinator.shared.withSlot {
+                    guard privacy.allows(privacyTarget) else { throw CancellationError() }
                     guard editingGeneration == auth.sessionGeneration else { throw AO3WorkWriteError.notSignedIn }
                     if form.chapterID == nil { return try await auth.createChapter(form, submit: submit) } else { return try await auth.updateChapter(form, submit: submit) }
                 }
@@ -515,12 +527,13 @@ extension AddChapterView {
 
     /// Asked for in the editor, whose alert names the chapter.
     private func deleteChapter() {
-        guard let chapterID = form.chapterID, let generation = editingGeneration,
+        guard privacy.allows(privacyTarget), let chapterID = form.chapterID, let generation = editingGeneration,
               !isSaving, !isPosting else { return }
         isSaving = true
         Task {
             do {
                 try await AO3RequestCoordinator.shared.withSlot {
+                    guard privacy.allows(privacyTarget) else { throw CancellationError() }
                     try await auth.deleteChapter(
                         workID: form.workID, chapterID: chapterID, expectedGeneration: generation
                     )

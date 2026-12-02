@@ -26,6 +26,7 @@ nonisolated struct AO3CommentsRoute: Hashable {
 private struct CommentReaderDestination: Identifiable, Hashable {
     let work: SavedWork
     let spineIndex: Int
+    var remote: AO3WorkSummary?
     var id: String { "\(work.id.uuidString):\(spineIndex)" }
 
     // `navigationDestination(item:)` needs Hashable; the id is the identity.
@@ -78,7 +79,7 @@ struct CommentsView: View {
     var onRequestExpand: (() -> Void)?
     /// Modal presenters use this to dismiss Comments before opening/moving the
     /// reader. A pushed Comments screen leaves it nil and pushes its own reader.
-    var onOpenReaderChapter: ((SavedWork, Int) -> Void)?
+    var onOpenReaderChapter: ((SavedWork, Int, AO3WorkSummary) -> Void)?
     /// Inbox can retain canonical work metadata learned by this navigation, so
     /// returning to the feed corrects sibling badges and summary cards together.
     var onResolveWorkContext: ((AO3CommentsWorkContext) -> Void)?
@@ -86,9 +87,7 @@ struct CommentsView: View {
     @Environment(AO3AuthService.self) private var auth
     @Environment(AppRouter.self) private var router
     @Environment(ThemeManager.self) private var theme
-    @Environment(PrivacyGate.self) private var gate
-    @AppStorage("hideMatureContent") private var hideMature = true
-    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
+    private var privacy = WorkPresentationPrivacy()
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }) private var allWorks: [SavedWork]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -134,7 +133,7 @@ struct CommentsView: View {
         requiredSessionGeneration: Int? = nil,
         isModal: Bool = false, onRequestExpand: (() -> Void)? = nil,
         readerSections: [ReaderSection] = [],
-        onOpenReaderChapter: ((SavedWork, Int) -> Void)? = nil,
+        onOpenReaderChapter: ((SavedWork, Int, AO3WorkSummary) -> Void)? = nil,
         onResolveWorkContext: ((AO3CommentsWorkContext) -> Void)? = nil
     ) {
         self.workID = workID
@@ -182,7 +181,13 @@ struct CommentsView: View {
                     .task { dismiss() }
             }
         }
-        .screenTint(palette)
+    }
+
+    private func clearPendingWorkActions() {
+        pendingDelete = nil
+        actionBanner = nil
+        moderationModel = nil
+        showingChapterPicker = false
     }
 
     private var commentsBody: some View {
@@ -231,25 +236,6 @@ struct CommentsView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { commentsWidth = $0 }
             .environment(\.commentsContentWidth, commentsWidth)
             .subjectScreenWash(title: "Comments", palette: palette, role: .content)
-            .navigationDestination(item: $pushedThread) { route in
-                CommentThreadScreen(
-                    rootID: route.commentID,
-                    model: model,
-                    handlers: threadHandlers(scrollProxy: proxy),
-                    // A "Parent Thread" pointing above the pushed subtree pops back
-                    // here; the list is the only place that can resolve it.
-                    onFocusOutsideSubtree: { scrollToComment($0, proxy: proxy) }
-                )
-            }
-            .navigationDestination(for: AO3WorkSummary.self) { summary in
-                WorkDetailView(remote: summary)
-            }
-            .navigationDestination(item: $readerDestination) { destination in
-                BookReaderView(
-                    work: destination.work,
-                    initialSpineIndex: destination.spineIndex
-                )
-            }
             // At accessibility sizes the inset did not keep the list clear of the
             // pill, and the pill covered "All comments". The bar then sits under
             // the list, full width, on its own ground. Pushed at standard sizes on iOS,
@@ -280,7 +266,8 @@ struct CommentsView: View {
             .refreshable { await model.load(auth: auth, forceRefresh: true) }
             .task(id: readableWork?.id) { await loadReaderSectionsIfNeeded() }
             .task {
-                await model.loadInitial(auth: auth)
+                model.syncAuthenticationContext(auth: auth)
+                if model.page == nil { await model.loadInitial(auth: auth) }
                 reportResolvedWorkContext()
                 await applyInitialFocusIfNeeded(proxy: proxy)
                 #if DEBUG
@@ -383,7 +370,7 @@ struct CommentsView: View {
                 }
             }) {
                 CommentComposerSheet(
-                    model: model, isModal: isModal,
+                    model: model, privacyTarget: { privacyTarget }, isModal: isModal,
                     dismissCommentsView: isModal ? dismiss : nil
                 )
             }
@@ -396,7 +383,7 @@ struct CommentsView: View {
                 if presented { router.cancelPendingAuthorProfileAfterDismiss() }
             }
             .sheet(isPresented: $showingChapterPicker) {
-                chapterPicker
+                chapterPicker.workPrivacyBoundary(privacyTarget, close: { showingChapterPicker = false })
             }
             .sheet(isPresented: $showingLogin) {
                 AO3LoginView()
@@ -420,9 +407,12 @@ struct CommentsView: View {
                     moderationModel?.pendingModerationForm?.submitLabel ?? "Confirm",
                     role: (moderationModel?.pendingModerationForm?.kind.isUndo ?? false) ? nil : .destructive
                 ) {
-                    guard let moderationModel else { return }
+                    guard privacy.allows(privacyTarget), let moderationModel else { return }
                     moderationTask?.cancel()
-                    moderationTask = Task { await moderationModel.confirmPendingModeration(auth: auth) }
+                    moderationTask = Task {
+                        guard privacy.allows(privacyTarget) else { return }
+                        await moderationModel.confirmPendingModeration(auth: auth)
+                    }
                 }
                 Button(moderationModel?.pendingModerationForm?.cancelLabel ?? "Cancel", role: .cancel) {
                     moderationModel?.cancelPendingModeration()
@@ -484,6 +474,29 @@ struct CommentsView: View {
                     }
                 }
             }
+            .screenTint(palette)
+            .workPrivacyBoundary(privacyTarget, onConceal: clearPendingWorkActions)
+            .navigationDestination(item: $pushedThread) { route in
+                CommentThreadScreen(
+                    rootID: route.commentID,
+                    model: model,
+                    privacyTarget: { privacyTarget },
+                    handlers: threadHandlers(scrollProxy: proxy),
+                    // A "Parent Thread" pointing above the pushed subtree pops back
+                    // here; the list is the only place that can resolve it.
+                    onFocusOutsideSubtree: { scrollToComment($0, proxy: proxy) }
+                )
+            }
+            .navigationDestination(for: AO3WorkSummary.self) { summary in
+                WorkDetailView(remote: summary)
+            }
+            .navigationDestination(item: $readerDestination) { destination in
+                BookReaderView(
+                    work: destination.work,
+                    initialSpineIndex: destination.spineIndex,
+                    remote: destination.remote
+                )
+            }
         }
     }
 
@@ -493,11 +506,17 @@ struct CommentsView: View {
 
     /// The exact local copy represented by this Comments screen, when it is still
     /// readable. This is the same file-existence gate used by every reader entry.
+    private var matchingLocalWork: SavedWork? {
+        allWorks.first { ($0.ao3WorkID ?? WorkTags.ao3WorkID(from: $0.sourceURL)) == workID }
+    }
+
     private var readableWork: SavedWork? {
-        allWorks.first { work in
-            (work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)) == workID
-                && WorkReaderPreparation.hasReadableEPUB(for: work)
-        }
+        guard let work = matchingLocalWork, WorkReaderPreparation.hasReadableEPUB(for: work) else { return nil }
+        return work
+    }
+
+    private var privacyTarget: WorkPrivacyTarget {
+        .work(CanonicalWork(local: matchingLocalWork, remote: workSummary))
     }
 
     private func chapterSpineIndex(for comment: AO3Comment) -> Int? {
@@ -506,13 +525,14 @@ struct CommentsView: View {
     }
 
     private func openReader(atChapterFor comment: AO3Comment) {
+        guard privacy.allows(privacyTarget) else { return }
         guard let work = readableWork,
               let spineIndex = chapterSpineIndex(for: comment)
         else { return }
         if let onOpenReaderChapter {
-            onOpenReaderChapter(work, spineIndex)
+            onOpenReaderChapter(work, spineIndex, workSummary)
         } else {
-            readerDestination = CommentReaderDestination(work: work, spineIndex: spineIndex)
+            readerDestination = CommentReaderDestination(work: work, spineIndex: spineIndex, remote: workSummary)
         }
     }
 
@@ -553,6 +573,7 @@ struct CommentsView: View {
     /// carries a real `threadPath` to navigate *to*. Matching that is also what
     /// lets the list stay shallow — deep chains have somewhere to go.
     private func openThread(_ commentID: Int) {
+        guard privacy.allows(privacyTarget) else { return }
         pushedThread = CommentThreadRoute(commentID: commentID)
     }
 
@@ -610,10 +631,17 @@ struct CommentsView: View {
 
     private func threadHandlers(scrollProxy: ScrollViewProxy) -> CommentThreadHandlers {
         CommentThreadHandlers(
-            onReply: { model.startComposer(replyingTo: $0, auth: auth) },
-            onEdit: { model.startEditing($0, auth: auth) },
+            onReply: {
+                guard privacy.allows(privacyTarget) else { return }
+                model.startComposer(replyingTo: $0, auth: auth)
+            },
+            onEdit: {
+                guard privacy.allows(privacyTarget) else { return }
+                model.startEditing($0, auth: auth)
+            },
             onDelete: { comment in
-                guard let current = model.deletableComment(comment, auth: auth) else { return }
+                guard privacy.allows(privacyTarget),
+                      let current = model.deletableComment(comment, auth: auth) else { return }
                 pendingDelete = PendingDelete(
                     comment: current,
                     generation: auth.sessionGeneration
@@ -649,58 +677,21 @@ struct CommentsView: View {
         )
     }
 
-    private var isMatureConcealed: Bool {
-        guard hideMature else { return false }
-        if let matching = allWorks.first(where: { $0.ao3WorkID == workID }) {
-            return gate.isConcealed(matching, enabled: hideMature)
-        }
-        return CommentsHeaderLayout.isWorkConcealed(
-            rating: model.workContext.rating,
-            hideMature: hideMature,
-            isRevealed: gate.isRevealed(remoteID: workID)
-        )
-    }
-
-    private func revealMatureWork() {
-        if let matching = allWorks.first(where: { $0.ao3WorkID == workID }) {
-            gate.reveal(matching)
-        } else {
-            gate.reveal(remoteID: workID)
-        }
-    }
-
-    @ViewBuilder
     private var compactWorkRow: some View {
-        if isMatureConcealed {
-            compactWorkRowContent(concealed: true)
-                .environment(\.ao3AuthorNavigationEnabled, false)
-                .blur(radius: 6)
-                .overlay {
-                    MatureRevealCapsule()
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    revealMatureWork()
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Hidden mature work")
-                .accessibilityHint("Activate to reveal.")
-        } else {
-            compactWorkRowContent(concealed: false)
-                .contentShape(Rectangle())
-                .cardNavigation(to: workSummary, accessibilityLabel: workRowAccessibilityLabel)
-        }
+        compactWorkRowContent
+            .contentShape(Rectangle())
+            .cardNavigation(to: workSummary, accessibilityLabel: workRowAccessibilityLabel)
     }
 
-    private func compactWorkRowContent(concealed: Bool) -> some View {
-        let saved = allWorks.first { $0.ao3WorkID == workID }
+    private var compactWorkRowContent: some View {
+        let saved = matchingLocalWork
         return HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 12) {
             CompactWorkCover(
                 recipe: saved?.generatedCoverRecipe ?? workSummary.generatedCoverRecipe,
                 epubURL: saved?.hasEPUB == true ? saved?.fileURL : nil,
                 epubWorkID: saved?.id,
                 coverArtPreference: saved?.coverArtPreferenceRaw,
-                showsInitial: !concealed
+                showsInitial: true
             )
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.workContext.title)
@@ -1073,6 +1064,7 @@ struct CommentsView: View {
     }
 
     private func openAuthor(_ route: AO3AuthorRoute) {
+        guard privacy.allows(privacyTarget) else { return }
         if isModal {
             // Queue the push and let the comments sheet finish dismissing; the
             // presenting `CommentsSheetModifier`'s onDismiss fires it once the
@@ -1223,6 +1215,7 @@ struct CommentsView: View {
         // instead of composing, so it is never a dead end.
         let title = auth.isLoggedIn ? "Write a comment" : "Log in to comment"
         Button {
+                guard privacy.allows(privacyTarget) else { return }
                 if auth.isLoggedIn {
                     model.startComposer(auth: auth)
                 } else {
@@ -1462,6 +1455,7 @@ struct CommentsView: View {
         let expectedGeneration = pending.generation
         guard auth.sessionGeneration == expectedGeneration else { return }
         Task {
+            guard privacy.allows(privacyTarget) else { return }
             do {
                 let message = try await auth.deleteComment(
                     commentID: pending.comment.id,
@@ -1487,6 +1481,7 @@ struct CommentsView: View {
     }
 
     private func copyURL(_ url: URL) {
+        guard privacy.allows(privacyTarget) else { return }
         #if os(iOS)
         UIPasteboard.general.url = url
         #else
@@ -1505,7 +1500,7 @@ struct CommentsView: View {
     }
 
     private func beginMute(_ target: AO3AuthorRoute) {
-        guard auth.isLoggedIn,
+        guard privacy.allows(privacyTarget), auth.isLoggedIn,
               let currentUsername = auth.username?.trimmingCharacters(in: .whitespacesAndNewlines),
               !currentUsername.isEmpty,
               moderationModel?.isPerformingModeration != true else { return }
@@ -1551,6 +1546,7 @@ private struct CommentsSheetModifier: ViewModifier {
     var undimmed = false
 
     @Environment(AppRouter.self) private var router
+    private var privacy = WorkPresentationPrivacy()
     @State private var pendingReaderDestination: CommentReaderDestination?
     @State private var readerDestination: CommentReaderDestination?
 
@@ -1578,7 +1574,9 @@ private struct CommentsSheetModifier: ViewModifier {
             }
         }
         .navigationDestination(item: $readerDestination) { destination in
-            BookReaderView(work: destination.work, initialSpineIndex: destination.spineIndex)
+            BookReaderView(
+                work: destination.work, initialSpineIndex: destination.spineIndex, remote: destination.remote
+            )
         }
         .onChange(of: isPresented) { _, presented in
             // Rising edge only: a route can only ever be queued on the way *out* of a
@@ -1630,7 +1628,9 @@ private struct CommentsSheetModifier: ViewModifier {
                 }
             }
             .navigationDestination(item: $readerDestination) { destination in
-                BookReaderView(work: destination.work, initialSpineIndex: destination.spineIndex)
+                BookReaderView(
+                    work: destination.work, initialSpineIndex: destination.spineIndex, remote: destination.remote
+                )
             }
             .onChange(of: isPresented) { _, presented in
                 // Rising edge only: a route can only ever be queued on the way *out* of
@@ -1644,8 +1644,8 @@ private struct CommentsSheetModifier: ViewModifier {
         #endif
     }
 
-    private func requestReaderOpen(_ work: SavedWork, _ spineIndex: Int) {
-        pendingReaderDestination = CommentReaderDestination(work: work, spineIndex: spineIndex)
+    private func requestReaderOpen(_ work: SavedWork, _ spineIndex: Int, _ remote: AO3WorkSummary) {
+        pendingReaderDestination = CommentReaderDestination(work: work, spineIndex: spineIndex, remote: remote)
         #if os(macOS)
         isPresented = false
         #else
@@ -1661,6 +1661,8 @@ private struct CommentsSheetModifier: ViewModifier {
         guard let destination = pendingReaderDestination else { return }
         pendingReaderDestination = nil
         if let onOpenReaderChapter {
+            let target = WorkPrivacyTarget.work(CanonicalWork(local: destination.work, remote: destination.remote))
+            guard privacy.allows(target) else { return }
             onOpenReaderChapter(destination.spineIndex)
         } else {
             readerDestination = destination
@@ -1694,6 +1696,8 @@ extension View {
 /// submission flow (single POST, verify-on-ambiguity — `CommentSubmissionGuard`).
 struct CommentComposerSheet: View {
     @Bindable var model: CommentsModel
+    let privacyTarget: () -> WorkPrivacyTarget
+    private var privacy = WorkPresentationPrivacy()
     /// Whether the presenting `CommentsView` is itself modal — when true, opening
     /// the parent-quote author must dismiss that outer sheet too, or the profile
     /// push lands silently behind it.
@@ -1830,6 +1834,7 @@ struct CommentComposerSheet: View {
                 editorFocused = true
             }) {
                 CommentFormattingTray(text: $model.composerText, selection: $selection)
+                    .workPrivacyBoundary(privacyTarget(), close: { showingFormattingTray = false })
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -1895,6 +1900,7 @@ struct CommentComposerSheet: View {
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(model.submissionGuard.phase.isBusy)
             .screenTint(palette)
+            .workPrivacyBoundary(privacyTarget())
     }
 
     /// Filled accent capsule when enabled. Disabled, a pale tint with the theme's
@@ -1903,7 +1909,10 @@ struct CommentComposerSheet: View {
     private var postButton: some View {
         let enabled = canPost
         let button = Button {
-            Task { await model.submit(auth: auth) }
+            Task {
+                guard privacy.allows(privacyTarget()) else { return }
+                await model.submit(auth: auth)
+            }
         } label: {
             if model.submissionGuard.phase.isBusy {
                 ProgressView().accentFill()
@@ -2066,6 +2075,7 @@ struct CommentComposerSheet: View {
     }
 
     private func openParentAuthor(_ route: AO3AuthorRoute) {
+        guard privacy.allows(privacyTarget()) else { return }
         // Queue the push, then dismiss the composer — and, when Comments itself is
         // presented modally, the whole modal chain — before it fires. Pushing before
         // the sheets finish tearing down would leave the profile pushed onto the tab

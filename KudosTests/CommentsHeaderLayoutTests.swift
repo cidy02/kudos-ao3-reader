@@ -118,16 +118,6 @@ struct CommentsHeaderLayoutTests {
         #expect(sub == nil)
     }
 
-    @Test func matureWorkConcealment() {
-        #expect(CommentsHeaderLayout.isWorkConcealed(rating: "Mature", hideMature: true, isRevealed: false) == true)
-        #expect(CommentsHeaderLayout.isWorkConcealed(rating: "Explicit", hideMature: true, isRevealed: false) == true)
-        #expect(CommentsHeaderLayout.isWorkConcealed(rating: "General", hideMature: true, isRevealed: false) == false)
-        #expect(CommentsHeaderLayout.isWorkConcealed(rating: "Teen", hideMature: true, isRevealed: false) == false)
-        #expect(CommentsHeaderLayout.isWorkConcealed(rating: "Mature", hideMature: false, isRevealed: false) == false)
-        #expect(CommentsHeaderLayout.isWorkConcealed(rating: "Mature", hideMature: true, isRevealed: true) == false)
-        #expect(CommentsHeaderLayout.isWorkConcealed(rating: "", hideMature: true, isRevealed: false) == false)
-    }
-
     @Test func shortChapterLabelUsesBoardForm() {
         #expect(CommentsHeaderLayout.shortChapterLabel("Chapter 7") == "Ch 7")
         #expect(CommentsHeaderLayout.shortChapterLabel("Chapter 12: The Flats") == "Ch 12")

@@ -212,90 +212,91 @@ struct MatureContentTests {
     }
 
     @MainActor
-    @Test func unsavedCommentsRevealSharesTheBackgroundReset() {
+    @Test(arguments: ["Explicit", "Not Rated", ""])
+    func unsavedCommentsRevealSharesTheBackgroundReset(rating: String) {
         withoutBiometricGate {
             let gate = PrivacyGate()
-            let workID = 42
-            @MainActor func isConcealed() -> Bool {
-                CommentsHeaderLayout.isWorkConcealed(
-                    rating: "Explicit", hideMature: true, isRevealed: gate.isRevealed(remoteID: workID)
-                )
-            }
+            var remote = AO3WorkSummary.subscription(id: 42, title: "Remote", authors: [])
+            remote.rating = rating
+            let comments = WorkPrivacyTarget.work(CanonicalWork(local: nil, remote: remote))
 
-            #expect(isConcealed())
-            gate.reveal(remoteID: workID)
+            #expect(comments.concealedTarget(gate: gate, enabled: true) != nil)
+            comments.reveal(using: gate)
             #expect(gate.hasActiveReveals)
-            #expect(!isConcealed())
+            #expect(comments.concealedTarget(gate: gate, enabled: true) == nil)
             gate.handleScenePhase(.background)
-            #expect(isConcealed())
+            #expect(comments.concealedTarget(gate: gate, enabled: true) != nil)
         }
     }
 
     @MainActor
-    @Test func workDetailConcealsSavedRemoteAndPairedMatureWorksAcrossLock() {
+    @Test func canonicalDecisionUsesTheMoreRestrictiveRating() {
+        let gate = PrivacyGate()
+        let local = SavedWork(title: "Saved", author: "Writer", sourceURL: "https://archiveofourown.org/works/601")
+        local.rating = "General Audiences"
+        var remote = AO3WorkSummary.subscription(id: 601, title: "Saved", authors: ["Writer"])
+        remote.rating = "Explicit"
+        let pair = CanonicalWork(local: local, remote: remote)
+
+        #expect(!gate.isConcealed(local, enabled: true))
+        #expect(gate.isConcealed(pair, enabled: true))
+        #expect(!gate.isConcealed(pair, enabled: false))
+
+        remote.rating = ""
+        #expect(!gate.isConcealed(CanonicalWork(local: local, remote: remote), enabled: true))
+    }
+
+    @MainActor
+    @Test func anAO3CopyWithoutARatingNeedsAReveal() {
+        let gate = PrivacyGate()
+        let local = SavedWork(title: "Sparse", author: "Writer", sourceURL: "https://archiveofourown.org/works/90")
+        local.rating = ""
+        #expect(gate.isConcealed(local, enabled: true))
+        #expect(gate.isBlurred(local, enabled: true, mode: .hide))
+
+        var remote = AO3WorkSummary.subscription(id: 90, title: "Sparse", authors: ["Writer"])
+        remote.rating = "Teen And Up Audiences"
+        #expect(!gate.isConcealed(CanonicalWork(local: local, remote: remote), enabled: true))
+    }
+
+    @MainActor
+    @Test func addToQueueBoundaryConcealsARehiddenTarget() {
         withoutBiometricGate {
             let gate = PrivacyGate()
-
-            // Saved work: concealed even before `localWork` resolves, reveals, then re-conceals on lock.
-            let saved = SavedWork(
-                title: "Explicit Saved", author: "Writer", sourceURL: "https://archiveofourown.org/works/601"
-            )
-            saved.rating = "Explicit"
-            #expect(WorkDetailView.isConcealed(
-                source: .saved(saved), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-            WorkDetailView.reveal(source: .saved(saved), localWork: nil, refreshedRemote: nil, gate: gate)
-            #expect(!WorkDetailView.isConcealed(
-                source: .saved(saved), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-            gate.handleScenePhase(.background)
-            #expect(WorkDetailView.isConcealed(
-                source: .saved(saved), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-
-            // Unsaved remote work: Explicit and undetermined (blank) ratings conceal until revealed.
-            var remote = AO3WorkSummary.subscription(id: 602, title: "Remote Explicit", authors: ["Writer"])
+            let local = SavedWork(title: "Saved", author: "Writer", sourceURL: "https://archiveofourown.org/works/602")
+            local.rating = "General Audiences"
+            var remote = AO3WorkSummary.subscription(id: 602, title: "Saved", authors: ["Writer"])
             remote.rating = "Explicit"
-            #expect(WorkDetailView.isConcealed(
-                source: .remote(remote), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-            WorkDetailView.reveal(source: .remote(remote), localWork: nil, refreshedRemote: nil, gate: gate)
-            #expect(!WorkDetailView.isConcealed(
-                source: .remote(remote), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-            gate.handleScenePhase(.background)
-            #expect(WorkDetailView.isConcealed(
-                source: .remote(remote), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
-            ))
+            let sheet = AddToQueueView(work: local, remote: remote)
+            let target = sheet.privacyTarget
 
-            let unratedRemote = AO3WorkSummary.subscription(id: 603, title: "Sparse", authors: ["Writer"])
-            #expect(WorkDetailView.isConcealed(
-                source: .remote(unratedRemote), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-            let safeLocal = SavedWork(
-                title: "Sparse", author: "Writer", sourceURL: "https://archiveofourown.org/works/603"
-            )
-            safeLocal.rating = "General Audiences"
-            #expect(!WorkDetailView.isConcealed(
-                source: .remote(unratedRemote), localWork: safeLocal, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-
-            // Remote paired with local Explicit twin: one reveal unlocks both sides, lock hides both.
-            var pairedRemote = AO3WorkSummary.subscription(id: 601, title: "Explicit Saved", authors: ["Writer"])
-            pairedRemote.rating = "Explicit"
-            #expect(WorkDetailView.isConcealed(
-                source: .remote(pairedRemote), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-            WorkDetailView.reveal(source: .remote(pairedRemote), localWork: saved, refreshedRemote: nil, gate: gate)
-            #expect(!WorkDetailView.isConcealed(
-                source: .remote(pairedRemote), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
-            ))
-            #expect(gate.isRevealed(saved))
-            #expect(gate.isRevealed(pairedRemote))
+            #expect(target.concealedTarget(gate: gate, enabled: true) != nil)
+            target.reveal(using: gate)
+            #expect(gate.isRevealed(local))
+            #expect(gate.isRevealed(remote))
+            #expect(target.concealedTarget(gate: gate, enabled: true) == nil)
             gate.handleScenePhase(.background)
-            #expect(WorkDetailView.isConcealed(
-                source: .remote(pairedRemote), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
-            ))
+            #expect(target.concealedTarget(gate: gate, enabled: true) != nil)
+        }
+    }
+
+    @MainActor
+    @Test func serialOnlyRevealArmsTheSnapshotCover() {
+        withoutBiometricGate {
+            let gate = PrivacyGate()
+            let draft = AO3SeriesWorkRow(serialWorkID: 18, title: "Draft", position: 1, isDraft: true)
+            #expect(draft.sourceWorkID == nil)
+            #expect(gate.isConcealed(draft, enabled: true))
+
+            gate.reveal(draft)
+            #expect(gate.revealedIDs.isEmpty)
+            #expect(gate.revealedRemoteIDs.isEmpty)
+            #expect(gate.hasActiveReveals)
+            #expect(!gate.isConcealed(draft, enabled: true))
+
+            gate.handleScenePhase(.background)
+            #expect(!gate.hasActiveReveals)
+            #expect(gate.isConcealed(draft, enabled: true))
         }
     }
 }

@@ -243,6 +243,24 @@ struct WorkReconversionTests {
         #expect(WorkConversionRecord.read(for: work.id) == previousRecord)
     }
 
+    @Test func deletionDuringMetadataInspectionDoesNotRecreateTheConversionRecord() async throws {
+        let context = try makeContext()
+        let source = try write("Content to rebuild.", "txt")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let work = try await UserDocumentImport.perform(source, into: context).outcome.work
+        let id = work.id
+
+        await #expect(throws: CancellationError.self) {
+            try await WorkReconversion.reconvert(work, in: context, applyMetadata: { work, context in
+                // The replacement is already installed. Simulate deletion while its metadata is being read.
+                #expect(WorkConversionRecord.read(for: id) != nil)
+                WorkLifecycle.hardDelete(work, in: context)
+            })
+        }
+        #expect(WorkConversionRecord.read(for: id) == nil)
+        #expect(Storage.existingOriginalDocumentURL(for: id) == nil)
+    }
+
     @Test func permanentDeletionRemovesTheConversionRecordToo() async throws {
         let context = try makeContext()
         let source = try write("Prose.", "txt")

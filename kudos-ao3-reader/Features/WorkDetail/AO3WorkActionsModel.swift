@@ -399,7 +399,7 @@ final class AO3WorkActionsModel {
             && bookmarkOwnerUsername == Self.normalizedOwner(for: auth)
     }
 
-    func submitBookmark(workID: Int, auth: AO3AuthService) {
+    func submitBookmark(workID: Int, auth: AO3AuthService, maySubmit: @escaping () -> Bool = { true }) {
         guard canSubmitBookmark(workID: workID, auth: auth) else { return }
         let currentOwner = Self.normalizedOwner(for: auth)
         let expectedGeneration = auth.sessionGeneration
@@ -414,6 +414,7 @@ final class AO3WorkActionsModel {
                 activeTask = nil
             }
             do {
+                guard maySubmit() else { return }
                 let message = try await bookmarkHandler(workID, input, existing, auth)
                 guard auth.sessionGeneration == expectedGeneration else { return }
                 bookmarkedWorkID = workID
@@ -485,6 +486,7 @@ extension View {
         _ actions: AO3WorkActionsModel,
         workID: Int?,
         auth: AO3AuthService,
+        privacyTarget: WorkPrivacyTarget,
         readerSections: [ReaderSection] = [],
         onOpenReaderChapter: ((Int) -> Void)? = nil,
         bookmarkContext: BrowseBoardWorkContext? = nil
@@ -493,6 +495,7 @@ extension View {
             actions: actions,
             workID: workID,
             auth: auth,
+            privacyTarget: privacyTarget,
             readerSections: readerSections,
             onOpenReaderChapter: onOpenReaderChapter,
             bookmarkContext: bookmarkContext
@@ -504,6 +507,7 @@ private struct AO3WorkActionsModifier: ViewModifier {
     @Bindable var actions: AO3WorkActionsModel
     let workID: Int?
     let auth: AO3AuthService
+    let privacyTarget: WorkPrivacyTarget
     var readerSections: [ReaderSection]
     var onOpenReaderChapter: ((Int) -> Void)?
     let bookmarkContext: BrowseBoardWorkContext?
@@ -512,7 +516,10 @@ private struct AO3WorkActionsModifier: ViewModifier {
         content
             .sheet(isPresented: bookmarkPresented) {
                 if let workID {
-                    AO3BookmarkComposer(actions: actions, workID: workID, auth: auth, workContext: bookmarkContext)
+                    AO3BookmarkComposer(
+                        actions: actions, workID: workID, auth: auth,
+                        privacyTarget: privacyTarget, workContext: bookmarkContext
+                    )
                     #if os(iOS)
                         .modifier(ScopeSurfaceAccent())
                     #endif
@@ -570,7 +577,9 @@ private struct AO3BookmarkComposer: View {
     @Bindable var actions: AO3WorkActionsModel
     let workID: Int
     let auth: AO3AuthService
+    let privacyTarget: WorkPrivacyTarget
     let workContext: BrowseBoardWorkContext?
+    private var privacy = WorkPresentationPrivacy()
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -595,7 +604,10 @@ private struct AO3BookmarkComposer: View {
                         Section {
                             Label(message, systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(.red)
-                            Button("Retry") { actions.retryBookmarkLookup(workID: workID, auth: auth) }
+                            Button("Retry") {
+                                guard privacy.allows(privacyTarget) else { return }
+                                actions.retryBookmarkLookup(workID: workID, auth: auth)
+                            }
                         }
                     case .ready:
                         bookmarkFields.disabled(actions.isWorking)
@@ -628,7 +640,10 @@ private struct AO3BookmarkComposer: View {
                     } else if actions.bookmarkSuccess != nil {
                         Label("Saved", systemImage: "checkmark")
                     } else {
-                        Button("Save") { actions.submitBookmark(workID: workID, auth: auth) }
+                        Button("Save") {
+                            guard privacy.allows(privacyTarget) else { return }
+                            actions.submitBookmark(workID: workID, auth: auth) { privacy.allows(privacyTarget) }
+                        }
                             .disabled(!actions.canSubmitBookmark(workID: workID, auth: auth))
                     }
                 }
@@ -637,6 +652,7 @@ private struct AO3BookmarkComposer: View {
             .interactiveDismissDisabled(actions.isWorking)
             .sheet(isPresented: $showingLogin) { AO3LoginView() }
         }
+        .workPrivacyBoundary(privacyTarget)
     }
 
     @ViewBuilder

@@ -92,6 +92,7 @@ enum WorkReconversion {
     static func reconvert(
         _ work: SavedWork,
         in context: ModelContext,
+        applyMetadata: (@MainActor (SavedWork, ModelContext) async -> Void)? = nil,
         convert: (@Sendable (URL) throws -> ImportedDocumentConverter.Outcome)? = nil
     ) async throws -> WorkConversionRecord {
         try requireLiveWork(work, in: context)
@@ -137,7 +138,14 @@ enum WorkReconversion {
         // URL, a rating, a word count, real fandoms — so its metadata is applied too.
         // Without this a rebuild swapped the text and left every field as it was, and
         // the work still claimed its origin was unknown.
-        await applyStoredEPUBMetadata(to: work, in: context)
+        if let applyMetadata {
+            await applyMetadata(work, context)
+        } else {
+            await applyStoredEPUBMetadata(to: work, in: context)
+        }
+        // Replacement has committed. Finish its bookkeeping if the work still
+        // exists, even if the reader closed during inspection.
+        try requireLiveWork(work, in: context, checkCancellation: false)
 
         let updated = updatedRecord(for: candidate)
         updated.write(for: work.id)
@@ -147,8 +155,10 @@ enum WorkReconversion {
         return updated
     }
 
-    private static func requireLiveWork(_ work: SavedWork, in context: ModelContext) throws {
-        try Task.checkCancellation()
+    private static func requireLiveWork(
+        _ work: SavedWork, in context: ModelContext, checkCancellation: Bool = true
+    ) throws {
+        if checkCancellation { try Task.checkCancellation() }
         guard work.modelContext === context,
               !work.isPendingDeletion,
               !context.deletedModelsArray.contains(where: { $0 === work })

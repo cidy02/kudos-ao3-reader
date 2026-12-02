@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// A single work's files (`Studio-Work-Files`): header with state, Chapters with
@@ -10,6 +11,15 @@ struct StudioWorkFilesView: View {
     let store: WritingDocumentStore
     var onChanged: () -> Void = {}
     var onAO3Write: () -> Void = {}
+
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    private var workRating: String {
+        (currentWork.ao3PostedWork ?? currentWork.ao3DraftWork)?.rating ?? ""
+    }
+    private var privacyTarget: WorkPrivacyTarget {
+        .ao3Work(id: currentWork.ao3WorkID, rating: workRating, in: privacyContext)
+    }
 
     @Environment(AO3AuthService.self) var auth
     @Environment(ThemeManager.self) var theme
@@ -139,7 +149,8 @@ struct StudioWorkFilesView: View {
                     workID: route.workID,
                     workTitle: route.workTitle,
                     chapterID: route.chapterID,
-                    chapterCount: route.chapterCount
+                    chapterCount: route.chapterCount,
+                    workRating: workRating
                 ) {
                     onAO3Write()
                     Task { await loadAO3Chapters(force: true) }
@@ -174,6 +185,7 @@ struct StudioWorkFilesView: View {
                     )
                 }
             }
+            .workPrivacyBoundary(privacyTarget, close: { noteSheetMode = nil })
         }
         .alert(
             "Rename Chapter",
@@ -245,6 +257,12 @@ struct StudioWorkFilesView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        .workPrivacyBoundary(privacyTarget, onConceal: {
+            renamingChapter = nil
+            deletingChapter = nil
+            deletingNote = nil
+            showingRenameWork = false
+        })
     }
 
     @ToolbarContentBuilder
@@ -382,6 +400,7 @@ extension StudioWorkFilesView {
     }
 
     func addChapter() async {
+        guard privacy.allows(privacyTarget) else { return }
         do {
             let outcome = try await StudioAddChapterPlanner.perform(
                 work: currentWork,
@@ -415,6 +434,7 @@ extension StudioWorkFilesView {
     }
 
     func performRenameChapter(_ chapter: StudioWorkChapterItem, title: String) async {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = chapter.localWorkID, let chapterID = chapter.localChapterID else { return }
         do {
             _ = try await StudioWorkFilesLogic.renameChapter(
@@ -428,6 +448,7 @@ extension StudioWorkFilesView {
     }
 
     func performDuplicateChapter(_ chapter: StudioWorkChapterItem) async {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = chapter.localWorkID, let chapterID = chapter.localChapterID else { return }
         do {
             _ = try await StudioWorkFilesLogic.duplicateChapter(
@@ -444,6 +465,7 @@ extension StudioWorkFilesView {
         _ chapter: StudioWorkChapterItem,
         direction: StudioWorkFilesLogic.MoveDirection
     ) async {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = chapter.localWorkID, let chapterID = chapter.localChapterID else { return }
         do {
             _ = try await StudioWorkFilesLogic.moveChapter(
@@ -457,6 +479,7 @@ extension StudioWorkFilesView {
     }
 
     func performDeleteChapter(_ chapter: StudioWorkChapterItem) async {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = chapter.localWorkID, let chapterID = chapter.localChapterID else { return }
         do {
             try await StudioWorkFilesLogic.deleteChapter(in: store, workID: workID, chapterID: chapterID)
@@ -468,6 +491,7 @@ extension StudioWorkFilesView {
     }
 
     func performRenameWork(title: String) async {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = localWork?.id else { return }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -486,6 +510,7 @@ extension StudioWorkFilesView {
         pinned: Bool,
         existing: WritingStoryNote?
     ) async {
+        guard privacy.allows(privacyTarget) else { return }
         do {
             let workID: UUID = if let existingID = localWork?.id {
                 existingID
@@ -511,6 +536,7 @@ extension StudioWorkFilesView {
     }
 
     func togglePin(_ note: WritingStoryNote) async {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = localWork?.id else { return }
         var updated = note
         updated.pinned.toggle()
@@ -524,6 +550,7 @@ extension StudioWorkFilesView {
     }
 
     func deleteNote(_ note: WritingStoryNote) async {
+        guard privacy.allows(privacyTarget) else { return }
         guard let workID = localWork?.id else { return }
         do {
             try await store.deleteStoryNote(workID: workID, noteID: note.id)

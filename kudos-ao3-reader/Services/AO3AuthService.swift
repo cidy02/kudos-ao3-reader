@@ -183,6 +183,9 @@ struct LiveAO3SessionValidator: AO3SessionValidating {
     /// selectors in sync when AO3's markup changes.
     static func isLoggedIn(html: String) -> Bool {
         guard let document = try? SwiftSoup.parse(html) else { return false }
+        // AO3 declares the session in its application layout (otwarchive@452391b6).
+        // A link in user HTML can look like the fallback on an explicitly guest page.
+        if document.body()?.hasClass("logged-out") == true { return false }
         if document.body()?.hasClass("logged-in") == true { return true }
         return (try? document.select("a[href='/users/logout'], form[action='/users/logout']").first()) != nil
     }

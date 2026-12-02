@@ -1610,25 +1610,25 @@ struct AO3WriteActionsTests {
     @Test func createOnlyBookmarkFormMeansNoExistingBookmark() throws {
         let html = try workFixture("ao3_work_unbookmarked")
         #expect(AO3Client.parseExistingBookmark(from: html) == nil)
-        #expect(AO3Client.hasCreateBookmarkForm(in: html))
+        #expect(AO3Client.hasCreateBookmarkForm(in: html, workID: 61214008))
         #expect(!AO3Client.parseSubscription(from: html).isSubscribed)
 
         let editFixture = try workFixture("ao3_work_bookmarked_subscribed")
-        #expect(!AO3Client.hasCreateBookmarkForm(in: editFixture))
+        #expect(!AO3Client.hasCreateBookmarkForm(in: editFixture, workID: 61214008))
         #expect(AO3Client.hasCreateBookmarkForm(
-            in: #"<form action="/works/42/bookmarks?locale=en" method="post"></form>"#
+            in: #"<form action="/works/42/bookmarks?locale=en" method="post"></form>"#, workID: 42
         ))
         #expect(!AO3Client.hasCreateBookmarkForm(
-            in: #"<form action="/works/42/bookmarks" method="get"></form>"#
+            in: #"<form action="/works/42/bookmarks" method="get"></form>"#, workID: 42
         ))
         let putOnCreatePath = #"<form action="/works/42/bookmarks" method="post">"#
             + #"<input type="hidden" name="_method" value="put"></form>"#
-        #expect(!AO3Client.hasCreateBookmarkForm(in: putOnCreatePath))
+        #expect(!AO3Client.hasCreateBookmarkForm(in: putOnCreatePath, workID: 42))
         #expect(!AO3Client.hasCreateBookmarkForm(
-            in: #"<form action="/bookmarks/99" method="post"></form>"#
+            in: #"<form action="/bookmarks/99" method="post"></form>"#, workID: 42
         ))
         #expect(!AO3Client.hasCreateBookmarkForm(
-            in: #"<form action="/users/alice/bookmarks" method="post"></form>"#
+            in: #"<form action="/users/alice/bookmarks" method="post"></form>"#, workID: 42
         ))
     }
 
@@ -1638,6 +1638,7 @@ struct AO3WriteActionsTests {
         let loggedOut = """
         <html><head><meta name="csrf-token" content="guest"></head><body class="logged-out">
           <div id="header"><a href="/users/login">Log In</a></div>
+          <div class="userstuff"><p><a href="/users/logout">A link in the work</a></p></div>
         </body></html>
         """
         WorkSubscribeStub.reset(html: loggedOut)
@@ -1689,7 +1690,7 @@ struct AO3WriteActionsTests {
             if request.httpMethod == "GET" { return (200, unbookmarked) }
             return (200, #"<div class="flash notice">Bookmark was successfully created.</div>"#)
         })
-        let states = try await auth.workActionStates(workID: 42, using: stubWorkClient())
+        let states = try await auth.workActionStates(workID: 61214008, using: stubWorkClient())
         #expect(states.existingBookmark == nil)
         #expect(!states.isSubscribed)
 
@@ -1698,10 +1699,32 @@ struct AO3WriteActionsTests {
             return (200, #"<div class="flash notice">Bookmark was successfully created.</div>"#)
         })
         let created = try await auth.saveBookmark(
-            workID: 42, input: .init(notes: "new note"), expectedBookmark: nil, using: stubWorkClient()
+            workID: 61214008, input: .init(notes: "new note"), expectedBookmark: nil, using: stubWorkClient()
         )
         #expect(created == "Bookmarked.")
-        #expect(WorkSubscribeStub.recordedMethods() == ["GET", "POST"])
+        let hits = WorkSubscribeStub.recordedHits()
+        #expect(hits.map(\.method) == ["GET", "POST"])
+        #expect(hits.last?.url.path == "/works/61214008/bookmarks")
+    }
+
+    @MainActor
+    @Test func bookmarkFormForAnotherWorkDoesNotAuthorizeAPost() async throws {
+        let auth = await makeSignedInAuth()
+        let unbookmarked = try workFixture("ao3_work_unbookmarked")
+
+        WorkSubscribeStub.reset(html: unbookmarked)
+        await #expect(throws: AO3Error.parse) {
+            _ = try await auth.workActionStates(workID: 42, using: stubWorkClient())
+        }
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET"])
+
+        WorkSubscribeStub.reset(html: unbookmarked)
+        await #expect(throws: AO3Error.parse) {
+            _ = try await auth.saveBookmark(
+                workID: 42, input: .init(notes: "Wrong work"), expectedBookmark: nil, using: stubWorkClient()
+            )
+        }
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET"])
     }
 
     /// The state that makes `unsubscribe` and `toggleSubscribe` diverge, and the

@@ -42,16 +42,21 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// `read()` has nothing useful to push — it dismisses back to the live
     /// reader underneath instead of stacking a second reader on top of it.
     private let openedFromReader: Bool
+    private let savedTwin: AO3WorkSummary?
+    private var privacy = WorkPresentationPrivacy()
     @State private var recordedSeriesView = false
 
-    init(work: SavedWork, openedFromReader: Bool = false, linkedChapterID: Int? = nil) {
+    init(work: SavedWork, remote: AO3WorkSummary? = nil,
+         openedFromReader: Bool = false, linkedChapterID: Int? = nil) {
         source = .saved(work)
+        savedTwin = remote
         self.openedFromReader = openedFromReader
         self.linkedChapterID = linkedChapterID
     }
 
     init(remote: AO3WorkSummary, linkedChapterID: Int? = nil) {
         source = .remote(remote)
+        savedTwin = nil
         openedFromReader = false
         self.linkedChapterID = linkedChapterID
     }
@@ -92,6 +97,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// shared summary model (no extra request — same fetched work page).
     @State private var refreshedPublished: String?
     @State private var resolvedExisting = false
+    @State private var loadedLocalMetadata = false
     /// T-573: whether the EPUB has art of its own; the Cover choice is offered only then.
     @State private var hasEmbeddedArt = false
     @AppStorage("useEmbeddedCoverArt") private var useEmbeddedCoverArt = true
@@ -157,6 +163,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     // MARK: - Source helpers
 
     /// The original remote summary, when this detail was opened from an AO3 listing.
+    var privacyRemote: AO3WorkSummary? { remote ?? savedTwin }
+
     private var sourceRemote: AO3WorkSummary? {
         if case let .remote(summary) = source { return summary }
         return nil
@@ -200,75 +208,24 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
     }
 
-    static func canonicalWork(
-        source: Source,
-        localWork: SavedWork?,
-        refreshedRemote: AO3WorkSummary?
-    ) -> CanonicalWork {
+    private var privacyTarget: WorkPrivacyTarget {
         switch source {
         case let .saved(work):
-            CanonicalWork(local: localWork ?? work, remote: refreshedRemote)
+            return .work(CanonicalWork(local: work, remote: refreshedRemote ?? savedTwin))
         case let .remote(summary):
-            CanonicalWork(local: localWork, remote: refreshedRemote ?? summary)
+            let match = localWork ?? existingWork(forSource: summary.workURL, in: context)
+            return .work(CanonicalWork(
+                local: match?.isPendingDeletion == true ? nil : match,
+                remote: refreshedRemote ?? summary
+            ))
         }
     }
 
-    static func isConcealed(
-        source: Source,
-        localWork: SavedWork?,
-        refreshedRemote: AO3WorkSummary?,
-        gate: PrivacyGate,
-        enabled: Bool
-    ) -> Bool {
-        gate.isConcealed(
-            canonicalWork(source: source, localWork: localWork, refreshedRemote: refreshedRemote),
-            enabled: enabled
-        )
-    }
-
-    static func reveal(
-        source: Source,
-        localWork: SavedWork?,
-        refreshedRemote: AO3WorkSummary?,
-        gate: PrivacyGate
-    ) {
-        let work = canonicalWork(source: source, localWork: localWork, refreshedRemote: refreshedRemote)
-        if let local = work.local {
-            gate.reveal(local, alsoRemoteID: work.remote?.id)
-        } else if let remote = work.remote {
-            gate.reveal(remote)
-        }
-    }
-
-    private var isWorkConcealed: Bool {
-        Self.isConcealed(
-            source: source,
-            localWork: localWork,
-            refreshedRemote: refreshedRemote,
-            gate: gate,
-            enabled: hideMature
-        )
-    }
+    private var isWorkConcealed: Bool { !privacy.allows(privacyTarget) }
 
     var body: some View {
-        Group {
-            if isWorkConcealed {
-                ConcealedMatureWorkView(
-                    reveal: {
-                        Self.reveal(
-                            source: source,
-                            localWork: localWork,
-                            refreshedRemote: refreshedRemote,
-                            gate: gate
-                        )
-                    },
-                    close: { dismiss() }
-                )
-                .navigationTitle("")
-            } else {
-                revealedBody
-            }
-        }
+        revealedBody
+            .workPrivacyBoundary(privacyTarget, onConceal: clearPendingWorkActions)
         .workCardZoomDestination(remoteZoom.key, in: remoteZoom.namespace)
         // Same-touch author byline on a List card can also activate the row's work
         // NavigationLink. Dismiss async — in-transaction dismiss() is often ignored.
@@ -290,9 +247,20 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         // outside the conceal switch so locking in the background lets BookReaderView
         // conceal itself rather than tearing the pushed reader down.
         .navigationDestination(item: $readerWork) {
-            BookReaderView(work: $0, startsReadAloud: readerStartsReadAloud,
-                           initialSpineIndex: readerInitialSpineIndex)
+            BookReaderView(
+                work: $0, startsReadAloud: readerStartsReadAloud, initialSpineIndex: readerInitialSpineIndex,
+                remote: privacyRemote
+            )
         }
+    }
+
+    private func clearPendingWorkActions() {
+        pendingDelete = nil
+        confirmingRedundantRebuild = false
+        showingAddTag = false
+        workActions.clearBookmarkComposer()
+        workActions.showingCommentsScreen = false
+        seriesPreservationTask?.cancel()
     }
 
     private var revealedBody: some View {
@@ -351,14 +319,15 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 workActions.startBookmark(workID: workID, auth: auth)
             }
             #endif
-            guard let work = localWork else { return }
+            guard !loadedLocalMetadata, let work = localWork else { return }
+            loadedLocalMetadata = true
             ReadingQueueService.normalize(work)
             await WorkTags.backfillFromEPUB(for: work, in: context)
             await WorkTags.refreshFromAO3(for: work, in: context)
         }
         .sheet(isPresented: $showingAddToCollection) {
             if let work = localWork {
-                AddToCollectionView(work: work)
+                AddToCollectionView(work: work, remote: privacyRemote)
                 #if os(iOS)
                     .modifier(ScopeSurfaceAccent())
                 #endif
@@ -366,23 +335,28 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
         #if os(iOS)
         .sheet(isPresented: $showingEPUBExport) {
-            if let work = localWork { WorkEPUBExportSheet(works: [work]) }
+            if let work = localWork { WorkEPUBExportSheet(works: [work], remote: privacyRemote) }
         }
         #endif
         .sheet(isPresented: $showingAddToQueue) {
             if let work = localWork {
                 AddToQueueView(
                     work: work,
-                    origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual)
+                    origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual),
+                    remote: privacyRemote
                 )
                 #if os(iOS)
                     .modifier(ScopeSurfaceAccent())
                 #endif
             }
         }
-        .sheet(isPresented: $showingMyCopy) { myCopySheet }
+        .sheet(isPresented: $showingMyCopy) {
+            myCopySheet.workPrivacyBoundary(privacyTarget)
+        }
         .sheet(isPresented: $showingPageDateEditor) {
-            if let work = localWork { DownloadedDateEditor(work: work) }
+            if let work = localWork {
+                DownloadedDateEditor(work: work, remote: privacyRemote)
+            }
         }
         .alert("Add a tag", isPresented: $showingAddTag) {
             TextField("Tag name", text: $newTagName)
@@ -415,9 +389,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     },
                     onPreserveSeries: {
                         showingSeriesQueuePrompt = false
+                        guard !isWorkConcealed else { return }
                         preserveSeriesForLater()
                     }
                 )
+                .workPrivacyBoundary(privacyTarget)
                 #if os(iOS)
                     .modifier(ScopeSurfaceAccent())
                 #endif
@@ -429,12 +405,16 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
         .deleteConfirmation(
             for: $pendingDelete,
-            title: pendingDelete.map { BrowseBoardCopy.deleteWorkTitle($0.title) } ?? "Delete this work?",
+            title: isWorkConcealed ? "Delete this work?" :
+                pendingDelete.map { BrowseBoardCopy.deleteWorkTitle($0.title) } ?? "Delete this work?",
             confirmLabel: "Delete",
-            message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
+            message: { isWorkConcealed ? "" : PreservedWorkService.deleteConfirmationMessage(for: $0) },
             perform: deleteFromLibrary
         )
-        .ao3WorkActions(workActions, workID: ao3WorkID, auth: auth, bookmarkContext: bookmarkContext)
+        .ao3WorkActions(
+            workActions, workID: ao3WorkID, auth: auth,
+            privacyTarget: privacyTarget, bookmarkContext: bookmarkContext
+        )
         .sensoryFeedback(.selection, trigger: favoriteToggles)
         .toolbar { detailToolbar }
         .screenTint(workPalette)
@@ -714,7 +694,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         // The work's colour for the checks, links and chips, as on its page.
         .screenTint(workPalette)
         .sheet(isPresented: $showingDownloadedDateEditor) {
-            if let work = localWork { DownloadedDateEditor(work: work) }
+            if let work = localWork {
+                DownloadedDateEditor(work: work, remote: privacyRemote)
+            }
         }
         #if !os(macOS)
         .presentationDragIndicator(.visible)
@@ -874,6 +856,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     private func rebuildFromMenu(_ work: SavedWork) async {
+        guard !isWorkConcealed else { return }
         working = true
         loadError = nil
         queueNotice = nil
@@ -887,6 +870,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     private func deleteFromLibrary(_ work: SavedWork) {
+        guard !isWorkConcealed else { return }
         let outcome = WorkActionUndo.softDelete(work, in: context)
         toastCenter?.show(outcome, in: context)
         Haptics.deleted()
@@ -1057,7 +1041,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             title: displayTitle,
             authors: displayAuthorList,
             authorIdentities: displayAuthorIdentities,
-            fandoms: displayFandoms, rating: displayRating, chapters: displayChapters
+            fandoms: displayFandoms, rating: privacyRemote?.rating ?? displayRating, chapters: displayChapters
         )
     }
 
@@ -1207,6 +1191,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     ///   flag toggles), uses metadata-only localization so UI never waits on a download.
     ///   When `true` (Read), falls through to full EPUB import if needed.
     func withLocalWork(requireEPUB: Bool = false, _ action: @escaping (SavedWork) -> Void) {
+        guard !isWorkConcealed else { return }
         resolveExistingIfNeeded()
         if let work = localWork {
             // Removing the last queue membership can soft-delete a queue-only
@@ -1229,7 +1214,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                 )
                 localWork = saved
-                action(saved)
+                if !isWorkConcealed { action(saved) }
             } catch let error as AO3Error {
                 loadError = error.errorDescription
             } catch {
@@ -1247,7 +1232,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 )
                 localWork = saved
                 working = false
-                action(saved)
+                if !isWorkConcealed { action(saved) }
             } catch let error as AO3Error {
                 loadError = error.errorDescription
                 working = false
@@ -1263,6 +1248,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// Download fetches the EPUB and keeps it; on a downloaded work this is
     /// Remove Download (`WorkDownload`). A remote work is localized with its EPUB.
     func toggleSaved() {
+        guard !isWorkConcealed else { return }
         resolveExistingIfNeeded()
         guard let work = localWork else {
             withLocalWork(requireEPUB: true) { WorkLifecycle.setSaved($0, true, in: context) }
@@ -1274,6 +1260,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     func toggleFinished() {
+        guard !isWorkConcealed else { return }
         withLocalWork { work in
             if work.isFinished {
                 WorkLifecycle.markStillReading(work, in: context)
@@ -1339,6 +1326,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// the only representation (pure local import with no AO3 id) — otherwise
     /// removing from Later felt like deleting the work.
     func removeFromSavedForLater() {
+        guard !isWorkConcealed else { return }
         guard let work = localWork else { return }
         queueNotice = nil
         loadError = nil
@@ -1385,6 +1373,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     func retryPreservation(_ work: SavedWork) {
+        guard !isWorkConcealed else { return }
         Task {
             queueNotice = nil
             do {
@@ -1447,6 +1436,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     private func preserveSeriesForLater() {
+        guard !isWorkConcealed else { return }
         let previewWorks = seriesPrompt?.canUsePreviewForPreservation == true
             ? seriesPrompt?.preview?.works
             : nil
@@ -1532,6 +1522,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// selected. Dismissing onto the reader this detail was opened from does:
     /// that reader is already there.
     private func read(openingContents: Bool, startsReadAloud: Bool = false) {
+        guard !isWorkConcealed else { return }
         readerStartsReadAloud = startsReadAloud
         if openedFromReader {
             // Already reading this exact work one screen down — reopening it
@@ -1622,6 +1613,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// Position and finished state stay; the watermark moves inside
     /// `updateDownloadedEPUB`. The circle reads the fraction off the queue.
     private func updateDownloadedWork() {
+        guard !isWorkConcealed else { return }
         guard let work = localWork, work.hasUpdate, !working else { return }
         let workID = work.id
         let queue = downloadQueue
@@ -1664,6 +1656,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// needs guarding — `DownloadQueue.enqueue` already skips a work that is
     /// already in flight or already has its EPUB.
     func downloadIfSubscribedWithoutEPUB() {
+        guard !isWorkConcealed else { return }
         guard let work = localWork,
               let item = Self.downloadItem(
                   for: work, downloadOnSubscribe: downloadOnSubscribe
@@ -1696,6 +1689,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// Fetches every work in this work's series from AO3 and hands them to the download
     /// queue (already-saved works are skipped). Surfaces failures in the status area.
     func downloadSeries() async {
+        guard !isWorkConcealed else { return }
         guard let work = localWork, let url = URL(string: work.seriesURL) else { return }
         queuingSeries = true
         seriesLoadError = nil
@@ -1762,7 +1756,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     func removeTag(_ tag: Tag) {
-        guard let work = localWork else { return }
+        guard !isWorkConcealed, let work = localWork else { return }
         work.tags.removeAll { $0.name == tag.name }
         work.markModified()
         WorkSearchIndex.reindex(work)

@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Streamlined sheet for posting a new work or unposted draft (`Studio-Post-New-Work.dc.html`),
@@ -16,6 +17,16 @@ struct StudioPostNewWorkSheet: View {
     @Binding var content: String
     var template: StudioPostWorkTemplate?
     var onCompleted: (_ isDraft: Bool) -> Void = { _ in }
+
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget {
+        let rating = form.map { snapshot in
+            snapshot.ratingOptions.first { $0.value == snapshot.rating }?.title ?? snapshot.rating
+        } ?? ""
+        return .ao3Work(id: existingDraftWorkID, rating: rating, in: privacyContext)
+    }
+    var mayActOnWork: Bool { privacy.allows(privacyTarget) }
 
     @Environment(\.dismiss) var dismiss
     @Environment(AO3AuthService.self) var auth
@@ -83,9 +94,6 @@ struct StudioPostNewWorkSheet: View {
             )) {
                 previewDestination
             }
-            .task(id: "\(auth.sessionGeneration):\(reloadToken)") {
-                await loadForm()
-            }
             .alert("Post this work?", isPresented: $showingPostConfirmation) {
                 Button("Post Work") {
                     Task { await submit(.post) }
@@ -107,6 +115,10 @@ struct StudioPostNewWorkSheet: View {
             }
         }
         .interactiveDismissDisabled(isSubmitting || isPreviewing)
+        .workPrivacyBoundary(privacyTarget, onConceal: { showingPostConfirmation = false })
+        .task(id: "\(auth.sessionGeneration):\(reloadToken)") {
+            await loadForm()
+        }
         .presentationDragIndicator(.visible)
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 680)
@@ -143,6 +155,7 @@ struct StudioPostNewWorkSheet: View {
                 ),
                 post: { try await postFromPreview() }
             )
+            .workPrivacyBoundary(privacyTarget)
         }
     }
 

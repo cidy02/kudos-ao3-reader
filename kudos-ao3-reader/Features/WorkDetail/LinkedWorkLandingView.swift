@@ -11,8 +11,6 @@ struct LinkedWorkLandingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AO3AuthService.self) private var auth
     @Environment(AppRouter.self) private var router
-    @Environment(PrivacyGate.self) private var gate
-    @AppStorage("hideMatureContent") private var hideMature = true
     @State private var path = NavigationPath()
     @State private var localWork: SavedWork?
     @State private var summary: AO3WorkSummary?
@@ -24,12 +22,8 @@ struct LinkedWorkLandingView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if let localWork, gate.isConcealed(localWork, enabled: hideMature) {
-                    ConcealedMatureWorkView(reveal: { gate.reveal(localWork) })
-                } else if let localWork {
+                if let localWork {
                     WorkDetailView(work: localWork, linkedChapterID: chapterID)
-                } else if let summary, gate.isConcealed(summary, enabled: hideMature) {
-                    ConcealedMatureWorkView(reveal: { gate.reveal(summary) })
                 } else if let summary {
                     WorkDetailView(remote: summary, linkedChapterID: chapterID)
                 } else if needsLogin {
