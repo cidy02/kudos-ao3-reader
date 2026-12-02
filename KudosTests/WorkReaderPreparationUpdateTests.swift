@@ -60,7 +60,8 @@ struct WorkReaderPreparationUpdateTests {
         #expect(work.isFinished)
         #expect(work.lastSpineIndex == 4)
         #expect(work.lastScrollFraction == 0.5)
-        #expect(work.legacyReaderProgress == 0.75)
+        // The whole-book percent was measured on the old copy (T-602); the resume place stays.
+        #expect(work.legacyReaderProgress == nil)
         #expect(work.readiumLocator == Self.locator)
         #expect(work.lastReadDate == Self.readDate)
         #expect(work.progressModifiedAt == Self.readDate)
@@ -81,7 +82,7 @@ struct WorkReaderPreparationUpdateTests {
         #expect(stored.isFinished)
         #expect(stored.lastSpineIndex == 4)
         #expect(stored.lastScrollFraction == 0.5)
-        #expect(stored.legacyReaderProgress == 0.75)
+        #expect(stored.legacyReaderProgress == nil)
         #expect(stored.readiumLocator == Self.locator)
         #expect(stored.knownChapterCount == 8)
         #expect(stored.epubPreservationStatus == .preserved)
