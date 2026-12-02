@@ -48,6 +48,8 @@ struct AO3SeriesDetailView: View {
     /// Reorder lives in "…" like every other ordered list (pass2-14); AO3's
     /// save step keeps it a pushed screen rather than an in-place mode.
     @State private var isReorderingSeries = false
+    /// Remove Works pushed directly from "…" for the reader's own series (`Series.dc.html`).
+    @State private var isRemovingWorks = false
     /// The title this series was last saved with from here, until the list behind is read again.
     @State private var savedTitle: String?
     /// What page 1 says about the series itself, for a series opened from a
@@ -137,6 +139,9 @@ struct AO3SeriesDetailView: View {
                                 Button { isEditingSeries = true } label: {
                                     Label("Edit Series", systemImage: "square.and.pencil")
                                 }
+                                Button { isRemovingWorks = true } label: {
+                                    Label("Remove Works", systemImage: "minus.circle")
+                                }
                             }
                             Button { router.open(series.url) } label: {
                                 Label("Open on AO3", systemImage: "safari")
@@ -157,7 +162,14 @@ struct AO3SeriesDetailView: View {
                 SeriesEditDestination(series: series, works: works)
             }
             .navigationDestination(isPresented: $isReorderingSeries) {
-                SeriesReorderDestination(seriesID: series.id, seriesTitle: series.title)
+                SeriesReorderDestination(seriesID: series.id, seriesTitle: series.title, works: works)
+            }
+            .navigationDestination(isPresented: $isRemovingWorks) {
+                SeriesRemoveWorksDestination(
+                    seriesID: series.id,
+                    seriesTitle: shownSeries.title,
+                    works: works
+                )
             }
             .refreshable {
                 // bypassCache clears the app-level AO3AuthorPageCache; this clears the
@@ -348,6 +360,23 @@ struct AO3SeriesDetailView: View {
         count.map { "Preserve all \($0)" } ?? "Preserve all"
     }
 
+    /// Parsed 1-based part number from the work's own AO3 series blurb when it
+    /// belongs to `seriesID` and the row is not covered by content privacy; nil
+    /// when unavailable, for another series, or concealed (never inferred from
+    /// array order, which shifts when AO3 omits restricted works).
+    static func partNumber(
+        for work: AO3WorkSummary,
+        seriesID: Int,
+        isCovered: Bool = false
+    ) -> Int? {
+        guard !isCovered,
+              let position = work.seriesPosition, position > 0,
+              let seriesURL = work.seriesURL,
+              ReadingQueueService.ao3SeriesID(from: seriesURL) == seriesID
+        else { return nil }
+        return position
+    }
+
     /// Downloads every work in the series into Want to Read through the same service Work
     /// Detail uses. The works already loaded are used when they are the whole series;
     /// otherwise the download queue's existing `seriesWorks` walk reads the other pages.
@@ -425,11 +454,29 @@ struct AO3SeriesDetailView: View {
                 if bulkSelection.isSelecting, let remote = entry.remote {
                     // Every entry is remote-led, so selection runs over the AO3
                     // summaries — the list the bulk bar acts on.
+                    let isCovered = gate.isBlurred(remote, enabled: hideMature, mode: matureMode)
+                        || gate.isHidden(remote, enabled: hideMature, mode: matureMode)
+                    let partNumber = Self.partNumber(for: remote, seriesID: series.id, isCovered: isCovered)
                     SelectableAO3WorkRow(
-                        work: remote, expandAll: expandAll, controller: bulkSelection, showsSummary: showSummaries
+                        work: remote,
+                        expandAll: expandAll,
+                        controller: bulkSelection,
+                        showsSummary: showSummaries,
+                        accessibilityPosition: partNumber.map { "Part \($0)" }
                     )
-                        .cardRow(isSelected: bulkSelection.selection.contains(remote.id), chrome: .plain)
+                        .cardRow(
+                            isSelected: bulkSelection.selection.contains(remote.id),
+                            leadingNumber: partNumber,
+                            chrome: .plain
+                        )
                 } else if let work = entry.local {
+                    let isCovered = gate.isBlurred(work, enabled: hideMature, mode: matureMode)
+                        || (entry.remote.map { gate.isBlurred($0, enabled: hideMature, mode: matureMode) } ?? false)
+                        || gate.isHidden(work, enabled: hideMature, mode: matureMode)
+                        || (entry.remote.map { gate.isHidden($0, enabled: hideMature, mode: matureMode) } ?? false)
+                    let partNumber = entry.remote.flatMap {
+                        Self.partNumber(for: $0, seriesID: series.id, isCovered: isCovered)
+                    }
                     // No .cardNavigation here: SensitiveWorkRow already applies it
                     // internally (MatureContent.swift) for its non-blurred, non-selecting
                     // branch — re-wrapping it stacks a second, unhidden, real-titled
@@ -437,10 +484,15 @@ struct AO3SeriesDetailView: View {
                     SensitiveWorkRow(
                         work: work, expandAll: expandAll, showsSummary: showSummaries, twin: entry.remote
                     )
-                        .cardRow(chrome: .plain)
+                        .cardRow(leadingNumber: partNumber, chrome: .plain)
+                        .accessibilityValue(partNumber.map { "Part \($0)" } ?? "")
                 } else if let remote = entry.remote {
+                    let isCovered = gate.isBlurred(remote, enabled: hideMature, mode: matureMode)
+                        || gate.isHidden(remote, enabled: hideMature, mode: matureMode)
+                    let partNumber = Self.partNumber(for: remote, seriesID: series.id, isCovered: isCovered)
                     SensitiveWorkRow(work: remote, expandAll: expandAll, showsSummary: showSummaries)
-                        .cardRow(chrome: .plain)
+                        .cardRow(leadingNumber: partNumber, chrome: .plain)
+                        .accessibilityValue(partNumber.map { "Part \($0)" } ?? "")
                 }
             }
             AO3AuthorPaginationRows(
@@ -735,6 +787,51 @@ final class AO3SeriesSubscribeModel {
                 self.banner = (error as? LocalizedError)?.errorDescription
                     ?? UserFacingError.message(for: error)
                 self.writeFailures += 1
+            }
+        }
+    }
+}
+
+/// Loads the series manage page, then hands the works to `SeriesRemoveWorksView`
+/// directly from the series screen's `•••` menu (`Series.dc.html`).
+private struct SeriesRemoveWorksDestination: View {
+    @Environment(AO3AuthService.self) private var auth
+    let seriesID: Int
+    let seriesTitle: String
+    var works: [AO3WorkSummary] = []
+
+    @State private var rows: [AO3SeriesWorkRow]?
+    @State private var loadedGeneration: Int?
+    @State private var errorMessage: String?
+    @State private var retry = 0
+
+    var body: some View {
+        Group {
+            if let rows, loadedGeneration == auth.sessionGeneration {
+                SeriesRemoveWorksView(
+                    seriesID: seriesID,
+                    seriesTitle: seriesTitle,
+                    rows: rows,
+                    onChanged: { _ in }
+                )
+                .id(auth.sessionGeneration)
+            } else {
+                WritingLoaderPage(title: "Remove Works", message: errorMessage) { retry += 1 }
+            }
+        }
+        .task(id: "\(auth.sessionGeneration):\(retry)") {
+            if rows != nil, loadedGeneration == auth.sessionGeneration { return }
+            rows = nil
+            errorMessage = nil
+            let generation = auth.sessionGeneration
+            do {
+                let loaded = try await auth.loadSeriesManagePage(seriesID: seriesID)
+                guard !Task.isCancelled, generation == auth.sessionGeneration else { return }
+                loadedGeneration = generation
+                rows = AO3SeriesWorkRow.attachingBlurbs(works, to: loaded)
+            } catch {
+                guard !Task.isCancelled, generation == auth.sessionGeneration else { return }
+                errorMessage = UserFacingError.message(for: error)
             }
         }
     }
