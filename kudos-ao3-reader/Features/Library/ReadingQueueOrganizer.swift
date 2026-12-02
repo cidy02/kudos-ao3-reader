@@ -55,6 +55,7 @@ struct AllReadingQueuesGridView: View {
     @State private var isReordering = false
     @State private var selection = Set<UUID>()
     @State private var showingBulkTags = false
+    @State private var showingManageTags = false
     /// 1i: "search over queues, tags and works". One field over all three,
     /// rather than three — the reader is looking for a queue and does not know
     /// or care which of the three matched it.
@@ -375,6 +376,22 @@ struct AllReadingQueuesGridView: View {
         .sheet(isPresented: $showingBulkTags) {
             QueueTagSheet(queues: selectedQueues)
         }
+        .sheet(isPresented: $showingManageTags) {
+            NavigationStack {
+                QueueTagManagerView(onShowOnlyTag: { tag in
+                    tagFilter = tag.name
+                })
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showingManageTags = false }
+                    }
+                }
+            }
+            #if os(iOS)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            #endif
+        }
         #if DEBUG
         .task {
             // Only the "newqueue" shot opens this. The bare "queues" route has to
@@ -448,6 +465,11 @@ struct AllReadingQueuesGridView: View {
                         isSelecting = true
                     } label: {
                         Label("Select", systemImage: "checklist")
+                    }
+                    Button {
+                        showingManageTags = true
+                    } label: {
+                        Label("Manage Tags", systemImage: "tag")
                     }
                     if readingQueues.count(where: \.isUserQueue) > 1 {
                         Button {
