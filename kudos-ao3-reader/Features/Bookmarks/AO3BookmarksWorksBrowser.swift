@@ -92,8 +92,7 @@ struct AO3BookmarksWorksBrowser: View {
 
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
-    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
-    @State private var pendingLocalDelete: SavedWork?
+    @State private var pendingLocalDelete: PendingLibraryDelete?
     @State private var pendingLocalRemoval: PendingLibraryRemoval?
     @ScaledMetric(relativeTo: .caption) private var footerSize: CGFloat = 11.5
 
@@ -234,6 +233,7 @@ struct AO3BookmarksWorksBrowser: View {
         if let work = entry.local {
             row.libraryWorkSwipeActions(
                 work,
+                twin: entry.remote,
                 kind: .readingNow,
                 isFavoritesList: false,
                 pendingDelete: $pendingLocalDelete,
@@ -249,7 +249,10 @@ struct AO3BookmarksWorksBrowser: View {
             rowBody(entry, fullLedgerStats: fullLedgerStats)
             // A remote row draws its bookmark inside the row. A saved work's
             // row does not know about bookmarks, so the same pieces sit under it.
-            if entry.local != nil, let bookmark = bookmark(for: entry), !isBlurred(entry) {
+            if let work = entry.local, let bookmark = bookmark(for: entry),
+               LibraryWorkSwipePrivacy.allowsRowActions(
+                   for: work, twin: entry.remote, gate: gate, hideMature: hideMature
+               ) {
                 AO3BookmarkFootnote(bookmark: bookmark, showsStatus: true)
                     .padding(.horizontal, WorkRowMetrics.horizontalPadding)
             }
@@ -280,10 +283,6 @@ struct AO3BookmarksWorksBrowser: View {
                 showsSeparator: false
             )
         }
-    }
-
-    private func isBlurred(_ entry: CanonicalWork) -> Bool {
-        gate.isBlurred(entry, enabled: hideMature, mode: matureMode)
     }
 
     private func bookmark(for entry: CanonicalWork) -> AO3AuthorBookmark? {

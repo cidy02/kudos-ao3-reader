@@ -7,35 +7,71 @@ struct T604StatesAndReaderSettingsTests {
 
     @Test func emptyLibraryStateShowsOnlyWhenEverythingIsEmpty() {
         #expect(LibraryView.showsEmptyLibraryState(
-            workCount: 0,
+            hasVisibleWorks: false,
             collectionCount: 0,
             userQueueCount: 0,
             recentlyDeletedCount: 0
         ))
         #expect(!LibraryView.showsEmptyLibraryState(
-            workCount: 1,
+            hasVisibleWorks: true,
             collectionCount: 0,
             userQueueCount: 0,
             recentlyDeletedCount: 0
         ))
         #expect(!LibraryView.showsEmptyLibraryState(
-            workCount: 0,
+            hasVisibleWorks: false,
             collectionCount: 1,
             userQueueCount: 0,
             recentlyDeletedCount: 0
         ))
         #expect(!LibraryView.showsEmptyLibraryState(
-            workCount: 0,
+            hasVisibleWorks: false,
             collectionCount: 0,
             userQueueCount: 1,
             recentlyDeletedCount: 0
         ))
         #expect(!LibraryView.showsEmptyLibraryState(
-            workCount: 0,
+            hasVisibleWorks: false,
             collectionCount: 0,
             userQueueCount: 0,
             recentlyDeletedCount: 1
         ))
+    }
+
+    @MainActor
+    @Test func hiddenWorksLeaveTheSameEmptyLibraryAndMoreDestinations() {
+        let gate = PrivacyGate()
+        let explicit = SavedWork(title: "Hidden work", author: "Author")
+        explicit.rating = "Explicit"
+        let deleted = SavedWork(title: "Hidden deleted work", author: "Author")
+        deleted.rating = "Mature"
+        deleted.isPendingDeletion = true
+
+        func showsEmpty(live: [SavedWork], deleted: [SavedWork], mode: MaturePrivacyMode) -> Bool {
+            let visible = { (work: SavedWork) in !gate.isHidden(work, enabled: true, mode: mode) }
+            return LibraryView.showsEmptyLibraryState(
+                hasVisibleWorks: !LibraryView.visibleLibraryWorks(in: live, visible: visible).isEmpty,
+                collectionCount: 0,
+                userQueueCount: 0,
+                recentlyDeletedCount: LibraryView.visibleRecentlyDeletedCount(
+                    works: deleted, collectionCount: 0, queueCount: 0, visible: visible
+                )
+            )
+        }
+
+        let empty = showsEmpty(live: [], deleted: [], mode: .hide)
+        let hidden = showsEmpty(live: [explicit], deleted: [deleted], mode: .hide)
+        #expect(empty)
+        #expect(hidden == empty)
+        #expect(LibraryView.emptyLibraryMoreMenuDestinations(showsEmptyState: hidden)
+            == LibraryView.emptyLibraryMoreMenuDestinations(showsEmptyState: empty))
+        #expect(!showsEmpty(live: [explicit], deleted: [], mode: .obscure))
+        #expect(!showsEmpty(live: [], deleted: [deleted], mode: .obscure))
+
+        explicit.rating = "General Audiences"
+        deleted.rating = "General Audiences"
+        #expect(!showsEmpty(live: [explicit], deleted: [], mode: .hide))
+        #expect(!showsEmpty(live: [], deleted: [deleted], mode: .hide))
     }
 
     @MainActor
@@ -394,6 +430,30 @@ struct T604StatesAndReaderSettingsTests {
         // When mature hiding is off, adult works allow actions and confirmations again.
         #expect(LibraryWorkSwipePrivacy.allowsRowActions(for: explicit, gate: gate, hideMature: false))
         #expect(LibraryWorkSwipePrivacy.confirmableWork(explicit, gate: gate, hideMature: false)?.id == explicit.id)
+    }
+
+    @MainActor
+    @Test func explicitBookmarkTwinBlocksSwipesAndPendingConfirmationsForGeneralLocalCopy() {
+        let gate = PrivacyGate()
+        let local = SavedWork(title: "Saved work", author: "Author", sourceURL: "https://archiveofourown.org/works/42")
+        local.rating = "General Audiences"
+        var remote = AO3WorkSummary.subscription(id: 42, title: local.title, authors: [local.author])
+        remote.rating = "Explicit"
+
+        #expect(!gate.isBlurred(local, enabled: true, mode: .obscure))
+        #expect(gate.isBlurred(remote, enabled: true, mode: .obscure))
+
+        let deletion = PendingLibraryDelete(work: local, twin: remote)
+        let removal = PendingLibraryRemoval(work: local, fromHistory: false, twin: remote)
+        #expect(!LibraryWorkSwipePrivacy.allowsRowActions(for: local, twin: remote, gate: gate, hideMature: true))
+        #expect(LibraryWorkSwipePrivacy.confirmableDelete(deletion, gate: gate, hideMature: true) == nil)
+        #expect(LibraryWorkSwipePrivacy.confirmableRemoval(removal, gate: gate, hideMature: true) == nil)
+        #expect(LibraryWorkSwipePrivacy.confirmableDelete(deletion, gate: gate, hideMature: false)?.work.id == local.id)
+
+        remote.rating = ""
+        #expect(!LibraryWorkSwipePrivacy.allowsRowActions(for: local, twin: remote, gate: gate, hideMature: true))
+        remote.rating = "General Audiences"
+        #expect(LibraryWorkSwipePrivacy.allowsRowActions(for: local, twin: remote, gate: gate, hideMature: true))
     }
 
     // MARK: - Reader-Settings: Legacy Customize gate for Justify & Spacing · Margins summary

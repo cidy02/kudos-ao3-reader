@@ -1,11 +1,17 @@
 import SwiftData
 import SwiftUI
 
+struct PendingLibraryDelete {
+    let work: SavedWork
+    let twin: AO3WorkSummary?
+}
+
 /// A work waiting on its Remove ask: off History (a hide marker), or out of
 /// every queue for a queue-only work. Neither deletes anything.
 struct PendingLibraryRemoval: Identifiable {
     let work: SavedWork
     let fromHistory: Bool
+    var twin: AO3WorkSummary?
     var id: UUID { work.id }
 }
 
@@ -15,10 +21,13 @@ struct PendingLibraryRemoval: Identifiable {
 enum LibraryWorkSwipePrivacy {
     static func allowsRowActions(
         for work: SavedWork,
+        twin: AO3WorkSummary? = nil,
         gate: PrivacyGate,
         hideMature: Bool
     ) -> Bool {
+        // SensitiveWorkRow covers the pair if either side is hidden or blurred.
         !gate.isConcealed(work, enabled: hideMature)
+            && !(twin.map { gate.isConcealed($0, enabled: hideMature) } ?? false)
     }
 
     static func confirmableWork(
@@ -37,10 +46,23 @@ enum LibraryWorkSwipePrivacy {
         gate: PrivacyGate,
         hideMature: Bool
     ) -> PendingLibraryRemoval? {
-        guard let removal, allowsRowActions(for: removal.work, gate: gate, hideMature: hideMature) else {
+        guard let removal,
+              allowsRowActions(for: removal.work, twin: removal.twin, gate: gate, hideMature: hideMature) else {
             return nil
         }
         return removal
+    }
+
+    static func confirmableDelete(
+        _ deletion: PendingLibraryDelete?,
+        gate: PrivacyGate,
+        hideMature: Bool
+    ) -> PendingLibraryDelete? {
+        guard let deletion,
+              allowsRowActions(for: deletion.work, twin: deletion.twin, gate: gate, hideMature: hideMature) else {
+            return nil
+        }
+        return deletion
     }
 }
 
@@ -53,13 +75,15 @@ extension View {
     /// that just closed is the kind that fails to present.
     func libraryWorkSwipeActions(
         _ work: SavedWork,
+        twin: AO3WorkSummary? = nil,
         kind: LibrarySectionKind,
         isFavoritesList: Bool,
-        pendingDelete: Binding<SavedWork?>,
+        pendingDelete: Binding<PendingLibraryDelete?>,
         pendingRemoval: Binding<PendingLibraryRemoval?>
     ) -> some View {
         modifier(LibraryWorkSwipeActions(
             work: work,
+            twin: twin,
             kind: kind,
             isFavoritesList: isFavoritesList,
             pendingDelete: pendingDelete,
@@ -69,7 +93,7 @@ extension View {
 
     /// The two asks behind `libraryWorkSwipeActions`, attached once per screen.
     func libraryWorkRemovalConfirmations(
-        pendingDelete: Binding<SavedWork?>,
+        pendingDelete: Binding<PendingLibraryDelete?>,
         pendingRemoval: Binding<PendingLibraryRemoval?>
     ) -> some View {
         modifier(LibraryWorkRemovalConfirmations(pendingDelete: pendingDelete, pendingRemoval: pendingRemoval))
@@ -78,10 +102,11 @@ extension View {
 
 private struct LibraryWorkSwipeActions: ViewModifier {
     let work: SavedWork
+    let twin: AO3WorkSummary?
     let kind: LibrarySectionKind
     /// Favorites' Works scope, where the star itself is what a row can lose.
     let isFavoritesList: Bool
-    @Binding var pendingDelete: SavedWork?
+    @Binding var pendingDelete: PendingLibraryDelete?
     @Binding var pendingRemoval: PendingLibraryRemoval?
 
     @Environment(\.modelContext) private var context
@@ -91,7 +116,7 @@ private struct LibraryWorkSwipeActions: ViewModifier {
     @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
 
     private var allowsActions: Bool {
-        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, twin: twin, gate: gate, hideMature: hideMature)
     }
 
     func body(content: Content) -> some View {
@@ -112,6 +137,7 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                     // one question.
                     if !isFavoritesList {
                         Button {
+                            guard allowsActions else { return }
                             Haptics.selection()
                             work.isFavorite.toggle()
                             work.markModified()
@@ -132,6 +158,7 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                         // page that is *about* the star, taking it off is the removal,
                         // and soft-deleting the whole work from here was out of scale.
                         Button {
+                            guard allowsActions else { return }
                             Haptics.selection()
                             work.isFavorite = false
                             work.markModified()
@@ -151,7 +178,9 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                         // preserved copy lives behind confirmation in Queue Storage.
                         Button(role: .destructive) {
                             guard allowsActions else { return }
-                            pendingRemoval = PendingLibraryRemoval(work: work, fromHistory: kind == .history)
+                            pendingRemoval = PendingLibraryRemoval(
+                                work: work, fromHistory: kind == .history, twin: twin
+                            )
                         } label: {
                             Label("Remove", systemImage: kind == .history ? "clock.badge.xmark" : "minus.circle")
                         }
@@ -159,7 +188,7 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                         Button(role: .destructive) {
                             guard allowsActions else { return }
                             if PreservedWorkService.shouldConfirmDelete(work, settingOn: confirmBeforeDelete) {
-                                pendingDelete = work
+                                pendingDelete = PendingLibraryDelete(work: work, twin: twin)
                             } else {
                                 let outcome = WorkActionUndo.softDelete(work, in: context)
                                 toastCenter?.show(outcome, in: context)
@@ -175,7 +204,7 @@ private struct LibraryWorkSwipeActions: ViewModifier {
 }
 
 private struct LibraryWorkRemovalConfirmations: ViewModifier {
-    @Binding var pendingDelete: SavedWork?
+    @Binding var pendingDelete: PendingLibraryDelete?
     @Binding var pendingRemoval: PendingLibraryRemoval?
 
     @Environment(\.modelContext) private var context
@@ -183,18 +212,18 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
 
-    private var confirmableDelete: Binding<SavedWork?> {
+    private var confirmableDelete: Binding<PendingLibraryDelete?> {
         Binding(
             get: {
-                LibraryWorkSwipePrivacy.confirmableWork(
+                LibraryWorkSwipePrivacy.confirmableDelete(
                     pendingDelete,
                     gate: gate,
                     hideMature: hideMature
                 )
             },
-            set: { work in
-                pendingDelete = LibraryWorkSwipePrivacy.confirmableWork(
-                    work,
+            set: { deletion in
+                pendingDelete = LibraryWorkSwipePrivacy.confirmableDelete(
+                    deletion,
                     gate: gate,
                     hideMature: hideMature
                 )
@@ -223,16 +252,25 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .deleteConfirmation(
+            .destructiveConfirmation(
                 for: confirmableDelete,
                 title: "Delete this work?",
                 confirmLabel: "Delete",
-                message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
-                perform: { work in
-                    guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else {
+                message: { deletion in
+                    guard let deletion = LibraryWorkSwipePrivacy.confirmableDelete(
+                        deletion, gate: gate, hideMature: hideMature
+                    ) else {
+                        return ""
+                    }
+                    return PreservedWorkService.deleteConfirmationMessage(for: deletion.work)
+                },
+                perform: { deletion in
+                    guard let deletion = LibraryWorkSwipePrivacy.confirmableDelete(
+                        deletion, gate: gate, hideMature: hideMature
+                    ) else {
                         return
                     }
-                    let outcome = WorkActionUndo.softDelete(work, in: context)
+                    let outcome = WorkActionUndo.softDelete(deletion.work, in: context)
                     toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
                 }
@@ -244,13 +282,18 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
                 title: "Remove this work?",
                 confirmLabel: "Remove",
                 message: { removal in
-                    removal.fromHistory
+                    guard let removal = LibraryWorkSwipePrivacy.confirmableRemoval(
+                        removal, gate: gate, hideMature: hideMature
+                    ) else {
+                        return ""
+                    }
+                    return removal.fromHistory
                         ? "“\(removal.work.title)” will leave your reading history. Reading it again brings it back."
                         : "“\(removal.work.title)” will leave every queue it is in. The work stays on this device."
                 },
                 perform: { removal in
-                    guard LibraryWorkSwipePrivacy.allowsRowActions(
-                        for: removal.work, gate: gate, hideMature: hideMature
+                    guard let removal = LibraryWorkSwipePrivacy.confirmableRemoval(
+                        removal, gate: gate, hideMature: hideMature
                     ) else {
                         return
                     }

@@ -99,16 +99,30 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         selectableWorks.filter { selection.contains($0.id) }
     }
 
-    /// The dashboard's currently-visible/filtered works (mirrors `dashboardWorks(for:)`
-    /// minus its `.prefix(12)` truncation, which would wrongly hide the Privacy button
-    /// if an adult work sat outside the first 12 in every section) — what the main
-    /// toolbar's Privacy button condition should actually check.
-    private var visibleDashboardWorksUnbounded: [SavedWork] {
-        filters.apply(to: works.filter { !$0.isQueueOnlyWork })
+    private var visibleLibraryWorks: LazyFilterSequence<[SavedWork]> {
+        Self.visibleLibraryWorks(in: works, visible: passesPrivacy)
+    }
+
+    /// The header counts the whole visible Library, independent of shelf filters.
+    static func visibleLibraryWorks(
+        in works: [SavedWork], visible: @escaping (SavedWork) -> Bool
+    ) -> LazyFilterSequence<[SavedWork]> {
+        works.lazy.filter { !$0.isQueueOnlyWork && visible($0) }
     }
 
     private var recentlyDeletedCount: Int {
-        deletedWorks.count + deletedCollections.count + deletedQueues.count
+        Self.visibleRecentlyDeletedCount(
+            works: deletedWorks,
+            collectionCount: deletedCollections.count,
+            queueCount: deletedQueues.count,
+            visible: passesPrivacy
+        )
+    }
+
+    static func visibleRecentlyDeletedCount(
+        works: [SavedWork], collectionCount: Int, queueCount: Int, visible: (SavedWork) -> Bool
+    ) -> Int {
+        works.count(where: visible) + collectionCount + queueCount
     }
 
     /// Drops Mature/Explicit works in Hide mode (until revealed); Blur mode keeps them
@@ -376,6 +390,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             "\(matureMode.rawValue)",
             "\(gate.revealAll)",
             "\(gate.revealedIDs.count)",
+            "\(gate.revealedRemoteIDs.count)",
         ].joined(separator: "|")
     }
 
@@ -392,7 +407,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             LibraryShelfID.isImported(origin: work.origin, isQueueOnly: work.isQueueOnlyWork)
                 && passesPrivacy(work)
         })
-        let libraryWorks = works.filter { !$0.isQueueOnlyWork && passesPrivacy($0) }
+        let libraryWorks = Array(visibleLibraryWorks)
         let downloadedWorks = libraryWorks.filter(\.isDownloaded)
         libraryHeader = LibraryHeaderFacts(
             workCount: libraryWorks.count,
@@ -402,8 +417,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         filteredDownloadedBytes = (next[.downloaded] ?? []).reduce(0) { $0 + queueWorkFileSize($1.fileURL) }
 
         // One chip per fandom family, counted once per work.
-        let counts: [String: Int] = works
-            .filter { !$0.isQueueOnlyWork && passesPrivacy($0) }
+        let counts: [String: Int] = libraryWorks
             .flatMap { Set($0.workFandoms.map(FandomDisplayName.bareTitle)) }
             .reduce(into: [:]) { $0[$1, default: 0] += 1 }
         topFandomsCache = counts
@@ -419,16 +433,16 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     /// Whether Library shows its first-launch empty state instead of the shelves
-    /// dashboard. Any live work, collection, user-created queue, or item waiting
-    /// in Recently Deleted keeps the dashboard visible so those shelves and
+    /// dashboard. A visible library work, collection, user-created queue, or visible item
+    /// in Recently Deleted keeps the dashboard available so those shelves and
     /// recovery rows stay directly reachable.
     nonisolated static func showsEmptyLibraryState(
-        workCount: Int,
+        hasVisibleWorks: Bool,
         collectionCount: Int,
         userQueueCount: Int,
         recentlyDeletedCount: Int
     ) -> Bool {
-        workCount == 0 && collectionCount == 0 && userQueueCount == 0 && recentlyDeletedCount == 0
+        !hasVisibleWorks && collectionCount == 0 && userQueueCount == 0 && recentlyDeletedCount == 0
     }
 
     enum EmptyLibraryMenuDestination: Equatable, Sendable {
@@ -447,7 +461,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     private var showsEmptyLibrary: Bool {
         Self.showsEmptyLibraryState(
-            workCount: works.count,
+            hasVisibleWorks: !visibleLibraryWorks.isEmpty,
             collectionCount: collections.count,
             userQueueCount: shelfQueues.count,
             recentlyDeletedCount: recentlyDeletedCount
@@ -1173,11 +1187,15 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             #endif
         } else {
             let showsMature = hideMature
-            let showsStatistics = HomeReadingStats.showsReadingInsightsMenuEntry(
-                liveWorkCount: works.count,
-                sessionCount: finishingSessions.count + (hasReadingLogSessions ? 1 : 0)
-            )
-            let showsSelect = !works.isEmpty
+            // Keep Insights reachable in Hide mode, including for an empty Library.
+            // Its presence must reveal nothing about hidden works or their reading log.
+            let showsStatistics = (hideMature && matureMode == .hide)
+                || HomeReadingStats.showsReadingInsightsMenuEntry(
+                    liveWorkCount: works.count,
+                    sessionCount: finishingSessions.count + (hasReadingLogSessions ? 1 : 0)
+                )
+            let showsSelect = !visibleLibraryWorks.isEmpty
+            let showsFilters = works.contains(where: passesPrivacy)
             let showsMoreMenu = true
             // Gated as a whole, not just its inner pieces — an empty HStack (or a
             // WorkListMoreMenu with no items) still reserves an (empty-looking)
@@ -1189,7 +1207,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             if duoLayout.usesSingleRailActionGroup {
                 // Duo vertical rail (N9): all actions sit in one glass group (no spacer split).
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if !works.isEmpty {
+                    if showsFilters {
                         FilterButton(filtersActive: filters.hasActiveFilters,
                                      showingFilters: router.isShowing(.libraryFilters),
                                      onClearFilters: { filters = LibraryFilters() })
@@ -1207,7 +1225,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 // Board 01: the filter, then + and ••• as one pill (adjacent items in one placement
                 // share a glass pill; the spacer keeps the filter out of it). Select lives in •••
                 // (owner, 2026-11-09), in the app's menu order: Mature · Select · page items.
-                if !works.isEmpty {
+                if showsFilters {
                     ToolbarItem(placement: .primaryAction) {
                         FilterButton(filtersActive: filters.hasActiveFilters,
                                      showingFilters: router.isShowing(.libraryFilters),
@@ -1318,7 +1336,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     /// All local works visible under privacy + the active filters, for the
     /// select-mode list. Already newest-first from the query.
     private var selectableWorks: [SavedWork] {
-        filters.apply(to: works.filter { !$0.isQueueOnlyWork && passesPrivacy($0) })
+        filters.apply(to: Array(visibleLibraryWorks))
     }
 
     private var selectList: some View {

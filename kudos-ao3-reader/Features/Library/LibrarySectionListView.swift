@@ -35,7 +35,7 @@ struct LibrarySectionListView: View {
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }, sort: \SavedWork.dateAdded, order: .reverse)
     private var works: [SavedWork]
     @Query(sort: \Tag.name) private var allTags: [Tag]
-    @State private var pendingDelete: SavedWork?
+    @State private var pendingDelete: PendingLibraryDelete?
     /// A History or queue-only row waiting on its Remove ask (pass2-9): taking a
     /// work off a list asks first everywhere else, so it asks here too.
     @State private var pendingRemoval: PendingLibraryRemoval?
