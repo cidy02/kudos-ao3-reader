@@ -23,7 +23,7 @@ struct LibraryCatalogueListView: View {
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @AppStorage private var arrangement: WorkListArrangement
-    @State private var pendingDelete: SavedWork?
+    @State private var pendingDelete: PendingLibraryDelete?
     @State private var pendingRemoval: PendingLibraryRemoval?
     @State private var isSelecting = false
     @State private var selection = Set<UUID>()

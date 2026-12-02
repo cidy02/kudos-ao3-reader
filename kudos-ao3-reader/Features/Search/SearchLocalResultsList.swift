@@ -18,7 +18,7 @@ struct SearchLocalResultsList: View {
     let onSearchFandom: (String) -> Void
 
     @Environment(AppRouter.self) private var router
-    @State private var pendingDelete: SavedWork?
+    @State private var pendingDelete: PendingLibraryDelete?
     @State private var pendingRemoval: PendingLibraryRemoval?
 
     var body: some View {

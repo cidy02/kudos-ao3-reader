@@ -24,7 +24,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     let works: [SavedWork]
     let isSelecting: Bool
     @Binding var selection: Set<UUID>
-    @Binding var pendingDelete: SavedWork?
+    @Binding var pendingDelete: PendingLibraryDelete?
     @Binding var pendingRemoval: PendingLibraryRemoval?
     /// A row's "Select" menu item: enter select mode with that work picked.
     let onSelect: (SavedWork) -> Void
@@ -104,7 +104,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
         works: [SavedWork],
         isSelecting: Bool,
         selection: Binding<Set<UUID>>,
-        pendingDelete: Binding<SavedWork?>,
+        pendingDelete: Binding<PendingLibraryDelete?>,
         pendingRemoval: Binding<PendingLibraryRemoval?>,
         onSelect: @escaping (SavedWork) -> Void,
         @ViewBuilder header: @escaping () -> Header,

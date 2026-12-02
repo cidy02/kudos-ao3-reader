@@ -168,7 +168,8 @@ extension ChapterEditorScreen {
                     notesAfter: $notesAfter,
                     content: $content,
                     openTKCount: documentBridge.tkCount,
-                    openNoteCount: documentBridge.annotationCount
+                    openNoteCount: documentBridge.annotationCount,
+                    onPersistLocalCopy: { await persistLocalCopy(kind: .edit) }
                 ) { isDraft in
                     handlePostSheetCompleted(isDraft: isDraft)
                 }
@@ -182,7 +183,8 @@ extension ChapterEditorScreen {
                     summary: $summary,
                     notesBefore: $notesBefore,
                     notesAfter: $notesAfter,
-                    content: $content
+                    content: $content,
+                    onPersistLocalCopy: { await persistLocalCopy(kind: .edit) }
                 ) { isDraft in
                     handlePostSheetCompleted(isDraft: isDraft)
                 }
@@ -390,7 +392,8 @@ extension ChapterEditorScreen {
         return nil
     }
 
-    func persistLocalCopy(kind: WritingChapterSaveKind) async {
+    @discardableResult
+    func persistLocalCopy(kind: WritingChapterSaveKind) async -> Bool {
         await documentBridge.save(currentPayload(), kind: kind, chapterID: ownChapterID)
     }
 
