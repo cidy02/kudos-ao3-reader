@@ -405,12 +405,27 @@ extension WorkDetailView {
         }
     }
 
+    private var displaySeriesSummary: AO3SeriesSummary? {
+        let snapshot = displaySeriesSnapshot
+        return AO3SeriesSummary.navigationStub(
+            title: displaySeriesTitle,
+            urlString: displaySeriesURL,
+            seriesID: localWork?.ao3SeriesID,
+            words: snapshot?.wordCount,
+            workCount: snapshot?.effectivePartCount,
+            isComplete: snapshot?.isComplete
+        )
+    }
+
     @ViewBuilder
     private func seriesRowView(_ row: SeriesRow) -> some View {
         switch row {
         case .header:
-            // A row that states the series and, when AO3 gave its address, opens it.
-            if let url = URL(string: displaySeriesURL) {
+            // A row that states the series and, when AO3 gave its address, opens it natively.
+            if let series = displaySeriesSummary {
+                seriesHeaderLine(opens: true)
+                    .subjectRowNavigation(to: series, accessibilityLabel: displaySeriesTitle)
+            } else if let url = URL(string: displaySeriesURL) {
                 Button { router.open(url) } label: { seriesHeaderLine(opens: true) }
                     .buttonStyle(.plain)
             } else {

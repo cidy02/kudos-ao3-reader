@@ -255,7 +255,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private var homeNavigationStack: some View {
-        NavigationStack(path: $path) {
+        AO3SeriesNavigationStack(path: $path) {
             Group {
                 if hasSectionCache {
                     DashboardRegionHost {

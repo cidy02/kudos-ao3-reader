@@ -50,6 +50,47 @@ struct SearchPanelRulesTests {
         #expect(SearchFilterBadge.count(for: AO3SearchFilters()) == 0)
     }
 
+    @Test func fandomFilterBadgeExcludesFixedFandomsAndCountsExtraFilters() {
+        var singleFandom = AO3SearchFilters()
+        singleFandom.fandom = "Star Wars - All Media Types"
+        singleFandom.sort = .dateUpdated
+        #expect(SearchFilterBadge.count(for: singleFandom, excludingFandoms: ["Star Wars - All Media Types"]) == 0)
+
+        singleFandom.relationships = "Leia Organa/Han Solo"
+        singleFandom.completion = .complete
+        #expect(SearchFilterBadge.count(for: singleFandom, excludingFandoms: ["Star Wars - All Media Types"]) == 2)
+
+        // A character sharing the fandom's exact name is still an active filter.
+        var sameNamedCharacter = AO3SearchFilters()
+        sameNamedCharacter.fandom = "Sherlock Holmes"
+        sameNamedCharacter.characters = "Sherlock Holmes"
+        #expect(SearchFilterBadge.count(for: sameNamedCharacter, excludingFandoms: ["Sherlock Holmes"]) == 1)
+
+        // A fandom family seeds all sibling fandoms into baseline; none count as extra filters.
+        var family = AO3SearchFilters()
+        family.fandom = "Doctor Who, Doctor Who (2005)"
+        family.sort = .kudos
+        #expect(SearchFilterBadge.count(for: family, excludingFandoms: ["Doctor Who", "Doctor Who (2005)"]) == 0)
+        family.language = AO3SearchFilters.Language(id: "en")
+        #expect(SearchFilterBadge.count(for: family, excludingFandoms: ["Doctor Who", "Doctor Who (2005)"]) == 1)
+    }
+
+    @Test func tagWorksFilterBadgeCountsEveryExplicitNonSortFilter() {
+        // The URL carries the page's tag. An explicit filter with the same text still counts.
+        var tagFilters = AO3SearchFilters()
+        tagFilters.sort = .dateUpdated
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 0)
+        tagFilters.additionalTags = "Slow Burn"
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 1)
+        tagFilters.excludedAdditionalTags = "Hurt/Comfort"
+        tagFilters.completion = .complete
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 3)
+        tagFilters.query = "  "
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 3)
+        tagFilters.query = "road trip"
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 4)
+    }
+
     /// Named from the search subject, as the sheet's caption says: never the first
     /// of several fandoms.
     @Test func savedSearchNameIsTheSubject() {

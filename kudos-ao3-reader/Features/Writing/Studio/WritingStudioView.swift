@@ -100,7 +100,7 @@ struct WritingStudioView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        AO3SeriesNavigationStack(path: $path) {
             // The pseud line and section control ride the section's scroll view as a safe-area bar,
             // so content scrolls under them and the navigation bar with the system Liquid Glass edge.
             sectionBody
