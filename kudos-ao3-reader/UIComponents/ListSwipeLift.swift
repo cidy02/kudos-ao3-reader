@@ -148,7 +148,9 @@ private struct SwipeLiftRow<Background: View>: ViewModifier {
         let rowBackground = ZStack {
             background(hidden)
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill((theme?.appTheme ?? .light).swipeLiftFill)
+                // A system-coloured row follows the sheet's own light or dark (the reader's
+                // sheets can be dark under a Light app); an explicit fill follows the app theme.
+                .fill(usesNativeBackground ? Color.primary.opacity(0.16) : (theme?.appTheme ?? .light).swipeLiftFill)
                 .padding(.horizontal, gutter)
                 .padding(.top, fillTop)
                 .opacity(isSwiped ? 1 : 0)
