@@ -38,12 +38,14 @@ extension WorkDownload.Action {
 struct SaveForLaterButton: View {
     let work: SavedWork
     @Environment(\.modelContext) private var context
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
 
     var body: some View {
         let label = WorkActionLabels.savedForLater(isQueued: work.isInSavedForLaterQueue)
         Button {
             Haptics.selection()
-            ReadingQueueService.toggleSavedForLater(work, in: context)
+            let outcome = ReadingQueueService.toggleSavedForLater(work, in: context)
+            toastCenter?.show(outcome, in: context)
         } label: {
             Label(label.title, systemImage: label.systemImage)
         }

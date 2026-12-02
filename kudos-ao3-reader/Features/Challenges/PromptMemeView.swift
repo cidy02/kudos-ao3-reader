@@ -37,7 +37,6 @@ struct PromptMemeView: View {
 
     @ScaledMetric(relativeTo: .body) private var cardTitleSize: CGFloat = 17
     @ScaledMetric(relativeTo: .subheadline) private var promptBodySize: CGFloat = 14
-    @ScaledMetric(relativeTo: .subheadline) private var loadingSize: CGFloat = 14
     @ScaledMetric(relativeTo: .footnote) private var bodySize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var failureBodySize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var subSize: CGFloat = 13
@@ -448,17 +447,7 @@ struct PromptMemeView: View {
 
 private extension PromptMemeView {
     private var loadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .accentFill()
-            Text("Loading prompts…")
-                .font(.system(size: loadingSize))
-                .foregroundStyle(.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.vertical, 24)
+        ChallengeBoardLoadingSkeleton(style: .cards)
     }
 
     private func failureCard(_ message: String) -> some View {
