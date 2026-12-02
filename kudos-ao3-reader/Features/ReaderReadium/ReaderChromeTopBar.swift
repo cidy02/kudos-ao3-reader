@@ -1,6 +1,34 @@
 #if os(iOS)
 import SwiftUI
 
+/// The reader's floating close button (44pt glass circle), shared by the top bar
+/// and the failed-to-open state so both offer the exact same way out.
+struct ReaderChromeCloseButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            // The navigation bar's own back mark at its size: the reader's was a
+            // third smaller than the one on the page before it.
+            Image(systemName: "chevron.backward")
+                .font(.title2.weight(.medium))
+                // Neutral, not the theme tint — Close has no active state to
+                // signal, same reasoning as the fan menu's own controls.
+                .foregroundStyle(Color.primary)
+                .frame(width: 44, height: 44)
+                // A thin chevron is a very small hit target on its own; the
+                // content shape restores the full 44pt circle a .plain button
+                // would otherwise not accept taps across.
+                .contentShape(Circle())
+        }
+        // .plain so the color above is this view's own explicit choice rather
+        // than whatever the ambient button style would impose.
+        .buttonStyle(.plain)
+        .glassEffect(.regular, in: Circle())
+        .accessibilityLabel("Close reader")
+    }
+}
+
 /// The reader's floating top chrome: a close button at the leading edge and a
 /// title/author pill centred between it and the trailing fan-menu button (whose
 /// own 44pt width this reserves so the pill stays visually centred).
@@ -22,25 +50,7 @@ struct ReaderChromeTopBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button(action: onClose) {
-                // The navigation bar's own back mark at its size: the reader's was a
-                // third smaller than the one on the page before it.
-                Image(systemName: "chevron.backward")
-                    .font(.title2.weight(.medium))
-                    // Neutral, not the theme tint — Close has no active state to
-                    // signal, same reasoning as the fan menu's own controls.
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 44, height: 44)
-                    // A thin chevron is a very small hit target on its own; the
-                    // content shape restores the full 44pt circle a .plain button
-                    // would otherwise not accept taps across.
-                    .contentShape(Circle())
-            }
-            // .plain so the color above is this view's own explicit choice rather
-            // than whatever the ambient button style would impose.
-            .buttonStyle(.plain)
-            .glassEffect(.regular, in: Circle())
-            .accessibilityLabel("Close reader")
+            ReaderChromeCloseButton(action: onClose)
 
             Spacer(minLength: 0)
             if !titleHidden {

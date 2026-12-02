@@ -232,9 +232,9 @@ struct ReaderEndCard: View {
                 )
             }
             ReaderEndSecondaryButton(
-                title: isBookmarked ? "Bookmarked" : "Bookmark",
+                title: ReaderEndCopy.bookmarkButtonTitle(isAO3: showsAO3Actions, isBookmarked: isBookmarked),
                 systemImage: isBookmarked ? "bookmark.fill" : "bookmark",
-                label: isBookmarked ? "Remove bookmark" : "Add bookmark",
+                label: ReaderEndCopy.bookmarkAccessibilityLabel(isAO3: showsAO3Actions, isBookmarked: isBookmarked),
                 font: font,
                 isEnabled: bookmarkEnabled,
                 isSelected: isBookmarked,

@@ -131,6 +131,9 @@ struct ContentView: View {
                 }
             }
             #endif
+            .onChange(of: scenePhase) { _, phase in
+                privacyGate.handleScenePhase(phase)
+            }
             .onChange(of: auth.username, initial: true) { _, username in
                 privacyGate.noteSignedInAccount(username)
                 subscriptionScan.adopt(

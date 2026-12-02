@@ -40,6 +40,10 @@ struct SystemBoardCopyTests {
         #endif
         #expect(SystemPrivacyBoardCopy.modeTitle(.obscure) == "Blur")
         #expect(SystemPrivacyBoardCopy.modeTitle(.hide) == "Hide Completely")
+        #expect(SystemPrivacyBoardCopy.matureFooter(hidingMature: true)
+            == "Applies to your Library, Home and history. Revealed works hide again when Kudos locks.")
+        #expect(SystemPrivacyBoardCopy.matureFooter(hidingMature: false)
+            == "You see Mature and Explicit works normally.")
         #expect(SystemPrivacyBoardCopy.downloadDetail(count: 0, bytes: 0) == "0 works")
         #expect(SystemPrivacyBoardCopy.downloadDetail(count: 1, bytes: nil) == "1 work")
         let bytes: Int64 = 1_200_000_000

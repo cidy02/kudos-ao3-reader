@@ -166,9 +166,7 @@ struct SettingsPrivacyPage: View {
                 }
             }
             .background(themeManager.appTheme.cardSurface, in: cardShape)
-            panelFooter(hideMatureContent
-                ? "Applies to your Library, Home and history."
-                : "You see Mature and Explicit works normally.")
+            panelFooter(SystemPrivacyBoardCopy.matureFooter(hidingMature: hideMatureContent))
         }
     }
 
@@ -301,6 +299,12 @@ enum SystemPrivacyBoardCopy {
         case .obscure: "Blur"
         case .hide: "Hide Completely"
         }
+    }
+
+    static func matureFooter(hidingMature: Bool) -> String {
+        hidingMature
+            ? "Applies to your Library, Home and history. Revealed works hide again when Kudos locks."
+            : "You see Mature and Explicit works normally."
     }
 }
 

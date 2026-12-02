@@ -99,19 +99,34 @@ final class PrivacyGate {
     /// When true, every sensitive work is shown until toggled back off.
     private(set) var revealAll = false
     private var signedInAccount: String?
+    /// Works currently open in a reader, keyed by reader instance token.
+    /// Kept outside `revealedIDs` so backgrounding clears session reveals without
+    /// yanking an open reader (or its Comments / LinkedWorkLanding host) out from
+    /// under the user; closing the reader drops the hold.
+    private var openReaders: [UUID: (localID: UUID, remoteID: Int?)] = [:]
 
     func isRevealed(_ work: SavedWork) -> Bool {
         let remoteID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)
         return revealAll || revealedIDs.contains(work.id)
             || (remoteID.map { revealedRemoteIDs.contains($0) } ?? false)
+            || isOpenInReader(localID: work.id, remoteID: remoteID)
     }
 
     func isRevealed(_ work: AO3WorkSummary) -> Bool {
-        revealAll || revealedRemoteIDs.contains(work.id)
+        revealAll || revealedRemoteIDs.contains(work.id) || isOpenInReader(remoteID: work.id)
     }
 
     func isRevealed(remoteID: Int) -> Bool {
-        revealAll || revealedRemoteIDs.contains(remoteID)
+        revealAll || revealedRemoteIDs.contains(remoteID) || isOpenInReader(remoteID: remoteID)
+    }
+
+    func beginReading(_ work: SavedWork, owner: UUID) {
+        let remoteID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)
+        openReaders[owner] = (work.id, remoteID)
+    }
+
+    func endReading(owner: UUID) {
+        openReaders.removeValue(forKey: owner)
     }
 
     /// Reveals a single work (a Blur-mode tap), authenticating first if required.
@@ -181,10 +196,30 @@ final class PrivacyGate {
         Log.privacy.info("Cleared mature-content reveals after the signed-in account changed")
     }
 
-    private func clearReveals() {
+    /// Re-hides revealed works when Kudos leaves the foreground (lock / app switch).
+    /// Ignores `.inactive` so Face ID prompts and Control Center do not immediately
+    /// re-hide a work.
+    func handleScenePhase(_ phase: ScenePhase) {
+        guard phase == .background else { return }
+        clearReveals()
+        Log.privacy.info("Cleared mature-content reveals when moving to the background")
+    }
+
+    func clearReveals() {
         revealAll = false
         revealedIDs.removeAll()
         revealedRemoteIDs.removeAll()
+    }
+
+    private func isOpenInReader(localID: UUID, remoteID: Int?) -> Bool {
+        openReaders.values.contains { entry in
+            entry.localID == localID
+                || (remoteID != nil && entry.remoteID == remoteID)
+        }
+    }
+
+    private func isOpenInReader(remoteID: Int) -> Bool {
+        openReaders.values.contains { $0.remoteID == remoteID }
     }
 
     /// Whether this work should be omitted from a list right now (Hide mode only).

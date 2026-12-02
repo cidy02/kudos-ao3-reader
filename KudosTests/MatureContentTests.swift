@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kudos
 
@@ -148,6 +149,78 @@ struct MatureContentTests {
             #expect(gate.isRevealed(local))
             #expect(!gate.isRevealed(remote))
             #expect(!gate.revealAll)
+        }
+    }
+
+    /// Backgrounding re-hides every revealed work (board `Privacy`), while `.inactive`
+    /// leaves reveals intact so Face ID prompts and Control Center do not immediately
+    /// re-blur a work.
+    @MainActor
+    @Test func backgroundScenePhaseClearsRevealsWhileInactiveDoesNot() {
+        withoutBiometricGate {
+            let gate = PrivacyGate()
+            let local = SavedWork(title: "Local", author: "Writer")
+            local.rating = "Explicit"
+            var remote = AO3WorkSummary.subscription(id: 99, title: "Remote", authors: ["Writer"])
+            remote.rating = "Mature"
+
+            gate.reveal(local)
+            gate.reveal(remote)
+            gate.toggleRevealAll()
+
+            gate.handleScenePhase(.active)
+            gate.handleScenePhase(.inactive)
+            #expect(gate.revealAll)
+            #expect(gate.isRevealed(local))
+            #expect(gate.isRevealed(remote))
+
+            gate.handleScenePhase(.background)
+            #expect(!gate.revealAll)
+            #expect(gate.revealedIDs.isEmpty)
+            #expect(gate.revealedRemoteIDs.isEmpty)
+            #expect(!gate.isRevealed(local))
+            #expect(!gate.isRevealed(remote))
+        }
+    }
+
+    /// A work whose reader is currently open stays revealed across backgrounding
+    /// (so its Comments sheet and LinkedWorkLanding host do not tear down or blur
+    /// the open reader), while other revealed works re-hide; closing the reader
+    /// drops the hold.
+    @MainActor
+    @Test func openReaderKeepsOnlyItsWorkRevealedAcrossBackgroundUntilClosed() {
+        withoutBiometricGate {
+            let gate = PrivacyGate()
+            let openWork = SavedWork(
+                title: "Open", author: "Writer", sourceURL: "https://archiveofourown.org/works/501"
+            )
+            openWork.rating = "Explicit"
+            let otherWork = SavedWork(title: "Other", author: "Writer")
+            otherWork.rating = "Mature"
+            var openRemoteTwin = AO3WorkSummary.subscription(id: 501, title: "Open", authors: ["Writer"])
+            openRemoteTwin.rating = "Explicit"
+            var otherRemote = AO3WorkSummary.subscription(id: 502, title: "Other Remote", authors: ["Writer"])
+            otherRemote.rating = "Mature"
+
+            let readerOwner = UUID()
+            gate.reveal(openWork)
+            gate.reveal(otherWork)
+            gate.reveal(otherRemote)
+            gate.toggleRevealAll()
+            gate.beginReading(openWork, owner: readerOwner)
+
+            gate.handleScenePhase(.background)
+            #expect(!gate.revealAll)
+            #expect(gate.isRevealed(openWork))
+            #expect(gate.isRevealed(openRemoteTwin))
+            #expect(gate.isRevealed(remoteID: 501))
+            #expect(!gate.isRevealed(otherWork))
+            #expect(!gate.isRevealed(otherRemote))
+
+            gate.endReading(owner: readerOwner)
+            #expect(!gate.isRevealed(openWork))
+            #expect(!gate.isRevealed(openRemoteTwin))
+            #expect(!gate.isRevealed(remoteID: 501))
         }
     }
 }
