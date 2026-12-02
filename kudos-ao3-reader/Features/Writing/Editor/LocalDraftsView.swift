@@ -54,6 +54,7 @@ struct LocalDraftsView: View {
                         .accessibilityElement(children: .combine)
                         .swipeActions(edge: .trailing) { ideaActions(idea) }
                         .contextMenu { ideaActions(idea) }
+                        .groupedSwipeLiftRow()
                     }
                 }
             }
@@ -89,6 +90,7 @@ struct LocalDraftsView: View {
                 }
             }
         }
+        .tracksListSwipes()
         .navigationTitle("Drafts on This Device")
         .task { await reload() }
         .refreshable { await reload() }

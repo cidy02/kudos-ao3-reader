@@ -487,6 +487,23 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                         }
                     }
 
+                    if let queueMenu, queueMenu.moveUp != nil || queueMenu.moveDown != nil {
+                        Section {
+                            if let moveUp = queueMenu.moveUp {
+                                Button(action: moveUp) {
+                                    Label("Move Up", systemImage: "arrow.up")
+                                }
+                                .accessibilityLabel("Move Up")
+                            }
+                            if let moveDown = queueMenu.moveDown {
+                                Button(action: moveDown) {
+                                    Label("Move Down", systemImage: "arrow.down")
+                                }
+                                .accessibilityLabel("Move Down")
+                            }
+                        }
+                    }
+
                     if commentsWorkID != nil {
                         Button {
                             showingComments = true
@@ -1042,6 +1059,8 @@ struct ScopedRemoval {
 struct QueueItemMenuActions {
     var sortIntoLine: (() -> Void)?
     var moveToTop: (() -> Void)?
+    var moveUp: (() -> Void)?
+    var moveDown: (() -> Void)?
     var moveToBottom: (() -> Void)?
     var shareURL: URL?
 }

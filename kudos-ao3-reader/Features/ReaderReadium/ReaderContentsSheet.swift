@@ -233,7 +233,6 @@ struct ReaderContentsSheet: View {
                     chapterRowContent(section: section, presentation: presentation)
                 }
                 .buttonStyle(.plain)
-                .listRowBackground(chapterRowBackground(isCurrent: presentation.isCurrent))
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     // Full swipe takes the first action — Go, matching the tap.
                     // Go only needs the spine index, so it always works.
@@ -268,23 +267,16 @@ struct ReaderContentsSheet: View {
                         .tint(.gray)
                     }
                 }
+                .groupedSwipeLiftRow(
+                    fill: theme.appTheme.cardSurface,
+                    highlight: presentation.isCurrent ? theme.effectiveTint.opacity(0.08) : .clear
+                )
             }
         }
+        .tracksListSwipes()
         .listStyle(.insetGrouped)
         .contentMargins(.top, 0, for: .scrollContent)
         .scrollContentBackground(.hidden)
-    }
-
-    @ViewBuilder
-    private func chapterRowBackground(isCurrent: Bool) -> some View {
-        if isCurrent {
-            ZStack {
-                theme.appTheme.cardSurface
-                theme.effectiveTint.opacity(0.08)
-            }
-        } else {
-            theme.appTheme.cardSurface
-        }
     }
 
     @ViewBuilder
@@ -371,9 +363,10 @@ struct ReaderContentsSheet: View {
                             Label("Delete", systemImage: "trash")
                         }
                     }
+                    .groupedSwipeLiftRow(fill: theme.appTheme.appElevatedBackground)
                 }
-                .appThemedRows()
             }
+            .tracksListSwipes()
             .listStyle(.insetGrouped)
             .contentMargins(.top, 0, for: .scrollContent)
             .scrollContentBackground(.hidden)

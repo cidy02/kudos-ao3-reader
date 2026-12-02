@@ -447,6 +447,11 @@ struct CommentsView: View {
                             Label("Refresh", systemImage: "arrow.clockwise")
                         }
                         if let workURL {
+                            Button {
+                                copyURL(workURL)
+                            } label: {
+                                Label("Copy Link", systemImage: "link")
+                            }
                             ShareLink(item: workURL) {
                                 Label("Share", systemImage: "square.and.arrow.up")
                             }
@@ -1479,6 +1484,10 @@ struct CommentsView: View {
 
     private func copyLink(_ comment: AO3Comment) {
         guard let url = comment.threadURL else { return }
+        copyURL(url)
+    }
+
+    private func copyURL(_ url: URL) {
         #if os(iOS)
         UIPasteboard.general.url = url
         #else

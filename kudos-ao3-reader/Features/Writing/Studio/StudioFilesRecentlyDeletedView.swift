@@ -49,9 +49,9 @@ struct StudioFilesRecentlyDeletedView: View {
                         deletedRow(item)
                     }
                 }
-                .appThemedRows()
             }
         }
+        .tracksListSwipes()
         .appThemedScroll()
         .navigationTitle("Recently Deleted")
         #if os(iOS)
@@ -176,6 +176,7 @@ struct StudioFilesRecentlyDeletedView: View {
         .contextMenu {
             rowActions(item)
         }
+        .groupedSwipeLiftRow(fill: theme.appTheme.appElevatedBackground)
     }
 
     @ViewBuilder
