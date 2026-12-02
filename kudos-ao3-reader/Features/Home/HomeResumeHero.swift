@@ -567,8 +567,8 @@ extension WorkResumeCard {
     private var homeHeader: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
+                // AX5 board: drop the ring; the plain progress bar lives in `chapterSection`.
                 VStack(alignment: .leading, spacing: 12) {
-                    progressDial(diameter: 96, showsLabel: true)
                     identity
                 }
             } else {
@@ -594,10 +594,8 @@ extension WorkResumeCard {
     private var detailHeader: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                HStack(spacing: 12) {
-                    progressDial(diameter: 40, showsLabel: false)
-                    detailChapterLabels
-                }
+                // AX5 board: drop the ring; the plain progress bar lives in `chapterSection`.
+                detailChapterLabels
             } else {
                 HStack(spacing: 12) {
                     progressDial(diameter: 40, showsLabel: false)
@@ -767,43 +765,102 @@ extension WorkResumeCard {
     }
 
     private var chapterSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ChapterBars(
-                layout: model.chapterBarLayout(lengths: chapterLengths),
-                scale: .card,
-                onGradient: true,
-                height: variant.barsHeight
-            )
-            if variant == .detail {
-                chapterLegend
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(wrappingCaption(shown.displayedChapterName + " · " + model.postedLabel))
-                        Spacer(minLength: 4)
-                        if let updatedCaption = model.updatedCaption {
-                            Text(wrappingCaption(updatedCaption))
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(wrappingCaption(shown.displayedChapterName + " · " + model.postedLabel))
-                        if let updatedCaption = model.updatedCaption {
-                            Text(wrappingCaption(updatedCaption))
-                        }
-                    }
+        VStack(alignment: .leading, spacing: dynamicTypeSize.isAccessibilitySize ? 10 : 6) {
+            if HomeResumeLayout.usesPlainProgressBar(dynamicTypeSize) {
+                accessibilityProgressSection
+                if variant != .detail {
+                    homeChapterCaptions
                 }
+            } else {
+                ChapterBars(
+                    layout: model.chapterBarLayout(lengths: chapterLengths),
+                    scale: .card,
+                    onGradient: true,
+                    height: variant.barsHeight
+                )
+                if variant == .detail {
+                    chapterLegend
+                } else {
+                    homeChapterCaptions
+                }
+            }
+        }
+    }
+
+    /// Plain progress bar replacing the ring and chapter bars at accessibility sizes (AX5 board).
+    @ViewBuilder
+    private var accessibilityProgressSection: some View {
+        if let localWork, downloads.liveDownloadFraction(for: localWork, at: .now) != nil {
+            TimelineView(.animation) { context in
+                let fraction = downloads.liveDownloadFraction(for: localWork, at: context.date) ?? 1
+                let percent = Int((min(max(fraction, 0), 1) * 100).rounded())
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Downloading · \(percent)%")
+                        .font(.footnote)
+                        .foregroundStyle(Color.white.opacity(0.88))
+                        .fixedSize(horizontal: false, vertical: true)
+                    accessibilityProgressTrack(fraction: fraction, accessibilityLabel: "Download progress")
+                }
+            }
+        } else if variant == .detail, model.progress == nil {
+            EmptyView()
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                if variant != .detail {
+                    Text("\(model.workPercent)% of the work")
+                        .font(.footnote)
+                        .foregroundStyle(Color.white.opacity(0.88))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                accessibilityProgressTrack(fraction: model.progress ?? 0, accessibilityLabel: "Reading progress")
+            }
+        }
+    }
+
+    private func accessibilityProgressTrack(fraction: Double, accessibilityLabel: String) -> some View {
+        let clamped = min(max(fraction, 0), 1)
+        let percent = Int((clamped * 100).rounded())
+        return GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.28))
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: max(clamped > 0 ? 4 : 0, geo.size.width * clamped))
+            }
+        }
+        .frame(height: 12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue("\(percent) percent")
+    }
+
+    @ViewBuilder
+    private var homeChapterCaptions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(wrappingCaption(shown.displayedChapterName + " · " + model.postedLabel))
+                Spacer(minLength: 4)
+                if let updatedCaption = model.updatedCaption {
+                    Text(wrappingCaption(updatedCaption))
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(wrappingCaption(shown.displayedChapterName + " · " + model.postedLabel))
+                if let updatedCaption = model.updatedCaption {
+                    Text(wrappingCaption(updatedCaption))
+                }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(Color.white.opacity(0.85))
+        .multilineTextAlignment(.leading)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+        if let lastReadLabel = model.lastReadLabel {
+            Text(wrappingCaption(lastReadLabel))
                 .font(.caption)
                 .foregroundStyle(Color.white.opacity(0.85))
                 .multilineTextAlignment(.leading)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                if let lastReadLabel = model.lastReadLabel {
-                    Text(wrappingCaption(lastReadLabel))
-                        .font(.caption)
-                        .foregroundStyle(Color.white.opacity(0.85))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -850,20 +907,23 @@ extension WorkResumeCard {
             if variant == .detail, dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 10) {
                     primaryButton
+                    #if os(iOS)
+                    readAloudFullWidthButton
+                    #endif
                     HStack(spacing: 10) {
-                        detailCircleActions
+                        detailSecondaryAccessibilityActions
                     }
                 }
             } else if HomeResumeLayout.stacksActions(dynamicTypeSize) {
                 // The strip is a fixed width and Resume does not wrap. In one
                 // row they are wider than a 320 pt phone, which widens the card.
+                // AX5 board: Resume and Read Aloud stack full width.
                 VStack(alignment: .leading, spacing: 10) {
                     statusStrip
-                    ViewThatFits(in: .horizontal) {
-                        sideBySideActions
-                            .fixedSize(horizontal: true, vertical: false)
-                        stackedActions
-                    }
+                    primaryButton
+                    #if os(iOS)
+                    readAloudFullWidthButton
+                    #endif
                 }
             } else {
                 HStack(spacing: 10) { actionContents }
@@ -892,24 +952,6 @@ extension WorkResumeCard {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private var sideBySideActions: some View {
-        HStack(spacing: 10) {
-            #if os(iOS)
-            readAloudCircle
-            #endif
-            primaryButton
-        }
-    }
-
-    private var stackedActions: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            #if os(iOS)
-            readAloudCircle
-            #endif
-            primaryButton
-        }
-    }
-
     @ViewBuilder
     private var actionContents: some View {
         if variant == .detail {
@@ -931,6 +973,14 @@ extension WorkResumeCard {
         #if os(iOS)
         readAloudCircle
         #endif
+        if model.newChapterCount > 0, let onUpdate {
+            updateCircle(onUpdate)
+        }
+    }
+
+    @ViewBuilder
+    private var detailSecondaryAccessibilityActions: some View {
+        contentsButton
         if model.newChapterCount > 0, let onUpdate {
             updateCircle(onUpdate)
         }
@@ -1047,14 +1097,32 @@ extension WorkResumeCard {
         .disabled(!isInteractive)
         .accessibilityLabel("Read Aloud")
     }
+    /// Full-width Read Aloud button stacked beneath Resume at accessibility sizes (AX5 board).
+    private var readAloudFullWidthButton: some View {
+        let shape = SubjectMetrics.controlShape(dynamicTypeSize)
+        return Button { if isInteractive { onReadAloud() } } label: {
+            Text("Read Aloud")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: KudosButtonStyle.Size.confirm.minHeight)
+                .background(Color.white.opacity(0.18), in: shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isInteractive)
+    }
     #endif
 
     private var primaryButton: some View {
-        Button { if isInteractive { onPrimary() } } label: {
+        let fullWidth = variant == .detail || HomeResumeLayout.stacksFullWidthButtons(dynamicTypeSize)
+        return Button { if isInteractive { onPrimary() } } label: {
             primaryLabelContent
-                .frame(maxWidth: variant == .detail ? .infinity : nil)
+                .frame(maxWidth: fullWidth ? .infinity : nil)
         }
-        .buttonStyle(.kudos(variant: .onGradient, size: variant == .detail ? .confirm : .regular))
+        .buttonStyle(.kudos(variant: .onGradient, size: fullWidth ? .confirm : .regular))
         .disabled(!isInteractive || isBusy)
     }
 

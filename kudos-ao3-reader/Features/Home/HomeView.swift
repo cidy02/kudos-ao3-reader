@@ -23,6 +23,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.duoLayout) private var duoLayout
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hideMatureContent") private var hideMature = true
@@ -669,18 +670,23 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             .duoScrollAnchor("resume")
 
             if !carouselWorks.isEmpty {
-                WorkCarouselSection(
-                    title: HomeBoardCopy.alsoReadingTitle,
-                    hasItems: true,
-                    itemCount: counts.sectionCount,
-                    visibleCount: counts.visibleCount,
-                    onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
-                ) {
-                    readingNowCarouselCards(carouselWorks)
-                } emptyState: {
-                    EmptyView()
+                if ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize) {
+                    alsoReadingAccessibilitySection(carouselWorks, counts: counts)
+                        .duoScrollAnchor("readingNow")
+                } else {
+                    WorkCarouselSection(
+                        title: HomeBoardCopy.alsoReadingTitle,
+                        hasItems: true,
+                        itemCount: counts.sectionCount,
+                        visibleCount: counts.visibleCount,
+                        onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
+                    ) {
+                        readingNowCarouselCards(carouselWorks)
+                    } emptyState: {
+                        EmptyView()
+                    }
+                    .duoScrollAnchor("readingNow")
                 }
-                .duoScrollAnchor("readingNow")
             }
         }
         pinnedCollectionShelves
@@ -783,27 +789,98 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 let heroWork = readingNow[0]
                 let carouselWorks = Array(readingNow.dropFirst().prefix(HomeReadingNowCount.carouselLimit))
                 let counts = HomeReadingNowCount.shelfCounts(total: readingNow.count)
-                HomeResumeComposition(
-                    hasNext: !carouselWorks.isEmpty,
-                    nextSectionTitle: HomeBoardCopy.alsoReadingTitle,
-                    nextSectionCount: counts.sectionCount,
-                    nextSectionVisibleCount: counts.visibleCount,
-                    onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
-                ) {
-                    HomeResumeHero(
-                        work: heroWork,
-                        isSelecting: isSelecting,
-                        isSelected: selection.contains(heroWork.id),
-                        onToggleSelection: { toggleSelection(heroWork) },
-                        onSelect: selectAction(for: heroWork),
-                        onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
-                        onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork)) }
-                    )
-                    .downloadDimmed(heroWork)
-                } next: {
-                    readingNowCarouselCards(carouselWorks)
+                if ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        HomeResumeHero(
+                            work: heroWork,
+                            isSelecting: isSelecting,
+                            isSelected: selection.contains(heroWork.id),
+                            onToggleSelection: { toggleSelection(heroWork) },
+                            onSelect: selectAction(for: heroWork),
+                            onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
+                            onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork)) }
+                        )
+                        .downloadDimmed(heroWork)
+                        .padding(.horizontal, 16)
+
+                        if !carouselWorks.isEmpty {
+                            alsoReadingAccessibilitySection(carouselWorks, counts: counts)
+                        }
+                    }
+                } else {
+                    HomeResumeComposition(
+                        hasNext: !carouselWorks.isEmpty,
+                        nextSectionTitle: HomeBoardCopy.alsoReadingTitle,
+                        nextSectionCount: counts.sectionCount,
+                        nextSectionVisibleCount: counts.visibleCount,
+                        onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
+                    ) {
+                        HomeResumeHero(
+                            work: heroWork,
+                            isSelecting: isSelecting,
+                            isSelected: selection.contains(heroWork.id),
+                            onToggleSelection: { toggleSelection(heroWork) },
+                            onSelect: selectAction(for: heroWork),
+                            onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
+                            onReadAloud: { path.append(LocalWorkDestination.readerReadAloud(heroWork)) }
+                        )
+                        .downloadDimmed(heroWork)
+                    } next: {
+                        readingNowCarouselCards(carouselWorks)
+                    }
                 }
             }
+        }
+    }
+
+    /// AX5 board: generated cover carousels on Home shelves give way to vertical `WorkRow` lists.
+    private func alsoReadingAccessibilitySection(
+        _ carouselWorks: [SavedWork],
+        counts: (sectionCount: Int, visibleCount: Int)
+    ) -> some View {
+        let decision = SectionSeeAllDecision(
+            totalCount: counts.sectionCount,
+            visibleCount: counts.visibleCount
+        )
+        return VStack(alignment: .leading, spacing: 4) {
+            SectionRuleHeader(
+                title: HomeBoardCopy.alsoReadingTitle,
+                count: counts.sectionCount,
+                actionTitle: decision.headerLinkLabel,
+                onSeeAll: decision.headerLinkLabel != nil
+                    ? { router.showLibrarySection(.readingNow, from: "Home") }
+                    : nil
+            )
+            .dashboardLeadingRegion()
+
+            VStack(spacing: 0) {
+                ForEach(Array(carouselWorks.enumerated()), id: \.element.id) { index, work in
+                    SensitiveWorkRow(
+                        work: work,
+                        openMode: .reader,
+                        onSelect: selectAction(for: work),
+                        isSelecting: isSelecting,
+                        isSelected: selection.contains(work.id),
+                        onToggleSelection: isSelecting ? { toggleSelection(work) } : nil,
+                        presentation: .ledger,
+                        showsFavoriteStar: true,
+                        showsFullLedgerStats: true,
+                        showsSummary: false,
+                        showsSeparator: index < carouselWorks.count - 1 || decision.showsListMoreRow,
+                        usesInlineNavigation: !isSelecting
+                    )
+                }
+
+                if decision.showsListMoreRow {
+                    ListMoreRow(
+                        count: decision.hiddenCount,
+                        sectionTitle: HomeBoardCopy.alsoReadingTitle,
+                        leadingInset: WorkRowMetrics.screenInset,
+                        action: { router.showLibrarySection(.readingNow, from: "Home") }
+                    )
+                }
+            }
+            .dashboardLeadingRegion()
         }
     }
 
