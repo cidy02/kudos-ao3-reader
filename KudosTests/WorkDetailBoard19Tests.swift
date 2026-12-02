@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kudos
 
@@ -34,6 +35,22 @@ struct WorkDetailBoard19Tests {
     @Test func inlineRunIsBareLikeAStrip() {
         #expect(!WorkStatusIconGrid.drawsBacking(arrangement: .inline, backed: true))
         #expect(!WorkStatusIconGrid.drawsBacking(arrangement: .strip, backed: true))
+        #expect(!WorkStatusIconGrid.drawsBacking(arrangement: .verticalList, backed: true))
+    }
+
+    @Test func verticalListSpellsOutWorkInProgressAndSwitchesOnlyAtAccessibilitySizes() {
+        let names = WorkStatusIconGrid.inlineLabels(
+            rating: "Teen And Up Audiences",
+            categories: ["F/M"],
+            warnings: ["No Archive Warnings Apply"],
+            completion: .inProgress,
+            spellOutStatus: true
+        )
+        #expect(names == ["Teen", "F/M", "No warnings", "Work in progress"])
+        #expect(WorkStatusIconGrid.workDetailArrangement(for: .large) == .strip)
+        #expect(WorkStatusIconGrid.workDetailArrangement(for: .xxxLarge) == .strip)
+        #expect(WorkStatusIconGrid.workDetailArrangement(for: .accessibility1) == .verticalList)
+        #expect(WorkStatusIconGrid.workDetailArrangement(for: .accessibility5) == .verticalList)
     }
 
     // MARK: Version E disclosure digests

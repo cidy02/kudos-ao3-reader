@@ -26,6 +26,7 @@ struct ScopedRemovalBulkActionBar: View {
 
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @State private var confirmRemove = false
     @State private var showingAddToQueue = false
     @State private var showingAddToCollection = false
@@ -274,8 +275,8 @@ struct ScopedRemovalBulkActionBar: View {
 
     private func bulkToggleSavedForLater() {
         let shouldSave = !allSavedForLater
-        for work in selectedWorks {
-            if shouldSave {
+        if shouldSave {
+            for work in selectedWorks {
                 guard !work.isInSavedForLaterQueue else { continue }
                 Task { @MainActor in
                     _ = await ReadingQueueService.addToSavedForLater(
@@ -285,14 +286,16 @@ struct ScopedRemovalBulkActionBar: View {
                         in: context
                     )
                 }
-            } else {
-                guard work.isInSavedForLaterQueue else { continue }
-                ReadingQueueService.removeFromQueueAndDeleteIfQueueOnly(
-                    work,
-                    from: ReadingQueueService.ensureSavedForLaterQueue(in: context),
-                    in: context
-                )
             }
+        } else {
+            let queued = selectedWorks.filter(\.isInSavedForLaterQueue)
+            let outcome = WorkActionUndo.removeFromQueue(
+                queued,
+                from: ReadingQueueService.ensureSavedForLaterQueue(in: context),
+                deleteIfQueueOnly: true,
+                in: context
+            )
+            toastCenter?.show(outcome, in: context)
         }
     }
 

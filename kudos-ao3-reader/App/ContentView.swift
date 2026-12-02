@@ -25,6 +25,7 @@ struct ContentView: View {
     @State private var auth = AO3AuthService()
     @State private var inboxModel = AO3InboxModel()
     @State private var downloadQueue = DownloadQueue()
+    @State private var actionToast = ActionToastCenter()
     #if os(iOS)
     @State private var speech = ReaderSpeechController()
     @AppStorage("hideMatureContent") private var hideMature = true
@@ -94,6 +95,7 @@ struct ContentView: View {
                 router.finalizeAccountDismissal()
             }) {
                 AccountView()
+                    .overlay(alignment: .bottom) { UndoToastOverlay() }
             }
             #endif
             #if DEBUG
@@ -116,6 +118,7 @@ struct ContentView: View {
             .environment(auth)
             .environment(inboxModel)
             .environment(downloadQueue)
+            .environment(actionToast)
             .environment(subscriptionScan)
             .environment(followedTagUpdates)
             #if os(iOS)
@@ -551,38 +554,45 @@ struct ContentView: View {
     /// then stays warm for later switches. Lighter tabs use a blank shell only.
     @ViewBuilder
     private func destination(for tab: AppTab) -> some View {
-        switch tab {
-        case .home:
-            ProgressiveTabContent(
-                shell: .dashboard(
-                    title: "Home",
-                    sections: ["Reading Now", "Recently Updated", "Subscriptions", "Favorites"],
-                    showFilterChips: false
-                )
-            ) {
-                HomeView()
+        Group {
+            switch tab {
+            case .home:
+                ProgressiveTabContent(
+                    shell: .dashboard(
+                        title: "Home",
+                        sections: ["Reading Now", "Recently Updated", "Subscriptions", "Favorites"],
+                        showFilterChips: false
+                    )
+                ) {
+                    HomeView()
+                }
+            case .library:
+                ProgressiveTabContent(
+                    shell: .dashboard(
+                        title: "Library",
+                        sections: ["Reading Now", "Want to Read", "Finished", "Reading Queues"],
+                        showFilterChips: true
+                    )
+                ) {
+                    LibraryView()
+                }
+            case .writing:
+                ProgressiveTabContent(shell: .blank) { WritingStudioView() }
+            case .browse:
+                ProgressiveTabContent(shell: .blank) { BrowseView() }
+            case .account:
+                // Defensive only: restored `.account` values migrate before this is
+                // selected, and Account is no longer present in `mainTabs`.
+                ProgressiveTabContent(shell: .blank) { HomeView() }
+            case .search:
+                ProgressiveTabContent(shell: .blank, shellDuration: .milliseconds(80)) {
+                    SearchView()
+                }
             }
-        case .library:
-            ProgressiveTabContent(
-                shell: .dashboard(
-                    title: "Library",
-                    sections: ["Reading Now", "Want to Read", "Finished", "Reading Queues"],
-                    showFilterChips: true
-                )
-            ) {
-                LibraryView()
-            }
-        case .writing:
-            ProgressiveTabContent(shell: .blank) { WritingStudioView() }
-        case .browse:
-            ProgressiveTabContent(shell: .blank) { BrowseView() }
-        case .account:
-            // Defensive only: restored `.account` values migrate before this is
-            // selected, and Account is no longer present in `mainTabs`.
-            ProgressiveTabContent(shell: .blank) { HomeView() }
-        case .search:
-            ProgressiveTabContent(shell: .blank, shellDuration: .milliseconds(80)) {
-                SearchView()
+        }
+        .overlay(alignment: .bottom) {
+            if router.selection == tab {
+                UndoToastOverlay()
             }
         }
     }
@@ -1002,6 +1012,7 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
             }
         }) {
             AccountView()
+                .overlay(alignment: .bottom) { UndoToastOverlay() }
                 .duoAccountSheetSizing(isFormSheet: accountPresentation == .formSheet)
                 // The Duo rail's avatar is no zoom source.
                 .workCardZoomDestination("account", in: duoLayout.hasVerticalBar ? nil : accountZoom)

@@ -27,7 +27,6 @@ struct ChallengeAssignmentsView: View {
     @ScaledMetric(relativeTo: .body) private var rowTitleSize: CGFloat = 17
     @ScaledMetric(relativeTo: .headline) private var cardTitleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .subheadline) private var buttonLabelSize: CGFloat = 14
-    @ScaledMetric(relativeTo: .subheadline) private var loadingSize: CGFloat = 14
     @ScaledMetric(relativeTo: .footnote) private var bodySize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var failureBodySize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var captionSize: CGFloat = 13
@@ -572,17 +571,7 @@ extension ChallengeAssignmentsView {
     // MARK: - State Cards
 
     private var loadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .accentFill()
-            Text("Loading assignments…")
-                .font(.system(size: loadingSize))
-                .foregroundStyle(.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.vertical, 24)
+        ChallengeBoardLoadingSkeleton(style: .list)
     }
 
     private func emptyCard(_ message: String) -> some View {
