@@ -916,7 +916,9 @@ struct LibrarySectionListView: View {
     /// "0m · Read ×0" would be three pieces of furniture saying nothing.
     @ViewBuilder
     private func factsStrip(_ work: SavedWork, summary: WorkReadingSummary?) -> some View {
-        if let summary, summary.visitCount > 0, kind == .history || showsFavoriteWorks {
+        // A blurred row exposes nothing, read time and reread count included (house rule, as Queue's footnotes).
+        if let summary, summary.visitCount > 0, kind == .history || showsFavoriteWorks,
+           !gate.isBlurred(work, enabled: hideMature, mode: matureMode) {
             ReadingHistoryFactsStrip(
                 summary: summary,
                 postedChapterCount: work.postedChapterCount,

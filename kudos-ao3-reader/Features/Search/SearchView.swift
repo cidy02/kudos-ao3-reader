@@ -1098,8 +1098,14 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     func resultsHeroView(_ heroSummary: AO3ResultSummary) -> some View {
         SearchResultsHero(
             summary: heroSummary,
+            // The heading already names the subject; the chips must not say it a second time.
             filterLabels: filters.summaryLabels(excluding: filters.searchSubject.text),
+            // The field the user actually searched, when there is one — exact, where matching
+            // the subject back against the results is a guess a free-text query would get wrong.
             subjectField: filters.searchSubject.field ?? heroSummary.subjectField(inAnyOf: results),
+            // Search's panel is router-owned when presented on demand; while persistently docked
+            // on the Duo, reveal the pane's root without setting `.searchFilters` (which would
+            // leave `AppRouter.openAO3Link` waiting for a dismissal).
             onEditFilters: {
                 if SearchDockedFilterDraft.shouldOpenRouterPanel(isFiltersDocked: isFiltersDocked) {
                     router.panel = .searchFilters
@@ -1108,6 +1114,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 }
             },
             presentation: .subjectPage,
+            // This menu applies immediately; the filter panel keeps its separate Apply action.
             sortSelection: Binding(
                 get: { filters.sort },
                 set: { sort in
@@ -1118,6 +1125,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     runSearch()
                 }
             ),
+            // Same column order as Sort By. The hero's own default is `Sort.allCases`,
+            // which lists Creator before the dates.
             sortOptions: SearchSortByView.displayedColumns(allowsRelevanceSort: true),
             query: filters.query,
             showsOnAO3Header: hasLibrarySections,
