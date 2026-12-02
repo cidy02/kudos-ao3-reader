@@ -39,4 +39,60 @@ struct AO3SeriesHeaderTests {
         #expect(AO3SeriesDetailView.preserveTitle(count: 3) == "Preserve all 3")
         #expect(AO3SeriesDetailView.preserveTitle(count: nil) == "Preserve all")
     }
+
+    @Test func navigationStubParsesSeriesURLsAndRejectsInvalidOnes() throws {
+        let absolute = try #require(AO3SeriesSummary.navigationStub(
+            title: "The Hoth Run",
+            urlString: "https://archiveofourown.org/series/4242"
+        ))
+        #expect(absolute.id == 4242)
+        #expect(absolute.title == "The Hoth Run")
+        #expect(absolute.url.absoluteString == "https://archiveofourown.org/series/4242")
+
+        let relative = try #require(AO3SeriesSummary.navigationStub(
+            title: "The Coast Road",
+            urlString: "/series/9001"
+        ))
+        #expect(relative.id == 9001)
+        #expect(relative.url.absoluteString == "https://archiveofourown.org/series/9001")
+
+        let cached = try #require(AO3SeriesSummary.navigationStub(
+            title: "The Coast Road",
+            urlString: "",
+            seriesID: 77,
+            words: 141_000,
+            workCount: 3,
+            isComplete: false
+        ))
+        #expect(cached.id == 77)
+        #expect(cached.words == 141_000)
+        #expect(cached.workCount == 3)
+        #expect(cached.isComplete == false)
+
+        #expect(AO3SeriesSummary.navigationStub(title: "   ", urlString: "/series/9") == nil)
+        #expect(AO3SeriesSummary.navigationStub(title: "Not AO3", urlString: "https://example.com/series/9") == nil)
+        #expect(AO3SeriesSummary.navigationStub(title: "Not Series", urlString: "https://archiveofourown.org/works/9") == nil)
+    }
+
+    @Test func openSeriesBumpsEpochAndSuppressesCardNavigation() throws {
+        let router = AppRouter()
+        let series = try #require(AO3SeriesSummary.navigationStub(
+            title: "The Hoth Run",
+            urlString: "https://archiveofourown.org/series/4242"
+        ))
+
+        router.openSeries(series)
+        #expect(router.seriesNavigationEpoch == 1)
+        #expect(router.pendingSeries == series)
+        #expect(router.cardNavigationSuppressed)
+        #expect(router.shouldSuppressCardNavigation)
+
+        router.openSeries(series)
+        #expect(router.seriesNavigationEpoch == 2)
+        #expect(router.pendingSeries == series)
+
+        #expect(router.consumePendingSeries() == series)
+        #expect(router.pendingSeries == nil)
+        #expect(router.consumePendingSeries() == nil)
+    }
 }

@@ -459,6 +459,12 @@ final class AppRouter {
     /// Bumps on every `openAuthorProfile` so tab stacks always observe a change —
     /// including re-tapping the same author (Optional equality would skip `onChange`).
     private(set) var authorProfileNavigationEpoch: UInt = 0
+    /// A series destination to push in the currently-selected tab's navigation stack,
+    /// using the same card-navigation suppression as `pendingAuthorProfile` so tapping
+    /// a series link inside a List row does not also open the work.
+    var pendingSeries: AO3SeriesSummary?
+    /// Bumps on every `openSeries` so tab stacks always observe a change.
+    private(set) var seriesNavigationEpoch: UInt = 0
     /// While true, work-card `cardNavigation` links are disabled and any work/reader
     /// push that still lands from the same touch should dismiss itself so the author
     /// profile is not buried under it.
@@ -714,6 +720,25 @@ final class AppRouter {
         let route = pendingAuthorProfile
         pendingAuthorProfile = nil
         return route
+    }
+
+    /// Pushes a native series detail page on the current stack without changing tabs,
+    /// suppressing the enclosing row's `cardNavigation` link on the same touch.
+    func openSeries(_ series: AO3SeriesSummary) {
+        cardNavigationSuppressed = true
+        pendingSeries = series
+        seriesNavigationEpoch &+= 1
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            cardNavigationSuppressed = false
+        }
+    }
+
+    /// Active tab stack takes the pending series (if any) and clears it.
+    func consumePendingSeries() -> AO3SeriesSummary? {
+        let series = pendingSeries
+        pendingSeries = nil
+        return series
     }
 
     /// Migrates a persisted Account-tab selection to Home + the Account sheet,

@@ -809,7 +809,8 @@ struct FandomWorksView: View {
                 FilterButton(filtersActive: hasExtraFilters,
                              showingFilters: $showingFilters,
                              filterHelp: "Filter works in this fandom",
-                             onClearFilters: resetFilters)
+                             onClearFilters: resetFilters,
+                             badgeCount: SearchFilterBadge.count(for: filters, excludingFandoms: includedFandoms))
             ) : nil
             let menuItem: AnyView? = !results.isEmpty ? AnyView(
                 WorkListMoreMenu {
@@ -1061,7 +1062,7 @@ struct TagWorksView: View {
                 .overlay { statusOverlay }
             }
         }
-        .subjectScreenWash(palette: resultsPalette, role: .content)
+        .subjectScreenWash(palette: resultsPalette, role: .subjectWash)
         .subjectOwnHeadingChrome(
             title: request.title,
             overrideInlineTitle: bulkSelection.isSelecting
@@ -1172,7 +1173,11 @@ struct TagWorksView: View {
             let filterItem: AnyView? = !results.isEmpty ? AnyView(
                 FilterButton(filtersActive: hasExtraFilters,
                              showingFilters: $showingFilters,
-                             onClearFilters: resetFilters)
+                             onClearFilters: resetFilters,
+                             badgeCount: SearchFilterBadge.count(
+                                 for: filters,
+                                 excludingSubject: heroSummary?.subject ?? request.title
+                             ))
             ) : nil
             let menuItem: AnyView? = !results.isEmpty ? AnyView(
                 WorkListMoreMenu {

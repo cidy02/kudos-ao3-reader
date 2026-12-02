@@ -91,6 +91,9 @@ struct LinkedWorkLandingView: View {
         .onChange(of: router.authorProfileNavigationEpoch) { _, _ in
             if let route = router.consumePendingAuthorProfile() { path.append(route) }
         }
+        .onChange(of: router.seriesNavigationEpoch) { _, _ in
+            if let series = router.consumePendingSeries() { path.append(series) }
+        }
         .onChange(of: router.pendingLandingTagWorks, initial: true) { _, request in
             guard let request else { return }
             router.pendingLandingTagWorks = nil

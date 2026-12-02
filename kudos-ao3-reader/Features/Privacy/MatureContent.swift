@@ -450,6 +450,12 @@ struct SensitiveWorkRow: View {
         }
     }
 
+    /// Only `.standard` remote rows show the external unblurred expand toggle;
+    /// `.searchLedger` and `.fandomTop` hide it while blurred (`SR-App-Restyled`).
+    static func showsBlurredExpandButton(for presentation: AO3WorkRow.Presentation) -> Bool {
+        presentation == .standard
+    }
+
     @ViewBuilder
     private var blurredBody: some View {
         switch target {
@@ -498,7 +504,7 @@ struct SensitiveWorkRow: View {
             sensitiveActionContainer(for: content)
 
         case .remote(let work):
-            let isExpandableWork = remotePresentation != .searchLedger
+            let isExpandableWork = Self.showsBlurredExpandButton(for: remotePresentation)
                 && AO3WorkRow.isExpandable(for: work, bookmark: bookmark, showsSummary: showsSummary)
             let content = AO3WorkRow(
                 work: work,

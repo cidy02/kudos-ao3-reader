@@ -311,6 +311,17 @@ private struct AO3AuthorNavigationModifier: ViewModifier {
                     path = next
                 }
             }
+            .onChange(of: router.seriesNavigationEpoch, initial: true) { _, epoch in
+                guard epoch > 0, !router.isPresentingLinkedWork, router.authorNavigationTarget == tab,
+                      let series = router.consumePendingSeries() else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard router.authorNavigationTarget == tab else { return }
+                    var next = path
+                    next.append(series)
+                    path = next
+                }
+            }
     }
 }
 

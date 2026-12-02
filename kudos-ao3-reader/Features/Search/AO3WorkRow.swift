@@ -64,6 +64,7 @@ struct AO3WorkRow: View {
 
     @Environment(AppRouter.self) private var router
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.ao3AuthorNavigationEnabled) private var navigationEnabled
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("showsZeroStats") private var showsZeroStats = true
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
@@ -505,12 +506,25 @@ struct AO3WorkRow: View {
     private var seriesLine: some View {
         if let title = work.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             let position = work.seriesPosition.map { String($0) } ?? "—"
-            if let rawURL = work.seriesURL, let url = URL(string: rawURL) {
-                Button { router.open(url) } label: {
-                    seriesLabel(position: position, title: title)
-                }
-                .buttonStyle(.borderless)
-                .minimumHitTarget()
+            if navigationEnabled, !isSelecting,
+               let rawURL = work.seriesURL,
+               let series = AO3SeriesSummary.navigationStub(title: title, urlString: rawURL) {
+                // highPriorityGesture + router.openSeries mirrors AO3AuthorBylineView:
+                // a nested Button or NavigationLink inside a List row with background
+                // cardNavigation still activates the work row underneath.
+                seriesLabel(position: position, title: title)
+                    .minimumHitTarget()
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(TapGesture().onEnded { router.openSeries(series) })
+                    .accessibilityLabel("Part \(position) of \(title)")
+                    .accessibilityHint("Open AO3 series")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { router.openSeries(series) }
+                    .focusable(true)
+                    .onKeyPress(keys: [.return, .space]) { _ in
+                        router.openSeries(series)
+                        return .handled
+                    }
             } else {
                 seriesLabel(position: position, title: title)
             }
