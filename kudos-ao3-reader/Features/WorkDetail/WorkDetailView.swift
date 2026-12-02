@@ -426,18 +426,32 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             )
             .pageBodyRow(top: 20, gutter: 0)
 
-            // Home's icon-only strip, with the same combined VoiceOver summary.
-            WorkStatusIconGrid(
-                rating: displayRating,
-                categories: displayCategories,
-                warnings: displayWarnings,
-                completion: displayCompletionStatus,
-                tileSize: 22,
-                announcesToVoiceOver: true,
-                arrangement: .strip
-            )
-            .fixedSize(horizontal: true, vertical: false)
-            .pageBodyRow(top: 14)
+            // Home's icon-only strip at standard sizes; at accessibility sizes
+            // the four symbols become a labelled vertical list (AX5 board).
+            if WorkStatusIconGrid.workDetailArrangement(for: dynamicTypeSize) == .verticalList {
+                WorkStatusIconGrid(
+                    rating: displayRating,
+                    categories: displayCategories,
+                    warnings: displayWarnings,
+                    completion: displayCompletionStatus,
+                    tileSize: 22,
+                    announcesToVoiceOver: true,
+                    arrangement: .verticalList
+                )
+                .pageBodyRow(top: 14)
+            } else {
+                WorkStatusIconGrid(
+                    rating: displayRating,
+                    categories: displayCategories,
+                    warnings: displayWarnings,
+                    completion: displayCompletionStatus,
+                    tileSize: 22,
+                    announcesToVoiceOver: true,
+                    arrangement: .strip
+                )
+                .fixedSize(horizontal: true, vertical: false)
+                .pageBodyRow(top: 14)
+            }
 
             resumeCardRow
         }
@@ -484,7 +498,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         )
     }
 
-    private var resumeCardRow: some View {
+    var resumeCard: some View {
         let label = WorkDetailPresentation.readAction(
             working: working,
             continueReading: (localWork?.hasStartedReading ?? false)
@@ -502,7 +516,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             updateDownload: resumeUpdate
         )
         .downloadDimmed(localWork)
-        .pageBodyRow(top: 14)
+    }
+
+    private var resumeCardRow: some View {
+        resumeCard.pageBodyRow(top: 14)
     }
 
     private func openContents() {

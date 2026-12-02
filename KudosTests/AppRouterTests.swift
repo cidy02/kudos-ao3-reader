@@ -709,6 +709,25 @@ struct AppRouterTests {
         #expect(router.pendingURL == url)
     }
 
+    @Test func fandomSearchFromAccountWaitsForDismissalAndDispatchesOnce() {
+        let router = AppRouter(localDocumentsRoot: noLocalDocuments)
+        router.showAccount()
+        router.searchAO3(.fandom, "First Fandom")
+        router.searchAO3(.fandom, "Latest Fandom")
+
+        #expect(!router.isPresentingAccount)
+        #expect(router.selection == .home)
+        #expect(router.pendingTagSearch == nil)
+
+        router.finalizeAccountDismissal()
+
+        #expect(router.selection == .search)
+        #expect(router.pendingTagSearch == AO3TagSearch(field: .fandom, value: "Latest Fandom", isFreshTabJump: true))
+        router.pendingTagSearch = nil
+        router.finalizeAccountDismissal()
+        #expect(router.pendingTagSearch == nil)
+    }
+
     @Test func authorNavigationTargetsTheAccountSheetWhileItIsPresented() {
         let router = AppRouter(localDocumentsRoot: noLocalDocuments)
         #expect(router.authorNavigationTarget == .home)

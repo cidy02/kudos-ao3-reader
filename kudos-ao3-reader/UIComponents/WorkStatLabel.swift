@@ -577,6 +577,10 @@ struct WorkStatusIconGrid: View {
         /// the four wrapping as one run — the Symbols board's `inline` variant,
         /// Work Detail's line under the author (board 19). Bare, like a strip.
         case inline
+        /// Vertical list of the four tiles with each label on its own line
+        /// ("Teen", "F/M", "No warnings", "Work in progress") for Work Detail at
+        /// accessibility text sizes (AX5 board). Bare, like a strip.
+        case verticalList
     }
 
     /// The board's backing colours. Light is rgba(118, 118, 128, 0.12),
@@ -684,12 +688,18 @@ struct WorkStatusIconGrid: View {
         tileSize * (2 + gapRatio)
     }
 
-    /// The four names `.inline` prints beside the tiles, in tile order (rating,
-    /// category, warnings, status). Sentence case, as the Symbols board writes
-    /// them. Several categories are listed rather than folded into "Multi": the
-    /// tile folds them, and this line is where a work's page names each one.
+    /// The four names `.inline` and `.verticalList` print beside the tiles, in
+    /// tile order (rating, category, warnings, status). Sentence case, as the
+    /// Symbols and AX5 boards write them. Several categories are listed rather
+    /// than folded into "Multi": the tile folds them, and this line is where a
+    /// work's page names each one. Pass `spellOutStatus: true` for the AX5
+    /// vertical list ("Work in progress" instead of "WIP").
     static func inlineLabels(
-        rating: String?, categories: [String], warnings: [String], completion: WorkCompletionStatus
+        rating: String?,
+        categories: [String],
+        warnings: [String],
+        completion: WorkCompletionStatus,
+        spellOutStatus: Bool = false
     ) -> [String] {
         let ratingLabel: String = rating.flatMap { WorkStat.ratingName($0) } ?? "Not rated"
         let recognized = categories.filter { WorkStat.categoryColor($0) != nil }
@@ -700,7 +710,23 @@ struct WorkStatusIconGrid: View {
         case .undisclosed: warningLabel = "Not disclosed"
         case .present(let count): warningLabel = count == 1 ? "1 warning" : "\(count) warnings"
         }
-        return [ratingLabel, categoryLabel, warningLabel, completion.shortText]
+        let statusLabel: String
+        if spellOutStatus {
+            switch completion {
+            case .complete: statusLabel = "Complete"
+            case .inProgress: statusLabel = "Work in progress"
+            case .unknown: statusLabel = "Unknown"
+            }
+        } else {
+            statusLabel = completion.shortText
+        }
+        return [ratingLabel, categoryLabel, warningLabel, statusLabel]
+    }
+
+    /// Work Detail shows the icon-only strip at standard sizes and the labelled
+    /// vertical list at accessibility sizes (AX5 board).
+    static func workDetailArrangement(for size: DynamicTypeSize) -> Arrangement {
+        size.isAccessibilitySize ? .verticalList : .strip
     }
 }
 
@@ -740,6 +766,8 @@ private struct WorkStatusIconGridLabelScale: View {
     var backed: Bool
 
     @ScaledMetric(relativeTo: .caption2) private var labelScale: CGFloat = 1
+    /// Uncapped footnote size for `.verticalList` (44 pt at AX5, matching the AX5 board).
+    @ScaledMetric(relativeTo: .footnote) private var listLabelSize: CGFloat = 13
 
     var body: some View {
         WorkStatusIconGridContent(
@@ -751,7 +779,8 @@ private struct WorkStatusIconGridLabelScale: View {
             announcesToVoiceOver: announcesToVoiceOver,
             arrangement: arrangement,
             backed: backed,
-            labelScale: labelScale
+            labelScale: labelScale,
+            listLabelSize: listLabelSize
         )
         .dynamicTypeSize(.xSmall ... .accessibility2)
     }
@@ -768,6 +797,8 @@ private struct WorkStatusIconGridContent: View {
     var backed: Bool
     /// The uncapped scale, for the inline names only.
     var labelScale: CGFloat
+    /// Uncapped footnote size, for the vertical list labels only.
+    var listLabelSize: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(ThemeManager.self) private var theme
@@ -793,7 +824,11 @@ private struct WorkStatusIconGridContent: View {
         if announcesToVoiceOver {
             // The text chips' own labels, so the grid says what they would.
             let names = WorkStatusIconGrid.inlineLabels(
-                rating: rating, categories: categories, warnings: warnings, completion: completion
+                rating: rating,
+                categories: categories,
+                warnings: warnings,
+                completion: completion,
+                spellOutStatus: arrangement == .verticalList
             )
             content.combinedAccessibilityRow(names.joined(separator: ", "))
         } else {
@@ -863,6 +898,27 @@ private struct WorkStatusIconGridContent: View {
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .fixedSize()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .verticalList:
+            let names = WorkStatusIconGrid.inlineLabels(
+                rating: rating,
+                categories: categories,
+                warnings: warnings,
+                completion: completion,
+                spellOutStatus: true
+            )
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(resolved.indices, id: \.self) { index in
+                    HStack(alignment: .center, spacing: 14) {
+                        tile(resolved[index])
+                        Text(names[index])
+                            .font(.system(size: listLabelSize, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

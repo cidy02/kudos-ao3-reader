@@ -253,6 +253,7 @@ struct ReadiumReaderView: View {
     /// Title-pill → work details, as a sheet over the live reader (see the
     /// `.sheet(isPresented: $showingWorkDetail)` below for why — not a push).
     @State private var showingWorkDetail = false
+    @State private var workDetailPath = NavigationPath()
     /// `startsReadAloud` fires once per open, on the first settled location
     /// after `.ready` (not at `.ready`, where `currentLocator` is only the seed).
     @State private var autoStart = ReadAloudAutoStart()
@@ -379,9 +380,10 @@ struct ReadiumReaderView: View {
             // frozen the UI mid-transition (nav stack and status-bar ownership
             // fight). A sheet keeps the immersive reader underneath intact and
             // avoids Detail→Reader→Detail stack bloat.
-            .sheet(isPresented: $showingWorkDetail) {
-                NavigationStack {
+            .sheet(isPresented: $showingWorkDetail, onDismiss: { workDetailPath = NavigationPath() }) {
+                AO3SeriesNavigationStack(path: $workDetailPath, isPresented: { showingWorkDetail }) {
                     WorkDetailView(work: work, openedFromReader: true)
+                        .standaloneWorkDestinations()
                 }
                 .preferredColorScheme(readerPageColors.colorScheme)
                 .presentationDragIndicator(.visible)

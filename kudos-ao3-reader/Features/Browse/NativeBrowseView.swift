@@ -52,7 +52,7 @@ struct BrowseView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        AO3SeriesNavigationStack(path: $path) {
             MediaBrowserView(onSelectFandom: openFandom)
                 .scrollAwayTopChrome()
                 .navigationTitle("Browse")
@@ -794,7 +794,7 @@ struct FandomWorksView: View {
             RemoteWorkSelectionToolbar(controller: bulkSelection, selectable: { results }) {
                 bulkSelection.selected(in: results)
             }
-        } else if (!results.isEmpty || canFollowTag) && (phase == .loaded || phase == .loading) {
+        } else if (!results.isEmpty || canFollowTag || hasExtraFilters) && (phase == .loaded || phase == .loading) {
             let followItem: AnyView? = canFollowTag ? AnyView(
                 ToolbarIconButton(
                     title: followedTag != nil ? "Following Tag" : "Follow Tag",
@@ -805,11 +805,12 @@ struct FandomWorksView: View {
                     showingFollowSheet = true
                 }
             ) : nil
-            let filterItem: AnyView? = !results.isEmpty ? AnyView(
+            let filterItem: AnyView? = (!results.isEmpty || hasExtraFilters) ? AnyView(
                 FilterButton(filtersActive: hasExtraFilters,
                              showingFilters: $showingFilters,
                              filterHelp: "Filter works in this fandom",
-                             onClearFilters: resetFilters)
+                             onClearFilters: resetFilters,
+                             badgeCount: SearchFilterBadge.count(for: filters, excludingFandoms: includedFandoms))
             ) : nil
             let menuItem: AnyView? = !results.isEmpty ? AnyView(
                 WorkListMoreMenu {
@@ -942,7 +943,7 @@ struct TagWorksView: View {
                             // with its figure strip and sort, not the old card.
                             SearchResultsHero(
                                 summary: heroSummary,
-                                filterLabels: filters.summaryLabels(excluding: heroSummary.subject),
+                                filterLabels: filters.summaryLabels(),
                                 subjectField: heroSummary.subjectField(inAnyOf: results),
                                 onEditFilters: { showingFilters = true },
                                 presentation: .subjectPage,
@@ -1061,7 +1062,7 @@ struct TagWorksView: View {
                 .overlay { statusOverlay }
             }
         }
-        .subjectScreenWash(palette: resultsPalette, role: .content)
+        .subjectScreenWash(palette: resultsPalette, role: .subjectWash)
         .subjectOwnHeadingChrome(
             title: request.title,
             overrideInlineTitle: bulkSelection.isSelecting
@@ -1158,7 +1159,7 @@ struct TagWorksView: View {
             RemoteWorkSelectionToolbar(controller: bulkSelection, selectable: { results }) {
                 bulkSelection.selected(in: results)
             }
-        } else if (!results.isEmpty || canFollowTag) && (phase == .loaded || phase == .loading) {
+        } else if (!results.isEmpty || canFollowTag || hasExtraFilters) && (phase == .loaded || phase == .loading) {
             let followItem: AnyView? = canFollowTag ? AnyView(
                 ToolbarIconButton(
                     title: followedTag != nil ? "Following Tag" : "Follow Tag",
@@ -1169,10 +1170,11 @@ struct TagWorksView: View {
                     showingFollowSheet = true
                 }
             ) : nil
-            let filterItem: AnyView? = !results.isEmpty ? AnyView(
+            let filterItem: AnyView? = (!results.isEmpty || hasExtraFilters) ? AnyView(
                 FilterButton(filtersActive: hasExtraFilters,
                              showingFilters: $showingFilters,
-                             onClearFilters: resetFilters)
+                             onClearFilters: resetFilters,
+                             badgeCount: SearchFilterBadge.count(forTagWorks: filters))
             ) : nil
             let menuItem: AnyView? = !results.isEmpty ? AnyView(
                 WorkListMoreMenu {
