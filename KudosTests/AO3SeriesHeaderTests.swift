@@ -103,4 +103,19 @@ struct AO3SeriesHeaderTests {
         await nextPush.value
         #expect(browsePushes == [first.id, second.id])
     }
+
+    @Test func dismissingTheOriginSheetCancelsItsPendingSeriesPush() async throws {
+        let handoff = AO3SeriesPushHandoff()
+        var pushed: [Int] = []
+        let target = series()
+        let pending = try #require(handoff.start(target, prepare: {}) { pushed.append($0.id) })
+
+        handoff.cancel()
+        await pending.value
+        #expect(pushed.isEmpty)
+
+        let next = try #require(handoff.start(target, prepare: {}) { pushed.append($0.id) })
+        await next.value
+        #expect(pushed == [target.id])
+    }
 }

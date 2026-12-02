@@ -525,9 +525,11 @@ enum SearchFilterBadge {
     }
 
     /// Active-filter count for a tag listing (`/tags/<tag>/works`), where the page's
-    /// subject lives in the URL rather than `filters`.
+    /// subject lives in the URL. Any free-text query narrows that listing too.
     static func count(forTagWorks filters: AO3SearchFilters) -> Int {
-        filters.summaryLabels(includesSort: false).count
+        let facetCount = filters.summaryLabels(includesSort: false).count
+        let hasQuery = !filters.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return facetCount + (hasQuery ? 1 : 0)
     }
 }
 

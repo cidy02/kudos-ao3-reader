@@ -22,7 +22,7 @@ struct LinkedWorkLandingView: View {
     @State private var showingBrowser = false
 
     var body: some View {
-        AO3SeriesNavigationStack(path: $path, canPush: { router.isPresentingLinkedWork }) {
+        AO3SeriesNavigationStack(path: $path, isPresented: { router.isPresentingLinkedWork }) {
             Group {
                 if let localWork, gate.isConcealed(localWork, enabled: hideMature) {
                     concealed { gate.reveal(localWork) }

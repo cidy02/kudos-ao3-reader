@@ -336,32 +336,39 @@ nonisolated struct AO3SeriesRowNavigation: Equatable {
 /// The stack that rendered the row also owns its delayed push, even when a different tab becomes selected.
 struct AO3SeriesNavigationStack<Content: View>: View {
     @Binding var path: NavigationPath
-    var canPush: () -> Bool = { true }
+    /// Sheet stacks cancel when removed. Tab stacks keep their pending push through tab switches.
+    var isPresented: (() -> Bool)?
     @ViewBuilder var content: () -> Content
 
     @Environment(AppRouter.self) private var router
     @State private var handoff = AO3SeriesPushHandoff()
 
     var body: some View {
-        let navigation = AO3SeriesRowNavigation(stackID: ObjectIdentifier(handoff), open: openSeries)
+        let navigation = AO3SeriesRowNavigation(stackID: ObjectIdentifier(handoff)) { series in
+            openSeries(series)
+        }
         NavigationStack(path: $path) {
             content()
                 .navigationDestination(for: AO3SeriesSummary.self) { AO3SeriesDetailView(series: $0) }
         }
         .environment(\.seriesRowNavigation, navigation)
+        .onDisappear {
+            if isPresented != nil { handoff.cancel() }
+        }
     }
 
     private func openSeries(_ series: AO3SeriesSummary) {
-        handoff.start(series, prepare: router.suppressCardNavigationForNestedLink) { series in
-            guard canPush() else { return }
-            path.append(series)
+        let path = $path
+        handoff.start(series, prepare: router.suppressCardNavigationForNestedLink) { [isPresented] series in
+            guard isPresented?() != false else { return }
+            path.wrappedValue.append(series)
         }
     }
 }
 
 @MainActor
 final class AO3SeriesPushHandoff {
-    private var isPending = false
+    private var pendingPush: Task<Void, Never>?
 
     @discardableResult
     func start(
@@ -369,15 +376,23 @@ final class AO3SeriesPushHandoff {
         prepare: () -> Void,
         push: @escaping (AO3SeriesSummary) -> Void
     ) -> Task<Void, Never>? {
-        guard !isPending else { return nil }
-        isPending = true
-        prepare()
-        return Task {
-            defer { isPending = false }
+        guard pendingPush == nil else { return nil }
+        let task = Task { [weak self] in
+            defer { self?.pendingPush = nil }
             // Let the same-touch Work Detail push dismiss before appending to this path.
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+                try Task.checkCancellation()
+            } catch { return }
             push(series)
         }
+        pendingPush = task
+        prepare()
+        return task
+    }
+
+    func cancel() {
+        pendingPush?.cancel()
     }
 }
 

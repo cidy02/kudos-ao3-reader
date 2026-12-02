@@ -381,7 +381,7 @@ struct ReadiumReaderView: View {
             // fight). A sheet keeps the immersive reader underneath intact and
             // avoids Detail→Reader→Detail stack bloat.
             .sheet(isPresented: $showingWorkDetail, onDismiss: { workDetailPath = NavigationPath() }) {
-                AO3SeriesNavigationStack(path: $workDetailPath, canPush: { showingWorkDetail }) {
+                AO3SeriesNavigationStack(path: $workDetailPath, isPresented: { showingWorkDetail }) {
                     WorkDetailView(work: work, openedFromReader: true)
                         .standaloneWorkDestinations()
                 }

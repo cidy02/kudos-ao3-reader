@@ -85,6 +85,10 @@ struct SearchPanelRulesTests {
         tagFilters.excludedAdditionalTags = "Hurt/Comfort"
         tagFilters.completion = .complete
         #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 3)
+        tagFilters.query = "  "
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 3)
+        tagFilters.query = "road trip"
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 4)
     }
 
     /// Named from the search subject, as the sheet's caption says: never the first

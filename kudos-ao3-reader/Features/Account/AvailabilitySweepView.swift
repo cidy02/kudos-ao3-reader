@@ -9,6 +9,7 @@ import SwiftUI
 struct AvailabilitySweepView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
     @Environment(ThemeManager.self) private var theme
     @Environment(PrivacyGate.self) private var gate
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -27,7 +28,7 @@ struct AvailabilitySweepView: View {
     private var isRunning: Bool { task != nil }
 
     var body: some View {
-        AO3SeriesNavigationStack(path: $path) {
+        AO3SeriesNavigationStack(path: $path, isPresented: { isPresented }) {
             List {
                 if isRunning {
                     progressSection
