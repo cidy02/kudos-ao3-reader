@@ -96,6 +96,7 @@ extension View {
 final class PrivacyGate {
     private(set) var revealedIDs: Set<UUID> = []
     private(set) var revealedRemoteIDs: Set<Int> = []
+    private(set) var revealedSerialWorkIDs: Set<Int> = []
     /// When true, every sensitive work is shown until toggled back off.
     private(set) var revealAll = false
     private var signedInAccount: String?
@@ -185,6 +186,7 @@ final class PrivacyGate {
         revealAll = false
         revealedIDs.removeAll()
         revealedRemoteIDs.removeAll()
+        revealedSerialWorkIDs.removeAll()
     }
 
     /// Whether this work should be omitted from a list right now (Hide mode only).
@@ -252,11 +254,29 @@ final class PrivacyGate {
                 && (work.remote.map { isConcealed($0, enabled: enabled) } ?? false))
     }
 
-    /// A series-edit row carries only its blurb's rating and id: concealed (title masked) once
-    /// it is Mature/Explicit and unrevealed, in Blur and Hide alike (the row cannot be omitted
-    /// without breaking the reorder it belongs to).
+    /// A series-edit row carries only its blurb's rating and id when matched.
+    /// A missing/blank rating (unloaded page, draft, or ambiguous title match)
+    /// counts as undetermined and stays concealed just like Mature/Explicit/Not Rated,
+    /// in Blur and Hide alike (the row cannot be omitted without breaking reorder).
+    func isRevealed(_ row: AO3SeriesWorkRow) -> Bool {
+        revealAll
+            || revealedSerialWorkIDs.contains(row.serialWorkID)
+            || (row.sourceWorkID.map { revealedRemoteIDs.contains($0) } ?? false)
+    }
+
+    func reveal(_ row: AO3SeriesWorkRow) {
+        authenticate {
+            self.revealedSerialWorkIDs.insert(row.serialWorkID)
+            if let remoteID = row.sourceWorkID {
+                self.revealedRemoteIDs.insert(remoteID)
+            }
+            Log.privacy.info("Revealed a mature series work for this session")
+        }
+    }
+
     func isConcealed(_ row: AO3SeriesWorkRow, enabled: Bool) -> Bool {
-        enabled && row.isAdult && !(row.sourceWorkID.map { isRevealed(remoteID: $0) } ?? false)
+        guard enabled, !isRevealed(row) else { return false }
+        return Self.isBlankRating(row.rating) || row.isAdult
     }
 
     private func authenticate(_ onSuccess: @escaping () -> Void) {
@@ -318,6 +338,8 @@ struct SensitiveWorkRow: View {
     var contentInsets = EdgeInsets()
     var scopedRemoval: ScopedRemoval?
     var queueMenu: QueueItemMenuActions?
+    /// Spoken position (e.g. "Part 2") folded into Select mode's accessibility value for visible rows.
+    var accessibilityPosition: String?
     /// The canonical remote twin of a saved work: if it is Mature/Explicit the row is
     /// concealed even when the local copy's rating is empty or stale.
     private var twin: AO3WorkSummary?
@@ -350,6 +372,7 @@ struct SensitiveWorkRow: View {
         contentInsets: EdgeInsets = EdgeInsets(),
         scopedRemoval: ScopedRemoval? = nil,
         queueMenu: QueueItemMenuActions? = nil,
+        accessibilityPosition: String? = nil,
         twin: AO3WorkSummary? = nil
     ) {
         self.target = .saved(work)
@@ -374,6 +397,7 @@ struct SensitiveWorkRow: View {
         self.contentInsets = contentInsets
         self.scopedRemoval = scopedRemoval
         self.queueMenu = queueMenu
+        self.accessibilityPosition = accessibilityPosition
     }
 
     init(
@@ -396,7 +420,8 @@ struct SensitiveWorkRow: View {
         wide: Bool = false,
         showsSeparator: Bool = true,
         usesInlineNavigation: Bool = false,
-        contentInsets: EdgeInsets = EdgeInsets()
+        contentInsets: EdgeInsets = EdgeInsets(),
+        accessibilityPosition: String? = nil
     ) {
         self.target = .remote(work)
         self.expandAll = expandAll
@@ -418,6 +443,7 @@ struct SensitiveWorkRow: View {
         self.showsSeparator = showsSeparator
         self.usesInlineNavigation = usesInlineNavigation
         self.contentInsets = contentInsets
+        self.accessibilityPosition = accessibilityPosition
     }
 
     private var isHidden: Bool {
@@ -681,6 +707,12 @@ struct SensitiveWorkRow: View {
         }
     }
 
+    static func selectionAccessibilityValue(position: String?, isSelected: Bool) -> String {
+        let state = isSelected ? "Selected" : "Not selected"
+        guard let position, !position.isEmpty else { return state }
+        return "\(position), \(state)"
+    }
+
     @ViewBuilder
     private func selectingOrNavigating(
         for row: some View,
@@ -695,7 +727,9 @@ struct SensitiveWorkRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(title)
-            .accessibilityValue(isSelected ? "Selected" : "Not selected")
+            .accessibilityValue(
+                Self.selectionAccessibilityValue(position: accessibilityPosition, isSelected: isSelected)
+            )
             .accessibilityHint("Double-tap to \(isSelected ? "deselect" : "select") this work.")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
         } else {

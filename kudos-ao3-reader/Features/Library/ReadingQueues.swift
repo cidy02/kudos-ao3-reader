@@ -197,6 +197,7 @@ struct WorkReorderDropDelegate: DropDelegate {
 
 struct ReadingQueueStorageView: View {
     @Environment(\.modelContext) private var context
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }, sort: \SavedWork.dateAdded, order: .reverse)
     private var works: [SavedWork]
     @State private var pendingQueueRemoval: SavedWork?
@@ -361,7 +362,8 @@ struct ReadingQueueStorageView: View {
     }
 
     private func removeFromQueues(_ work: SavedWork) {
-        ReadingQueueService.removeFromAllQueuesAndDeleteIfQueueOnly(work, in: context)
+        let outcome = WorkActionUndo.removeFromAllQueues(work, deleteIfQueueOnly: true, in: context)
+        toastCenter?.show(outcome, in: context)
     }
 
     private func fileSize(for url: URL) -> Int64 {

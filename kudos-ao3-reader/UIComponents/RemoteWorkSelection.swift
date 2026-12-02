@@ -667,6 +667,7 @@ struct SelectableAO3WorkRow: View {
     var badgeCount = 0
     var wide = false
     var showsSeparator = true
+    var accessibilityPosition: String?
 
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
@@ -696,7 +697,8 @@ struct SelectableAO3WorkRow: View {
             showsSummary: showsSummary,
             badgeCount: badgeCount,
             wide: wide,
-            showsSeparator: showsSeparator
+            showsSeparator: showsSeparator,
+            accessibilityPosition: accessibilityPosition
         )
     }
 }

@@ -50,6 +50,7 @@ private struct LibraryWorkSwipeActions: ViewModifier {
     @Binding var pendingRemoval: PendingLibraryRemoval?
 
     @Environment(\.modelContext) private var context
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
 
     func body(content: Content) -> some View {
@@ -113,7 +114,8 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                         if PreservedWorkService.shouldConfirmDelete(work, settingOn: confirmBeforeDelete) {
                             pendingDelete = work
                         } else {
-                            PreservedWorkService.softDelete(work, in: context)
+                            let outcome = WorkActionUndo.softDelete(work, in: context)
+                            toastCenter?.show(outcome, in: context)
                             Haptics.deleted()
                         }
                     } label: {
@@ -129,6 +131,7 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
     @Binding var pendingRemoval: PendingLibraryRemoval?
 
     @Environment(\.modelContext) private var context
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
 
     func body(content: Content) -> some View {
         content
@@ -138,7 +141,8 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
                 confirmLabel: "Delete",
                 message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
                 perform: {
-                    PreservedWorkService.softDelete($0, in: context)
+                    let outcome = WorkActionUndo.softDelete($0, in: context)
+                    toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
                 }
             )
@@ -157,7 +161,8 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
                     if removal.fromHistory {
                         WorkLifecycle.removeFromHistory(removal.work, in: context)
                     } else {
-                        ReadingQueueService.removeFromAllQueues(removal.work, in: context)
+                        let outcome = WorkActionUndo.removeFromAllQueues(removal.work, in: context)
+                        toastCenter?.show(outcome, in: context)
                     }
                 }
             )

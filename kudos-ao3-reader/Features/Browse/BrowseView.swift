@@ -57,25 +57,30 @@ struct AO3WebBrowserView: View {
             .disabled(!model.canGoBack)
             .accessibilityLabel("Back")
 
-            // iOS uses edge-swipe gestures to go forward, so only Back is shown.
-            #if !os(iOS)
             Button { model.goForward() } label: {
                 Image(systemName: "chevron.forward")
             }
             .disabled(!model.canGoForward)
             .accessibilityLabel("Forward")
-            #endif
         }
 
         ToolbarItem(placement: .principal) {
             addressField
         }
 
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .primaryAction) {
             Button { bookmarkCurrentPage() } label: {
                 Image(systemName: "bookmark")
             }
             .accessibilityLabel("Add Bookmark")
+
+            #if os(iOS)
+            Button { openInSafari() } label: {
+                Image(systemName: "safari")
+            }
+            .disabled(externalURL == nil)
+            .accessibilityLabel("Open in Safari")
+            #endif
         }
 
         ToolbarItem(placement: .confirmationAction) {
@@ -143,6 +148,34 @@ struct AO3WebBrowserView: View {
             }
         }
     }
+
+    /// The current page URL eligible for `BrowserThemeStyle.openOutside` (http/https
+    /// only, never in demo mode).
+    static func externalBrowserURL(
+        currentURL: URL?,
+        addressBarText: String,
+        isDemo: Bool = BrowserThemeStyle.demoIsActive
+    ) -> URL? {
+        guard !isDemo else { return nil }
+        let candidate = currentURL ?? URL(string: addressBarText.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let url = candidate,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host() != nil
+        else { return nil }
+        return url
+    }
+
+    #if os(iOS)
+    private var externalURL: URL? {
+        Self.externalBrowserURL(currentURL: model.currentBookmark?.url, addressBarText: model.urlString)
+    }
+
+    private func openInSafari() {
+        guard let url = externalURL else { return }
+        BrowserThemeStyle.openOutside(url)
+    }
+    #endif
 
     private func bookmarkCurrentPage() {
         guard let candidate = model.currentBookmark else { return }

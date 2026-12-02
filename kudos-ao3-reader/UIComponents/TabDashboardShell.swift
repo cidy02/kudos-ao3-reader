@@ -162,23 +162,11 @@ struct ProgressiveTabContent<Content: View>: View {
 }
 
 private struct DashboardResumeSkeleton: View {
-    @Environment(\.dashboardContentRegions) private var regions
-    private var cardSize = ScaledCarouselCardSize()
-
     var body: some View {
-        if let regions, regions.resumePanes(hasNext: true, cardWidth: cardSize.width(in: nil)) != nil {
-            HomeResumeComposition(hasNext: true) {
-                // Default-type Home card: 16 pt padding each side, the 96 pt
-                // ring, a 12 pt gap, 52 pt bars, a 6 pt gap, two caption lines,
-                // another 12 pt gap, and the 44 pt action.
-                SkeletonBlock(height: 290, cornerRadius: SubjectMetrics.cornerRadius)
-            } next: {
-                ForEach(0 ..< 4, id: \.self) { _ in WorkCoverCardSkeleton() }
-            }
-        } else {
-            DashboardCardShelf(compactSpacing: 14) {
-                ForEach(0 ..< 4, id: \.self) { _ in WorkCoverCardSkeleton() }
-            }
+        HomeResumeComposition(hasNext: true) {
+            ResumeCardSkeleton()
+        } next: {
+            ForEach(0 ..< 4, id: \.self) { _ in WorkCoverCardSkeleton() }
         }
     }
 }

@@ -459,7 +459,6 @@ struct ReaderSearchView: View {
                         .textCase(.uppercase)
                         .foregroundStyle(.secondaryInk)
                     }
-                    .appThemedRows()
                 }
                 if model.isLoadingMore {
                     HStack {
@@ -470,6 +469,7 @@ struct ReaderSearchView: View {
                     .listRowBackground(Color.clear)
                 }
             }
+            .tracksListSwipes()
             .listStyle(.insetGrouped)
             .contentMargins(.top, 0, for: .scrollContent)
             // Hide the system grouped ground so the sheet's themed `cardBackdrop`
@@ -578,6 +578,7 @@ struct ReaderSearchView: View {
             }
             .tint(.gray)
         }
+        .groupedSwipeLiftRow(fill: theme.appTheme.appElevatedBackground)
     }
 }
 #endif

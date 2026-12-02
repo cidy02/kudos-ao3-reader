@@ -1385,6 +1385,11 @@ final class DemoNetworkBlock: URLProtocol {
         if path == "/orphans/new", query.contains("series_id=") {
             return "ao3_demo_orphan_series"
         }
+        // Subscriptions › Following's Series and Authors pills: one path, the kind in `type`.
+        if path.range(of: "^/users/[^/]+/subscriptions", options: .regularExpression) != nil {
+            if query.contains("type=series") { return "ao3_subscriptions_series" }
+            if query.contains("type=users") { return "ao3_subscriptions_users" }
+        }
         return routes.first { path.range(of: $0.pattern, options: .regularExpression) != nil }?.fixture
     }
 

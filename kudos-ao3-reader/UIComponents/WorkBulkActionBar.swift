@@ -20,6 +20,7 @@ struct WorkBulkActionBar: View {
 
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @State private var confirmDelete = false
     @State private var showingAddToQueue = false
     @State private var showingAddToCollection = false
@@ -156,9 +157,8 @@ struct WorkBulkActionBar: View {
     }
 
     private func bulkDelete() {
-        for work in selectedWorks {
-            PreservedWorkService.softDelete(work, in: context)
-        }
+        let outcome = WorkActionUndo.softDelete(selectedWorks, in: context)
+        toastCenter?.show(outcome, in: context)
         Haptics.deleted()
         onDeleted()
     }
@@ -175,8 +175,8 @@ struct WorkBulkActionBar: View {
 
     private func bulkToggleSavedForLater() {
         let shouldSave = !allSavedForLater
-        for work in selectedWorks {
-            if shouldSave {
+        if shouldSave {
+            for work in selectedWorks {
                 guard !work.isInSavedForLaterQueue else { continue }
                 // Discard membership: Task must not inherit a non-Sendable PersistentModel result.
                 Task { @MainActor in
@@ -187,14 +187,16 @@ struct WorkBulkActionBar: View {
                         in: context
                     )
                 }
-            } else {
-                guard work.isInSavedForLaterQueue else { continue }
-                ReadingQueueService.removeFromQueueAndDeleteIfQueueOnly(
-                    work,
-                    from: ReadingQueueService.ensureSavedForLaterQueue(in: context),
-                    in: context
-                )
             }
+        } else {
+            let queued = selectedWorks.filter(\.isInSavedForLaterQueue)
+            let outcome = WorkActionUndo.removeFromQueue(
+                queued,
+                from: ReadingQueueService.ensureSavedForLaterQueue(in: context),
+                deleteIfQueueOnly: true,
+                in: context
+            )
+            toastCenter?.show(outcome, in: context)
         }
     }
 

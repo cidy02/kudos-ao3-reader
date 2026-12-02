@@ -48,7 +48,6 @@ struct TagSetView: View {
 
     @ScaledMetric(relativeTo: .headline) private var stateTitleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .body) private var rowTitleSize: CGFloat = 16
-    @ScaledMetric(relativeTo: .subheadline) private var loadingSize: CGFloat = 14
     @ScaledMetric(relativeTo: .footnote) private var editorSize: CGFloat = 15
     @ScaledMetric(relativeTo: .footnote) private var bodySize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var noticeSize: CGFloat = 13
@@ -599,17 +598,7 @@ struct TagSetView: View {
     // MARK: - State Cards
 
     private var loadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .accentFill()
-            Text("Loading tag set…")
-                .font(.system(size: loadingSize))
-                .foregroundStyle(.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.vertical, 24)
+        ChallengeBoardLoadingSkeleton(style: .list)
     }
 
     private func failureCard(_ message: String) -> some View {
