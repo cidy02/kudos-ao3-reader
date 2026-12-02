@@ -538,7 +538,7 @@ struct FollowedWorkRow: View {
     private var newMarker: String? {
         guard state == .stillGoing, let library, let latest = snapshot?.chaptersPosted,
               library.newSinceCopy(posted: latest) > 0 else { return nil }
-        return WaitingRowBoardCopy.scanBadge(posted: latest, chapter: nil, library: library)
+        return WaitingRowBoardCopy.scanBadge(posted: latest, library: library)
     }
 
     var body: some View {
@@ -673,8 +673,8 @@ enum FollowingBoardCopy {
             state = "you finished it"
         } else if let library, !library.hasStarted {
             state = "complete, never opened"
-        } else if let library, let chapter = library.readingChapter, chapter > 0 {
-            state = "complete · you're in chapter \(chapter)"
+        } else if let library, library.progress > 0 {
+            state = "complete · \(Int((library.progress * 100).rounded()))% read"
         } else if library != nil {
             state = "complete · started"
         } else {

@@ -376,12 +376,12 @@ struct WaitingRow: View {
     /// The rating privacy judges a row by: the saved copy's, when the row shows its
     /// symbols, so a newer Explicit copy is not shown under an older General mail.
     static func privacyRating(_ update: SubscriptionUpdate, library: SubscriptionLibraryFacts?) -> String? {
-        // The more adult of the two: a rating can rise after the copy was saved, or
-        // after the mail was sent. Then whichever one is known.
-        let known = [update.rating, library?.rating].compactMap { $0 }.filter {
-            !$0.trimmingCharacters(in: .whitespaces).isEmpty
-        }
-        return known.first(where: MatureContentRating.isAdult) ?? known.first
+        // An adult rating from either covers the row: a rating can rise after the copy
+        // was saved, or after the mail was sent. Only the update's own rating can clear
+        // it: a copy's older General must not uncover a newer Explicit (a scan reads
+        // no rating at all), so without one the row stays as undetermined as before.
+        let adult = [update.rating, library?.rating].compactMap { $0 }.first(where: MatureContentRating.isAdult)
+        return adult ?? update.rating
     }
 
     private var kind: SubscriptionKind { SubscriptionKind(update.source) }
@@ -391,14 +391,6 @@ struct WaitingRow: View {
     /// The chapter number, only where a chapter can be offered at all.
     private var chapter: Int? {
         guard update.canDeepLinkToChapter, case let .newChapter(number) = update.change else { return nil }
-        return number
-    }
-
-    /// The one new chapter a check found: the scan names it only when the count
-    /// moved by one; a bigger jump leaves the number unset.
-    private var scanChapter: Int? {
-        guard case let .newChapter(number?) = update.change,
-              number == update.chaptersPosted.map(Int.init) else { return nil }
         return number
     }
 
@@ -470,7 +462,7 @@ struct WaitingRow: View {
     private var badge: String {
         // The scan read the posted count off AO3's own work page, so it may name it.
         if showsChapters, isConfirmed, let posted = update.chaptersPosted.map(Int.init) {
-            return WaitingRowBoardCopy.scanBadge(posted: posted, chapter: scanChapter, library: library)
+            return WaitingRowBoardCopy.scanBadge(posted: posted, library: library)
         }
         return WaitingRowBoardCopy.badge(for: update, chapter: chapter)
     }
@@ -559,7 +551,7 @@ struct WaitingRow: View {
         Text(isAccessibilitySize ? AccessibilitySoftBreak.opportunities(in: headline) : headline)
             .font(.headline)
             .multilineTextAlignment(.leading)
-            .lineLimit(isAccessibilitySize ? nil : 1)
+            .lineLimit(isAccessibilitySize ? nil : 2)
     }
 
     /// AO3's own completion, when this update carried both counts; else the copy's.
@@ -699,27 +691,23 @@ enum WaitingRowBoardCopy {
     }
 
     /// The boards' line for a followed work the reader has a copy of: "Not started
-    /// · 11 posted", "4 new since your download" (the boards' "new since you looked":
-    /// nothing records when the reader last looked, but the book records what it has),
-    /// else "3 chapters ahead". Nil without a copy (the reader
-    /// may have read it elsewhere), without AO3's count, or with nothing to say.
+    /// · 11 posted", or "4 new since your download" (the boards' "new since you
+    /// looked": nothing records when the reader last looked, but the book records
+    /// what it holds). Nil without a copy (the reader may have read it elsewhere),
+    /// without AO3's count, or with nothing to say.
     static func readingLine(library: SubscriptionLibraryFacts?, posted: Int?) -> String? {
-        guard let library, let posted, posted > 0 else { return nil }
-        guard library.hasStarted else { return "Not started · \(posted.formatted()) posted" }
+        guard let library, let total = library.total(posted), total > 0 else { return nil }
+        guard library.hasStarted else { return "Not started · \(total.formatted()) posted" }
         let new = library.newSinceCopy(posted: posted)
-        if new > 0 { return "\(new.formatted()) new since your download" }
-        guard let chapter = library.readingChapter, posted > chapter else { return nil }
-        let ahead = posted - chapter
-        return ahead == 1 ? "1 chapter ahead" : "\(ahead.formatted()) chapters ahead"
+        return new > 0 ? "\(new.formatted()) new since your download" : nil
     }
 
-    /// A checked work's marker: "+2 · Ch. 9" or "+2 · 9 posted" when the reader's
-    /// copy shows how many are new, "Ch. 9" or "9 posted" when only AO3's count is
-    /// known. "Ch." only when the check found exactly one new chapter.
-    static func scanBadge(posted: Int, chapter: Int?, library: SubscriptionLibraryFacts?) -> String {
-        let place = chapter.map { "Ch. \($0)" } ?? "\(posted.formatted()) posted"
+    /// A checked work's marker: "+2 · 9 posted" when the reader's book shows how
+    /// many are new, "9 posted" otherwise. A check reads only a count, so it never
+    /// names a chapter: the new one need not be the last.
+    static func scanBadge(posted: Int, library: SubscriptionLibraryFacts?) -> String {
         let new = library?.newSinceCopy(posted: posted) ?? 0
-        return new > 0 ? "+\(new) · \(place)" : place
+        return new > 0 ? "+\(new) · \(posted.formatted()) posted" : "\(posted.formatted()) posted"
     }
 
     static func showsAuthorInMetadata(for update: SubscriptionUpdate) -> Bool {

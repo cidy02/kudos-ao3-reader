@@ -90,7 +90,7 @@ struct SubscriptionsView: View {
     /// counts them, not on Waiting, Tidy up or Following › Tags; once loaded for this
     /// session they stay (a visit to Tags must not throw away a second page).
     private var followedListsSession: String {
-        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(reloadToken)"
+        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(auth.sessionGeneration)|\(reloadToken)"
     }
 
     private var followedListsKey: String { "\(followedListsSession)|\(wantsFollowedLists)" }
@@ -145,7 +145,10 @@ struct SubscriptionsView: View {
             AO3AccountListCountsCache.shared.count(
                 for: .subscriptions,
                 authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
-            )?.displayText
+            ).flatMap { count in
+                // An exact count less the works unfollowed here; a floor stays a floor.
+                count.exact.map { max($0 - unfollowed.count, 0).formatted() } ?? count.displayText
+            }
         case .series:
             listsPhase == .loaded
                 ? SubscriptionsBoardCopy.pagedCount(followed.series.count, more: followed.seriesPage < followed.seriesTotal)
@@ -296,6 +299,7 @@ struct SubscriptionsView: View {
                     works = []
                     followed.series = []
                     followed.authors = []
+                    listsLoadedFor = nil
                     phase = .idle
                     listsPhase = .idle
                     return
@@ -628,6 +632,7 @@ struct SubscriptionsView: View {
             }
             followed.series = []
             followed.authors = []
+            listsLoadedFor = nil
             listsPhase = .idle
         } catch let error as AO3Error {
             listsPhase = .failed(error.errorDescription ?? "Something went wrong.")

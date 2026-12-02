@@ -84,17 +84,12 @@ enum SubscriptionMix {
 struct SubscriptionLibraryFacts: Equatable {
     /// The reader has opened it (or marked it finished).
     var hasStarted: Bool
-    /// The chapter the reader is in, counted in the copy they have: 0 before they
-    /// start, the copy's last chapter once finished, nil when the copy's own chapter
-    /// lengths are not recorded. Weighted by those lengths (word counts read from the
-    /// book), never by equal shares: a long first chapter keeps the reader in it.
-    var readingChapter: Int?
+    var isFinished: Bool
     /// 0…1 through the copy they have.
     var progress: Double
-    var isFinished: Bool
-    /// Chapters in the reader's copy, from the book itself (0 when not recorded),
-    /// and AO3's count as the library last saw it.
+    /// Chapters in the reader's book, read from the file (0 when not recorded).
     var copyChapters: Int
+    /// AO3's count as the library last saw it (0 when not known).
     var postedChapters: Int
     var rating: String
     var categories: [String]
@@ -104,24 +99,12 @@ struct SubscriptionLibraryFacts: Equatable {
 
     @MainActor init(work: SavedWork) {
         let started = work.hasStartedReading || work.isFinished
-        // The book's own chapters: `knownChapterCount` and `chapters` both move with AO3.
-        let lengths = work.chapterWordCounts.filter { $0 > 0 }
-        let copy = lengths.count
-        let progress = work.isFinished ? 1 : (started ? (work.readingProgress.map { min(max($0, 0), 1) } ?? 0) : 0)
         hasStarted = started
         isFinished = work.isFinished
-        copyChapters = copy
+        progress = work.isFinished ? 1 : (started ? (work.readingProgress.map { min(max($0, 0), 1) } ?? 0) : 0)
+        // The book's own chapters, an art-only one (no words) included.
+        copyChapters = work.chapterWordCounts.count
         postedChapters = work.postedChapterCount
-        self.progress = progress
-        if !started {
-            readingChapter = 0
-        } else if copy > 0 {
-            readingChapter = work.isFinished
-                ? copy
-                : ChapterBarGeometry.readingChapter(posted: copy, progress: progress, weights: lengths.map(Double.init))
-        } else {
-            readingChapter = nil
-        }
         rating = work.rating
         categories = work.workCategories
         warnings = work.workWarnings
@@ -130,17 +113,16 @@ struct SubscriptionLibraryFacts: Equatable {
     }
 
     init(
-        hasStarted: Bool = true, readingChapter: Int?, progress: Double, isFinished: Bool = false,
-        copyChapters: Int, postedChapters: Int? = nil,
+        hasStarted: Bool = true, isFinished: Bool = false, progress: Double,
+        copyChapters: Int, postedChapters: Int = 0,
         rating: String = "", categories: [String] = [], warnings: [String] = [],
         completion: WorkCompletionStatus = .unknown, fandom: String? = nil
     ) {
         self.hasStarted = hasStarted
-        self.readingChapter = readingChapter
-        self.progress = progress
         self.isFinished = isFinished
+        self.progress = progress
         self.copyChapters = copyChapters
-        self.postedChapters = postedChapters ?? copyChapters
+        self.postedChapters = postedChapters
         self.rating = rating
         self.categories = categories
         self.warnings = warnings
@@ -149,8 +131,8 @@ struct SubscriptionLibraryFacts: Equatable {
     }
 
     /// One saved copy per AO3 work, for `ids` only: the one read most recently, then
-    /// one with any reading at all, then a fixed order, so the pick never depends on
-    /// fetch order.
+    /// a finished one, then one with any reading at all, then a fixed order, so the
+    /// pick never depends on fetch order.
     @MainActor static func index(_ works: [SavedWork], ids: Set<Int>) -> [Int: SubscriptionLibraryFacts] {
         guard !ids.isEmpty else { return [:] }
         var best: [Int: SavedWork] = [:]
@@ -171,31 +153,41 @@ struct SubscriptionLibraryFacts: Equatable {
         return work.id.uuidString < kept.id.uuidString
     }
 
-    /// AO3's count: the row's own when it has one (a fresh scan can be lower: chapters
-    /// get deleted), else the library's.
-    private func total(_ posted: Int?) -> Int { posted ?? max(postedChapters, copyChapters) }
+    /// AO3's count, resolved once for what a row shows and says: the row's own (a
+    /// fresh scan can be lower: chapters get deleted), else the library's; nil when
+    /// neither knows. Never the book's own count.
+    func total(_ posted: Int?) -> Int? {
+        posted ?? (postedChapters > 0 ? postedChapters : nil)
+    }
 
-    /// "15/20": the chapter the reader is in over AO3's count. "—/20" when where they
-    /// are in chapters is not known.
+    private var percent: Int { Int((progress * 100).rounded()) }
+
+    /// The gutter: "0/20" before the reader starts, "58%" while they read (a whole-book
+    /// share cannot say which chapter they are in), "20/20" or "5/8" once finished
+    /// (the book's chapters over AO3's), "✓" when finished and the book's count is not
+    /// recorded.
     func gutter(posted: Int?) -> String {
         let total = total(posted)
-        guard total > 0 else { return "—" }
-        guard let readingChapter else { return "—/\(total)" }
-        return "\(min(readingChapter, total))/\(total)"
+        if !hasStarted { return total.map { "0/\($0)" } ?? "—" }
+        if isFinished {
+            guard copyChapters > 0, let total else { return "✓" }
+            return "\(min(copyChapters, total))/\(total)"
+        }
+        return "\(percent)%"
     }
 
-    /// The line's fill: how far through the copy, against AO3's newer count, so
-    /// chapters the copy does not have show as unread line.
+    /// The line's fill: how far through the book, against AO3's larger count, so
+    /// chapters the book does not have show as unread line. A smaller AO3 count leaves
+    /// it on the book.
     func railProgress(posted: Int?) -> Double {
-        let total = total(posted)
-        guard copyChapters > 0, total > 0, total != copyChapters else { return progress }
-        return min(progress * Double(copyChapters) / Double(total), 1)
+        guard copyChapters > 0, let total = total(posted), total > copyChapters else { return progress }
+        return progress * Double(copyChapters) / Double(total)
     }
 
-    /// Chapters AO3 has that the reader's copy does not.
+    /// Chapters AO3 has that the reader's book does not; 0 when either count is unknown.
     func newSinceCopy(posted: Int?) -> Int {
-        guard copyChapters > 0 else { return 0 }
-        return max(total(posted) - copyChapters, 0)
+        guard copyChapters > 0, let total = total(posted) else { return 0 }
+        return max(total - copyChapters, 0)
     }
 
     var hasSymbols: Bool { !rating.isEmpty }
@@ -203,12 +195,17 @@ struct SubscriptionLibraryFacts: Equatable {
     /// The gutter in words, for VoiceOver and for large text, where the gutter is
     /// gone. Without a copy nothing is said about the reader: only AO3's count.
     static func spokenChapters(library: SubscriptionLibraryFacts?, posted: Int?) -> String {
-        let total = posted ?? library.map { max($0.postedChapters, $0.copyChapters) } ?? 0
-        guard total > 0 else { return "Chapters not known" }
-        let posted = total == 1 ? "1 chapter posted" : "\(total.formatted()) chapters posted"
-        guard let library, let chapter = library.readingChapter else { return posted }
-        if chapter == 0 { return "Not started, \(total.formatted()) posted" }
-        return "Chapter \(min(chapter, total).formatted()) of \(total.formatted())"
+        let total = library?.total(posted) ?? posted
+        let postedWords = total.map { $0 == 1 ? "1 chapter posted" : "\($0.formatted()) chapters posted" }
+        guard let library else { return postedWords ?? "Chapters not known" }
+        if !library.hasStarted { return total.map { "Not started, \($0.formatted()) posted" } ?? "Not started" }
+        if library.isFinished {
+            if library.copyChapters > 0, let total, total > library.copyChapters {
+                return "Read \(library.copyChapters.formatted()) of \(total.formatted()) chapters"
+            }
+            return "Finished"
+        }
+        return ["\(library.percent)% read", postedWords].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
