@@ -63,6 +63,7 @@ struct AccountInboxScreen: View {
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var theme
     @State private var showingFilters = false
+    @State private var showingPreferences = false
 
     var body: some View {
         List {
@@ -138,6 +139,9 @@ struct AccountInboxScreen: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             #endif
+        }
+        .navigationDestination(isPresented: $showingPreferences) {
+            AO3PreferencesView()
         }
         .alert("Couldn't update Inbox", isPresented: actionErrorBinding) {
             Button("OK") { model.clearActionError() }
@@ -289,14 +293,19 @@ struct AccountInboxScreen: View {
             // them). Select lives in the "…", as on every other list.
             ToolbarItemGroup(placement: .primaryAction) {
                 if model.canFilter { filterMenu }
-                if model.canSelectItems {
-                    WorkListMoreMenu {
+                WorkListMoreMenu {
+                    if model.canSelectItems {
                         Button(action: model.beginSelection) {
                             Label("Select", systemImage: "checklist")
                         }
                     }
-                    .labelStyle(.iconOnly)
+                    Button {
+                        showingPreferences = true
+                    } label: {
+                        Label("Inbox Settings on AO3", systemImage: "gearshape")
+                    }
                 }
+                .labelStyle(.iconOnly)
             }
         }
     }

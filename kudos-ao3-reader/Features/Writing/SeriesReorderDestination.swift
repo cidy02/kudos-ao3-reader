@@ -12,6 +12,9 @@ struct SeriesReorderDestination: View {
     /// opens this from a work form's series option, which carries only those.
     let seriesID: Int
     let seriesTitle: String
+    /// The series screen's loaded works, when it opened this: their ratings decide each
+    /// row's privacy cover, as in Remove Works (without them every row stays covered).
+    var works: [AO3WorkSummary] = []
 
     @State private var rows: [AO3SeriesWorkRow]?
     @State private var loadedGeneration: Int?
@@ -40,7 +43,7 @@ struct SeriesReorderDestination: View {
                 let loaded = try await auth.loadSeriesManagePage(seriesID: seriesID)
                 guard !Task.isCancelled, generation == auth.sessionGeneration else { return }
                 loadedGeneration = generation
-                rows = loaded
+                rows = AO3SeriesWorkRow.attachingBlurbs(works, to: loaded)
             } catch {
                 guard !Task.isCancelled, generation == auth.sessionGeneration else { return }
                 errorMessage = UserFacingError.message(for: error)
