@@ -50,7 +50,7 @@ struct SearchPanelRulesTests {
         #expect(SearchFilterBadge.count(for: AO3SearchFilters()) == 0)
     }
 
-    @Test func fandomAndTagFilterBadgesExcludeFixedSubjectAndCountExtraFilters() {
+    @Test func fandomFilterBadgeExcludesFixedFandomsAndCountsExtraFilters() {
         var singleFandom = AO3SearchFilters()
         singleFandom.fandom = "Star Wars - All Media Types"
         singleFandom.sort = .dateUpdated
@@ -73,15 +73,18 @@ struct SearchPanelRulesTests {
         #expect(SearchFilterBadge.count(for: family, excludingFandoms: ["Doctor Who", "Doctor Who (2005)"]) == 0)
         family.language = AO3SearchFilters.Language(id: "en")
         #expect(SearchFilterBadge.count(for: family, excludingFandoms: ["Doctor Who", "Doctor Who (2005)"]) == 1)
+    }
 
-        // Tag works keeps its subject in the URL, so a single added fandom filter counts as 1.
+    @Test func tagWorksFilterBadgeCountsEveryExplicitNonSortFilter() {
+        // The URL carries the page's tag. An explicit filter with the same text still counts.
         var tagFilters = AO3SearchFilters()
         tagFilters.sort = .dateUpdated
-        #expect(SearchFilterBadge.count(for: tagFilters, excludingSubject: "Slow Burn") == 0)
-        tagFilters.fandom = "Star Wars - All Media Types"
-        #expect(SearchFilterBadge.count(for: tagFilters, excludingSubject: "Slow Burn") == 1)
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 0)
+        tagFilters.additionalTags = "Slow Burn"
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 1)
+        tagFilters.excludedAdditionalTags = "Hurt/Comfort"
         tagFilters.completion = .complete
-        #expect(SearchFilterBadge.count(for: tagFilters, excludingSubject: "Slow Burn") == 2)
+        #expect(SearchFilterBadge.count(forTagWorks: tagFilters) == 3)
     }
 
     /// Named from the search subject, as the sheet's caption says: never the first

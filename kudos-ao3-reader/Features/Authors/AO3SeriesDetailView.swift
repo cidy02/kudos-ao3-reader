@@ -50,9 +50,8 @@ struct AO3SeriesDetailView: View {
     @State private var isReorderingSeries = false
     /// The title this series was last saved with from here, until the list behind is read again.
     @State private var savedTitle: String?
-    /// What page 1 says about the series itself, for a series opened from a
-    /// queue source, which starts as a stub (title "Series N", no stats).
-    @State private var parsedHeader: AO3ParsedSeries?
+    /// What page 1 says about the series itself, scoped to the session that could see it.
+    @State private var parsedHeader: (value: AO3ParsedSeries, cacheScope: String)?
     /// "Preserve all N" — one run at a time; `preserveStatus` is its progress, then its result.
     @State private var preserveTask: Task<Void, Never>?
     @State private var preserveStatus: String?
@@ -67,7 +66,7 @@ struct AO3SeriesDetailView: View {
     /// miss a creator posting under a pseud and match a stranger whose pseud
     /// happens to equal your account name.
     private var canEditSeries: Bool {
-        auth.isLoggedIn && series.isCreator(username: auth.username)
+        auth.isLoggedIn && shownSeries.isCreator(username: auth.username)
     }
 
     var body: some View {
@@ -154,10 +153,10 @@ struct AO3SeriesDetailView: View {
                 }
             }
             .navigationDestination(isPresented: $isEditingSeries) {
-                SeriesEditDestination(series: series, works: works)
+                SeriesEditDestination(series: shownSeries, works: works)
             }
             .navigationDestination(isPresented: $isReorderingSeries) {
-                SeriesReorderDestination(seriesID: series.id, seriesTitle: series.title)
+                SeriesReorderDestination(seriesID: series.id, seriesTitle: shownSeries.title)
             }
             .refreshable {
                 // bypassCache clears the app-level AO3AuthorPageCache; this clears the
@@ -221,10 +220,12 @@ struct AO3SeriesDetailView: View {
                 .font(.largeTitle.bold())
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            AO3AuthorBylineView(
-                names: shown.creatorNames, identities: shown.creatorIdentities,
-                includesBy: false, compact: !dynamicTypeSize.isAccessibilitySize
-            )
+            if shown.hasCreatorByline {
+                AO3AuthorBylineView(
+                    names: shown.creatorNames, identities: shown.creatorIdentities,
+                    includesBy: false, compact: !dynamicTypeSize.isAccessibilitySize
+                )
+            }
             Text(Self.facts(for: shown))
                 .font(.subheadline)
                 .foregroundStyle(.secondaryInk)
@@ -383,11 +384,8 @@ struct AO3SeriesDetailView: View {
 
     private var shownSeries: AO3SeriesSummary {
         var shown = series
-        if let parsed = parsedHeader {
-            if shown.title == "Series \(series.id)", !parsed.title.isEmpty { shown.title = parsed.title }
-            if shown.workCount == nil { shown.workCount = parsed.partCount }
-            if shown.words == nil { shown.words = parsed.wordCount }
-            if shown.isComplete == nil { shown.isComplete = parsed.isComplete }
+        if let parsedHeader, parsedHeader.cacheScope == AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth) {
+            shown = series.withPageHeader(parsedHeader.value)
         }
         if let savedTitle { shown.title = savedTitle }
         return shown
@@ -481,14 +479,10 @@ struct AO3SeriesDetailView: View {
         SavedSeriesWeeklyCheck.recordView(seriesID: series.id, in: context)
     }
 
-    private func recordSavedSeries(pageOneHTML: String?) {
+    private func recordSavedSeries(pageOneHeader: AO3ParsedSeries?) {
         let ids = works.map(\.id)
         let isWholeList = currentPage >= totalPages
-        if let html = pageOneHTML,
-           let parsed = AO3ParsedSeries.parse(
-               html: html, ao3SeriesID: series.id, pageWorkIDs: ids, isWholeList: isWholeList
-           ) {
-            parsedHeader = parsed
+        if let parsed = pageOneHeader {
             let saved = SavedSeriesStore.upsert(parsed, in: context)
             if auth.isLoggedIn { saved?.isSubscribed = subscribeModel.isSubscribed }
             recordSeriesViewOnce()
@@ -558,10 +552,16 @@ struct AO3SeriesDetailView: View {
             }
             currentPage = result.currentPage
             totalPages = result.totalPages
+            var pageOneHeader: AO3ParsedSeries?
             if page == 1 {
                 subscribeModel.syncFromSeriesPage(html: cached.html, isLoggedIn: auth.isLoggedIn)
+                pageOneHeader = AO3ParsedSeries.parse(
+                    html: cached.html, ao3SeriesID: series.id,
+                    pageWorkIDs: works.map(\.id), isWholeList: currentPage >= totalPages
+                )
+                parsedHeader = pageOneHeader.map { ($0, expectedCacheScope) }
             }
-            if !cached.isStale { recordSavedSeries(pageOneHTML: page == 1 ? cached.html : nil) }
+            if !cached.isStale { recordSavedSeries(pageOneHeader: pageOneHeader) }
             if page == 1 { recordSeriesViewOnce() }
             isShowingStaleCache = replace
                 ? cached.isStale

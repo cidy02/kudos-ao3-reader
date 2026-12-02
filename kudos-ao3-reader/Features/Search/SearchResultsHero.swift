@@ -526,8 +526,8 @@ enum SearchFilterBadge {
 
     /// Active-filter count for a tag listing (`/tags/<tag>/works`), where the page's
     /// subject lives in the URL rather than `filters`.
-    static func count(for filters: AO3SearchFilters, excludingSubject subject: String?) -> Int {
-        filters.summaryLabels(excluding: subject, includesSort: false).count
+    static func count(forTagWorks filters: AO3SearchFilters) -> Int {
+        filters.summaryLabels(includesSort: false).count
     }
 }
 

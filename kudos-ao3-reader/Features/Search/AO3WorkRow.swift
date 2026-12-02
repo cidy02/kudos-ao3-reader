@@ -65,6 +65,7 @@ struct AO3WorkRow: View {
     @Environment(AppRouter.self) private var router
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.ao3AuthorNavigationEnabled) private var navigationEnabled
+    @Environment(\.seriesRowNavigation) private var seriesRowNavigation
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("showsZeroStats") private var showsZeroStats = true
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
@@ -506,23 +507,23 @@ struct AO3WorkRow: View {
     private var seriesLine: some View {
         if let title = work.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             let position = work.seriesPosition.map { String($0) } ?? "—"
-            if navigationEnabled, !isSelecting,
+            if navigationEnabled, !isSelecting, let seriesRowNavigation,
                let rawURL = work.seriesURL,
                let series = AO3SeriesSummary.navigationStub(title: title, urlString: rawURL) {
-                // highPriorityGesture + router.openSeries mirrors AO3AuthorBylineView:
+                // The high-priority gesture mirrors AO3AuthorBylineView:
                 // a nested Button or NavigationLink inside a List row with background
                 // cardNavigation still activates the work row underneath.
                 seriesLabel(position: position, title: title)
                     .minimumHitTarget()
                     .contentShape(Rectangle())
-                    .highPriorityGesture(TapGesture().onEnded { router.openSeries(series) })
+                    .highPriorityGesture(TapGesture().onEnded { seriesRowNavigation.open(series) })
                     .accessibilityLabel("Part \(position) of \(title)")
                     .accessibilityHint("Open AO3 series")
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { router.openSeries(series) }
+                    .accessibilityAction { seriesRowNavigation.open(series) }
                     .focusable(true)
-                    .onKeyPress(keys: [.return, .space]) { _ in
-                        router.openSeries(series)
+                    .onKeyPress(keys: [.return, .space], phases: .down) { _ in
+                        seriesRowNavigation.open(series)
                         return .handled
                     }
             } else {

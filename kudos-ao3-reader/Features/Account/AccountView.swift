@@ -160,7 +160,7 @@ struct AccountView: View {
 
     var body: some View {
         @Bindable var router = router
-        NavigationStack(path: $router.accountNavigationPath) {
+        AO3SeriesNavigationStack(path: $router.accountNavigationPath, canPush: { router.isPresentingAccount }) {
             Group { standardListRoot }
                 .navigationTitle("Account")
                 #if os(iOS)

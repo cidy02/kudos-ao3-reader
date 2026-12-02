@@ -7,11 +7,11 @@ import Testing
 @MainActor
 struct AO3SeriesHeaderTests {
     private func series(
-        fandoms: [String] = [], words: Int? = nil, workCount: Int? = nil, bookmarks: Int? = nil,
+        id: Int = 1, fandoms: [String] = [], words: Int? = nil, workCount: Int? = nil, bookmarks: Int? = nil,
         complete: Bool? = nil, restricted: Bool = false, date: String = ""
     ) -> AO3SeriesSummary {
         AO3SeriesSummary(
-            id: 1, title: "The Coast Road", creatorNames: ["inkwell_moth"], creatorIdentities: [],
+            id: id, title: "The Coast Road", creatorNames: ["inkwell_moth"], creatorIdentities: [],
             fandoms: fandoms, summary: "", words: words, workCount: workCount, bookmarkCount: bookmarks,
             dateUpdated: date, isComplete: complete, isRestricted: restricted,
             url: URL(string: "https://archiveofourown.org/series/1")!
@@ -74,25 +74,33 @@ struct AO3SeriesHeaderTests {
         #expect(AO3SeriesSummary.navigationStub(title: "Not Series", urlString: "https://archiveofourown.org/works/9") == nil)
     }
 
-    @Test func openSeriesBumpsEpochAndSuppressesCardNavigation() throws {
+    @Test func seriesHandoffPushesOnceOnItsOriginEvenAfterSwitchingTabs() async throws {
         let router = AppRouter()
-        let series = try #require(AO3SeriesSummary.navigationStub(
-            title: "The Hoth Run",
-            urlString: "https://archiveofourown.org/series/4242"
-        ))
-
-        router.openSeries(series)
-        #expect(router.seriesNavigationEpoch == 1)
-        #expect(router.pendingSeries == series)
-        #expect(router.cardNavigationSuppressed)
+        let origin = AO3SeriesPushHandoff()
+        let destination = AO3SeriesPushHandoff()
+        let first = series()
+        let second = series(id: 2)
+        var browsePushes: [Int] = []
+        var searchPushes: [Int] = []
+        router.selection = .browse
+        let push = try #require(origin.start(first, prepare: router.suppressCardNavigationForNestedLink) {
+            browsePushes.append($0.id)
+        })
+        #expect(browsePushes.isEmpty)
         #expect(router.shouldSuppressCardNavigation)
 
-        router.openSeries(series)
-        #expect(router.seriesNavigationEpoch == 2)
-        #expect(router.pendingSeries == series)
+        router.selection = .search
+        let duplicate = origin.start(second, prepare: {}) { browsePushes.append($0.id) }
+        let otherStackPush = try #require(destination.start(second, prepare: {}) { searchPushes.append($0.id) })
+        #expect(duplicate == nil)
+        await push.value
+        await otherStackPush.value
+        #expect(browsePushes == [first.id])
+        #expect(searchPushes == [second.id])
+        #expect(router.selection == .search)
 
-        #expect(router.consumePendingSeries() == series)
-        #expect(router.pendingSeries == nil)
-        #expect(router.consumePendingSeries() == nil)
+        let nextPush = try #require(origin.start(second, prepare: {}) { browsePushes.append($0.id) })
+        await nextPush.value
+        #expect(browsePushes == [first.id, second.id])
     }
 }

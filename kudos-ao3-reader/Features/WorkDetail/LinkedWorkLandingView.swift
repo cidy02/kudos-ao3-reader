@@ -22,7 +22,7 @@ struct LinkedWorkLandingView: View {
     @State private var showingBrowser = false
 
     var body: some View {
-        NavigationStack(path: $path) {
+        AO3SeriesNavigationStack(path: $path, canPush: { router.isPresentingLinkedWork }) {
             Group {
                 if let localWork, gate.isConcealed(localWork, enabled: hideMature) {
                     concealed { gate.reveal(localWork) }
@@ -65,16 +65,7 @@ struct LinkedWorkLandingView: View {
                              initialFocusesChapter: route.focusesChapter,
                              initialComposes: route.composes)
             }
-            .originAwareWorkDestinations()
-            .navigationDestination(for: AO3WorkSummary.self) { WorkDetailView(remote: $0) }
-            // An author profile's rows for works saved here push these (BUG-15).
-            .navigationDestination(for: SavedWork.self) { WorkDetailView(work: $0) }
-            .navigationDestination(for: LocalWorkDestination.self) { LocalWorkDestinationView(destination: $0) }
-            .navigationDestination(for: AO3SeriesSummary.self) { AO3SeriesDetailView(series: $0) }
-            .navigationDestination(for: RemoteWorkReaderRoute.self) {
-                RemoteWorkReaderDestination(summary: $0.work)
-            }
-            .navigationDestination(for: AO3TagWorksRequest.self) { TagWorksView(request: $0) }
+            .standaloneWorkDestinations()
         }
         .presentationDragIndicator(.visible)
         // This sheet's reader owns the shared panel. The reader it covers does not.
@@ -90,9 +81,6 @@ struct LinkedWorkLandingView: View {
         }
         .onChange(of: router.authorProfileNavigationEpoch) { _, _ in
             if let route = router.consumePendingAuthorProfile() { path.append(route) }
-        }
-        .onChange(of: router.seriesNavigationEpoch) { _, _ in
-            if let series = router.consumePendingSeries() { path.append(series) }
         }
         .onChange(of: router.pendingLandingTagWorks, initial: true) { _, request in
             guard let request else { return }

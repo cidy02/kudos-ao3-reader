@@ -483,6 +483,9 @@ struct SensitiveWorkRow: View {
             )
             .padding(contentInsets)
             .environment(\.ao3AuthorNavigationEnabled, false)
+            .disabled(true)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
             .blur(radius: 6)
             .overlay {
                 if !isSelecting {
@@ -530,6 +533,9 @@ struct SensitiveWorkRow: View {
             )
             .padding(contentInsets)
             .environment(\.ao3AuthorNavigationEnabled, false)
+            .disabled(true)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
             .blur(radius: 6)
             .overlay {
                 if !isSelecting {

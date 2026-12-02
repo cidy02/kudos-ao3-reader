@@ -268,9 +268,6 @@ private struct AO3AuthorNavigationModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .originAwareWorkDestinations()
-            .navigationDestination(for: AO3SeriesSummary.self) { series in
-                AO3SeriesDetailView(series: series)
-            }
             .navigationDestination(for: AO3TagWorksRequest.self) { request in
                 TagWorksView(request: request)
             }
@@ -311,25 +308,76 @@ private struct AO3AuthorNavigationModifier: ViewModifier {
                     path = next
                 }
             }
-            .onChange(of: router.seriesNavigationEpoch, initial: true) { _, epoch in
-                guard epoch > 0, !router.isPresentingLinkedWork, router.authorNavigationTarget == tab,
-                      let series = router.consumePendingSeries() else { return }
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard router.authorNavigationTarget == tab else { return }
-                    var next = path
-                    next.append(series)
-                    path = next
-                }
-            }
     }
 }
 
 extension View {
-    /// Registers the one author/series destination pair and consumes profile links
+    /// Registers shared destinations and consumes profile links
     /// handed up by nested cards, comments, and readers in this root tab.
     func ao3AuthorNavigation(path: Binding<NavigationPath>, tab: AppTab) -> some View {
         modifier(AO3AuthorNavigationModifier(path: path, tab: tab))
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var seriesRowNavigation: AO3SeriesRowNavigation?
+}
+
+/// The action and path belong to a single stack for as long as that stack exists.
+nonisolated struct AO3SeriesRowNavigation: Equatable {
+    let stackID: ObjectIdentifier
+    let open: @MainActor (AO3SeriesSummary) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.stackID == rhs.stackID
+    }
+}
+
+/// The stack that rendered the row also owns its delayed push, even when a different tab becomes selected.
+struct AO3SeriesNavigationStack<Content: View>: View {
+    @Binding var path: NavigationPath
+    var canPush: () -> Bool = { true }
+    @ViewBuilder var content: () -> Content
+
+    @Environment(AppRouter.self) private var router
+    @State private var handoff = AO3SeriesPushHandoff()
+
+    var body: some View {
+        let navigation = AO3SeriesRowNavigation(stackID: ObjectIdentifier(handoff), open: openSeries)
+        NavigationStack(path: $path) {
+            content()
+                .navigationDestination(for: AO3SeriesSummary.self) { AO3SeriesDetailView(series: $0) }
+        }
+        .environment(\.seriesRowNavigation, navigation)
+    }
+
+    private func openSeries(_ series: AO3SeriesSummary) {
+        handoff.start(series, prepare: router.suppressCardNavigationForNestedLink) { series in
+            guard canPush() else { return }
+            path.append(series)
+        }
+    }
+}
+
+@MainActor
+final class AO3SeriesPushHandoff {
+    private var isPending = false
+
+    @discardableResult
+    func start(
+        _ series: AO3SeriesSummary,
+        prepare: () -> Void,
+        push: @escaping (AO3SeriesSummary) -> Void
+    ) -> Task<Void, Never>? {
+        guard !isPending else { return nil }
+        isPending = true
+        prepare()
+        return Task {
+            defer { isPending = false }
+            // Let the same-touch Work Detail push dismiss before appending to this path.
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            push(series)
+        }
     }
 }
 
@@ -378,6 +426,18 @@ extension View {
 }
 
 extension View {
+    /// Work routes used by Series and by other pages pushed inside standalone Work Detail sheets.
+    func standaloneWorkDestinations() -> some View {
+        originAwareWorkDestinations()
+            .navigationDestination(for: AO3WorkSummary.self) { WorkDetailView(remote: $0) }
+            .navigationDestination(for: SavedWork.self) { WorkDetailView(work: $0) }
+            .navigationDestination(for: LocalWorkDestination.self) { LocalWorkDestinationView(destination: $0) }
+            .navigationDestination(for: RemoteWorkReaderRoute.self) {
+                RemoteWorkReaderDestination(summary: $0.work)
+            }
+            .navigationDestination(for: AO3TagWorksRequest.self) { TagWorksView(request: $0) }
+    }
+
     /// The author-profile and origin-carrying work destinations, shared by every tab stack and the
     /// linked-work sheet so a row's origin (D8) opens Work Detail in all of them. A work opened
     /// from an author page arrived through that author.
