@@ -14,6 +14,9 @@ struct LibrarySectionListView: View {
     @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
     @Environment(AO3AuthService.self) private var auth
+    @Environment(\.duoLayout) private var duoLayout
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accentFill) private var accentFill
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     /// Persisted per section, matching WorkCarouselSection's collapse-state convention.
@@ -338,6 +341,13 @@ struct LibrarySectionListView: View {
                     historyTimeline
                 } else if kind != .history, arrangement == .grid {
                     compactGrid
+                } else if LibraryUprightDuoLayout.usesTwoColumnWorkList(
+                    duoLayout: duoLayout,
+                    accessibilitySize: dynamicTypeSize.isAccessibilitySize,
+                    kind: kind,
+                    arrangement: arrangement
+                ) {
+                    uprightTwoColumnList
                 } else {
                     detailedList
                 }
@@ -906,7 +916,9 @@ struct LibrarySectionListView: View {
     /// "0m · Read ×0" would be three pieces of furniture saying nothing.
     @ViewBuilder
     private func factsStrip(_ work: SavedWork, summary: WorkReadingSummary?) -> some View {
-        if let summary, summary.visitCount > 0, kind == .history || showsFavoriteWorks {
+        // A blurred row exposes nothing, read time and reread count included (house rule, as Queue's footnotes).
+        if let summary, summary.visitCount > 0, kind == .history || showsFavoriteWorks,
+           !gate.isBlurred(work, enabled: hideMature, mode: matureMode) {
             ReadingHistoryFactsStrip(
                 summary: summary,
                 postedChapterCount: work.postedChapterCount,
@@ -948,5 +960,101 @@ struct LibrarySectionListView: View {
 
     private func refreshSection() async {
         _ = await WorkMetadataRefresh.refresh(visibleItems, in: context, auth: auth)
+    }
+}
+
+private extension LibrarySectionListView {
+    /// Upright Duo (`Duo-Portrait-Library`) two-column `.list` arrangement using the
+    /// existing `SensitiveWorkRow` / `WorkRow`. SwiftUI `LazyVGrid` cells cannot host
+    /// `.swipeActions`, so the row's `.localWorkContextMenu` carries the same actions
+    /// (including queue removal for queue-only works).
+    var uprightTwoColumnList: some View {
+        let items = visibleItems
+        let groups = groupedItems
+        let summaries = showsFavoriteWorks ? ReadingLogService.summaries(in: context) : [:]
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: 0, alignment: .top),
+            count: 2
+        )
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                subjectHeader.padding(.top, 20)
+                if hasFilterRailContent { filterChipRail }
+                if showsFavoriteScopes {
+                    favoriteScopeStrip(authorsReady: false)
+                }
+                if items.isEmpty, filters.hasActiveFilters {
+                    filterCollisionCard.padding(.horizontal, 16)
+                } else {
+                    ForEach(groups) { group in
+                        if groups.count > 1 {
+                            SectionRuleHeader(title: group.title, count: group.workIDs.count)
+                        }
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
+                            ForEach(group.workIDs, id: \.self) { id in
+                                if let work = byID[id] {
+                                    uprightGridRow(work, summary: summaries[id])
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, 16)
+        }
+        .subjectScreenWash(palette: scopePalette, role: .content)
+    }
+
+    func uprightGridRow(_ work: SavedWork, summary: WorkReadingSummary?) -> some View {
+        let isSelected = isSelecting && selection.contains(work.id)
+        let queueRemoval: ScopedRemoval? = !showsFavoriteWorks && work.isQueueOnlyWork
+            ? ScopedRemoval(title: "Remove from Queues") {
+                pendingRemoval = PendingLibraryRemoval(work: work, fromHistory: false)
+            }
+            : nil
+        return VStack(alignment: .leading, spacing: 8) {
+            SensitiveWorkRow(
+                work: work,
+                openMode: .reader,
+                onSelect: isSelecting ? nil : { isSelecting = true; selection = [work.id] },
+                isSelecting: isSelecting,
+                isSelected: isSelected,
+                onToggleSelection: isSelecting ? { toggleSelection(work) } : nil,
+                presentation: .ledger,
+                showsFavoriteStar: showsShelfLedgerFacts,
+                showsFullLedgerStats: showsShelfLedgerFacts,
+                showsSummary: false,
+                leadingSelection: true,
+                showsSeparator: false,
+                usesInlineNavigation: !isSelecting,
+                scopedRemoval: queueRemoval
+            )
+            .environment(\.ledgerKickerMuted, isAbandonedRow(work))
+            factsStrip(work, summary: summary)
+            WorkRowSeparator(selecting: isSelecting)
+        }
+        .background(
+            isSelected ? accentFill.opacity(0.08) : Color.clear,
+            in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
+        )
+    }
+}
+
+/// Pure layout decision for Library section lists on the upright Duo (`Duo-Portrait-Library`).
+nonisolated enum LibraryUprightDuoLayout {
+    static let minimumTwoColumnWidth: CGFloat = 560
+
+    static func usesTwoColumnWorkList(
+        duoLayout: DuoLayoutSignal,
+        accessibilitySize: Bool,
+        kind: LibrarySectionKind,
+        arrangement: WorkListArrangement
+    ) -> Bool {
+        kind != .history
+            && arrangement == .list
+            && duoLayout.isUprightFold
+            && !accessibilitySize
+            && duoLayout.width >= minimumTwoColumnWidth
     }
 }
