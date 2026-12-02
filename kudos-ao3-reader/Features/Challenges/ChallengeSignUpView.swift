@@ -19,7 +19,6 @@ struct ChallengeSignUpView: View {
     @ScaledMetric(relativeTo: .headline) private var stateTitleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .body) private var rowTitleSize: CGFloat = 16
     @ScaledMetric(relativeTo: .body) private var promptEditorSize: CGFloat = 16
-    @ScaledMetric(relativeTo: .footnote) private var loadingSize: CGFloat = 14
     @ScaledMetric(relativeTo: .footnote) private var noticeTextSize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var failureBodySize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var errorTextSize: CGFloat = 12.5
@@ -603,16 +602,7 @@ extension ChallengeSignUpView {
     }
 
     var loadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .accentFill()
-            Text("Loading sign-up…")
-                .font(.system(size: loadingSize))
-                .foregroundStyle(.secondaryInk)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.vertical, 24)
+        ChallengeBoardLoadingSkeleton(style: .form)
     }
 
     func failureCard(_ message: String) -> some View {

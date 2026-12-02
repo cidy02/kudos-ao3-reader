@@ -18,7 +18,6 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
 
     @ScaledMetric(relativeTo: .body) private var rowTitleSize: CGFloat = 17
     @ScaledMetric(relativeTo: .subheadline) private var buttonLabelSize: CGFloat = 14
-    @ScaledMetric(relativeTo: .subheadline) private var loadingSize: CGFloat = 14
     @ScaledMetric(relativeTo: .footnote) private var bodySize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var loadMoreSize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var failureBodySize: CGFloat = 13
@@ -490,17 +489,7 @@ struct ChallengeSignUpsView: View { // swiftlint:disable:this type_body_length
     // MARK: - State Cards
 
     private var loadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .accentFill()
-            Text("Loading sign-ups…")
-                .font(.system(size: loadingSize))
-                .foregroundStyle(.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.vertical, 24)
+        ChallengeBoardLoadingSkeleton(style: .list)
     }
 
     private func failureCard(_ message: String) -> some View {

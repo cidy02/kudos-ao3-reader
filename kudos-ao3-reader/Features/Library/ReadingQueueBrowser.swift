@@ -28,6 +28,7 @@ struct ReadingQueueBrowserView: View {
     @Environment(ThemeManager.self) var themeManager
     @Environment(AO3AuthService.self) private var auth
     @Environment(AppRouter.self) private var router
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @Environment(\.scenePhase) private var scenePhase
     @Query(filter: #Predicate<ReadingQueue> { !$0.isPendingDeletion }, sort: \ReadingQueue.sortOrder)
     private var allQueues: [ReadingQueue]
@@ -748,7 +749,8 @@ struct ReadingQueueBrowserView: View {
                 },
                 perform: { work in
                     if let queue = selectedQueue {
-                        ReadingQueueService.removeFromQueue(work, from: queue, in: context)
+                        let outcome = WorkActionUndo.removeFromQueue(work, from: queue, in: context)
+                        toastCenter?.show(outcome, in: context)
                     }
                 }
             )
@@ -2029,7 +2031,8 @@ extension ReadingQueueBrowserView {
 
     private func bulkRemove() {
         guard let queue = selectedQueue else { return }
-        ReadingQueueService.removeFromQueue(selectedWorks, from: queue, in: context)
+        let outcome = WorkActionUndo.removeFromQueue(selectedWorks, from: queue, in: context)
+        toastCenter?.show(outcome, in: context)
     }
 }
 
