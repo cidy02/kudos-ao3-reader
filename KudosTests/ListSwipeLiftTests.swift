@@ -23,4 +23,19 @@ struct ListSwipeLiftTests {
         #expect(ListSwipeLift.hiddenSeparators(of: swiped, swiped: nil, isSwiped: false) == [])
         #expect(ListSwipeLift.hiddenSeparators(of: .null, swiped: swiped, isSwiped: false) == [])
     }
+
+    @Test func groupedRowsRoundOnlyTheEdgeFacingTheSwipe() {
+        let radius = ListSwipeLift.radius
+        #expect(ListSwipeLift.cornerRadii(rounding: hidden(y: 20)) ==
+            RectangleCornerRadii(bottomLeading: radius, bottomTrailing: radius))
+        #expect(ListSwipeLift.cornerRadii(rounding: hidden(y: 180)) ==
+            RectangleCornerRadii(topLeading: radius, topTrailing: radius))
+        let allCorners = RectangleCornerRadii(
+            topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius
+        )
+        #expect(ListSwipeLift.cornerRadii(rounding: hidden(y: 100, isSwiped: true)) == allCorners)
+        #expect(ListSwipeLift.cornerRadii(rounding: hidden(y: 260)) == RectangleCornerRadii())
+        let atRest = ListSwipeLift.hiddenSeparators(of: swiped, swiped: nil, isSwiped: false)
+        #expect(ListSwipeLift.cornerRadii(rounding: atRest) == RectangleCornerRadii())
+    }
 }
