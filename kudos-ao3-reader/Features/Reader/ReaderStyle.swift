@@ -276,9 +276,10 @@ struct ReaderFontOption: Identifiable {
 }
 
 /// The reader's custom typography settings (Apple Books–style "Customize Theme").
-/// `bold`, `justify`, `fontSizePt` and the chosen font always apply; spacing
-/// and margins only take effect while `customize` is on, mirroring Apple Books'
-/// master toggle. `resolved` folds that rule in so callers can build CSS unconditionally.
+/// `bold`, `fontSizePt` and the chosen font always apply; the layout options
+/// (spacing, margins, justify) only take effect while `customize` is on, mirroring
+/// Apple Books' master toggle. `resolved` folds that rule in so callers can build
+/// CSS unconditionally.
 struct ReaderTextStyle: Equatable {
     var customize: Bool = false
     var bold: Bool = false
@@ -314,16 +315,27 @@ struct ReaderTextStyle: Equatable {
     static let wordSpacingRange = 0.0 ... 0.6
     static let marginRange = 8.0 ... 64.0
 
-    /// The effective style: when Customize is off, spacing and margins fall back
-    /// to the defaults while the always-on font weight, text size and justify
-    /// alignment are preserved.
+    /// The effective style: when Customize is off, layout options fall back to the
+    /// defaults while the always-on font weight and text size are preserved.
     var resolved: ReaderTextStyle {
         guard !customize else { return self }
         return ReaderTextStyle(
             customize: false, bold: bold, fontSizePt: fontSizePt,
             lineHeight: Self.defaultLineHeight, letterSpacing: 0, wordSpacing: 0,
-            margin: Self.defaultMargin, justify: justify
+            margin: Self.defaultMargin, justify: false
         )
+    }
+
+    /// Updates `(customize, justify)` when the reader sheet's Justify switch is
+    /// flipped while keeping the legacy Customize gate intact: turning Justify on
+    /// also turns Customize on so the change takes effect immediately, while
+    /// turning it off leaves Customize alone.
+    nonisolated static func togglingJustify(
+        to isOn: Bool,
+        customize: Bool,
+        justify: Bool
+    ) -> (customize: Bool, justify: Bool) {
+        isOn ? (customize: true, justify: true) : (customize: customize, justify: false)
     }
 
     /// Short summary for the "Spacing · Margins" row in `ReaderOptionsForm`

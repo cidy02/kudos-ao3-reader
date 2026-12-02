@@ -40,6 +40,10 @@ struct WorkEditView: View {
     @State private var debugPresented: DebugPresented?
     #endif
     @State private var preview: AO3PreviewHTML?
+    /// Recovery target captured before Preview turned a new work into an AO3
+    /// draft (`work:new` -> `work:<id>`), so Post failures can still confirm
+    /// the checkpoint written under the original target.
+    @State private var prePreviewRecoveryTarget: String?
     /// Chapter 1 as AO3 last gave it to this form — what `refreshedChapter`
     /// tells an unsaved backdate apart from a date nobody touched here by.
     @State private var loadedChapter: AO3WorkChapterDraft?
@@ -275,7 +279,7 @@ struct WorkEditView: View {
                     confirmation: form.isPosted ? nil : (
                         "Post this work?", Self.postConfirmationMessage(for: form, fallbackPseud: auth.username)
                     ),
-                    isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
+                    isTextSavedOnDevice: { hasSavedTextCopyOnDevice() },
                     post: { try await perform(submit: form.isPosted ? .update : Self.postSubmit) }
                 )
             }
@@ -916,11 +920,39 @@ struct WorkEditView: View {
         }
     }
 
+    private var recoveryTargetsToCheck: [String] {
+        prePreviewRecoveryTarget.map { [recoveryTarget, $0] } ?? [recoveryTarget]
+    }
+
     private func hasSavedTextCopyOnDevice() -> Bool {
-        guard let text = form.chapter?.content, !text.isEmpty else { return false }
-        let store = WritingTextRecovery()
-        let key = store.fileURL(account: auth.username ?? "", target: recoveryTarget, field: "content")
-        return ((try? store.copies(for: key)) ?? []).contains { $0.entry.text == text }
+        guard let text = form.chapter?.content else { return false }
+        return Self.hasExactRecoveryCopy(
+            text: text,
+            account: auth.username ?? "",
+            targets: recoveryTargetsToCheck
+        )
+    }
+
+    /// Returns true when any of `targets` holds a local recovery copy for
+    /// `field` whose saved text matches `text` exactly. Checking both the
+    /// current and pre-preview targets preserves the reassurance after Preview
+    /// assigns a draft ID while the local copy still lives under `…:new`.
+    nonisolated static func hasExactRecoveryCopy(
+        text: String,
+        account: String,
+        targets: [String],
+        field: String = "content",
+        store: WritingTextRecovery = WritingTextRecovery()
+    ) -> Bool {
+        guard !text.isEmpty else { return false }
+        var seen = Set<String>()
+        for target in targets where seen.insert(target).inserted {
+            let key = store.fileURL(account: account, target: target, field: field)
+            if ((try? store.copies(for: key)) ?? []).contains(where: { $0.entry.text == text }) {
+                return true
+            }
+        }
+        return false
     }
 
     private func deleteWork() {
@@ -1045,8 +1077,12 @@ extension WorkEditView {
         Task {
             defer { isSaving = false }
             do {
+                let priorRecoveryTarget = recoveryTarget
                 let page = try await auth.previewWork(form)
                 form = try form.adopting(page)
+                if recoveryTarget != priorRecoveryTarget, prePreviewRecoveryTarget == nil {
+                    prePreviewRecoveryTarget = priorRecoveryTarget
+                }
                 preview = page
             } catch {
                 errorMessage = UserFacingError.message(for: error)
@@ -1340,19 +1376,38 @@ extension WorkEditView {
         }
     }
 
+    private nonisolated struct PostConfirmationFlags {
+        var isAnonymous: Bool = false
+        var isUnrevealed: Bool = false
+        var hasUnknownCollectionVisibility: Bool = false
+    }
+
     /// 1bs / States-Confirm confirmation copy. When required fields are complete
-    /// and form details are provided, leads with the work title, pseud, and
-    /// visibility ("registered users" / "everyone") from the form's existing state.
+    /// and form details are provided, leads with the work title, authorship, and
+    /// visibility qualified by the form's existing anonymity and collection flags.
     nonisolated static func postConfirmationMessage(
         missing: [String],
         title: String? = nil,
         pseud: String? = nil,
-        restricted: Bool? = nil
+        restricted: Bool? = nil,
+        isAnonymous: Bool = false,
+        isUnrevealed: Bool = false,
+        hasUnknownCollectionVisibility: Bool = false
     ) -> String {
         let consequence = "notifies your subscribers and can't be undone. You can edit a posted work, "
             + "but you can't return it to a draft."
         guard !missing.isEmpty else {
-            if let intro = postConfirmationLead(title: title, pseud: pseud, restricted: restricted) {
+            let flags = PostConfirmationFlags(
+                isAnonymous: isAnonymous,
+                isUnrevealed: isUnrevealed,
+                hasUnknownCollectionVisibility: hasUnknownCollectionVisibility
+            )
+            if let intro = postConfirmationLead(
+                title: title,
+                pseud: pseud,
+                restricted: restricted,
+                flags: flags
+            ) {
                 return "\(intro) Posting " + consequence
             }
             return "Posting " + consequence
@@ -1371,11 +1426,20 @@ extension WorkEditView {
         for form: AO3WorkForm,
         fallbackPseud: String? = nil
     ) -> String {
-        postConfirmationMessage(
+        let selectedCollections = form.collections.filter(\.isSelected)
+        let isAnonymous = form.anonymous == true
+            || selectedCollections.contains { $0.access.isAnonymous }
+        let isUnrevealed = selectedCollections.contains { $0.access.isUnrevealed }
+        let hasUnknownCollection = selectedCollections.contains { !$0.access.isDescribed }
+            || (form.collections.isEmpty && !form.collectionNames.isEmpty)
+        return postConfirmationMessage(
             missing: form.missingRequiredFields(),
             title: form.title,
             pseud: resolvedPseudName(for: form, fallback: fallbackPseud),
-            restricted: form.restricted
+            restricted: form.restricted,
+            isAnonymous: isAnonymous,
+            isUnrevealed: isUnrevealed,
+            hasUnknownCollectionVisibility: hasUnknownCollection
         )
     }
 
@@ -1398,16 +1462,50 @@ extension WorkEditView {
     private nonisolated static func postConfirmationLead(
         title: String?,
         pseud: String?,
-        restricted: Bool?
+        restricted: Bool?,
+        flags: PostConfirmationFlags
     ) -> String? {
         let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let trimmedPseud = pseud?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let audience = restricted.map { $0 ? "registered users" : "everyone" }
-        guard !trimmedTitle.isEmpty || !trimmedPseud.isEmpty || audience != nil else { return nil }
+        guard !trimmedTitle.isEmpty || !trimmedPseud.isEmpty || audience != nil
+            || flags.isAnonymous || flags.isUnrevealed || flags.hasUnknownCollectionVisibility
+        else { return nil }
+
         let subject = trimmedTitle.isEmpty ? "This work" : "“\(trimmedTitle)”"
-        let asClause = trimmedPseud.isEmpty ? "" : " as \(trimmedPseud)"
-        let audienceClause = audience.map { ", visible to \($0)" } ?? ""
-        return "\(subject) will appear on AO3\(asClause)\(audienceClause)."
+        let verb = (flags.isUnrevealed || flags.hasUnknownCollectionVisibility)
+            ? "will be posted to AO3"
+            : "will appear on AO3"
+        let bylineClause = postConfirmationBylineClause(pseud: trimmedPseud, flags: flags)
+        let visibilityClause = postConfirmationVisibilityClause(audience: audience, flags: flags)
+        return "\(subject) \(verb)\(bylineClause)\(visibilityClause)."
+    }
+
+    private nonisolated static func postConfirmationBylineClause(
+        pseud: String,
+        flags: PostConfirmationFlags
+    ) -> String {
+        if flags.isAnonymous { return " anonymously" }
+        guard !pseud.isEmpty else { return "" }
+        if flags.hasUnknownCollectionVisibility {
+            return " under \(pseud) unless a selected collection is anonymous"
+        }
+        return " as \(pseud)"
+    }
+
+    private nonisolated static func postConfirmationVisibilityClause(
+        audience: String?,
+        flags: PostConfirmationFlags
+    ) -> String {
+        if flags.isUnrevealed {
+            guard let audience else { return ", unrevealed until its collection reveals it" }
+            return ", unrevealed until its collection reveals it (access set to \(audience))"
+        }
+        if flags.hasUnknownCollectionVisibility {
+            guard let audience else { return " (a selected collection may keep it unrevealed)" }
+            return ", with access set to \(audience) (a selected collection may keep it unrevealed)"
+        }
+        return audience.map { ", visible to \($0)" } ?? ""
     }
 
     /// Appends the local-save reassurance to a Writing post/save refusal alert

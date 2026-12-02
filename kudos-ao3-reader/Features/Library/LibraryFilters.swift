@@ -95,6 +95,10 @@ struct LibraryFilters: Equatable {
         var id: String
         var text: String
         var symbol: String?
+        /// Spoken VoiceOver label that names the facet so distinct filters with
+        /// identical text (e.g. an "English" user tag and the English language
+        /// filter) stay distinguishable.
+        var accessibilityLabel: String
         var removingThisFilter: LibraryFilters
     }
 
@@ -109,6 +113,7 @@ struct LibraryFilters: Equatable {
             _ id: String,
             _ text: String,
             _ symbol: String? = nil,
+            accessibilityLabel: String,
             clear: (inout LibraryFilters) -> Void
         ) {
             var remaining = self
@@ -117,43 +122,78 @@ struct LibraryFilters: Equatable {
                 id: id,
                 text: text,
                 symbol: symbol,
+                accessibilityLabel: accessibilityLabel,
                 removingThisFilter: remaining
             ))
         }
 
         if rating != .any {
-            add("rating:\(rating.rawValue)", rating.title) { $0.rating = .any }
+            add(
+                "rating:\(rating.rawValue)",
+                rating.title,
+                accessibilityLabel: "Remove \(rating.title) rating filter"
+            ) { $0.rating = .any }
         }
         for warning in AO3SearchFilters.Warning.allCases.filter(warnings.contains) {
-            add("warning:\(warning.rawValue)", warning.title, AO3TagSearch.Field.warning.symbol) {
+            add(
+                "warning:\(warning.rawValue)",
+                warning.title,
+                AO3TagSearch.Field.warning.symbol,
+                accessibilityLabel: "Remove \(warning.title) warning filter"
+            ) {
                 $0.warnings.remove(warning)
             }
         }
         for warning in AO3SearchFilters.Warning.allCases.filter(excludedWarnings.contains) {
-            add("excludedWarning:\(warning.rawValue)", "−\(warning.title)", AO3TagSearch.Field.warning.symbol) {
+            add(
+                "excludedWarning:\(warning.rawValue)",
+                "−\(warning.title)",
+                AO3TagSearch.Field.warning.symbol,
+                accessibilityLabel: "Remove excluded \(warning.title) warning filter"
+            ) {
                 $0.excludedWarnings.remove(warning)
             }
         }
         for category in AO3SearchFilters.Category.allCases.filter(categories.contains) {
-            add("category:\(category.rawValue)", category.title) { $0.categories.remove(category) }
+            add(
+                "category:\(category.rawValue)",
+                category.title,
+                accessibilityLabel: "Remove \(category.title) category filter"
+            ) { $0.categories.remove(category) }
         }
         for category in AO3SearchFilters.Category.allCases.filter(excludedCategories.contains) {
-            add("excludedCategory:\(category.rawValue)", "−\(category.title)") {
+            add(
+                "excludedCategory:\(category.rawValue)",
+                "−\(category.title)",
+                accessibilityLabel: "Remove excluded \(category.title) category filter"
+            ) {
                 $0.excludedCategories.remove(category)
             }
         }
         if completion == .complete || (completion == .inProgress && includesInProgress) {
-            add("completion:\(completion.rawValue)", completion.title) { $0.completion = .any }
+            add(
+                "completion:\(completion.rawValue)",
+                completion.title,
+                accessibilityLabel: "Remove \(completion.title) completion filter"
+            ) { $0.completion = .any }
         }
         if !language.isEmpty {
-            add("language:\(language)", language) { $0.language = "" }
+            add(
+                "language:\(language)",
+                language,
+                accessibilityLabel: "Remove \(language) language filter"
+            ) { $0.language = "" }
         }
 
         if let wordChip = wordRangeFilterChip() {
             chips.append(wordChip)
         }
         if includesSort, sort != .natural {
-            add("sort:\(sort.rawValue)", "Sort: \(sort.title)") { $0.sort = .natural }
+            add(
+                "sort:\(sort.rawValue)",
+                "Sort: \(sort.title)",
+                accessibilityLabel: "Remove \(sort.title) sort"
+            ) { $0.sort = .natural }
         }
         return chips
     }
@@ -164,6 +204,7 @@ struct LibraryFilters: Equatable {
             _ id: String,
             _ text: String,
             _ symbol: String,
+            accessibilityLabel: String,
             clear: (inout LibraryFilters) -> Void
         ) {
             var remaining = self
@@ -172,6 +213,7 @@ struct LibraryFilters: Equatable {
                 id: id,
                 text: text,
                 symbol: symbol,
+                accessibilityLabel: accessibilityLabel,
                 removingThisFilter: remaining
             ))
         }
@@ -181,22 +223,49 @@ struct LibraryFilters: Equatable {
         // spec 1q is explicit that local User Tags stay "visually distinct" from
         // AO3's.
         for name in userTags.sorted() {
-            add("userTag:\(name)", name, "bookmark") { $0.userTags.remove(name) }
+            add("userTag:\(name)", name, "bookmark", accessibilityLabel: "Remove \(name) user tag") {
+                $0.userTags.remove(name)
+            }
         }
         for name in fandoms.sorted() {
-            add("fandom:\(name)", name, AO3TagSearch.Field.fandom.symbol) { $0.fandoms.remove(name) }
+            add(
+                "fandom:\(name)",
+                name,
+                AO3TagSearch.Field.fandom.symbol,
+                accessibilityLabel: "Remove \(name) fandom filter"
+            ) { $0.fandoms.remove(name) }
         }
         for name in relationships.sorted() {
-            add("relationship:\(name)", name, AO3TagSearch.Field.relationship.symbol) { $0.relationships.remove(name) }
+            add(
+                "relationship:\(name)",
+                name,
+                AO3TagSearch.Field.relationship.symbol,
+                accessibilityLabel: "Remove \(name) relationship filter"
+            ) { $0.relationships.remove(name) }
         }
         for name in characters.sorted() {
-            add("character:\(name)", name, AO3TagSearch.Field.character.symbol) { $0.characters.remove(name) }
+            add(
+                "character:\(name)",
+                name,
+                AO3TagSearch.Field.character.symbol,
+                accessibilityLabel: "Remove \(name) character filter"
+            ) { $0.characters.remove(name) }
         }
         for name in additionalTags.sorted() {
-            add("additional:\(name)", name, AO3TagSearch.Field.freeform.symbol) { $0.additionalTags.remove(name) }
+            add(
+                "additional:\(name)",
+                name,
+                AO3TagSearch.Field.freeform.symbol,
+                accessibilityLabel: "Remove \(name) additional tag filter"
+            ) { $0.additionalTags.remove(name) }
         }
         for name in excludeTags.sorted() {
-            add("exclude:\(name)", "−\(name)", AO3TagSearch.Field.freeform.symbol) { $0.excludeTags.remove(name) }
+            add(
+                "exclude:\(name)",
+                "−\(name)",
+                AO3TagSearch.Field.freeform.symbol,
+                accessibilityLabel: "Remove excluded \(name) tag filter"
+            ) { $0.excludeTags.remove(name) }
         }
         return chips
     }
@@ -214,7 +283,13 @@ struct LibraryFilters: Equatable {
         var remaining = self
         remaining.wordsFrom = ""
         remaining.wordsTo = ""
-        return RemovableFilterChip(id: "words", text: label, symbol: nil, removingThisFilter: remaining)
+        return RemovableFilterChip(
+            id: "words",
+            text: label,
+            symbol: nil,
+            accessibilityLabel: "Remove word count filter, \(label)",
+            removingThisFilter: remaining
+        )
     }
 
     func summaryLabels(

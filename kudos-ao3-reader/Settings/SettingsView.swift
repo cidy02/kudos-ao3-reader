@@ -387,6 +387,26 @@ struct ReaderLayoutSection: View {
             margin: pageMargin
         ).spacingMarginsSummary
     }
+
+    /// Mirrors `ReaderTextStyle.resolved.justify`: turning Justify on in the
+    /// reader sheet also enables Customize so the legacy Customize gate stays
+    /// intact without changing stored preferences on upgrade or restore.
+    private var effectiveJustifyBinding: Binding<Bool> {
+        Binding(
+            get: {
+                ReaderTextStyle(customize: customizeTheme, justify: justifyText).resolved.justify
+            },
+            set: { isOn in
+                let updated = ReaderTextStyle.togglingJustify(
+                    to: isOn,
+                    customize: customizeTheme,
+                    justify: justifyText
+                )
+                customizeTheme = updated.customize
+                justifyText = updated.justify
+            }
+        )
+    }
     #endif
 
     /// Offer spreads in a regular/regular iOS layout; macOS keeps its toggle.
@@ -470,10 +490,11 @@ struct ReaderLayoutSection: View {
                 .accessibilityValue(spacingMarginsSummary)
                 .accessibilityHint("Opens Customize Theme")
 
-                Toggle(isOn: $justifyText) {
+                Toggle(isOn: effectiveJustifyBinding) {
                     ReaderSettingLabel(title: "Justify text", systemImage: "text.justify")
                 }
                 .accentFill()
+                .accessibilityHint(customizeTheme ? "" : "Also turns on Customize")
 
                 Toggle(isOn: $boldText) {
                     ReaderSettingLabel(title: "Bold text", systemImage: "bold")
@@ -508,7 +529,11 @@ struct ReaderLayoutSection: View {
         } else {
             Self.uprightSpreadNote
         }
-        return spread + " Page Turn applies in Paged mode."
+        let base = spread + " Page Turn applies in Paged mode."
+        if onOpenSpacingMargins != nil {
+            return base + " Turning on Justify text also turns on Customize."
+        }
+        return base
         #else
         return twoPageSpreadAvailable
             ? "Two-page spread shows two pages side by side in Paged mode in a wide window."

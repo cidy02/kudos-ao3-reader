@@ -430,16 +430,34 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         workCount == 0 && collectionCount == 0 && userQueueCount == 0 && recentlyDeletedCount == 0
     }
 
+    enum EmptyLibraryMenuDestination: Equatable, Sendable {
+        case queues
+        case ao3(LibraryAO3Route)
+    }
+
+    /// Destinations kept in Library's More menu while the empty state replaces
+    /// the dashboard, so Queues and On AO3 lists stay reachable.
+    static func emptyLibraryMoreMenuDestinations(
+        showsEmptyState: Bool
+    ) -> [EmptyLibraryMenuDestination] {
+        guard showsEmptyState else { return [] }
+        return [.queues] + LibraryAO3Route.allCases.map { .ao3($0) }
+    }
+
+    private var showsEmptyLibrary: Bool {
+        Self.showsEmptyLibraryState(
+            workCount: works.count,
+            collectionCount: collections.count,
+            userQueueCount: shelfQueues.count,
+            recentlyDeletedCount: recentlyDeletedCount
+        )
+    }
+
     private var dashboard: some View {
         DashboardRegionHost {
             Group {
                 if hasSectionCache {
-                    if Self.showsEmptyLibraryState(
-                        workCount: works.count,
-                        collectionCount: collections.count,
-                        userQueueCount: shelfQueues.count,
-                        recentlyDeletedCount: recentlyDeletedCount
-                    ) {
+                    if showsEmptyLibrary {
                         emptyLibraryView
                     } else {
                         realDashboard
@@ -1216,6 +1234,35 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             if showsStatistics {
                 NavigationLink(value: ReadingInsightsDestination()) {
                     Label("Reading Insights", systemImage: "chart.bar.xaxis")
+                }
+            }
+            let emptyDestinations = Self.emptyLibraryMoreMenuDestinations(
+                showsEmptyState: hasSectionCache && showsEmptyLibrary
+            )
+            if !emptyDestinations.isEmpty {
+                Section {
+                    if emptyDestinations.contains(.queues) {
+                        Button {
+                            path.append(AllReadingQueuesDestination(initialQueueID: nil))
+                        } label: {
+                            Label("Open Queues", systemImage: LibraryShelfID.queues.systemImage)
+                        }
+                    }
+                }
+                let ao3Routes = emptyDestinations.compactMap { destination -> LibraryAO3Route? in
+                    if case let .ao3(route) = destination { return route }
+                    return nil
+                }
+                if !ao3Routes.isEmpty {
+                    Section("On AO3") {
+                        ForEach(ao3Routes, id: \.self) { route in
+                            Button {
+                                path.append(route)
+                            } label: {
+                                Label(route.title, systemImage: route.systemImage)
+                            }
+                        }
+                    }
                 }
             }
         }

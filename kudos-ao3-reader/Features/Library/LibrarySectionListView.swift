@@ -430,7 +430,7 @@ struct LibrarySectionListView: View {
                 }
                 .buttonStyle(.plain)
                 .minimumHitTarget(28)
-                .accessibilityLabel("Remove \(chip.text) filter")
+                .accessibilityLabel(chip.accessibilityLabel)
             }
         }
     }
