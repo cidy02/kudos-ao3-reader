@@ -709,20 +709,28 @@ enum ReadingQueueService {
     }
 
     /// Save for Later on, or off — the one toggle every row and menu shares.
-    /// Taking a work off removes a queue-only record with it, as the queue does.
+    /// Taking a work off removes a queue-only record with it, as the queue does,
+    /// and returns an undo outcome for the bottom toast.
     @MainActor
+    @discardableResult
     static func toggleSavedForLater(
         _ work: SavedWork,
         origin: ReadingQueueMembershipOrigin = ReadingQueueMembershipOrigin(kind: .manual),
         in context: ModelContext
-    ) {
+    ) -> WorkUndoOutcome? {
         if work.isInSavedForLaterQueue {
-            removeFromQueueAndDeleteIfQueueOnly(work, from: ensureSavedForLaterQueue(in: context), in: context)
+            return WorkActionUndo.removeFromQueue(
+                work,
+                from: ensureSavedForLaterQueue(in: context),
+                deleteIfQueueOnly: true,
+                in: context
+            )
         } else {
             // Discard membership: Task must not inherit a non-Sendable PersistentModel result.
             Task { @MainActor in
                 _ = await addToSavedForLater(work, state: .inLine, origin: origin, in: context)
             }
+            return nil
         }
     }
 

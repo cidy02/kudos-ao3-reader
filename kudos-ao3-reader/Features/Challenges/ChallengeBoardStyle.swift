@@ -1420,3 +1420,96 @@ struct ChallengeBoardConfirmToolbarButton: View {
         .accessibilityLabel(title)
     }
 }
+
+/// Shared skeleton placeholders for Challenge screens while AO3 HTML loads
+/// (board `States-Loading`: no full-screen spinners; VoiceOver sees one "Loading" element).
+struct ChallengeBoardLoadingSkeleton: View {
+    enum Style {
+        case list
+        case form
+        case cards
+    }
+
+    let style: Style
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            switch style {
+            case .list:
+                listCard(rowWidths: [170, 210, 145, 190])
+                listCard(rowWidths: [155, 195, 130])
+            case .form:
+                formSection(titleWidth: 96, rowWidths: [(120, 72), (148, 60), (110, 88), (134, 52)])
+                formSection(titleWidth: 118, rowWidths: [(140, 64), (105, 80), (160, 56)])
+            case .cards:
+                ForEach(0 ..< 3, id: \.self) { index in
+                    promptCard(wideTitle: index.isMultiple(of: 2))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .skeletonLoadingContainer()
+    }
+
+    private func listCard(rowWidths: [CGFloat]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(rowWidths.indices, id: \.self) { index in
+                HStack(spacing: 12) {
+                    SkeletonBlock(height: 36, width: 36, cornerRadius: 18)
+                    VStack(alignment: .leading, spacing: 6) {
+                        SkeletonTextLine(height: 15, width: rowWidths[index])
+                        SkeletonTextLine(height: 12, width: rowWidths[index] * 0.65)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .skeletonShimmer()
+                if index < rowWidths.count - 1 {
+                    Divider().padding(.leading, 64)
+                }
+            }
+        }
+        .challengeBoardCard()
+    }
+
+    private func formSection(titleWidth: CGFloat, rowWidths: [(CGFloat, CGFloat)]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SkeletonTextLine(height: 12, width: titleWidth)
+                .padding(.horizontal, 4)
+                .skeletonShimmer()
+            VStack(spacing: 0) {
+                ForEach(rowWidths.indices, id: \.self) { index in
+                    SkeletonListRow(width: rowWidths[index].0, trailingWidth: rowWidths[index].1)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    if index < rowWidths.count - 1 {
+                        Divider().padding(.leading, 16)
+                    }
+                }
+            }
+            .challengeBoardCard()
+        }
+    }
+
+    private func promptCard(wideTitle: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SkeletonTextLine(height: 17, width: wideTitle ? 220 : 175)
+            HStack(spacing: 8) {
+                SkeletonBlock(height: 22, width: 84, cornerRadius: 11)
+                SkeletonBlock(height: 22, width: 108, cornerRadius: 11)
+            }
+            SkeletonTextLine(height: 13)
+            SkeletonTextLine(height: 13, width: wideTitle ? 190 : 150)
+            HStack {
+                Spacer()
+                SkeletonBlock(height: 30, width: 76, cornerRadius: 15)
+            }
+            .padding(.top, 2)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .skeletonShimmer()
+        .challengeBoardCard()
+    }
+}

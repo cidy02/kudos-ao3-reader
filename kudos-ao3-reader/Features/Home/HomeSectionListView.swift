@@ -12,6 +12,7 @@ struct HomeSectionListView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(AO3AuthService.self) private var auth
     @Environment(AppRouter.self) private var router
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     /// List or Grid, remembered per Home shelf.
@@ -229,7 +230,8 @@ struct HomeSectionListView: View {
                 confirmLabel: "Delete",
                 message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
                 perform: {
-                    PreservedWorkService.softDelete($0, in: context)
+                    let outcome = WorkActionUndo.softDelete($0, in: context)
+                    toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
                 }
             )
@@ -285,7 +287,8 @@ struct HomeSectionListView: View {
                                     ) {
                                         pendingDelete = work
                                     } else {
-                                        PreservedWorkService.softDelete(work, in: context)
+                                        let outcome = WorkActionUndo.softDelete(work, in: context)
+                                        toastCenter?.show(outcome, in: context)
                                         Haptics.deleted()
                                     }
                                 } label: {

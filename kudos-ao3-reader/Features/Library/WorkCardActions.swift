@@ -407,6 +407,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
 
     @Environment(\.modelContext) private var context
     @Environment(PrivacyGate.self) private var gate
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
@@ -577,7 +578,8 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                         if PreservedWorkService.shouldConfirmDelete(work, settingOn: confirmBeforeDelete) {
                             pendingDelete = work
                         } else {
-                            PreservedWorkService.softDelete(work, in: context)
+                            let outcome = WorkActionUndo.softDelete(work, in: context)
+                            toastCenter?.show(outcome, in: context)
                             Haptics.deleted()
                         }
                     } label: {
@@ -606,7 +608,8 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                 confirmLabel: "Delete",
                 message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
                 perform: {
-                    PreservedWorkService.softDelete($0, in: context)
+                    let outcome = WorkActionUndo.softDelete($0, in: context)
+                    toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
                 }
             )
@@ -668,7 +671,8 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
     @MainActor
     private func toggleSavedForLater() {
         Haptics.selection()
-        ReadingQueueService.toggleSavedForLater(work, in: context)
+        let outcome = ReadingQueueService.toggleSavedForLater(work, in: context)
+        toastCenter?.show(outcome, in: context)
     }
 }
 
@@ -679,6 +683,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
     @Environment(\.modelContext) private var context
     @Environment(\.accentFill) private var accentFill
     @Environment(\.queueMembershipOrigin) private var queueOrigin
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
     // A soft-deleted (pending Recently Deleted) work must not match here — the
     // remote card should offer a fresh "Save" rather than "Delete" for a work
@@ -755,7 +760,8 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                         ) {
                             pendingDelete = existingLocalWork
                         } else {
-                            PreservedWorkService.softDelete(existingLocalWork, in: context)
+                            let outcome = WorkActionUndo.softDelete(existingLocalWork, in: context)
+                            toastCenter?.show(outcome, in: context)
                             Haptics.deleted()
                         }
                     } label: {
@@ -814,7 +820,8 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                         ) {
                             pendingDelete = existingLocalWork
                         } else {
-                            PreservedWorkService.softDelete(existingLocalWork, in: context)
+                            let outcome = WorkActionUndo.softDelete(existingLocalWork, in: context)
+                            toastCenter?.show(outcome, in: context)
                             Haptics.deleted()
                         }
                     } label: {
@@ -884,7 +891,8 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                 confirmLabel: "Delete",
                 message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
                 perform: {
-                    PreservedWorkService.softDelete($0, in: context)
+                    let outcome = WorkActionUndo.softDelete($0, in: context)
+                    toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
                 }
             )
@@ -941,11 +949,13 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
         Haptics.selection()
         performRemoteAction(requireEPUB: false) { saved in
             if saved.isInSavedForLaterQueue {
-                ReadingQueueService.removeFromQueueAndDeleteIfQueueOnly(
+                let outcome = WorkActionUndo.removeFromQueue(
                     saved,
                     from: ReadingQueueService.ensureSavedForLaterQueue(in: context),
+                    deleteIfQueueOnly: true,
                     in: context
                 )
+                toastCenter?.show(outcome, in: context)
             } else {
                 _ = await ReadingQueueService.addToSavedForLater(
                     saved,

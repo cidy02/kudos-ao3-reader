@@ -17,6 +17,7 @@ struct LocalDataClearDialogs: ViewModifier {
     let onMeasure: () -> Void
 
     @Environment(\.modelContext) private var context
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
 
     /// Works whose file was already freed — the local reading history the
     /// "Clear Reading History" action moves to Recently Deleted. Gated on
@@ -42,9 +43,8 @@ struct LocalDataClearDialogs: ViewModifier {
                 titleVisibility: .visible
             ) {
                 Button("Clear \(countLabel(freedHistory.count, "Work"))", role: .destructive) {
-                    for work in freedHistory {
-                        PreservedWorkService.softDelete(work, in: context)
-                    }
+                    let outcome = WorkActionUndo.softDelete(freedHistory, in: context)
+                    toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
                 }
                 Button("Cancel", role: .cancel) {}

@@ -74,6 +74,12 @@ extension View {
     func skeletonShimmer() -> some View {
         modifier(SkeletonShimmer())
     }
+
+    /// Collapses decorative skeleton placeholders into one VoiceOver "Loading" element.
+    func skeletonLoadingContainer() -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading")
+    }
 }
 
 // MARK: - Work skeletons
@@ -139,6 +145,97 @@ struct AO3WorkRowSkeleton: View {
                 )
             )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .skeletonShimmer()
+    }
+}
+
+/// Wireframe matching Home's `WorkResumeCard`: progress dial + fandom/title/author
+/// identity, chapter bars, and primary action row. Matches the real card's layout so
+/// nothing jumps when content lands (board `States-Loading`).
+struct ResumeCardSkeleton: View {
+    @Environment(ThemeManager.self) private var themeManager: ThemeManager?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 12) {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) {
+                    dialPlaceholder
+                    identityLines
+                }
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    dialPlaceholder
+                    identityLines
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                SkeletonBlock(height: 52, cornerRadius: 10)
+                SkeletonTextLine(height: 12, width: 170)
+            }
+
+            HStack(spacing: 10) {
+                SkeletonBlock(height: 44, cornerRadius: 22)
+                SkeletonBlock(height: 44, width: 44, cornerRadius: 22)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background {
+            if let appTheme = themeManager?.appTheme {
+                shape
+                    .fill(appTheme.cardSurface)
+                    .overlay(shape.strokeBorder(appTheme.cardBorder, lineWidth: 0.5))
+            } else {
+                shape.fill(Color.primary.opacity(0.05))
+            }
+        }
+        .skeletonShimmer()
+    }
+
+    private var dialPlaceholder: some View {
+        SkeletonBlock(height: 96, width: 96, cornerRadius: 48)
+    }
+
+    private var identityLines: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            SkeletonTextLine(height: 11, width: 110)
+            SkeletonTextLine(height: 18, width: 190)
+            SkeletonTextLine(height: 16, width: 130)
+            SkeletonTextLine(height: 12, width: 120)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Wireframe matching Subscriptions' followed series or author rows (`FollowedNameRow`).
+struct FollowedEntityRowSkeleton: View {
+    var isCircle: Bool = false
+    var showsSubtitle: Bool = true
+    var titleWidth: CGFloat = 180
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let avatarSize: CGFloat = isCircle ? 40 : 36
+        let cornerRadius: CGFloat = isCircle ? 20 : 10
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return layout {
+            SkeletonBlock(height: avatarSize, width: avatarSize, cornerRadius: cornerRadius)
+            VStack(alignment: .leading, spacing: 6) {
+                SkeletonTextLine(height: 16, width: titleWidth)
+                if showsSubtitle {
+                    SkeletonTextLine(height: 12, width: 120)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .skeletonShimmer()
     }

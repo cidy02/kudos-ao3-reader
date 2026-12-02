@@ -20,7 +20,6 @@ struct ChallengeSettingsView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var hubTitleSize: CGFloat = 30
     @ScaledMetric(relativeTo: .subheadline) private var hubSubtitleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .footnote) private var hubKickerSize: CGFloat = 13
-    @ScaledMetric(relativeTo: .subheadline) private var loadingSize: CGFloat = 14
     @ScaledMetric(relativeTo: .headline) private var failureTitleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .footnote) private var failureBodySize: CGFloat = 13
 
@@ -531,17 +530,7 @@ struct ChallengeSettingsView: View {
 
 private extension ChallengeSettingsView {
     private var loadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .accentFill()
-            Text("Loading challenge settings…")
-                .font(.system(size: loadingSize))
-                .foregroundStyle(.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.vertical, 24)
+        ChallengeBoardLoadingSkeleton(style: .form)
     }
 
     private func failureCard(_ message: String) -> some View {
