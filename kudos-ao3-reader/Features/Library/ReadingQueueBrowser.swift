@@ -417,7 +417,8 @@ struct ReadingQueueBrowserView: View {
     }
 
     /// Ledger row for any section (`New`, `In line`, `Waiting`, `Finished`).
-    /// Keeps full AO3 metadata intact while adding `"New chapter"` and `"From <label>"`
+    /// Keeps full AO3 metadata intact while adding `"New chapter"`, download state
+    /// (`"Offline"` / `"Not downloaded"` on `In line` rows), and `"From <label>"`
     /// beneath the row when present and unblurred.
     private func ledgerRow(
         _ entry: ReadingQueueSectionEntry,
@@ -426,7 +427,13 @@ struct ReadingQueueBrowserView: View {
     ) -> some View {
         let work = entry.work
         let isBlurred = gate.isBlurred(work, enabled: hideMature, mode: matureMode)
-        let hasFootnote = !isBlurred && (entry.hasNewChapter || entry.originDisplayLine != nil)
+        let offlineLabel: String? = entry.section == .inLine
+            ? Self.offlineRowLabel(
+                isDownloaded: work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
+            )
+            : nil
+        let hasFootnote = !isBlurred
+            && (entry.hasNewChapter || entry.originDisplayLine != nil || offlineLabel != nil)
         return VStack(alignment: .leading, spacing: 0) {
             SensitiveWorkRow(
                 work: work,
@@ -444,7 +451,8 @@ struct ReadingQueueBrowserView: View {
             if hasFootnote {
                 queueAnnotationLine(
                     hasNewChapter: entry.hasNewChapter,
-                    originLine: entry.originDisplayLine
+                    originLine: entry.originDisplayLine,
+                    offlineLabel: offlineLabel
                 )
                 .padding(.horizontal, WorkRowMetrics.horizontalPadding)
                 .padding(.bottom, 10)
@@ -499,12 +507,45 @@ struct ReadingQueueBrowserView: View {
         .accessibilityValue(position.map { "Position \($0)" } ?? "")
     }
 
+    /// Download-state label shown on `In line` queue rows (board `Queue.dc.html`).
+    static func offlineRowLabel(isDownloaded: Bool) -> String {
+        isDownloaded ? "Offline" : "Not downloaded"
+    }
+
+    /// Whether `Move Up` / `Move Down` are available for an `In line` work at `index`.
+    static func moveStepAvailability(index: Int?, count: Int) -> (up: Bool, down: Bool) {
+        guard let index else { return (false, false) }
+        let up = ReadingQueueService.moveOffsets(
+            currentIndex: index,
+            requestedIndex: index - 1,
+            count: count
+        ) != nil
+        let down = ReadingQueueService.moveOffsets(
+            currentIndex: index,
+            requestedIndex: index + 1,
+            count: count
+        ) != nil
+        return (up, down)
+    }
+
     @ViewBuilder
-    private func queueAnnotationLine(hasNewChapter: Bool, originLine: String?) -> some View {
+    private func queueAnnotationLine(
+        hasNewChapter: Bool,
+        originLine: String?,
+        offlineLabel: String? = nil
+    ) -> some View {
+        let secondaryParts = [offlineLabel, originLine].compactMap { $0 }
+        let combinedSecondary = secondaryParts.isEmpty ? nil : secondaryParts.joined(separator: " · ")
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 4) {
                 if hasNewChapter {
                     UpdateMarker(text: "New chapter", spokenLabel: "New chapter", wraps: true)
+                }
+                if let offlineLabel {
+                    Text(offlineLabel)
+                        .font(.footnote)
+                        .foregroundStyle(.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let originLine {
                     Text(originLine)
@@ -519,8 +560,8 @@ struct ReadingQueueBrowserView: View {
                 if hasNewChapter {
                     UpdateMarker(text: "New chapter", spokenLabel: "New chapter", wraps: true)
                 }
-                if let originLine {
-                    Text(originLine)
+                if let combinedSecondary {
+                    Text(combinedSecondary)
                         .font(.footnote)
                         .foregroundStyle(.secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1891,11 +1932,15 @@ extension ReadingQueueBrowserView {
     }
     #endif
 
-    /// The row menu's leading queue actions. To Top and To Bottom use the same
-    /// reorder as the drag handles; they are not gated on a drag being live,
-    /// or the menu would do nothing most of the time.
+    /// The row menu's leading queue actions. Move actions use the same reorder as
+    /// the drag handles; they are not gated on a drag being live, or the menu
+    /// would do nothing most of the time.
     private func queueMenu(for entry: ReadingQueueSectionEntry) -> QueueItemMenuActions {
         let work = entry.work
+        let inLineIndex = entry.section == .inLine
+            ? reorderedInLineWorks.firstIndex(where: { $0.id == work.id })
+            : nil
+        let step = Self.moveStepAvailability(index: inLineIndex, count: reorderedInLineWorks.count)
         return QueueItemMenuActions(
             sortIntoLine: entry.section == .new
                 ? {
@@ -1906,6 +1951,12 @@ extension ReadingQueueBrowserView {
                 : nil,
             moveToTop: entry.section == .inLine
                 ? { moveWork(work, toIndex: 0, requireDragLive: false) }
+                : nil,
+            moveUp: step.up
+                ? { moveWork(work, toIndex: currentIndex(of: work) - 1, requireDragLive: false) }
+                : nil,
+            moveDown: step.down
+                ? { moveWork(work, toIndex: currentIndex(of: work) + 1, requireDragLive: false) }
                 : nil,
             moveToBottom: entry.section == .inLine
                 ? { moveWork(work, toIndex: reorderedInLineWorks.count - 1, requireDragLive: false) }
