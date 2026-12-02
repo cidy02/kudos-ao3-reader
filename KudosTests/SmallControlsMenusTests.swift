@@ -56,24 +56,140 @@ struct SmallControlsMenusTests {
         #expect(work.tags.contains { $0.persistentModelID == tag.persistentModelID })
     }
 
+    @Test func renamingTagReindexesTaggedWorksWithoutBumpingModifiedStamp() throws {
+        let context = try makeContext()
+        let work = SavedWork(title: "Small Gods", author: "hearthwitch")
+        let tag = Tag(name: "quiet-fluff")
+        context.insert(work)
+        context.insert(tag)
+        work.tags.append(tag)
+        WorkSearchIndex.reindex(work)
+        let originalModifiedAt = work.lastModifiedAt
+        #expect(work.searchText.contains("quiet-fluff"))
+
+        QueueTagManagerView.renameTag(tag, to: "cozy-hearth")
+
+        #expect(tag.name == "cozy-hearth")
+        #expect(work.searchText.contains("cozy-hearth"))
+        #expect(!work.searchText.contains("quiet-fluff"))
+        #expect(work.lastModifiedAt == originalModifiedAt)
+    }
+
     // MARK: - Series.dc.html
 
-    @Test func seriesPartNumbersKeepOriginalPositions() {
-        let works = [
-            makeWorkSummary(id: 101, title: "Part One"),
-            makeWorkSummary(id: 202, title: "Part Two"),
-            makeWorkSummary(id: 303, title: "Part Three")
+    @Test func seriesPartNumberUsesParsedPositionForCurrentSeriesAndRespectsPrivacy() {
+        let partTwo = makeWorkSummary(
+            id: 202,
+            title: "Part Two",
+            seriesURL: "https://archiveofourown.org/series/321",
+            seriesPosition: 2
+        )
+        let otherSeries = makeWorkSummary(
+            id: 303,
+            title: "Other Series",
+            seriesURL: "https://archiveofourown.org/series/999",
+            seriesPosition: 1
+        )
+        let missingPosition = makeWorkSummary(
+            id: 404,
+            title: "Omitted Series Blurb",
+            seriesURL: nil,
+            seriesPosition: nil
+        )
+        let zeroPosition = makeWorkSummary(
+            id: 505,
+            title: "Invalid Position",
+            seriesURL: "https://archiveofourown.org/series/321",
+            seriesPosition: 0
+        )
+
+        #expect(AO3SeriesDetailView.partNumber(for: partTwo, seriesID: 321) == 2)
+        #expect(AO3SeriesDetailView.partNumber(for: partTwo, seriesID: 321, isCovered: true) == nil)
+        #expect(AO3SeriesDetailView.partNumber(for: otherSeries, seriesID: 321) == nil)
+        #expect(AO3SeriesDetailView.partNumber(for: missingPosition, seriesID: 321) == nil)
+        #expect(AO3SeriesDetailView.partNumber(for: zeroPosition, seriesID: 321) == nil)
+    }
+
+    @Test func selectionAccessibilityValueCombinesPartNumberAndSelectionState() {
+        #expect(
+            SensitiveWorkRow.selectionAccessibilityValue(position: "Part 2", isSelected: true)
+                == "Part 2, Selected"
+        )
+        #expect(
+            SensitiveWorkRow.selectionAccessibilityValue(position: "Part 2", isSelected: false)
+                == "Part 2, Not selected"
+        )
+        #expect(
+            SensitiveWorkRow.selectionAccessibilityValue(position: nil, isSelected: true)
+                == "Selected"
+        )
+        #expect(
+            SensitiveWorkRow.selectionAccessibilityValue(position: "", isSelected: false)
+                == "Not selected"
+        )
+    }
+
+    @Test func seriesManageRowsConcealMissingAmbiguousAndAdultRatingsAndHideMetadataUntilReveal() {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "requireBiometricToReveal")
+        defaults.set(false, forKey: "requireBiometricToReveal")
+        defer {
+            if let previous {
+                defaults.set(previous, forKey: "requireBiometricToReveal")
+            } else {
+                defaults.removeObject(forKey: "requireBiometricToReveal")
+            }
+        }
+
+        let manageRows = [
+            AO3SeriesWorkRow(workID: nil, serialWorkID: 1, title: "Safe Work", position: 1),
+            AO3SeriesWorkRow(workID: nil, serialWorkID: 2, title: "Mature Work", position: 2),
+            AO3SeriesWorkRow(workID: nil, serialWorkID: 3, title: "Page Two Work", position: 3),
+            AO3SeriesWorkRow(workID: nil, serialWorkID: 4, title: "Interlude", position: 4),
+            AO3SeriesWorkRow(workID: nil, serialWorkID: 5, title: "Interlude", position: 5)
         ]
-        let numbers = AO3SeriesDetailView.partNumbers(for: works)
-        #expect(numbers[101] == 1)
-        #expect(numbers[202] == 2)
-        #expect(numbers[303] == 3)
-        #expect(numbers[999] == nil)
+        let loadedBlurbs = [
+            makeWorkSummary(id: 10, title: "Safe Work", rating: "General Audiences"),
+            makeWorkSummary(id: 20, title: "Mature Work", rating: "Mature"),
+            makeWorkSummary(id: 40, title: "Interlude", rating: "General Audiences")
+        ]
+
+        let joined = AO3SeriesWorkRow.attachingBlurbs(loadedBlurbs, to: manageRows)
+        let gate = PrivacyGate()
+
+        let safeRow = joined[0]
+        let matureRow = joined[1]
+        let unloadedRow = joined[2]
+        let ambiguousOne = joined[3]
+        let ambiguousTwo = joined[4]
+
+        #expect(!gate.isConcealed(safeRow, enabled: true))
+        #expect(SeriesRemoveWorksView.displayMetadataText(for: safeRow, concealed: false) != nil)
+
+        #expect(gate.isConcealed(matureRow, enabled: true))
+        #expect(SeriesRemoveWorksView.displayMetadataText(for: matureRow, concealed: true) == nil)
+        #expect(SeriesRemoveWorksView.displayMetadataText(for: matureRow, concealed: false) != nil)
+
+        // Missing rating (page 2 unloaded) and ambiguous duplicate titles stay concealed.
+        #expect(gate.isConcealed(unloadedRow, enabled: true))
+        #expect(ambiguousOne.rating.isEmpty && ambiguousOne.sourceWorkID == nil)
+        #expect(ambiguousTwo.rating.isEmpty && ambiguousTwo.sourceWorkID == nil)
+        #expect(gate.isConcealed(ambiguousOne, enabled: true))
+        #expect(gate.isConcealed(ambiguousTwo, enabled: true))
+
+        // Reveals work both with and without a matched remote work ID.
+        gate.reveal(unloadedRow)
+        #expect(!gate.isConcealed(unloadedRow, enabled: true))
+        #expect(gate.isConcealed(matureRow, enabled: true))
+
+        gate.reveal(matureRow)
+        #expect(!gate.isConcealed(matureRow, enabled: true))
+        #expect(gate.isRevealed(remoteID: 20))
     }
 
     // MARK: - AO3-Lists.dc.html
 
-    @Test func accountListOpenOnAO3URLMatchesKindAndPage() {
+    @Test func accountListOpenOnAO3URLOnlyTargetsMarkedForLaterBookmarksAndHistory() {
         #expect(
             AO3AccountWorksList.openOnAO3URL(kind: .history, username: "reader", page: 1)?.absoluteString
                 == "https://archiveofourown.org/users/reader/readings"
@@ -91,14 +207,12 @@ struct SmallControlsMenusTests {
                 == "https://archiveofourown.org/users/reader/bookmarks?page=2"
         )
         #expect(
-            AO3AccountWorksList.openOnAO3URL(
-                kind: .subscriptions, username: "reader", page: 1, subscriptionsTab: .ao3(.series)
-            )?.absoluteString == "https://archiveofourown.org/users/reader/subscriptions?type=series"
+            AO3AccountWorksList.openOnAO3URL(kind: .subscriptions, username: "reader", page: 1) == nil
         )
         #expect(
             AO3AccountWorksList.openOnAO3URL(
-                kind: .collection(name: "yuletide", title: "Yuletide"), username: nil, page: 0
-            )?.absoluteString == "https://archiveofourown.org/collections/yuletide/works"
+                kind: .collection(name: "yuletide", title: "Yuletide"), username: "reader", page: 1
+            ) == nil
         )
         #expect(AO3AccountWorksList.openOnAO3URL(kind: .history, username: nil, page: 1) == nil)
     }
@@ -138,13 +252,19 @@ struct SmallControlsMenusTests {
 
     // MARK: - Helpers
 
-    private func makeWorkSummary(id: Int, title: String) -> AO3WorkSummary {
+    private func makeWorkSummary(
+        id: Int,
+        title: String,
+        rating: String = "General Audiences",
+        seriesURL: String? = nil,
+        seriesPosition: Int? = nil
+    ) -> AO3WorkSummary {
         AO3WorkSummary(
             id: id,
             title: title,
             authors: ["inkwell_moth"],
             fandoms: ["Original Work"],
-            rating: "General Audiences",
+            rating: rating,
             warnings: [],
             categories: ["Gen"],
             isComplete: true,
@@ -159,8 +279,8 @@ struct SmallControlsMenusTests {
             bookmarks: nil,
             hits: nil,
             seriesTitle: nil,
-            seriesURL: nil,
-            seriesPosition: nil
+            seriesURL: seriesURL,
+            seriesPosition: seriesPosition
         )
     }
 

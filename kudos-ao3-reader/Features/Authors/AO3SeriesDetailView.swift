@@ -360,13 +360,21 @@ struct AO3SeriesDetailView: View {
         count.map { "Preserve all \($0)" } ?? "Preserve all"
     }
 
-    /// 1-based part number in the series' full AO3 work order, so hiding mature
-    /// entries keeps each remaining work at its real series position.
-    static func partNumbers(for works: [AO3WorkSummary]) -> [Int: Int] {
-        Dictionary(
-            works.enumerated().map { ($0.element.id, $0.offset + 1) },
-            uniquingKeysWith: { first, _ in first }
-        )
+    /// Parsed 1-based part number from the work's own AO3 series blurb when it
+    /// belongs to `seriesID` and the row is not covered by content privacy; nil
+    /// when unavailable, for another series, or concealed (never inferred from
+    /// array order, which shifts when AO3 omits restricted works).
+    static func partNumber(
+        for work: AO3WorkSummary,
+        seriesID: Int,
+        isCovered: Bool = false
+    ) -> Int? {
+        guard !isCovered,
+              let position = work.seriesPosition, position > 0,
+              let seriesURL = work.seriesURL,
+              ReadingQueueService.ao3SeriesID(from: seriesURL) == seriesID
+        else { return nil }
+        return position
     }
 
     /// Downloads every work in the series into Want to Read through the same service Work
@@ -442,14 +450,19 @@ struct AO3SeriesDetailView: View {
             if case let .failed(message) = phase {
                 AO3AuthorInlineErrorRow(message: message)
             }
-            let parts = Self.partNumbers(for: works)
             ForEach(workEntries) { entry in
-                let partNumber = entry.remote.flatMap { parts[$0.id] }
                 if bulkSelection.isSelecting, let remote = entry.remote {
                     // Every entry is remote-led, so selection runs over the AO3
                     // summaries — the list the bulk bar acts on.
+                    let isCovered = gate.isBlurred(remote, enabled: hideMature, mode: matureMode)
+                        || gate.isHidden(remote, enabled: hideMature, mode: matureMode)
+                    let partNumber = Self.partNumber(for: remote, seriesID: series.id, isCovered: isCovered)
                     SelectableAO3WorkRow(
-                        work: remote, expandAll: expandAll, controller: bulkSelection, showsSummary: showSummaries
+                        work: remote,
+                        expandAll: expandAll,
+                        controller: bulkSelection,
+                        showsSummary: showSummaries,
+                        accessibilityPosition: partNumber.map { "Part \($0)" }
                     )
                         .cardRow(
                             isSelected: bulkSelection.selection.contains(remote.id),
@@ -457,6 +470,13 @@ struct AO3SeriesDetailView: View {
                             chrome: .plain
                         )
                 } else if let work = entry.local {
+                    let isCovered = gate.isBlurred(work, enabled: hideMature, mode: matureMode)
+                        || (entry.remote.map { gate.isBlurred($0, enabled: hideMature, mode: matureMode) } ?? false)
+                        || gate.isHidden(work, enabled: hideMature, mode: matureMode)
+                        || (entry.remote.map { gate.isHidden($0, enabled: hideMature, mode: matureMode) } ?? false)
+                    let partNumber = entry.remote.flatMap {
+                        Self.partNumber(for: $0, seriesID: series.id, isCovered: isCovered)
+                    }
                     // No .cardNavigation here: SensitiveWorkRow already applies it
                     // internally (MatureContent.swift) for its non-blurred, non-selecting
                     // branch — re-wrapping it stacks a second, unhidden, real-titled
@@ -467,6 +487,9 @@ struct AO3SeriesDetailView: View {
                         .cardRow(leadingNumber: partNumber, chrome: .plain)
                         .accessibilityValue(partNumber.map { "Part \($0)" } ?? "")
                 } else if let remote = entry.remote {
+                    let isCovered = gate.isBlurred(remote, enabled: hideMature, mode: matureMode)
+                        || gate.isHidden(remote, enabled: hideMature, mode: matureMode)
+                    let partNumber = Self.partNumber(for: remote, seriesID: series.id, isCovered: isCovered)
                     SensitiveWorkRow(work: remote, expandAll: expandAll, showsSummary: showSummaries)
                         .cardRow(leadingNumber: partNumber, chrome: .plain)
                         .accessibilityValue(partNumber.map { "Part \($0)" } ?? "")

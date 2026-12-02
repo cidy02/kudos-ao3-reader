@@ -189,6 +189,16 @@ struct QueueTagManagerView: View {
         }
     }
 
+    /// Renames `tag` and reindexes every saved work carrying it so Library
+    /// search picks up the new name immediately (without bumping sync stamps).
+    @MainActor
+    static func renameTag(_ tag: Tag, to newName: String) {
+        tag.name = newName
+        for work in tag.works {
+            WorkSearchIndex.reindex(work)
+        }
+    }
+
     private func groupLabel(_ text: String) -> some View {
         SubjectFieldLabel(text: text, style: .formGroup)
             .pageBodyRow(top: 18, gutter: gutter)
@@ -644,7 +654,7 @@ struct QueueTagEditSheet: View {
     private func rename() {
         let next = trimmed
         guard !next.isEmpty, next != tag.name, renameConflict == nil else { return }
-        tag.name = next
+        QueueTagManagerView.renameTag(tag, to: next)
         if context.saveBestEffort(reason: "Renaming tag failed") {
             // Tags carry no stamp, so the sync observer can't see a rename.
             NotificationCenter.default.post(name: .kudosSyncRelevantSettingChanged, object: nil)

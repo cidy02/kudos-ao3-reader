@@ -257,27 +257,21 @@ struct AO3AccountWorksList: View {
         }
     }
 
-    /// The AO3 page for this account list (board `AO3-Lists.dc.html`: "Open on AO3").
+    /// The AO3 page for Marked for Later, Bookmarks, and History (board
+    /// `AO3-Lists.dc.html`: "Open on AO3"). Subscriptions (independent tabs and
+    /// pagination) and collection works are excluded.
     static func openOnAO3URL(
         kind: Kind,
         username: String?,
-        page: Int,
-        subscriptionsTab: AO3SubscriptionsTab = .ao3(.works)
+        page: Int
     ) -> URL? {
-        let clampedPage = max(1, page)
-        if case let .collection(name, _) = kind {
-            return AO3Client.collectionWorksURL(name: name, page: clampedPage)
-        }
         guard let username else { return nil }
-        if case .subscriptions = kind {
-            switch subscriptionsTab {
-            case let .ao3(scope):
-                return AO3Client.subscriptionsURL(username: username, page: clampedPage, type: scope.rawValue)
-            case .tags:
-                return AO3Client.subscriptionsURL(username: username, page: 1)
-            }
+        switch kind {
+        case .markedForLater, .bookmarks, .history:
+            return kind.url(username: username, page: max(1, page))
+        case .subscriptions, .collection:
+            return nil
         }
-        return kind.url(username: username, page: clampedPage)
     }
 
     /// Pair before applying privacy so a sparse subscription cannot replace its
@@ -314,8 +308,7 @@ struct AO3AccountWorksList: View {
                     ? Self.openOnAO3URL(
                         kind: kind,
                         username: auth.username,
-                        page: currentPage,
-                        subscriptionsTab: subscriptionsTab
+                        page: currentPage
                     )
                     : nil
                 if hasMature || hasWorks || ao3ListURL != nil {

@@ -16,12 +16,10 @@ struct AO3WebBrowserView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                WebView(webView: model.webView)
-                    .ignoresSafeArea(edges: .bottom)
-                bannerView
-            }
-            .navigationTitle("AO3 Website")
+            WebView(webView: model.webView)
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .bottom) { bannerView }
+                .navigationTitle("AO3 Website")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -48,61 +46,10 @@ struct AO3WebBrowserView: View {
         .presentationDragIndicator(.visible)
     }
 
-    // MARK: Toolbars (Safari-style, board AO3-Web.dc.html)
+    // MARK: Top toolbar (Safari-style)
 
     @ToolbarContentBuilder
     private var browserToolbar: some ToolbarContent {
-        #if os(iOS)
-        ToolbarItem(placement: .principal) {
-            addressField
-        }
-
-        ToolbarItem(placement: .confirmationAction) {
-            Button { dismiss() } label: {
-                Image(systemName: "checkmark")
-            }
-            .sheetConfirmStyle()
-            .accessibilityLabel("Done")
-        }
-
-        ToolbarItemGroup(placement: .bottomBar) {
-            Button { model.goBack() } label: {
-                Image(systemName: "chevron.backward")
-            }
-            .disabled(!model.canGoBack)
-            .accessibilityLabel("Back")
-
-            Spacer()
-
-            Button { model.goForward() } label: {
-                Image(systemName: "chevron.forward")
-            }
-            .disabled(!model.canGoForward)
-            .accessibilityLabel("Forward")
-
-            Spacer()
-
-            Button { model.reload() } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .accessibilityLabel("Reload")
-
-            Spacer()
-
-            Button { bookmarkCurrentPage() } label: {
-                Image(systemName: "bookmark")
-            }
-            .accessibilityLabel("Add Bookmark")
-
-            Spacer()
-
-            Button { openInExternalBrowser() } label: {
-                Image(systemName: "safari")
-            }
-            .disabled(externalURL == nil)
-            .accessibilityLabel("Open in Safari")
-        }
-        #else
         ToolbarItemGroup(placement: .navigation) {
             Button { model.goBack() } label: {
                 Image(systemName: "chevron.backward")
@@ -127,11 +74,13 @@ struct AO3WebBrowserView: View {
             }
             .accessibilityLabel("Add Bookmark")
 
-            Button { openInExternalBrowser() } label: {
+            #if os(iOS)
+            Button { openInSafari() } label: {
                 Image(systemName: "safari")
             }
             .disabled(externalURL == nil)
-            .accessibilityLabel("Open in Browser")
+            .accessibilityLabel("Open in Safari")
+            #endif
         }
 
         ToolbarItem(placement: .confirmationAction) {
@@ -141,7 +90,6 @@ struct AO3WebBrowserView: View {
             .sheetConfirmStyle()
             .accessibilityLabel("Done")
         }
-        #endif
     }
 
     /// The Safari-like address/search field, built on the shared `GlassFieldBar`.
@@ -218,14 +166,16 @@ struct AO3WebBrowserView: View {
         return url
     }
 
+    #if os(iOS)
     private var externalURL: URL? {
         Self.externalBrowserURL(currentURL: model.currentBookmark?.url, addressBarText: model.urlString)
     }
 
-    private func openInExternalBrowser() {
+    private func openInSafari() {
         guard let url = externalURL else { return }
         BrowserThemeStyle.openOutside(url)
     }
+    #endif
 
     private func bookmarkCurrentPage() {
         guard let candidate = model.currentBookmark else { return }
