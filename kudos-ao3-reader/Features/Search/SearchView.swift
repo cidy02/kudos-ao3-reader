@@ -10,17 +10,17 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(PrivacyGate.self) private var gate
     @Environment(\.modelContext) private var context
-    @Environment(\.duoLayout) private var duoLayout
+    @Environment(\.duoLayout) var duoLayout
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(AppRouter.self) private var router
+    @Environment(AppRouter.self) var router
     @Environment(AO3AuthService.self) private var auth
     @Environment(ThemeManager.self) private var themeManager
     #if os(iOS)
     @State private var savedSearchesEditMode: EditMode = .inactive
     #endif
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
     // Local-first search sources (Global Search, Phase 2): matched on-device, live.
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }, sort: \SavedWork.dateAdded, order: .reverse)
@@ -33,7 +33,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     private var collections: [WorkCollection]
     @Query(sort: \SavedSearch.dateAdded, order: .reverse) private var savedSearches: [SavedSearch]
 
-    @State private var filters = AO3SearchFilters()
+    @State var filters = AO3SearchFilters()
     /// Unapplied draft edits while the Filters pane is persistently docked on the Duo;
     /// committed to `filters` only when the reader taps Show Works.
     @State private var dockedDraftFilters = AO3SearchFilters()
@@ -42,20 +42,20 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @State private var dockedFiltersRevealToken = 0
     /// T-473: how the loaded results are ranked (Filters › Sort By) and Momentum's
     /// baseline. Kept for the session beside `filters`; none of it is sent to AO3.
-    @State private var ranking = SearchRankingSession()
+    @State var ranking = SearchRankingSession()
     /// Name-entry alert for saving the current search.
     @State private var showingSaveDialog = false
     @State private var showingResultsSaveDialog = false
     @State private var saveName = ""
-    @State private var results: [AO3WorkSummary] = []
-    @State private var rankTop100 = RankTop100Controller()
+    @State var results: [AO3WorkSummary] = []
+    @State var rankTop100 = RankTop100Controller()
     @State private var rankTop100Pages: [Int: AO3SearchPage] = [:]
     @State private var showsRankedResults = false
-    @State private var libraryIndex = WorkIdentityIndex([])
-    @State private var currentPage = 1
+    @State var libraryIndex = WorkIdentityIndex([])
+    @State var currentPage = 1
     /// The page the latest load asked for, until it lands — so Try Again after a
     /// failed next-page request retries that page instead of `runSearch`'s page 1.
-    @State private var requestedPage: Int?
+    @State var requestedPage: Int?
     @State private var failedPage: Int?
     /// The filters the results on screen were loaded with; nil while a new
     /// search has none yet. The panel edits the live `filters` before Apply, so
@@ -65,15 +65,15 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// set by an answer, so during the very first search there was nothing to put back when
     /// the filter panel was closed without Apply (audit A30-8).
     @State private var requestedFilters: AO3SearchFilters?
-    @State private var totalPages = 1
+    @State var totalPages = 1
     /// AO3's own result-count heading for the current results, when it sent one.
     @State private var resultSummary: AO3ResultSummary?
-    @State private var phase: Phase = .idle
-    @State private var lastAppendError: String?
+    @State var phase: Phase = .idle
+    @State var lastAppendError: String?
     @State private var path = NavigationPath()
     /// Drives the toolbar "expand/collapse all" toggle for the result cards.
-    @State private var expandAllCards = false
-    @AppStorage(WorkListKeys.searchShowSummaries) private var showSummaries = true
+    @State var expandAllCards = false
+    @AppStorage(WorkListKeys.searchShowSummaries) var showSummaries = true
     /// Bumped on every search load and when backing out to Browse; a load whose
     /// token is stale (superseded by a newer search, or by returning to Browse
     /// before it finished) discards its result instead of re-showing results.
@@ -94,7 +94,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// than left to finish and have its result thrown away. Without this the
     /// pacer serializes the doomed request's start slot ahead of the one the
     /// user is waiting for.
-    @State private var loadTask: Task<Void, Never>?
+    @State var loadTask: Task<Void, Never>?
     /// One entry per tag-tap drill-down (tag A → tag B → …), so Back can restore the
     /// previous filter level instead of losing it to applyTagSearch's overwrite.
     /// Manual typed searches don't push here — only the tag-tap chain does.
@@ -103,7 +103,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// Computed once per settled query by `refreshLocalMatches()` — previously five
     /// computed properties re-scanned the library and the whole cached AO3 fandom
     /// catalog twice per keystroke render, which is what made typing hang.
-    @State private var localMatches = LocalMatches()
+    @State var localMatches = LocalMatches()
 
     /// On-device matches for the current query — works (via `WorkSearchIndex`),
     /// library fandoms, cached AO3 fandoms, user tags, and collections. Arrays are
@@ -159,16 +159,16 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     // Multi-select / bulk actions over AO3 search results — the same shared
     // selection shell as Browse's FandomWorksView/TagWorksView.
-    @State private var bulkSelection = RemoteWorkSelectionController()
+    @State var bulkSelection = RemoteWorkSelectionController()
     // Select over the live library matches — Library's own local selection
     // shell, so the bulk bar, swipes and menu match its section lists (T-339).
-    @State private var isSelectingLocal = false
-    @State private var localSelection: Set<UUID> = []
-    @State private var isLibraryExpanded = false
-    @State private var pendingDelete: SavedWork?
-    @State private var pendingRemoval: PendingLibraryRemoval?
+    @State var isSelectingLocal = false
+    @State var localSelection: Set<UUID> = []
+    @State var isLibraryExpanded = false
+    @State var pendingDelete: SavedWork?
+    @State var pendingRemoval: PendingLibraryRemoval?
 
-    private enum Phase: Equatable {
+    enum Phase: Equatable {
         case idle, loading, loaded, failed(String)
     }
 
@@ -508,6 +508,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         } else if phase == .loading, results.isEmpty, !hasLibrarySections {
             // First load of an AO3 search without library matches: show the shape of the incoming results.
             AO3WorkRowSkeletonList(count: 7)
+        } else if usesUprightTwoColumnResults {
+            uprightCombinedResultsView
         } else {
             List {
                 if hasLibrarySections {
@@ -517,53 +519,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 // The total is context for the whole list rather than one loaded page.
                 if let heroSummary {
                     Section {
-                        SearchResultsHero(
-                            summary: heroSummary,
-                            // The heading already names the subject; the chips
-                            // must not say it a second time.
-                            filterLabels: filters.summaryLabels(
-                                excluding: filters.searchSubject.text
-                            ),
-                            // The field the user actually searched, when there
-                            // is one — exact, where matching the subject back
-                            // against the results is a guess that a free-text
-                            // query would get wrong.
-                            subjectField: filters.searchSubject.field
-                                ?? heroSummary.subjectField(inAnyOf: results),
-                            // Search's panel is router-owned when presented on demand;
-                            // while persistently docked on the Duo, reveal the pane's
-                            // root without setting `.searchFilters` (which would leave
-                            // `AppRouter.openAO3Link` waiting for a dismissal).
-                            onEditFilters: {
-                                if SearchDockedFilterDraft.shouldOpenRouterPanel(isFiltersDocked: isFiltersDocked) {
-                                    router.panel = .searchFilters
-                                } else {
-                                    dockedFiltersRevealToken &+= 1
-                                }
-                            },
-                            presentation: .subjectPage,
-                            // This menu applies immediately; the filter panel
-                            // keeps its separate Apply action.
-                            sortSelection: Binding(
-                                get: { filters.sort },
-                                set: { sort in
-                                    guard filters.sort != sort else { return }
-                                    filters.sort = sort
-                                    dockedDraftFilters = filters
-                                    bulkSelection.selection.removeAll()
-                                    runSearch()
-                                }
-                            ),
-                            // Same column order as Sort By. The hero's own default is
-                            // `Sort.allCases`, which lists Creator before the dates.
-                            sortOptions: SearchSortByView.displayedColumns(allowsRelevanceSort: true),
-                            query: filters.query,
-                            showsOnAO3Header: hasLibrarySections,
-                            rankedResultCount: showsRankedResults ? results.count : nil
-                        )
-                        // Its own gutters, like every page header: bareListRow's
-                        // card insets on top of them pushed it 26pt right of the cards.
-                        .pageBodyRow(top: 8, gutter: 0)
+                        resultsHeroView(heroSummary)
+                            // Its own gutters, like every page header: bareListRow's
+                            // card insets on top of them pushed it 26pt right of the cards.
+                            .pageBodyRow(top: 8, gutter: 0)
                     }
                 } else if phase == .loading && hasLibrarySections {
                     Section("On AO3") {
@@ -844,7 +803,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         .background(themeManager.appTheme.cardBackdrop.ignoresSafeArea())
     }
 
-    private var localQuery: String {
+    var localQuery: String {
         filters.query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -909,30 +868,35 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 
     /// On-device matches shown live as the user types (`SearchLocalResultsList`).
+    @ViewBuilder
     private var localResultsList: some View {
-        SearchLocalResultsList(
-            query: localQuery,
-            matches: localMatches,
-            works: localWorks,
-            chips: localChips,
-            isSelecting: $isSelectingLocal,
-            selection: $localSelection,
-            onSearchAO3: { runSearch() },
-            onSearchFandom: { setIncludedFandom($0); runSearch() }
-        )
-        // Leaving the live matches (an AO3 search, or a cleared query) ends a
-        // selection over them.
-        .onChange(of: showsLocalResults) { _, isShowing in
-            if !isShowing { exitLocalSelect() }
+        if usesUprightTwoColumnResults {
+            uprightLocalResultsView
+        } else {
+            SearchLocalResultsList(
+                query: localQuery,
+                matches: localMatches,
+                works: localWorks,
+                chips: localChips,
+                isSelecting: $isSelectingLocal,
+                selection: $localSelection,
+                onSearchAO3: { runSearch() },
+                onSearchFandom: { setIncludedFandom($0); runSearch() }
+            )
+            // Leaving the live matches (an AO3 search, or a cleared query) ends a
+            // selection over them.
+            .onChange(of: showsLocalResults) { _, isShowing in
+                if !isShowing { exitLocalSelect() }
+            }
         }
     }
 
     /// The live library matches, minus any a deletion has invalidated.
-    private var localWorks: [SavedWork] {
+    var localWorks: [SavedWork] {
         localMatches.works.filter { $0.modelContext != nil }
     }
 
-    private var localChips: [SearchLocalChip] {
+    var localChips: [SearchLocalChip] {
         let shownWorks = savedWorks.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
         let validTags = localMatches.tags
             .filter { $0.modelContext != nil }
@@ -958,7 +922,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         )
     }
 
-    private var hasLibrarySections: Bool {
+    var hasLibrarySections: Bool {
         SearchCombinedResultsLogic.hasLibrarySections(
             worksCount: localWorks.count,
             chipsCount: localChips.count,
@@ -1049,7 +1013,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             .listRowInsets(EdgeInsets())
     }
 
-    private var showsLocalResults: Bool { phase == .idle && !localQuery.isEmpty }
+    var showsLocalResults: Bool { phase == .idle && !localQuery.isEmpty }
 
     private var selectedLocalWorks: [SavedWork] {
         localWorks.filter { localSelection.contains($0.id) }
@@ -1059,7 +1023,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         localSelection = selectedLocalWorks.count == localWorks.count ? [] : Set(localWorks.map(\.id))
     }
 
-    private func exitLocalSelect() {
+    func exitLocalSelect() {
         isSelectingLocal = false
         localSelection = []
     }
@@ -1131,10 +1095,40 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         }
     }
 
+    func resultsHeroView(_ heroSummary: AO3ResultSummary) -> some View {
+        SearchResultsHero(
+            summary: heroSummary,
+            filterLabels: filters.summaryLabels(excluding: filters.searchSubject.text),
+            subjectField: filters.searchSubject.field ?? heroSummary.subjectField(inAnyOf: results),
+            onEditFilters: {
+                if SearchDockedFilterDraft.shouldOpenRouterPanel(isFiltersDocked: isFiltersDocked) {
+                    router.panel = .searchFilters
+                } else {
+                    dockedFiltersRevealToken &+= 1
+                }
+            },
+            presentation: .subjectPage,
+            sortSelection: Binding(
+                get: { filters.sort },
+                set: { sort in
+                    guard filters.sort != sort else { return }
+                    filters.sort = sort
+                    dockedDraftFilters = filters
+                    bulkSelection.selection.removeAll()
+                    runSearch()
+                }
+            ),
+            sortOptions: SearchSortByView.displayedColumns(allowsRelevanceSort: true),
+            query: filters.query,
+            showsOnAO3Header: hasLibrarySections,
+            rankedResultCount: showsRankedResults ? results.count : nil
+        )
+    }
+
     // MARK: Results states
 
     @ViewBuilder
-    private var statusOverlay: some View {
+    var statusOverlay: some View {
         // First-load (loading + empty) is handled upstream by the skeleton list, so it
         // never reaches this overlay; only the empty/failed result states do.
         switch phase {
@@ -1248,7 +1242,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     // MARK: Searching
 
-    private func setIncludedFandom(_ name: String) {
+    func setIncludedFandom(_ name: String) {
         filters.fandom = name
         filters.excludedFandoms = filters.excludedFandoms.split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -1259,7 +1253,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     /// The failed overlay's Try Again: the page that failed when results are on
     /// screen, a fresh search when the first load itself failed.
-    private func retryFailedLoad() {
+    func retryFailedLoad() {
         if let page = SearchRetry.page(
             requested: requestedPage,
             current: currentPage,
@@ -1277,7 +1271,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         return pending.id
     }
 
-    private func runSearch(recordingOpenOf savedSearchID: UUID? = nil) {
+    func runSearch(recordingOpenOf savedSearchID: UUID? = nil) {
         if let url = URL(string: localQuery), AO3Link(url).kind != .notAO3 {
             filters.query = ""
             router.openAO3Link(url)
@@ -1501,7 +1495,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
     #endif
 
-    private func retryFailedPage() {
+    func retryFailedPage() {
         let page = failedPage ?? (currentPage + 1)
         guard phase != .loading, page <= totalPages else { return }
         lastAppendError = nil
@@ -1665,7 +1659,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         return themeManager.appTheme.subjectPalette(hue: CoverArt.hue(for: subject))
     }
 
-    private var heroSummary: AO3ResultSummary? {
+    var heroSummary: AO3ResultSummary? {
         // `/works/search` sends no scope clause at all — the card was a bare
         // "202,439 works" with nothing saying what of. The screen knows.
         resultSummary?.completing(
@@ -1689,7 +1683,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         )
     }
 
-    private func refreshCurrentResults() async {
+    func refreshCurrentResults() async {
         guard filters.isSearchable, phase != .idle else { return }
         // AO3 serves search results `max-age=600, public`, so without this the
         // pull would re-render the cached page and visibly do nothing.

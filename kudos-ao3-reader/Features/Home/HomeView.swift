@@ -23,6 +23,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.duoLayout) private var duoLayout
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hideMatureContent") private var hideMature = true
@@ -863,7 +864,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let customQueues = readingQueues
             .filter(\.isUserQueue)
             .sorted { $0.sortOrder < $1.sortOrder }
-        let visibleQueues = Array(customQueues.prefix(3))
+        let usesTwoColumns = HomeUprightDuoLayout.usesTwoColumnQueues(
+            duoLayout: duoLayout,
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
+        let queueLimit = HomeUprightDuoLayout.visibleQueueLimit(
+            duoLayout: duoLayout,
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
+        let visibleQueues = Array(customQueues.prefix(queueLimit))
         let smartSnapshot = visibleQueues.contains { $0.kind == .smart }
             ? ReadingQueueService.SmartLibrarySnapshot(
                 works: works,
@@ -895,27 +904,50 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     .dashboardLeadingRegion()
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(visibleQueues.enumerated()), id: \.element.id) { index, queue in
-                        if index > 0 {
-                            Divider()
-                                .padding(.horizontal, 16)
-                        }
-                        HomeQueueRow(
-                            queue: queue,
-                            precomputedSmartWorks: queue.kind == .smart ? smartSnapshot?.matching(queue, where: passesPrivacy) : nil,
-                            onOpenQueue: { path.append(AllReadingQueuesDestination(initialQueueID: queue.id)) },
-                            onStartWork: { path.append(LocalWorkDestination.reader($0)) }
+                    if usesTwoColumns {
+                        let columns = Array(
+                            repeating: GridItem(.flexible(), spacing: 16, alignment: .top),
+                            count: 2
                         )
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
+                            ForEach(visibleQueues) { queue in
+                                HomeQueueRow(
+                                    queue: queue,
+                                    precomputedSmartWorks: queue.kind == .smart
+                                        ? smartSnapshot?.matching(queue, where: passesPrivacy)
+                                        : nil,
+                                    horizontalPadding: 0,
+                                    onOpenQueue: { path.append(AllReadingQueuesDestination(initialQueueID: queue.id)) },
+                                    onStartWork: { path.append(LocalWorkDestination.reader($0)) }
+                                )
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    } else {
+                        ForEach(Array(visibleQueues.enumerated()), id: \.element.id) { index, queue in
+                            if index > 0 {
+                                Divider()
+                                    .padding(.horizontal, 16)
+                            }
+                            HomeQueueRow(
+                                queue: queue,
+                                precomputedSmartWorks: queue.kind == .smart
+                                    ? smartSnapshot?.matching(queue, where: passesPrivacy)
+                                    : nil,
+                                onOpenQueue: { path.append(AllReadingQueuesDestination(initialQueueID: queue.id)) },
+                                onStartWork: { path.append(LocalWorkDestination.reader($0)) }
+                            )
+                        }
                     }
 
-                    if customQueues.count > 3 {
+                    if customQueues.count > queueLimit {
                         Divider()
                             .padding(.horizontal, 16)
                         ListMoreRow(
-                            count: customQueues.count - 3,
+                            count: customQueues.count - queueLimit,
                             sectionTitle: HomeBoardCopy.queuesTitle,
                             leadingInset: 80,
-                            label: HomeBoardCopy.moreQueuesLabel(customQueues.count - 3),
+                            label: HomeBoardCopy.moreQueuesLabel(customQueues.count - queueLimit),
                             action: { path.append(AllReadingQueuesDestination(initialQueueID: nil)) }
                         )
                     }
@@ -1615,6 +1647,7 @@ private struct HomeNewChapterRow: View {
 private struct HomeQueueRow: View {
     let queue: ReadingQueue
     var precomputedSmartWorks: [SavedWork]?
+    var horizontalPadding: CGFloat = 16
     let onOpenQueue: () -> Void
     let onStartWork: (SavedWork) -> Void
 
@@ -1766,7 +1799,7 @@ private struct HomeQueueRow: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, horizontalPadding)
         .padding(.vertical, 11)
         .modifier(QueueCardMenu(queue: queue))
         .task(id: ChapterLengthCache.taskKey(for: state.upNextWork)) {
@@ -1859,5 +1892,22 @@ private struct HomeQueueRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(state.actionTitle) \(work.title)")
         }
+    }
+}
+
+/// Pure layout decision for Home's upright Duo two-column Reading Queues grid (`Duo-Portrait-Home`).
+nonisolated enum HomeUprightDuoLayout {
+    static let minimumTwoColumnWidth: CGFloat = 560
+    static let singleColumnQueueLimit = 3
+    static let twoColumnQueueLimit = 4
+
+    static func usesTwoColumnQueues(duoLayout: DuoLayoutSignal, accessibilitySize: Bool) -> Bool {
+        duoLayout.isUprightFold && !accessibilitySize && duoLayout.width >= minimumTwoColumnWidth
+    }
+
+    static func visibleQueueLimit(duoLayout: DuoLayoutSignal, accessibilitySize: Bool) -> Int {
+        usesTwoColumnQueues(duoLayout: duoLayout, accessibilitySize: accessibilitySize)
+            ? twoColumnQueueLimit
+            : singleColumnQueueLimit
     }
 }

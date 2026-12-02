@@ -483,7 +483,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         )
     }
 
-    private var resumeCardRow: some View {
+    var resumeCard: some View {
         let label = WorkDetailPresentation.readAction(
             working: working,
             continueReading: (localWork?.hasStartedReading ?? false)
@@ -501,7 +501,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             updateDownload: resumeUpdate
         )
         .downloadDimmed(localWork)
-        .pageBodyRow(top: 14)
+    }
+
+    private var resumeCardRow: some View {
+        resumeCard.pageBodyRow(top: 14)
     }
 
     private func openContents() {
