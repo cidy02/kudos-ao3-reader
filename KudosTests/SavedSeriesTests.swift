@@ -28,6 +28,55 @@ struct SavedSeriesTests {
         #expect(parsed.partCount == 3)
         #expect(parsed.isComplete)
         #expect(parsed.partWorkIDs == [3, 1, 2])
+        #expect(parsed.creatorIdentities.first?.username == "AO3_Reader")
+        #expect(parsed.creatorIdentities.first?.pseud == "Avery Writes")
+
+        let stub = try #require(AO3SeriesSummary.navigationStub(title: "The Dawn Cycle", urlString: "/series/77"))
+        #expect(!stub.hasCreatorByline)
+        #expect(!stub.isCreator(username: "AO3_Reader"))
+        let shown = stub.withPageHeader(parsed)
+        #expect(shown.hasCreatorByline)
+        #expect(shown.creatorNames == ["Avery Writes"])
+        #expect(shown.isCreator(username: "ao3_reader"))
+        #expect(!shown.isCreator(username: "Avery Writes"))
+    }
+
+    @Test func seriesCreatorsComeOnlyFromTheMetadataByline() throws {
+        let html = """
+        <dl class="series meta group">
+          <dt>Creators:</dt>
+          <dd><a rel="author" href="/users/rowan/pseuds/Ink%20Fox">Ink Fox (rowan)</a>,
+              <a rel="author" href="/users/mira/pseuds/mira">mira</a>,
+              <a rel="author" href="https://example.com/users/other">other</a></dd>
+          <dt>Notes:</dt><dd><blockquote class="userstuff">
+            <a rel="author" href="/users/reader/pseuds/reader">reader</a>
+          </blockquote></dd>
+        </dl>
+        """
+        let parsed = try #require(AO3ParsedSeries.parse(
+            html: html, ao3SeriesID: 77, pageWorkIDs: [], isWholeList: false
+        ))
+        #expect(parsed.creatorIdentities.compactMap(\.username) == ["rowan", "mira"])
+        #expect(parsed.creatorIdentities.map(\.displayName) == ["Ink Fox (rowan)", "mira"])
+    }
+
+    @Test func explicitAnonymousBylineIsKnownButMissingBylineIsUnknown() throws {
+        let stub = try #require(AO3SeriesSummary.navigationStub(title: "The Dawn Cycle", urlString: "/series/77"))
+        let anonymous = try #require(AO3ParsedSeries.parse(
+            html: #"<dl class="series meta group"><dt>Creator:</dt><dd>Anonymous</dd></dl>"#,
+            ao3SeriesID: 77, pageWorkIDs: [], isWholeList: false
+        ))
+        let shown = stub.withPageHeader(anonymous)
+        #expect(shown.hasCreatorByline)
+        #expect(shown.creatorNames == ["Anonymous"])
+        #expect(shown.creatorIdentities.map(\.kind) == [.anonymous])
+        #expect(!shown.isCreator(username: "Anonymous"))
+
+        let missing = try #require(AO3ParsedSeries.parse(
+            html: #"<dl class="series meta group"><dt>Creator:</dt><dd></dd></dl>"#,
+            ao3SeriesID: 77, pageWorkIDs: [], isWholeList: false
+        ))
+        #expect(!stub.withPageHeader(missing).hasCreatorByline)
     }
 
     @Test func anUnfinishedSeriesSaysNo() throws {

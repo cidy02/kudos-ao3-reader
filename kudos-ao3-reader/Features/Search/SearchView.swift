@@ -214,7 +214,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        AO3SeriesNavigationStack(path: $path) {
             content
                 // On the open/Book Duo, host the search field at the top of the leading
                 // pane instead of the full-width navigation bar so it never spans the fold.

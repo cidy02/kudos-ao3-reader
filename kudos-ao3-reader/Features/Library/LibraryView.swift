@@ -147,7 +147,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        AO3SeriesNavigationStack(path: $path) {
             Group {
                 if isSelecting && showingSelectionList {
                     DashboardRegionHost { selectList.dashboardLeadingRegion(fillsHeight: true) }

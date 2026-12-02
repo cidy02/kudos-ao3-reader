@@ -555,6 +555,21 @@ nonisolated struct AO3SeriesSummary: Identifiable, Hashable {
 }
 
 extension AO3SeriesSummary {
+    var hasCreatorByline: Bool { !creatorNames.isEmpty || !creatorIdentities.isEmpty }
+
+    func withPageHeader(_ header: AO3ParsedSeries) -> Self {
+        var shown = self
+        if shown.title == "Series \(id)", !header.title.isEmpty { shown.title = header.title }
+        if shown.workCount == nil { shown.workCount = header.partCount }
+        if shown.words == nil { shown.words = header.wordCount }
+        if shown.isComplete == nil { shown.isComplete = header.isComplete }
+        if !header.creatorIdentities.isEmpty {
+            shown.creatorIdentities = header.creatorIdentities
+            shown.creatorNames = header.creatorIdentities.map(\.displayName)
+        }
+        return shown
+    }
+
     /// Whether `username` is one of this series' creators — the gate on 1br's
     /// Edit series.
     ///
@@ -570,6 +585,53 @@ extension AO3SeriesSummary {
         return creatorIdentities.contains {
             $0.kind == .registered && $0.username?.lowercased() == username
         }
+    }
+
+    /// Builds a navigable stub for `AO3SeriesDetailView` from a work's series
+    /// title and URL (plus an optional cached series ID and snapshot figures).
+    /// `AO3SeriesDetailView` fills in the creators, counts and works when opened.
+    nonisolated static func navigationStub(
+        title: String,
+        urlString: String,
+        seriesID: Int? = nil,
+        words: Int? = nil,
+        workCount: Int? = nil,
+        isComplete: Bool? = nil
+    ) -> AO3SeriesSummary? {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return nil }
+        let resolvedID: Int?
+        if let seriesID, seriesID > 0 {
+            resolvedID = seriesID
+        } else {
+            let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedURL.isEmpty,
+               let url = URL(string: trimmedURL, relativeTo: URL(string: "https://archiveofourown.org"))?.absoluteURL,
+               trimmedURL.hasPrefix("/") || url.scheme != nil,
+               case let .series(id) = AO3Link(url).kind {
+                resolvedID = id
+            } else {
+                resolvedID = nil
+            }
+        }
+        guard let id = resolvedID,
+              let canonicalURL = URL(string: "https://archiveofourown.org/series/\(id)")
+        else { return nil }
+        return AO3SeriesSummary(
+            id: id,
+            title: trimmedTitle,
+            creatorNames: [],
+            creatorIdentities: [],
+            fandoms: [],
+            summary: "",
+            words: words,
+            workCount: workCount,
+            bookmarkCount: nil,
+            dateUpdated: "",
+            isComplete: isComplete,
+            isRestricted: false,
+            url: canonicalURL
+        )
     }
 }
 

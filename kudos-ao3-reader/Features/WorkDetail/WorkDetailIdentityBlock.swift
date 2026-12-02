@@ -3,7 +3,7 @@ import SwiftUI
 // Version E's identity block — the things the top of a work's page says before
 // it says anything else:
 //
-//   1. who this is  — fandom label and rule, Large Title, author byline
+//   1. who this is  — tappable fandom label and rule, Title 1 (28 pt), author byline
 //   2. what it is   — Home's icon-only four-symbol strip (`.strip`),
 //                     drawn by `WorkDetailView.heroSection`
 //   3. what to do   — the short Resume card's detail variant and its actions
@@ -13,14 +13,16 @@ import SwiftUI
 // warnings and status are the symbols' names now, and the chapter count is a
 // cell of the stats card (`WorkDetailStatsCard`).
 
-/// The page header for a work: its primary fandom as the kicker, the title at
-/// Large Title, and the tappable author byline underneath (board 19).
+/// The page header for a work: its tappable primary fandom kicker, the title at
+/// Title 1 (28 pt bold), and the tappable author byline underneath (`WD-E-Mix`).
 struct WorkDetailIdentityHeader: View {
     let title: String
     let authors: [String]
     let identities: [AO3AuthorIdentity]
     let fandoms: [String]
     let palette: SubjectPalette
+
+    @Environment(AppRouter.self) private var router
 
     /// The fandom the kicker names. Blank entries are skipped rather than
     /// printed as an empty accent line.
@@ -29,14 +31,19 @@ struct WorkDetailIdentityHeader: View {
     }
 
     var body: some View {
+        let primaryFandom = namedFandoms.first
         SubjectPageHeading(
-            fandomKicker: namedFandoms.first.map(FandomDisplayName.bareTitle),
+            fandomKicker: primaryFandom.map(FandomDisplayName.bareTitle),
             // The kicker names one fandom; this is the count of the ones it is
             // not naming. Every fandom is still listed in full under Tags —
             // this is the trace that says to go looking.
             fandomExtraCount: max(0, namedFandoms.count - 1),
+            onFandomTap: primaryFandom.map { fandom in
+                { router.searchAO3(.fandom, fandom) }
+            },
             title: title,
             palette: palette,
+            size: .besideArtwork,
             hasTrailing: !authors.isEmpty
         ) {
             AO3AuthorBylineView(

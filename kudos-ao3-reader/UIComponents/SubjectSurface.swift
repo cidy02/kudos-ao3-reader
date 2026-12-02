@@ -460,7 +460,7 @@ struct SubjectPageHeading<Trailing: View>: View {
     enum Size {
         /// Large Title (34pt bold) when the heading stands alone.
         case standalone
-        /// Title 1 (28pt bold) when artwork or an avatar sits beside it.
+        /// Title 1 (28pt bold) when artwork/avatar sits beside it or on condensed Work Detail (`WD-E-Mix`).
         case besideArtwork
 
         var font: Font {
@@ -473,6 +473,7 @@ struct SubjectPageHeading<Trailing: View>: View {
 
     var fandomKicker: String?
     var fandomExtraCount: Int = 0
+    var onFandomTap: (() -> Void)?
     /// Plain secondary label above the title when a subject names its kind
     /// without a caps-kicker rule (e.g. "Gift exchange" on board 45).
     var overline: String?
@@ -489,7 +490,7 @@ struct SubjectPageHeading<Trailing: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let fandomKicker, !fandomKicker.isEmpty, let palette {
-                SubjectKicker(
+                let kicker = SubjectKicker(
                     text: fandomKicker,
                     palette: palette,
                     trailingCount: fandomExtraCount,
@@ -498,6 +499,14 @@ struct SubjectPageHeading<Trailing: View>: View {
                     ruleSpacing: 6,
                     lineLimit: dynamicTypeSize.isAccessibilitySize ? 3 : 2
                 )
+                if let onFandomTap {
+                    Button(action: onFandomTap) { kicker }
+                        .buttonStyle(.plain)
+                        .layoutFreeHitTarget(action: onFandomTap)
+                        .accessibilityHint("Search this fandom on AO3")
+                } else {
+                    kicker
+                }
             } else if let overline, !overline.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(overline)
                     .font(.footnote)
@@ -552,6 +561,7 @@ extension SubjectPageHeading where Trailing == EmptyView {
     init(
         fandomKicker: String? = nil,
         fandomExtraCount: Int = 0,
+        onFandomTap: (() -> Void)? = nil,
         overline: String? = nil,
         title: String,
         subtitle: String? = nil,
@@ -562,6 +572,7 @@ extension SubjectPageHeading where Trailing == EmptyView {
         self.init(
             fandomKicker: fandomKicker,
             fandomExtraCount: fandomExtraCount,
+            onFandomTap: onFandomTap,
             overline: overline,
             title: title,
             subtitle: subtitle,

@@ -9,11 +9,10 @@ import Testing
 struct SearchBoardCopyTests {
     // MARK: - Search (`Search.dc.html`)
 
-    @Test func resultsTitleStaysOneLineExceptWhenAccessibilityTextCanWrap() {
-        #expect(SearchResultsHero.titleStaysOnOneLine("lighthouse", isAccessibilitySize: false))
-        #expect(SearchResultsHero.titleStaysOnOneLine("to the lighthouse", isAccessibilitySize: false))
-        #expect(SearchResultsHero.titleStaysOnOneLine("lighthouse", isAccessibilitySize: true))
-        #expect(!SearchResultsHero.titleStaysOnOneLine("to the lighthouse", isAccessibilitySize: true))
+    @Test func resultsTitleRestores24ptSubjectHeadingSize() {
+        // SR-App-Restyled (T-601): subject-page result titles wrap at 24 pt bold
+        // rather than clamping to one 34 pt line.
+        #expect(SearchResultsHero.subjectTitleBaseSize == 24)
     }
 
     @Test func fandomRowFormatsCompactCountsAndAccessibleLabels() {
