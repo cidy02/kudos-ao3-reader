@@ -53,10 +53,11 @@ enum SubscriptionKind: CaseIterable, Equatable {
     }
 
     /// The colour as text, a dot or a line on `page`: the board's colour where it
-    /// already reads at 4.5:1, a lighter step of it where it would not (purple on
-    /// Dark and OLED). A work uses the app's own legible accent (`accentInk`).
+    /// already reads at 4.5:1, a step of it that does where it would not (purple on
+    /// Dark and OLED). A work uses the app's accent ink, held to the same line: a
+    /// custom accent can be white.
     func ink(accentInk: Color, on page: Color) -> Color {
-        boardColour.map { $0.legible(on: page) } ?? accentInk
+        (boardColour ?? accentInk).legible(on: page)
     }
 }
 
@@ -77,88 +78,124 @@ enum SubscriptionMix {
 
 /// What the reader's own copy says about a followed work: where they are in it
 /// and its four symbols. Built from the library, never from AO3, so a row for a
-/// work that is not saved simply has none of it.
+/// work that is not saved simply has none of it. Only a copy with a book on the
+/// device or a reading history counts: a queue entry with no download says nothing
+/// about the reader.
 struct SubscriptionLibraryFacts: Equatable {
-    /// The chapter the reader is in: 0 before they start, the last posted chapter
-    /// once finished. Same rule as Library's "Ch 7 · 58%".
-    var readingChapter: Int
-    /// 0…1 through the work.
+    /// The reader has opened it (or marked it finished).
+    var hasStarted: Bool
+    /// The chapter the reader is in, counted in the copy they have: 0 before they
+    /// start, the copy's last chapter once finished, nil when the copy's chapter
+    /// count is unknown. Chapters are taken as equal in length, as Library's
+    /// "Ch 7 · 58%" does without the book's own lengths.
+    var readingChapter: Int?
+    /// 0…1 through the copy they have.
     var progress: Double
     var isFinished: Bool
+    /// Chapters in the reader's copy, and AO3's count as the library last saw it.
+    var copyChapters: Int
     var postedChapters: Int
+    /// AO3's posted count the reader has already been shown (Home's New Chapters
+    /// baseline); 0 when never baselined.
+    var seenChapters: Int
     var rating: String
     var categories: [String]
     var warnings: [String]
     var completion: WorkCompletionStatus
     var fandom: String?
-    var lastReadDate: Date?
 
     @MainActor init(work: SavedWork) {
         let posted = work.postedChapterCount
-        let progress = work.isFinished ? 1 : (work.readingProgress.map { min(max($0, 0), 1) } ?? 0)
-        postedChapters = posted
-        self.progress = progress
+        let started = work.hasStartedReading || work.isFinished
+        let copy = work.knownChapterCount > 0 ? work.knownChapterCount : posted
+        let progress = work.isFinished ? 1 : (started ? (work.readingProgress.map { min(max($0, 0), 1) } ?? 0) : 0)
+        hasStarted = started
         isFinished = work.isFinished
-        if work.isFinished {
-            readingChapter = posted
-        } else if progress > 0, posted > 0 {
-            readingChapter = ChapterBarGeometry.readingChapter(posted: posted, progress: progress, weights: nil)
-        } else {
+        copyChapters = copy
+        postedChapters = max(posted, copy)
+        seenChapters = work.knownChapterCount
+        self.progress = progress
+        if !started {
             readingChapter = 0
+        } else if copy > 0 {
+            readingChapter = work.isFinished
+                ? copy
+                : ChapterBarGeometry.readingChapter(posted: copy, progress: progress, weights: nil)
+        } else {
+            readingChapter = nil
         }
         rating = work.rating
         categories = work.workCategories
         warnings = work.workWarnings
         completion = work.completionStatus
         fandom = work.workFandoms.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        lastReadDate = work.lastReadDate
     }
 
     init(
-        readingChapter: Int, progress: Double, isFinished: Bool = false, postedChapters: Int,
+        hasStarted: Bool = true, readingChapter: Int?, progress: Double, isFinished: Bool = false,
+        copyChapters: Int, postedChapters: Int? = nil, seenChapters: Int = 0,
         rating: String = "", categories: [String] = [], warnings: [String] = [],
-        completion: WorkCompletionStatus = .unknown, fandom: String? = nil, lastReadDate: Date? = nil
+        completion: WorkCompletionStatus = .unknown, fandom: String? = nil
     ) {
+        self.hasStarted = hasStarted
         self.readingChapter = readingChapter
         self.progress = progress
         self.isFinished = isFinished
-        self.postedChapters = postedChapters
+        self.copyChapters = copyChapters
+        self.postedChapters = postedChapters ?? copyChapters
+        self.seenChapters = seenChapters
         self.rating = rating
         self.categories = categories
         self.warnings = warnings
         self.completion = completion
         self.fandom = fandom
-        self.lastReadDate = lastReadDate
     }
 
-    /// One saved copy per AO3 work: the one read most recently wins.
-    @MainActor static func index(_ works: [SavedWork]) -> [Int: SubscriptionLibraryFacts] {
-        var latest: [Int: SavedWork] = [:]
+    /// One saved copy per AO3 work, for `ids` only: the one read most recently, then
+    /// one with any reading at all, then a fixed order, so the pick never depends on
+    /// fetch order.
+    @MainActor static func index(_ works: [SavedWork], ids: Set<Int>) -> [Int: SubscriptionLibraryFacts] {
+        guard !ids.isEmpty else { return [:] }
+        var best: [Int: SavedWork] = [:]
         for work in works where !work.isPendingDeletion {
-            guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else { continue }
-            if let kept = latest[id], (kept.lastReadDate ?? .distantPast) >= (work.lastReadDate ?? .distantPast) {
-                continue
-            }
-            latest[id] = work
+            guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL), ids.contains(id),
+                  work.hasEPUB || work.hasStartedReading || work.isFinished else { continue }
+            if let kept = best[id], !isBetter(work, than: kept) { continue }
+            best[id] = work
         }
-        return latest.mapValues { SubscriptionLibraryFacts(work: $0) }
+        return best.mapValues { SubscriptionLibraryFacts(work: $0) }
     }
 
-    /// "15/20": the chapter the reader is in over the chapters posted. `posted` is
-    /// AO3's newer count when the row knows one.
+    @MainActor private static func isBetter(_ work: SavedWork, than kept: SavedWork) -> Bool {
+        let read = work.lastReadDate ?? .distantPast, keptRead = kept.lastReadDate ?? .distantPast
+        if read != keptRead { return read > keptRead }
+        if work.hasStartedReading != kept.hasStartedReading { return work.hasStartedReading }
+        return work.id.uuidString < kept.id.uuidString
+    }
+
+    private func total(_ posted: Int?) -> Int { max(posted ?? 0, postedChapters) }
+
+    /// "15/20": the chapter the reader is in over AO3's count. "—/20" when where they
+    /// are in chapters is not known.
     func gutter(posted: Int?) -> String {
-        let total = max(posted ?? 0, postedChapters)
+        let total = total(posted)
         guard total > 0 else { return "—" }
+        guard let readingChapter else { return "—/\(total)" }
         return "\(min(readingChapter, total))/\(total)"
     }
 
-    /// The fraction the row's line is filled to, against AO3's newer count when
-    /// the row knows one, so a new chapter shows as unread line.
+    /// The line's fill: how far through the copy, against AO3's newer count, so
+    /// chapters the copy does not have show as unread line.
     func railProgress(posted: Int?) -> Double {
-        if isFinished, let posted, posted > postedChapters, postedChapters > 0 {
-            return Double(postedChapters) / Double(posted)
-        }
-        return progress
+        let total = total(posted)
+        guard copyChapters > 0, total > copyChapters else { return progress }
+        return progress * Double(copyChapters) / Double(total)
+    }
+
+    /// Chapters AO3 posted after the reader was last shown its count.
+    func newSinceLooked(posted: Int?) -> Int {
+        guard seenChapters > 0 else { return 0 }
+        return max(total(posted) - seenChapters, 0)
     }
 
     var hasSymbols: Bool { !rating.isEmpty }
@@ -166,13 +203,12 @@ struct SubscriptionLibraryFacts: Equatable {
     /// The gutter in words, for VoiceOver and for large text, where the gutter is
     /// gone. Without a copy nothing is said about the reader: only AO3's count.
     static func spokenChapters(library: SubscriptionLibraryFacts?, posted: Int?) -> String {
-        guard let library else {
-            return posted.map { $0 == 1 ? "1 chapter posted" : "\($0.formatted()) chapters posted" } ?? "Chapters not known"
-        }
-        let total = max(posted ?? 0, library.postedChapters)
+        let total = max(posted ?? 0, library?.postedChapters ?? 0)
         guard total > 0 else { return "Chapters not known" }
-        if library.readingChapter == 0 { return "Not started, \(total.formatted()) posted" }
-        return "Chapter \(min(library.readingChapter, total).formatted()) of \(total.formatted())"
+        let posted = total == 1 ? "1 chapter posted" : "\(total.formatted()) chapters posted"
+        guard let library, let chapter = library.readingChapter else { return posted }
+        if chapter == 0 { return "Not started, \(total.formatted()) posted" }
+        return "Chapter \(min(chapter, total).formatted()) of \(total.formatted())"
     }
 }
 

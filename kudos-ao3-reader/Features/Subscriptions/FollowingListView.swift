@@ -98,7 +98,9 @@ struct FollowingListView: View {
     }
 
     var body: some View {
-        let library = SubscriptionLibraryFacts.index(libraryWorks)
+        let library = isWorksScope
+            ? SubscriptionLibraryFacts.index(libraryWorks, ids: Set(visible.map(\.id)))
+            : [:]
         List {
             Group {
                 if isWorksScope, let sourceNote {
@@ -241,7 +243,14 @@ struct FollowingListView: View {
         }
     }
 
+    private func isConcealed(_ work: AO3WorkSummary) -> Bool {
+        privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)
+    }
+
+    /// The confirmation names the work, so a row still under the privacy cover
+    /// cannot ask for it.
     private func askToUnfollow(_ work: AO3WorkSummary) {
+        guard !isConcealed(work) else { return }
         pendingUnfollow = work
         confirmingUnfollow = true
     }
@@ -260,23 +269,32 @@ struct FollowingListView: View {
         .concealedForPrivacy(privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)) {
             privacyGate.reveal(work)
         }
+        // Only on a revealed row: the cover is the only thing a concealed row offers.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                askToUnfollow(work)
-            } label: {
-                Label("Unfollow", systemImage: "bell.slash")
+            if !isConcealed(work) {
+                Button(role: .destructive) {
+                    askToUnfollow(work)
+                } label: {
+                    Label("Unfollow", systemImage: "bell.slash")
+                }
+                .disabled(unfollowingID != nil)
             }
-            .disabled(unfollowingID != nil)
         }
         .contextMenu {
-            Button(role: .destructive) {
-                askToUnfollow(work)
-            } label: {
-                Label("Unfollow", systemImage: "bell.slash")
+            if !isConcealed(work) {
+                Button(role: .destructive) {
+                    askToUnfollow(work)
+                } label: {
+                    Label("Unfollow", systemImage: "bell.slash")
+                }
+                .disabled(unfollowingID != nil)
             }
-            .disabled(unfollowingID != nil)
         }
-        .accessibilityAction(named: "Unfollow") { askToUnfollow(work) }
+        .accessibilityActions {
+            if !isConcealed(work) {
+                Button("Unfollow") { askToUnfollow(work) }
+            }
+        }
         .cardRow(chrome: .plain)
     }
 
@@ -516,11 +534,11 @@ struct FollowedWorkRow: View {
         return snapshot == nil ? ("Not checked yet", .quiet) : nil
     }
 
-    /// Chapters AO3 has posted that the saved copy does not have yet.
-    private var newChapters: (count: Int, latest: Int)? {
-        guard state == .stillGoing, let library, library.postedChapters > 0,
-              let latest = snapshot?.chaptersPosted, latest > library.postedChapters else { return nil }
-        return (latest - library.postedChapters, latest)
+    /// "+2 · 9 posted": chapters AO3 posted after the reader was last shown its count.
+    private var newMarker: String? {
+        guard state == .stillGoing, let library, let latest = snapshot?.chaptersPosted,
+              library.newSinceLooked(posted: latest) > 0 else { return nil }
+        return WaitingRowBoardCopy.scanBadge(posted: latest, chapter: nil, library: library)
     }
 
     var body: some View {
@@ -535,7 +553,7 @@ struct FollowedWorkRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(work.title)
                         .font(.headline)
-                        .lineLimit(isAccessibilitySize ? nil : 1)
+                        .lineLimit(isAccessibilitySize ? nil : 2)
                     if !byline.isEmpty {
                         Text(byline)
                             .font(.footnote)
@@ -599,8 +617,8 @@ struct FollowedWorkRow: View {
             ProgressView()
                 .controlSize(.small)
                 .accessibilityLabel("Unfollowing")
-        } else if state == .stillGoing, let newChapters {
-            UpdateMarker(text: "+\(newChapters.count) · Ch. \(newChapters.latest)")
+        } else if let newMarker {
+            UpdateMarker(text: newMarker)
                 .environment(\.accentInk, railColour)
         } else if state != .stillGoing {
             Button {
@@ -647,28 +665,18 @@ enum FollowingBoardCopy {
         return years == 1 ? "No new chapter in a year" : "No new chapter in \(years) years"
     }
 
-    /// "saltwindow · you finished it in July", "Avery Writes · complete, never opened".
-    static func finishedLine(
-        author: String,
-        library: SubscriptionLibraryFacts?,
-        now: Date = Date(),
-        calendar: Calendar = .current
-    ) -> String {
+    /// "saltwindow · you finished it", "Avery Writes · complete, never opened". No
+    /// month: nothing records when a work was marked finished.
+    static func finishedLine(author: String, library: SubscriptionLibraryFacts?) -> String {
         let state: String
         if let library, library.isFinished {
-            if let date = library.lastReadDate {
-                let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
-                let when = sameYear
-                    ? date.formatted(.dateTime.month(.wide))
-                    : date.formatted(.dateTime.month(.wide).year())
-                state = "you finished it in \(when)"
-            } else {
-                state = "you finished it"
-            }
-        } else if let library, library.readingChapter == 0 {
+            state = "you finished it"
+        } else if let library, !library.hasStarted {
             state = "complete, never opened"
-        } else if let library {
-            state = "complete · you're in chapter \(library.readingChapter)"
+        } else if let library, let chapter = library.readingChapter, chapter > 0 {
+            state = "complete · you're in chapter \(chapter)"
+        } else if library != nil {
+            state = "complete · started"
         } else {
             state = "complete"
         }

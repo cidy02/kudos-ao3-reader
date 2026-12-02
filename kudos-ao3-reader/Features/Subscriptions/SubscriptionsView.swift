@@ -84,11 +84,13 @@ struct SubscriptionsView: View {
         )
     }
 
-    /// Includes the selected tab so series and authors load when Following opens,
-    /// and not while the user is still on Waiting or Tidy up.
+    /// Series and authors load when Following opens on a kind that shows them or
+    /// counts them, not on Waiting, Tidy up or Following › Tags.
     private var followedListsKey: String {
-        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(reloadToken)|\(selectedTab.rawValue)"
+        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(reloadToken)|\(wantsFollowedLists)"
     }
+
+    private var wantsFollowedLists: Bool { selectedTab == .following && followingKind != .tags }
 
     private var isTagCheckActive: Bool {
         isScreenVisible && scenePhase == .active && (hostTab == nil || router.selection == hostTab)
@@ -296,7 +298,7 @@ struct SubscriptionsView: View {
                 await loadFollowing()
             }
             .task(id: followedListsKey) {
-                guard selectedTab == .following, auth.isLoggedIn else { return }
+                guard wantsFollowedLists, auth.isLoggedIn else { return }
                 await loadFollowedLists()
             }
             .sheet(isPresented: $showingLogin) { AO3LoginView() }
@@ -439,7 +441,6 @@ struct SubscriptionsView: View {
             checkedLabel: scan.latestCheckedAt.map {
                 "Checked \($0.formatted(.relative(presentation: .named)))"
             },
-            waitingCount: scan.updates.count,
             followsLine: "\(follows) \(followWord) · \(checkedFollows) checked",
             checkTitle: scan.dueCount > 0 ? "Check \(scan.dueCount)" : "Scan AO3",
             note: scan.statusNote,

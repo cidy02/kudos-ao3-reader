@@ -12,7 +12,6 @@ struct WaitingScanStatus: Equatable {
     }
 
     var checkedLabel: String?
-    var waitingCount: Int
     var followsLine: String
     var checkTitle: String
     var note: String?
@@ -57,9 +56,16 @@ struct WaitingListView: View {
         var id: Date { start }
     }
 
-    private var shown: [SubscriptionUpdate] {
+    /// The saved copy speaks for a row only when AO3 pinned the work: an author or
+    /// series notification names a work from its body, which anyone can write.
+    private static func libraryID(_ update: SubscriptionUpdate) -> Int? {
+        update.pinsTheWork ? Int(exactly: update.workID) : nil
+    }
+
+    private func shown(_ library: [Int: SubscriptionLibraryFacts]) -> [SubscriptionUpdate] {
         updates.filter {
-            !privacyGate.isHidden(remoteID: Int(clamping: $0.workID), rating: $0.rating, enabled: hideMature, mode: matureMode)
+            let rating = WaitingRow.privacyRating($0, library: Self.libraryID($0).flatMap { library[$0] })
+            return !privacyGate.isHidden(remoteID: Int(clamping: $0.workID), rating: rating, enabled: hideMature, mode: matureMode)
         }
         .sorted { $0.at > $1.at }
     }
@@ -79,9 +85,15 @@ struct WaitingListView: View {
     }
 
     var body: some View {
-        let shown = shown
-        let library = SubscriptionLibraryFacts.index(libraryWorks)
+        let library = SubscriptionLibraryFacts.index(
+            libraryWorks,
+            ids: Set(updates.compactMap(Self.libraryID) + baselines.map(\.workID))
+        )
+        let shown = shown(library)
         let mix = SubscriptionMix.counts(shown)
+        // The scan's rows have no times; a followed tag's do, so they keep their days.
+        let checked = scanStatus == nil ? [] : shown.filter { SubscriptionKind($0.source) != .tag }
+        let dated = scanStatus == nil ? shown : shown.filter { SubscriptionKind($0.source) == .tag }
         List {
             // Group so the clear row ground reaches every section's rows — it doesn't
             // propagate from the List container, only from a Group/Section/ForEach.
@@ -89,7 +101,7 @@ struct WaitingListView: View {
                 if mailSince != nil || scanStatus != nil {
                     Section {
                         VStack(alignment: .leading, spacing: 12) {
-                            summary
+                            summary(waiting: shown.count)
                             if !mix.isEmpty, scanStatus?.coldStart == nil {
                                 SubscriptionMixBar(counts: mix)
                             }
@@ -99,24 +111,21 @@ struct WaitingListView: View {
                         .listRowSeparator(.hidden)
                     }
                 }
-                if scanStatus != nil {
-                    if !shown.isEmpty {
-                        Section {
-                            SubscriptionSectionHeader(title: "Ready to read", count: shown.count)
-                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                                .listRowSeparator(.hidden)
-                            rows(shown, library: library)
-                        }
+                if !checked.isEmpty {
+                    Section {
+                        SubscriptionSectionHeader(title: "Ready to read", count: checked.count)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                            .listRowSeparator(.hidden)
+                        rows(checked, library: library)
                     }
-                } else {
-                    ForEach(days(shown)) { day in
+                }
+                ForEach(days(dated)) { day in
                         Section {
                             SubscriptionSectionHeader(title: Self.dayTitle(day.start), count: day.updates.count)
                                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                                 .listRowSeparator(.hidden)
                             rows(day.updates, library: library)
                         }
-                    }
                 }
                 if !baselines.isEmpty {
                     Section {
@@ -157,7 +166,7 @@ struct WaitingListView: View {
     }
 
     @ViewBuilder
-    private var summary: some View {
+    private func summary(waiting: Int) -> some View {
         if let scanStatus, let cold = scanStatus.coldStart {
             VStack(alignment: .leading, spacing: 12) {
                 SubscriptionsSummaryHeader(
@@ -173,7 +182,7 @@ struct WaitingListView: View {
         } else if let scanStatus {
             SubscriptionsSummaryHeader(
                 caption: scanStatus.checkedLabel,
-                headline: "\(scanStatus.waitingCount.formatted()) waiting",
+                headline: "\(waiting.formatted()) waiting",
                 detail: scanStatus.followsLine,
                 actionTitle: scanStatus.checkTitle,
                 action: onCheck,
@@ -182,7 +191,7 @@ struct WaitingListView: View {
         } else if let mailSince {
             SubscriptionsSummaryHeader(
                 caption: "From your mail · since " + mailSince.formatted(.dateTime.month(.abbreviated).year()),
-                headline: "\(updates.count.formatted()) waiting",
+                headline: "\(waiting.formatted()) waiting",
                 detail: "No requests to AO3",
                 notes: [
                     unverifiedCount > 0 ? "\(unverifiedCount.formatted()) updates couldn't be verified" : nil,
@@ -197,7 +206,7 @@ struct WaitingListView: View {
             waitingRowView(
                 update: update,
                 position: index + 1,
-                library: Int(exactly: update.workID).flatMap { library[$0] }
+                library: Self.libraryID(update).flatMap { library[$0] }
             )
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowSeparator(.hidden)
@@ -212,7 +221,7 @@ struct WaitingListView: View {
     ) -> some View {
         let isBlurred = privacyGate.isBlurred(
             remoteID: Int(clamping: update.workID),
-            rating: update.rating,
+            rating: WaitingRow.privacyRating(update, library: library),
             enabled: hideMature,
             mode: matureMode
         )
@@ -291,8 +300,8 @@ private struct WaitingBaselineRow: View {
 
     private var detail: String {
         var parts: [String] = []
-        if typeSize.isAccessibilitySize, let posted = snapshot.chaptersPosted {
-            parts.append(snapshot.chaptersTotal.map { "\(posted)/\($0)" } ?? "\(posted)/?")
+        if typeSize.isAccessibilitySize {
+            parts.append(SubscriptionLibraryFacts.spokenChapters(library: library, posted: snapshot.chaptersPosted))
         }
         if !snapshot.updatedText.isEmpty {
             parts.append("Updated \(WorkStat.displayDate(snapshot.updatedText))")
@@ -359,6 +368,13 @@ struct WaitingRow: View {
 
     private var isConfirmed: Bool { update.certainty == .confirmed }
 
+    /// The rating privacy judges a row by: the saved copy's, when the row shows its
+    /// symbols, so a newer Explicit copy is not shown under an older General mail.
+    static func privacyRating(_ update: SubscriptionUpdate, library: SubscriptionLibraryFacts?) -> String? {
+        if let rating = library?.rating, !rating.isEmpty { return rating }
+        return update.rating
+    }
+
     private var kind: SubscriptionKind { SubscriptionKind(update.source) }
 
     private var kindInk: Color { kind.ink(accentInk: accentInk, on: theme.appTheme.contentBackdrop) }
@@ -366,6 +382,14 @@ struct WaitingRow: View {
     /// The chapter number, only where a chapter can be offered at all.
     private var chapter: Int? {
         guard update.canDeepLinkToChapter, case let .newChapter(number) = update.change else { return nil }
+        return number
+    }
+
+    /// The one new chapter a check found: the scan names it only when the count
+    /// moved by one; a bigger jump leaves the number unset.
+    private var scanChapter: Int? {
+        guard case let .newChapter(number?) = update.change,
+              number == update.chaptersPosted.map(Int.init) else { return nil }
         return number
     }
 
@@ -437,7 +461,7 @@ struct WaitingRow: View {
     private var badge: String {
         // The scan read the posted count off AO3's own work page, so it may name it.
         if showsChapters, isConfirmed, let posted = update.chaptersPosted.map(Int.init) {
-            return WaitingRowBoardCopy.scanBadge(posted: posted, library: library)
+            return WaitingRowBoardCopy.scanBadge(posted: posted, chapter: scanChapter, library: library)
         }
         return WaitingRowBoardCopy.badge(for: update, chapter: chapter)
     }
@@ -580,7 +604,7 @@ struct WaitingRow: View {
     var body: some View {
         rowContent
             .concealedForPrivacy(privacyGate.isBlurred(
-                remoteID: Int(clamping: update.workID), rating: update.rating,
+                remoteID: Int(clamping: update.workID), rating: Self.privacyRating(update, library: library),
                 enabled: hideMature, mode: matureMode
             )) {
                 privacyGate.reveal(remoteID: Int(clamping: update.workID))
@@ -666,23 +690,26 @@ enum WaitingRowBoardCopy {
     }
 
     /// The boards' line for a followed work the reader has a copy of: "Not started
-    /// · 11 posted", "4 new since you looked". Nil without a copy (the reader may
-    /// have read it elsewhere), without AO3's count, or when nothing is ahead of them.
+    /// · 11 posted", "4 new since you looked" (chapters posted after the reader was
+    /// last shown the count), else "3 chapters ahead". Nil without a copy (the reader
+    /// may have read it elsewhere), without AO3's count, or with nothing to say.
     static func readingLine(library: SubscriptionLibraryFacts?, posted: Int?) -> String? {
         guard let library, let posted, posted > 0 else { return nil }
-        guard library.readingChapter > 0 else { return "Not started · \(posted.formatted()) posted" }
-        let ahead = posted - library.readingChapter
-        guard ahead > 0 else { return nil }
-        return "\(ahead.formatted()) new since you looked"
+        guard library.hasStarted else { return "Not started · \(posted.formatted()) posted" }
+        let new = library.newSinceLooked(posted: posted)
+        if new > 0 { return "\(new.formatted()) new since you looked" }
+        guard let chapter = library.readingChapter, posted > chapter else { return nil }
+        let ahead = posted - chapter
+        return ahead == 1 ? "1 chapter ahead" : "\(ahead.formatted()) chapters ahead"
     }
 
-    /// A checked work's marker: "+1 · Ch. 4" when the reader's copy shows how many
-    /// are new, "Ch. 16" when only AO3's count is known.
-    static func scanBadge(posted: Int, library: SubscriptionLibraryFacts?) -> String {
-        if let library, library.postedChapters > 0, posted > library.postedChapters {
-            return "+\(posted - library.postedChapters) · Ch. \(posted)"
-        }
-        return "Ch. \(posted)"
+    /// A checked work's marker: "+2 · Ch. 9" or "+2 · 9 posted" when the reader's
+    /// copy shows how many are new, "Ch. 9" or "9 posted" when only AO3's count is
+    /// known. "Ch." only when the check found exactly one new chapter.
+    static func scanBadge(posted: Int, chapter: Int?, library: SubscriptionLibraryFacts?) -> String {
+        let place = chapter.map { "Ch. \($0)" } ?? "\(posted.formatted()) posted"
+        let new = library?.newSinceLooked(posted: posted) ?? 0
+        return new > 0 ? "+\(new) · \(place)" : place
     }
 
     static func showsAuthorInMetadata(for update: SubscriptionUpdate) -> Bool {

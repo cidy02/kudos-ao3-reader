@@ -941,9 +941,20 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let visibleRows = Array(visibleEntries.prefix(limit))
         // Owner, canvas 2026-11-08: "update this section to look like subscriptions do
         // now" — when Kudos knows what changed, the newest updates in Waiting's own rows.
-        let updates = recentSubscriptionUpdates
+        let candidates = recentSubscriptionUpdates
+        let libraryFacts = SubscriptionLibraryFacts.index(
+            works, ids: Set(candidates.compactMap { $0.pinsTheWork ? Int(exactly: $0.workID) : nil })
+        )
+        // A row shows its saved copy's symbols, so Hide judges it by that copy's rating too.
+        let updates = candidates.filter { update in
+            let facts = update.pinsTheWork ? Int(exactly: update.workID).flatMap { libraryFacts[$0] } : nil
+            return !gate.isHidden(
+                remoteID: Int(clamping: update.workID),
+                rating: WaitingRow.privacyRating(update, library: facts),
+                enabled: hideMature, mode: matureMode
+            )
+        }
         let updateRows = Array(updates.prefix(limit))
-        let libraryFacts = updateRows.isEmpty ? [:] : SubscriptionLibraryFacts.index(works)
 
         return VStack(alignment: .leading, spacing: 4) {
             SectionRuleHeader(
@@ -976,7 +987,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             update: update,
                             position: index + 1,
                             showsPosition: false,
-                            library: Int(exactly: update.workID).flatMap { libraryFacts[$0] }
+                            // The saved copy speaks only for a work AO3 pinned.
+                            library: update.pinsTheWork ? Int(exactly: update.workID).flatMap { libraryFacts[$0] } : nil
                         )
                         .padding(.horizontal, 16)
                         .contentShape(Rectangle())
