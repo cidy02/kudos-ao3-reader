@@ -137,7 +137,6 @@ struct QueueSourcesSheet: View {
                     Section("Searches") {
                         ForEach(queue.savedSearchLinks) { link in
                             sourceRow(link, kind: .savedSearch)
-                                .appThemedRows()
                         }
                     }
                 }
@@ -147,7 +146,6 @@ struct QueueSourcesSheet: View {
                         ForEach(queue.authorAndSeriesSources) { link in
                             if let kind = link.knownSourceKind {
                                 sourceRow(link, kind: kind)
-                                    .appThemedRows()
                             }
                         }
                     }
@@ -157,7 +155,6 @@ struct QueueSourcesSheet: View {
                     Section("Tags") {
                         ForEach(queue.tagSources) { link in
                             sourceRow(link, kind: .tag)
-                                .appThemedRows()
                         }
                     }
                 }
@@ -193,6 +190,7 @@ struct QueueSourcesSheet: View {
                     .foregroundStyle(.secondaryInk)
                 }
             }
+            .tracksListSwipes()
             #if os(iOS)
             .listStyle(.insetGrouped)
             #else
@@ -319,5 +317,6 @@ struct QueueSourcesSheet: View {
                 Label("Remove Source", systemImage: "trash")
             }
         }
+        .groupedSwipeLiftRow(fill: theme.appTheme.appElevatedBackground)
     }
 }

@@ -258,7 +258,6 @@ struct ChapterEditorNotesSheet: View {
                             storyNoteRow(note)
                         }
                     }
-                    .listRowBackground(appTheme.appElevatedBackground)
                 }
             }
 
@@ -268,6 +267,7 @@ struct ChapterEditorNotesSheet: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
         }
+        .tracksListSwipes()
         .scrollContentBackground(appTheme.appBaseBackground == nil ? .automatic : .hidden)
     }
 
@@ -352,6 +352,7 @@ struct ChapterEditorNotesSheet: View {
                 Label("Delete", systemImage: "trash")
             }
         }
+        .groupedSwipeLiftRow(fill: appTheme.appElevatedBackground)
     }
 
     private var newStoryNoteSheet: some View {
@@ -478,9 +479,9 @@ extension ChapterEditorNotesSheet {
                         "Notes and TK markers stay on this \(ThisDevice.name) and never go to AO3."
                     )
                 }
-                .listRowBackground(appTheme.appElevatedBackground)
             }
         }
+        .tracksListSwipes()
         .scrollContentBackground(appTheme.appBaseBackground == nil ? .automatic : .hidden)
     }
 
@@ -538,6 +539,7 @@ extension ChapterEditorNotesSheet {
                 Label("Delete", systemImage: "trash")
             }
         }
+        .groupedSwipeLiftRow(fill: appTheme.appElevatedBackground)
     }
 
     @ViewBuilder
