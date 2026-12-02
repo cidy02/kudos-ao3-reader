@@ -85,6 +85,7 @@ private struct LibraryWorkSwipeActions: ViewModifier {
     @Binding var pendingRemoval: PendingLibraryRemoval?
 
     @Environment(\.modelContext) private var context
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
@@ -160,7 +161,8 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                             if PreservedWorkService.shouldConfirmDelete(work, settingOn: confirmBeforeDelete) {
                                 pendingDelete = work
                             } else {
-                                PreservedWorkService.softDelete(work, in: context)
+                                let outcome = WorkActionUndo.softDelete(work, in: context)
+                                toastCenter?.show(outcome, in: context)
                                 Haptics.deleted()
                             }
                         } label: {
@@ -177,6 +179,7 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
     @Binding var pendingRemoval: PendingLibraryRemoval?
 
     @Environment(\.modelContext) private var context
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
 
@@ -229,7 +232,8 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
                     guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else {
                         return
                     }
-                    PreservedWorkService.softDelete(work, in: context)
+                    let outcome = WorkActionUndo.softDelete(work, in: context)
+                    toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
                 }
             )
@@ -253,7 +257,8 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
                     if removal.fromHistory {
                         WorkLifecycle.removeFromHistory(removal.work, in: context)
                     } else {
-                        ReadingQueueService.removeFromAllQueues(removal.work, in: context)
+                        let outcome = WorkActionUndo.removeFromAllQueues(removal.work, in: context)
+                        toastCenter?.show(outcome, in: context)
                     }
                 }
             )

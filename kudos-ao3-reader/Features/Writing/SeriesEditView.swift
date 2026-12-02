@@ -479,17 +479,17 @@ struct SeriesReorderView: View {
                 Text(SeriesRemoveWorksView.title(row, concealed: concealed))
                     .font(.system(size: workTitleSize, weight: .medium))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                if let metadata = SeriesRemoveWorksView.displayMetadataText(for: row) {
+                if let metadata = SeriesRemoveWorksView.displayMetadataText(for: row, concealed: concealed) {
                     Text(metadata).font(.system(size: footnoteSize)).foregroundStyle(.secondaryInk)
                 }
             }
             Spacer(minLength: 0)
-            if concealed, let id = row.sourceWorkID {
-                Button { gate.reveal(remoteID: id) } label: { MatureRevealCapsule() }
+            if concealed {
+                Button { gate.reveal(row) } label: { MatureRevealCapsule() }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Reveal hidden mature work")
             }
-            if row.isDraft {
+            if !concealed, row.isDraft {
                 SubjectChip(text: "Draft", style: .neutral, palette: accountPalette)
             }
         }
@@ -497,7 +497,8 @@ struct SeriesReorderView: View {
         // Reads what the row shows: "Untitled work" for an empty title, and
         // the Draft chip, which was drawn but never spoken.
         .accessibilityLabel("\(index). \(SeriesRemoveWorksView.title(row, concealed: concealed))"
-            + (row.isDraft ? ", Draft" : "") + (SeriesRemoveWorksView.displayMetadataText(for: row).map { ", \($0)" } ?? ""))
+            + (!concealed && row.isDraft ? ", Draft" : "")
+            + (SeriesRemoveWorksView.displayMetadataText(for: row, concealed: concealed).map { ", \($0)" } ?? ""))
     }
 
     private func save() {
@@ -604,43 +605,47 @@ struct SeriesRemoveWorksView: View {
         .subjectScreenWash(title: "Remove Works", palette: palette)
         .hidesFloatingTabBarInEditor()
         .onAppear { if openedGeneration == nil { openedGeneration = auth.sessionGeneration } }
+        // `presenting:` passes the staged row into the action because SwiftUI
+        // runs the dismissal setter (`removing = nil`) before the button action.
         .alert(
             "Remove “\(Self.title(removing, concealed: isConcealed(removing)))” from \(seriesTitle)?",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
-        ) {
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            presenting: removing
+        ) { target in
             Button("Remove from Series", role: .destructive) {
-                if let removing { remove(removing) }
+                remove(target)
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text("The work stays posted on AO3.")
         }
     }
 
     private func row(_ row: AO3SeriesWorkRow) -> some View {
-        HStack(spacing: 12) {
+        let concealed = isConcealed(row)
+        return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 // Whole at the accessibility sizes, as Android's.
-                Text(Self.title(row, concealed: isConcealed(row)))
+                Text(Self.title(row, concealed: concealed))
                     .font(.system(size: workTitleSize, weight: .medium))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                if let metadata = SeriesRemoveWorksView.displayMetadataText(for: row) {
+                if let metadata = SeriesRemoveWorksView.displayMetadataText(for: row, concealed: concealed) {
                     Text(metadata).font(.system(size: footnoteSize)).foregroundStyle(.secondaryInk)
                 }
             }
             Spacer(minLength: 0)
-            if isConcealed(row), let id = row.sourceWorkID {
-                Button { gate.reveal(remoteID: id) } label: { MatureRevealCapsule() }
+            if concealed {
+                Button { gate.reveal(row) } label: { MatureRevealCapsule() }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Reveal hidden mature work")
             }
-            if row.isDraft { SubjectChip(text: "Draft", style: .neutral, palette: palette) }
+            if !concealed, row.isDraft { SubjectChip(text: "Draft", style: .neutral, palette: palette) }
             if rows.count > 1 {
                 Button { removing = row } label: {
                     Image(systemName: "minus.circle.fill").foregroundStyle(.red)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("Remove \(Self.title(row, concealed: isConcealed(row))) from the series")
+                .accessibilityLabel("Remove \(Self.title(row, concealed: concealed)) from the series")
             }
         }
         .padding(.horizontal, 14)
@@ -683,7 +688,9 @@ struct SeriesRemoveWorksView: View {
     }
 
     /// Formats `AO3SeriesWorkRow`'s blurb words and date for display (`Models/` is unchanged).
-    static func displayMetadataText(for row: AO3SeriesWorkRow) -> String? {
+    /// Returns nil while the row is concealed so word count and date never leak before reveal.
+    static func displayMetadataText(for row: AO3SeriesWorkRow, concealed: Bool = false) -> String? {
+        guard !concealed else { return nil }
         var parts: [String] = []
         if let words = row.words { parts.append("\(words.formatted()) \(words == 1 ? "word" : "words")") }
         if !row.dateText.isEmpty { parts.append(WorkStat.displayDate(row.dateText)) }

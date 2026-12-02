@@ -782,7 +782,7 @@ nonisolated struct AO3SeriesWorkRow: Equatable, Identifiable, Sendable {
 
     var id: Int { serialWorkID }
 
-    var isAdult: Bool { rating == "Mature" || rating == "Explicit" }
+    var isAdult: Bool { MatureContentRating.isAdult(rating) }
 
     /// 1br's "4,200 words · 12 Jan 2023"; nil when no blurb matched. The date
     /// is the blurb's own, unlabelled as AO3 prints it: it is the last update,
@@ -797,15 +797,29 @@ nonisolated struct AO3SeriesWorkRow: Equatable, Identifiable, Sendable {
     /// Joins the series page's blurbs (already parsed by the series screen)
     /// onto the manage page's rows. The manage page links no works
     /// (`series/_series_order.html.erb` prints a bare title), so rows match by
-    /// title in reading order. `series#show` lists posted works only, so a
-    /// draft stays bare. Only display fields are set — never `workID`, which
-    /// the reorder write would then trust.
+    /// unique title only — duplicate titles on either side stay unmatched so an
+    /// ambiguous blurb cannot mark a concealed work safe. `series#show` lists
+    /// posted works only, so a draft stays bare. Only display fields are set —
+    /// never `workID`, which the reorder write would then trust.
     static func attachingBlurbs(_ works: [AO3WorkSummary], to rows: [AO3SeriesWorkRow]) -> [AO3SeriesWorkRow] {
-        var remaining = works
+        let nonDraftRowCounts = Dictionary(
+            rows.lazy.filter { !$0.isDraft }.map { ($0.title, 1) },
+            uniquingKeysWith: +
+        )
+        let workTitleCounts = Dictionary(
+            works.lazy.map { ($0.title, 1) },
+            uniquingKeysWith: +
+        )
+        var worksByUniqueTitle: [String: AO3WorkSummary] = [:]
+        for work in works where workTitleCounts[work.title] == 1 {
+            worksByUniqueTitle[work.title] = work
+        }
         return rows.sorted { $0.position < $1.position }.map { row in
             var row = row
-            guard !row.isDraft, let index = remaining.firstIndex(where: { $0.title == row.title }) else { return row }
-            let work = remaining.remove(at: index)
+            guard !row.isDraft,
+                  nonDraftRowCounts[row.title] == 1,
+                  let work = worksByUniqueTitle[row.title]
+            else { return row }
             row.words = work.words
             row.dateText = work.dateUpdated
             row.rating = work.rating

@@ -69,6 +69,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @Environment(ThemeManager.self) private var themeManager
     @Environment(AO3AuthService.self) var auth
     @Environment(DownloadQueue.self) private var downloadQueue
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @Environment(\.queueMembershipOrigin) private var queueOrigin
     @Query(sort: \Tag.name) var allTags: [Tag]
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }) private var allWorks: [SavedWork]
@@ -787,7 +788,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     private func deleteFromLibrary(_ work: SavedWork) {
-        PreservedWorkService.softDelete(work, in: context)
+        let outcome = WorkActionUndo.softDelete(work, in: context)
+        toastCenter?.show(outcome, in: context)
         Haptics.deleted()
         dismiss()
     }
@@ -1241,9 +1243,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         guard let work = localWork else { return }
         queueNotice = nil
         loadError = nil
-        ReadingQueueService.removeFromQueueAndDeleteIfQueueOnly(
+        let outcome = WorkActionUndo.removeFromQueue(
             work,
             from: ReadingQueueService.ensureSavedForLaterQueue(in: context),
+            deleteIfQueueOnly: true,
             in: context
         )
         let canShowRemote = remote != nil
@@ -1254,6 +1257,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         ) {
         case .keepLocal:
             queueNotice = "Removed from Want to Read."
+            toastCenter?.show(outcome, in: context) {
+                queueNotice = nil
+            }
         case .showRemote:
             // Prefer the original remote payload; otherwise rebuild a blurb from
             // the local fields so the page doesn't slam shut on Library opens.
@@ -1265,9 +1271,16 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 ? "Removed from Want to Read. Offline copy is in Recently Deleted "
                     + "for \(PreservedWorkService.recoveryWindowText)."
                 : "Removed from Want to Read."
+            toastCenter?.show(outcome, in: context) {
+                if work.modelContext != nil, !work.isPendingDeletion {
+                    localWork = work
+                }
+                queueNotice = nil
+            }
         case .dismiss:
             // No AO3 identity and the local record is soft-deleted — nothing left
             // to display without mutating a hidden row.
+            toastCenter?.show(outcome, in: context)
             dismiss()
         }
     }
