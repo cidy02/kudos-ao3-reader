@@ -187,10 +187,17 @@ struct SyncFolderOnboardingView: View {
                 Text("Don’t Remind Me Again")
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
         } else {
-            Button("Don’t Remind Me Again") {
+            // Footnote-sized text, but a 44 pt target.
+            Button {
                 dismiss(.dontRemindAgain)
+            } label: {
+                Text("Don’t Remind Me Again")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
         }
     }

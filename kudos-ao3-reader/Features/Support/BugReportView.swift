@@ -120,32 +120,43 @@ struct BugReportView: View {
     private var screenshotSection: some View {
         #if os(iOS)
         if let screenshot {
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-            layout {
-                Image(uiImage: screenshot)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 46, height: 92)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(.quaternary, lineWidth: 0.5)
-                    )
-                    .opacity(includeScreenshot ? 1 : 0.45)
-                    .accessibilityLabel("Attached screenshot preview")
+            VStack(alignment: .leading, spacing: 6) {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+                layout {
+                    Image(uiImage: screenshot)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 46, height: 92)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(.quaternary, lineWidth: 0.5)
+                        )
+                        .opacity(includeScreenshot ? 1 : 0.45)
+                        .accessibilityLabel("Attached screenshot preview")
 
-                Toggle(isOn: $includeScreenshot) {
-                    Text("Include a screenshot")
-                        .fixedSize(horizontal: false, vertical: true)
+                    Toggle(isOn: $includeScreenshot) {
+                        Text("Include a screenshot")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accentFill()
                 }
-                .accentFill()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(themeManager.appTheme.cardSurface, in: cardShape)
+
+                // The toggle must not read as an attachment: the issue only says "added separately".
+                if includeScreenshot {
+                    Text("GitHub can't add the screenshot for you. Save it, then drag or paste it into the issue.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(themeManager.appTheme.cardSurface, in: cardShape)
         }
         #endif
     }
@@ -166,6 +177,13 @@ struct BugReportView: View {
             .background(themeManager.appTheme.cardSurface, in: cardShape)
 
             Text(BugReportBoardCopy.privacyText)
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+
+            // The shake path never passes About's disclaimer, so it is said here too.
+            Text("The AO3 team can't help with Kudos, so please don't contact them about it.")
                 .font(.footnote)
                 .foregroundStyle(.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
@@ -221,6 +239,8 @@ struct BugReportView: View {
                     Text("Browse Existing Issues")
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
             }
             #if os(iOS)
@@ -232,6 +252,8 @@ struct BugReportView: View {
                     Text("Save Screenshot")
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
             }
             #endif
