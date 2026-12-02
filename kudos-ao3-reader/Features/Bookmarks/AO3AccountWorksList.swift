@@ -132,6 +132,7 @@ struct AO3AccountWorksList: View {
     var originKicker: String = "AO3 Account"
 
     @Environment(AO3AuthService.self) private var auth
+    @Environment(AppRouter.self) private var router
     @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var theme
     @AppStorage("hideMatureContent") private var hideMature = true
@@ -256,6 +257,23 @@ struct AO3AccountWorksList: View {
         }
     }
 
+    /// The AO3 page for Marked for Later, Bookmarks, and History (board
+    /// `AO3-Lists.dc.html`: "Open on AO3"). Subscriptions (independent tabs and
+    /// pagination) and collection works are excluded.
+    static func openOnAO3URL(
+        kind: Kind,
+        username: String?,
+        page: Int
+    ) -> URL? {
+        guard let username else { return nil }
+        switch kind {
+        case .markedForLater, .bookmarks, .history:
+            return kind.url(username: username, page: max(1, page))
+        case .subscriptions, .collection:
+            return nil
+        }
+    }
+
     /// Pair before applying privacy so a sparse subscription cannot replace its
     /// hidden local twin and briefly expose the title.
     private var visibleEntries: [CanonicalWork] {
@@ -286,11 +304,18 @@ struct AO3AccountWorksList: View {
                 // Series, Authors and Tags are not this page: its filter and menu act on Works.
                 let hasWorks = auth.isLoggedIn && phase == .loaded && !works.isEmpty
                     && (kind != .subscriptions || subscriptionsTab == .ao3(.works))
-                if hasMature || hasWorks {
+                let ao3ListURL = auth.isLoggedIn
+                    ? Self.openOnAO3URL(
+                        kind: kind,
+                        username: auth.username,
+                        page: currentPage
+                    )
+                    : nil
+                if hasMature || hasWorks || ao3ListURL != nil {
                     // Matches the pattern already established in LibraryView.swift's
                     // dashboard toolbar. WorkListMoreMenu's own gate widened to
-                    // `hasWorks || hasMature` — Privacy now lives inside it, so it
-                    // needs a home even with nothing loaded yet.
+                    // `hasWorks || hasMature || ao3ListURL != nil` — Privacy and
+                    // Open on AO3 live inside it, so it needs a home even when empty.
                     ActionToolbar(items: [
                         hasWorks
                             ? AnyView(FilterButton(filtersActive: filters.hasActiveFilters,
@@ -322,6 +347,16 @@ struct AO3AccountWorksList: View {
                                     } label: {
                                         Label("Clear History", systemImage: "trash")
                                     }
+                                }
+                            }
+                            if let ao3ListURL {
+                                if hasMature || hasWorks {
+                                    Divider()
+                                }
+                                Button {
+                                    router.open(ao3ListURL)
+                                } label: {
+                                    Label("Open on AO3", systemImage: "safari")
                                 }
                             }
                         })
