@@ -1,17 +1,28 @@
+import SwiftData
 import SwiftUI
 
 /// Header facts for Waiting when the scan, not mail, is the source.
 struct WaitingScanStatus: Equatable {
+    /// The first look at every follow, still under way (board Subs-Cold): the
+    /// header counts follows and how many are checked, not what is waiting.
+    struct ColdStart: Equatable {
+        var account: String?
+        var follows: Int
+        var checked: Int
+    }
+
     var checkedLabel: String?
     var waitingCount: Int
     var followsLine: String
     var checkTitle: String
     var note: String?
+    var coldStart: ColdStart?
 }
 
-/// The Subscriptions "Waiting" list: what changed, grouped by day, down a 40pt
-/// gutter and a 14pt progress rail. Renders what it is handed; the caller owns
-/// fetching.
+/// The Subscriptions "Waiting" list (boards Subs-Main, Subs-MainMail): a summary,
+/// the mix of what is waiting, then the rows — under "Ready to read" when the scan is
+/// the source (it has no times), by day when mail or followed tags are. Renders what
+/// it is handed; the caller owns fetching.
 ///
 /// A `.workOnly` update is a quieter row, not a lesser one: it says the work
 /// updated and nothing more. Every chapter claim goes through
@@ -19,8 +30,8 @@ struct WaitingScanStatus: Equatable {
 /// reaches the screen.
 struct WaitingListView: View {
     let updates: [SubscriptionUpdate]
-    /// Scanning has no event times, so the gutter counts places instead of
-    /// showing a clock.
+    /// Scanning has no event times, so its rows show the chapter the reader is in
+    /// over the chapters posted instead of a clock.
     var showsPosition = false
     /// A parent with more specific source state can supply its own honest empty view.
     var showsEmptyState = true
@@ -38,6 +49,7 @@ struct WaitingListView: View {
     @Environment(PrivacyGate.self) private var privacyGate
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
+    @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }) private var libraryWorks: [SavedWork]
 
     private struct Day: Identifiable {
         let start: Date
@@ -45,49 +57,82 @@ struct WaitingListView: View {
         var id: Date { start }
     }
 
-    private var days: [Day] {
-        let calendar = Calendar.current
-        let shown = updates.filter {
+    private var shown: [SubscriptionUpdate] {
+        updates.filter {
             !privacyGate.isHidden(remoteID: Int(clamping: $0.workID), rating: $0.rating, enabled: hideMature, mode: matureMode)
         }
-        return Dictionary(grouping: shown.sorted { $0.at > $1.at }) { calendar.startOfDay(for: $0.at) }
+        .sorted { $0.at > $1.at }
+    }
+
+    private func days(_ shown: [SubscriptionUpdate]) -> [Day] {
+        let calendar = Calendar.current
+        return Dictionary(grouping: shown) { calendar.startOfDay(for: $0.at) }
             .map { Day(start: $0.key, updates: $0.value) }
             .sorted { $0.start > $1.start }
     }
 
+    private static func dayTitle(_ start: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(start) { return "Today" }
+        if calendar.isDateInYesterday(start) { return "Yesterday" }
+        return WorkStat.displayDate(start)
+    }
+
     var body: some View {
+        let shown = shown
+        let library = SubscriptionLibraryFacts.index(libraryWorks)
+        let mix = SubscriptionMix.counts(shown)
         List {
-            // Group so .appThemedRows() reaches every section's rows — it doesn't
+            // Group so the clear row ground reaches every section's rows — it doesn't
             // propagate from the List container, only from a Group/Section/ForEach.
             Group {
-                if let mailSince {
+                if mailSince != nil || scanStatus != nil {
                     Section {
-                        WaitingMailHeader(
-                            since: mailSince,
-                            updateCount: updates.count,
-                            unverifiedCount: unverifiedCount,
-                            refreshError: refreshError
-                        )
+                        VStack(alignment: .leading, spacing: 12) {
+                            summary
+                            if !mix.isEmpty, scanStatus?.coldStart == nil {
+                                SubscriptionMixBar(counts: mix)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                         .listRowSeparator(.hidden)
                     }
                 }
-                if let scanStatus {
+                if scanStatus != nil {
+                    if !shown.isEmpty {
+                        Section {
+                            SubscriptionSectionHeader(title: "Ready to read", count: shown.count)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                                .listRowSeparator(.hidden)
+                            rows(shown, library: library)
+                        }
+                    }
+                } else {
+                    ForEach(days(shown)) { day in
+                        Section {
+                            SubscriptionSectionHeader(title: Self.dayTitle(day.start), count: day.updates.count)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                                .listRowSeparator(.hidden)
+                            rows(day.updates, library: library)
+                        }
+                    }
+                }
+                if !baselines.isEmpty {
                     Section {
-                        WaitingScanHeader(status: scanStatus, onCheck: onCheck)
+                        SubscriptionSectionHeader(title: "Following", count: baselines.count)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                             .listRowSeparator(.hidden)
                         if let alphabeticalNote {
                             Text(alphabeticalNote)
                                 .font(.footnote)
                                 .foregroundStyle(.secondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
                                 .listRowSeparator(.hidden)
                         }
-                    }
-                }
-                if !baselines.isEmpty {
-                    Section {
                         ForEach(baselines) { snapshot in
-                            WaitingBaselineRow(snapshot: snapshot)
+                            WaitingBaselineRow(snapshot: snapshot, library: library[snapshot.workID])
                                 // A scan snapshot carries no rating.
                                 .concealedForPrivacy(privacyGate.isBlurred(
                                     remoteID: snapshot.workID, rating: nil,
@@ -95,52 +140,75 @@ struct WaitingListView: View {
                                 )) {
                                     privacyGate.reveal(remoteID: snapshot.workID)
                                 }
+                                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                                .listRowSeparator(.hidden)
                         }
-                    } header: {
-                        Text("By updated date")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .textCase(nil)
-                    }
-                }
-                ForEach(days) { day in
-                    Section {
-                        ForEach(Array(day.updates.enumerated()), id: \.element.id) { index, update in
-                            waitingRowView(
-                                update: update,
-                                position: index + 1,
-                                isFirst: index == 0,
-                                isLast: index == day.updates.count - 1
-                            )
-                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                            .listRowSeparator(.hidden)
-                        }
-                    } header: {
-                        WaitingDayHeader(start: day.start, count: day.updates.count)
                     }
                 }
             }
-            .appThemedRows()
+            .listRowBackground(Color.clear)
         }
-        .listStyle(.plain)
-        .appThemedScroll()
+        .cardList()
         .overlay {
             if showsEmptyState, updates.isEmpty {
                 ContentUnavailableView("Nothing waiting", systemImage: "tray")
             }
         }
-        .navigationTitle("Waiting")
-        #if !os(macOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
+    }
+
+    @ViewBuilder
+    private var summary: some View {
+        if let scanStatus, let cold = scanStatus.coldStart {
+            VStack(alignment: .leading, spacing: 12) {
+                SubscriptionsSummaryHeader(
+                    caption: cold.account.map { "Signed in as \($0)" },
+                    headline: cold.follows == 1 ? "1 follow" : "\(cold.follows.formatted()) follows",
+                    detail: "\(cold.checked.formatted()) checked · \(max(cold.follows - cold.checked, 0).formatted()) to go",
+                    actionTitle: scanStatus.checkTitle,
+                    action: onCheck,
+                    notes: [scanStatus.note].compactMap { $0 }
+                )
+                SubscriptionCheckBar(checked: cold.checked, total: cold.follows)
+            }
+        } else if let scanStatus {
+            SubscriptionsSummaryHeader(
+                caption: scanStatus.checkedLabel,
+                headline: "\(scanStatus.waitingCount.formatted()) waiting",
+                detail: scanStatus.followsLine,
+                actionTitle: scanStatus.checkTitle,
+                action: onCheck,
+                notes: [scanStatus.note].compactMap { $0 }
+            )
+        } else if let mailSince {
+            SubscriptionsSummaryHeader(
+                caption: "From your mail · since " + mailSince.formatted(.dateTime.month(.abbreviated).year()),
+                headline: "\(updates.count.formatted()) waiting",
+                detail: "No requests to AO3",
+                notes: [
+                    unverifiedCount > 0 ? "\(unverifiedCount.formatted()) updates couldn't be verified" : nil,
+                    refreshError
+                ].compactMap { $0 }
+            )
+        }
+    }
+
+    private func rows(_ updates: [SubscriptionUpdate], library: [Int: SubscriptionLibraryFacts]) -> some View {
+        ForEach(Array(updates.enumerated()), id: \.element.id) { index, update in
+            waitingRowView(
+                update: update,
+                position: index + 1,
+                library: Int(exactly: update.workID).flatMap { library[$0] }
+            )
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+            .listRowSeparator(.hidden)
+        }
     }
 
     @ViewBuilder
     private func waitingRowView(
         update: SubscriptionUpdate,
         position: Int,
-        isFirst: Bool,
-        isLast: Bool
+        library: SubscriptionLibraryFacts?
     ) -> some View {
         let isBlurred = privacyGate.isBlurred(
             remoteID: Int(clamping: update.workID),
@@ -152,8 +220,7 @@ struct WaitingListView: View {
             update: update,
             position: position,
             showsPosition: showsPosition,
-            isFirst: isFirst,
-            isLast: isLast
+            library: library
         )
         if let tagRequest = update.source.tagWorksRequest, !isBlurred {
             NavigationLink(value: tagRequest) {
@@ -170,156 +237,68 @@ struct WaitingListView: View {
     }
 }
 
-private struct WaitingScanHeader: View {
-    let status: WaitingScanStatus
-    var onCheck: (() -> Void)?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 8) {
-                if let checkedLabel = status.checkedLabel {
-                    Text(checkedLabel)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondaryInk)
-                }
-
-                Text("\(status.waitingCount.formatted()) waiting")
-                    .font(.largeTitle.bold())
-
-                Text(status.followsLine)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondaryInk)
-
-                if let note = status.note {
-                    Text(note)
-                        .font(.footnote)
-                        .foregroundStyle(.secondaryInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityElement(children: .combine)
-
-            Button(status.checkTitle) { onCheck?() }
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(onCheck == nil)
-        }
-        .padding(.vertical, 8)
-    }
-}
-
+/// A follow the scan has looked at once (board Subs-Cold): where the reader is
+/// in it, and AO3's updated date. Not a claim that anything is new.
 private struct WaitingBaselineRow: View {
     let snapshot: SubscriptionScanSnapshot
+    let library: SubscriptionLibraryFacts?
+
+    @Environment(ThemeManager.self) private var theme
+    @Environment(\.accentInk) private var accentInk
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var gutter: String {
+        if let library { return library.gutter(posted: snapshot.chaptersPosted) }
+        return snapshot.chaptersPosted.map { "—/\($0)" } ?? "—"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(snapshot.title.isEmpty ? "Work #\(snapshot.workID)" : snapshot.title)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
-            if !snapshot.author.isEmpty {
-                Text(snapshot.author)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondaryInk)
+        HStack(alignment: .top, spacing: 10) {
+            if !typeSize.isAccessibilitySize {
+                SubscriptionGutterText(
+                    text: gutter,
+                    spoken: SubscriptionLibraryFacts.spokenChapters(library: library, posted: snapshot.chaptersPosted)
+                )
             }
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(.secondaryInk)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(snapshot.title.isEmpty ? "Work #\(snapshot.workID)" : snapshot.title)
+                    .font(.headline)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                if !snapshot.author.isEmpty {
+                    Text(snapshot.author)
+                        .font(.footnote)
+                        .foregroundStyle(.secondaryInk)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                }
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.leading, 24)
+            .background(alignment: .leading) {
+                SubscriptionProgressRail(
+                    progress: library?.railProgress(posted: snapshot.chaptersPosted) ?? 0,
+                    colour: SubscriptionKind.work.ink(accentInk: accentInk, on: theme.appTheme.contentBackdrop)
+                )
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
 
     private var detail: String {
         var parts: [String] = []
-        if let posted = snapshot.chaptersPosted {
-            if let total = snapshot.chaptersTotal {
-                parts.append("\(posted)/\(total)")
-            } else {
-                parts.append("\(posted)/?")
-            }
+        if typeSize.isAccessibilitySize, let posted = snapshot.chaptersPosted {
+            parts.append(snapshot.chaptersTotal.map { "\(posted)/\($0)" } ?? "\(posted)/?")
         }
         if !snapshot.updatedText.isEmpty {
             parts.append("Updated \(WorkStat.displayDate(snapshot.updatedText))")
         }
-        parts.append("Baseline")
+        parts.append("First check")
         return parts.joined(separator: " · ")
-    }
-}
-
-private struct WaitingMailHeader: View {
-    let since: Date
-    let updateCount: Int
-    let unverifiedCount: UInt64
-    let refreshError: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(
-                "From AO3 notifications · \(updateCount.formatted()) updates since "
-                    + since.formatted(.dateTime.month(.abbreviated).year())
-            )
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.secondaryInk)
-
-            Text("\(updateCount.formatted()) waiting")
-                .font(.largeTitle.bold())
-
-            Text("no requests to AO3")
-                .font(.subheadline)
-                .foregroundStyle(.secondaryInk)
-
-            if unverifiedCount > 0 {
-                Label(
-                    "\(unverifiedCount.formatted()) updates couldn't be verified",
-                    systemImage: "exclamationmark.shield"
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondaryInk)
-            }
-
-            if let refreshError {
-                Text(refreshError)
-                    .font(.footnote)
-                    .foregroundStyle(.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct WaitingDayHeader: View {
-    let start: Date
-    let count: Int
-
-    private var title: String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(start) { return "Today" }
-        if calendar.isDateInYesterday(start) { return "Yesterday" }
-        return WorkStat.displayDate(start)
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.title3.bold())
-                .foregroundStyle(.primary)
-            Text("\(count)")
-                .font(.caption.bold())
-                .foregroundStyle(.secondaryInk)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(.quaternary, in: Capsule())
-        }
-        .textCase(nil)
-        .frame(minHeight: 44, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), \(count) waiting")
     }
 }
 
@@ -360,26 +339,44 @@ struct WaitingGutterClock: Equatable {
     }
 }
 
-/// One update on the timeline. Also Home's Subscriptions rows (T-506), so it gates
-/// itself for privacy; the list that holds it omits what Hide mode hides.
+/// One update (boards Subs-Main, Subs-MainMail): a time or the reader's chapter in
+/// the gutter, a line filled as far as they have read, "Kind · source", the title,
+/// the four symbols when the work is saved, what changed, and the marker at the edge.
+/// Also Home's Subscriptions rows (T-506), so it gates itself for privacy; the list
+/// that holds it omits what Hide mode hides.
 struct WaitingRow: View {
     let update: SubscriptionUpdate
     let position: Int
     let showsPosition: Bool
-    let isFirst: Bool
-    let isLast: Bool
+    /// The reader's own copy of this work, when there is one.
+    var library: SubscriptionLibraryFacts?
 
     @Environment(PrivacyGate.self) private var privacyGate
+    @Environment(ThemeManager.self) private var theme
+    @Environment(\.accentInk) private var accentInk
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
 
     private var isConfirmed: Bool { update.certainty == .confirmed }
+
+    private var kind: SubscriptionKind { SubscriptionKind(update.source) }
+
+    private var kindInk: Color { kind.ink(accentInk: accentInk, on: theme.appTheme.contentBackdrop) }
 
     /// The chapter number, only where a chapter can be offered at all.
     private var chapter: Int? {
         guard update.canDeepLinkToChapter, case let .newChapter(number) = update.change else { return nil }
         return number
     }
+
+    /// AO3's posted count, when this update carried one.
+    private var postedCount: Int? {
+        update.chaptersPosted.map(Int.init) ?? chapter
+    }
+
+    /// Chapters for a work the scan checked (it has no times); a clock for
+    /// everything that arrived at a moment.
+    private var showsChapters: Bool { showsPosition && kind == .work }
 
     /// The headline, which must only ever state something AO3 established.
     ///
@@ -430,11 +427,19 @@ struct WaitingRow: View {
     }
 
     private var whatChanged: String {
-        WaitingRowBoardCopy.whatChanged(for: update, chapter: chapter)
+        if showsChapters, isConfirmed,
+           let line = WaitingRowBoardCopy.readingLine(library: library, posted: postedCount) {
+            return line
+        }
+        return WaitingRowBoardCopy.whatChanged(for: update, chapter: chapter)
     }
 
     private var badge: String {
-        WaitingRowBoardCopy.badge(for: update, chapter: chapter)
+        // The scan read the posted count off AO3's own work page, so it may name it.
+        if showsChapters, isConfirmed, let posted = update.chaptersPosted.map(Int.init) {
+            return WaitingRowBoardCopy.scanBadge(posted: posted, library: library)
+        }
+        return WaitingRowBoardCopy.badge(for: update, chapter: chapter)
     }
 
     /// The 40pt gutter cannot scale — widening it with the text would leave the
@@ -445,25 +450,28 @@ struct WaitingRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     private var isAccessibilitySize: Bool { typeSize.isAccessibilitySize }
 
-    /// The gutter's value has to live somewhere once the gutter is gone.
-    private var showsValueInStrip: Bool { showsPosition || isAccessibilitySize }
+    /// Smaller than caption, and it tracks caption as the type size grows.
+    @ScaledMetric(relativeTo: .caption) private var gutterMarkerSize: CGFloat = 9
 
-    /// Smaller than caption2, and it tracks caption2 as the type size grows.
-    @ScaledMetric(relativeTo: .caption2) private var gutterMarkerSize: CGFloat = 9
+    private var chaptersText: String {
+        if let library { return library.gutter(posted: postedCount) }
+        return postedCount.map { "—/\($0)" } ?? "—"
+    }
 
-    private var gutter: some View {
-        Group {
-            if showsPosition {
-                Text("\(position)")
-            } else {
-                gutterClock
-            }
+    private var chaptersSpoken: String {
+        SubscriptionLibraryFacts.spokenChapters(library: library, posted: postedCount)
+    }
+
+    @ViewBuilder private var gutter: some View {
+        if showsChapters {
+            SubscriptionGutterText(text: chaptersText, spoken: chaptersSpoken)
+        } else {
+            gutterClock
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondaryInk)
+                .frame(width: 40, alignment: .trailing)
+                .padding(.top, 13)
         }
-        .font(.caption2.monospacedDigit())
-        .foregroundStyle(.secondaryInk)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: 40, alignment: .trailing)
-        .padding(.top, 12)
     }
 
     /// Digits stay full size. The day-period marker, when the locale has one,
@@ -496,74 +504,75 @@ struct WaitingRow: View {
         WaitingRowBoardCopy.showsAuthorInMetadata(for: update)
     }
 
-    private var sourceLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(update.source.kind)
-                .font(.caption2.bold())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(update.source.color, in: Capsule())
-            Text(isAccessibilitySize
-                ? AccessibilitySoftBreak.opportunities(in: sourceLineText)
-                : sourceLineText)
-                .font(.caption)
-                .foregroundStyle(.secondaryInk)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+    /// "Work · saltwindow": the kind in its colour, the rest quiet (board).
+    private var kindLine: some View {
+        let source = isAccessibilitySize ? AccessibilitySoftBreak.opportunities(in: sourceLineText) : sourceLineText
+        let word = Text(kind.word).fontWeight(.semibold).foregroundStyle(kindInk)
+        let rest = Text(" · \(source)").foregroundStyle(.secondaryInk)
+        return Text("\(word)\(rest)")
+            .font(.footnote)
+            .lineLimit(isAccessibilitySize ? nil : 1)
     }
 
-    /// The text, then a dot (owner, canvas 2026-11-08: "a red dot rather than a badge,
-    /// with the info next to it"), now the app-wide `UpdateMarker`; a hedge ("Check",
-    /// "Updated") is an outline.
+    /// The text, then a dot in the row's colour (owner, canvas 2026-11-08: "a red dot
+    /// rather than a badge, with the info next to it"; v165 "keeps the kind colour on
+    /// Subscriptions rows"); a hedge ("Check", "Updated") is an outline.
     private var badgeLabel: some View {
         UpdateMarker(text: badge, isConfirmed: isConfirmed)
+            .environment(\.accentInk, kindInk)
     }
 
     private var titleText: some View {
         Text(isAccessibilitySize ? AccessibilitySoftBreak.opportunities(in: headline) : headline)
             .font(.headline)
             .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(isAccessibilitySize ? nil : 1)
     }
 
-    /// The badge is `.fixedSize()`, so beside the title it wins the compression
-    /// and squeezes the title into a tall sliver. Stacked, both get the width.
-    @ViewBuilder private var titleAndBadge: some View {
-        if isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                titleText
-                badgeLabel
-            }
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                titleText
-                Spacer(minLength: 0)
-                badgeLabel
-            }
+    /// AO3's own completion, when this update carried both counts; else the copy's.
+    private var completion: WorkCompletionStatus {
+        if let posted = update.chaptersPosted {
+            if let total = update.chaptersTotal { return posted >= total ? .complete : .inProgress }
+            return .inProgress
+        }
+        return library?.completion ?? .unknown
+    }
+
+    @ViewBuilder private var symbols: some View {
+        if let library, library.hasSymbols {
+            WorkStatusIconGrid(
+                rating: library.rating,
+                categories: library.categories,
+                warnings: library.warnings,
+                completion: completion,
+                tileSize: 20,
+                announcesToVoiceOver: true,
+                arrangement: .row
+            )
+            .padding(.top, 1)
         }
     }
 
-    /// Nothing here when the byline is already carried in the source line (or absent)
-    /// and the gutter value is still in the gutter.
+    /// At accessibility sizes the gutter's value, and a byline the source line
+    /// does not carry, wrap here instead.
     @ViewBuilder private var metadata: some View {
-        if showsAuthorInMetadata || showsValueInStrip {
+        if showsAuthorInMetadata || isAccessibilitySize {
             FlowLayout(spacing: 12, rowSpacing: 4) {
                 if showsAuthorInMetadata {
                     // Truncating: a pseud is free text, unlike the bounded stats
                     // this label usually carries.
                     WorkStatLabel(text: update.author, symbol: "person", truncates: true)
                 }
-                // Only once the gutter that would have shown it is gone.
-                if showsPosition, isAccessibilitySize {
-                    WorkStatLabel(text: "#\(position)", symbol: "number")
-                }
-                if showsValueInStrip {
-                    WorkStatLabel(text: update.at.formatted(.dateTime.hour().minute()), symbol: "clock")
+                if isAccessibilitySize {
+                    if showsChapters {
+                        Text(chaptersSpoken)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        WorkStatLabel(text: update.at.formatted(.dateTime.hour().minute()), symbol: "clock")
+                    }
                 }
             }
-            .font(.caption)
+            .font(.footnote)
             .foregroundStyle(.secondaryInk)
         }
     }
@@ -579,92 +588,62 @@ struct WaitingRow: View {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: .top, spacing: 10) {
             if !isAccessibilitySize {
                 gutter
             }
-
-            WaitingRail(isConfirmed: isConfirmed, isFirst: isFirst, isLast: isLast)
-
-            VStack(alignment: .leading, spacing: 6) {
-                sourceLine
-                titleAndBadge
-                metadata
-                if let claimedTitle {
-                    // Quoted and attributed: the email said this, AO3 did not.
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    kindLine
+                    titleText
+                    if let claimedTitle {
+                        // Quoted and attributed: the email said this, AO3 did not.
+                        Text(isAccessibilitySize
+                            ? AccessibilitySoftBreak.opportunities(
+                                in: "AO3's notification names \u{201C}\(claimedTitle)\u{201D}")
+                            : "AO3's notification names \u{201C}\(claimedTitle)\u{201D}")
+                            .font(.footnote)
+                            .foregroundStyle(.secondaryInk)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    symbols
+                    metadata
                     Text(isAccessibilitySize
-                        ? AccessibilitySoftBreak.opportunities(
-                            in: "AO3's notification names \u{201C}\(claimedTitle)\u{201D}")
-                        : "AO3's notification names \u{201C}\(claimedTitle)\u{201D}")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondaryInk)
+                        ? AccessibilitySoftBreak.opportunities(in: whatChanged)
+                        : whatChanged)
+                        .font(.footnote)
+                        .foregroundStyle(isConfirmed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondaryInk))
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let alsoInThisEmail {
+                        Text(alsoInThisEmail)
+                            .font(.caption)
+                            .foregroundStyle(.secondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if isAccessibilitySize {
+                        badgeLabel
+                    }
                 }
-
-                Text(isAccessibilitySize
-                    ? AccessibilitySoftBreak.opportunities(in: whatChanged)
-                    : whatChanged)
-                    .font(.subheadline)
-                    .foregroundStyle(isConfirmed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondaryInk))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if let alsoInThisEmail {
-                    Text(alsoInThisEmail)
-                        .font(.caption)
-                        .foregroundStyle(.secondaryInk)
-                        .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !isAccessibilitySize {
+                    badgeLabel
                 }
             }
-            .padding(.vertical, 10)
-            .padding(.leading, 10)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .frame(minHeight: 44)
+            .padding(.leading, 24)
+            .background(alignment: .leading) {
+                SubscriptionProgressRail(
+                    progress: library?.railProgress(posted: postedCount) ?? 0,
+                    colour: kindInk,
+                    isHedged: !isConfirmed
+                )
+            }
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// The 14pt rail beside the gutter. Segments stop at the dot, so a row's own
-/// line never runs through it; the dot is solid for a confirmed update and an
-/// outline for a work-only one.
-///
-/// The dot deliberately takes no colour of its own. The source fills are
-/// saturated colours chosen to carry white chip text, and against the dark
-/// themes' card background the work red reads at about 1.35:1 — invisible. The
-/// app's `.tint` is no better: it resolves to the user's accent, a fixed hex
-/// defaulting to AO3 red, so it is not a `colorScheme` colour and lands near
-/// 1.6:1 on the same surface. `.primary` and `.secondary` are dynamic by
-/// construction, so the one distinction the dot actually carries — confirmed
-/// from work-only — survives on all four themes, whatever accent is set. The
-/// kind stays colour-coded on the chip beside it, where the contrast holds.
-private struct WaitingRail: View {
-    @Environment(ThemeManager.self) private var theme
-    let isConfirmed: Bool
-    let isFirst: Bool
-    let isLast: Bool
-
-    private var line: some View {
-        Rectangle()
-            .fill(theme.appTheme.threadSpine)
-            .frame(width: 2)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            line.frame(height: 12).opacity(isFirst ? 0 : 1)
-            Group {
-                if isConfirmed {
-                    Circle().fill(.primary)
-                } else {
-                    Circle().strokeBorder(.secondary, lineWidth: 2)
-                }
-            }
-            .frame(width: 10, height: 10)
-            line.frame(maxHeight: .infinity).opacity(isLast ? 0 : 1)
-        }
-        .frame(width: 14)
-        .accessibilityHidden(true)
     }
 }
 
@@ -684,6 +663,26 @@ enum WaitingRowBoardCopy {
         case .unknown:
             return "From a subscription"
         }
+    }
+
+    /// The boards' line for a followed work the reader has a copy of: "Not started
+    /// · 11 posted", "4 new since you looked". Nil without a copy (the reader may
+    /// have read it elsewhere), without AO3's count, or when nothing is ahead of them.
+    static func readingLine(library: SubscriptionLibraryFacts?, posted: Int?) -> String? {
+        guard let library, let posted, posted > 0 else { return nil }
+        guard library.readingChapter > 0 else { return "Not started · \(posted.formatted()) posted" }
+        let ahead = posted - library.readingChapter
+        guard ahead > 0 else { return nil }
+        return "\(ahead.formatted()) new since you looked"
+    }
+
+    /// A checked work's marker: "+1 · Ch. 4" when the reader's copy shows how many
+    /// are new, "Ch. 16" when only AO3's count is known.
+    static func scanBadge(posted: Int, library: SubscriptionLibraryFacts?) -> String {
+        if let library, library.postedChapters > 0, posted > library.postedChapters {
+            return "+\(posted - library.postedChapters) · Ch. \(posted)"
+        }
+        return "Ch. \(posted)"
     }
 
     static func showsAuthorInMetadata(for update: SubscriptionUpdate) -> Bool {
@@ -766,34 +765,6 @@ enum WaitingRowBoardCopy {
         case .newChapter: return chapter.map { "+1 · Ch. \($0)" } ?? "Updated"
         case .newWork: return "New"
         case .unknown: return "Updated"
-        }
-    }
-}
-
-private extension SubscriptionUpdate.Source {
-    var kind: String {
-        switch self {
-        case .work: "Work"
-        case .series: "Series"
-        case .author: "Author"
-        case .tag: "Tag"
-        case .unknown: "Update"
-        }
-    }
-
-    /// The chip's fill. Fixed rather than themed because the chip carries white
-    /// text: each of these clears 5.7:1 against white, which a theme-derived
-    /// colour would not guarantee. Only the chip uses it — see `WaitingRail`.
-    var color: Color {
-        switch self {
-        case .work: Color(red: 0x82 / 255, green: 0x10 / 255, blue: 0x19 / 255)
-        case .series: Color(red: 0x1E / 255, green: 0x63 / 255, blue: 0xC8 / 255)
-        case .author: Color(red: 0x7B / 255, green: 0x3F / 255, blue: 0xA0 / 255)
-        // Rich green (> 7.0:1 against white) matching the Tags board.
-        case .tag: Color(red: 0x25 / 255, green: 0x66 / 255, blue: 0x3C / 255)
-        // Neutral: there is no kind to signal, and the chip still needs to
-        // carry white text.
-        case .unknown: Color(red: 0x4A / 255, green: 0x4A / 255, blue: 0x4F / 255)
         }
     }
 }

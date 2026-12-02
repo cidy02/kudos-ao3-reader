@@ -1,6 +1,7 @@
 #if os(iOS)
 
 import Foundation
+import SwiftData
 import SwiftUI
 import Testing
 import UIKit
@@ -41,6 +42,16 @@ struct SubscriptionSnapshotTests {
             defaults.removePersistentDomain(forName: defaultsName)
         }
 
+        // The lists read the library for where the reader is (T-597).
+        let schema = Schema([
+            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
+            SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self, FollowedTag.self
+        ])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+
         let animationsWereEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
@@ -63,6 +74,7 @@ struct SubscriptionSnapshotTests {
                             .environment(theme)
                             .environment(PrivacyGate())
                             .environment(AO3AuthService())
+                            .modelContainer(container)
                             .defaultAppStorage(defaults)
                             .dynamicTypeSize(textSize.value)
                             .preferredColorScheme(theme.appTheme.colorScheme)
@@ -172,9 +184,7 @@ private extension SubscriptionSnapshotTests {
                             WaitingRow(
                                 update: update,
                                 position: index + 1,
-                                showsPosition: false,
-                                isFirst: index == 0,
-                                isLast: index == updates.count - 1
+                                showsPosition: false
                             )
                             .padding(.horizontal, 16)
                         }

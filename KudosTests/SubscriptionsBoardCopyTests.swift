@@ -11,12 +11,11 @@ struct SubscriptionsBoardCopyTests {
 
     // MARK: - Subscriptions top rail
 
-    @Test func tagsPillShowsCountOnlyWhenFollowedTagsExist() {
-        #expect(SubscriptionsBoardCopy.tabTitle(for: .tags, tagCount: 3) == "Tags 3")
-        #expect(SubscriptionsBoardCopy.tabTitle(for: .tags, tagCount: 0) == "Tags")
-        #expect(SubscriptionsBoardCopy.tabTitle(for: .waiting, tagCount: 3) == "Waiting")
-        #expect(SubscriptionsBoardCopy.tabTitle(for: .following, tagCount: 3) == "Following")
-        #expect(SubscriptionsBoardCopy.tabTitle(for: .tidyUp, tagCount: 3) == "Tidy up")
+    @Test func kindPillsShowOnlyHonestCounts() {
+        #expect(SubscriptionsBoardCopy.kindTitle("Tags", count: "3") == "Tags 3")
+        #expect(SubscriptionsBoardCopy.kindTitle("Works", count: nil) == "Works")
+        #expect(SubscriptionsBoardCopy.pagedCount(4, more: false) == "4")
+        #expect(SubscriptionsBoardCopy.pagedCount(20, more: true) == "20+")
     }
 
     // MARK: - Waiting / Updates rows

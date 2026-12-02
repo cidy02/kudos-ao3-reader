@@ -111,4 +111,26 @@ extension Color {
         }
         return mixed
     }
+
+    /// This colour where it already reads at `minimum` on `page`; otherwise a step of
+    /// it that does. `readable(on:)` only lifts toward white, which suits a dark page
+    /// and washes a colour out on a light one, so a light page darkens instead.
+    func legible(on page: Color, minimum: Double = 4.5) -> Color {
+        guard contrastRatio(on: page) < minimum else { return self }
+        guard page.relativeLuminance >= 0.5 else { return readable(on: page, minimum: minimum) }
+        let platform = PlatformColor(self)
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        #if canImport(UIKit)
+        platform.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        #else
+        (platform.usingColorSpace(.sRGB) ?? platform).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        #endif
+        var mixed = self
+        for step in 1...20 {
+            let keep = 1 - Double(step) / 20
+            mixed = Color(red: Double(red) * keep, green: Double(green) * keep, blue: Double(blue) * keep, opacity: Double(alpha))
+            if mixed.contrastRatio(on: page) >= minimum { break }
+        }
+        return mixed
+    }
 }
