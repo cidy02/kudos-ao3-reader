@@ -52,7 +52,6 @@ struct ReaderView: View {
     @State private var isLoading = true
     @State private var landNextChapterOnLastPage = false
     @State private var availableWidth: CGFloat = 0
-    @State private var readerPrivacyOwner = UUID()
     @State private var isAtEnd = false
     /// The scroll fraction when the end was reached; scrolling back above it clears the card.
     @State private var endFraction: Double = 1
@@ -215,14 +214,12 @@ struct ReaderView: View {
             }
             .task(id: work.id) { await load() }
             .onAppear {
-                privacyGate.beginReading(work, owner: readerPrivacyOwner)
                 wireController()
                 ReadingLogService.startSession(for: work, now: Date())
                 WorkLifecycle.keepIfKeepingWorksYouRead(work, in: modelContext)
                 WorkLifecycle.releaseHeldCopy(work)
             }
             .onDisappear {
-                privacyGate.endReading(owner: readerPrivacyOwner)
                 // Flush the exact final position so resume lands precisely, even if
                 // the last scroll's debounce window hadn't elapsed before we left.
                 flushProgress()
@@ -408,10 +405,8 @@ struct ReaderView: View {
                     initialChapterPosition: currentAO3Chapter
                 )
             },
-            onBookmark: {
-                if let ao3ID {
-                    workActions.startBookmark(workID: ao3ID, auth: auth)
-                }
+            onBookmark: ao3ID.map { id in
+                { workActions.startBookmark(workID: id, auth: auth) }
             },
             onStartNextWork: { nextWorkDestination = .reader($0) }
         )

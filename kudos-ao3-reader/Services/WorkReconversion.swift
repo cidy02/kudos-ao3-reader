@@ -90,6 +90,7 @@ enum WorkReconversion {
     /// (a recovered Preface, say) shift positions by a chapter at most.
     @discardableResult
     static func reconvert(_ work: SavedWork, in context: ModelContext) async throws -> WorkConversionRecord {
+        try requireLiveWork(work, in: context)
         guard let candidate = candidate(for: work) else { throw ReconversionError.noOriginalAvailable }
         let url = candidate.originalURL
 
@@ -98,6 +99,9 @@ enum WorkReconversion {
         let outcome = try await Task.detached(priority: .userInitiated) {
             try ImportedDocumentConverter.convert(fileAt: url)
         }.value
+        // Detached conversion can finish after Close or after deletion. From
+        // here through replacement and save, the main actor does not yield.
+        try requireLiveWork(work, in: context)
 
         let epub: Data
         switch outcome {
@@ -117,6 +121,7 @@ enum WorkReconversion {
 
         // Same atomic replace the importer uses, so a failure here leaves the previous
         // EPUB intact rather than destroying the only readable copy.
+        try requireLiveWork(work, in: context)
         try ReadingQueueService.replaceEPUB(for: work, with: staged)
         work.hasEPUB = true
         work.markModified()
@@ -135,6 +140,14 @@ enum WorkReconversion {
             "Rebuilt “\(work.title)” with converter v\(ImportedDocumentConverter.converterVersion)"
         )
         return updated
+    }
+
+    private static func requireLiveWork(_ work: SavedWork, in context: ModelContext) throws {
+        try Task.checkCancellation()
+        guard work.modelContext === context,
+              !work.isPendingDeletion,
+              !context.deletedModelsArray.contains(where: { $0 === work })
+        else { throw CancellationError() }
     }
 
     private static func updatedRecord(for candidate: Candidate) -> WorkConversionRecord {

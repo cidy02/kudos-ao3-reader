@@ -99,34 +99,24 @@ final class PrivacyGate {
     /// When true, every sensitive work is shown until toggled back off.
     private(set) var revealAll = false
     private var signedInAccount: String?
-    /// Works currently open in a reader, keyed by reader instance token.
-    /// Kept outside `revealedIDs` so backgrounding clears session reveals without
-    /// yanking an open reader (or its Comments / LinkedWorkLanding host) out from
-    /// under the user; closing the reader drops the hold.
-    private var openReaders: [UUID: (localID: UUID, remoteID: Int?)] = [:]
+    private var revealGeneration = 0
+
+    var hasActiveReveals: Bool {
+        revealAll || !revealedIDs.isEmpty || !revealedRemoteIDs.isEmpty
+    }
 
     func isRevealed(_ work: SavedWork) -> Bool {
         let remoteID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)
         return revealAll || revealedIDs.contains(work.id)
             || (remoteID.map { revealedRemoteIDs.contains($0) } ?? false)
-            || isOpenInReader(localID: work.id, remoteID: remoteID)
     }
 
     func isRevealed(_ work: AO3WorkSummary) -> Bool {
-        revealAll || revealedRemoteIDs.contains(work.id) || isOpenInReader(remoteID: work.id)
+        isRevealed(remoteID: work.id)
     }
 
     func isRevealed(remoteID: Int) -> Bool {
-        revealAll || revealedRemoteIDs.contains(remoteID) || isOpenInReader(remoteID: remoteID)
-    }
-
-    func beginReading(_ work: SavedWork, owner: UUID) {
-        let remoteID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)
-        openReaders[owner] = (work.id, remoteID)
-    }
-
-    func endReading(owner: UUID) {
-        openReaders.removeValue(forKey: owner)
+        revealAll || revealedRemoteIDs.contains(remoteID)
     }
 
     /// Reveals a single work (a Blur-mode tap), authenticating first if required.
@@ -206,20 +196,10 @@ final class PrivacyGate {
     }
 
     func clearReveals() {
+        revealGeneration += 1
         revealAll = false
         revealedIDs.removeAll()
         revealedRemoteIDs.removeAll()
-    }
-
-    private func isOpenInReader(localID: UUID, remoteID: Int?) -> Bool {
-        openReaders.values.contains { entry in
-            entry.localID == localID
-                || (remoteID != nil && entry.remoteID == remoteID)
-        }
-    }
-
-    private func isOpenInReader(remoteID: Int) -> Bool {
-        openReaders.values.contains { $0.remoteID == remoteID }
     }
 
     /// Whether this work should be omitted from a list right now (Hide mode only).
@@ -304,9 +284,13 @@ final class PrivacyGate {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             onSuccess(); return
         }
+        let generation = revealGeneration
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "View mature content") { success, _ in
             if success {
-                Task { @MainActor in onSuccess() }
+                Task { @MainActor in
+                    guard generation == self.revealGeneration else { return }
+                    onSuccess()
+                }
             } else {
                 Log.privacy.notice("Biometric auth failed or was cancelled; mature content stays hidden")
             }

@@ -426,11 +426,8 @@ extension AO3AuthService {
         var isRec = false
     }
 
-    /// One authenticated work-page read serving the actions menu's state labels:
-    /// current subscription + existing bookmark. Advisory only — every write
-    /// re-reads the live page at submit time, so a stale label can never
-    /// mis-route an action (`toggleSubscribe` and `saveBookmark` both decide
-    /// from the fresh HTML, not from this snapshot).
+    /// One authenticated work-page read for the action labels and the bookmark
+    /// composer. Writes still re-read the page at submit time.
     func workActionStates(
         workID: Int, using client: AO3Client = .shared
     ) async throws -> AO3WorkActionStates {
@@ -450,7 +447,8 @@ extension AO3AuthService {
     /// `_method=put`, verified live 2026-07-16) whose action is reused here, so
     /// a stale menu label can never turn an update into a duplicate create.
     func saveBookmark(
-        workID: Int, input: BookmarkInput, using client: AO3Client = .shared
+        workID: Int, input: BookmarkInput, expectedBookmark: AO3ExistingBookmark?,
+        using client: AO3Client = .shared
     ) async throws -> String {
         // Before any await: the GET below is the window where the account can change.
         let expectedGeneration = sessionGeneration
@@ -463,6 +461,7 @@ extension AO3AuthService {
         try requireSessionGeneration(expectedGeneration)
 
         let existing = AO3Client.parseExistingBookmark(from: html)
+        guard existing == expectedBookmark else { throw AO3BookmarkChanged(existing: existing) }
         var params: [(String, String)] = []
         if existing != nil { params.append(("_method", "put")) }
         params.append(contentsOf: [
@@ -636,6 +635,11 @@ nonisolated struct AO3ExistingBookmark: Equatable {
     var editPath: String
     var collectionNames: String
     var input: AO3AuthService.BookmarkInput
+}
+
+/// The submit-time GET saw a different bookmark than the composer showed.
+nonisolated struct AO3BookmarkChanged: Error {
+    let existing: AO3ExistingBookmark?
 }
 
 /// Errors specific to native AO3 write actions. (Network/rate-limit/auth errors come

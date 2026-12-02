@@ -981,11 +981,12 @@ struct AO3WriteActionsTests {
             workActionStatesHandler: { _, _ in
                 AO3WorkActionStates(isSubscribed: false, existingBookmark: savedBookmark)
             },
-            bookmarkHandler: { _, _, _ in
+            bookmarkHandler: { _, _, _, _ in
                 writeCount += 1
                 return "Bookmarked."
             }
         )
+        model.syncSession(auth: auth)
         model.refreshWorkPageStates(workID: 42, auth: auth)
         await model.waitForStateFetch()
         model.startBookmark(workID: 42, auth: auth)
@@ -1008,6 +1009,115 @@ struct AO3WriteActionsTests {
     }
 
     @MainActor
+    @Test func composerJoinsTheMenuLookupAndRequiresSuccessBeforeSaving() async {
+        let auth = await makeSignedInAuth()
+        let entered = Signal()
+        let release = Signal()
+        let existing = AO3ExistingBookmark(
+            editPath: "/bookmarks/99", collectionNames: "",
+            input: .init(notes: "Keep this note", tags: "personal, reread", isPrivate: true, isRec: true)
+        )
+        var lookups = 0
+        var writes = 0
+        let model = AO3WorkActionsModel(
+            workActionStatesHandler: { _, _ in
+                lookups += 1
+                if lookups == 1 {
+                    await entered.fire()
+                    await release.wait()
+                    throw URLError(.notConnectedToInternet)
+                }
+                return AO3WorkActionStates(isSubscribed: false, existingBookmark: existing)
+            },
+            bookmarkHandler: { _, input, expected, _ in
+                writes += 1
+                #expect(input == existing.input)
+                #expect(expected == existing)
+                return "Bookmarked."
+            }
+        )
+        model.syncSession(auth: auth)
+        model.refreshWorkPageStates(workID: 42, auth: auth)
+        await entered.wait()
+        model.startBookmark(workID: 42, auth: auth)
+        #expect(model.bookmarkLookup == .loading)
+        model.submitBookmark(workID: 42, auth: auth)
+        await release.fire()
+        await model.waitForStateFetch()
+        #expect(lookups == 1)
+        guard case .failed = model.bookmarkLookup else {
+            Issue.record("Expected a failed lookup with Retry")
+            return
+        }
+        model.submitBookmark(workID: 42, auth: auth)
+        #expect(writes == 0)
+
+        model.retryBookmarkLookup(workID: 42, auth: auth)
+        await model.waitForStateFetch()
+        #expect(lookups == 2)
+        #expect(model.bookmarkIsUpdate)
+        #expect(model.bookmarkInput == existing.input)
+        #expect(model.canSubmitBookmark(workID: 42, auth: auth))
+        model.submitBookmark(workID: 42, auth: auth)
+        await model.waitForCurrentTask()
+        #expect(writes == 1)
+    }
+
+    @MainActor
+    @Test func bookmarkDiscoveredAtSubmitIsShownForReviewBeforeAnyPost() async throws {
+        let auth = await makeSignedInAuth()
+        let bookmarked = try workFixture("ao3_work_bookmarked_subscribed")
+        let existing = try #require(AO3Client.parseExistingBookmark(from: bookmarked))
+        WorkSubscribeStub.reset(html: bookmarked)
+        let model = AO3WorkActionsModel(
+            using: stubWorkClient(),
+            workActionStatesHandler: { _, _ in AO3WorkActionStates(isSubscribed: false, existingBookmark: nil) }
+        )
+        model.startBookmark(workID: 42, auth: auth)
+        await model.waitForStateFetch()
+        #expect(!model.bookmarkIsUpdate)
+
+        model.submitBookmark(workID: 42, auth: auth)
+        await model.waitForCurrentTask()
+
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET"])
+        #expect(model.showingBookmark)
+        #expect(model.bookmarkError != nil)
+        #expect(model.bookmarkIsUpdate)
+        #expect(model.bookmarkInput == existing.input)
+        #expect(model.bookmarkInput.isPrivate)
+    }
+
+    @MainActor
+    @Test func expiredBookmarkSessionKeepsTheDraftForTheSameAccount() async {
+        let auth = await makeSignedInAuth(username: "alice")
+        let existing = AO3ExistingBookmark(
+            editPath: "/bookmarks/99", collectionNames: "",
+            input: .init(notes: "Saved note", isPrivate: true)
+        )
+        let model = AO3WorkActionsModel(
+            workActionStatesHandler: { _, _ in AO3WorkActionStates(isSubscribed: false, existingBookmark: existing) },
+            bookmarkHandler: { _, _, _, _ in throw AO3Error.authenticationRequired }
+        )
+        model.startBookmark(workID: 42, auth: auth)
+        await model.waitForStateFetch()
+        model.bookmarkInput.notes = "Draft edit"
+        model.submitBookmark(workID: 42, auth: auth)
+        await model.waitForCurrentTask()
+        model.syncSession(auth: auth)
+        #expect(model.showingBookmark)
+        #expect(model.bookmarkLookup == .signInRequired)
+        #expect(!model.canSubmitBookmark(workID: 42, auth: auth))
+
+        await auth.login(username: "alice", password: "pw")
+        model.syncSession(auth: auth)
+        await model.waitForStateFetch()
+        #expect(model.bookmarkInput.notes == "Draft edit")
+        #expect(model.bookmarkInput.isPrivate)
+        #expect(model.canSubmitBookmark(workID: 42, auth: auth))
+    }
+
+    @MainActor
     @Test func pendingBookmarkCompletionDoesNotAffectNextAccount() async throws {
         let auth = await makeSignedInAuth(username: "alice")
         let entered = Signal()
@@ -1018,13 +1128,14 @@ struct AO3WriteActionsTests {
                 refreshCount += 1
                 return AO3WorkActionStates(isSubscribed: false, existingBookmark: nil)
             },
-            bookmarkHandler: { _, _, _ in
+            bookmarkHandler: { _, _, _, _ in
                 await entered.fire()
                 await release.wait()
                 return "Bookmarked."
             }
         )
         model.startBookmark(workID: 42, auth: auth)
+        await model.waitForStateFetch()
         model.bookmarkInput.notes = "Alice's note"
         model.submitBookmark(workID: 42, auth: auth)
         await entered.wait()
@@ -1033,6 +1144,7 @@ struct AO3WriteActionsTests {
         await auth.login(username: "bob", password: "pw")
         model.syncSession(auth: auth)
         model.startBookmark(workID: 42, auth: auth)
+        await model.waitForStateFetch()
         #expect(model.bookmarkInput.notes.isEmpty)
         await release.fire()
         await model.waitForCurrentTask()
@@ -1044,7 +1156,7 @@ struct AO3WriteActionsTests {
         #expect(!model.isBookmarked(workID: 42, auth: auth))
         #expect(model.writeSuccesses == 0)
         #expect(model.writeFailures == 0)
-        #expect(refreshCount == 0)
+        #expect(refreshCount == 2)
     }
 
     /// An adult work's edit form is behind `view_adult=true`. Reading the plain
@@ -1068,6 +1180,7 @@ struct AO3WriteActionsTests {
         let message = try await auth.saveBookmark(
             workID: 42,
             input: AO3AuthService.BookmarkInput(notes: "adult-note"),
+            expectedBookmark: try #require(AO3Client.parseExistingBookmark(from: bookmarked)),
             using: stubWorkClient()
         )
         #expect(message == "Bookmark updated.")
@@ -1107,6 +1220,7 @@ struct AO3WriteActionsTests {
             try await auth.saveBookmark(
                 workID: 42,
                 input: AO3AuthService.BookmarkInput(notes: "alice-note"),
+                expectedBookmark: nil,
                 using: client
             )
         }
@@ -1145,7 +1259,7 @@ struct AO3WriteActionsTests {
             workActionStatesHandler: { _, _ in
                 AO3WorkActionStates(isSubscribed: false, existingBookmark: nil)
             },
-            bookmarkHandler: { _, input, _ in
+            bookmarkHandler: { _, input, _, _ in
                 writeCount += 1
                 capturedNotes = input.notes
                 return "Bookmarked."
@@ -1182,6 +1296,7 @@ struct AO3WriteActionsTests {
         model.syncSession(auth: auth)
         #expect(model.bookmarkInput.notes == "still typing")
         #expect(model.showingBookmark)
+        await model.waitForStateFetch()
         model.submitBookmark(workID: 42, auth: auth)
         await model.waitForCurrentTask()
         #expect(writeCount == 1)
@@ -1195,6 +1310,7 @@ struct AO3WriteActionsTests {
         model.syncSession(auth: auth)
         #expect(model.bookmarkInput.notes == "same account")
         #expect(model.showingBookmark)
+        await model.waitForStateFetch()
         model.submitBookmark(workID: 42, auth: auth)
         await model.waitForCurrentTask()
         #expect(writeCount == 2)
@@ -1208,10 +1324,13 @@ struct AO3WriteActionsTests {
             await auth.login(username: "alice", password: "pw")
         }
         await cookieManager.waitUntilInstallEntered()
-        let midLoginModel = AO3WorkActionsModel(bookmarkHandler: { _, _, _ in
-            writeCount += 1
-            return "Bookmarked."
-        })
+        let midLoginModel = AO3WorkActionsModel(
+            workActionStatesHandler: { _, _ in AO3WorkActionStates(isSubscribed: false, existingBookmark: nil) },
+            bookmarkHandler: { _, _, _, _ in
+                writeCount += 1
+                return "Bookmarked."
+            }
+        )
         midLoginModel.syncSession(auth: auth)
         await cookieManager.unblockInstall()
         await reloginTask.value
@@ -1275,13 +1394,17 @@ struct AO3WriteActionsTests {
         let started = Signal()
         let release = Signal()
         var sawCancel = false
-        let model = AO3WorkActionsModel(bookmarkHandler: { _, _, _ in
-            await started.fire()
-            await release.wait()
-            sawCancel = Task.isCancelled
-            return "Bookmarked."
-        })
+        let model = AO3WorkActionsModel(
+            workActionStatesHandler: { _, _ in AO3WorkActionStates(isSubscribed: false, existingBookmark: nil) },
+            bookmarkHandler: { _, _, _, _ in
+                await started.fire()
+                await release.wait()
+                sawCancel = Task.isCancelled
+                return "Bookmarked."
+            }
+        )
         model.startBookmark(workID: 42, auth: auth)
+        await model.waitForStateFetch()
         model.submitBookmark(workID: 42, auth: auth)
         await started.wait()
 
@@ -1309,7 +1432,8 @@ struct AO3WriteActionsTests {
         }
         let gates = SleepGates()
         let model = AO3WorkActionsModel(
-            bookmarkHandler: { _, _, _ in "Bookmark updated." },
+            workActionStatesHandler: { _, _ in AO3WorkActionStates(isSubscribed: false, existingBookmark: nil) },
+            bookmarkHandler: { _, _, _, _ in "Bookmark updated." },
             bookmarkDismissalSleep: {
                 await gates.entered.fire()
                 await gates.release.wait()
@@ -1319,6 +1443,7 @@ struct AO3WriteActionsTests {
         // 1. Normal same-session dismissal.
         gates.arm()
         model.startBookmark(workID: 42, auth: auth)
+        await model.waitForStateFetch()
         model.submitBookmark(workID: 42, auth: auth)
         await model.waitForCurrentTask()
         await gates.entered.wait()
@@ -1332,6 +1457,7 @@ struct AO3WriteActionsTests {
         // 2. Same-account `verifySession()` during the wait still dismisses on time.
         gates.arm()
         model.startBookmark(workID: 42, auth: auth)
+        await model.waitForStateFetch()
         model.submitBookmark(workID: 42, auth: auth)
         await model.waitForCurrentTask()
         await gates.entered.wait()
@@ -1345,6 +1471,7 @@ struct AO3WriteActionsTests {
         // 3. Un-synced session switch to bob leaves the sheet untouched when sleep wakes.
         gates.arm()
         model.startBookmark(workID: 42, auth: auth)
+        await model.waitForStateFetch()
         model.submitBookmark(workID: 42, auth: auth)
         await model.waitForCurrentTask()
         await gates.entered.wait()

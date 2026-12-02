@@ -24,29 +24,47 @@ struct BookReaderView: View {
     var initialSpineIndex: Int? = nil
     @Environment(ThemeManager.self) private var theme
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @Environment(PrivacyGate.self) private var privacyGate
+    @AppStorage("hideMatureContent") private var hideMature = true
     @State private var recordedSeriesView = false
+    @State private var hasRelocked = false
 
     var body: some View {
-        reader.keepScreenAwakeWhileReading()
-            .accentTint(theme.effectiveTint, on: theme.readerChromeTheme)
-            .onAppear {
-                guard !recordedSeriesView else { return }
-                recordedSeriesView = true
-                SavedSeriesWeeklyCheck.recordView(
-                    seriesID: work.ao3SeriesID ?? ReadingQueueService.ao3SeriesID(from: work.seriesURL), in: context
-                )
+        if privacyGate.isConcealed(work, enabled: hideMature) {
+            ContentUnavailableView {
+                Label("Hidden mature work", systemImage: "eye.slash")
+            } actions: {
+                Button("Reveal") { privacyGate.reveal(work) }
+                Button("Close") { dismiss() }
             }
+            .onAppear {
+                if recordedSeriesView { hasRelocked = true }
+            }
+        } else {
+            reader.keepScreenAwakeWhileReading()
+                .accentTint(theme.effectiveTint, on: theme.readerChromeTheme)
+                .onAppear {
+                    guard !recordedSeriesView else { return }
+                    recordedSeriesView = true
+                    SavedSeriesWeeklyCheck.recordView(
+                        seriesID: work.ao3SeriesID ?? ReadingQueueService.ao3SeriesID(from: work.seriesURL), in: context
+                    )
+                }
+        }
     }
 
     @ViewBuilder private var reader: some View {
+        // When a revealed book locks again, reopen at its saved place.
+        let openingChapter = hasRelocked ? nil : initialSpineIndex
         #if os(iOS)
         ReadiumReaderView(
             work: work,
-            startsReadAloud: startsReadAloud,
-            initialSpineIndex: initialSpineIndex
+            startsReadAloud: startsReadAloud && !hasRelocked,
+            initialSpineIndex: openingChapter
         )
         #else
-        ReaderView(work: work, initialSpineIndex: initialSpineIndex)
+        ReaderView(work: work, initialSpineIndex: openingChapter)
         #endif
     }
 }
@@ -147,7 +165,6 @@ struct ReadiumReaderView: View {
     /// This reader's claim on the lock, so a reader closing late frees nothing it no longer owns.
     @State private var orientationLockOwner = UUID()
     /// Keeps a revealed work revealed while this reader stays open across backgrounding.
-    @State private var readerPrivacyOwner = UUID()
 
     @State private var book = ReadiumBook()
     @State private var chapterLengths: ChapterLengths?
@@ -530,7 +547,6 @@ struct ReadiumReaderView: View {
                 )
             }
             .onAppear {
-                privacyGate.beginReading(work, owner: readerPrivacyOwner)
                 speech.readerDidOpen(workID: work.id)
                 if book.phase == .ready {
                     attachSpeechToReadyBook()
@@ -570,7 +586,6 @@ struct ReadiumReaderView: View {
             .onDisappear {
                 recoveryTask?.cancel()
                 recoveryTask = nil
-                privacyGate.endReading(owner: readerPrivacyOwner)
                 book.cancelPageBoxRemeasure()
                 // Safety net: `isScrubbing` gates the debounced progress write,
                 // so a drag that never delivers `onEditingChanged(false)` (view
@@ -758,7 +773,6 @@ struct ReadiumReaderView: View {
     /// Failed-to-open state (`States-Error`): keeps a visible Close button, plain
     /// copy, and only the recovery actions backed by an existing code path.
     private var failedToOpenView: some View {
-        let canRedownload = ao3WorkID != nil
         let canRebuild = WorkReconversion.candidate(for: work) != nil
         return GeometryReader { proxy in
             ScrollView {
@@ -775,7 +789,7 @@ struct ReadiumReaderView: View {
                         .padding(.top, 4)
                         .accessibilityAddTraits(.isHeader)
 
-                    Text(ReaderOpenFailureCopy.message(canRedownload: canRedownload))
+                    Text(ReaderOpenFailureCopy.message)
                         .font(.subheadline)
                         .foregroundStyle(.secondaryInk)
                         .multilineTextAlignment(.center)
@@ -790,31 +804,12 @@ struct ReadiumReaderView: View {
                             .padding(.top, 2)
                     }
 
-                    if canRedownload {
+                    if canRebuild {
                         failedPrimaryActionButton(
-                            title: isRecoveringBook ? "Downloading…" : ReaderOpenFailureCopy.downloadAgainTitle,
-                            action: startRedownloadFromError
+                            title: isRecoveringBook ? "Rebuilding…" : ReaderOpenFailureCopy.rebuildTitle,
+                            action: startRebuildFromError
                         )
                         .padding(.top, 10)
-                    }
-
-                    if canRebuild {
-                        if canRedownload {
-                            Button(action: startRebuildFromError) {
-                                Text(ReaderOpenFailureCopy.rebuildTitle)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.accentInk)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isRecoveringBook)
-                            .minimumHitTarget()
-                        } else {
-                            failedPrimaryActionButton(
-                                title: isRecoveringBook ? "Rebuilding…" : ReaderOpenFailureCopy.rebuildTitle,
-                                action: startRebuildFromError
-                            )
-                            .padding(.top, 10)
-                        }
                     }
 
                     Button {
@@ -871,26 +866,6 @@ struct ReadiumReaderView: View {
         .buttonStyle(.plain)
         .disabled(isRecoveringBook)
         .minimumHitTarget()
-    }
-
-    private func startRedownloadFromError() {
-        guard !isRecoveringBook else { return }
-        recoveryTask?.cancel()
-        isRecoveringBook = true
-        recoveryError = nil
-        recoveryTask = Task {
-            defer { isRecoveringBook = false }
-            guard work.modelContext != nil else { return }
-            do {
-                try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: modelContext)
-                guard !Task.isCancelled, work.modelContext != nil else { return }
-                await openBook()
-            } catch is CancellationError {
-                return
-            } catch {
-                recoveryError = UserFacingError.message(for: error)
-            }
-        }
     }
 
     private func startRebuildFromError() {
@@ -1318,6 +1293,7 @@ struct ReadiumReaderView: View {
     }
 
     private func dismissReader() {
+        recoveryTask?.cancel()
         // Close button / edge swipe: kill TTS page-follow, flush the live locator
         // once, then latch so `onDisappear`'s second flush cannot re-record a
         // speech- or teardown-corrupted position. Swipe-down already flushed +

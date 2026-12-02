@@ -196,11 +196,8 @@ struct ReaderBoardCopyTests {
         #expect(ReaderEndCopy.bookmarkAccessibilityLabel(isAO3: false, isBookmarked: true) == "Remove page bookmark")
 
         #expect(ReaderOpenFailureCopy.heading == "This book won't open")
-        #expect(ReaderOpenFailureCopy.message(canRedownload: true)
-            == "The downloaded file is incomplete. Your place in the story is safe.")
-        #expect(ReaderOpenFailureCopy.message(canRedownload: false)
+        #expect(ReaderOpenFailureCopy.message
             == "This file couldn't be opened. Your place in the story is safe.")
-        #expect(ReaderOpenFailureCopy.downloadAgainTitle == "Download Again")
         #expect(ReaderOpenFailureCopy.rebuildTitle == "Rebuild from Original")
         #expect(ReaderOpenFailureCopy.detailsAndReportTitle == "Details · Report a Bug")
 

@@ -104,7 +104,6 @@ struct CommentsView: View {
     @State private var moderationModel: AO3AuthorProfileModel?
     @State private var moderationTask: Task<Void, Never>?
     /// Reveal for a work that isn't in the library: this screen only, never the app-wide reveal-all.
-    @State private var revealedUnsavedWork = false
     @State private var contextLoadTask: Task<Void, Never>?
     /// The comment "Thread"/"Parent Thread" most recently scrolled to, briefly
     /// tinted so the jump is visible even when the target was already on-screen.
@@ -654,7 +653,7 @@ struct CommentsView: View {
         return CommentsHeaderLayout.isWorkConcealed(
             rating: model.workContext.rating,
             hideMature: hideMature,
-            isRevealed: gate.revealAll || revealedUnsavedWork
+            isRevealed: gate.isRevealed(remoteID: workID)
         )
     }
 
@@ -662,7 +661,7 @@ struct CommentsView: View {
         if let matching = allWorks.first(where: { $0.ao3WorkID == workID }) {
             gate.reveal(matching)
         } else {
-            revealedUnsavedWork = true
+            gate.reveal(remoteID: workID)
         }
     }
 

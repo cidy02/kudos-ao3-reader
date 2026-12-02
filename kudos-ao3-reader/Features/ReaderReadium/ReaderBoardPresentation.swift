@@ -222,14 +222,7 @@ nonisolated enum ReaderEndCopy {
 /// Copy for the reader's failed-to-open state (`States-Error`).
 nonisolated enum ReaderOpenFailureCopy {
     static let heading = "This book won't open"
-    static let downloadAgainTitle = "Download Again"
+    static let message = "This file couldn't be opened. Your place in the story is safe."
     static let rebuildTitle = "Rebuild from Original"
     static let detailsAndReportTitle = "Details · Report a Bug"
-
-    static func message(canRedownload: Bool) -> String {
-        if canRedownload {
-            return "The downloaded file is incomplete. Your place in the story is safe."
-        }
-        return "This file couldn't be opened. Your place in the story is safe."
-    }
 }

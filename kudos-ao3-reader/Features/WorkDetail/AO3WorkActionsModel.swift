@@ -9,7 +9,16 @@ import SwiftUI
 final class AO3WorkActionsModel {
     typealias SubscribeHandler = @MainActor (Int, Bool, AO3AuthService) async throws -> String
     typealias WorkActionStatesHandler = @MainActor (Int, AO3AuthService) async throws -> AO3WorkActionStates
-    typealias BookmarkHandler = @MainActor (Int, AO3AuthService.BookmarkInput, AO3AuthService) async throws -> String
+    typealias BookmarkHandler = @MainActor (
+        Int, AO3AuthService.BookmarkInput, AO3ExistingBookmark?, AO3AuthService
+    ) async throws -> String
+
+    enum BookmarkLookup: Equatable {
+        case signInRequired
+        case loading
+        case failed(String)
+        case ready
+    }
 
     /// True while a write is in flight (disables re-taps; shows progress).
     var isWorking = false
@@ -33,9 +42,10 @@ final class AO3WorkActionsModel {
     var bookmarkError: String?
     /// An update has no icon state to change, so confirm it briefly in the sheet.
     private(set) var bookmarkSuccess: String?
-    /// True when the composer edits the existing AO3 bookmark (title/labels only —
-    /// the submit itself re-detects the real state from the fresh work page).
-    private(set) var bookmarkIsUpdate = false
+    private(set) var bookmarkLookup: BookmarkLookup = .signInRequired
+    var bookmarkIsUpdate: Bool { bookmarkExisting != nil }
+    private var bookmarkExisting: AO3ExistingBookmark?
+    private var bookmarkWorkID: Int?
     private var bookmarkGeneration: Int?
     /// Normalized lowercase username that owns the open bookmark composer, or
     /// nil when opened while signed out (bound once `auth.isLoggedIn` is true).
@@ -79,8 +89,8 @@ final class AO3WorkActionsModel {
                 try await auth.workActionStates(workID: workID, using: client)
             }
         }
-        self.bookmarkHandler = bookmarkHandler ?? { workID, input, auth in
-            try await auth.saveBookmark(workID: workID, input: input, using: client)
+        self.bookmarkHandler = bookmarkHandler ?? { workID, input, existing, auth in
+            try await auth.saveBookmark(workID: workID, input: input, expectedBookmark: existing, using: client)
         }
         self.bookmarkDismissalSleep = bookmarkDismissalSleep ?? {
             try? await Task.sleep(for: .seconds(2))
@@ -107,8 +117,8 @@ final class AO3WorkActionsModel {
     }
 
     /// One work-page GET, only when signed in and only once per work/session
-    /// (or when `force`d after a write). Advisory labels only — see
-    /// `AO3AuthService.workActionStates`.
+    /// (or when `force`d after a write). The composer joins the menu's in-flight
+    /// read or uses its completed snapshot for the same work and session.
     func refreshWorkPageStates(workID: Int, auth: AO3AuthService, force: Bool = false) {
         guard auth.isLoggedIn else {
             workPageStatesRevision += 1
@@ -129,6 +139,7 @@ final class AO3WorkActionsModel {
             isFetchingWorkPageStates = false
         } else if force {
             workPageStatesRevision += 1
+            hasSyncedWorkPageStates = false
             isFetchingWorkPageStates = false
         } else if hasSyncedWorkPageStates {
             return
@@ -144,16 +155,31 @@ final class AO3WorkActionsModel {
                     isFetchingWorkPageStates = false
                 }
             }
-            let states = try? await workActionStatesHandler(workID, auth)
-            // A slow response for a previous work or session must not label this one.
+            let result: Result<AO3WorkActionStates, Error>
+            do {
+                result = .success(try await workActionStatesHandler(workID, auth))
+            } catch {
+                result = .failure(error)
+            }
             guard auth.sessionGeneration == expectedGeneration,
                   workPageStatesWorkID == workID,
                   workPageStatesGeneration == expectedGeneration,
                   workPageStatesRevision == revision
             else { return }
-            if let states {
+            if case let .success(states) = result {
                 workPageStates = states
                 hasSyncedWorkPageStates = true
+            }
+            guard showingBookmark, bookmarkLookup == .loading,
+                  bookmarkWorkID == workID, bookmarkGeneration == expectedGeneration
+            else { return }
+            switch result {
+            case let .success(states):
+                prepareBookmark(states.existingBookmark)
+            case .failure(AO3Error.authenticationRequired):
+                await requireBookmarkSignIn(auth: auth, generation: expectedGeneration)
+            case let .failure(error):
+                bookmarkLookup = .failed(Self.message(for: error))
             }
         }
     }
@@ -272,28 +298,48 @@ final class AO3WorkActionsModel {
                 && workPageStates?.existingBookmark != nil)
     }
 
-    /// Opens the composer — prefilled with the existing bookmark's values when
-    /// the fetched state says this work is already bookmarked, blank otherwise.
+    /// Opens the composer. Save is gated on a successful lookup for this session.
     func startBookmark(workID: Int, auth: AO3AuthService) {
-        dismissalTask?.cancel()
-        dismissalTask = nil
-        bookmarkComposerRevision += 1
-        // Only syncSession advances lastSyncedGeneration: opening the composer must not
-        // swallow a session change whose cached work-page state has not been dropped yet.
+        clearBookmarkComposer()
+        syncSession(auth: auth)
+        bookmarkWorkID = workID
         bookmarkGeneration = auth.sessionGeneration
         bookmarkOwnerUsername = Self.normalizedOwner(for: auth)
-        if workPageStatesWorkID == workID,
-           workPageStatesGeneration == auth.sessionGeneration,
-           let existing = workPageStates?.existingBookmark {
-            bookmarkInput = existing.input
-            bookmarkIsUpdate = true
-        } else {
-            bookmarkInput = AO3AuthService.BookmarkInput()
-            bookmarkIsUpdate = false
-        }
-        bookmarkError = nil
-        bookmarkSuccess = nil
         showingBookmark = true
+        if auth.isLoggedIn { loadBookmark(workID: workID, auth: auth) }
+    }
+
+    func retryBookmarkLookup(workID: Int, auth: AO3AuthService) {
+        guard showingBookmark, bookmarkWorkID == workID, auth.isLoggedIn,
+              bookmarkGeneration == auth.sessionGeneration, case .failed = bookmarkLookup
+        else { return }
+        loadBookmark(workID: workID, auth: auth)
+    }
+
+    private func loadBookmark(workID: Int, auth: AO3AuthService) {
+        if hasSyncedWorkPageStates, workPageStatesWorkID == workID,
+           workPageStatesGeneration == auth.sessionGeneration, let workPageStates {
+            prepareBookmark(workPageStates.existingBookmark)
+        } else {
+            bookmarkLookup = .loading
+            refreshWorkPageStates(workID: workID, auth: auth)
+        }
+    }
+
+    private func prepareBookmark(_ existing: AO3ExistingBookmark?) {
+        // Re-authenticating as the same user preserves an in-progress edit
+        // when AO3 still has the same bookmark they were editing.
+        if existing != bookmarkExisting {
+            bookmarkInput = existing?.input ?? AO3AuthService.BookmarkInput()
+        }
+        bookmarkExisting = existing
+        bookmarkLookup = .ready
+    }
+
+    private func requireBookmarkSignIn(auth: AO3AuthService, generation: Int) async {
+        bookmarkLookup = .signInRequired
+        bookmarkError = "Your AO3 session expired. Log in again to continue."
+        await auth.sessionDidExpire(expectedGeneration: generation)
     }
 
     /// Synchronizes cached work-page state and any open bookmark composer with
@@ -313,52 +359,53 @@ final class AO3WorkActionsModel {
             bookmarkedWorkGeneration = nil
         }
 
-        guard showingBookmark else { return }
+        guard showingBookmark, let workID = bookmarkWorkID else { return }
 
         let currentOwner = Self.normalizedOwner(for: auth)
-        if let owner = bookmarkOwnerUsername {
-            // Once owned by a signed-in account, leaving that account (sign-out,
-            // expiry, replacement login, or a different username) clears and
-            // closes the composer. Case-only differences stay the same account.
-            if let currentOwner, currentOwner == owner {
-                bookmarkGeneration = auth.sessionGeneration
-                return
-            }
+        if let owner = bookmarkOwnerUsername, currentOwner != owner,
+           currentOwner != nil || bookmarkLookup != .signInRequired {
             clearBookmarkComposer()
             return
         }
 
-        // Opened while signed out: keep the reader's draft across intermediate
-        // `.signingIn`/`.restoring` transitions, and bind + arm Save once
-        // `auth.isLoggedIn` becomes true.
-        if let currentOwner {
-            bookmarkOwnerUsername = currentOwner
-            bookmarkGeneration = auth.sessionGeneration
-        }
+        guard auth.isLoggedIn,
+              bookmarkGeneration != auth.sessionGeneration || bookmarkLookup == .signInRequired
+        else { return }
+        bookmarkOwnerUsername = currentOwner
+        bookmarkGeneration = auth.sessionGeneration
+        guard bookmarkSuccess == nil else { return }
+        bookmarkError = nil
+        loadBookmark(workID: workID, auth: auth)
     }
 
-    private func clearBookmarkComposer() {
+    func clearBookmarkComposer() {
         dismissalTask?.cancel()
         dismissalTask = nil
         bookmarkComposerRevision += 1
         bookmarkGeneration = nil
         bookmarkOwnerUsername = nil
+        bookmarkWorkID = nil
         bookmarkInput = AO3AuthService.BookmarkInput()
         bookmarkError = nil
         bookmarkSuccess = nil
-        bookmarkIsUpdate = false
+        bookmarkExisting = nil
+        bookmarkLookup = .signInRequired
         showingBookmark = false
     }
 
+    func canSubmitBookmark(workID: Int, auth: AO3AuthService) -> Bool {
+        showingBookmark && bookmarkWorkID == workID && !isWorking && bookmarkSuccess == nil
+            && bookmarkLookup == .ready && auth.isLoggedIn && bookmarkGeneration == auth.sessionGeneration
+            && bookmarkOwnerUsername == Self.normalizedOwner(for: auth)
+    }
+
     func submitBookmark(workID: Int, auth: AO3AuthService) {
+        guard canSubmitBookmark(workID: workID, auth: auth) else { return }
         let currentOwner = Self.normalizedOwner(for: auth)
-        guard !isWorking,
-              bookmarkGeneration == auth.sessionGeneration,
-              bookmarkOwnerUsername == currentOwner
-        else { return }
         let expectedGeneration = auth.sessionGeneration
         let expectedRevision = bookmarkComposerRevision
         let input = bookmarkInput
+        let existing = bookmarkExisting
         isWorking = true
         bookmarkError = nil
         activeTask = Task {
@@ -367,13 +414,14 @@ final class AO3WorkActionsModel {
                 activeTask = nil
             }
             do {
-                let message = try await bookmarkHandler(workID, input, auth)
+                let message = try await bookmarkHandler(workID, input, existing, auth)
                 guard auth.sessionGeneration == expectedGeneration else { return }
                 bookmarkedWorkID = workID
                 bookmarkedWorkGeneration = expectedGeneration
                 AccessibilityNotification.Announcement(message).post()
                 writeSuccesses += 1
                 refreshWorkPageStates(workID: workID, auth: auth, force: true)
+                guard bookmarkComposerRevision == expectedRevision else { return }
                 guard message == "Bookmark updated." else {
                     showingBookmark = false
                     return
@@ -393,8 +441,22 @@ final class AO3WorkActionsModel {
                 }
             } catch is CancellationError {
                 return
+            } catch let change as AO3BookmarkChanged {
+                guard auth.sessionGeneration == expectedGeneration,
+                      bookmarkComposerRevision == expectedRevision else { return }
+                if workPageStatesWorkID == workID, workPageStatesGeneration == expectedGeneration {
+                    workPageStates?.existingBookmark = change.existing
+                }
+                prepareBookmark(change.existing)
+                bookmarkError = "The bookmark changed on AO3. Review the current values before saving."
+            } catch AO3Error.authenticationRequired {
+                guard auth.sessionGeneration == expectedGeneration,
+                      bookmarkComposerRevision == expectedRevision else { return }
+                writeFailures += 1
+                await requireBookmarkSignIn(auth: auth, generation: expectedGeneration)
             } catch {
-                guard auth.sessionGeneration == expectedGeneration else { return }
+                guard auth.sessionGeneration == expectedGeneration,
+                      bookmarkComposerRevision == expectedRevision else { return }
                 bookmarkError = Self.message(for: error)
                 writeFailures += 1
             }
@@ -485,7 +547,7 @@ private struct AO3WorkActionsModifier: ViewModifier {
     private var bookmarkPresented: Binding<Bool> {
         Binding(
             get: { workID != nil && actions.showingBookmark },
-            set: { actions.showingBookmark = $0 }
+            set: { if !$0 { actions.clearBookmarkComposer() } }
         )
     }
 
@@ -513,6 +575,7 @@ private struct AO3BookmarkComposer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var themeManager
+    @State private var showingLogin = false
 
     var body: some View {
         NavigationStack {
@@ -521,29 +584,21 @@ private struct AO3BookmarkComposer: View {
                     if let workContext {
                         Section { workContext }
                     }
-                    Section("Notes") {
-                        TextEditor(text: $actions.bookmarkInput.notes)
-                            .accessibilityLabel("Notes")
-                            .frame(minHeight: 90)
-                            .disabled(actions.isWorking)
-                    }
-                    Section {
-                        TextField("Comma-separated tags", text: $actions.bookmarkInput.tags)
-                            .disabled(actions.isWorking)
-                    } header: {
-                        Text("Your tags").textCase(nil)
-                    } footer: {
-                        Text("Separate your bookmark tags with commas.")
-                    }
-                    Section {
-                        toggle("Private", symbol: "lock", color: .secondary, isOn: $actions.bookmarkInput.isPrivate)
-                        toggle(
-                            "Rec",
-                            symbol: "star",
-                            color: themeManager.appTheme.subjectPalette(hue: 0.12).accent,
-                            detail: "Shows as a recommendation on your AO3 bookmarks",
-                            isOn: $actions.bookmarkInput.isRec
-                        )
+                    switch actions.bookmarkLookup {
+                    case .signInRequired:
+                        Section {
+                            Button("Log In to AO3") { showingLogin = true }
+                        }
+                    case .loading:
+                        Section { ProgressView("Looking up your bookmark…") }
+                    case let .failed(message):
+                        Section {
+                            Label(message, systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(.red)
+                            Button("Retry") { actions.retryBookmarkLookup(workID: workID, auth: auth) }
+                        }
+                    case .ready:
+                        bookmarkFields.disabled(actions.isWorking)
                     }
                     if let error = actions.bookmarkError {
                         Section {
@@ -574,11 +629,39 @@ private struct AO3BookmarkComposer: View {
                         Label("Saved", systemImage: "checkmark")
                     } else {
                         Button("Save") { actions.submitBookmark(workID: workID, auth: auth) }
+                            .disabled(!actions.canSubmitBookmark(workID: workID, auth: auth))
                     }
                 }
             }
             .presentationDragIndicator(.visible)
             .interactiveDismissDisabled(actions.isWorking)
+            .sheet(isPresented: $showingLogin) { AO3LoginView() }
+        }
+    }
+
+    @ViewBuilder
+    private var bookmarkFields: some View {
+        Section("Notes") {
+            TextEditor(text: $actions.bookmarkInput.notes)
+                .accessibilityLabel("Notes")
+                .frame(minHeight: 90)
+        }
+        Section {
+            TextField("Comma-separated tags", text: $actions.bookmarkInput.tags)
+        } header: {
+            Text("Your tags").textCase(nil)
+        } footer: {
+            Text("Separate your bookmark tags with commas.")
+        }
+        Section {
+            toggle("Private", symbol: "lock", color: .secondary, isOn: $actions.bookmarkInput.isPrivate)
+            toggle(
+                "Rec",
+                symbol: "star",
+                color: themeManager.appTheme.subjectPalette(hue: 0.12).accent,
+                detail: "Shows as a recommendation on your AO3 bookmarks",
+                isOn: $actions.bookmarkInput.isRec
+            )
         }
     }
 

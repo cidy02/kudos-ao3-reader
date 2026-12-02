@@ -78,6 +78,7 @@ All paths relative to `kudos-ao3-reader/` unless noted. Confirmed as of 2026-07-
 ## Privacy / M-E blur
 
 - `Features/Privacy/MatureContent.swift`: `SavedWork.isAdult` and `AO3WorkSummary.isAdult` share one fail-closed rating rule (only normalized General/Teen values are non-adult); `PrivacyGate` owns local+remote reveal state and clears it when the signed-in account ends or changes; local rows/cards and Subscriptions › New to you use the same reveal affordance; `MatureRevealToggle` and `PrivacyGate.hasVisibleMatureWorks(in:hideMature:)` remain the single toolbar-button rule.
+- On iOS, `App/MatureContentSnapshotCover.swift` covers the scene window above presentations as it resigns active with a reveal in effect. Backgrounding clears the shared reveal state. An open mature book asks to be revealed again on return.
 - Modes: `MaturePrivacyMode.obscure` (blur, tap-to-reveal) / `.hide` (filtered out pre-render). Prefs: `@AppStorage("hideMatureContent")`, `("matureContentMode")`.
 - Invariant: the Privacy button gates on the **currently visible, filtered** set of the surface, via the shared rule — never the raw `@Query`.
 - Remote-led lists pair against the full local library before applying privacy, so a hidden local work's sparse

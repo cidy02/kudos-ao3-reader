@@ -34,7 +34,7 @@ struct ReaderEndCard: View {
     var onSubscribe: () -> Void = {}
     var onKudos: () -> Void = {}
     var onComment: () -> Void = {}
-    var onBookmark: () -> Void = {}
+    var onBookmark: (() -> Void)?
     var onStartNextWork: ((SavedWork) -> Void)? = nil
 
     @Environment(\.accentFill) private var fill
@@ -129,7 +129,9 @@ struct ReaderEndCard: View {
                 kudosButton
             }
 
-            secondaryActions
+            if showsAO3Actions || onBookmark != nil {
+                secondaryActions
+            }
 
             if showsSubscribeButton {
                 Text("Subscribed works show new chapters on Home.")
@@ -231,16 +233,20 @@ struct ReaderEndCard: View {
                     action: onComment
                 )
             }
-            ReaderEndSecondaryButton(
-                title: ReaderEndCopy.bookmarkButtonTitle(isAO3: showsAO3Actions, isBookmarked: isBookmarked),
-                systemImage: isBookmarked ? "bookmark.fill" : "bookmark",
-                label: ReaderEndCopy.bookmarkAccessibilityLabel(isAO3: showsAO3Actions, isBookmarked: isBookmarked),
-                font: font,
-                isEnabled: bookmarkEnabled,
-                isSelected: isBookmarked,
-                isCompact: threeAcross,
-                action: onBookmark
-            )
+            if let onBookmark {
+                ReaderEndSecondaryButton(
+                    title: ReaderEndCopy.bookmarkButtonTitle(isAO3: showsAO3Actions, isBookmarked: isBookmarked),
+                    systemImage: isBookmarked ? "bookmark.fill" : "bookmark",
+                    label: ReaderEndCopy.bookmarkAccessibilityLabel(
+                        isAO3: showsAO3Actions, isBookmarked: isBookmarked
+                    ),
+                    font: font,
+                    isEnabled: bookmarkEnabled,
+                    isSelected: isBookmarked,
+                    isCompact: threeAcross,
+                    action: onBookmark
+                )
+            }
         }
     }
 

@@ -164,17 +164,21 @@ struct MatureContentTests {
             var remote = AO3WorkSummary.subscription(id: 99, title: "Remote", authors: ["Writer"])
             remote.rating = "Mature"
 
+            #expect(!gate.hasActiveReveals)
             gate.reveal(local)
+            #expect(gate.hasActiveReveals)
             gate.reveal(remote)
             gate.toggleRevealAll()
 
             gate.handleScenePhase(.active)
             gate.handleScenePhase(.inactive)
+            #expect(gate.hasActiveReveals)
             #expect(gate.revealAll)
             #expect(gate.isRevealed(local))
             #expect(gate.isRevealed(remote))
 
             gate.handleScenePhase(.background)
+            #expect(!gate.hasActiveReveals)
             #expect(!gate.revealAll)
             #expect(gate.revealedIDs.isEmpty)
             #expect(gate.revealedRemoteIDs.isEmpty)
@@ -183,44 +187,47 @@ struct MatureContentTests {
         }
     }
 
-    /// A work whose reader is currently open stays revealed across backgrounding
-    /// (so its Comments sheet and LinkedWorkLanding host do not tear down or blur
-    /// the open reader), while other revealed works re-hide; closing the reader
-    /// drops the hold.
     @MainActor
-    @Test func openReaderKeepsOnlyItsWorkRevealedAcrossBackgroundUntilClosed() {
+    @Test func aRevealedBookAndItsRemoteTwinAreConcealedAfterBackgrounding() {
         withoutBiometricGate {
             let gate = PrivacyGate()
             let openWork = SavedWork(
                 title: "Open", author: "Writer", sourceURL: "https://archiveofourown.org/works/501"
             )
             openWork.rating = "Explicit"
-            let otherWork = SavedWork(title: "Other", author: "Writer")
-            otherWork.rating = "Mature"
             var openRemoteTwin = AO3WorkSummary.subscription(id: 501, title: "Open", authors: ["Writer"])
             openRemoteTwin.rating = "Explicit"
-            var otherRemote = AO3WorkSummary.subscription(id: 502, title: "Other Remote", authors: ["Writer"])
-            otherRemote.rating = "Mature"
 
-            let readerOwner = UUID()
             gate.reveal(openWork)
-            gate.reveal(otherWork)
-            gate.reveal(otherRemote)
-            gate.toggleRevealAll()
-            gate.beginReading(openWork, owner: readerOwner)
-
-            gate.handleScenePhase(.background)
-            #expect(!gate.revealAll)
-            #expect(gate.isRevealed(openWork))
+            #expect(!gate.isConcealed(openWork, enabled: true))
             #expect(gate.isRevealed(openRemoteTwin))
             #expect(gate.isRevealed(remoteID: 501))
-            #expect(!gate.isRevealed(otherWork))
-            #expect(!gate.isRevealed(otherRemote))
 
-            gate.endReading(owner: readerOwner)
-            #expect(!gate.isRevealed(openWork))
-            #expect(!gate.isRevealed(openRemoteTwin))
+            gate.handleScenePhase(.background)
+
+            #expect(gate.isConcealed(openWork, enabled: true))
+            #expect(gate.isConcealed(openRemoteTwin, enabled: true))
             #expect(!gate.isRevealed(remoteID: 501))
+        }
+    }
+
+    @MainActor
+    @Test func unsavedCommentsRevealSharesTheBackgroundReset() {
+        withoutBiometricGate {
+            let gate = PrivacyGate()
+            let workID = 42
+            @MainActor func isConcealed() -> Bool {
+                CommentsHeaderLayout.isWorkConcealed(
+                    rating: "Explicit", hideMature: true, isRevealed: gate.isRevealed(remoteID: workID)
+                )
+            }
+
+            #expect(isConcealed())
+            gate.reveal(remoteID: workID)
+            #expect(gate.hasActiveReveals)
+            #expect(!isConcealed())
+            gate.handleScenePhase(.background)
+            #expect(isConcealed())
         }
     }
 }

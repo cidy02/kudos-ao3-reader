@@ -130,10 +130,14 @@ struct ContentView: View {
                     speech.saveDetachedPositionForBackground()
                 }
             }
-            #endif
+            .background {
+                MatureContentSnapshotCover(gate: privacyGate, hasActiveReveals: privacyGate.hasActiveReveals)
+            }
+            #else
             .onChange(of: scenePhase) { _, phase in
                 privacyGate.handleScenePhase(phase)
             }
+            #endif
             .onChange(of: auth.username, initial: true) { _, username in
                 privacyGate.noteSignedInAccount(username)
                 subscriptionScan.adopt(

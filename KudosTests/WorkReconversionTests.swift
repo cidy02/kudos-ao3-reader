@@ -204,6 +204,26 @@ struct WorkReconversionTests {
         #expect(message.lowercased().contains("import the file again"))
     }
 
+    @Test func aCancelledRebuildDoesNotReplaceTheInstalledCopy() async throws {
+        let context = try makeContext()
+        let source = try write("Original content.", "txt")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let work = try await UserDocumentImport.perform(source, into: context).outcome.work
+        defer { cleanUp(work) }
+
+        let previousBytes = Data("Installed copy".utf8)
+        try previousBytes.write(to: work.fileURL, options: .atomic)
+        let previousRecord = WorkConversionRecord.read(for: work.id)
+
+        let rebuild = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await WorkReconversion.reconvert(work, in: context)
+        }
+        await #expect(throws: CancellationError.self) { try await rebuild.value }
+        #expect(try Data(contentsOf: work.fileURL) == previousBytes)
+        #expect(WorkConversionRecord.read(for: work.id) == previousRecord)
+    }
+
     @Test func permanentDeletionRemovesTheConversionRecordToo() async throws {
         let context = try makeContext()
         let source = try write("Prose.", "txt")
