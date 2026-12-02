@@ -3,14 +3,28 @@ import SwiftUI
 import UIKit
 #endif
 
+/// Copy shown on the `Bug-Report` board (`Bug-Report.dc.html`).
+enum BugReportBoardCopy {
+    static func introText(fromShake: Bool, deviceName: String) -> String {
+        let base = "Tell us what went wrong and we'll open a GitHub issue with the details filled in."
+        guard fromShake else { return base }
+        return "You shook your \(deviceName). \(base)"
+    }
+
+    static let privacyText = "No account details or reading history are sent."
+}
+
 /// A lightweight, privacy-respecting bug reporter. Reached by shaking the device
 /// (iOS) or from Settings → About. Nothing is sent automatically: the user writes
 /// the report, sees exactly which app/system details are attached, and submits it
 /// as a prefilled GitHub issue they can review and edit first. When opened by a
 /// shake, a screenshot of the moment is offered to attach.
 struct BugReportView: View {
+    var openedFromShake = false
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var themeManager
     @State private var summary = ""
 
@@ -20,92 +34,38 @@ struct BugReportView: View {
     @State private var includeScreenshot = true
     #endif
 
+    private var isShakePresentation: Bool {
+        #if os(iOS)
+        openedFromShake || screenshot != nil
+        #else
+        openedFromShake
+        #endif
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Group {
-                    Section {
-                        VStack(spacing: 10) {
-                            Image(systemName: "ladybug")
-                                .font(.system(size: 30))
-                                .foregroundStyle(ThemeManager.label(on: themeManager.effectiveTint))
-                                .frame(width: 56, height: 56)
-                                .background(themeManager.effectiveTint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .accessibilityHidden(true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(BugReportBoardCopy.introText(
+                        fromShake: isShakePresentation,
+                        deviceName: ThisDevice.name
+                    ))
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
 
-                            Text("Found a bug? Describe what happened and Kudos will open a "
-                                + "prefilled GitHub issue you can review and post. Nothing is "
-                                + "sent automatically.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondaryInk)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                    }
-
-                    Section("What went wrong?") {
-                        TextField(
-                            "What happened, and what did you expect instead?",
-                            text: $summary,
-                            prompt: themeManager.appTheme.sepiaPrompt(
-                                "What happened, and what did you expect instead?"),
-                            axis: .vertical
-                        )
-                        .lineLimit(4 ... 10)
-                    }
-
+                    summarySection
                     screenshotSection
-
-                    Section("Included with your report") {
-                        LabeledContent("App version", value: AboutView.versionString)
-                        LabeledContent("System", value: Self.systemInfo)
-                        Text("Only these app and system details are sent with your report. Nothing "
-                            + "personal is included, and never your AO3 account.")
-                            .font(.caption)
-                            .foregroundStyle(.secondaryInk)
-                    }
-
-                    Section {
-                        if let url = issueURL {
-                            // A `Link` has no reliably-defined VoiceOver-disabled state
-                            // (unlike `Button`), so a real `Button` driving `openURL`
-                            // is used here instead — same visible label/icon/behavior
-                            // when enabled, but a `.disabled()` VoiceOver users can
-                            // actually hear (UI-2).
-                            let continueButton = Button {
-                                openURL(url)
-                            } label: {
-                                Label("Continue on GitHub", systemImage: "ladybug")
-                                    .labelStyle(BugReportContinueLabelStyle(
-                                        sepiaDisabledInk: themeManager.appTheme == .sepia
-                                            ? themeManager.appTheme.textColor.opacity(0.75) : nil
-                                    ))
-                            }
-                            .disabled(trimmedSummary.isEmpty)
-                            // Sepia's disabled row is dimmed by the system on top of its own grey
-                            // (about 2:1); an undimmed style lets the label draw its readable brown.
-                            if themeManager.appTheme == .sepia, trimmedSummary.isEmpty {
-                                continueButton.buttonStyle(UndimmedButtonStyle())
-                            } else {
-                                continueButton
-                            }
-                        }
-                        if let issues = URL(string: AppLinks.issues) {
-                            Link(destination: issues) {
-                                Label("Browse Existing Issues", systemImage: "list.bullet")
-                            }
-                            .font(.subheadline)
-                        }
-                    } footer: {
-                        Text("The AO3 team can't help with Kudos, so please don't contact them "
-                            + "about it.")
-                    }
+                    detailsSection
+                    continueButton
+                    footerLinks
                 }
-                .appThemedRows()
+                .padding(.horizontal, SubjectMetrics.gutter)
+                .padding(.top, 4)
+                .padding(.bottom, 24)
             }
-            .formStyle(.grouped)
-            .appThemedScroll()
+            .appScreenSurface(.grouped)
             .navigationTitle("Report a Bug")
             #if !os(macOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -126,6 +86,33 @@ struct BugReportView: View {
         .presentationDragIndicator(.visible)
     }
 
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
+    }
+
+    private var summarySection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("What went wrong?")
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+                .padding(.horizontal, 12)
+                .accessibilityHidden(true)
+
+            TextField(
+                "What went wrong?",
+                text: $summary,
+                prompt: themeManager.appTheme.sepiaPrompt(
+                    "What happened, and what did you expect instead?"),
+                axis: .vertical
+            )
+            .lineLimit(5 ... 10)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+            .background(themeManager.appTheme.cardSurface, in: cardShape)
+            .accessibilityLabel("What went wrong?")
+        }
+    }
+
     /// The screenshot attach UI (shake path, iOS). Because a prefilled GitHub issue
     /// URL can't carry an image, the user saves/shares the screenshot and adds it to
     /// the issue — honest, no faked attachment.
@@ -133,36 +120,125 @@ struct BugReportView: View {
     private var screenshotSection: some View {
         #if os(iOS)
         if let screenshot {
-            Section {
-                Toggle("Include a screenshot", isOn: $includeScreenshot).accentFill()
-                if includeScreenshot {
-                    Image(uiImage: screenshot)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxHeight: 240)
-                        .frame(maxWidth: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
-                                .strokeBorder(.quaternary)
-                        )
-                        .padding(.vertical, 2)
-                        .accessibilityLabel("Attached screenshot preview")
-                    ShareLink(
-                        item: Image(uiImage: screenshot),
-                        preview: SharePreview("Kudos screenshot", image: Image(uiImage: screenshot))
-                    ) {
-                        Label("Save or Share Screenshot", systemImage: "square.and.arrow.up")
-                    }
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+            layout {
+                Image(uiImage: screenshot)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 46, height: 92)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(.quaternary, lineWidth: 0.5)
+                    )
+                    .opacity(includeScreenshot ? 1 : 0.45)
+                    .accessibilityLabel("Attached screenshot preview")
+
+                Toggle(isOn: $includeScreenshot) {
+                    Text("Include a screenshot")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            } header: {
-                Text("Screenshot")
-            } footer: {
-                Text("GitHub can't add the screenshot for you. Save it, then drag or paste "
-                    + "it into the issue.")
+                .accentFill()
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(themeManager.appTheme.cardSurface, in: cardShape)
         }
         #endif
+    }
+
+    private var detailsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Included with your report")
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+                .padding(.horizontal, 12)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 0) {
+                detailRow("App version", value: AboutView.versionString)
+                SubjectRowSeparator(inset: 16)
+                detailRow("System", value: Self.systemInfo)
+            }
+            .background(themeManager.appTheme.cardSurface, in: cardShape)
+
+            Text(BugReportBoardCopy.privacyText)
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+        }
+    }
+
+    private func detailRow(_ title: String, value: String) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            Text(title)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(value)
+                .foregroundStyle(.secondaryInk)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var continueButton: some View {
+        if let url = issueURL {
+            // A `Link` has no reliably-defined VoiceOver-disabled state
+            // (unlike `Button`), so a real `Button` driving `openURL`
+            // is used here instead — same visible label/behavior when
+            // enabled, with a `.disabled()` VoiceOver users can hear (UI-2).
+            Button {
+                openURL(url)
+            } label: {
+                Text("Continue on GitHub")
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.kudosPrimaryConfirm)
+            .disabled(trimmedSummary.isEmpty)
+        }
+    }
+
+    private var footerLinks: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .center, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 24))
+        return layout {
+            if let issues = URL(string: AppLinks.issues) {
+                Link(destination: issues) {
+                    Text("Browse Existing Issues")
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            #if os(iOS)
+            if let screenshot, includeScreenshot {
+                ShareLink(
+                    item: Image(uiImage: screenshot),
+                    preview: SharePreview("Kudos screenshot", image: Image(uiImage: screenshot))
+                ) {
+                    Text("Save Screenshot")
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            #endif
+        }
+        .font(.subheadline)
+        .foregroundStyle(.accentInk)
+        .frame(maxWidth: .infinity)
     }
 
     private var trimmedSummary: String {
