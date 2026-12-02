@@ -246,9 +246,9 @@ conflicts) — mainly useful for development/testing.
 
 On first install, after the existing welcome screen, a one-time Library Sync
 Folder onboarding screen offers to connect a folder (Choose Sync Folder / Not
-Now / Don't Remind Me Again). Declining without checking "don't remind me"
-shows it again next launch; checking it, or connecting a folder, or
-configuring one later from Settings, all stop it permanently. Settings remains
+Now / Don't Remind Me Again). "Not Now" (or swiping the sheet away) shows it
+again next launch; tapping "Don't Remind Me Again", connecting a folder, or
+configuring one later from Settings all stop it permanently. Settings remains
 the fallback management surface regardless of what's chosen here.
 
 Core reading, queue management, import, and library browsing do not depend on

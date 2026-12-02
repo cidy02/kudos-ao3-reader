@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 import SwiftUI
 
-// Settings › Account & Privacy (AO3 Account, Privacy) and Settings › About.
+// Settings › Account & Privacy (AO3 Account, Privacy).
 // Sections moved as-is from the old single Settings page.
 
 /// Copy helpers for Settings › AO3 Account (`Settings-Account`).
@@ -300,84 +300,6 @@ enum SystemPrivacyBoardCopy {
         switch mode {
         case .obscure: "Blur"
         case .hide: "Hide Completely"
-        }
-    }
-}
-
-struct SettingsAboutPage: View {
-    @Environment(ThemeManager.self) private var themeManager
-    @State private var showAbout = false
-    @State private var showingBugReport = false
-
-    var body: some View {
-        SettingsPageForm(route: .about) {
-            AboutSettingsSection(
-                onShowAbout: { showAbout = true },
-                onReportBug: { showingBugReport = true }
-            )
-        }
-        #if DEBUG
-        .task { if DebugLaunchRoute.takeSheet("aboutkudos") { showAbout = true } }
-        #endif
-        .sheet(isPresented: $showAbout) {
-            NavigationStack { AboutView() }
-                .environment(themeManager)
-                .accentTint(themeManager.effectiveTint, on: themeManager.appTheme)
-        }
-        .sheet(isPresented: $showingBugReport) {
-            BugReportView()
-                .environment(themeManager)
-                .accentTint(themeManager.effectiveTint, on: themeManager.appTheme)
-        }
-    }
-}
-
-/// Artboard 1ab's About group.
-private struct AboutSettingsSection: View {
-    var onShowAbout: () -> Void
-    var onReportBug: () -> Void
-
-    var body: some View {
-        Section {
-            // 1ab states the running version on the page. It was reachable only
-            // by opening the About sheet — the one place you cannot read it from
-            // while writing a bug report about it.
-            LabeledContent("Version", value: Changelog.currentVersion)
-
-            NavigationLink(value: SettingsRoute.privacy) {
-                HStack(spacing: 12) {
-                    SettingsIconTile(color: Color(hex: "#1E63C8") ?? .blue, systemImage: "shield")
-                    Text("Privacy and Local Data")
-                }
-            }
-
-            Button(action: onShowAbout) {
-                HStack(spacing: 12) {
-                    SettingsIconTile(color: Color(hex: "#8E8E93") ?? .gray, systemImage: "info.circle")
-                    Text("About Kudos")
-                }
-            }
-
-            Button(action: onReportBug) {
-                HStack(spacing: 12) {
-                    SettingsIconTile(color: Color(hex: "#FF3B30") ?? .red, systemImage: "ladybug")
-                    Text("Report a Bug")
-                }
-            }
-
-            if let url = URL(string: AppLinks.repository) {
-                Link(destination: url) {
-                    HStack(spacing: 12) {
-                        SettingsIconTile(color: Color(hex: "#6C6C70") ?? .gray, systemImage: "chevron.left.forwardslash.chevron.right")
-                        Text("Source on GitHub")
-                    }
-                }
-            }
-        } footer: {
-            // 1ab's closing line: these rows change Kudos, and AO3's own
-            // account settings stay on AO3.
-            Text("These settings only change Kudos. Change anything AO3 stores about your "
-                + "account in AO3 Preferences.")
         }
     }
 }
