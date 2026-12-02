@@ -16,6 +16,8 @@ struct WritingPreviewView: View {
     let postTitle: String
     /// Asked before Post when the form asks too — 1bs's "Post this work?".
     var confirmation: (title: String, message: String)?
+    /// True only when the caller has confirmed the text is saved on this device.
+    var isTextSavedOnDevice: Bool = false
     let post: () async throws -> Void
     @State private var isPosting = false
     @State private var isConfirming = false
@@ -86,7 +88,15 @@ struct WritingPreviewView: View {
     private func runPost() async {
         isPosting = true
         defer { isPosting = false }
-        do { try await post() } catch { errorMessage = UserFacingError.message(for: error) }
+        do {
+            try await post()
+        } catch {
+            errorMessage = WorkEditView.postRefusalMessage(
+                UserFacingError.message(for: error),
+                isTextSavedOnDevice: isTextSavedOnDevice,
+                deviceName: ThisDevice.name
+            )
+        }
     }
 
     /// `WorkEditView.postPanelRow`'s shape.

@@ -82,6 +82,11 @@ struct CustomizeThemeView: View {
                             ReaderSettingLabel(title: "Bold Text", systemImage: "bold")
                         }
                         .accentFill()
+
+                        Toggle(isOn: $justify) {
+                            ReaderSettingLabel(title: "Justify Text", systemImage: "text.justify")
+                        }
+                        .accentFill()
                     }
 
                     Section {
@@ -108,17 +113,13 @@ struct CustomizeThemeView: View {
                                       value: $wordSpacing, range: ReaderTextStyle.wordSpacingRange)
                             sliderRow("Margins", icon: "rectangle.inset.filled",
                                       value: $pageMargin, range: ReaderTextStyle.marginRange)
-                            Toggle(isOn: $justify) {
-                                ReaderSettingLabel(title: "Justify Text", systemImage: "text.justify")
-                            }
-                            .accentFill()
                         }
                         .disabled(!customize)
                     } header: {
                         Text("Accessibility & Layout")
                     } footer: {
-                        Text("Turn Customize off to use comfortable defaults. "
-                            + "Your Bold Text and font choices still apply.")
+                        Text("Turn Customize off to use comfortable spacing and margins. "
+                            + "Your Bold Text, Justify Text, and font choices still apply.")
                     }
 
                     Section {

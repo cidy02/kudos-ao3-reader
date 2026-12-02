@@ -202,7 +202,7 @@ struct WorkEditView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(Self.postConfirmationMessage(missing: form.missingRequiredFields()))
+            Text(Self.postConfirmationMessage(for: form, fallbackPseud: auth.username))
         }
         .confirmationDialog(
             form.isDraft ? "Delete this draft?" : "Delete this work?",
@@ -273,8 +273,9 @@ struct WorkEditView: View {
                     subtitle: Self.subtitle(for: form),
                     postTitle: form.isPosted ? "Update" : "Post Work",
                     confirmation: form.isPosted ? nil : (
-                        "Post this work?", Self.postConfirmationMessage(missing: form.missingRequiredFields())
+                        "Post this work?", Self.postConfirmationMessage(for: form, fallbackPseud: auth.username)
                     ),
+                    isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
                     post: { try await perform(submit: form.isPosted ? .update : Self.postSubmit) }
                 )
             }
@@ -903,8 +904,23 @@ struct WorkEditView: View {
     private func save(submit: AO3WorkSubmitAction) {
         guard !isSaving && !isPosting && !needsPublicationRefresh && !needsTagRefresh else { return }
         Task {
-            do { try await perform(submit: submit) } catch { errorMessage = UserFacingError.message(for: error) }
+            do {
+                try await perform(submit: submit)
+            } catch {
+                errorMessage = Self.postRefusalMessage(
+                    UserFacingError.message(for: error),
+                    isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
+                    deviceName: ThisDevice.name
+                )
+            }
         }
+    }
+
+    private func hasSavedTextCopyOnDevice() -> Bool {
+        guard let text = form.chapter?.content, !text.isEmpty else { return false }
+        let store = WritingTextRecovery()
+        let key = store.fileURL(account: auth.username ?? "", target: recoveryTarget, field: "content")
+        return ((try? store.copies(for: key)) ?? []).contains { $0.entry.text == text }
     }
 
     private func deleteWork() {
@@ -1324,12 +1340,23 @@ extension WorkEditView {
         }
     }
 
-    /// 1bs's confirmation copy. The board's "your 412 subscribers" is dropped:
-    /// the form does not carry a subscriber count.
-    static func postConfirmationMessage(missing: [String]) -> String {
+    /// 1bs / States-Confirm confirmation copy. When required fields are complete
+    /// and form details are provided, leads with the work title, pseud, and
+    /// visibility ("registered users" / "everyone") from the form's existing state.
+    nonisolated static func postConfirmationMessage(
+        missing: [String],
+        title: String? = nil,
+        pseud: String? = nil,
+        restricted: Bool? = nil
+    ) -> String {
         let consequence = "notifies your subscribers and can't be undone. You can edit a posted work, "
             + "but you can't return it to a draft."
-        guard !missing.isEmpty else { return "Posting " + consequence }
+        guard !missing.isEmpty else {
+            if let intro = postConfirmationLead(title: title, pseud: pseud, restricted: restricted) {
+                return "\(intro) Posting " + consequence
+            }
+            return "Posting " + consequence
+        }
         let things = missing.map { requirementPhrases[$0] ?? $0.lowercased() }
         let list = ListFormatter.localizedString(byJoining: things)
         let (lead, requires) = switch missing.count {
@@ -1340,8 +1367,66 @@ extension WorkEditView {
         return "\(lead). Add \(list). AO3 requires \(requires). Posting also " + consequence
     }
 
+    nonisolated static func postConfirmationMessage(
+        for form: AO3WorkForm,
+        fallbackPseud: String? = nil
+    ) -> String {
+        postConfirmationMessage(
+            missing: form.missingRequiredFields(),
+            title: form.title,
+            pseud: resolvedPseudName(for: form, fallback: fallbackPseud),
+            restricted: form.restricted
+        )
+    }
+
+    nonisolated static func resolvedPseudName(
+        for form: AO3WorkForm,
+        fallback: String? = nil
+    ) -> String? {
+        let selected = Set(form.creators.selectedPseudIDs)
+        let matched = form.creators.availablePseuds
+            .filter { selected.contains($0.value) }
+            .map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !matched.isEmpty {
+            return matched.joined(separator: ", ")
+        }
+        let trimmedFallback = fallback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmedFallback.isEmpty ? nil : trimmedFallback
+    }
+
+    private nonisolated static func postConfirmationLead(
+        title: String?,
+        pseud: String?,
+        restricted: Bool?
+    ) -> String? {
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedPseud = pseud?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let audience = restricted.map { $0 ? "registered users" : "everyone" }
+        guard !trimmedTitle.isEmpty || !trimmedPseud.isEmpty || audience != nil else { return nil }
+        let subject = trimmedTitle.isEmpty ? "This work" : "“\(trimmedTitle)”"
+        let asClause = trimmedPseud.isEmpty ? "" : " as \(trimmedPseud)"
+        let audienceClause = audience.map { ", visible to \($0)" } ?? ""
+        return "\(subject) will appear on AO3\(asClause)\(audienceClause)."
+    }
+
+    /// Appends the local-save reassurance to a Writing post/save refusal alert
+    /// only when the caller has confirmed the text is saved on this device.
+    nonisolated static func postRefusalMessage(
+        _ reason: String,
+        isTextSavedOnDevice: Bool,
+        deviceName: String
+    ) -> String {
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isTextSavedOnDevice else { return trimmed }
+        let reassurance = "Your text is saved on this \(deviceName)."
+        if trimmed.isEmpty { return reassurance }
+        if trimmed.contains(reassurance) { return trimmed }
+        return "\(trimmed) \(reassurance)"
+    }
+
     /// `AO3WorkForm.missingRequiredFields()`'s names, as the board phrases them.
-    private static let requirementPhrases = [
+    private nonisolated static let requirementPhrases = [
         "Title": "a title", "Rating": "a rating", "Archive Warning": "an archive warning",
         "Fandoms": "a fandom", "Language": "a language", "Work Text": "the work text"
     ]

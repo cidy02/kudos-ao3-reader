@@ -14,6 +14,7 @@ struct LibrarySectionListView: View {
     @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
     @Environment(AO3AuthService.self) private var auth
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     /// Persisted per section, matching WorkCarouselSection's collapse-state convention.
@@ -413,13 +414,23 @@ struct LibrarySectionListView: View {
                 LibraryCompletionPills(filters: $filters, works: items, palette: scopePalette)
             }
             // A selected WIP pill already says "In Progress"; no second chip.
-            ForEach(filters.summaryLabels(includesInProgress: kind != .readingNow), id: \.self) { label in
-                SubjectChip(
-                    text: label.text,
-                    style: .tinted,
-                    systemImage: label.symbol,
-                    palette: scopePalette
-                )
+            ForEach(filters.removableFilterChips(includesInProgress: kind != .readingNow)) { chip in
+                Button {
+                    withAnimationUnlessReduced(.snappy, reduceMotion: reduceMotion) {
+                        filters = chip.removingThisFilter
+                    }
+                } label: {
+                    SubjectChip(
+                        text: chip.text,
+                        style: .tinted,
+                        systemImage: chip.symbol,
+                        trailingImage: "xmark",
+                        palette: scopePalette
+                    )
+                }
+                .buttonStyle(.plain)
+                .minimumHitTarget(28)
+                .accessibilityLabel("Remove \(chip.text) filter")
             }
         }
     }

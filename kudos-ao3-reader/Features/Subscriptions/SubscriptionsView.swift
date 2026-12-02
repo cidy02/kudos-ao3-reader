@@ -612,10 +612,8 @@ struct SubscriptionsView: View {
             }
             works = []
             phase = .idle
-        } catch let error as AO3Error {
-            phase = .failed(error.errorDescription ?? "Something went wrong.")
         } catch {
-            phase = .failed(error.localizedDescription)
+            phase = .failed(UserFacingError.message(for: error))
         }
     }
 
@@ -655,10 +653,8 @@ struct SubscriptionsView: View {
             followed.authors = []
             listsLoadedFor = nil
             listsPhase = .idle
-        } catch let error as AO3Error {
-            listsPhase = .failed(error.errorDescription ?? "Something went wrong.")
         } catch {
-            listsPhase = .failed(error.localizedDescription)
+            listsPhase = .failed(UserFacingError.message(for: error))
         }
     }
 
@@ -679,7 +675,7 @@ struct SubscriptionsView: View {
         } catch AO3Error.authenticationRequired {
             await auth.sessionDidExpire(expectedGeneration: expectedSessionGeneration)
         } catch {
-            listsMoreError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            listsMoreError = UserFacingError.message(for: error)
         }
     }
 }

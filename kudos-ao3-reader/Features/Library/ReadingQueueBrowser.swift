@@ -807,22 +807,22 @@ extension ReadingQueueBrowserView {
                 }
             )
         } else if let selectedQueue, works.isEmpty {
+            let emptySymbol = selectedQueue.kind == .savedForLater
+                ? WorkActionLabels.savedForLaterEmptySymbol
+                : "list.bullet.rectangle"
             if selectedQueue.hasVisibleSources {
                 List {
                     subjectHeaderSection
                     Section {
                         ContentUnavailableView {
-                            Label("No works yet", systemImage: "list.bullet.rectangle")
+                            Label("Nothing queued yet", systemImage: emptySymbol)
                         } description: {
-                            Text(KeepOffline.queueKeeps(selectedQueue.keepsWorksOffline)
-                                ? "Works you add here are downloaded and kept for offline reading."
-                                : "Add works to choose what to read next. This queue doesn't keep downloads for you.")
+                            Text("Add works from your library, or from any AO3 page with Add to Queue.")
                         } actions: {
-                            Button {
+                            Button("Add Works") {
                                 showingAddWorks = true
-                            } label: {
-                                Label("Add Works", systemImage: "plus")
                             }
+                            .buttonStyle(.kudosPrimary)
                         }
                         .bareListRow()
                     }
@@ -831,27 +831,20 @@ extension ReadingQueueBrowserView {
                 .environment(\.defaultMinListRowHeight, 0)
             } else {
                 ContentUnavailableView {
-                    Label(
-                        selectedQueue.displayName,
-                        systemImage: selectedQueue.kind == .savedForLater
-                            ? WorkActionLabels.savedForLaterEmptySymbol
-                            : "list.bullet.rectangle"
-                    )
+                    Label("Nothing queued yet", systemImage: emptySymbol)
                 } description: {
-                    Text(KeepOffline.queueKeeps(selectedQueue.keepsWorksOffline)
-                        ? "Works you add here are downloaded and kept for offline reading."
-                        : "Add works to choose what to read next. This queue doesn't keep downloads for you.")
+                    Text("Add works from your library, or from any AO3 page with Add to Queue.")
                 } actions: {
-                    Button {
+                    Button("Add Works") {
                         showingAddWorks = true
-                    } label: {
-                        Label("Add Works", systemImage: "plus")
                     }
+                    .buttonStyle(.kudosPrimary)
                     Button {
                         showingSources = true
                     } label: {
                         Label("Add Sources", systemImage: "square.stack.3d.up")
                     }
+                    .foregroundStyle(.accentInk)
                 }
             }
         } else {

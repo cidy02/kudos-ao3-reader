@@ -138,6 +138,7 @@ struct AddChapterView: View {
                     preview: preview,
                     subtitle: Self.subtitle(workTitle: workTitle, chapterTitle: form.title, position: form.position),
                     postTitle: posts ? "Post Chapter" : "Update",
+                    isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
                     // AO3's preview page names its buttons `post_button` /
                     // `update_button`; `chapters#update` takes either post name.
                     post: { try await perform(submit: posts ? .post : .update) }
@@ -431,8 +432,23 @@ struct AddChapterView: View {
     private func save(submit: AO3WorkSubmitAction) {
         guard !isSaving && !isPosting else { return }
         Task {
-            do { try await perform(submit: submit) } catch { errorMessage = UserFacingError.message(for: error) }
+            do {
+                try await perform(submit: submit)
+            } catch {
+                errorMessage = WorkEditView.postRefusalMessage(
+                    UserFacingError.message(for: error),
+                    isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
+                    deviceName: ThisDevice.name
+                )
+            }
         }
+    }
+
+    private func hasSavedTextCopyOnDevice() -> Bool {
+        guard !form.content.isEmpty else { return false }
+        let store = WritingTextRecovery()
+        let key = store.fileURL(account: auth.username ?? "", target: recoveryTarget, field: "content")
+        return ((try? store.copies(for: key)) ?? []).contains { $0.entry.text == form.content }
     }
 
     /// The one save path, run by this form's buttons and by the preview's

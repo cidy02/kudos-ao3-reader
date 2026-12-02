@@ -89,58 +89,139 @@ struct LibraryFilters: Equatable {
     /// version gives: there is always an order in effect, so it is the one label
     /// that is never noise, and it is the setting people most often forget they
     /// set.
-    func summaryLabels(
-        includesSort: Bool = true, includesInProgress: Bool = true
-    ) -> [AO3SearchFilters.SummaryLabel] {
-        var labels: [AO3SearchFilters.SummaryLabel] = []
+    /// One active filter chip on a results rail, with its symbol and the filter
+    /// state produced by removing just this filter.
+    struct RemovableFilterChip: Equatable, Identifiable {
+        var id: String
+        var text: String
+        var symbol: String?
+        var removingThisFilter: LibraryFilters
+    }
 
-        func add(_ text: String, _ symbol: String? = nil) {
-            labels.append(AO3SearchFilters.SummaryLabel(text: text, symbol: symbol))
+    /// Active filters as chips in the same order and wording as `summaryLabels`,
+    /// each paired with the `LibraryFilters` produced by removing that single chip.
+    func removableFilterChips(
+        includesSort: Bool = true, includesInProgress: Bool = true
+    ) -> [RemovableFilterChip] {
+        var chips = tagFilterChips()
+
+        func add(
+            _ id: String,
+            _ text: String,
+            _ symbol: String? = nil,
+            clear: (inout LibraryFilters) -> Void
+        ) {
+            var remaining = self
+            clear(&remaining)
+            chips.append(RemovableFilterChip(
+                id: id,
+                text: text,
+                symbol: symbol,
+                removingThisFilter: remaining
+            ))
         }
-        func addTags(_ names: Set<String>, _ field: AO3TagSearch.Field) {
-            for name in names.sorted() { add(name, field.symbol) }
+
+        if rating != .any {
+            add("rating:\(rating.rawValue)", rating.title) { $0.rating = .any }
+        }
+        for warning in AO3SearchFilters.Warning.allCases.filter(warnings.contains) {
+            add("warning:\(warning.rawValue)", warning.title, AO3TagSearch.Field.warning.symbol) {
+                $0.warnings.remove(warning)
+            }
+        }
+        for warning in AO3SearchFilters.Warning.allCases.filter(excludedWarnings.contains) {
+            add("excludedWarning:\(warning.rawValue)", "−\(warning.title)", AO3TagSearch.Field.warning.symbol) {
+                $0.excludedWarnings.remove(warning)
+            }
+        }
+        for category in AO3SearchFilters.Category.allCases.filter(categories.contains) {
+            add("category:\(category.rawValue)", category.title) { $0.categories.remove(category) }
+        }
+        for category in AO3SearchFilters.Category.allCases.filter(excludedCategories.contains) {
+            add("excludedCategory:\(category.rawValue)", "−\(category.title)") {
+                $0.excludedCategories.remove(category)
+            }
+        }
+        if completion == .complete || (completion == .inProgress && includesInProgress) {
+            add("completion:\(completion.rawValue)", completion.title) { $0.completion = .any }
+        }
+        if !language.isEmpty {
+            add("language:\(language)", language) { $0.language = "" }
+        }
+
+        if let wordChip = wordRangeFilterChip() {
+            chips.append(wordChip)
+        }
+        if includesSort, sort != .natural {
+            add("sort:\(sort.rawValue)", "Sort: \(sort.title)") { $0.sort = .natural }
+        }
+        return chips
+    }
+
+    private func tagFilterChips() -> [RemovableFilterChip] {
+        var chips: [RemovableFilterChip] = []
+        func add(
+            _ id: String,
+            _ text: String,
+            _ symbol: String,
+            clear: (inout LibraryFilters) -> Void
+        ) {
+            var remaining = self
+            clear(&remaining)
+            chips.append(RemovableFilterChip(
+                id: id,
+                text: text,
+                symbol: symbol,
+                removingThisFilter: remaining
+            ))
         }
 
         // The user's own tags are not an AO3 tag category, so they take a
         // bookmark glyph of their own rather than borrowing `.freeform`'s —
         // spec 1q is explicit that local User Tags stay "visually distinct" from
         // AO3's.
-        for name in userTags.sorted() { add(name, "bookmark") }
-        addTags(fandoms, .fandom)
-        addTags(relationships, .relationship)
-        addTags(characters, .character)
-        addTags(additionalTags, .freeform)
-        for name in excludeTags.sorted() { add("−\(name)", AO3TagSearch.Field.freeform.symbol) }
+        for name in userTags.sorted() {
+            add("userTag:\(name)", name, "bookmark") { $0.userTags.remove(name) }
+        }
+        for name in fandoms.sorted() {
+            add("fandom:\(name)", name, AO3TagSearch.Field.fandom.symbol) { $0.fandoms.remove(name) }
+        }
+        for name in relationships.sorted() {
+            add("relationship:\(name)", name, AO3TagSearch.Field.relationship.symbol) { $0.relationships.remove(name) }
+        }
+        for name in characters.sorted() {
+            add("character:\(name)", name, AO3TagSearch.Field.character.symbol) { $0.characters.remove(name) }
+        }
+        for name in additionalTags.sorted() {
+            add("additional:\(name)", name, AO3TagSearch.Field.freeform.symbol) { $0.additionalTags.remove(name) }
+        }
+        for name in excludeTags.sorted() {
+            add("exclude:\(name)", "−\(name)", AO3TagSearch.Field.freeform.symbol) { $0.excludeTags.remove(name) }
+        }
+        return chips
+    }
 
-        if rating != .any { add(rating.title) }
-        for warning in AO3SearchFilters.Warning.allCases.filter(warnings.contains) {
-            add(warning.title, AO3TagSearch.Field.warning.symbol)
-        }
-        for warning in AO3SearchFilters.Warning.allCases.filter(excludedWarnings.contains) {
-            add("−\(warning.title)", AO3TagSearch.Field.warning.symbol)
-        }
-        for category in AO3SearchFilters.Category.allCases.filter(categories.contains) {
-            add(category.title)
-        }
-        for category in AO3SearchFilters.Category.allCases.filter(excludedCategories.contains) {
-            add("−\(category.title)")
-        }
-        if completion == .complete || (completion == .inProgress && includesInProgress) {
-            add(completion.title)
-        }
-        if !language.isEmpty { add(language) }
-
+    private func wordRangeFilterChip() -> RemovableFilterChip? {
         let lowerWordBound = wordsFrom.trimmingCharacters(in: .whitespaces)
         let upperWordBound = wordsTo.trimmingCharacters(in: .whitespaces)
-        switch (lowerWordBound.isEmpty, upperWordBound.isEmpty) {
-        case (false, false): add("Words \(lowerWordBound)–\(upperWordBound)")
-        case (false, true): add(Self.minimumWordsLabel(lowerWordBound))
-        case (true, false): add("Words ≤ \(upperWordBound)")
-        case (true, true): break
+        let label: String? = switch (lowerWordBound.isEmpty, upperWordBound.isEmpty) {
+        case (false, false): "Words \(lowerWordBound)–\(upperWordBound)"
+        case (false, true): Self.minimumWordsLabel(lowerWordBound)
+        case (true, false): "Words ≤ \(upperWordBound)"
+        case (true, true): nil
         }
+        guard let label else { return nil }
+        var remaining = self
+        remaining.wordsFrom = ""
+        remaining.wordsTo = ""
+        return RemovableFilterChip(id: "words", text: label, symbol: nil, removingThisFilter: remaining)
+    }
 
-        if includesSort, sort != .natural { add("Sort: \(sort.title)") }
-        return labels
+    func summaryLabels(
+        includesSort: Bool = true, includesInProgress: Bool = true
+    ) -> [AO3SearchFilters.SummaryLabel] {
+        removableFilterChips(includesSort: includesSort, includesInProgress: includesInProgress)
+            .map { AO3SearchFilters.SummaryLabel(text: $0.text, symbol: $0.symbol) }
     }
 
     // MARK: Quick pills

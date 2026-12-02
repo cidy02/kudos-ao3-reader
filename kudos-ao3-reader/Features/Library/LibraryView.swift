@@ -53,6 +53,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     @State private var filters = LibraryFilters()
     @State private var showingNewCollection = false
     @State private var showingEditShelves = false
+    @State private var isChoosingImportFiles = false
+    @State private var isImportingFiles = false
+    @State private var importFilesProgress: String?
     @State private var importedCache: [SavedWork] = []
     @State private var libraryHeader = LibraryHeaderFacts()
     @State private var filteredDownloadedBytes: Int64 = 0
@@ -304,6 +307,11 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         // pushed from it resolve the same namespace — that pairing is what the
         // zoom transition matches on.
         .environment(\.workCardTransitionNamespace, cardZoomNamespace)
+        .workFileImporter(
+            isPresented: $isChoosingImportFiles,
+            isImporting: $isImportingFiles,
+            progressText: $importFilesProgress
+        )
     }
 
     /// Named rather than an inline closure, for the same reason as
@@ -409,11 +417,33 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         sectionCache[kind] ?? []
     }
 
+    /// Whether Library shows its first-launch empty state instead of the shelves
+    /// dashboard. Any live work, collection, user-created queue, or item waiting
+    /// in Recently Deleted keeps the dashboard visible so those shelves and
+    /// recovery rows stay directly reachable.
+    nonisolated static func showsEmptyLibraryState(
+        workCount: Int,
+        collectionCount: Int,
+        userQueueCount: Int,
+        recentlyDeletedCount: Int
+    ) -> Bool {
+        workCount == 0 && collectionCount == 0 && userQueueCount == 0 && recentlyDeletedCount == 0
+    }
+
     private var dashboard: some View {
         DashboardRegionHost {
             Group {
                 if hasSectionCache {
-                    realDashboard
+                    if Self.showsEmptyLibraryState(
+                        workCount: works.count,
+                        collectionCount: collections.count,
+                        userQueueCount: shelfQueues.count,
+                        recentlyDeletedCount: recentlyDeletedCount
+                    ) {
+                        emptyLibraryView
+                    } else {
+                        realDashboard
+                    }
                 } else {
                     // First paint inside the progressive tab content — keep showing
                     // skeletons until the section cache is ready (usually one yield).
@@ -425,6 +455,36 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 }
             }
         }
+    }
+
+    private var emptyLibraryView: some View {
+        ContentUnavailableView {
+            Label("Your library is empty", systemImage: "books.vertical")
+        } description: {
+            Text("Works you download from AO3 or import from Files appear here, ready to read offline.")
+        } actions: {
+            Button("Browse AO3") {
+                router.selection = .browse
+            }
+            .buttonStyle(.kudosPrimary)
+
+            Button {
+                isChoosingImportFiles = true
+            } label: {
+                if isImportingFiles {
+                    HStack(spacing: 8) {
+                        ProgressView().accentFill()
+                        Text(importFilesProgress ?? "Importing…")
+                    }
+                } else {
+                    Text("Import Files")
+                }
+            }
+            .foregroundStyle(.accentInk)
+            .disabled(isImportingFiles)
+            .accessibilityLabel("Import Files")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var realDashboard: some View { shelvesDashboard }
