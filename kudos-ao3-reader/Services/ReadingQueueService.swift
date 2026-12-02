@@ -1330,11 +1330,6 @@ enum ReadingQueueService {
         if !previousDigest.isEmpty && !newDigest.isEmpty && newDigest != previousDigest {
             work.chapterWordCountsJSON = ""
             work.wordUnitRaw = ""
-            // A different book paginates differently, so the old whole-book percent
-            // would sit on every progress bar until the reader reopened it (T-602).
-            // shortcut: a backup restore whose archived position won the merge loses
-            // its percent too, until the book is opened; re-apply it there if that shows.
-            work.forgetWholeBookFraction()
         }
         // The bytes arrived, so nothing is outstanding any more.
         work.remoteEPUBPending = false
