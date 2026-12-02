@@ -196,7 +196,7 @@ struct CommentsView: View {
         // swipe, which is the cost `conversationRows` exists to keep down.
         let figures = loadedFigures
         return ScrollViewReader { proxy in
-            List {
+            withPresentations(List {
                 Section {
                     compactWorkRow.pageBodyRow(top: 8, gutter: gutter)
                     if model.page != nil {
@@ -358,6 +358,80 @@ struct CommentsView: View {
                 focusScrollTask?.cancel()
                 router.commentAccessoryTab = nil
             }
+            )
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    WorkListMoreMenu {
+                        Button {
+                            Task { await model.load(auth: auth, forceRefresh: true) }
+                        } label: {
+                            Label("Refresh", systemImage: "arrow.clockwise")
+                        }
+                        if let workURL {
+                            Button {
+                                copyURL(workURL)
+                            } label: {
+                                Label("Copy Link", systemImage: "link")
+                            }
+                            ShareLink(item: workURL) {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                            Link(destination: workURL) {
+                                Label("Open on AO3", systemImage: "safari")
+                            }
+                        }
+                    }
+                }
+                // Only when presented modally: a push already gets the system's
+                // automatic back button, and a fully-expanded presentation (reached
+                // via onRequestExpand) has nowhere further to expand to.
+                if isModal {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel("Close")
+                    }
+                    if let onRequestExpand {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button {
+                                onRequestExpand()
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            }
+                            .accessibilityLabel("Expand to full screen")
+                        }
+                    }
+                }
+            }
+            .screenTint(palette)
+            .workPrivacyBoundary(privacyTarget, onConceal: clearPendingWorkActions)
+            .navigationDestination(item: $pushedThread) { route in
+                CommentThreadScreen(
+                    rootID: route.commentID,
+                    model: model,
+                    privacyTarget: { privacyTarget },
+                    handlers: threadHandlers(scrollProxy: proxy),
+                    // A "Parent Thread" pointing above the pushed subtree pops back
+                    // here; the list is the only place that can resolve it.
+                    onFocusOutsideSubtree: { scrollToComment($0, proxy: proxy) }
+                )
+            }
+            .navigationDestination(item: $readerDestination) { destination in
+                BookReaderView(
+                    work: destination.work,
+                    initialSpineIndex: destination.spineIndex,
+                    remote: destination.remote
+                )
+            }
+        }
+    }
+
+    /// Split out of `commentsBody`'s chain, which the type checker could no longer solve in one piece.
+    private func withPresentations(_ content: some View) -> some View {
+        content
             .sheet(isPresented: composerBinding, onDismiss: {
                 // When this CommentsView is itself modal, the outer sheet/full-screen
                 // presenter (`CommentsSheetModifier`) is the one that fires a queued
@@ -427,77 +501,6 @@ struct CommentsView: View {
             } message: {
                 Text(moderationModel?.actionMessage ?? "")
             }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    WorkListMoreMenu {
-                        Button {
-                            Task { await model.load(auth: auth, forceRefresh: true) }
-                        } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
-                        }
-                        if let workURL {
-                            Button {
-                                copyURL(workURL)
-                            } label: {
-                                Label("Copy Link", systemImage: "link")
-                            }
-                            ShareLink(item: workURL) {
-                                Label("Share", systemImage: "square.and.arrow.up")
-                            }
-                            Link(destination: workURL) {
-                                Label("Open on AO3", systemImage: "safari")
-                            }
-                        }
-                    }
-                }
-                // Only when presented modally: a push already gets the system's
-                // automatic back button, and a fully-expanded presentation (reached
-                // via onRequestExpand) has nowhere further to expand to.
-                if isModal {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .accessibilityLabel("Close")
-                    }
-                    if let onRequestExpand {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                onRequestExpand()
-                            } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            }
-                            .accessibilityLabel("Expand to full screen")
-                        }
-                    }
-                }
-            }
-            .screenTint(palette)
-            .workPrivacyBoundary(privacyTarget, onConceal: clearPendingWorkActions)
-            .navigationDestination(item: $pushedThread) { route in
-                CommentThreadScreen(
-                    rootID: route.commentID,
-                    model: model,
-                    privacyTarget: { privacyTarget },
-                    handlers: threadHandlers(scrollProxy: proxy),
-                    // A "Parent Thread" pointing above the pushed subtree pops back
-                    // here; the list is the only place that can resolve it.
-                    onFocusOutsideSubtree: { scrollToComment($0, proxy: proxy) }
-                )
-            }
-            .navigationDestination(for: AO3WorkSummary.self) { summary in
-                WorkDetailView(remote: summary)
-            }
-            .navigationDestination(item: $readerDestination) { destination in
-                BookReaderView(
-                    work: destination.work,
-                    initialSpineIndex: destination.spineIndex,
-                    remote: destination.remote
-                )
-            }
-        }
     }
 
     private var workURL: URL? {
