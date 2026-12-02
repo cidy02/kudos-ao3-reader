@@ -221,7 +221,7 @@ final class AO3WorkActionsModel {
             if self.workPageStatesWorkID == nil || self.workPageStatesWorkID == workID {
                 let sameScope = self.workPageStatesWorkID == workID
                     && self.workPageStatesGeneration == expectedGeneration
-                let hadStates = sameScope && self.workPageStates != nil
+                let hadStates = sameScope && self.hasSyncedWorkPageStates
                 let existingBookmark = sameScope ? self.workPageStates?.existingBookmark : nil
                 self.workPageStatesWorkID = workID
                 self.workPageStatesGeneration = expectedGeneration

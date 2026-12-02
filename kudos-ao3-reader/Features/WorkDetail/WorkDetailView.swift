@@ -171,6 +171,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// later re-appearance (e.g. Back from a pushed Author Profile revealing this view)
     /// is never mistaken for a fresh, possibly-spurious push.
     @State private var appearedAt: Date?
+    #if DEBUG
+    @State private var didApplyDebugLaunchSheets = false
+    #endif
 
     private func dismissIfAuthorBylineConflict() {
         guard router.shouldSuppressCardNavigation else { return }
@@ -196,24 +199,112 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
     }
 
+    static func canonicalWork(
+        source: Source,
+        localWork: SavedWork?,
+        refreshedRemote: AO3WorkSummary?
+    ) -> CanonicalWork {
+        switch source {
+        case let .saved(work):
+            CanonicalWork(local: localWork ?? work, remote: refreshedRemote)
+        case let .remote(summary):
+            CanonicalWork(local: localWork, remote: refreshedRemote ?? summary)
+        }
+    }
+
+    static func isConcealed(
+        source: Source,
+        localWork: SavedWork?,
+        refreshedRemote: AO3WorkSummary?,
+        gate: PrivacyGate,
+        enabled: Bool
+    ) -> Bool {
+        gate.isConcealed(
+            canonicalWork(source: source, localWork: localWork, refreshedRemote: refreshedRemote),
+            enabled: enabled
+        )
+    }
+
+    static func reveal(
+        source: Source,
+        localWork: SavedWork?,
+        refreshedRemote: AO3WorkSummary?,
+        gate: PrivacyGate
+    ) {
+        let work = canonicalWork(source: source, localWork: localWork, refreshedRemote: refreshedRemote)
+        if let local = work.local {
+            gate.reveal(local, alsoRemoteID: work.remote?.id)
+        } else if let remote = work.remote {
+            gate.reveal(remote)
+        }
+    }
+
+    private var isWorkConcealed: Bool {
+        Self.isConcealed(
+            source: source,
+            localWork: localWork,
+            refreshedRemote: refreshedRemote,
+            gate: gate,
+            enabled: hideMature
+        )
+    }
+
     var body: some View {
-        detailContent
+        Group {
+            if isWorkConcealed {
+                ConcealedMatureWorkView(
+                    reveal: {
+                        Self.reveal(
+                            source: source,
+                            localWork: localWork,
+                            refreshedRemote: refreshedRemote,
+                            gate: gate
+                        )
+                    },
+                    close: { dismiss() }
+                )
+                .navigationTitle("")
+            } else {
+                revealedBody
+            }
+        }
         .workCardZoomDestination(remoteZoom.key, in: remoteZoom.namespace)
-        // Rows at their own padding, not the List minimum (L3-FORM-1).
-        .environment(\.defaultMinListRowHeight, 0)
-        .subjectScreenWash(palette: workPalette, role: .subjectWash)
-        .subjectOwnHeadingChrome(title: displayTitle)
-        .refreshable { await refreshDetails() }
         // Same-touch author byline on a List card can also activate the row's work
         // NavigationLink. Dismiss async — in-transaction dismiss() is often ignored.
         // Only the first appearance can be that spurious push, so only it sets
         // `appearedAt` / runs the check — a later re-appearance (Back from a child)
         // must never re-trigger it.
         .onAppear {
+            resolveExistingIfNeeded()
             if appearedAt == nil {
                 appearedAt = Date()
                 dismissIfAuthorBylineConflict()
-                #if DEBUG
+            }
+        }
+        .onChange(of: router.cardNavigationSuppressed) { _, suppressed in
+            if suppressed { dismissIfAuthorBylineConflict() }
+        }
+        // BookReaderView routes to the Readium navigator on iOS, the legacy reader on
+        // macOS — so the unified detail opens the right reader on this branch. Kept
+        // outside the conceal switch so locking in the background lets BookReaderView
+        // conceal itself rather than tearing the pushed reader down.
+        .navigationDestination(item: $readerWork) {
+            BookReaderView(work: $0, startsReadAloud: readerStartsReadAloud,
+                           initialSpineIndex: readerInitialSpineIndex)
+        }
+    }
+
+    private var revealedBody: some View {
+        detailContent
+        // Rows at their own padding, not the List minimum (L3-FORM-1).
+        .environment(\.defaultMinListRowHeight, 0)
+        .subjectScreenWash(palette: workPalette, role: .subjectWash)
+        .subjectOwnHeadingChrome(title: displayTitle)
+        .refreshable { await refreshDetails() }
+        .onAppear {
+            #if DEBUG
+            if !didApplyDebugLaunchSheets {
+                didApplyDebugLaunchSheets = true
                 if DebugLaunchRoute.pageRoute?.hasPrefix("mycopy:") == true { showingMyCopy = true }
                 if DebugLaunchRoute.takeSheet("addtoqueue") { showingAddToQueue = true }
                 if DebugLaunchRoute.takeSheet("addtocollection") { showingAddToCollection = true }
@@ -230,11 +321,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     )
                     showingSeriesQueuePrompt = true
                 }
-                #endif
             }
-        }
-        .onChange(of: router.cardNavigationSuppressed) { _, suppressed in
-            if suppressed { dismissIfAuthorBylineConflict() }
+            #endif
         }
         .task(id: embeddedArtKey) {
             guard let work = localWork, work.hasEPUB else { hasEmbeddedArt = false; return }
@@ -266,12 +354,6 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             ReadingQueueService.normalize(work)
             await WorkTags.backfillFromEPUB(for: work, in: context)
             await WorkTags.refreshFromAO3(for: work, in: context)
-        }
-        // BookReaderView routes to the Readium navigator on iOS, the legacy reader on
-        // macOS — so the unified detail opens the right reader on this branch.
-        .navigationDestination(item: $readerWork) {
-            BookReaderView(work: $0, startsReadAloud: readerStartsReadAloud,
-                           initialSpineIndex: readerInitialSpineIndex)
         }
         .sheet(isPresented: $showingAddToCollection) {
             if let work = localWork {

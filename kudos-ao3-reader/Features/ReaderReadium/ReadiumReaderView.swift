@@ -32,12 +32,10 @@ struct BookReaderView: View {
 
     var body: some View {
         if privacyGate.isConcealed(work, enabled: hideMature) {
-            ContentUnavailableView {
-                Label("Hidden mature work", systemImage: "eye.slash")
-            } actions: {
-                Button("Reveal") { privacyGate.reveal(work) }
-                Button("Close") { dismiss() }
-            }
+            ConcealedMatureWorkView(
+                reveal: { privacyGate.reveal(work) },
+                close: { dismiss() }
+            )
             .onAppear {
                 if recordedSeriesView { hasRelocked = true }
             }
@@ -164,7 +162,6 @@ struct ReadiumReaderView: View {
     private var orientationLock: ReaderOrientationLock { .shared }
     /// This reader's claim on the lock, so a reader closing late frees nothing it no longer owns.
     @State private var orientationLockOwner = UUID()
-    /// Keeps a revealed work revealed while this reader stays open across backgrounding.
 
     @State private var book = ReadiumBook()
     @State private var chapterLengths: ChapterLengths?

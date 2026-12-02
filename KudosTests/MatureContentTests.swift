@@ -230,6 +230,74 @@ struct MatureContentTests {
             #expect(isConcealed())
         }
     }
+
+    @MainActor
+    @Test func workDetailConcealsSavedRemoteAndPairedMatureWorksAcrossLock() {
+        withoutBiometricGate {
+            let gate = PrivacyGate()
+
+            // Saved work: concealed even before `localWork` resolves, reveals, then re-conceals on lock.
+            let saved = SavedWork(
+                title: "Explicit Saved", author: "Writer", sourceURL: "https://archiveofourown.org/works/601"
+            )
+            saved.rating = "Explicit"
+            #expect(WorkDetailView.isConcealed(
+                source: .saved(saved), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+            WorkDetailView.reveal(source: .saved(saved), localWork: nil, refreshedRemote: nil, gate: gate)
+            #expect(!WorkDetailView.isConcealed(
+                source: .saved(saved), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+            gate.handleScenePhase(.background)
+            #expect(WorkDetailView.isConcealed(
+                source: .saved(saved), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+
+            // Unsaved remote work: Explicit and undetermined (blank) ratings conceal until revealed.
+            var remote = AO3WorkSummary.subscription(id: 602, title: "Remote Explicit", authors: ["Writer"])
+            remote.rating = "Explicit"
+            #expect(WorkDetailView.isConcealed(
+                source: .remote(remote), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+            WorkDetailView.reveal(source: .remote(remote), localWork: nil, refreshedRemote: nil, gate: gate)
+            #expect(!WorkDetailView.isConcealed(
+                source: .remote(remote), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+            gate.handleScenePhase(.background)
+            #expect(WorkDetailView.isConcealed(
+                source: .remote(remote), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+
+            let unratedRemote = AO3WorkSummary.subscription(id: 603, title: "Sparse", authors: ["Writer"])
+            #expect(WorkDetailView.isConcealed(
+                source: .remote(unratedRemote), localWork: nil, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+            let safeLocal = SavedWork(
+                title: "Sparse", author: "Writer", sourceURL: "https://archiveofourown.org/works/603"
+            )
+            safeLocal.rating = "General Audiences"
+            #expect(!WorkDetailView.isConcealed(
+                source: .remote(unratedRemote), localWork: safeLocal, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+
+            // Remote paired with local Explicit twin: one reveal unlocks both sides, lock hides both.
+            var pairedRemote = AO3WorkSummary.subscription(id: 601, title: "Explicit Saved", authors: ["Writer"])
+            pairedRemote.rating = "Explicit"
+            #expect(WorkDetailView.isConcealed(
+                source: .remote(pairedRemote), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+            WorkDetailView.reveal(source: .remote(pairedRemote), localWork: saved, refreshedRemote: nil, gate: gate)
+            #expect(!WorkDetailView.isConcealed(
+                source: .remote(pairedRemote), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+            #expect(gate.isRevealed(saved))
+            #expect(gate.isRevealed(pairedRemote))
+            gate.handleScenePhase(.background)
+            #expect(WorkDetailView.isConcealed(
+                source: .remote(pairedRemote), localWork: saved, refreshedRemote: nil, gate: gate, enabled: true
+            ))
+        }
+    }
 }
 
 /// `PrivacyGate.reveal` consults this UserDefaults flag and would otherwise

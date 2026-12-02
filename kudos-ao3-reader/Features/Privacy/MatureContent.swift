@@ -89,6 +89,24 @@ extension View {
     }
 }
 
+/// Placeholder shown when a full-screen work surface (reader, work detail, linked-work sheet)
+/// is open for a mature or unrated work while privacy is active.
+struct ConcealedMatureWorkView: View {
+    let reveal: () -> Void
+    var close: (() -> Void)?
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Hidden mature work", systemImage: "eye.slash")
+        } actions: {
+            Button("Reveal", action: reveal)
+            if let close {
+                Button("Close", action: close)
+            }
+        }
+    }
+}
+
 /// Tracks which sensitive works the user has temporarily revealed this session,
 /// and gates reveals behind device biometrics when the user has enabled that.
 @MainActor

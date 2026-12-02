@@ -444,9 +444,16 @@ extension AO3AuthService {
     ) async throws -> AO3WorkActionStates {
         guard isLoggedIn else { throw AO3WriteError.notSignedIn }
         let (html, _) = try await fetchCSRFPage(at: Self.workFormURL(workID: workID), using: client)
+        guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+            throw AO3Error.authenticationRequired
+        }
+        let existingBookmark = AO3Client.parseExistingBookmark(from: html)
+        if existingBookmark == nil, !AO3Client.hasCreateBookmarkForm(in: html) {
+            throw AO3Error.parse
+        }
         return AO3WorkActionStates(
             isSubscribed: AO3Client.parseSubscription(from: html).isSubscribed,
-            existingBookmark: AO3Client.parseExistingBookmark(from: html)
+            existingBookmark: existingBookmark
         )
     }
 
@@ -470,8 +477,14 @@ extension AO3AuthService {
         let workURL = Self.workFormURL(workID: workID)
         let (html, token) = try await fetchCSRFPage(at: workURL, using: client)
         try requireSessionGeneration(expectedGeneration)
+        guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+            throw AO3Error.authenticationRequired
+        }
 
         let existing = AO3Client.parseExistingBookmark(from: html)
+        if existing == nil, !AO3Client.hasCreateBookmarkForm(in: html) {
+            throw AO3Error.parse
+        }
         guard existing == expectedBookmark else { throw AO3BookmarkChanged(existing: existing) }
         var params: [(String, String)] = []
         if existing != nil { params.append(("_method", "put")) }

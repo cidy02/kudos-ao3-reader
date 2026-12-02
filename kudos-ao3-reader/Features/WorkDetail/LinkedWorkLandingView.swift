@@ -25,11 +25,11 @@ struct LinkedWorkLandingView: View {
         NavigationStack(path: $path) {
             Group {
                 if let localWork, gate.isConcealed(localWork, enabled: hideMature) {
-                    concealed { gate.reveal(localWork) }
+                    ConcealedMatureWorkView(reveal: { gate.reveal(localWork) })
                 } else if let localWork {
                     WorkDetailView(work: localWork, linkedChapterID: chapterID)
                 } else if let summary, gate.isConcealed(summary, enabled: hideMature) {
-                    concealed { gate.reveal(summary) }
+                    ConcealedMatureWorkView(reveal: { gate.reveal(summary) })
                 } else if let summary {
                     WorkDetailView(remote: summary, linkedChapterID: chapterID)
                 } else if needsLogin {
@@ -115,15 +115,6 @@ struct LinkedWorkLandingView: View {
         }
         .onChange(of: auth.sessionGeneration) { _, _ in
             if needsLogin && auth.isLoggedIn { Task { await load() } }
-        }
-    }
-
-    /// A link names or opens a hidden work no more than a card does, until it is revealed.
-    private func concealed(_ reveal: @escaping () -> Void) -> some View {
-        ContentUnavailableView {
-            Label("Hidden mature work", systemImage: "eye.slash")
-        } actions: {
-            Button("Reveal", action: reveal)
         }
     }
 

@@ -89,15 +89,20 @@ enum WorkReconversion {
     /// plainly better than resetting a long work to page one. Chapter *count* changes
     /// (a recovered Preface, say) shift positions by a chapter at most.
     @discardableResult
-    static func reconvert(_ work: SavedWork, in context: ModelContext) async throws -> WorkConversionRecord {
+    static func reconvert(
+        _ work: SavedWork,
+        in context: ModelContext,
+        convert: (@Sendable (URL) throws -> ImportedDocumentConverter.Outcome)? = nil
+    ) async throws -> WorkConversionRecord {
         try requireLiveWork(work, in: context)
         guard let candidate = candidate(for: work) else { throw ReconversionError.noOriginalAvailable }
         let url = candidate.originalURL
 
         // Conversion unzips and re-serializes a whole work, so it stays off the main
         // actor exactly as it does during import.
+        let converter = convert ?? { try ImportedDocumentConverter.convert(fileAt: $0) }
         let outcome = try await Task.detached(priority: .userInitiated) {
-            try ImportedDocumentConverter.convert(fileAt: url)
+            try converter(url)
         }.value
         // Detached conversion can finish after Close or after deletion. From
         // here through replacement and save, the main actor does not yield.

@@ -222,6 +222,25 @@ struct WorkReconversionTests {
         await #expect(throws: CancellationError.self) { try await rebuild.value }
         #expect(try Data(contentsOf: work.fileURL) == previousBytes)
         #expect(WorkConversionRecord.read(for: work.id) == previousRecord)
+
+        // Cancel that lands after detached conversion has started must also stop
+        // before replacing the installed EPUB or writing the conversion record.
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        let inFlightRebuild = Task {
+            try await WorkReconversion.reconvert(work, in: context) { url in
+                markStarted.yield()
+                markStarted.finish()
+                _ = release.wait(timeout: .now() + 5)
+                return try ImportedDocumentConverter.convert(fileAt: url)
+            }
+        }
+        for await _ in started {}
+        inFlightRebuild.cancel()
+        release.signal()
+        await #expect(throws: CancellationError.self) { try await inFlightRebuild.value }
+        #expect(try Data(contentsOf: work.fileURL) == previousBytes)
+        #expect(WorkConversionRecord.read(for: work.id) == previousRecord)
     }
 
     @Test func permanentDeletionRemovesTheConversionRecordToo() async throws {

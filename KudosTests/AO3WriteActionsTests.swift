@@ -891,6 +891,52 @@ struct AO3WriteActionsTests {
     }
 
     @MainActor
+    @Test func secondSubscribeWhileUnsyncedDoesNotStrandOpenBookmarkComposer() async {
+        let auth = await makeSignedInAuth()
+        let savedBookmark = AO3ExistingBookmark(
+            editPath: "/bookmarks/99",
+            collectionNames: "",
+            input: AO3AuthService.BookmarkInput(notes: "Private note", isPrivate: true)
+        )
+        let firstRefreshEntered = Signal()
+        let firstRefreshRelease = Signal()
+        var refreshCount = 0
+        let model = AO3WorkActionsModel(
+            subscribeHandler: { _, want, _ in want ? "Subscribed." : "Unsubscribed." },
+            workActionStatesHandler: { _, _ in
+                refreshCount += 1
+                if refreshCount == 1 {
+                    await firstRefreshEntered.fire()
+                    await firstRefreshRelease.wait()
+                    return AO3WorkActionStates(isSubscribed: true, existingBookmark: nil)
+                }
+                return AO3WorkActionStates(isSubscribed: false, existingBookmark: savedBookmark)
+            }
+        )
+
+        // First subscribe synthesizes unsynced workPageStates and starts refresh #1.
+        model.subscribe(workID: 42, to: true, auth: auth)
+        await model.waitForCurrentTask()
+        await firstRefreshEntered.wait()
+
+        // Composer joins in-flight refresh #1 in `.loading`.
+        model.startBookmark(workID: 42, auth: auth)
+        #expect(model.bookmarkLookup == .loading)
+
+        // Second subscribe finishes before refresh #1 does: must restart refresh instead
+        // of treating the synthesized workPageStates as synced and stranding `.loading`.
+        model.subscribe(workID: 42, to: false, auth: auth)
+        await model.waitForCurrentTask()
+        await model.waitForStateFetch()
+        await firstRefreshRelease.fire()
+
+        #expect(refreshCount == 2)
+        #expect(model.bookmarkLookup == .ready)
+        #expect(model.bookmarkIsUpdate)
+        #expect(model.bookmarkInput == savedBookmark.input)
+    }
+
+    @MainActor
     @Test func workActionsModelIsolatesStatesByGenerationAndHandlesCancelAndExpiry() async throws {
         let auth = await makeSignedInAuth(username: "alice")
         // A sign-in advances the generation by more than one, so compare with the first session's own value.
@@ -1167,7 +1213,7 @@ struct AO3WriteActionsTests {
         let bookmarked = try workFixture("ao3_work_bookmarked_subscribed")
         let interstitial = """
         <html><head><meta name="csrf-token" content="interstitial-csrf"></head>
-        <body><p class="caution notice">This work could have adult content.</p>
+        <body class="logged-in"><p class="caution notice">This work could have adult content.</p>
         <a href="/works/42?view_adult=true">Proceed</a></body></html>
         """
         WorkSubscribeStub.reset(responder: { request in
@@ -1205,7 +1251,7 @@ struct AO3WriteActionsTests {
         let release = Signal()
         let page = """
         <html><head><meta name="csrf-token" content="fixture-token"></head>
-        <body><form action="/bookmarks/9" method="post">
+        <body class="logged-in"><form action="/bookmarks/9" method="post">
         <input type="hidden" name="_method" value="put"></form></body></html>
         """
         WorkSubscribeStub.reset(
@@ -1564,7 +1610,98 @@ struct AO3WriteActionsTests {
     @Test func createOnlyBookmarkFormMeansNoExistingBookmark() throws {
         let html = try workFixture("ao3_work_unbookmarked")
         #expect(AO3Client.parseExistingBookmark(from: html) == nil)
+        #expect(AO3Client.hasCreateBookmarkForm(in: html))
         #expect(!AO3Client.parseSubscription(from: html).isSubscribed)
+
+        let editFixture = try workFixture("ao3_work_bookmarked_subscribed")
+        #expect(!AO3Client.hasCreateBookmarkForm(in: editFixture))
+        #expect(AO3Client.hasCreateBookmarkForm(
+            in: #"<form action="/works/42/bookmarks?locale=en" method="post"></form>"#
+        ))
+        #expect(!AO3Client.hasCreateBookmarkForm(
+            in: #"<form action="/works/42/bookmarks" method="get"></form>"#
+        ))
+        let putOnCreatePath = #"<form action="/works/42/bookmarks" method="post">"#
+            + #"<input type="hidden" name="_method" value="put"></form>"#
+        #expect(!AO3Client.hasCreateBookmarkForm(in: putOnCreatePath))
+        #expect(!AO3Client.hasCreateBookmarkForm(
+            in: #"<form action="/bookmarks/99" method="post"></form>"#
+        ))
+        #expect(!AO3Client.hasCreateBookmarkForm(
+            in: #"<form action="/users/alice/bookmarks" method="post"></form>"#
+        ))
+    }
+
+    @MainActor
+    @Test func bookmarkLookupAndSaveRejectLoggedOutAndFormlessPublicPages() async throws {
+        let auth = await makeSignedInAuth()
+        let loggedOut = """
+        <html><head><meta name="csrf-token" content="guest"></head><body class="logged-out">
+          <div id="header"><a href="/users/login">Log In</a></div>
+        </body></html>
+        """
+        WorkSubscribeStub.reset(html: loggedOut)
+        await #expect(throws: AO3Error.authenticationRequired) {
+            _ = try await auth.workActionStates(workID: 42, using: stubWorkClient())
+        }
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET"])
+
+        WorkSubscribeStub.reset(html: loggedOut)
+        await #expect(throws: AO3Error.authenticationRequired) {
+            _ = try await auth.saveBookmark(
+                workID: 42, input: .init(notes: "draft"), expectedBookmark: nil, using: stubWorkClient()
+            )
+        }
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET"])
+
+        let formless = """
+        <html><head><meta name="csrf-token" content="tok"></head><body class="logged-in">
+          <p class="caution notice">This work could have adult content.</p>
+        </body></html>
+        """
+        WorkSubscribeStub.reset(html: formless)
+        await #expect(throws: AO3Error.parse) {
+            _ = try await auth.workActionStates(workID: 42, using: stubWorkClient())
+        }
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET"])
+
+        WorkSubscribeStub.reset(html: formless)
+        await #expect(throws: AO3Error.parse) {
+            _ = try await auth.saveBookmark(
+                workID: 42, input: .init(notes: "draft"), expectedBookmark: nil, using: stubWorkClient()
+            )
+        }
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET"])
+
+        let malformedEdit = """
+        <html><head><meta name="csrf-token" content="tok"></head><body class="logged-in">
+          <form action="/bookmarks/99" method="post"></form>
+        </body></html>
+        """
+        WorkSubscribeStub.reset(html: malformedEdit)
+        await #expect(throws: AO3Error.parse) {
+            _ = try await auth.workActionStates(workID: 42, using: stubWorkClient())
+        }
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET"])
+
+        let unbookmarked = try workFixture("ao3_work_unbookmarked")
+        WorkSubscribeStub.reset(responder: { request in
+            if request.httpMethod == "GET" { return (200, unbookmarked) }
+            return (200, #"<div class="flash notice">Bookmark was successfully created.</div>"#)
+        })
+        let states = try await auth.workActionStates(workID: 42, using: stubWorkClient())
+        #expect(states.existingBookmark == nil)
+        #expect(!states.isSubscribed)
+
+        WorkSubscribeStub.reset(responder: { request in
+            if request.httpMethod == "GET" { return (200, unbookmarked) }
+            return (200, #"<div class="flash notice">Bookmark was successfully created.</div>"#)
+        })
+        let created = try await auth.saveBookmark(
+            workID: 42, input: .init(notes: "new note"), expectedBookmark: nil, using: stubWorkClient()
+        )
+        #expect(created == "Bookmarked.")
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET", "POST"])
     }
 
     /// The state that makes `unsubscribe` and `toggleSubscribe` diverge, and the
