@@ -1,32 +1,34 @@
+import SwiftData
 import SwiftUI
 
-/// The Subscriptions "Following" list: the works you follow on AO3, grouped by whether
-/// they can still notify you. Renders what it is handed; the caller owns fetching.
+/// Subscriptions › Following and Tidy up (board Subs-Works): the works you follow on
+/// AO3 under "Still going" and "Finished", or the series or authors you follow. One
+/// kind at a time; the parent's pills choose it. Renders what it is handed; the
+/// caller owns fetching.
 struct FollowingListView: View {
     enum Scope: Equatable {
-        case following
+        case works
+        case series
+        case authors
+        /// Finished and deleted works only: the follows that can never notify again.
         case tidyUp
     }
 
     let works: [AO3WorkSummary]
     /// Works AO3 no longer serves; the subscriptions page cannot say, so the caller does.
     var deletedIDs: Set<Int> = []
-    var scope: Scope = .following
+    /// What the scan last read for each followed work: chapters posted, AO3's updated date.
+    var snapshots: [Int: SubscriptionScanSnapshot] = [:]
+    var scope: Scope = .works
     var sourceNote: String?
     /// The parent owns this. A tab switch rebuilds this view, and a local set would bring the row back.
     @Binding var unfollowed: Set<Int>
-    /// Series and author rows from the subscriptions index. Empty leaves the works
-    /// list exactly as it was: those sections are omitted, not shown as a zero.
     var series: [AO3FollowedSeries] = []
     var authors: [AO3FollowedAuthor] = []
     var seriesHasMore = false
     var authorsHasMore = false
     var isLoadingMoreSeries = false
     var isLoadingMoreAuthors = false
-    /// When true, a loaded Following screen still shows a Series or Authors
-    /// header if that list is empty and the other groups are not. Default false
-    /// keeps a works-only caller unchanged.
-    var showsEmptyFollowGroups = false
     var onLoadMoreSeries: (() -> Void)?
     var onLoadMoreAuthors: (() -> Void)?
 
@@ -36,6 +38,7 @@ struct FollowingListView: View {
     @Environment(PrivacyGate.self) private var privacyGate
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
+    @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }) private var libraryWorks: [SavedWork]
     @State private var confirmingUnfollow = false
     @State private var unfollowingID: Int?
     @State private var resultMessage = ""
@@ -60,10 +63,17 @@ struct FollowingListView: View {
         }
     }
 
-    private var visible: [AO3WorkSummary] {
+    /// Hide omits a work whose saved copy is known to be adult, as well as one whose own
+    /// rating is (the subscriptions index prints none).
+    private func visible(adult: [Int: String]) -> [AO3WorkSummary] {
         works
             .filter { !unfollowed.contains($0.id) }
             .filter { !privacyGate.isHidden($0, enabled: hideMature, mode: matureMode) }
+            .filter { work in
+                adult[work.id].map {
+                    !privacyGate.isHidden(remoteID: work.id, rating: $0, enabled: hideMature, mode: matureMode)
+                } ?? true
+            }
             .sorted(by: sort.areInOrder)
     }
 
@@ -71,200 +81,235 @@ struct FollowingListView: View {
 
     private func isFinished(_ work: AO3WorkSummary) -> Bool { work.isComplete == true && !isDeleted(work) }
 
-    private var stillGoing: [AO3WorkSummary] {
-        // nil is deliberately optimistic: the subscriptions page supplies no completion bit, so unknown stays in Still going until a source provides a real one.
-        visible.filter { $0.isComplete != true && !isDeleted($0) }
-    }
-
-    private var cannotNotify: [AO3WorkSummary] {
-        visible.filter { isFinished($0) || isDeleted($0) }
-    }
-
-    private var hasVisibleRows: Bool {
-        scope == .following ? !visible.isEmpty : !cannotNotify.isEmpty
-    }
-
-    /// A zero group is worth showing when something else followed is on screen.
-    /// All three empty uses the overlay instead of three "None." headers.
-    /// No work rows, but series or authors are on screen: say so, instead of
-    /// leaving the works group invisible.
-    private var showEmptyWorksGroup: Bool {
-        guard scope == .following, showsEmptyFollowGroups, visible.isEmpty else { return false }
-        return !series.isEmpty || !authors.isEmpty
-    }
-
-    private var showSeriesGroup: Bool {
-        guard scope == .following else { return false }
-        if !series.isEmpty || seriesHasMore { return true }
-        guard showsEmptyFollowGroups else { return false }
-        return !visible.isEmpty || !authors.isEmpty
-    }
-
-    private var showAuthorsGroup: Bool {
-        guard scope == .following else { return false }
-        if !authors.isEmpty || authorsHasMore { return true }
-        guard showsEmptyFollowGroups else { return false }
-        return !visible.isEmpty || !series.isEmpty
-    }
-
-    /// Keeps the spec's sentence shape; a clause with a zero count is left out entirely.
-    private var cannotNotifySentence: String {
-        let finished = cannotNotify.filter(isFinished).count
-        let deleted = cannotNotify.filter(isDeleted).count
-        var clauses: [String] = []
-        if finished > 0 { clauses.append("\(finished) \(finished == 1 ? "work" : "works") reached 100% complete") }
-        if deleted > 0 { clauses.append("\(deleted) \(deleted == 1 ? "was" : "were") deleted from AO3") }
-        // "None of them" reads wrong for a lone work.
-        let tail = finished + deleted == 1 ? "It can't notify you again." : "None of them can notify you again."
-        return clauses.joined(separator: " and ") + ". " + tail
-    }
+    private var isWorksScope: Bool { scope == .works || scope == .tidyUp }
 
     var body: some View {
+        // Built once per render: the library walk is the expensive part (review 6).
+        let library = isWorksScope ? SubscriptionLibraryFacts.index(libraryWorks, ids: Set(works.map(\.id))) : [:]
+        let visible = visible(adult: library.compactMapValues { WaitingListView.adultRating($0) })
+        // nil is deliberately optimistic: the subscriptions page supplies no completion bit, so unknown stays in Still going until a source provides a real one.
+        let stillGoing = visible.filter { $0.isComplete != true && !isDeleted($0) }
+        let cannotNotify = visible.filter { isFinished($0) || isDeleted($0) }
+        let hasVisibleRows = scope == .works ? !visible.isEmpty : (scope == .tidyUp ? !cannotNotify.isEmpty : false)
         List {
-            // Group so .appThemedRows() reaches every section's rows — it doesn't
-            // propagate from the List container, only from a Group/Section/ForEach.
             Group {
-                if let sourceNote {
+                if isWorksScope, let sourceNote {
                     Section {
                         Text(sourceNote)
                             .font(.footnote)
                             .foregroundStyle(.secondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
                     }
                 }
 
-                if scope == .following, !stillGoing.isEmpty {
+                if scope == .works, !stillGoing.isEmpty {
                     Section {
-                        ForEach(stillGoing) { work in row(for: work) }
-                    } header: {
-                        FollowingGroupHeader(title: "Still going", count: stillGoing.count)
+                        SubscriptionSectionHeader(title: "Still going", count: stillGoing.count)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                            .listRowSeparator(.hidden)
+                        ForEach(stillGoing) { work in
+                            stillGoingRow(work, library: library[work.id])
+                        }
                     }
                 }
 
-                if !cannotNotify.isEmpty {
+                if isWorksScope, !cannotNotify.isEmpty {
                     Section {
-                        Text(cannotNotifySentence)
+                        Text(FollowingBoardCopy.cannotNotifySentence(
+                            finished: cannotNotify.filter(isFinished).count,
+                            deleted: cannotNotify.filter(isDeleted).count
+                        ))
                             .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 6, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                        ForEach(cannotNotify) { work in
+                            finishedRow(work, library: library[work.id])
+                        }
+                        Text("Unfollowing here unsubscribes you on AO3 too.")
+                            .font(.footnote)
                             .foregroundStyle(.secondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 6)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 8, trailing: 16))
                             .listRowSeparator(.hidden)
-                        ForEach(cannotNotify) { work in row(for: work) }
-                    } header: {
-                        FollowingGroupHeader(title: "Finished or gone", count: cannotNotify.count)
+                            .listRowBackground(Color.clear)
                     }
                 }
 
-                if showEmptyWorksGroup {
+                if scope == .series {
                     Section {
-                        Text("None.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondaryInk)
-                    } header: {
-                        FollowingGroupHeader(title: "Works", count: 0)
-                    }
-                }
-
-                if showSeriesGroup {
-                    Section {
-                        if series.isEmpty {
-                            Text("None.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondaryInk)
-                        }
                         ForEach(series) { item in seriesRow(item) }
                         if seriesHasMore {
-                            loadMoreButton(
-                                "Load more series",
-                                isLoading: isLoadingMoreSeries,
-                                action: onLoadMoreSeries
-                            )
+                            loadMoreButton("Load more series", isLoading: isLoadingMoreSeries, action: onLoadMoreSeries)
                         }
-                    } header: {
-                        FollowingGroupHeader(title: "Series", count: series.count)
                     }
                 }
 
-                if showAuthorsGroup {
+                if scope == .authors {
                     Section {
-                        if authors.isEmpty {
-                            Text("None.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondaryInk)
-                        }
                         ForEach(authors) { item in authorRow(item) }
                         if authorsHasMore {
-                            loadMoreButton(
-                                "Load more authors",
-                                isLoading: isLoadingMoreAuthors,
-                                action: onLoadMoreAuthors
-                            )
-                        }
-                    } header: {
-                        FollowingGroupHeader(title: "Authors", count: authors.count)
-                    }
-                }
-            }
-            .appThemedRows()
-        }
-        .listStyle(.plain)
-        .appThemedScroll()
-        .overlay {
-            if scope == .tidyUp, cannotNotify.isEmpty {
-                ContentUnavailableView(
-                    visible.isEmpty ? "Nothing to tidy up" : "Status unavailable",
-                    systemImage: visible.isEmpty ? "checkmark.circle" : "questionmark.circle",
-                    description: Text(
-                        visible.isEmpty
-                            ? "There are no followed works on this AO3 page."
-                            : "AO3's subscriptions page doesn't include completion or deletion status, "
-                                + "so no works can be identified for cleanup yet."
-                    )
-                )
-            } else if visible.isEmpty && series.isEmpty && authors.isEmpty {
-                ContentUnavailableView(
-                    "Nothing followed",
-                    systemImage: "bell",
-                    description: Text(
-                        "Works, series, and authors you subscribe to on AO3 show up here."
-                    )
-                )
-            }
-        }
-        .navigationTitle(scope == .following ? "You follow" : "Tidy up")
-        #if !os(macOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
-            .toolbar {
-                if hasVisibleRows {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Picker("Sort", selection: $sort) {
-                                ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
-                            }
-                        } label: {
-                            Label("Sort", systemImage: "arrow.up.arrow.down")
+                            loadMoreButton("Load more authors", isLoading: isLoadingMoreAuthors, action: onLoadMoreAuthors)
                         }
                     }
                 }
             }
-            .confirmationDialog(
-                "Unfollow \(pendingUnfollow?.title ?? "this work")?",
-                isPresented: $confirmingUnfollow,
-                titleVisibility: .visible
-            ) {
-                Button("Unfollow", role: .destructive) {
-                    if let work = pendingUnfollow { Task { await unfollow(work) } }
+            .listRowBackground(Color.clear)
+        }
+        .cardList()
+        .overlay { emptyState(visible: visible, cannotNotify: cannotNotify) }
+        .toolbar {
+            if hasVisibleRows {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Sort", selection: $sort) {
+                            ForEach(Sort.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                    }
                 }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This unsubscribes you from the work on AO3.")
             }
-            .alert("AO3", isPresented: $showingResult) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(resultMessage)
+        }
+        .confirmationDialog(
+            "Unfollow \(pendingUnfollow?.title ?? "this work")?",
+            isPresented: $confirmingUnfollow,
+            titleVisibility: .visible
+        ) {
+            Button("Unfollow", role: .destructive) {
+                if let work = pendingUnfollow { Task { await unfollow(work) } }
             }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This unsubscribes you from the work on AO3.")
+        }
+        .alert("AO3", isPresented: $showingResult) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(resultMessage)
+        }
+    }
+
+    @ViewBuilder
+    private func emptyState(visible: [AO3WorkSummary], cannotNotify: [AO3WorkSummary]) -> some View {
+        switch scope {
+        case .tidyUp where cannotNotify.isEmpty:
+            ContentUnavailableView(
+                visible.isEmpty ? "Nothing to tidy up" : "Status unavailable",
+                systemImage: visible.isEmpty ? "checkmark.circle" : "questionmark.circle",
+                description: Text(
+                    visible.isEmpty
+                        ? "There are no followed works on this AO3 page."
+                        : "AO3's subscriptions page doesn't include completion or deletion status, "
+                            + "so no works can be identified for cleanup yet."
+                )
+            )
+        case .works where visible.isEmpty:
+            ContentUnavailableView(
+                "No works followed",
+                systemImage: "bell",
+                description: Text("Works you subscribe to on AO3 show up here.")
+            )
+        case .series where series.isEmpty && !seriesHasMore:
+            ContentUnavailableView(
+                "No series followed",
+                systemImage: "bell",
+                description: Text("Series you subscribe to on AO3 show up here.")
+            )
+        case .authors where authors.isEmpty && !authorsHasMore:
+            ContentUnavailableView(
+                "No authors followed",
+                systemImage: "bell",
+                description: Text("Authors you subscribe to on AO3 show up here.")
+            )
+        default:
+            EmptyView()
+        }
+    }
+
+    private func isConcealed(_ work: AO3WorkSummary) -> Bool {
+        privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)
+    }
+
+    /// The confirmation names the work, so a row still under the privacy cover
+    /// cannot ask for it.
+    private func askToUnfollow(_ work: AO3WorkSummary) {
+        // One Unfollow at a time, from any entry point (VoiceOver's action included).
+        guard !isConcealed(work), unfollowingID == nil else { return }
+        pendingUnfollow = work
+        confirmingUnfollow = true
+    }
+
+    /// No Unfollow button here (the board keeps it to Finished): a swipe, as Mail
+    /// and Messages do, or the context menu.
+    private func stillGoingRow(_ work: AO3WorkSummary, library: SubscriptionLibraryFacts?) -> some View {
+        FollowedWorkRow(
+            work: work,
+            snapshot: snapshots[work.id],
+            library: library,
+            state: .stillGoing,
+            isUnfollowing: unfollowingID == work.id
+        )
+        // The index prints no rating, so a row stays blurred until revealed or rated.
+        .concealedForPrivacy(privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)) {
+            privacyGate.reveal(work)
+        }
+        // Only on a revealed row: the cover is the only thing a concealed row offers.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !isConcealed(work) {
+                Button(role: .destructive) {
+                    askToUnfollow(work)
+                } label: {
+                    Label("Unfollow", systemImage: "bell.slash")
+                }
+                .disabled(unfollowingID != nil)
+            }
+        }
+        .contextMenu {
+            if !isConcealed(work) {
+                Button(role: .destructive) {
+                    askToUnfollow(work)
+                } label: {
+                    Label("Unfollow", systemImage: "bell.slash")
+                }
+                .disabled(unfollowingID != nil)
+            }
+        }
+        .accessibilityActions {
+            if !isConcealed(work), unfollowingID == nil {
+                Button("Unfollow") { askToUnfollow(work) }
+            }
+        }
+        .cardRow(chrome: .plain)
+    }
+
+    private func finishedRow(_ work: AO3WorkSummary, library: SubscriptionLibraryFacts?) -> some View {
+        FollowedWorkRow(
+            work: work,
+            snapshot: snapshots[work.id],
+            library: library,
+            state: isDeleted(work) ? .gone : .finished,
+            isUnfollowing: unfollowingID == work.id,
+            // shortcut: a deleted work cannot be unfollowed here, because the unsubscribe
+            // path is read from the work's own page and AO3 no longer serves it; add an
+            // unsubscribe driven by the subscriptions page itself once one exists
+            onUnfollow: isDeleted(work) || unfollowingID != nil ? nil : { askToUnfollow(work) }
+        )
+        .concealedForPrivacy(privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)) {
+            privacyGate.reveal(work)
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 
     /// Series and authors have no Unfollow. `unsubscribe(workID:)` loads `/works/<id>`
@@ -278,12 +323,15 @@ struct FollowingListView: View {
             subtitle: item.creatorNames.isEmpty ? nil : item.creatorNames.joined(separator: ", "),
             leadingStyle: .seriesTile
         )
-        if let summary = item.navigationSummary {
-            row.cardNavigation(to: summary, accessibilityLabel: item.title)
-                .accessibilityHint("Opens this series")
-        } else {
-            row
+        Group {
+            if let summary = item.navigationSummary {
+                row.cardNavigation(to: summary, accessibilityLabel: item.title)
+                    .accessibilityHint("Opens this series")
+            } else {
+                row
+            }
         }
+        .listRowBackground(Color.clear)
     }
 
     @ViewBuilder
@@ -293,12 +341,15 @@ struct FollowingListView: View {
             subtitle: nil,
             leadingStyle: .authorAvatar(name: item.name)
         )
-        if let route = item.route {
-            row.cardNavigation(to: route, accessibilityLabel: item.name)
-                .accessibilityHint("Opens this author's profile")
-        } else {
-            row
+        Group {
+            if let route = item.route {
+                row.cardNavigation(to: route, accessibilityLabel: item.name)
+                    .accessibilityHint("Opens this author's profile")
+            } else {
+                row
+            }
         }
+        .listRowBackground(Color.clear)
     }
 
     private func loadMoreButton(
@@ -316,29 +367,11 @@ struct FollowingListView: View {
             .frame(minHeight: 44)
         }
         .disabled(isLoading || action == nil)
-    }
-
-    private func row(for work: AO3WorkSummary) -> some View {
-        FollowingRow(
-            work: work,
-            badge: isDeleted(work) ? "Deleted" : (isFinished(work) ? "Complete" : nil),
-            // shortcut: a deleted work cannot be unfollowed here, because the unsubscribe
-            // path is read from the work's own page and AO3 no longer serves it; add an
-            // unsubscribe driven by the subscriptions page itself once one exists
-            canUnfollow: !isDeleted(work),
-            isUnfollowing: unfollowingID == work.id,
-            isBusy: unfollowingID != nil
-        ) {
-            pendingUnfollow = work
-            confirmingUnfollow = true
-        }
-        // The index prints no rating, so a row stays blurred until revealed or rated.
-        .concealedForPrivacy(privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)) {
-            privacyGate.reveal(work)
-        }
+        .listRowBackground(Color.clear)
     }
 
     private func unfollow(_ work: AO3WorkSummary) async {
+        guard unfollowingID == nil else { return }
         unfollowingID = work.id
         defer { unfollowingID = nil }
         do {
@@ -424,85 +457,225 @@ private struct FollowedNameRow: View {
     }
 }
 
-private struct FollowingGroupHeader: View {
-    let title: String
-    let count: Int
+/// One followed work (board Subs-Works): the chapter the reader is in over the
+/// chapters posted, a line filled as far as they have read, the title, "author ·
+/// fandom", the four symbols when the work is saved, and where it stands. A finished
+/// or deleted one ends in an Unfollow button.
+struct FollowedWorkRow: View {
+    enum Standing { case stillGoing, finished, gone }
+
+    let work: AO3WorkSummary
+    let snapshot: SubscriptionScanSnapshot?
+    let library: SubscriptionLibraryFacts?
+    let state: Standing
+    var isUnfollowing = false
+    var onUnfollow: (() -> Void)?
+
+    @Environment(ThemeManager.self) private var theme
+    @Environment(\.accentInk) private var accentInk
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var isAccessibilitySize: Bool { typeSize.isAccessibilitySize }
+    private var page: Color { theme.appTheme.contentBackdrop }
+
+    /// AO3's posted count, from the scan only: a saved copy's chapter string can be
+    /// pieced together from the book.
+    private var posted: Int? { snapshot?.chaptersPosted }
+
+    private var gutter: String {
+        if state == .gone { return "—" }
+        if let library { return library.gutter(posted: posted) }
+        return posted.map { "—/\($0)" } ?? "—"
+    }
+
+    private var spokenChapters: String {
+        SubscriptionLibraryFacts.spokenChapters(library: library, posted: posted)
+    }
+
+    private var railColour: Color {
+        switch state {
+        case .stillGoing: SubscriptionKind.work.ink(accentInk: accentInk, on: page)
+        case .finished: library?.isFinished == true ? AO3TagPalette.general.legible(on: page) : Color.secondary
+        case .gone: Color.secondary
+        }
+    }
+
+    private var byline: String {
+        switch state {
+        case .stillGoing:
+            return [work.authorText, library?.fandom].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
+        case .finished:
+            return FollowingBoardCopy.finishedLine(author: work.authorText, library: library)
+        case .gone:
+            return "Gone from AO3 · this follow can never do anything again"
+        }
+    }
+
+    private enum Tone { case plain, quiet, warning }
+
+    /// Where a work that is still going stands.
+    private var standing: (text: String, tone: Tone)? {
+        guard state == .stillGoing else { return nil }
+        if let line = WaitingRowBoardCopy.readingLine(library: library, posted: posted) {
+            return (line, .plain)
+        }
+        if let dormant = FollowingBoardCopy.dormantLine(updatedAt: snapshot?.updatedAt) {
+            return (dormant, .warning)
+        }
+        if let snapshot, !snapshot.updatedText.isEmpty {
+            return ("Updated \(WorkStat.displayDate(snapshot.updatedText))", .quiet)
+        }
+        return snapshot == nil ? ("Not checked yet", .quiet) : nil
+    }
+
+    /// "+2 · 9 posted": chapters beyond the count the app last showed the reader.
+    private var newMarker: String? {
+        guard state == .stillGoing, let library, let latest = snapshot?.chaptersPosted,
+              library.newChapters(posted: latest) > 0 else { return nil }
+        return WaitingRowBoardCopy.scanBadge(posted: latest, library: library)
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.title3.bold())
-                .foregroundStyle(.primary)
-            Text("\(count)")
-                .font(.caption.bold())
-                .foregroundStyle(.secondaryInk)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(.quaternary, in: Capsule())
+        HStack(alignment: .top, spacing: 10) {
+            if !isAccessibilitySize {
+                SubscriptionGutterText(text: gutter, spoken: state == .gone ? "Gone from AO3" : spokenChapters)
+            }
+            let layout = isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(work.title)
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !byline.isEmpty {
+                        Text(byline)
+                            .font(.footnote)
+                            .foregroundStyle(.secondaryInk)
+                            .lineLimit(isAccessibilitySize ? nil : 1)
+                    }
+                    if state != .gone, let library, library.hasSymbols {
+                        WorkStatusIconGrid(
+                            rating: library.rating,
+                            categories: library.categories,
+                            warnings: library.warnings,
+                            completion: state == .finished ? .complete : library.completion,
+                            tileSize: 20,
+                            announcesToVoiceOver: true,
+                            arrangement: .row
+                        )
+                        .padding(.top, 1)
+                    }
+                    if isAccessibilitySize, state != .gone {
+                        Text(spokenChapters)
+                            .font(.footnote)
+                            .foregroundStyle(.secondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let standing {
+                        Text(standing.text)
+                            .font(.footnote)
+                            .foregroundStyle(standingStyle(standing.tone))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                trailing
+            }
+            .frame(minHeight: 44)
+            .padding(.leading, 24)
+            .background(alignment: .leading) {
+                SubscriptionProgressRail(
+                    progress: state == .gone ? 0 : (library?.railProgress ?? 0),
+                    colour: railColour,
+                    isHedged: state == .gone
+                )
+            }
         }
-        .textCase(nil)
-        .frame(minHeight: 44, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), \(count)")
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func standingStyle(_ tone: Tone) -> AnyShapeStyle {
+        switch tone {
+        case .plain: AnyShapeStyle(.primary)
+        case .quiet: AnyShapeStyle(.secondaryInk)
+        case .warning: AnyShapeStyle(FollowingBoardCopy.dormantInk.legible(on: page))
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if isUnfollowing, state == .stillGoing {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Unfollowing")
+        } else if let newMarker {
+            UpdateMarker(text: newMarker)
+                .environment(\.accentInk, railColour)
+        } else if state != .stillGoing {
+            Button {
+                onUnfollow?()
+            } label: {
+                HStack(spacing: 6) {
+                    if isUnfollowing { ProgressView().controlSize(.small) }
+                    Text("Unfollow")
+                }
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.6), lineWidth: 0.5))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(onUnfollow == nil)
+            .accessibilityLabel("Unfollow \(work.title)")
+        }
     }
 }
 
-private struct FollowingRow: View {
-    let work: AO3WorkSummary
-    let badge: String?
-    let canUnfollow: Bool
-    let isUnfollowing: Bool
-    let isBusy: Bool
-    let onUnfollow: () -> Void
+/// The Following board's wording, kept apart so it is testable without a view.
+enum FollowingBoardCopy {
+    /// The board's amber for a follow that has gone quiet (#C25E00).
+    static let dormantInk = Color(red: 0xC2 / 255, green: 0x5E / 255, blue: 0)
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(work.title)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
+    /// Keeps the spec's sentence shape; a clause with a zero count is left out entirely.
+    static func cannotNotifySentence(finished: Int, deleted: Int) -> String {
+        var clauses: [String] = []
+        if finished > 0 { clauses.append("\(finished) \(finished == 1 ? "work" : "works") reached 100% complete") }
+        if deleted > 0 { clauses.append("\(deleted) \(deleted == 1 ? "was" : "were") deleted from AO3") }
+        // "None of them" reads wrong for a lone work.
+        let tail = finished + deleted == 1 ? "It can't notify you again." : "None of them can notify you again."
+        return clauses.joined(separator: " and ") + ". " + tail
+    }
 
-            FlowLayout(spacing: 12, rowSpacing: 4) {
-                if let badge {
-                    Text(badge)
-                        .font(.caption.bold())
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(.quaternary, in: Capsule())
-                        .fixedSize()
-                }
-                if !work.authors.isEmpty {
-                    // Truncating: a pseud is free text, unlike the bounded stats below.
-                    WorkStatLabel(text: work.authorText, symbol: "person", truncates: true)
-                }
-                if !work.chapters.isEmpty { WorkStatLabel(text: work.chapters, symbol: "book") }
-                if let words = work.words { WorkStatLabel(text: words.formatted(), symbol: "textformat.size") }
-                if !work.dateUpdated.isEmpty { WorkStatLabel(text: WorkStat.displayDate(work.dateUpdated), symbol: "calendar") }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondaryInk)
+    /// "AO3's last update: 2 years ago" (the board's "No new chapter in 2 years", said as
+    /// AO3's date: an author can backdate a chapter), once that date is a year old.
+    static func dormantLine(updatedAt: Date?, now: Date = Date(), calendar: Calendar = .current) -> String? {
+        guard let updatedAt,
+              let years = calendar.dateComponents([.year], from: updatedAt, to: now).year,
+              years >= 1 else { return nil }
+        return years == 1 ? "AO3's last update: a year ago" : "AO3's last update: \(years) years ago"
+    }
 
-            Button(action: onUnfollow) {
-                HStack(spacing: 5) {
-                    if isUnfollowing {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "bell.slash")
-                    }
-                    Text("Unfollow")
-                }
-                .frame(minHeight: 44)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .foregroundStyle(.accentInk)
-            .disabled(!canUnfollow || isBusy)
-            .accessibilityLabel("Unfollow \(work.title)")
+    /// "saltwindow · you finished it", "Avery Writes · complete, never opened". No
+    /// month: nothing records when a work was marked finished.
+    static func finishedLine(author: String, library: SubscriptionLibraryFacts?) -> String {
+        let state: String
+        if let library, library.isFinished {
+            state = "you finished it"
+        } else if let library, !library.hasStarted {
+            state = "complete, never opened"
+        } else if let library, let fraction = library.readFraction, fraction > 0 {
+            state = "complete · \(Int((fraction * 100).rounded()))% read"
+        } else if library != nil {
+            state = "complete · started"
+        } else {
+            state = "complete"
         }
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
+        return author.isEmpty ? state.prefix(1).uppercased() + state.dropFirst() : "\(author) · \(state)"
     }
 }
 

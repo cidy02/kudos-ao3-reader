@@ -1214,7 +1214,8 @@ extension AO3AuthService {
     /// endpoint, hidden fields, method override, and CSRF token all come from that
     /// fetched page; no action is synthesized and the POST remains single-shot.
     func submitAuthorSubscription(_ form: AO3AuthorSubscriptionForm) async throws -> String {
-        try await submitScrapedHTMLForm(
+        defer { AO3SubscriptionWrites.note() }
+        return try await submitScrapedHTMLForm(
             actionURL: form.actionURL,
             fields: form.fields,
             csrfToken: form.csrfToken,

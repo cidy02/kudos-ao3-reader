@@ -1,5 +1,13 @@
 import Foundation
 
+/// Bumped by every subscribe or unsubscribe write (whether or not it succeeded), so a
+/// screen holding AO3's subscription lists knows to load them again (T-597).
+@MainActor
+enum AO3SubscriptionWrites {
+    private(set) static var revision = 0
+    static func note() { revision += 1 }
+}
+
 /// Native AO3 *write* actions (kudos, comments). Each fetches the work page once for
 /// its Rails CSRF `authenticity_token`, then submits a **single** authenticated POST
 /// (never retried — a replayed write would double-post). Failures are surfaced
@@ -134,6 +142,7 @@ extension AO3AuthService {
     ) async throws -> String {
         try Task.checkCancellation()
         guard isLoggedIn, let username else { throw AO3WriteError.notSignedIn }
+        defer { AO3SubscriptionWrites.note() }
         let expectedGeneration = sessionGeneration
         let (html, token) = try await fetchCSRFPage(at: pageURL, using: client)
         try Task.checkCancellation()
@@ -213,6 +222,7 @@ extension AO3AuthService {
     ///
     /// The POST itself has not been sent against a live session.
     func unsubscribe(path: String, page: Int) async throws -> String {
+        defer { AO3SubscriptionWrites.note() }
         let generation = sessionGeneration
         try requireSessionGeneration(generation)
         guard isLoggedIn, let username else { throw AO3WriteError.notSignedIn }
@@ -239,6 +249,7 @@ extension AO3AuthService {
 
     /// Unfollows a work without ever taking the toggle's subscribe branch.
     func unsubscribe(workID: Int) async throws -> String {
+        defer { AO3SubscriptionWrites.note() }
         guard isLoggedIn else { throw AO3WriteError.notSignedIn }
         let workURL = Self.workURL(workID)
         let pageRequest = try authenticatedRequest(for: workURL)

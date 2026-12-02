@@ -1,13 +1,25 @@
 import SwiftData
 import SwiftUI
 
-/// One destination for subscription updates, followed works, and cleanup.
+/// One destination for subscription updates, followed works, and cleanup (boards
+/// Subs-Main, Subs-MainMail, Subs-Works): Waiting · Following · Tidy up, and under
+/// Following the kind of follow — works, series, authors or tags.
 struct SubscriptionsView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case waiting = "Waiting"
         case following = "Following"
-        case tags = "Tags"
         case tidyUp = "Tidy up"
+
+        var id: String { rawValue }
+    }
+
+    /// Following's pills. Tags are followed in Kudos through AO3's public feeds;
+    /// the other three are AO3 subscriptions.
+    enum FollowingKind: String, CaseIterable, Identifiable {
+        case works = "Works"
+        case series = "Series"
+        case authors = "Authors"
+        case tags = "Tags"
 
         var id: String { rawValue }
     }
@@ -40,13 +52,16 @@ struct SubscriptionsView: View {
     @Query(sort: \FollowedTag.followedAt) private var followedTags: [FollowedTag]
 
     @State private var selectedTab: Tab
+    @State private var followingKind: FollowingKind
     @State private var isScreenVisible = false
     @State private var hostTab: AppTab?
     @State private var tagCheckTask: Task<Void, Never>?
 
-    /// Home opens Following when it showed followed works rather than updates.
-    init(initialTab: Tab = .waiting) {
+    /// Home opens Following when it showed followed works rather than updates, and
+    /// its Tags when followed tags were all it had.
+    init(initialTab: Tab = .waiting, initialKind: FollowingKind = .works) {
         _selectedTab = State(initialValue: initialTab)
+        _followingKind = State(initialValue: initialKind)
     }
     @State private var works: [AO3WorkSummary] = []
     /// Session-only. Not stored: a new visit loads the AO3 page again.
@@ -58,6 +73,10 @@ struct SubscriptionsView: View {
     /// if this load fails, and so a failure is an error rather than an empty group.
     @State private var listsPhase = Phase.idle
     @State private var reloadToken = 0
+    /// The session whose series and author pages are loaded, so a pill switch keeps them.
+    @State private var listsLoadedFor: String?
+    /// `AO3SubscriptionWrites.revision` when the lists last loaded.
+    @State private var listsRevision = 0
     @State private var showingLogin = false
     @AppStorage("hideMatureContent") private var hideMature = true
 
@@ -69,11 +88,16 @@ struct SubscriptionsView: View {
         )
     }
 
-    /// Includes the selected tab so series and authors load when Following opens,
-    /// and not while the user is still on Waiting or Tidy up.
-    private var followedListsKey: String {
-        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(reloadToken)|\(selectedTab.rawValue)"
+    /// Series and authors load when Following opens on a kind that shows them or
+    /// counts them, not on Waiting, Tidy up or Following › Tags; once loaded for this
+    /// session they stay (a visit to Tags must not throw away a second page).
+    private var followedListsSession: String {
+        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(auth.sessionGeneration)|\(reloadToken)"
     }
+
+    private var followedListsKey: String { "\(followedListsSession)|\(wantsFollowedLists)" }
+
+    private var wantsFollowedLists: Bool { selectedTab == .following && followingKind != .tags }
 
     private var isTagCheckActive: Bool {
         isScreenVisible && scenePhase == .active && (hostTab == nil || router.selection == hostTab)
@@ -114,66 +138,101 @@ struct SubscriptionsView: View {
         )
     }
 
-    private func tabTitle(for tab: Tab) -> String {
-        SubscriptionsBoardCopy.tabTitle(for: tab, tagCount: followedTags.count)
+    /// A count only where it is a real one: AO3's own figure for works, a whole
+    /// list for series and authors ("4", or "20+" while pages remain), the local
+    /// list for tags.
+    private func kindTitle(_ kind: FollowingKind) -> String {
+        let count: String? = switch kind {
+        case .works:
+            AO3AccountListCountsCache.shared.count(
+                for: .subscriptions,
+                authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
+            // After an Unfollow here the cached count is stale: show none until AO3 says.
+            ).flatMap { unfollowed.isEmpty ? $0.displayText : nil }
+        case .series:
+            listsPhase == .loaded
+                ? SubscriptionsBoardCopy.pagedCount(followed.series.count, more: followed.seriesPage < followed.seriesTotal)
+                : nil
+        case .authors:
+            listsPhase == .loaded
+                ? SubscriptionsBoardCopy.pagedCount(followed.authors.count, more: followed.authorsPage < followed.authorsTotal)
+                : nil
+        case .tags:
+            followedTags.isEmpty ? nil : followedTags.count.formatted()
+        }
+        return SubscriptionsBoardCopy.kindTitle(kind.rawValue, count: count)
+    }
+
+    private func pill(_ label: String, isSelected: Bool, select: @escaping () -> Void) -> some View {
+        Button(action: select) {
+            SubjectChip(
+                text: label,
+                style: .pill(isSelected: isSelected),
+                palette: theme.scopePalette,
+                fontWeight: .semibold,
+                horizontalPadding: 13,
+                verticalPadding: 7
+            )
+        }
+        .buttonStyle(.plain)
+        .minimumHitTarget(34)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// The board's three-way switch. At accessibility sizes the segments could not
+    /// hold their words, so the same choice wraps as pills.
+    @ViewBuilder private var switcher: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            AccessibilityChipRail(horizontalPadding: CardListMetrics.sideMargin) {
+                ForEach(Tab.allCases) { tab in
+                    pill(tab.rawValue, isSelected: selectedTab == tab) { selectedTab = tab }
+                }
+            }
+        } else {
+            Picker("Show", selection: $selectedTab) {
+                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, CardListMetrics.sideMargin)
+        }
+    }
+
+    @ViewBuilder private var kindPills: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            AccessibilityChipRail(horizontalPadding: CardListMetrics.sideMargin) {
+                ForEach(FollowingKind.allCases) { kind in
+                    pill(kindTitle(kind), isSelected: followingKind == kind) { followingKind = kind }
+                }
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(FollowingKind.allCases) { kind in
+                        pill(kindTitle(kind), isSelected: followingKind == kind) { followingKind = kind }
+                    }
+                }
+                .padding(.horizontal, CardListMetrics.sideMargin)
+            }
+            .horizontalScrollViewport()
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if dynamicTypeSize.isAccessibilitySize {
-                AccessibilityChipRail(horizontalPadding: CardListMetrics.sideMargin) {
-                    ForEach(Tab.allCases) { tab in
-                        let label = tabTitle(for: tab)
-                        Button {
-                            selectedTab = tab
-                        } label: {
-                            SubjectChip(
-                                text: label,
-                                style: .pill(isSelected: selectedTab == tab),
-                                palette: theme.scopePalette,
-                                fontWeight: .semibold
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .minimumHitTarget(32)
-                        .accessibilityLabel(label)
-                        .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
-                    }
+            VStack(spacing: 12) {
+                switcher
+                if selectedTab == .following {
+                    kindPills
                 }
-                .padding(.vertical, 8)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Tab.allCases) { tab in
-                            let label = tabTitle(for: tab)
-                            Button {
-                                selectedTab = tab
-                            } label: {
-                                SubjectChip(
-                                    text: label,
-                                    style: .pill(isSelected: selectedTab == tab),
-                                    palette: theme.scopePalette,
-                                    fontWeight: .semibold,
-                                    horizontalPadding: 13,
-                                    verticalPadding: 7
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .minimumHitTarget(34)
-                            .accessibilityLabel(label)
-                            .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
-                        }
-                    }
-                    .padding(.horizontal, CardListMetrics.sideMargin)
-                }
-                .horizontalScrollViewport()
-                .padding(.vertical, 8)
             }
+            .padding(.top, 8)
+            .padding(.bottom, 6)
 
             tabContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(theme.appTheme.cardBackdrop.ignoresSafeArea())
+        .appScreenSurface(.content)
         .navigationTitle("Subscriptions")
         #if !os(macOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -214,6 +273,9 @@ struct SubscriptionsView: View {
             }
             .onAppear {
                 if hostTab == nil { hostTab = router.selection }
+                // Back from a page that subscribed or unsubscribed: the lists load again.
+                // Plain navigation and pill switches keep their loaded pages.
+                if listsRevision != AO3SubscriptionWrites.revision { listsLoadedFor = nil }
                 isScreenVisible = true
                 startTagCheckIfNeeded()
             }
@@ -240,6 +302,7 @@ struct SubscriptionsView: View {
                     works = []
                     followed.series = []
                     followed.authors = []
+                    listsLoadedFor = nil
                     phase = .idle
                     listsPhase = .idle
                     return
@@ -247,7 +310,7 @@ struct SubscriptionsView: View {
                 await loadFollowing()
             }
             .task(id: followedListsKey) {
-                guard selectedTab == .following, auth.isLoggedIn else { return }
+                guard wantsFollowedLists, auth.isLoggedIn, listsLoadedFor != followedListsSession else { return }
                 await loadFollowedLists()
             }
             .sheet(isPresented: $showingLogin) { AO3LoginView() }
@@ -270,12 +333,16 @@ struct SubscriptionsView: View {
         case .waiting:
             waitingContent
         case .following:
-            followingContent(scope: .following)
-        case .tags:
-            FollowedTagsListView(
-                showsStandaloneHeader: true,
-                onRefresh: { await refreshFollowedTags() }
-            )
+            switch followingKind {
+            case .works: followingContent(scope: .works)
+            case .series: followingContent(scope: .series)
+            case .authors: followingContent(scope: .authors)
+            case .tags:
+                FollowedTagsListView(
+                    showsStandaloneHeader: true,
+                    onRefresh: { await refreshFollowedTags() }
+                )
+            }
         case .tidyUp:
             followingContent(scope: .tidyUp)
         }
@@ -349,9 +416,10 @@ struct SubscriptionsView: View {
                 showsEmptyState: false,
                 scanStatus: scanStatus,
                 baselines: scan.partialBaselines,
-                alphabeticalNote: scan.partialBaselines.isEmpty
-                    ? nil
-                    : SubscriptionScanCopy.alphabeticalHonesty,
+                // The note describes a first look's alphabetical prefix, not a rescan's old rows.
+                // Only when every row shown is this run's own: the note describes the
+                // alphabetical prefix a first look has reached, not older snapshots.
+                alphabeticalNote: showsAlphabeticalNote ? SubscriptionScanCopy.alphabeticalHonesty : nil,
                 onCheck: canStartScan ? { startScan() } : nil,
                 onOpenTagUpdate: { tagUpdates.markSeen(tagID: $0) }
             )
@@ -386,11 +454,29 @@ struct SubscriptionsView: View {
             checkedLabel: scan.latestCheckedAt.map {
                 "Checked \($0.formatted(.relative(presentation: .named)))"
             },
-            waitingCount: scan.updates.count,
             followsLine: "\(follows) \(followWord) · \(checkedFollows) checked",
             checkTitle: scan.dueCount > 0 ? "Check \(scan.dueCount)" : "Scan AO3",
-            note: scan.statusNote
+            note: scan.statusNote,
+            // Only the first look at every follow: a rescan keeps the waiting summary.
+            coldStart: isFirstLook && !(scan.partialBaselines.isEmpty && !(scan.isActive && scan.snapshots.isEmpty))
+                ? WaitingScanStatus.ColdStart(account: auth.username, follows: follows, checked: checkedFollows)
+                : nil
         )
+    }
+
+    /// The note says the rows are the start of the alphabet: true only when every row
+    /// shown is among the follows this run has already processed, in index order.
+    private var showsAlphabeticalNote: Bool {
+        let shown = scan.partialBaselines
+        guard !shown.isEmpty, scan.checked > 0 else { return false }
+        let processed = Set(scan.file.followedWorkIDs.prefix(scan.checked))
+        return shown.allSatisfy { processed.contains($0.workID) }
+    }
+
+    /// Some follow has never been looked at.
+    private var isFirstLook: Bool {
+        let checked = Set(scan.snapshots.map(\.workID))
+        return scan.file.followedWorkIDs.isEmpty || scan.file.followedWorkIDs.contains { !checked.contains($0) }
     }
 
     private var checkedFollows: Int {
@@ -439,28 +525,31 @@ struct SubscriptionsView: View {
             case let .failed(message):
                 subscriptionFailure(message)
             case .loaded:
-                if scope == .tidyUp {
-                    followedWorksList
-                } else {
-                    followedLists
+                switch scope {
+                case .works, .tidyUp: followedWorksList(scope: scope)
+                case .series, .authors: followedLists(scope: scope)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private var followedWorksList: some View {
+    private var snapshotsByWork: [Int: SubscriptionScanSnapshot] {
+        Dictionary(scan.snapshots.map { ($0.workID, $0) }, uniquingKeysWith: { _, newer in newer })
+    }
+
+    private func followedWorksList(scope: FollowingListView.Scope) -> some View {
         FollowingListView(
             works: works.map { scan.applying($0) },
             deletedIDs: scan.goneWorkIDs,
-            scope: .tidyUp,
+            snapshots: snapshotsByWork,
+            scope: scope,
             sourceNote: worksSourceNote,
             unfollowed: $unfollowed
         )
     }
 
     @ViewBuilder
-    private var followedLists: some View {
+    private func followedLists(scope: FollowingListView.Scope) -> some View {
         switch listsPhase {
         case .idle, .loading:
             ProgressView("Loading subscriptions…")
@@ -469,10 +558,8 @@ struct SubscriptionsView: View {
             subscriptionFailure(message)
         case .loaded:
             FollowingListView(
-                works: works.map { scan.applying($0) },
-                deletedIDs: scan.goneWorkIDs,
-                scope: .following,
-                sourceNote: worksSourceNote,
+                works: [],
+                scope: scope,
                 unfollowed: $unfollowed,
                 series: followed.series,
                 authors: followed.authors,
@@ -480,7 +567,6 @@ struct SubscriptionsView: View {
                 authorsHasMore: followed.authorsPage < followed.authorsTotal,
                 isLoadingMoreSeries: followed.loadingMoreSeries,
                 isLoadingMoreAuthors: followed.loadingMoreAuthors,
-                showsEmptyFollowGroups: true,
                 onLoadMoreSeries: { Task { await loadMore(.series) } },
                 onLoadMoreAuthors: { Task { await loadMore(.users) } }
             )
@@ -556,6 +642,8 @@ struct SubscriptionsView: View {
             followed.authorsPage = authorsLoaded.currentPage
             followed.authorsTotal = authorsLoaded.totalPages
             listsPhase = .loaded
+            listsLoadedFor = followedListsSession
+            listsRevision = AO3SubscriptionWrites.revision
         } catch is CancellationError {
             return
         } catch AO3Error.authenticationRequired {
@@ -565,6 +653,7 @@ struct SubscriptionsView: View {
             }
             followed.series = []
             followed.authors = []
+            listsLoadedFor = nil
             listsPhase = .idle
         } catch let error as AO3Error {
             listsPhase = .failed(error.errorDescription ?? "Something went wrong.")
@@ -579,8 +668,9 @@ struct SubscriptionsView: View {
     private func loadMore(_ kind: AO3SubscriptionListType) async {
         let expectedSessionGeneration = auth.sessionGeneration
         do {
+            // The session-scoped key: a re-verified session must not take an older page.
             try await followed.loadMore(kind, scope: {
-                AO3AuthorProfileFetcher.authenticationScope(for: auth)
+                AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
             }) { page in
                 try await auth.accountSubscriptionIndex(type: kind, page: page)
             }
@@ -594,17 +684,16 @@ struct SubscriptionsView: View {
     }
 }
 
-/// Board copy helpers for `SubscriptionsView` (`Subscriptions`, `Subscriptions-Tags`).
+/// Board copy helpers for `SubscriptionsView` (board Subs-Works's "Works 18" pills).
 enum SubscriptionsBoardCopy {
-    /// Appends the local followed-tag count to the Tags pill when non-zero (`"Tags 3"`).
-    /// AO3-backed tabs omit counts because page 1 does not give a total across pages.
-    static func tabTitle(for tab: SubscriptionsView.Tab, tagCount: Int) -> String {
-        switch tab {
-        case .tags where tagCount > 0:
-            return "\(tab.rawValue) \(tagCount)"
-        case .waiting, .following, .tags, .tidyUp:
-            return tab.rawValue
-        }
+    /// "Works 18", or just "Works" when no honest count is known.
+    static func kindTitle(_ name: String, count: String?) -> String {
+        count.map { "\(name) \($0)" } ?? name
+    }
+
+    /// A list read a page at a time: its size once every page is in, a floor before.
+    static func pagedCount(_ loaded: Int, more: Bool) -> String {
+        more ? "\(loaded.formatted())+" : loaded.formatted()
     }
 }
 

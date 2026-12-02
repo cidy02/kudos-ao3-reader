@@ -234,7 +234,11 @@ struct FollowedTagsListView: View {
                 Label("Unfollow", systemImage: "bell.slash")
             }
         }
-        .cardRow()
+        // A plain row like the rest of Subscriptions (T-597), so a swipe lifts it as
+        // Mail and Messages do; a card row has no lift.
+        .padding(.horizontal, CardListMetrics.sideMargin)
+        .padding(.vertical, 10)
+        .cardRow(chrome: .plain)
     }
 
     @ViewBuilder

@@ -103,6 +103,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     private struct SubscriptionsRoute: Hashable {
         /// The tab the rows on Home were showing: updates → Waiting, followed works → Following.
         var tab: SubscriptionsView.Tab = .waiting
+        var kind: SubscriptionsView.FollowingKind = .works
     }
 
     private var selectedWorks: [SavedWork] {
@@ -324,7 +325,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: AO3WorkSummary.self) { WorkDetailView(remote: $0) }
                 .navigationDestination(for: WorkCollection.self) { CollectionDetailView(collection: $0) }
                 .navigationDestination(for: SubscriptionsRoute.self) { route in
-                    SubscriptionsView(initialTab: route.tab)
+                    SubscriptionsView(initialTab: route.tab, initialKind: route.kind)
                 }
                 .navigationDestination(for: AllReadingQueuesDestination.self) { destination in
                     // Chevron passes nil → stack grid (owns its own New Queue sheet).
@@ -940,7 +941,19 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let visibleRows = Array(visibleEntries.prefix(limit))
         // Owner, canvas 2026-11-08: "update this section to look like subscriptions do
         // now" — when Kudos knows what changed, the newest updates in Waiting's own rows.
-        let updates = recentSubscriptionUpdates
+        let candidates = recentSubscriptionUpdates
+        let libraryFacts = SubscriptionLibraryFacts.index(
+            works, ids: Set(candidates.compactMap { $0.pinsTheWork ? Int(exactly: $0.workID) : nil })
+        )
+        // A row shows its saved copy's symbols, so Hide judges it by that copy's rating too.
+        let updates = candidates.filter { update in
+            let facts = update.pinsTheWork ? Int(exactly: update.workID).flatMap { libraryFacts[$0] } : nil
+            return !gate.isHidden(
+                remoteID: Int(clamping: update.workID),
+                rating: WaitingRow.privacyRating(update, library: facts),
+                enabled: hideMature, mode: matureMode
+            )
+        }
         let updateRows = Array(updates.prefix(limit))
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -954,14 +967,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 onSeeAll: visibleEntries.isEmpty && updates.isEmpty && followedTags.isEmpty
                     ? nil
                     : {
-                        let tab: SubscriptionsView.Tab = if !updates.isEmpty {
-                            .waiting
+                        if !updates.isEmpty {
+                            path.append(SubscriptionsRoute(tab: .waiting))
                         } else if !visibleEntries.isEmpty {
-                            .following
+                            path.append(SubscriptionsRoute(tab: .following))
                         } else {
-                            .tags
+                            path.append(SubscriptionsRoute(tab: .following, kind: .tags))
                         }
-                        path.append(SubscriptionsRoute(tab: tab))
                     }
             )
             .dashboardLeadingRegion()
@@ -975,10 +987,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             update: update,
                             position: index + 1,
                             showsPosition: false,
-                            isFirst: index == 0,
-                            // The last shown row ends the rail. A further update is the
-                            // "more updates" row below, not another sitting.
-                            isLast: index == updateRows.count - 1
+                            // The saved copy speaks only for a work AO3 pinned.
+                            library: update.pinsTheWork ? Int(exactly: update.workID).flatMap { libraryFacts[$0] } : nil
                         )
                         .padding(.horizontal, 16)
                         .contentShape(Rectangle())
