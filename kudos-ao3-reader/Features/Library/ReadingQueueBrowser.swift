@@ -259,13 +259,26 @@ struct ReadingQueueBrowserView: View {
     /// Selection acts on what is on screen: Select hides the filter rail, so a
     /// filtered-out or hidden work must never be removed, moved, tagged or
     /// downloaded unseen (L3 B2 #1).
+    /// A covered work is never selected, selected-all or acted on (T-609). Read live,
+    /// so `bulkRemove` rechecks it at execution.
     private var selectedWorks: [SavedWork] {
-        displayedWorks.filter { selection.contains($0.id) }
+        selectableWorks.filter { selection.contains($0.id) }
+    }
+
+    private var selectableWorks: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(displayedWorks, gate: gate, hideMature: hideMature)
     }
 
     private var allSelected: Bool {
-        let ids = Set(displayedWorks.map(\.id))
+        let ids = Set(selectableWorks.map(\.id))
         return !ids.isEmpty && ids.isSubset(of: selection)
+    }
+
+    /// The header's works and offline tally with Hide mode applied, as the list is.
+    private var headerFacts: (works: [SavedWork], preservedIDs: Set<UUID>) {
+        ReadingQueueFacts.headerPopulation(works: works, preservedIDs: Set(preservedWorks.map(\.id))) {
+            !gate.isHidden($0, enabled: hideMature, mode: matureMode)
+        }
     }
 
     // MARK: - Subject language (artboard 1h)
@@ -532,11 +545,12 @@ struct ReadingQueueBrowserView: View {
         })
         .cardRow(
             isSelected: isSelecting && selection.contains(work.id),
-            leadingNumber: position,
+            leadingNumber: concealed ? nil : position,
             chrome: .plain
         )
         // The number is drawn in the row's background, outside the card.
         .accessibilityValue(concealed ? "" : (position.map { "Position \($0)" } ?? ""))
+        .moveDisabled(concealed)
     }
 
     /// Download-state label shown on `In line` queue rows (board `Queue.dc.html`).
@@ -785,6 +799,10 @@ struct ReadingQueueBrowserView: View {
                     toastCenter?.show(outcome, in: context)
                 }
             )
+            // A relock while the ask is open drops it, so the next reveal does not reopen it.
+            .onChange(of: confirmableRemovalBinding.wrappedValue == nil) { _, refused in
+                if refused { pendingRemoval = nil }
+            }
     }
 
     // MARK: - Compact (iPhone)
@@ -1088,10 +1106,11 @@ extension ReadingQueueBrowserView {
         Section {
             if !isSelecting {
                 if let selectedQueue {
+                    let header = headerFacts
                     QueuePageHeader(
                         queue: selectedQueue,
-                        works: works,
-                        preservedIDs: Set(preservedWorks.map(\.id)),
+                        works: header.works,
+                        preservedIDs: header.preservedIDs,
                         palette: subjectPalette,
                         onAddTag: { showingQueueTags = true },
                         onOpenSource: { openSource($0, in: selectedQueue) },
@@ -1336,7 +1355,7 @@ extension ReadingQueueBrowserView {
         QueueSelectionStatusRow(
             queueName: selectedQueue?.displayName ?? "Queue",
             selectedCount: selectedWorks.count,
-            total: displayedWorks.count
+            total: selectableWorks.count
         )
     }
 
@@ -1347,10 +1366,11 @@ extension ReadingQueueBrowserView {
             VStack(alignment: .leading, spacing: 0) {
                 if !isReordering && !isSelecting {
                     if let selectedQueue {
+                        let header = headerFacts
                         QueuePageHeader(
                             queue: selectedQueue,
-                            works: works,
-                            preservedIDs: Set(preservedWorks.map(\.id)),
+                            works: header.works,
+                            preservedIDs: header.preservedIDs,
                             palette: subjectPalette,
                             onAddTag: { showingQueueTags = true },
                             onOpenSource: { openSource($0, in: selectedQueue) },
@@ -1474,7 +1494,7 @@ extension ReadingQueueBrowserView {
                     SensitiveWorkCoverCard(work: work)
                         .allowsHitTesting(false)
                         .opacity(draggedWorkID == work.id ? 0.4 : 1)
-                    if isDragLive {
+                    if isDragLive, !isConcealed(work) {
                         dragHandle(for: work)
                     }
                 }
@@ -1990,7 +2010,9 @@ extension ReadingQueueBrowserView {
     }
 
     private func moveWorks(from source: IndexSet, to destination: Int) {
-        guard isDragLive, let queue = selectedQueue else { return }
+        guard isDragLive, let queue = selectedQueue,
+              !source.contains(where: { isConcealed(reorderedInLineWorks[$0]) })
+        else { return }
         var ids = reorderedInLineWorks.map(\.id)
         ids.move(fromOffsets: source, toOffset: destination)
         ReadingQueueService.reorder(ids + trailingReorderIDs, in: queue, context: context)
@@ -2002,6 +2024,7 @@ extension ReadingQueueBrowserView {
 
     private func moveWork(_ work: SavedWork, toIndex newIndex: Int, requireDragLive: Bool = true) {
         guard !requireDragLive || isDragLive,
+              !isConcealed(work),
               let queue = selectedQueue,
               let (from, to) = ReadingQueueService.moveOffsets(
                   currentIndex: currentIndex(of: work),
@@ -2034,11 +2057,16 @@ extension ReadingQueueBrowserView {
             if !visiblePartition.finished.isEmpty {
                 isFinishedExpanded = true
             }
-            selection = Set(displayedWorks.map(\.id))
+            selection = Set(selectableWorks.map(\.id))
         }
     }
 
     private func toggleSelection(_ work: SavedWork) {
+        // A covered row asks to be revealed before it can be picked.
+        guard !isConcealed(work) else {
+            gate.reveal(work)
+            return
+        }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {

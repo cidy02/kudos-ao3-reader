@@ -28,6 +28,9 @@ struct RecentlyDeletedDestination: Hashable {}
 struct RecentlyDeletedView: View {
     @Environment(\.modelContext) private var context
     @Environment(ThemeManager.self) private var theme
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
 
     @Query(filter: #Predicate<SavedWork> { $0.isPendingDeletion }) private var deletedWorks: [SavedWork]
     @Query(filter: #Predicate<WorkCollection> { $0.isPendingDeletion }) private var deletedCollections: [WorkCollection]
@@ -102,9 +105,9 @@ struct RecentlyDeletedView: View {
         // 1bj draws an alert, not a sheet, and "repeats it per item with the real
         // numbers" — the title names the record and the message says what goes.
         .alert(
-            pendingPermanent?.deleteTitle ?? "",
+            confirmablePermanent?.deleteTitle ?? "",
             isPresented: Binding(
-                get: { pendingPermanent != nil },
+                get: { confirmablePermanent != nil },
                 set: { if !$0 { pendingPermanent = nil } }
             ),
             // `presenting:` hands the value INTO the action. Without it the
@@ -112,7 +115,7 @@ struct RecentlyDeletedView: View {
             // clears on dismissal — and on iOS 27 dismissal lands first, so
             // "Delete Permanently" could silently do nothing. A destructive
             // control that quietly does nothing teaches people not to trust it.
-            presenting: pendingPermanent
+            presenting: confirmablePermanent
         ) { entry in
             if let original = entry.originalFile {
                 Button("Save the Original File…") {
@@ -125,13 +128,19 @@ struct RecentlyDeletedView: View {
                 }
             }
             Button(entry.deleteLabel, role: .destructive) {
-                entry.deletePermanently()
-                permanentDeleteCount += 1
+                if !isConcealed(entry) {
+                    entry.deletePermanently()
+                    permanentDeleteCount += 1
+                }
                 pendingPermanent = nil
             }
             Button("Cancel", role: .cancel) { pendingPermanent = nil }
         } message: { entry in
             Text(entry.deletionMessage())
+        }
+        // A relock while the ask is open drops it, so the next reveal does not reopen it.
+        .onChange(of: confirmablePermanent == nil) { _, refused in
+            if refused { pendingPermanent = nil }
         }
         // One alert for the whole selection, naming the count. Item-driven, so the ids
         // are handed INTO the action (see the per-item alert above).
@@ -147,7 +156,7 @@ struct RecentlyDeletedView: View {
                 Self.bulkPermanentMessage(ids: ids, in: entries)
             },
             perform: { ids in
-                Self.deletePermanently(ids, in: entries)
+                Self.deletePermanently(ids, in: actionable(entries))
                 permanentDeleteCount += 1
                 exitSelectMode()
             }
@@ -185,12 +194,14 @@ struct RecentlyDeletedView: View {
     @ToolbarContentBuilder
     private func toolbarContent(_ entries: [RecentlyDeletedEntry]) -> some ToolbarContent {
         if isSelecting {
-            let ids = Set(entries.map(\.id))
+            // A covered work is never selected, selected-all or acted on (T-609).
+            let selectable = actionable(entries)
+            let ids = Set(selectable.map(\.id))
             let allSelected = !ids.isEmpty && ids.isSubset(of: selection)
-            let chosen = selection.intersection(entries.map(\.id))
+            let chosen = selection.intersection(ids)
 
             ToolbarItem(placement: .principal) {
-                Text(WorkSelectionTitle.text(selectedCount: selection.count))
+                Text(WorkSelectionTitle.text(selectedCount: chosen.count))
                     .font(.headline)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -203,12 +214,12 @@ struct RecentlyDeletedView: View {
                 SelectAllButton(allSelected: allSelected) {
                     selection = allSelected ? [] : ids
                 }
-                .disabled(entries.isEmpty)
+                .disabled(selectable.isEmpty)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        let failed = Self.restore(chosen, in: entries)
+                        let failed = Self.restore(chosen, in: actionable(entries))
                         if !failed.isEmpty { restoreFailure = Self.restoreFailureMessage(failed) }
                         if failed.count < chosen.count { restoreCount += 1 }
                         exitSelectMode()
@@ -245,10 +256,10 @@ struct RecentlyDeletedView: View {
                 SelectAllButton(allSelected: allSelected) {
                     selection = allSelected ? [] : ids
                 }
-                .disabled(entries.isEmpty)
+                .disabled(selectable.isEmpty)
 
                 Button {
-                    let failed = Self.restore(chosen, in: entries)
+                    let failed = Self.restore(chosen, in: actionable(entries))
                     if !failed.isEmpty { restoreFailure = Self.restoreFailureMessage(failed) }
                     if failed.count < chosen.count { restoreCount += 1 }
                     exitSelectMode()
@@ -341,9 +352,11 @@ struct RecentlyDeletedView: View {
             showsSeparator: showsSeparator,
             isSelecting: isSelecting,
             isSelected: selection.contains(entry.id),
+            concealed: isConcealed(entry),
             onToggleSelection: {
                 if selection.contains(entry.id) { selection.remove(entry.id) } else { selection.insert(entry.id) }
             },
+            onReveal: { if let work = entry.savedWork { gate.reveal(work) } },
             onRestore: {
                 if entry.restore() {
                     restoreCount += 1
@@ -424,15 +437,41 @@ struct RecentlyDeletedView: View {
     /// to a work expiring in three days, not in a Reading Queues section further
     /// down the page.
     private var entries: [RecentlyDeletedEntry] {
-        let all = deletedWorks.map { RecentlyDeletedEntry.work($0, in: context) }
+        // Hide mode leaves a hidden work off this page too, as the Library's count does.
+        let shown = { (work: SavedWork) in !gate.isHidden(work, enabled: hideMature, mode: matureMode) }
+        let all = deletedWorks.filter(shown).map { RecentlyDeletedEntry.work($0, in: context) }
             + deletedCollections.map { RecentlyDeletedEntry.collection($0, in: context) }
             + deletedQueues.map { RecentlyDeletedEntry.queue($0, in: context) }
-            + heldWorks.filter { $0.isFinished && !$0.isProtected && $0.hasEPUB }
+            + heldWorks.filter { $0.isFinished && !$0.isProtected && $0.hasEPUB && shown($0) }
                 .map { RecentlyDeletedEntry.heldCopy($0, in: context) }
         return Self.sortedSoonestFirst(all)
     }
 
     // MARK: Select mode
+
+    /// Entries a selection or bulk action may touch: never a work under the privacy
+    /// cover. Re-run when the action fires, so a relock after selecting drops it (T-609).
+    static func actionableEntries(
+        _ entries: [RecentlyDeletedEntry], gate: PrivacyGate, hideMature: Bool
+    ) -> [RecentlyDeletedEntry] {
+        entries.filter { entry in
+            entry.savedWork.map {
+                LibraryWorkSwipePrivacy.allowsRowActions(for: $0, gate: gate, hideMature: hideMature)
+            } ?? true
+        }
+    }
+
+    private func actionable(_ entries: [RecentlyDeletedEntry]) -> [RecentlyDeletedEntry] {
+        Self.actionableEntries(entries, gate: gate, hideMature: hideMature)
+    }
+
+    private func isConcealed(_ entry: RecentlyDeletedEntry) -> Bool {
+        actionable([entry]).isEmpty
+    }
+
+    private var confirmablePermanent: RecentlyDeletedEntry? {
+        pendingPermanent.flatMap { isConcealed($0) ? nil : $0 }
+    }
 
     /// Restores each selected entry through its own per-kind path, and returns
     /// the ones whose restore did not persist — they are still scheduled, and
@@ -733,7 +772,10 @@ struct RecentlyDeletedRow: View {
     let showsSeparator: Bool
     var isSelecting = false
     var isSelected = false
+    /// A work under the privacy cover: the shared cover row, no title and no actions.
+    var concealed = false
     var onToggleSelection: () -> Void = {}
+    var onReveal: () -> Void = {}
     let onRestore: () -> Void
     /// Asks for the alert; never deletes by itself.
     let onDeletePermanently: () -> Void
@@ -741,7 +783,9 @@ struct RecentlyDeletedRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        if isSelecting {
+        if concealed {
+            rowContent.concealedForPrivacy(true, reveal: onReveal)
+        } else if isSelecting {
             Button(action: onToggleSelection) {
                 rowContent
             }

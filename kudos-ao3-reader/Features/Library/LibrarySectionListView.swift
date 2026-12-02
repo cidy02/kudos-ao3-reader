@@ -154,11 +154,21 @@ struct LibrarySectionListView: View {
 
     private var hasAnyContent: Bool { !items.isEmpty }
 
+    /// What select mode may hold: never a work under the privacy cover (T-609).
+    private var selectableItems: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(visibleItems, gate: gate, hideMature: hideMature)
+    }
+
     private var selectedWorks: [SavedWork] {
-        visibleItems.filter { selection.contains($0.id) }
+        selectableItems.filter { selection.contains($0.id) }
     }
 
     private func toggleSelection(_ work: SavedWork) {
+        // A covered row asks to be revealed before it can be picked.
+        guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else {
+            gate.reveal(work)
+            return
+        }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {
@@ -172,12 +182,12 @@ struct LibrarySectionListView: View {
     }
 
     private var allVisibleSelected: Bool {
-        let ids = Set(visibleItems.map(\.id))
+        let ids = Set(selectableItems.map(\.id))
         return !ids.isEmpty && ids.isSubset(of: selection)
     }
 
     private func toggleSelectAll() {
-        selection = allVisibleSelected ? [] : Set(visibleItems.map(\.id))
+        selection = allVisibleSelected ? [] : Set(selectableItems.map(\.id))
     }
 
     /// Select mode chrome contract (FID53 / Board 09): no bottom bar, actions live in top-bar menu.
@@ -211,7 +221,7 @@ struct LibrarySectionListView: View {
                     #if os(iOS)
                     ToolbarItem(placement: .topBarLeading) {
                         SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
-                            .disabled(visibleItems.isEmpty)
+                            .disabled(selectableItems.isEmpty)
                     }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Menu {
@@ -244,7 +254,7 @@ struct LibrarySectionListView: View {
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
                         SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
-                            .disabled(visibleItems.isEmpty)
+                            .disabled(selectableItems.isEmpty)
                         WorkBulkActionBar(
                             selectedWorks: selectedWorks,
                             onDeleted: exitSelectMode,

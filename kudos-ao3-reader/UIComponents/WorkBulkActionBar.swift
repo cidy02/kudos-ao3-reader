@@ -21,6 +21,9 @@ struct WorkBulkActionBar: View {
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
+    /// Optional so the bar can be built outside a view tree (its chrome test); with no gate it acts on nothing.
+    @Environment(PrivacyGate.self) private var gate: PrivacyGate?
+    @AppStorage("hideMatureContent") private var hideMature = true
     @State private var confirmDelete = false
     @State private var showingAddToQueue = false
     @State private var showingAddToCollection = false
@@ -29,20 +32,27 @@ struct WorkBulkActionBar: View {
     @State private var showingEPUBExport = false
     #endif
 
+    /// The selection without any work under the privacy cover, re-read at every
+    /// action: a single blurred work's Delete ask would print its title (T-609).
+    private var works: [SavedWork] {
+        guard let gate else { return [] }
+        return LibraryWorkSwipePrivacy.actionableWorks(selectedWorks, gate: gate, hideMature: hideMature)
+    }
+
     private var allFavorited: Bool {
-        !selectedWorks.isEmpty && selectedWorks.allSatisfy(\.isFavorite)
+        !works.isEmpty && works.allSatisfy(\.isFavorite)
     }
 
     private var allSavedForLater: Bool {
-        !selectedWorks.isEmpty && selectedWorks.allSatisfy(\.isInSavedForLaterQueue)
+        !works.isEmpty && works.allSatisfy(\.isInSavedForLaterQueue)
     }
 
     private var allFinished: Bool {
-        !selectedWorks.isEmpty && selectedWorks.allSatisfy(\.isFinished)
+        !works.isEmpty && works.allSatisfy(\.isFinished)
     }
 
     private var deleteMessage: String {
-        PreservedWorkService.deleteConfirmationMessage(for: selectedWorks)
+        PreservedWorkService.deleteConfirmationMessage(for: works)
     }
 
     var body: some View {
@@ -51,13 +61,13 @@ struct WorkBulkActionBar: View {
         } label: {
             Label("Delete", systemImage: "trash")
         }
-        .disabled(selectedWorks.isEmpty)
+        .disabled(works.isEmpty)
 
         Spacer()
 
         Menu {
             #if os(iOS)
-            if selectedWorks.contains(where: \.hasEPUB) {
+            if works.contains(where: \.hasEPUB) {
                 Button {
                     if let onExportEPUB { onExportEPUB() } else { showingEPUBExport = true }
                 } label: {
@@ -95,10 +105,10 @@ struct WorkBulkActionBar: View {
                 let labels = WorkActionLabels.finished(isFinished: allFinished)
                 Label(labels.title, systemImage: labels.systemImage)
             }
-            if let download = WorkDownload.bulkAction(for: selectedWorks) {
+            if let download = WorkDownload.bulkAction(for: works) {
                 Button {
                     Task {
-                        await WorkDownload.performBulk(download, on: selectedWorks, in: context, queue: downloadQueue)
+                        await WorkDownload.performBulk(download, on: works, in: context, queue: downloadQueue)
                     }
                 } label: {
                     let label = WorkDownload.bulkLabel(download)
@@ -117,7 +127,7 @@ struct WorkBulkActionBar: View {
                 .padding(.vertical, 6)
                 .background(.regularMaterial, in: Capsule())
         }
-        .disabled(selectedWorks.isEmpty)
+        .disabled(works.isEmpty)
 
         Spacer()
 
@@ -128,24 +138,24 @@ struct WorkBulkActionBar: View {
         }
         .accessibilityLabel("Done")
         .sheet(isPresented: $showingAddToQueue) {
-            AddToQueueView(works: selectedWorks, origin: ReadingQueueMembershipOrigin(kind: .manual))
+            AddToQueueView(works: works, origin: ReadingQueueMembershipOrigin(kind: .manual))
         }
         .sheet(isPresented: $showingAddToCollection) {
-            AddToCollectionView(works: selectedWorks)
+            AddToCollectionView(works: works)
         }
         .sheet(isPresented: $showingTag) {
-            WorkBulkTagSheet(works: selectedWorks)
+            WorkBulkTagSheet(works: works)
         }
         #if os(iOS)
         .sheet(isPresented: $showingEPUBExport) {
-            WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
+            WorkEPUBExportSheet(works: works.filter(\.hasEPUB))
         }
         #endif
         #if DEBUG
         .task { if DebugLaunchRoute.takeSheet("bulktag") { showingTag = true } }
         #endif
         .confirmationDialog(
-            "Delete \(selectedWorks.count) work\(selectedWorks.count == 1 ? "" : "s")?",
+            "Delete \(works.count) work\(works.count == 1 ? "" : "s")?",
             isPresented: $confirmDelete,
             titleVisibility: .visible
         ) {
@@ -157,7 +167,8 @@ struct WorkBulkActionBar: View {
     }
 
     private func bulkDelete() {
-        let outcome = WorkActionUndo.softDelete(selectedWorks, in: context)
+        guard !works.isEmpty else { return }
+        let outcome = WorkActionUndo.softDelete(works, in: context)
         toastCenter?.show(outcome, in: context)
         Haptics.deleted()
         onDeleted()
@@ -166,7 +177,7 @@ struct WorkBulkActionBar: View {
     private func bulkFavorite() {
         let shouldFavorite = !allFavorited
         let now = Date()
-        for work in selectedWorks {
+        for work in works {
             work.isFavorite = shouldFavorite
             work.markModified(now)
         }
@@ -176,7 +187,7 @@ struct WorkBulkActionBar: View {
     private func bulkToggleSavedForLater() {
         let shouldSave = !allSavedForLater
         if shouldSave {
-            for work in selectedWorks {
+            for work in works {
                 guard !work.isInSavedForLaterQueue else { continue }
                 // Discard membership: Task must not inherit a non-Sendable PersistentModel result.
                 Task { @MainActor in
@@ -189,7 +200,7 @@ struct WorkBulkActionBar: View {
                 }
             }
         } else {
-            let queued = selectedWorks.filter(\.isInSavedForLaterQueue)
+            let queued = works.filter(\.isInSavedForLaterQueue)
             let outcome = WorkActionUndo.removeFromQueue(
                 queued,
                 from: ReadingQueueService.ensureSavedForLaterQueue(in: context),
@@ -202,7 +213,7 @@ struct WorkBulkActionBar: View {
 
     private func bulkToggleFinished() {
         let shouldFinish = !allFinished
-        for work in selectedWorks {
+        for work in works {
             if shouldFinish {
                 WorkLifecycle.markFinished(work, in: context)
             } else {
