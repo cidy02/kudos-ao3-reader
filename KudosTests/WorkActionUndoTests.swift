@@ -86,6 +86,9 @@ struct WorkActionUndoTests {
         let wantToRead = ReadingQueue(name: "Saved for Later", kind: .savedForLater)
         context.insert(wantToRead)
         let work = makeWork("Queue Only", saved: false, hasEPUB: true, in: context)
+        // ReadingQueueService.add re-reads hasEPUB from disk, so the book must really exist.
+        try Data("epub".utf8).write(to: work.fileURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
         let membership = ReadingQueueService.add(
             work, to: wantToRead, state: .inLine, origin: nil, sortOrder: 4, in: context
         )
@@ -207,8 +210,8 @@ struct WorkActionUndoTests {
         var announcements: [String] = []
         var voiceOverOn = false
         let center = ActionToastCenter(
-            defaultDuration: .milliseconds(60),
-            voiceOverDuration: .milliseconds(250),
+            defaultDuration: .milliseconds(50),
+            voiceOverDuration: .seconds(1),
             isVoiceOverRunning: { voiceOverOn },
             announce: { announcements.append($0) }
         )
@@ -228,15 +231,16 @@ struct WorkActionUndoTests {
         // Standard timeout auto-dismisses.
         center.showUndo(message: "Removed from Want to Read.") {}
         #expect(center.current != nil)
-        try await Task.sleep(for: .milliseconds(120))
+        try await Task.sleep(for: .milliseconds(400))
         #expect(center.current == nil)
 
         // VoiceOver extends timeout so Undo stays reachable.
         voiceOverOn = true
         center.showUndo(message: "Removed from Want to Read.") {}
-        try await Task.sleep(for: .milliseconds(110))
+        // Wide margins so a loaded simulator cannot flip either check.
+        try await Task.sleep(for: .milliseconds(400))
         #expect(center.current != nil)
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(1200))
         #expect(center.current == nil)
     }
 }
