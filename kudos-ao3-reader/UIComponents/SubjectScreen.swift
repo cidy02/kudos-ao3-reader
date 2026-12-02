@@ -649,6 +649,8 @@ struct WorkChapterBarLine: View {
     var layout: ChapterBarLayout
     var label: String?
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     init(layout: ChapterBarLayout, label: String? = nil) {
         self.layout = layout
         self.label = label
@@ -661,15 +663,30 @@ struct WorkChapterBarLine: View {
 
     var body: some View {
         if !layout.isEmpty {
-            HStack(alignment: .center, spacing: 8) {
-                ChapterBars(layout: layout, scale: .row, accessibilityLabel: spoken)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let label {
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: true, vertical: true)
-                        .accessibilityHidden(true)
+            if WorkProgressLineLayout.stacksLabel(dynamicTypeSize) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ChapterBars(layout: layout, scale: .row, accessibilityLabel: spoken)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let label {
+                        Text(label)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
+                    }
+                }
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    ChapterBars(layout: layout, scale: .row, accessibilityLabel: spoken)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let label {
+                        Text(label)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: true)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
         }
@@ -687,29 +704,47 @@ struct WorkReadProgressBar: View {
     var progress: Double
 
     @Environment(\.accentInk) private var accentInk
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let fraction = min(max(progress, 0), 1)
         let percent = Int((fraction * 100).rounded())
-        HStack(spacing: 8) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.14))
-                    Capsule()
-                        .fill(accentInk)
-                        .frame(width: max(fraction > 0 ? 2 : 0, geo.size.width * fraction))
+        Group {
+            if WorkProgressLineLayout.stacksLabel(dynamicTypeSize) {
+                VStack(alignment: .leading, spacing: 6) {
+                    progressTrack(fraction: fraction, height: 8)
+                    Text("\(percent)%")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    progressTrack(fraction: fraction, height: 3)
+                    Text("\(percent)%")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .accessibilityHidden(true)
                 }
             }
-            .frame(height: 3)
-            .accessibilityHidden(true)
-            Text("\(percent)%")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-                .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(percent) percent read")
+    }
+
+    private func progressTrack(fraction: Double, height: CGFloat) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.14))
+                Capsule()
+                    .fill(accentInk)
+                    .frame(width: max(fraction > 0 ? 2 : 0, geo.size.width * fraction))
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
     }
 }
 

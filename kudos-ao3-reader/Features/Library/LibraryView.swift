@@ -15,6 +15,7 @@ import SwiftUI
 struct LibraryView: View { // swiftlint:disable:this type_body_length
     @Environment(\.modelContext) private var context
     @Environment(\.duoLayout) private var duoLayout
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(AppRouter.self) private var router
     @Environment(AO3AuthService.self) private var auth
@@ -696,24 +697,28 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     @ViewBuilder
     private func arrangedSection(_ section: LibraryPageSection) -> some View {
+        // AX5 board: generated cover carousels on shelves give way to vertical rows.
+        let effectiveStyle: LibrarySectionStyle = ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize)
+            ? .list
+            : section.style
         switch section.id {
         case .collections:
-            if section.style == .list {
+            if effectiveStyle == .list {
                 collectionsList
             } else {
                 collectionsCarousel
             }
         case .queues:
-            if section.style == .list {
+            if effectiveStyle == .list {
                 queuesList
             } else {
                 queuesCarousel
             }
         case .imported:
-            importedSection(section.style)
+            importedSection(effectiveStyle)
         default:
             if let kind = shelfKind(section.id) {
-                if section.style == .list {
+                if effectiveStyle == .list {
                     workListSection(section.id, kind: kind)
                 } else {
                     localCarousel(
@@ -843,6 +848,14 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     ForEach(sectionWorks.prefix(12)) { work in
                         ledgerRow(work)
                     }
+                    if ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize), sectionWorks.count > 12 {
+                        ListMoreRow(
+                            count: sectionWorks.count - 12,
+                            sectionTitle: shelf.title,
+                            leadingInset: 0,
+                            action: { openShelf(shelf) }
+                        )
+                    }
                 }
                 .padding(.horizontal, 16)
             }
@@ -866,6 +879,14 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 VStack(spacing: 8) {
                     ForEach(sectionWorks.prefix(12)) { work in
                         ledgerRow(work)
+                    }
+                    if ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize), sectionWorks.count > 12 {
+                        ListMoreRow(
+                            count: sectionWorks.count - 12,
+                            sectionTitle: LibraryShelfID.imported.title,
+                            leadingInset: 0,
+                            action: { openShelf(.imported) }
+                        )
                     }
                 }
                 .padding(.horizontal, 16)
@@ -932,6 +953,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                             )
                         }
                         .buttonStyle(.plain)
+                        .collectionCardMenu(collection)
                     }
                 }
                 .padding(.horizontal, 16)

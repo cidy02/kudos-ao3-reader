@@ -340,6 +340,8 @@ struct SensitiveWorkRow: View {
     var queueMenu: QueueItemMenuActions?
     /// Spoken position (e.g. "Part 2") folded into Select mode's accessibility value for visible rows.
     var accessibilityPosition: String?
+    /// Grows with the text, so a 53 pt AX5 title is as unreadable as a body-size one (6 pt at the default size).
+    @ScaledMetric(relativeTo: .body) private var blurRadius: CGFloat = 6
     /// The canonical remote twin of a saved work: if it is Mature/Explicit the row is
     /// concealed even when the local copy's rating is empty or stale.
     private var twin: AO3WorkSummary?
@@ -503,7 +505,7 @@ struct SensitiveWorkRow: View {
             )
             .padding(contentInsets)
             .environment(\.ao3AuthorNavigationEnabled, false)
-            .blur(radius: 6)
+            .blur(radius: blurRadius)
             .overlay {
                 if !isSelecting {
                     MatureRevealCapsule()
@@ -550,7 +552,7 @@ struct SensitiveWorkRow: View {
             )
             .padding(contentInsets)
             .environment(\.ao3AuthorNavigationEnabled, false)
-            .blur(radius: 6)
+            .blur(radius: blurRadius)
             .overlay {
                 if !isSelecting {
                     MatureRevealCapsule()
