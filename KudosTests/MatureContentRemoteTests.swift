@@ -245,4 +245,10 @@ struct MatureContentRemoteTests {
         )
         #expect(!AO3WorkRow.isExpandable(for: withoutSummary, bookmark: singleFandomBookmark, showsSummary: false))
     }
+
+    @Test func blurredRemoteRowsHideExpandButtonOnFandomTopAndSearchLedger() {
+        #expect(SensitiveWorkRow.showsBlurredExpandButton(for: .standard))
+        #expect(!SensitiveWorkRow.showsBlurredExpandButton(for: .fandomTop))
+        #expect(!SensitiveWorkRow.showsBlurredExpandButton(for: .searchLedger))
+    }
 }

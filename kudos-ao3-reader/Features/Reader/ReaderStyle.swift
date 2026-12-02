@@ -276,9 +276,10 @@ struct ReaderFontOption: Identifiable {
 }
 
 /// The reader's custom typography settings (Apple Books–style "Customize Theme").
-/// `bold` and the chosen font always apply; the layout options (spacing, margins,
-/// justify) only take effect while `customize` is on, mirroring Apple Books' master
-/// toggle. `resolved` folds that rule in so callers can build CSS unconditionally.
+/// `bold`, `fontSizePt` and the chosen font always apply; the layout options
+/// (spacing, margins, justify) only take effect while `customize` is on, mirroring
+/// Apple Books' master toggle. `resolved` folds that rule in so callers can build
+/// CSS unconditionally.
 struct ReaderTextStyle: Equatable {
     var customize: Bool = false
     var bold: Bool = false
@@ -323,6 +324,39 @@ struct ReaderTextStyle: Equatable {
             lineHeight: Self.defaultLineHeight, letterSpacing: 0, wordSpacing: 0,
             margin: Self.defaultMargin, justify: false
         )
+    }
+
+    /// Updates `(customize, justify)` when the reader sheet's Justify switch is
+    /// flipped while keeping the legacy Customize gate intact: turning Justify on
+    /// also turns Customize on so the change takes effect immediately, while
+    /// turning it off leaves Customize alone.
+    nonisolated static func togglingJustify(
+        to isOn: Bool,
+        customize: Bool,
+        justify: Bool
+    ) -> (customize: Bool, justify: Bool) {
+        isOn ? (customize: true, justify: true) : (customize: customize, justify: false)
+    }
+
+    /// Short summary for the "Spacing · Margins" row in `ReaderOptionsForm`
+    /// (e.g. "Normal · Wide"), reflecting the effective (`resolved`) layout.
+    var spacingMarginsSummary: String {
+        let effective = resolved
+        let spacing = if effective.lineHeight < 1.45 {
+            "Tight"
+        } else if effective.lineHeight <= 1.85 {
+            "Normal"
+        } else {
+            "Loose"
+        }
+        let margins = if effective.margin < 20 {
+            "Narrow"
+        } else if effective.margin <= 36 {
+            "Medium"
+        } else {
+            "Wide"
+        }
+        return "\(spacing) · \(margins)"
     }
 
     /// A compact identity used to detect when a re-layout is needed.

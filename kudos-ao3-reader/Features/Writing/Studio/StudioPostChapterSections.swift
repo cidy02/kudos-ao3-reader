@@ -516,7 +516,7 @@ extension StudioPostChapterSheet {
             }
         )
 
-        handleSubmissionOutcome(outcome, targetTotal: targetTotal)
+        await handleSubmissionOutcome(outcome, targetTotal: targetTotal)
         // Leave the lock set after success so a tap during dismiss cannot post
         // twice. Clear it otherwise: Close lives in the scroll this flag disables,
         // and the banner already blocks another post.
@@ -529,7 +529,7 @@ extension StudioPostChapterSheet {
     private func handleSubmissionOutcome(
         _ outcome: StudioPostChapterSubmissionFlow.Outcome,
         targetTotal: Int?
-    ) {
+    ) async {
         syncEditsBackToEditor()
         switch outcome {
         case let .succeeded(_, isDraft):
@@ -543,13 +543,28 @@ extension StudioPostChapterSheet {
             pendingTotalToRetry = targetTotal
             errorMessage = message
         case let .blockedByChecks(reason):
-            errorMessage = reason
+            let savedLocally = await onPersistLocalCopy?() ?? false
+            errorMessage = WorkEditView.postRefusalMessage(
+                reason,
+                isTextSavedOnDevice: savedLocally,
+                deviceName: ThisDevice.name
+            )
         case .sessionChanged:
-            errorMessage = "Your AO3 session changed. Reopen this sheet before posting."
+            let savedLocally = await onPersistLocalCopy?() ?? false
+            errorMessage = WorkEditView.postRefusalMessage(
+                "Your AO3 session changed. Reopen this sheet before posting.",
+                isTextSavedOnDevice: savedLocally,
+                deviceName: ThisDevice.name
+            )
         case let .mayHaveGoneThrough(message):
             ambiguousOutcomeMessage = message
         case let .failed(message):
-            errorMessage = message
+            let savedLocally = await onPersistLocalCopy?() ?? false
+            errorMessage = WorkEditView.postRefusalMessage(
+                message,
+                isTextSavedOnDevice: savedLocally,
+                deviceName: ThisDevice.name
+            )
         }
     }
 

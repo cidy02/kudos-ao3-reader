@@ -44,9 +44,10 @@ struct ReaderOptionsForm: View {
     @Environment(ThemeManager.self) private var themeManager
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    #endif
-    @State private var isImportingFonts = false
     @State private var showCustomize = false
+    #else
+    @State private var isImportingFonts = false
+    #endif
 
     private var readerThemeBinding: Binding<ReaderTheme> {
         Binding(get: { themeManager.readerTheme }, set: { themeManager.readerTheme = $0 })
@@ -142,26 +143,27 @@ struct ReaderOptionsForm: View {
                     TextSizeSlider()
                 }
 
-                if isPanel {
-                    Section {
-                        ReaderFontRow()
-                    }
-                }
-                #endif
-
+                ReaderLayoutSection(
+                    twoPageAvailable: twoPageAvailable,
+                    twoPageSpreadApplies: twoPageSpreadApplies,
+                    fontRowMode: isPanel ? .sheet : .push,
+                    onOpenSpacingMargins: { showCustomize = true }
+                )
+                #else
                 ReaderLayoutSection(
                     twoPageAvailable: twoPageAvailable, twoPageSpreadApplies: twoPageSpreadApplies
                 )
 
-                if !isPanel {
-                    ReaderFontSection(onAddFont: { isImportingFonts = true })
-                }
+                ReaderFontSection(onAddFont: { isImportingFonts = true })
+                #endif
             }
             .appThemedRows()
         }
         .formStyle(.grouped)
         .appThemedScroll()
+        #if !os(iOS)
         .readerFontImporter(isPresented: $isImportingFonts)
+        #endif
         #if os(iOS)
         .toolbar {
             if !dynamicTypeSize.isAccessibilitySize, !isPanel {
@@ -182,53 +184,83 @@ struct ReaderOptionsForm: View {
 }
 
 #if os(iOS)
-/// Font, with the chosen font's name, opening the same list Settings › Font shows
-/// (in a sheet: the Duo panel has no navigation stack to push onto).
+/// How `ReaderFontRow` opens the font list: pushing onto the reader sheet's
+/// `NavigationStack`, or presenting a sheet from the Duo overlay panel (which
+/// has no navigation stack of its own).
+enum ReaderFontRowMode: Equatable {
+    case none
+    case push
+    case sheet
+}
+
+/// Font, with the chosen font's name, opening the same list Settings › Font shows.
 private struct ReaderFontRow: View {
+    var mode: ReaderFontRowMode = .sheet
+
     @Environment(ThemeManager.self) private var themeManager
     @Query(sort: \CustomFont.dateAdded) private var customFonts: [CustomFont]
     @AppStorage("readerFontID") private var fontID: String = "system"
     @State private var showFonts = false
 
+    private var selectedOption: ReaderFontOption? {
+        ReaderFontOption.options(customFonts: customFonts).first { $0.id == fontID }
+    }
+
     private var fontName: String {
-        ReaderFontOption.options(customFonts: customFonts).first { $0.id == fontID }?.name ?? ""
+        selectedOption?.name ?? ""
     }
 
     var body: some View {
-        Button {
-            showFonts = true
-        } label: {
-            LabeledContent {
-                HStack(spacing: 6) {
-                    Text(fontName)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                }
-            } label: {
-                ReaderSettingLabel(title: "Font", systemImage: "textformat")
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .sheet(isPresented: $showFonts) {
-            NavigationStack {
+        if mode == .push {
+            NavigationLink {
                 SettingsFontPage()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button { showFonts = false } label: {
-                                Image(systemName: "checkmark")
-                            }
-                            .sheetConfirmStyle()
-                            .accessibilityLabel("Done")
-                        }
-                    }
+            } label: {
+                LabeledContent {
+                    Text(fontName)
+                        .font(selectedOption.map(ReaderFontSection.previewFont) ?? .body)
+                        .foregroundStyle(.secondaryInk)
+                } label: {
+                    ReaderSettingLabel(title: "Font", systemImage: "textformat")
+                }
             }
-            .accentTint(themeManager.effectiveTint, on: themeManager.readerChromeTheme)
-            .preferredColorScheme(themeManager.readerPage.colorScheme)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+        } else {
+            Button {
+                showFonts = true
+            } label: {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        Text(fontName)
+                            .font(selectedOption.map(ReaderFontSection.previewFont) ?? .body)
+                            .foregroundStyle(.secondaryInk)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                } label: {
+                    ReaderSettingLabel(title: "Font", systemImage: "textformat")
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showFonts) {
+                NavigationStack {
+                    SettingsFontPage()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button { showFonts = false } label: {
+                                    Image(systemName: "checkmark")
+                                }
+                                .sheetConfirmStyle()
+                                .accessibilityLabel("Done")
+                            }
+                        }
+                }
+                .accentTint(themeManager.effectiveTint, on: themeManager.readerChromeTheme)
+                .preferredColorScheme(themeManager.readerPage.colorScheme)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
         }
     }
 }
@@ -321,6 +353,12 @@ struct ReaderLayoutSection: View {
     /// False in the iPhone Duo's upright layout, which shows one page whatever the
     /// setting: the toggle stays usable and the footnote says so.
     var twoPageSpreadApplies: Bool = true
+    #if os(iOS)
+    /// Shows the compact Font row at the top of the section (reader sheet / Duo panel).
+    var fontRowMode: ReaderFontRowMode = .none
+    /// When set, surfaces Spacing · Margins ›, Justify text, and Bold text in the sheet.
+    var onOpenSpacingMargins: (() -> Void)?
+    #endif
 
     /// The footnote's spread line where the reader shows one page anyway.
     static let uprightSpreadNote =
@@ -330,11 +368,46 @@ struct ReaderLayoutSection: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage(ReaderPageTurnStyle.storageKey) private var pageTurn: ReaderPageTurnStyle = .slide
+    @AppStorage("readerCustomize") private var customizeTheme = false
+    @AppStorage("readerLineHeight") private var lineHeight: Double = ReaderTextStyle.defaultLineHeight
+    @AppStorage("readerMargin") private var pageMargin: Double = ReaderTextStyle.defaultMargin
+    @AppStorage("readerJustify") private var justifyText = false
+    @AppStorage("readerBoldText") private var boldText = false
     #endif
 
     @AppStorage("readerMode") private var readingMode: ReadingMode = .scroll
     @AppStorage("readerTwoPage") private var twoPageEnabled = false
     @AppStorage("keepScreenAwake") private var keepScreenAwake = false
+
+    #if os(iOS)
+    private var spacingMarginsSummary: String {
+        ReaderTextStyle(
+            customize: customizeTheme,
+            lineHeight: lineHeight,
+            margin: pageMargin
+        ).spacingMarginsSummary
+    }
+
+    /// Mirrors `ReaderTextStyle.resolved.justify`: turning Justify on in the
+    /// reader sheet also enables Customize so the legacy Customize gate stays
+    /// intact without changing stored preferences on upgrade or restore.
+    private var effectiveJustifyBinding: Binding<Bool> {
+        Binding(
+            get: {
+                ReaderTextStyle(customize: customizeTheme, justify: justifyText).resolved.justify
+            },
+            set: { isOn in
+                let updated = ReaderTextStyle.togglingJustify(
+                    to: isOn,
+                    customize: customizeTheme,
+                    justify: justifyText
+                )
+                customizeTheme = updated.customize
+                justifyText = updated.justify
+            }
+        )
+    }
+    #endif
 
     /// Offer spreads in a regular/regular iOS layout; macOS keeps its toggle.
     private var twoPageSpreadAvailable: Bool {
@@ -347,6 +420,12 @@ struct ReaderLayoutSection: View {
 
     var body: some View {
         Section {
+            #if os(iOS)
+            if fontRowMode != .none {
+                ReaderFontRow(mode: fontRowMode)
+            }
+            #endif
+
             VStack(alignment: .leading, spacing: 8) {
                 ReaderSettingLabel(title: "Layout", systemImage: "book.pages")
                     .accessibilityHidden(true) // the picker below already says "Layout"
@@ -386,6 +465,44 @@ struct ReaderLayoutSection: View {
                     .accentFill()
             }
 
+            #if os(iOS)
+            if let onOpenSpacingMargins {
+                Button(action: onOpenSpacingMargins) {
+                    LabeledContent {
+                        HStack(spacing: 6) {
+                            Text(spacingMarginsSummary)
+                                .foregroundStyle(.secondaryInk)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    } label: {
+                        ReaderSettingLabel(
+                            title: "Spacing · Margins",
+                            systemImage: "arrow.up.and.down.text.horizontal"
+                        )
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Spacing and margins")
+                .accessibilityValue(spacingMarginsSummary)
+                .accessibilityHint("Opens Customize Theme")
+
+                Toggle(isOn: effectiveJustifyBinding) {
+                    ReaderSettingLabel(title: "Justify text", systemImage: "text.justify")
+                }
+                .accentFill()
+                .accessibilityHint(customizeTheme ? "" : "Also turns on Customize")
+
+                Toggle(isOn: $boldText) {
+                    ReaderSettingLabel(title: "Bold text", systemImage: "bold")
+                }
+                .accentFill()
+            }
+            #endif
+
             // 1ab files this under Reading. iOS only: macOS has no idle
             // timer to hold open, and a switch that did nothing there
             // would be worse than its absence.
@@ -412,7 +529,11 @@ struct ReaderLayoutSection: View {
         } else {
             Self.uprightSpreadNote
         }
-        return spread + " Page Turn applies in Paged mode."
+        let base = spread + " Page Turn applies in Paged mode."
+        if onOpenSpacingMargins != nil {
+            return base + " Turning on Justify text also turns on Customize."
+        }
+        return base
         #else
         return twoPageSpreadAvailable
             ? "Two-page spread shows two pages side by side in Paged mode in a wide window."

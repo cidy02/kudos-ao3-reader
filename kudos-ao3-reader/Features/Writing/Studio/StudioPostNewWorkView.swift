@@ -16,6 +16,7 @@ struct StudioPostNewWorkSheet: View {
     @Binding var notesAfter: String
     @Binding var content: String
     var template: StudioPostWorkTemplate?
+    var onPersistLocalCopy: (() async -> Bool)?
     var onCompleted: (_ isDraft: Bool) -> Void = { _ in }
 
     @Environment(\.modelContext) private var privacyContext
@@ -100,7 +101,11 @@ struct StudioPostNewWorkSheet: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(WorkEditView.postConfirmationMessage(missing: form?.missingRequiredFields() ?? []))
+                if let form {
+                    Text(WorkEditView.postConfirmationMessage(for: form, fallbackPseud: auth.username))
+                } else {
+                    Text(WorkEditView.postConfirmationMessage(missing: []))
+                }
             }
             .alert(
                 "AO3 could not save the work",
@@ -151,7 +156,7 @@ struct StudioPostNewWorkSheet: View {
                 postTitle: "Post Work",
                 confirmation: (
                     "Post this work?",
-                    WorkEditView.postConfirmationMessage(missing: currentForm.missingRequiredFields())
+                    WorkEditView.postConfirmationMessage(for: currentForm, fallbackPseud: auth.username)
                 ),
                 post: { try await postFromPreview() }
             )

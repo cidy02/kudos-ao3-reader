@@ -5,14 +5,9 @@ import UniformTypeIdentifiers
 /// Settings › Library & Sync › Import: EPUB and document import into the local
 /// Library, moved as-is from the old single Settings page.
 struct SettingsImportPage: View {
-    @Environment(\.modelContext) private var context
-
     @State private var isChoosingFiles = false
     @State private var isImportingEPUB = false
     @State private var epubImportProgress: String?
-    @State private var epubNotice: SettingsNotice?
-    @State private var pendingImports: [PendingDocumentImport] = []
-    @State private var showingImportConfirmation = false
 
     var body: some View {
         SettingsPageForm(route: .importFiles) {
@@ -22,19 +17,57 @@ struct SettingsImportPage: View {
                 onImport: { isChoosingFiles = true }
             )
         }
-        .fileImporter(
+        .workFileImporter(
             isPresented: $isChoosingFiles,
-            allowedContentTypes: Self.workImportContentTypes,
-            allowsMultipleSelection: true
-        ) { result in
-            importEPUBSelection(result)
-        }
-        .settingsNoticeAlert($epubNotice)
-        .sheet(isPresented: $showingImportConfirmation) {
-            DownloadDateImportConfirmation(imports: pendingImports) { selections in
-                Task { await importEPUBs(selections) }
+            isImporting: $isImportingEPUB,
+            progressText: $epubImportProgress
+        )
+    }
+}
+
+extension View {
+    /// Presents the shared work-file importer (Files picker, download-date confirmation,
+    /// iCloud materialization, and import summary notice). Shared by Settings › Import and
+    /// Library's first-launch empty state so both use one importer.
+    func workFileImporter(
+        isPresented: Binding<Bool>,
+        isImporting: Binding<Bool>,
+        progressText: Binding<String?>
+    ) -> some View {
+        modifier(WorkFileImporterModifier(
+            isPresented: isPresented,
+            isImporting: isImporting,
+            progressText: progressText
+        ))
+    }
+}
+
+private struct WorkFileImporterModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    @Binding var isImporting: Bool
+    @Binding var progressText: String?
+
+    @Environment(\.modelContext) private var context
+
+    @State private var epubNotice: SettingsNotice?
+    @State private var pendingImports: [PendingDocumentImport] = []
+    @State private var showingImportConfirmation = false
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(
+                isPresented: $isPresented,
+                allowedContentTypes: Self.workImportContentTypes,
+                allowsMultipleSelection: true
+            ) { result in
+                importEPUBSelection(result)
             }
-        }
+            .settingsNoticeAlert($epubNotice)
+            .sheet(isPresented: $showingImportConfirmation) {
+                DownloadDateImportConfirmation(imports: pendingImports) { selections in
+                    Task { await importEPUBs(selections) }
+                }
+            }
     }
 
     private func importEPUBSelection(_ result: Result<[URL], Error>) {
@@ -55,16 +88,16 @@ struct SettingsImportPage: View {
 
     @MainActor
     private func prepareImports(_ urls: [URL]) async {
-        isImportingEPUB = true
-        epubImportProgress = "Checking download dates…"
+        isImporting = true
+        progressText = "Checking download dates…"
         defer {
-            isImportingEPUB = false
-            epubImportProgress = nil
+            isImporting = false
+            progressText = nil
         }
 
         var prepared: [PendingDocumentImport] = []
         for (index, url) in urls.enumerated() {
-            epubImportProgress = "Checking \(index + 1) of \(urls.count)…"
+            progressText = "Checking \(index + 1) of \(urls.count)…"
             let scoped = url.startAccessingSecurityScopedResource()
             let detection = (try? await UserDocumentImport.detectDownloadDate(of: url))
                 ?? DownloadDateDetection(date: Date(), source: .importTime)
@@ -77,11 +110,11 @@ struct SettingsImportPage: View {
 
     @MainActor
     private func importEPUBs(_ imports: [SelectedDocumentImport]) async {
-        isImportingEPUB = true
-        epubImportProgress = nil
+        isImporting = true
+        progressText = nil
         defer {
-            isImportingEPUB = false
-            epubImportProgress = nil
+            isImporting = false
+            progressText = nil
         }
 
         // Security scope is held for the whole pass (download wait + import), not
@@ -102,9 +135,9 @@ struct SettingsImportPage: View {
         for (index, item) in imports.enumerated() {
             let url = item.url
             do {
-                epubImportProgress = "Waiting for iCloud Drive… (\(index + 1) of \(urls.count))"
+                progressText = "Waiting for iCloud Drive… (\(index + 1) of \(urls.count))"
                 try await waitForUbiquitousDownload(of: url)
-                epubImportProgress = "Importing \(index + 1) of \(urls.count)…"
+                progressText = "Importing \(index + 1) of \(urls.count)…"
                 // Accepts any supported format, converting non-EPUBs on the way in.
                 let result = try await UserDocumentImport.perform(
                     url, downloadedAt: item.downloadedAt, into: context

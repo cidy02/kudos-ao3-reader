@@ -47,7 +47,7 @@ struct WritingView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        AO3SeriesNavigationStack(path: $path) {
             List {
                 if auth.isLoggedIn {
                     identitySection

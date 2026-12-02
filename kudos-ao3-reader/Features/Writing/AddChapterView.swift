@@ -26,6 +26,10 @@ struct AddChapterView: View {
     /// 1bq's switch, drawn off: posting goes by AO3's preview first.
     @State private var postWithoutPreview = false
     @State private var preview: AO3PreviewHTML?
+    /// Recovery target captured before Preview turned a new chapter into an
+    /// AO3 draft (`…:chapter:new` -> `…:chapter:<id>`), so Post failures can
+    /// still verify the checkpoint written under the original target.
+    @State private var prePreviewRecoveryTarget: String?
     /// The work's chapter count when opened from its Chapters list; nil from
     /// Add chapter. Gates Delete chapter.
     let chapterCount: Int?
@@ -146,6 +150,7 @@ struct AddChapterView: View {
                     preview: preview,
                     subtitle: Self.subtitle(workTitle: workTitle, chapterTitle: form.title, position: form.position),
                     postTitle: posts ? "Post Chapter" : "Update",
+                    isTextSavedOnDevice: { hasSavedTextCopyOnDevice() },
                     // AO3's preview page names its buttons `post_button` /
                     // `update_button`; `chapters#update` takes either post name.
                     post: { try await perform(submit: posts ? .post : .update) }
@@ -442,8 +447,28 @@ struct AddChapterView: View {
     private func save(submit: AO3WorkSubmitAction) {
         guard !isSaving && !isPosting else { return }
         Task {
-            do { try await perform(submit: submit) } catch { errorMessage = UserFacingError.message(for: error) }
+            do {
+                try await perform(submit: submit)
+            } catch {
+                errorMessage = WorkEditView.postRefusalMessage(
+                    UserFacingError.message(for: error),
+                    isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
+                    deviceName: ThisDevice.name
+                )
+            }
         }
+    }
+
+    private var recoveryTargetsToCheck: [String] {
+        prePreviewRecoveryTarget.map { [recoveryTarget, $0] } ?? [recoveryTarget]
+    }
+
+    private func hasSavedTextCopyOnDevice() -> Bool {
+        WorkEditView.hasExactRecoveryCopy(
+            text: form.content,
+            account: auth.username ?? "",
+            targets: recoveryTargetsToCheck
+        )
     }
 
     /// The one save path, run by this form's buttons and by the preview's
@@ -512,11 +537,15 @@ extension AddChapterView {
             defer { isSaving = false }
             do {
                 let wasNew = form.chapterID == nil
+                let priorRecoveryTarget = recoveryTarget
                 let page = try await AO3RequestCoordinator.shared.withSlot {
                     guard editingGeneration == auth.sessionGeneration else { throw AO3WorkWriteError.notSignedIn }
                     return try await auth.previewChapter(form)
                 }
                 form = try form.adopting(page)
+                if recoveryTarget != priorRecoveryTarget, prePreviewRecoveryTarget == nil {
+                    prePreviewRecoveryTarget = priorRecoveryTarget
+                }
                 if wasNew { onSaved() }
                 preview = page
             } catch {

@@ -405,6 +405,7 @@ final class AppRouter {
     var isHomeReadyForAccountInspector = true
     private var opensWebsiteAfterAccountDismiss = false
     private var websiteURLAfterAccountDismiss: URL?
+    private var tagSearchAfterAccountDismiss: AO3TagSearch?
     var pendingAccountRoute: AccountSheetRoute?
     var pendingWritingRoute: WritingRoute?
     var pendingLibraryAO3Route: LibraryAO3Route?
@@ -459,10 +460,10 @@ final class AppRouter {
     /// Bumps on every `openAuthorProfile` so tab stacks always observe a change —
     /// including re-tapping the same author (Optional equality would skip `onChange`).
     private(set) var authorProfileNavigationEpoch: UInt = 0
-    /// While true, work-card `cardNavigation` links are disabled and any work/reader
-    /// push that still lands from the same touch should dismiss itself so the author
-    /// profile is not buried under it.
+    /// Disables work-card `cardNavigation` links while a nested author or series link settles.
+    /// Any work/reader push from the same touch should dismiss itself.
     private(set) var cardNavigationSuppressed = false
+    @ObservationIgnored private var cardNavigationSuppressionTask: Task<Void, Never>?
 
     /// The one stack allowed to consume the pending author route. Account owns a
     /// separate sheet stack even though Home remains the selected root tab.
@@ -646,15 +647,9 @@ final class AppRouter {
     func openAuthorProfile(_ route: AO3AuthorRoute) {
         // Suppress first so the same-touch row NavigationLink can still be disabled /
         // auto-dismissed before we hand the route to the active tab stack.
-        cardNavigationSuppressed = true
+        suppressCardNavigationForNestedLink()
         pendingAuthorProfile = route
         authorProfileNavigationEpoch &+= 1
-        Task { @MainActor in
-            // Long enough for List to commit + for deferred dismiss of a spurious
-            // work push; short enough not to block intentional card taps after.
-            try? await Task.sleep(for: .milliseconds(700))
-            cardNavigationSuppressed = false
-        }
     }
 
     /// An author route requested mid-modal (a Comments sheet's byline or reply-quote
@@ -714,6 +709,17 @@ final class AppRouter {
         let route = pendingAuthorProfile
         pendingAuthorProfile = nil
         return route
+    }
+
+    /// Gives List and any same-touch work push time to settle after a nested link tap.
+    func suppressCardNavigationForNestedLink() {
+        cardNavigationSuppressed = true
+        cardNavigationSuppressionTask?.cancel()
+        cardNavigationSuppressionTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            self?.cardNavigationSuppressed = false
+        }
     }
 
     /// Migrates a persisted Account-tab selection to Home + the Account sheet,
@@ -994,10 +1000,13 @@ final class AppRouter {
     }
 
     /// Runs the full post-dismissal cleanup once Account has finished leaving screen:
-    /// resets Account's stack, opens any queued AO3 website URL, and delivers any
-    /// queued AO3 work link.
+    /// resets Account's stack and delivers queued AO3 website, work, or search routes.
     func finalizeAccountDismissal() {
         accountDidDismiss()
+        if let search = tagSearchAfterAccountDismiss {
+            tagSearchAfterAccountDismiss = nil
+            beginTagSearch(search.field, search.value)
+        }
         if pendingWorkLink != nil {
             isPresentingLinkedWork = true
         }
@@ -1075,7 +1084,7 @@ final class AppRouter {
         return pendingLibraryAO3Route
     }
 
-    /// True while an author byline navigation is settling — work/reader destinations
+    /// True while a nested link is settling — work/reader destinations
     /// opened by the same List row touch should `dismiss()` (async, not in the
     /// same navigation transaction as the push).
     var shouldSuppressCardNavigation: Bool {
@@ -1112,6 +1121,15 @@ final class AppRouter {
             pendingLandingTagSearch = AO3TagSearch(field: field, value: value, isFreshTabJump: false)
             return
         }
+        if isPresentingAccount || tagSearchAfterAccountDismiss != nil {
+            tagSearchAfterAccountDismiss = AO3TagSearch(field: field, value: value, isFreshTabJump: false)
+            isPresentingAccount = false
+            return
+        }
+        beginTagSearch(field, value)
+    }
+
+    private func beginTagSearch(_ field: AO3TagSearch.Field, _ value: String) {
         let isFreshTabJump = selection != .search
         pendingTagSearch = AO3TagSearch(field: field, value: value, isFreshTabJump: isFreshTabJump)
         selection = .search

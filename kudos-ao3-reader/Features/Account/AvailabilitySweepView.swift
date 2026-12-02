@@ -9,6 +9,7 @@ import SwiftUI
 struct AvailabilitySweepView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
     @Environment(ThemeManager.self) private var theme
     @Environment(PrivacyGate.self) private var gate
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -22,11 +23,12 @@ struct AvailabilitySweepView: View {
     @State private var summary: WorkAvailabilitySweep.Summary?
     @State private var task: Task<Void, Never>?
     @State private var unavailableWorks: [SavedWork] = []
+    @State private var path = NavigationPath()
 
     private var isRunning: Bool { task != nil }
 
     var body: some View {
-        NavigationStack {
+        AO3SeriesNavigationStack(path: $path, isPresented: { isPresented }) {
             List {
                 if isRunning {
                     progressSection
@@ -45,7 +47,7 @@ struct AvailabilitySweepView: View {
             // A large title can't wrap: "Check Avail…" at the largest text. There, the
             // inline two-line title instead.
             .wrappingInlineTitle("What’s still on AO3", isActive: dynamicTypeSize.isAccessibilitySize)
-            .navigationDestination(for: SavedWork.self) { WorkDetailView(work: $0) }
+            .standaloneWorkDestinations()
             .toolbar {
                 // Stop interrupts on the leading edge; Done closes from the
                 // trailing one, as every other sheet's confirmation does.

@@ -14,6 +14,7 @@ struct LibrarySectionListView: View {
     @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
     @Environment(AO3AuthService.self) private var auth
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.duoLayout) private var duoLayout
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accentFill) private var accentFill
@@ -34,7 +35,7 @@ struct LibrarySectionListView: View {
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }, sort: \SavedWork.dateAdded, order: .reverse)
     private var works: [SavedWork]
     @Query(sort: \Tag.name) private var allTags: [Tag]
-    @State private var pendingDelete: SavedWork?
+    @State private var pendingDelete: PendingLibraryDelete?
     /// A History or queue-only row waiting on its Remove ask (pass2-9): taking a
     /// work off a list asks first everywhere else, so it asks here too.
     @State private var pendingRemoval: PendingLibraryRemoval?
@@ -423,13 +424,23 @@ struct LibrarySectionListView: View {
                 LibraryCompletionPills(filters: $filters, works: items, palette: scopePalette)
             }
             // A selected WIP pill already says "In Progress"; no second chip.
-            ForEach(filters.summaryLabels(includesInProgress: kind != .readingNow), id: \.self) { label in
-                SubjectChip(
-                    text: label.text,
-                    style: .tinted,
-                    systemImage: label.symbol,
-                    palette: scopePalette
-                )
+            ForEach(filters.removableFilterChips(includesInProgress: kind != .readingNow)) { chip in
+                Button {
+                    withAnimationUnlessReduced(.snappy, reduceMotion: reduceMotion) {
+                        filters = chip.removingThisFilter
+                    }
+                } label: {
+                    SubjectChip(
+                        text: chip.text,
+                        style: .tinted,
+                        systemImage: chip.symbol,
+                        trailingImage: "xmark",
+                        palette: scopePalette
+                    )
+                }
+                .buttonStyle(.plain)
+                .minimumHitTarget(28)
+                .accessibilityLabel(chip.accessibilityLabel)
             }
         }
     }

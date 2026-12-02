@@ -44,6 +44,7 @@ nonisolated struct AO3ParsedSeries: Equatable, Sendable {
     var wordCount: Int
     var partWorkIDs: [Int]
     var hasCompleteWorkList: Bool
+    var creatorIdentities: [AO3AuthorIdentity]
 
     init(
         ao3SeriesID: Int,
@@ -52,7 +53,8 @@ nonisolated struct AO3ParsedSeries: Equatable, Sendable {
         isComplete: Bool,
         wordCount: Int,
         partWorkIDs: [Int] = [],
-        hasCompleteWorkList: Bool
+        hasCompleteWorkList: Bool,
+        creatorIdentities: [AO3AuthorIdentity] = []
     ) {
         self.ao3SeriesID = ao3SeriesID
         self.title = title
@@ -61,6 +63,7 @@ nonisolated struct AO3ParsedSeries: Equatable, Sendable {
         self.wordCount = max(0, wordCount)
         self.partWorkIDs = SavedSeries.normalizedPartWorkIDs(partWorkIDs)
         self.hasCompleteWorkList = hasCompleteWorkList
+        self.creatorIdentities = creatorIdentities
     }
 
     /// The header of `/series/<id>` (otwarchive `app/views/series/show.html.erb`): `h2.heading`, then
@@ -84,8 +87,26 @@ nonisolated struct AO3ParsedSeries: Equatable, Sendable {
             isComplete: completeText?.trimmingCharacters(in: .whitespaces) == "Yes",
             wordCount: AO3Client.statInt("words", in: meta) ?? 0,
             partWorkIDs: pageWorkIDs,
-            hasCompleteWorkList: isWholeList
+            hasCompleteWorkList: isWholeList,
+            creatorIdentities: parseCreators(in: meta)
         )
+    }
+
+    private static func parseCreators(in meta: Element) -> [AO3AuthorIdentity] {
+        // otwarchive 452391b648f2: series/show.html.erb puts the creator(s) first;
+        // BylineHelper renders rel="author" links or the explicit Anonymous text.
+        guard let label = meta.children().first(), label.tagName() == "dt",
+              let byline = try? label.nextElementSibling(), byline.tagName() == "dd",
+              !byline.hasClass("stats") else { return [] }
+        let links = (try? byline.select("a[rel=author]").array()) ?? []
+        if links.isEmpty, (try? byline.text()) == "Anonymous" {
+            return [.nonNavigable("Anonymous", kind: .anonymous)]
+        }
+        return links.compactMap { link in
+            guard let name = try? link.text(), !name.isEmpty,
+                  let href = try? link.attr("href") else { return nil }
+            return AO3AuthorIdentity(displayName: name, href: href)
+        }
     }
 }
 
