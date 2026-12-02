@@ -243,7 +243,8 @@ struct FollowingListView: View {
     /// The confirmation names the work, so a row still under the privacy cover
     /// cannot ask for it.
     private func askToUnfollow(_ work: AO3WorkSummary) {
-        guard !isConcealed(work) else { return }
+        // One Unfollow at a time, from any entry point (VoiceOver's action included).
+        guard !isConcealed(work), unfollowingID == nil else { return }
         pendingUnfollow = work
         confirmingUnfollow = true
     }
@@ -284,7 +285,7 @@ struct FollowingListView: View {
             }
         }
         .accessibilityActions {
-            if !isConcealed(work) {
+            if !isConcealed(work), unfollowingID == nil {
                 Button("Unfollow") { askToUnfollow(work) }
             }
         }
@@ -370,6 +371,7 @@ struct FollowingListView: View {
     }
 
     private func unfollow(_ work: AO3WorkSummary) async {
+        guard unfollowingID == nil else { return }
         unfollowingID = work.id
         defer { unfollowingID = nil }
         do {
@@ -545,7 +547,7 @@ struct FollowedWorkRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(work.title)
                         .font(.headline)
-                        .lineLimit(isAccessibilitySize ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !byline.isEmpty {
                         Text(byline)
                             .font(.footnote)

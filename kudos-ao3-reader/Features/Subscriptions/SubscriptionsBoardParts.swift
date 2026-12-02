@@ -92,6 +92,9 @@ struct SubscriptionLibraryFacts: Equatable {
     /// baseline); 0 when never set. "New chapters" counts from it, as Home does.
     var knownChapters: Int
     var rating: String
+    /// An adult rating from any saved copy of this work: privacy's, kept apart from the
+    /// symbols, which describe the copy read last.
+    var adultRating: String?
     var categories: [String]
     var warnings: [String]
     var completion: WorkCompletionStatus
@@ -145,7 +148,7 @@ struct SubscriptionLibraryFacts: Equatable {
         // Progress from the copy read last; privacy from any copy that is adult.
         return best.reduce(into: [:]) { result, entry in
             var facts = SubscriptionLibraryFacts(work: entry.value)
-            if let rating = adult[entry.key] { facts.rating = rating }
+            facts.adultRating = adult[entry.key]
             result[entry.key] = facts
         }
     }

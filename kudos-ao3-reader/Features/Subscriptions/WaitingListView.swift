@@ -65,7 +65,9 @@ struct WaitingListView: View {
     /// A saved copy's rating when it is adult; nil otherwise (a General copy must not
     /// clear a row that carries no rating of its own).
     static func adultRating(_ facts: SubscriptionLibraryFacts?) -> String? {
-        facts.flatMap { MatureContentRating.isAdult($0.rating) && !$0.rating.isEmpty ? $0.rating : nil }
+        guard let facts else { return nil }
+        if let adult = facts.adultRating { return adult }
+        return !facts.rating.isEmpty && MatureContentRating.isAdult(facts.rating) ? facts.rating : nil
     }
 
     /// Hide omits a first-look row whose saved copy is known to be adult.
@@ -397,7 +399,7 @@ struct WaitingRow: View {
         // no rating at all), so without one the row stays as undetermined as before.
         // Typed: with `first(where: isAdult)` (which takes an optional) the compiler keeps
         // the nils, and `isAdult(nil)` is true.
-        let ratings: [String] = [update.rating, library?.rating].compactMap { $0 }
+        let ratings: [String] = [update.rating, WaitingListView.adultRating(library), library?.rating].compactMap { $0 }
         let adult = ratings.first { MatureContentRating.isAdult($0) }
         return adult ?? update.rating
     }
@@ -569,7 +571,8 @@ struct WaitingRow: View {
         Text(isAccessibilitySize ? AccessibilitySoftBreak.opportunities(in: headline) : headline)
             .font(.headline)
             .multilineTextAlignment(.leading)
-            .lineLimit(isAccessibilitySize ? nil : 2)
+            // Wraps in full: these rows open no detail that would show the rest.
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// AO3's own completion, when this update carried both counts; else the copy's.

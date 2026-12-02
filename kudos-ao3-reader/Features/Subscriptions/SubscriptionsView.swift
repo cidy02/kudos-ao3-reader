@@ -419,9 +419,7 @@ struct SubscriptionsView: View {
                 // The note describes a first look's alphabetical prefix, not a rescan's old rows.
                 // Only when every row shown is this run's own: the note describes the
                 // alphabetical prefix a first look has reached, not older snapshots.
-                alphabeticalNote: scan.partialBaselines.isEmpty || scan.snapshots.count > scan.checked
-                    ? nil
-                    : SubscriptionScanCopy.alphabeticalHonesty,
+                alphabeticalNote: showsAlphabeticalNote ? SubscriptionScanCopy.alphabeticalHonesty : nil,
                 onCheck: canStartScan ? { startScan() } : nil,
                 onOpenTagUpdate: { tagUpdates.markSeen(tagID: $0) }
             )
@@ -464,6 +462,15 @@ struct SubscriptionsView: View {
                 ? WaitingScanStatus.ColdStart(account: auth.username, follows: follows, checked: checkedFollows)
                 : nil
         )
+    }
+
+    /// The note says the rows are the start of the alphabet: true only when every row
+    /// shown is among the follows this run has already processed, in index order.
+    private var showsAlphabeticalNote: Bool {
+        let shown = scan.partialBaselines
+        guard !shown.isEmpty, scan.checked > 0 else { return false }
+        let processed = Set(scan.file.followedWorkIDs.prefix(scan.checked))
+        return shown.allSatisfy { processed.contains($0.workID) }
     }
 
     /// Some follow has never been looked at.
