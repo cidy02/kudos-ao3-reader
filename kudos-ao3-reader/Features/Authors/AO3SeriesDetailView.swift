@@ -162,7 +162,7 @@ struct AO3SeriesDetailView: View {
                 SeriesEditDestination(series: series, works: works)
             }
             .navigationDestination(isPresented: $isReorderingSeries) {
-                SeriesReorderDestination(seriesID: series.id, seriesTitle: series.title)
+                SeriesReorderDestination(seriesID: series.id, seriesTitle: series.title, works: works)
             }
             .navigationDestination(isPresented: $isRemovingWorks) {
                 SeriesRemoveWorksDestination(
