@@ -16,10 +16,12 @@ struct AO3WebBrowserView: View {
 
     var body: some View {
         NavigationStack {
-            WebView(webView: model.webView)
-                .ignoresSafeArea(edges: .bottom)
-                .overlay(alignment: .bottom) { bannerView }
-                .navigationTitle("AO3 Website")
+            ZStack(alignment: .bottom) {
+                WebView(webView: model.webView)
+                    .ignoresSafeArea(edges: .bottom)
+                bannerView
+            }
+            .navigationTitle("AO3 Website")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -46,36 +48,13 @@ struct AO3WebBrowserView: View {
         .presentationDragIndicator(.visible)
     }
 
-    // MARK: Top toolbar (Safari-style)
+    // MARK: Toolbars (Safari-style, board AO3-Web.dc.html)
 
     @ToolbarContentBuilder
     private var browserToolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Button { model.goBack() } label: {
-                Image(systemName: "chevron.backward")
-            }
-            .disabled(!model.canGoBack)
-            .accessibilityLabel("Back")
-
-            // iOS uses edge-swipe gestures to go forward, so only Back is shown.
-            #if !os(iOS)
-            Button { model.goForward() } label: {
-                Image(systemName: "chevron.forward")
-            }
-            .disabled(!model.canGoForward)
-            .accessibilityLabel("Forward")
-            #endif
-        }
-
+        #if os(iOS)
         ToolbarItem(placement: .principal) {
             addressField
-        }
-
-        ToolbarItem(placement: .primaryAction) {
-            Button { bookmarkCurrentPage() } label: {
-                Image(systemName: "bookmark")
-            }
-            .accessibilityLabel("Add Bookmark")
         }
 
         ToolbarItem(placement: .confirmationAction) {
@@ -85,6 +64,84 @@ struct AO3WebBrowserView: View {
             .sheetConfirmStyle()
             .accessibilityLabel("Done")
         }
+
+        ToolbarItemGroup(placement: .bottomBar) {
+            Button { model.goBack() } label: {
+                Image(systemName: "chevron.backward")
+            }
+            .disabled(!model.canGoBack)
+            .accessibilityLabel("Back")
+
+            Spacer()
+
+            Button { model.goForward() } label: {
+                Image(systemName: "chevron.forward")
+            }
+            .disabled(!model.canGoForward)
+            .accessibilityLabel("Forward")
+
+            Spacer()
+
+            Button { model.reload() } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .accessibilityLabel("Reload")
+
+            Spacer()
+
+            Button { bookmarkCurrentPage() } label: {
+                Image(systemName: "bookmark")
+            }
+            .accessibilityLabel("Add Bookmark")
+
+            Spacer()
+
+            Button { openInExternalBrowser() } label: {
+                Image(systemName: "safari")
+            }
+            .disabled(externalURL == nil)
+            .accessibilityLabel("Open in Safari")
+        }
+        #else
+        ToolbarItemGroup(placement: .navigation) {
+            Button { model.goBack() } label: {
+                Image(systemName: "chevron.backward")
+            }
+            .disabled(!model.canGoBack)
+            .accessibilityLabel("Back")
+
+            Button { model.goForward() } label: {
+                Image(systemName: "chevron.forward")
+            }
+            .disabled(!model.canGoForward)
+            .accessibilityLabel("Forward")
+        }
+
+        ToolbarItem(placement: .principal) {
+            addressField
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { bookmarkCurrentPage() } label: {
+                Image(systemName: "bookmark")
+            }
+            .accessibilityLabel("Add Bookmark")
+
+            Button { openInExternalBrowser() } label: {
+                Image(systemName: "safari")
+            }
+            .disabled(externalURL == nil)
+            .accessibilityLabel("Open in Browser")
+        }
+
+        ToolbarItem(placement: .confirmationAction) {
+            Button { dismiss() } label: {
+                Image(systemName: "checkmark")
+            }
+            .sheetConfirmStyle()
+            .accessibilityLabel("Done")
+        }
+        #endif
     }
 
     /// The Safari-like address/search field, built on the shared `GlassFieldBar`.
@@ -142,6 +199,32 @@ struct AO3WebBrowserView: View {
                 }
             }
         }
+    }
+
+    /// The current page URL eligible for `BrowserThemeStyle.openOutside` (http/https
+    /// only, never in demo mode).
+    static func externalBrowserURL(
+        currentURL: URL?,
+        addressBarText: String,
+        isDemo: Bool = BrowserThemeStyle.demoIsActive
+    ) -> URL? {
+        guard !isDemo else { return nil }
+        let candidate = currentURL ?? URL(string: addressBarText.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let url = candidate,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host() != nil
+        else { return nil }
+        return url
+    }
+
+    private var externalURL: URL? {
+        Self.externalBrowserURL(currentURL: model.currentBookmark?.url, addressBarText: model.urlString)
+    }
+
+    private func openInExternalBrowser() {
+        guard let url = externalURL else { return }
+        BrowserThemeStyle.openOutside(url)
     }
 
     private func bookmarkCurrentPage() {

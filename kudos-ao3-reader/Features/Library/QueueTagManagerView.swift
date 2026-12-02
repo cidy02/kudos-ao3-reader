@@ -14,8 +14,13 @@ import SwiftUI
 /// Reached from Queue Details, which 1h calls "Manage all tags as the way out to
 /// the shared vocabulary" — the same `Tag` a work carries, not a queue-only copy.
 struct QueueTagManagerView: View {
-    let queue: ReadingQueue
+    let queue: ReadingQueue?
     var onShowOnlyTag: (Tag) -> Void = { _ in }
+
+    init(queue: ReadingQueue? = nil, onShowOnlyTag: @escaping (Tag) -> Void = { _ in }) {
+        self.queue = queue
+        self.onShowOnlyTag = onShowOnlyTag
+    }
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -27,6 +32,7 @@ struct QueueTagManagerView: View {
     private func isVisible(_ work: SavedWork) -> Bool { !gate.isHidden(work, enabled: hideMature, mode: matureMode) }
     @Query(filter: #Predicate<ReadingQueue> { !$0.isPendingDeletion }, sort: \ReadingQueue.sortOrder)
     private var allQueues: [ReadingQueue]
+    @Query(sort: \Tag.name) private var allTags: [Tag]
     @State private var newTagName = ""
     @State private var editing: Tag?
     /// "Remove from N works" asks first, like every other removal (T-288).
@@ -37,10 +43,11 @@ struct QueueTagManagerView: View {
     @ScaledMetric(relativeTo: .headline) private var buttonLabelSize: CGFloat = 15
     @ScaledMetric(relativeTo: .caption) private var footnoteSize: CGFloat = 11.5
 
-    /// The queue's own colour, as Queue Details draws it — this screen is
-    /// pushed from there, and 1bh's wash is the queue's.
+    /// The queue's own colour, as Queue Details draws it — or the app's accent
+    /// scope when opened from the Reading Queues organizer across all queues.
     private var palette: SubjectPalette {
-        themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
+        guard let queue else { return themeManager.scopePalette }
+        return themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
     }
 
     private var gutter: CGFloat { SubjectMetrics.gutter }
@@ -48,20 +55,30 @@ struct QueueTagManagerView: View {
     var body: some View {
         // Counted once per body rather than per row and per sort comparison,
         // which walked every work in the queue for every tag, twice per compare.
-        let counts = queue.workCountsByTag(where: isVisible)
-        let used = queue.tags.filter { counts[$0.persistentModelID, default: 0] > 0 }
-            .sorted { counts[$0.persistentModelID, default: 0] > counts[$1.persistentModelID, default: 0] }
-        let unused = queue.tags.filter { counts[$0.persistentModelID, default: 0] == 0 }
+        let counts = queue?.workCountsByTag(where: isVisible) ?? Self.queueCountsByTag(in: allQueues)
+        let sourceTags = queue?.tags ?? allTags
+        let used = sourceTags.filter { counts[$0.persistentModelID, default: 0] > 0 }
+            .sorted {
+                let lhs = counts[$0.persistentModelID, default: 0]
+                let rhs = counts[$1.persistentModelID, default: 0]
+                return lhs != rhs ? lhs > rhs : $0.name < $1.name
+            }
+        let unused = sourceTags.filter { counts[$0.persistentModelID, default: 0] == 0 }
             .sorted { $0.name < $1.name }
+        let headerFact = if let queue {
+            "\(queue.displayName) · \(singleQueueTally(for: queue))"
+        } else {
+            "All Queues · \(Self.allQueuesTally(tagCount: used.count, queueCount: allQueues.count))"
+        }
         return List {
             Section {
-                SubjectPageFact("\(queue.displayName) · \(tally)", gutter: gutter)
+                SubjectPageFact(headerFact, gutter: gutter)
                     .pageBodyRow(top: 12, gutter: 0)
             }
 
             if !used.isEmpty {
                 Section {
-                    groupLabel("In This Queue")
+                    groupLabel(queue == nil ? "On Your Queues" : "In This Queue")
                     tagPanel(used, counts: counts).pageBodyRow(top: 8, gutter: gutter)
                 }
             }
@@ -93,7 +110,7 @@ struct QueueTagManagerView: View {
         .task {
             if DebugLaunchRoute.takePush("queuetagedit") {
                 try? await Task.sleep(for: .seconds(1))
-                editing = queue.tags.min { $0.name < $1.name }
+                editing = sourceTags.min { $0.name < $1.name }
             }
         }
         #endif
@@ -101,7 +118,7 @@ struct QueueTagManagerView: View {
             QueueTagEditSheet(
                 tag: tag,
                 queue: queue,
-                siblings: queue.tags.filter { $0.persistentModelID != tag.persistentModelID }
+                siblings: sourceTags.filter { $0.persistentModelID != tag.persistentModelID }
             )
         }
         // The same ask as the edit sheet's Remove row.
@@ -115,7 +132,11 @@ struct QueueTagManagerView: View {
             presenting: pendingRemoval
         ) { tag in
             Button("Remove", role: .destructive) {
-                queue.removeTagFromWorks(tag, where: isVisible)
+                if let queue {
+                    queue.removeTagFromWorks(tag, where: isVisible)
+                } else {
+                    Self.removeTagFromQueues(tag, in: allQueues)
+                }
                 context.saveBestEffort(reason: "Removing tag failed")
             }
             Button("Cancel", role: .cancel) {}
@@ -126,19 +147,46 @@ struct QueueTagManagerView: View {
     private func removalTitle(counts: [PersistentIdentifier: Int]) -> String {
         guard let tag = pendingRemoval else { return "" }
         let count = counts[tag.persistentModelID, default: 0]
-        return count == 0
-            ? "Remove “\(tag.name)” from this queue?"
-            : "Remove “\(tag.name)” from \(count) work\(count == 1 ? "" : "s")?"
+        if queue != nil {
+            return count == 0
+                ? "Remove “\(tag.name)” from this queue?"
+                : "Remove “\(tag.name)” from \(count) work\(count == 1 ? "" : "s")?"
+        }
+        return "Remove “\(tag.name)” from \(count) queue\(count == 1 ? "" : "s")?"
     }
 
     /// 1bh's subtitle, minus its "everyone can add, only you can rename": there
     /// is no sharing in this app, so there is no one else to say it about.
-    private var tally: String {
+    private func singleQueueTally(for queue: ReadingQueue) -> String {
         let tags = queue.tags.count
         let works = ReadingQueueService.orderedWorks(in: queue, where: isVisible).count
         guard tags > 0 else { return "No tags on this queue yet" }
         return "\(tags) tag\(tags == 1 ? "" : "s") across "
             + "\(works) work\(works == 1 ? "" : "s")"
+    }
+
+    static func allQueuesTally(tagCount: Int, queueCount: Int) -> String {
+        guard tagCount > 0 else { return "No tags on your queues yet" }
+        return "\(tagCount) tag\(tagCount == 1 ? "" : "s") across "
+            + "\(queueCount) queue\(queueCount == 1 ? "" : "s")"
+    }
+
+    @MainActor
+    static func queueCountsByTag(in queues: [ReadingQueue]) -> [PersistentIdentifier: Int] {
+        var counts: [PersistentIdentifier: Int] = [:]
+        for queue in queues {
+            for tag in queue.tags {
+                counts[tag.persistentModelID, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
+    @MainActor
+    static func removeTagFromQueues(_ tag: Tag, in queues: [ReadingQueue]) {
+        for queue in queues where queue.tags.contains(where: { $0.persistentModelID == tag.persistentModelID }) {
+            queue.removeTag(tag)
+        }
     }
 
     private func groupLabel(_ text: String) -> some View {
@@ -172,7 +220,11 @@ struct QueueTagManagerView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tag.name)
-                .accessibilityValue("\(count) work\(count == 1 ? "" : "s") in this queue")
+                .accessibilityValue(
+                    queue != nil
+                        ? "\(count) work\(count == 1 ? "" : "s") in this queue"
+                        : "\(count) queue\(count == 1 ? "" : "s")"
+                )
             }
         }
         .subjectPanel()
@@ -196,27 +248,40 @@ struct QueueTagManagerView: View {
         } label: {
             Label("Show Only This Tag", systemImage: "line.3.horizontal.decrease.circle")
         }
-        Menu {
-            ForEach(otherQueues) { destination in
-                Button(destination.displayName) { copy(tag, to: destination) }
+        if queue != nil {
+            Menu {
+                ForEach(otherQueues) { destination in
+                    Button(destination.displayName) { copy(tag, to: destination) }
+                }
+            } label: {
+                Label("Copy Tag to Another Queue", systemImage: "square.on.square")
             }
-        } label: {
-            Label("Copy Tag to Another Queue", systemImage: "square.on.square")
-        }
-        .disabled(otherQueues.isEmpty)
-        Divider()
-        Button(role: .destructive) {
-            pendingRemoval = tag
-        } label: {
-            Label(
-                "Remove from \(workCount.compactCount) \(workCount == 1 ? "Work" : "Works")",
-                systemImage: "trash"
-            )
+            .disabled(otherQueues.isEmpty)
+            Divider()
+            Button(role: .destructive) {
+                pendingRemoval = tag
+            } label: {
+                Label(
+                    "Remove from \(workCount.compactCount) \(workCount == 1 ? "Work" : "Works")",
+                    systemImage: "trash"
+                )
+            }
+        } else if workCount > 0 {
+            Divider()
+            Button(role: .destructive) {
+                pendingRemoval = tag
+            } label: {
+                Label(
+                    "Remove from \(workCount.compactCount) \(workCount == 1 ? "Queue" : "Queues")",
+                    systemImage: "trash"
+                )
+            }
         }
     }
 
     private var otherQueues: [ReadingQueue] {
-        allQueues.filter { $0.persistentModelID != queue.persistentModelID }
+        guard let queue else { return [] }
+        return allQueues.filter { $0.persistentModelID != queue.persistentModelID }
     }
 
     private func copy(_ tag: Tag, to destination: ReadingQueue) {
@@ -266,7 +331,16 @@ struct QueueTagManagerView: View {
     /// Looked up by name before being created: `Tag.name` is
     /// `@Attribute(.unique)`, so inserting a second one by the same name throws.
     private func addTypedTag() {
-        guard queue.addTag(named: trimmedNewTag, in: context) != nil else { return }
+        let name = trimmedNewTag
+        guard !name.isEmpty else { return }
+        if let queue {
+            guard queue.addTag(named: name, in: context) != nil else { return }
+        } else {
+            guard let known = try? context.fetch(FetchDescriptor<Tag>()) else { return }
+            if !known.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+                context.insert(Tag(name: name))
+            }
+        }
         context.saveBestEffort(reason: "Adding queue tag failed")
         newTagName = ""
     }
@@ -307,7 +381,7 @@ extension ReadingQueue {
 /// strip it from all 18 works".
 struct QueueTagEditSheet: View {
     let tag: Tag
-    let queue: ReadingQueue
+    let queue: ReadingQueue?
     let siblings: [Tag]
 
     @Environment(\.modelContext) private var context
@@ -318,12 +392,14 @@ struct QueueTagEditSheet: View {
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     /// Smart queues count and edit only what Hide Mature lets the reader see.
     private func isVisible(_ work: SavedWork) -> Bool { !gate.isHidden(work, enabled: hideMature, mode: matureMode) }
+    @Query(filter: #Predicate<ReadingQueue> { !$0.isPendingDeletion }, sort: \ReadingQueue.sortOrder)
+    private var allQueues: [ReadingQueue]
     @Query(sort: \Tag.name) private var allTags: [Tag]
     @State private var name: String
     @State private var confirmStrip = false
     @State private var mergeTarget: Tag?
 
-    init(tag: Tag, queue: ReadingQueue, siblings: [Tag]) {
+    init(tag: Tag, queue: ReadingQueue?, siblings: [Tag]) {
         self.tag = tag
         self.queue = queue
         self.siblings = siblings
@@ -333,7 +409,8 @@ struct QueueTagEditSheet: View {
     @ScaledMetric(relativeTo: .caption) private var footnoteSize: CGFloat = 11.5
 
     private var palette: SubjectPalette {
-        themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
+        guard let queue else { return themeManager.scopePalette }
+        return themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
     }
 
     private var gutter: CGFloat { SubjectMetrics.gutter }
@@ -357,8 +434,8 @@ struct QueueTagEditSheet: View {
     }
 
     var body: some View {
-        let counts = queue.workCountsByTag(where: isVisible)
-        let workCount = counts[tag.persistentModelID, default: 0]
+        let counts = queue?.workCountsByTag(where: isVisible) ?? QueueTagManagerView.queueCountsByTag(in: allQueues)
+        let itemCount = counts[tag.persistentModelID, default: 0]
         return NavigationStack {
             List {
                 Section {
@@ -383,21 +460,21 @@ struct QueueTagEditSheet: View {
                     Section {
                         groupLabel("Merge into Another Tag")
                         mergePanel(counts: counts).pageBodyRow(top: 8, gutter: gutter)
-                        footnote(mergeNote(workCount: workCount))
+                        footnote(mergeNote(count: itemCount))
                     }
                 }
 
-                Section {
-                    groupLabel("Remove")
-                    SubjectFormRow(
-                        label: workCount == 0
-                            ? "Remove from This Queue"
-                            : "Remove Tag from \(workCount) \(workCount == 1 ? "Work" : "Works")",
-                        isDestructive: true,
-                        action: { confirmStrip = true }
-                    ) { EmptyView() }
-                        .subjectPanel()
-                        .pageBodyRow(top: 8, gutter: gutter)
+                if queue != nil || itemCount > 0 {
+                    Section {
+                        groupLabel("Remove")
+                        SubjectFormRow(
+                            label: removeRowLabel(count: itemCount),
+                            isDestructive: true,
+                            action: { confirmStrip = true }
+                        ) { EmptyView() }
+                            .subjectPanel()
+                            .pageBodyRow(top: 8, gutter: gutter)
+                    }
                 }
             }
             .cardList()
@@ -418,16 +495,14 @@ struct QueueTagEditSheet: View {
                     }
                 }
                 .confirmationDialog(
-                    workCount == 0
-                        ? "Remove “\(tag.name)” from this queue?"
-                        : "Remove “\(tag.name)” from \(workCount) work\(workCount == 1 ? "" : "s")?",
+                    removeDialogTitle(count: itemCount),
                     isPresented: $confirmStrip,
                     titleVisibility: .visible
                 ) {
                     Button("Remove", role: .destructive, action: strip)
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text(stripNote(workCount: workCount))
+                    Text(stripNote(count: itemCount))
                 }
                 // Merge used to run on the first tap with nothing to catch a
                 // slip, though the board's own note says it "cannot be undone
@@ -444,7 +519,7 @@ struct QueueTagEditSheet: View {
                     Button("Merge", role: .destructive) { merge(into: target) }
                     Button("Cancel", role: .cancel) {}
                 } message: { _ in
-                    Text(mergeNote(workCount: workCount))
+                    Text(mergeNote(count: itemCount))
                 }
         }
         .screenTint(palette)
@@ -483,21 +558,50 @@ struct QueueTagEditSheet: View {
                     action: { mergeTarget = sibling }
                 )
                 .accessibilityLabel("Merge into \(sibling.name)")
-                .accessibilityValue("\(count) work\(count == 1 ? "" : "s") in this queue")
+                .accessibilityValue(
+                    queue != nil
+                        ? "\(count) work\(count == 1 ? "" : "s") in this queue"
+                        : "\(count) queue\(count == 1 ? "" : "s")"
+                )
             }
         }
         .subjectPanel()
     }
 
-    /// True of `merge(into:)` as written: works in THIS queue move over, and the
-    /// tag leaves this queue — it is not deleted, because works elsewhere may
-    /// still carry it.
-    ///
-    /// Zero is its own sentence: "moves all 0 works" was what the simulator
-    /// showed for an unused tag.
-    private func mergeNote(workCount: Int) -> String {
+    private func removeRowLabel(count: Int) -> String {
+        if queue != nil {
+            return count == 0
+                ? "Remove from This Queue"
+                : "Remove Tag from \(count) \(count == 1 ? "Work" : "Works")"
+        }
+        return "Remove Tag from \(count) \(count == 1 ? "Queue" : "Queues")"
+    }
+
+    private func removeDialogTitle(count: Int) -> String {
+        if queue != nil {
+            return count == 0
+                ? "Remove “\(tag.name)” from this queue?"
+                : "Remove “\(tag.name)” from \(count) work\(count == 1 ? "" : "s")?"
+        }
+        return "Remove “\(tag.name)” from \(count) queue\(count == 1 ? "" : "s")?"
+    }
+
+    /// True of `merge(into:)` as written: works in THIS queue move over (or queues
+    /// carrying this tag move over in all-queues mode), and the tag is not deleted
+    /// because works elsewhere may still carry it.
+    private func mergeNote(count: Int) -> String {
         let undo = " You can't undo this in Kudos."
-        switch workCount {
+        if queue == nil {
+            switch count {
+            case 0:
+                return "No queue uses “\(tag.name)”."
+            case 1:
+                return "The 1 queue with “\(tag.name)” gets the tag you pick instead." + undo
+            default:
+                return "All \(count) queues with “\(tag.name)” get the tag you pick instead." + undo
+            }
+        }
+        switch count {
         case 0:
             // No "cannot be undone" here: with nothing to retag, merging only
             // takes the tag off the queue, and `QueueTagSheet` puts it back in
@@ -506,7 +610,7 @@ struct QueueTagEditSheet: View {
         case 1:
             return "The 1 work in this queue gets the tag you pick, and “\(tag.name)” leaves the queue." + undo
         default:
-            return "All \(workCount) works in this queue get the tag you pick, and “\(tag.name)” leaves the queue."
+            return "All \(count) works in this queue get the tag you pick, and “\(tag.name)” leaves the queue."
                 + undo
         }
     }
@@ -520,15 +624,20 @@ struct QueueTagEditSheet: View {
         let taken = "You already have a tag called “\(existing.name)”."
         let isSibling = siblings.contains { $0.persistentModelID == existing.persistentModelID }
         return isSibling
-            ? taken + " To use it for this queue's works, choose it below."
+            ? taken + (queue != nil
+                ? " To use it for this queue's works, choose it below."
+                : " To merge your queues onto it, choose it below.")
             : taken
     }
 
-    private func stripNote(workCount: Int) -> String {
-        switch workCount {
-        case 0: "This tag stays on your other works and queues."
-        case 1: "That work keeps its other tags. Works outside this queue keep this tag."
-        default: "Those works keep their other tags. Works outside this queue keep this tag."
+    private func stripNote(count: Int) -> String {
+        if queue == nil {
+            return "This tag stays on your works."
+        }
+        switch count {
+        case 0: return "This tag stays on your other works and queues."
+        case 1: return "That work keeps its other tags. Works outside this queue keep this tag."
+        default: return "Those works keep their other tags. Works outside this queue keep this tag."
         }
     }
 
@@ -544,29 +653,35 @@ struct QueueTagEditSheet: View {
     }
 
     /// Moves every work in this queue off `tag` and onto `other`, then takes
-    /// `tag` off the queue. The tag itself is left alone: it may still be on
-    /// works outside this queue, and deleting it would strip those too.
-    ///
-    /// Walks `orderedWorks`, the works the reader sees and the counts are
-    /// built from. It used to walk raw memberships, which `softDelete` leaves
-    /// in place, so a work in Recently Deleted was retagged too — and came back
-    /// from Recently Deleted changed by a merge whose dialog said "no work in
-    /// this queue carries" the tag.
+    /// `tag` off the queue (or moves every queue carrying `tag` onto `other`
+    /// in all-queues mode). The tag itself is left alone: it may still be on
+    /// works outside this scope, and deleting it would strip those too.
     private func merge(into other: Tag) {
-        for work in ReadingQueueService.orderedWorks(in: queue) {
-            guard work.tags.contains(where: { $0.persistentModelID == tag.persistentModelID })
-            else { continue }
-            work.tags.removeAll { $0.persistentModelID == tag.persistentModelID }
-            if !work.tags.contains(where: { $0.persistentModelID == other.persistentModelID }) {
-                work.tags.append(other)
+        if let queue {
+            for work in ReadingQueueService.orderedWorks(in: queue) {
+                guard work.tags.contains(where: { $0.persistentModelID == tag.persistentModelID })
+                else { continue }
+                work.tags.removeAll { $0.persistentModelID == tag.persistentModelID }
+                if !work.tags.contains(where: { $0.persistentModelID == other.persistentModelID }) {
+                    work.tags.append(other)
+                }
+                work.markModified()
             }
-            work.markModified()
+            queue.tags.removeAll { $0.persistentModelID == tag.persistentModelID }
+            if !queue.tags.contains(where: { $0.persistentModelID == other.persistentModelID }) {
+                queue.tags.append(other)
+            }
+            queue.markModified()
+        } else {
+            for candidate in allQueues
+                where candidate.tags.contains(where: { $0.persistentModelID == tag.persistentModelID }) {
+                candidate.tags.removeAll { $0.persistentModelID == tag.persistentModelID }
+                if !candidate.tags.contains(where: { $0.persistentModelID == other.persistentModelID }) {
+                    candidate.tags.append(other)
+                }
+                candidate.markModified()
+            }
         }
-        queue.tags.removeAll { $0.persistentModelID == tag.persistentModelID }
-        if !queue.tags.contains(where: { $0.persistentModelID == other.persistentModelID }) {
-            queue.tags.append(other)
-        }
-        queue.markModified()
         context.saveBestEffort(reason: "Merging tags failed")
         dismiss()
     }
@@ -574,7 +689,11 @@ struct QueueTagEditSheet: View {
     /// The same population as `merge(into:)` and every figure on this sheet —
     /// see its comment.
     private func strip() {
-        queue.removeTagFromWorks(tag, where: isVisible)
+        if let queue {
+            queue.removeTagFromWorks(tag, where: isVisible)
+        } else {
+            QueueTagManagerView.removeTagFromQueues(tag, in: allQueues)
+        }
         context.saveBestEffort(reason: "Removing tag failed")
         dismiss()
     }
