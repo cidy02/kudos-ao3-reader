@@ -45,6 +45,32 @@ enum HomeResumeLayout {
     static func stacksActions(_ size: DynamicTypeSize) -> Bool {
         size.isAccessibilitySize
     }
+
+    /// AX5 board: drop the progress ring and chapter bars for one plain progress bar.
+    static func usesPlainProgressBar(_ size: DynamicTypeSize) -> Bool {
+        size.isAccessibilitySize
+    }
+
+    /// AX5 board: Resume and Read Aloud stack full width.
+    static func stacksFullWidthButtons(_ size: DynamicTypeSize) -> Bool {
+        size.isAccessibilitySize
+    }
+}
+
+/// Chapter-bar and read-progress rows. At accessibility sizes the label stacks
+/// under the bar instead of competing with it horizontally (AX5 board).
+enum WorkProgressLineLayout {
+    static func stacksLabel(_ size: DynamicTypeSize) -> Bool {
+        size.isAccessibilitySize
+    }
+}
+
+/// Home and Library shelves. Generated cover carousels give way to vertical
+/// lists of `WorkRow` at accessibility sizes so titles stay readable (AX5 board).
+enum ShelfAccessibilityLayout {
+    static func usesVerticalRows(_ size: DynamicTypeSize) -> Bool {
+        size.isAccessibilitySize
+    }
 }
 
 /// Section titles. At accessibility sizes the title may wrap, and long tokens

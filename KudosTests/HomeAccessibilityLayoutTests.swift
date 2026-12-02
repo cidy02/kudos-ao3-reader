@@ -27,4 +27,29 @@ struct HomeAccessibilityLayoutTests {
         #expect(subscriptions.replacingOccurrences(of: "\u{200B}", with: "") == "Subscriptions")
         #expect(AccessibilitySoftBreak.opportunities(in: "nine_of_wands") == "nine_\u{200B}of_\u{200B}wands")
     }
+
+    @Test func resumeCardUsesPlainBarAndFullWidthButtonsOnlyAtAccessibilitySizes() {
+        for standard: DynamicTypeSize in [.xSmall, .large, .xxxLarge] {
+            #expect(HomeResumeLayout.usesPlainProgressBar(standard) == false)
+            #expect(HomeResumeLayout.stacksFullWidthButtons(standard) == false)
+        }
+        for accessible: DynamicTypeSize in [.accessibility1, .accessibility3, .accessibility5] {
+            #expect(HomeResumeLayout.usesPlainProgressBar(accessible) == true)
+            #expect(HomeResumeLayout.stacksFullWidthButtons(accessible) == true)
+        }
+    }
+
+    @Test func progressBarsStackLabelsUnderBarOnlyAtAccessibilitySizes() {
+        #expect(WorkProgressLineLayout.stacksLabel(.large) == false)
+        #expect(WorkProgressLineLayout.stacksLabel(.xxxLarge) == false)
+        #expect(WorkProgressLineLayout.stacksLabel(.accessibility1) == true)
+        #expect(WorkProgressLineLayout.stacksLabel(.accessibility5) == true)
+    }
+
+    @Test func dashboardCarouselsSwitchToVerticalRowsOnlyAtAccessibilitySizes() {
+        #expect(ShelfAccessibilityLayout.usesVerticalRows(.large) == false)
+        #expect(ShelfAccessibilityLayout.usesVerticalRows(.xxxLarge) == false)
+        #expect(ShelfAccessibilityLayout.usesVerticalRows(.accessibility1) == true)
+        #expect(ShelfAccessibilityLayout.usesVerticalRows(.accessibility5) == true)
+    }
 }
