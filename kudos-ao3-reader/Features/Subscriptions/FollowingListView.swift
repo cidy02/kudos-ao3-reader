@@ -483,14 +483,13 @@ struct FollowedWorkRow: View {
     private var isAccessibilitySize: Bool { typeSize.isAccessibilitySize }
     private var page: Color { theme.appTheme.contentBackdrop }
 
-    /// AO3's posted count: the scan's, else the saved copy's.
-    private var posted: Int? {
-        snapshot?.chaptersPosted ?? library.flatMap { $0.postedChapters > 0 ? $0.postedChapters : nil }
-    }
+    /// AO3's posted count, from the scan only: a saved copy's chapter string can be
+    /// pieced together from the book.
+    private var posted: Int? { snapshot?.chaptersPosted }
 
     private var gutter: String {
         if state == .gone { return "—" }
-        if let library { return library.gutter(posted: snapshot?.chaptersPosted) }
+        if let library { return library.gutter(posted: posted) }
         return posted.map { "—/\($0)" } ?? "—"
     }
 
@@ -534,10 +533,10 @@ struct FollowedWorkRow: View {
         return snapshot == nil ? ("Not checked yet", .quiet) : nil
     }
 
-    /// "+2 · 9 posted": chapters AO3 has that the reader's copy does not.
+    /// "+2 · 9 posted": chapters beyond the count the app last showed the reader.
     private var newMarker: String? {
         guard state == .stillGoing, let library, let latest = snapshot?.chaptersPosted,
-              library.newSinceCopy(posted: latest) > 0 else { return nil }
+              library.newChapters(posted: latest) > 0 else { return nil }
         return WaitingRowBoardCopy.scanBadge(posted: latest, library: library)
     }
 
@@ -594,7 +593,7 @@ struct FollowedWorkRow: View {
             .padding(.leading, 24)
             .background(alignment: .leading) {
                 SubscriptionProgressRail(
-                    progress: state == .gone ? 0 : (library?.railProgress(posted: snapshot?.chaptersPosted) ?? 0),
+                    progress: state == .gone ? 0 : (library?.railProgress ?? 0),
                     colour: railColour,
                     isHedged: state == .gone
                 )
@@ -657,12 +656,13 @@ enum FollowingBoardCopy {
         return clauses.joined(separator: " and ") + ". " + tail
     }
 
-    /// "No new chapter in 2 years": only once AO3's own updated date is a year old.
+    /// "AO3's last update: 2 years ago" (the board's "No new chapter in 2 years", said as
+    /// AO3's date: an author can backdate a chapter), once that date is a year old.
     static func dormantLine(updatedAt: Date?, now: Date = Date(), calendar: Calendar = .current) -> String? {
         guard let updatedAt,
               let years = calendar.dateComponents([.year], from: updatedAt, to: now).year,
               years >= 1 else { return nil }
-        return years == 1 ? "No new chapter in a year" : "No new chapter in \(years) years"
+        return years == 1 ? "AO3's last update: a year ago" : "AO3's last update: \(years) years ago"
     }
 
     /// "saltwindow · you finished it", "Avery Writes · complete, never opened". No
@@ -673,8 +673,8 @@ enum FollowingBoardCopy {
             state = "you finished it"
         } else if let library, !library.hasStarted {
             state = "complete, never opened"
-        } else if let library, library.progress > 0 {
-            state = "complete · \(Int((library.progress * 100).rounded()))% read"
+        } else if let library, let fraction = library.readFraction, fraction > 0 {
+            state = "complete · \(Int((fraction * 100).rounded()))% read"
         } else if library != nil {
             state = "complete · started"
         } else {

@@ -295,7 +295,7 @@ private struct WaitingBaselineRow: View {
             .padding(.leading, 24)
             .background(alignment: .leading) {
                 SubscriptionProgressRail(
-                    progress: library?.railProgress(posted: snapshot.chaptersPosted) ?? 0,
+                    progress: library?.railProgress ?? 0,
                     colour: SubscriptionKind.work.ink(accentInk: accentInk, on: theme.appTheme.contentBackdrop)
                 )
             }
@@ -311,7 +311,7 @@ private struct WaitingBaselineRow: View {
         if !snapshot.updatedText.isEmpty {
             parts.append("Updated \(WorkStat.displayDate(snapshot.updatedText))")
         }
-        parts.append("First check")
+        parts.append("checked " + snapshot.checkedAt.formatted(.relative(presentation: .named)))
         return parts.joined(separator: " · ")
     }
 }
@@ -380,7 +380,10 @@ struct WaitingRow: View {
         // was saved, or after the mail was sent. Only the update's own rating can clear
         // it: a copy's older General must not uncover a newer Explicit (a scan reads
         // no rating at all), so without one the row stays as undetermined as before.
-        let adult = [update.rating, library?.rating].compactMap { $0 }.first(where: MatureContentRating.isAdult)
+        // Typed: with `first(where: isAdult)` (which takes an optional) the compiler keeps
+        // the nils, and `isAdult(nil)` is true.
+        let ratings: [String] = [update.rating, library?.rating].compactMap { $0 }
+        let adult = ratings.first { MatureContentRating.isAdult($0) }
         return adult ?? update.rating
     }
 
@@ -662,7 +665,7 @@ struct WaitingRow: View {
             .padding(.leading, 24)
             .background(alignment: .leading) {
                 SubscriptionProgressRail(
-                    progress: library?.railProgress(posted: postedCount) ?? 0,
+                    progress: library?.railProgress ?? 0,
                     colour: kindInk,
                     isHedged: !isConfirmed
                 )
@@ -691,22 +694,22 @@ enum WaitingRowBoardCopy {
     }
 
     /// The boards' line for a followed work the reader has a copy of: "Not started
-    /// · 11 posted", or "4 new since your download" (the boards' "new since you
-    /// looked": nothing records when the reader last looked, but the book records
-    /// what it holds). Nil without a copy (the reader may have read it elsewhere),
-    /// without AO3's count, or with nothing to say.
+    /// · 11 posted", or "4 new chapters" (counted as Home's New Chapters counts them).
+    /// Nil without a copy (the reader may have read it elsewhere), without AO3's
+    /// count, or with nothing to say.
     static func readingLine(library: SubscriptionLibraryFacts?, posted: Int?) -> String? {
-        guard let library, let total = library.total(posted), total > 0 else { return nil }
-        guard library.hasStarted else { return "Not started · \(total.formatted()) posted" }
-        let new = library.newSinceCopy(posted: posted)
-        return new > 0 ? "\(new.formatted()) new since your download" : nil
+        guard let library, let posted, posted > 0 else { return nil }
+        guard library.hasStarted else { return "Not started · \(posted.formatted()) posted" }
+        let new = library.newChapters(posted: posted)
+        guard new > 0 else { return nil }
+        return new == 1 ? "1 new chapter" : "\(new.formatted()) new chapters"
     }
 
-    /// A checked work's marker: "+2 · 9 posted" when the reader's book shows how
+    /// A checked work's marker: "+2 · 9 posted" when the reader's copy shows how
     /// many are new, "9 posted" otherwise. A check reads only a count, so it never
     /// names a chapter: the new one need not be the last.
     static func scanBadge(posted: Int, library: SubscriptionLibraryFacts?) -> String {
-        let new = library?.newSinceCopy(posted: posted) ?? 0
+        let new = library?.newChapters(posted: posted) ?? 0
         return new > 0 ? "+\(new) · \(posted.formatted()) posted" : "\(posted.formatted()) posted"
     }
 

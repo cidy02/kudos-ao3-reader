@@ -145,10 +145,8 @@ struct SubscriptionsView: View {
             AO3AccountListCountsCache.shared.count(
                 for: .subscriptions,
                 authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
-            ).flatMap { count in
-                // An exact count less the works unfollowed here; a floor stays a floor.
-                count.exact.map { max($0 - unfollowed.count, 0).formatted() } ?? count.displayText
-            }
+            // After an Unfollow here the cached count is stale: show none until AO3 says.
+            ).flatMap { unfollowed.isEmpty ? $0.displayText : nil }
         case .series:
             listsPhase == .loaded
                 ? SubscriptionsBoardCopy.pagedCount(followed.series.count, more: followed.seriesPage < followed.seriesTotal)
@@ -453,10 +451,17 @@ struct SubscriptionsView: View {
             followsLine: "\(follows) \(followWord) · \(checkedFollows) checked",
             checkTitle: scan.dueCount > 0 ? "Check \(scan.dueCount)" : "Scan AO3",
             note: scan.statusNote,
-            coldStart: scan.partialBaselines.isEmpty && !(scan.isActive && scan.snapshots.isEmpty)
-                ? nil
-                : WaitingScanStatus.ColdStart(account: auth.username, follows: follows, checked: checkedFollows)
+            // Only the first look at every follow: a rescan keeps the waiting summary.
+            coldStart: isFirstLook && !(scan.partialBaselines.isEmpty && !(scan.isActive && scan.snapshots.isEmpty))
+                ? WaitingScanStatus.ColdStart(account: auth.username, follows: follows, checked: checkedFollows)
+                : nil
         )
+    }
+
+    /// Some follow has never been looked at.
+    private var isFirstLook: Bool {
+        let checked = Set(scan.snapshots.map(\.workID))
+        return scan.file.followedWorkIDs.isEmpty || scan.file.followedWorkIDs.contains { !checked.contains($0) }
     }
 
     private var checkedFollows: Int {

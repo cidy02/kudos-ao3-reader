@@ -10,12 +10,9 @@ struct SubscriptionsRebuildTests {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
 
     private func facts(
-        progress: Double, copy: Int, posted: Int = 0, started: Bool = true, finished: Bool = false
+        read: Double?, known: Int = 0, started: Bool = true, finished: Bool = false
     ) -> SubscriptionLibraryFacts {
-        SubscriptionLibraryFacts(
-            hasStarted: started, isFinished: finished, progress: progress,
-            copyChapters: copy, postedChapters: posted
-        )
+        SubscriptionLibraryFacts(hasStarted: started, isFinished: finished, readFraction: read, knownChapters: known)
     }
 
     private func update(_ source: SubscriptionUpdate.Source, _ id: UInt64 = 1) -> SubscriptionUpdate {
@@ -28,57 +25,46 @@ struct SubscriptionsRebuildTests {
 
     // MARK: - The gutter and the line
 
-    /// Review 3: a whole-book share cannot say which chapter the reader is in, so a
-    /// work in progress shows how much is read; exact counts only before and after.
-    @Test func gutterClaimsOnlyWhatTheBookKnows() {
-        #expect(facts(progress: 0.74, copy: 19, posted: 19).gutter(posted: 20) == "74%")
-        #expect(facts(progress: 0, copy: 11, posted: 11, started: false).gutter(posted: nil) == "0/11")
-        #expect(facts(progress: 0, copy: 0, started: false).gutter(posted: nil) == "—")
-        #expect(facts(progress: 1, copy: 5, posted: 5, finished: true).gutter(posted: 8) == "5/8")
-        // AO3 dropped chapters: the reader has read all AO3 has.
-        #expect(facts(progress: 1, copy: 8, posted: 8, finished: true).gutter(posted: 6) == "6/6")
-        // Finished, but the book's chapters were never recorded.
-        #expect(facts(progress: 1, copy: 0, posted: 5, finished: true).gutter(posted: 8) == "✓")
-    }
-
-    @Test func theLineMeasuresTheBookAgainstAO3sLargerCount() {
-        #expect(facts(progress: 1, copy: 5, posted: 5, finished: true).railProgress(posted: 8) == 5.0 / 8.0)
-        #expect(facts(progress: 1, copy: 3, posted: 3).railProgress(posted: 4) == 0.75)
-        // A smaller AO3 count leaves the line on the book.
-        #expect(facts(progress: 0.875, copy: 8, posted: 8).railProgress(posted: 6) == 0.875)
-        #expect(facts(progress: 0.4, copy: 0).railProgress(posted: 9) == 0.4)
+    /// Reviews 1–4: the rows say only what is recorded.
+    @Test func gutterClaimsOnlyWhatIsRecorded() {
+        #expect(facts(read: 0.74).gutter(posted: 20) == "74%")
+        // Started, but only an older chapter-level position survives.
+        #expect(facts(read: nil).gutter(posted: 20) == "—")
+        #expect(facts(read: 0, started: false).gutter(posted: 11) == "0/11")
+        #expect(facts(read: 0, started: false).gutter(posted: nil) == "—")
+        #expect(facts(read: 1, finished: true).gutter(posted: 8) == "✓")
+        #expect(facts(read: 0.4).railProgress == 0.4)
+        #expect(facts(read: nil).railProgress == 0)
     }
 
     @Test func theReadingLineClaimsOnlyWhatTheCopyKnows() {
         #expect(WaitingRowBoardCopy.readingLine(library: nil, posted: 20) == nil)
-        #expect(WaitingRowBoardCopy.readingLine(library: facts(progress: 0, copy: 11, started: false), posted: 11)
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(read: 0, started: false), posted: 11)
             == "Not started · 11 posted")
-        #expect(WaitingRowBoardCopy.readingLine(library: facts(progress: 0.8, copy: 16, posted: 16), posted: 20)
-            == "4 new since your download")
-        #expect(WaitingRowBoardCopy.readingLine(library: facts(progress: 0.1, copy: 20, posted: 20), posted: 20) == nil)
-        // Review 3: an art-only chapter (no words) is still a chapter of the book.
-        #expect(facts(progress: 1, copy: 3, posted: 3, finished: true).newSinceCopy(posted: 3) == 0)
-        // Neither count known: no delta.
-        #expect(facts(progress: 0.5, copy: 0).newSinceCopy(posted: 9) == 0)
+        // New chapters as Home counts them: AO3's count past the one already shown.
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(read: 0.8, known: 16), posted: 20) == "4 new chapters")
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(read: 0.8, known: 19), posted: 20) == "1 new chapter")
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(read: 0.1, known: 20), posted: 20) == nil)
+        // Never baselined, or no AO3 count: nothing to say.
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(read: 0.5), posted: 9) == nil)
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(read: 0.5, known: 3), posted: nil) == nil)
     }
 
     @Test func spokenChaptersSayNothingAboutTheReaderWithoutACopy() {
         #expect(SubscriptionLibraryFacts.spokenChapters(library: nil, posted: 16) == "16 chapters posted")
         #expect(SubscriptionLibraryFacts.spokenChapters(library: nil, posted: nil) == "Chapters not known")
-        #expect(SubscriptionLibraryFacts.spokenChapters(library: facts(progress: 0, copy: 3, started: false), posted: 3)
-            == "Not started, 3 posted")
-        #expect(SubscriptionLibraryFacts.spokenChapters(library: facts(progress: 0.58, copy: 19, posted: 19), posted: 20)
+        #expect(SubscriptionLibraryFacts.spokenChapters(library: facts(read: 0, started: false), posted: 3)
+            == "Not started, 3 chapters posted")
+        #expect(SubscriptionLibraryFacts.spokenChapters(library: facts(read: 0.58), posted: 20)
             == "58% read, 20 chapters posted")
-        #expect(SubscriptionLibraryFacts.spokenChapters(library: facts(progress: 1, copy: 5, finished: true), posted: 8)
-            == "Read 5 of 8 chapters")
-        // Display and speech resolve the same count: the row's own.
-        #expect(SubscriptionLibraryFacts.spokenChapters(library: facts(progress: 0, copy: 8, posted: 8, started: false), posted: 6)
-            == "Not started, 6 posted")
+        #expect(SubscriptionLibraryFacts.spokenChapters(library: facts(read: nil), posted: nil) == "Started")
+        #expect(SubscriptionLibraryFacts.spokenChapters(library: facts(read: 1, finished: true), posted: 8)
+            == "Finished, 8 chapters posted")
     }
 
     /// Review 3: a check reads only a count; the new chapter need not be the last.
     @Test func aCheckedWorksMarkerNeverNamesAChapter() {
-        let copy = facts(progress: 1, copy: 3, posted: 3)
+        let copy = facts(read: 1, known: 3)
         #expect(WaitingRowBoardCopy.scanBadge(posted: 4, library: copy) == "+1 · 4 posted")
         #expect(WaitingRowBoardCopy.scanBadge(posted: 16, library: nil) == "16 posted")
         #expect(WaitingRowBoardCopy.scanBadge(posted: 3, library: copy) == "3 posted")
@@ -86,7 +72,7 @@ struct SubscriptionsRebuildTests {
 
     /// Review: Hide judges a row by the saved copy's rating when it shows the copy's symbols.
     @Test func privacyUsesTheSavedCopysRating() {
-        var copy = facts(progress: 0.1, copy: 3)
+        var copy = facts(read: 0.1)
         copy.rating = "Explicit"
         let mail = SubscriptionUpdate(
             uid: 9, workID: 9, chapterID: nil, chapterNumber: nil, isNewWork: true, isContested: false,
@@ -122,16 +108,18 @@ struct SubscriptionsRebuildTests {
         #expect(FollowingBoardCopy.dormantLine(updatedAt: nil, now: now, calendar: calendar) == nil)
         #expect(FollowingBoardCopy.dormantLine(updatedAt: elevenMonths, now: now, calendar: calendar) == nil)
         #expect(FollowingBoardCopy.dormantLine(updatedAt: twoYears, now: now, calendar: calendar)
-            == "No new chapter in 2 years")
+            == "AO3's last update: 2 years ago")
     }
 
     @Test func aFinishedRowSaysWhatTheReaderDid() {
-        #expect(FollowingBoardCopy.finishedLine(author: "saltwindow", library: facts(progress: 1, copy: 5, finished: true))
+        #expect(FollowingBoardCopy.finishedLine(author: "saltwindow", library: facts(read: 1, finished: true))
             == "saltwindow · you finished it")
-        #expect(FollowingBoardCopy.finishedLine(author: "Avery", library: facts(progress: 0, copy: 3, started: false))
+        #expect(FollowingBoardCopy.finishedLine(author: "Avery", library: facts(read: 0, started: false))
             == "Avery · complete, never opened")
-        #expect(FollowingBoardCopy.finishedLine(author: "Avery", library: facts(progress: 0.4, copy: 3))
+        #expect(FollowingBoardCopy.finishedLine(author: "Avery", library: facts(read: 0.4))
             == "Avery · complete · 40% read")
+        #expect(FollowingBoardCopy.finishedLine(author: "Avery", library: facts(read: nil))
+            == "Avery · complete · started")
         // Without a copy, nothing is claimed about the reader.
         #expect(FollowingBoardCopy.finishedLine(author: "Avery", library: nil) == "Avery · complete")
         #expect(FollowingBoardCopy.finishedLine(author: "", library: nil) == "Complete")
