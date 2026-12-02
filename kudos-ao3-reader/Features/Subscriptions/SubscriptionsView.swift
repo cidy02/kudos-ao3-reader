@@ -520,8 +520,7 @@ struct SubscriptionsView: View {
         } else {
             switch phase {
             case .idle, .loading:
-                ProgressView("Loading subscriptions…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                followingSkeleton(scope: scope)
             case let .failed(message):
                 subscriptionFailure(message)
             case .loaded:
@@ -552,8 +551,7 @@ struct SubscriptionsView: View {
     private func followedLists(scope: FollowingListView.Scope) -> some View {
         switch listsPhase {
         case .idle, .loading:
-            ProgressView("Loading subscriptions…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            followedEntitySkeleton(scope: scope)
         case let .failed(message):
             subscriptionFailure(message)
         case .loaded:
@@ -571,6 +569,36 @@ struct SubscriptionsView: View {
                 onLoadMoreAuthors: { Task { await loadMore(.users) } }
             )
         }
+    }
+
+    @ViewBuilder
+    private func followingSkeleton(scope: FollowingListView.Scope) -> some View {
+        switch scope {
+        case .works, .tidyUp:
+            AO3WorkRowSkeletonList(count: 6)
+                .skeletonLoadingContainer()
+        case .series, .authors:
+            followedEntitySkeleton(scope: scope)
+        }
+    }
+
+    private func followedEntitySkeleton(scope: FollowingListView.Scope) -> some View {
+        let isAuthors = scope == .authors
+        let widths: [CGFloat] = [180, 140, 210, 160, 195, 150, 175, 130]
+        return List {
+            Section {
+                ForEach(widths.indices, id: \.self) { index in
+                    FollowedEntityRowSkeleton(
+                        isCircle: isAuthors,
+                        showsSubtitle: !isAuthors,
+                        titleWidth: widths[index]
+                    )
+                    .listRowBackground(Color.clear)
+                }
+            }
+        }
+        .cardList()
+        .skeletonLoadingContainer()
     }
 
     private var worksSourceNote: String {

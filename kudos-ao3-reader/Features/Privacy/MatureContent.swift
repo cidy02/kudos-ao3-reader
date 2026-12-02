@@ -340,6 +340,8 @@ struct SensitiveWorkRow: View {
     var queueMenu: QueueItemMenuActions?
     /// Spoken position (e.g. "Part 2") folded into Select mode's accessibility value for visible rows.
     var accessibilityPosition: String?
+    /// Grows with the text, so a 53 pt AX5 title is as unreadable as a body-size one (6 pt at the default size).
+    @ScaledMetric(relativeTo: .body) private var blurRadius: CGFloat = 6
     /// The canonical remote twin of a saved work: if it is Mature/Explicit the row is
     /// concealed even when the local copy's rating is empty or stale.
     private var twin: AO3WorkSummary?
@@ -476,6 +478,12 @@ struct SensitiveWorkRow: View {
         }
     }
 
+    /// Only `.standard` remote rows show the external unblurred expand toggle;
+    /// `.searchLedger` and `.fandomTop` hide it while blurred (`SR-App-Restyled`).
+    static func showsBlurredExpandButton(for presentation: AO3WorkRow.Presentation) -> Bool {
+        presentation == .standard
+    }
+
     @ViewBuilder
     private var blurredBody: some View {
         switch target {
@@ -503,7 +511,10 @@ struct SensitiveWorkRow: View {
             )
             .padding(contentInsets)
             .environment(\.ao3AuthorNavigationEnabled, false)
-            .blur(radius: 6)
+            .disabled(true)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .blur(radius: blurRadius)
             .overlay {
                 if !isSelecting {
                     MatureRevealCapsule()
@@ -524,7 +535,7 @@ struct SensitiveWorkRow: View {
             sensitiveActionContainer(for: content)
 
         case .remote(let work):
-            let isExpandableWork = remotePresentation != .searchLedger
+            let isExpandableWork = Self.showsBlurredExpandButton(for: remotePresentation)
                 && AO3WorkRow.isExpandable(for: work, bookmark: bookmark, showsSummary: showsSummary)
             let content = AO3WorkRow(
                 work: work,
@@ -550,7 +561,10 @@ struct SensitiveWorkRow: View {
             )
             .padding(contentInsets)
             .environment(\.ao3AuthorNavigationEnabled, false)
-            .blur(radius: 6)
+            .disabled(true)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .blur(radius: blurRadius)
             .overlay {
                 if !isSelecting {
                     MatureRevealCapsule()

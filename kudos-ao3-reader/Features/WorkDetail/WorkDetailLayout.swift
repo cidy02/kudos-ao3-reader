@@ -3,13 +3,39 @@ import SwiftUI
 #if os(iOS)
 extension WorkDetailPresentation {
     enum PageBlock: Hashable {
-        case identity, status, stats, summary, tags, series, myCopy, comments
+        case identity, uprightHero, status, stats, summary, tags, series, myCopy, comments
     }
 
     /// Board 19's order, top to bottom.
     static let singleColumnBlocks: [PageBlock] = [
         .identity, .status, .stats, .summary, .tags, .series, .myCopy, .comments
     ]
+
+    /// `Duo-Portrait-WorkDetail`: side-by-side hero (identity, inline symbols and stats
+    /// beside the 320 pt Resume card), then full-width Summary, Tags and details below.
+    static let uprightDuoBlocks: [PageBlock] = [
+        .uprightHero, .status, .summary, .tags, .series, .myCopy, .comments
+    ]
+
+    /// Fixed Resume card width in `Duo-Portrait-WorkDetail`.
+    static let uprightHeroResumeWidth: CGFloat = 320
+    static let uprightHeroSpacing: CGFloat = 16
+    static let uprightHeroMinimumIdentityWidth: CGFloat = 240
+    /// 16 pt outer margins (32) + 240 pt identity/stats + 16 pt gap + 320 pt Resume card = 608 pt.
+    static let uprightHeroMinimumWidth: CGFloat =
+        SubjectMetrics.gutter * 2 + uprightHeroMinimumIdentityWidth + uprightHeroSpacing + uprightHeroResumeWidth
+
+    /// Side-by-side portrait hero on the upright Duo only, at non-accessibility text sizes,
+    /// when the pane width fits both columns without cramping the 3-column stats grid.
+    static func usesUprightSideBySideHero(
+        duoLayout: DuoLayoutSignal,
+        availableWidth: CGFloat,
+        accessibilitySize: Bool
+    ) -> Bool {
+        duoLayout.isUprightFold
+            && !accessibilitySize
+            && availableWidth >= uprightHeroMinimumWidth
+    }
 
     /// T-455's two regions: identity, Resume and the stats card lead; the
     /// summary, tags, series, My copy and Comments trail.
@@ -50,29 +76,42 @@ extension WorkDetailPresentation {
 
 extension WorkDetailView {
     var adaptiveDetailContent: some View {
-        GeometryReader { proxy in
-            // Always measure this destination, even inside a dashboard/split.
-            let regions = AdaptiveContentRegions(viewport: proxy)
-            let panes = WorkDetailPresentation.contentPanes(
-                in: regions, accessibilitySize: dynamicTypeSize.isAccessibilitySize,
-                rightToLeft: detailLayoutDirection == .rightToLeft
-            )
-            DashboardRegionRow(panes: panes, width: regions.viewport.width, fillsHeight: true) {
-                if panes.count == 2 {
-                    detailList(WorkDetailPresentation.leadingBlocks)
-                        .accessibilityElement(children: .contain)
-                        .accessibilitySortPriority(1)
-                    detailList(WorkDetailPresentation.trailingBlocks)
-                        .environment(\.subjectWashScroll, nil)
-                        .accessibilityElement(children: .contain)
-                        .accessibilitySortPriority(0)
-                } else if panes.count == 1 {
-                    detailList(WorkDetailPresentation.singleColumnBlocks, singleColumn: true)
+        WorkDetailDuoLayoutReader { duoLayout in
+            GeometryReader { proxy in
+                // Always measure this destination, even inside a dashboard/split.
+                let regions = AdaptiveContentRegions(viewport: proxy)
+                let panes = WorkDetailPresentation.contentPanes(
+                    in: regions, accessibilitySize: dynamicTypeSize.isAccessibilitySize,
+                    rightToLeft: detailLayoutDirection == .rightToLeft
+                )
+                let usesUprightHero = panes.count == 1
+                    && WorkDetailPresentation.usesUprightSideBySideHero(
+                        duoLayout: duoLayout,
+                        availableWidth: panes[0].width,
+                        accessibilitySize: dynamicTypeSize.isAccessibilitySize
+                    )
+                DashboardRegionRow(panes: panes, width: regions.viewport.width, fillsHeight: true) {
+                    if panes.count == 2 {
+                        detailList(WorkDetailPresentation.leadingBlocks)
+                            .accessibilityElement(children: .contain)
+                            .accessibilitySortPriority(1)
+                        detailList(WorkDetailPresentation.trailingBlocks)
+                            .environment(\.subjectWashScroll, nil)
+                            .accessibilityElement(children: .contain)
+                            .accessibilitySortPriority(0)
+                    } else if panes.count == 1 {
+                        detailList(
+                            usesUprightHero
+                                ? WorkDetailPresentation.uprightDuoBlocks
+                                : WorkDetailPresentation.singleColumnBlocks,
+                            singleColumn: true
+                        )
+                    }
                 }
+                .modifier(WashPaneCountReset(paneCount: panes.count))
+                .frame(width: regions.viewport.width, height: regions.viewport.height)
+                .position(x: regions.viewport.midX, y: regions.viewport.midY)
             }
-            .modifier(WashPaneCountReset(paneCount: panes.count))
-            .frame(width: regions.viewport.width, height: regions.viewport.height)
-            .position(x: regions.viewport.midX, y: regions.viewport.midY)
         }
     }
 
@@ -81,6 +120,7 @@ extension WorkDetailView {
             ForEach(blocks, id: \.self) { block in
                 switch block {
                 case .identity: heroSection
+                case .uprightHero: uprightHeroSection
                 case .status: statusSection(error: singleColumn ? loadError ?? seriesLoadError : loadError)
                 case .stats: statsSection
                 case .summary: summarySection(top: singleColumn ? 14 : 20)
@@ -95,6 +135,63 @@ extension WorkDetailView {
         }
         .cardList()
         .clipped()
+    }
+
+    private var uprightHeroSection: some View {
+        let givenNow = ao3WorkID.map { workActions.kudosGivenWorkID == $0 } ?? false
+        let cells = WorkDetailStats.cells(
+            words: displayWords,
+            chapters: displayChapters,
+            kudos: displayKudos,
+            kudosGiven: (localWork?.hasGivenKudos ?? false) || givenNow,
+            hits: displayHits,
+            comments: displayComments,
+            bookmarks: displayBookmarks,
+            published: displayPublishedDate,
+            updated: displayUpdatedDate,
+            language: displayLanguage
+        )
+        return Section {
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
+                    WorkDetailIdentityHeader(
+                        title: displayTitle,
+                        authors: displayAuthorList,
+                        identities: displayAuthorIdentities,
+                        fandoms: displayFandoms,
+                        palette: workPalette
+                    )
+                    WorkStatusIconGrid(
+                        rating: displayRating,
+                        categories: displayCategories,
+                        warnings: displayWarnings,
+                        completion: displayCompletionStatus,
+                        tileSize: 22,
+                        announcesToVoiceOver: true,
+                        arrangement: .strip
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, SubjectMetrics.gutter)
+                    WorkDetailStatsCard(cells: cells)
+                        .padding(.horizontal, SubjectMetrics.gutter)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                resumeCard
+                    .frame(width: WorkDetailPresentation.uprightHeroResumeWidth)
+                    .padding(.trailing, SubjectMetrics.gutter)
+            }
+            .pageBodyRow(top: 20, gutter: 0)
+        }
+    }
+}
+
+private struct WorkDetailDuoLayoutReader<Content: View>: View {
+    @Environment(\.duoLayout) private var duoLayout
+    @ViewBuilder let content: (DuoLayoutSignal) -> Content
+
+    var body: some View {
+        content(duoLayout)
     }
 }
 

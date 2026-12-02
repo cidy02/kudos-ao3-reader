@@ -39,7 +39,6 @@ struct ChallengeSettingsEditView: View {
     @ScaledMetric(relativeTo: .subheadline) private var toggleTitleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .body) private var actionRowSize: CGFloat = 16
     @ScaledMetric(relativeTo: .footnote) private var instructionsFontSize: CGFloat = 14
-    @ScaledMetric(relativeTo: .footnote) private var loadingSize: CGFloat = 14
     @ScaledMetric(relativeTo: .footnote) var optionValueSize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var bodySize: CGFloat = 13
     @ScaledMetric(relativeTo: .footnote) private var errorBodySize: CGFloat = 12.5
@@ -611,16 +610,7 @@ struct ChallengeSettingsEditView: View {
     // MARK: - State Cards
 
     private var loadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .accentFill()
-            Text("Loading challenge settings…")
-                .font(.system(size: loadingSize))
-                .foregroundStyle(.secondaryInk)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.vertical, 24)
+        ChallengeBoardLoadingSkeleton(style: .form)
     }
 
     private func failureCard(_ message: String) -> some View {

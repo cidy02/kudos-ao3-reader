@@ -7,6 +7,7 @@ import SwiftUI
 /// setting is keeping back (`PrivacyGate.isConcealed`): hidden, or blurred.
 struct CollectionLedgerRow: View {
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let collection: WorkCollection
     let previewWorks: [SavedWork]
 
@@ -22,11 +23,25 @@ struct CollectionLedgerRow: View {
     @ScaledMetric(relativeTo: .caption) private var detailSize: CGFloat = 12
 
     var body: some View {
-        HStack(spacing: 13) {
-            previewGrid
-            labelColumn
-            Spacer(minLength: 8)
-            chevron
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    previewGrid
+                    HStack(alignment: .center, spacing: 8) {
+                        labelColumn
+                        Spacer(minLength: 8)
+                        chevron
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 13) {
+                    previewGrid
+                    labelColumn
+                    Spacer(minLength: 8)
+                    chevron
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -80,12 +95,15 @@ struct CollectionLedgerRow: View {
             Text(collection.name)
                 .font(.system(size: rowTitleSize, weight: .semibold))
                 .foregroundStyle(Color.primary)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
 
             Text("\(totalWorkCount) work\(totalWorkCount == 1 ? "" : "s")")
                 .font(.system(size: detailSize))
                 .foregroundStyle(.secondaryInk)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

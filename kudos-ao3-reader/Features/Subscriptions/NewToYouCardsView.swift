@@ -388,8 +388,7 @@ struct NewToYouMailDeck: View {
                     }
                 )
             } else {
-                ProgressView("Checking your library…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                NewToYouCardSkeleton()
             }
         }
         .task { reloadLibrary() }
@@ -399,6 +398,74 @@ struct NewToYouMailDeck: View {
         let works = (try? modelContext.fetch(FetchDescriptor<SavedWork>())) ?? []
         library = WorkIdentityIndex(works)
         ready = true
+    }
+}
+
+/// Wireframe matching `NewToYouCardsView` while checking the local library against mail updates.
+private struct NewToYouCardSkeleton: View {
+    @Environment(ThemeManager.self) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private static let maxContentWidth: CGFloat = 560
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
+        ScrollView {
+            VStack(spacing: CardListMetrics.interCardSpacing) {
+                SkeletonTextLine(height: 14, width: 64)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    SkeletonTextLine(height: 20, width: 230)
+                    SkeletonTextLine(height: 20, width: 160)
+                    SkeletonTextLine(height: 14, width: 140)
+                    SkeletonTextLine(height: 13, width: 190)
+                    VStack(alignment: .leading, spacing: 8) {
+                        SkeletonTextLine()
+                        SkeletonTextLine()
+                        SkeletonTextLine(width: 180)
+                    }
+                    .padding(.top, 4)
+                    HStack(spacing: 10) {
+                        SkeletonBlock(height: 12, width: 62)
+                        SkeletonBlock(height: 12, width: 54)
+                        SkeletonBlock(height: 12, width: 48)
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    shape
+                        .fill(theme.appTheme.cardSurface)
+                        .overlay(shape.strokeBorder(theme.appTheme.cardBorder, lineWidth: 0.5))
+                }
+
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: 10) {
+                        SkeletonBlock(height: 44, cornerRadius: 22)
+                        SkeletonBlock(height: 44, cornerRadius: 22)
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        SkeletonBlock(height: 44, cornerRadius: 22)
+                        SkeletonBlock(height: 44, cornerRadius: 22)
+                    }
+                }
+            }
+            .frame(maxWidth: Self.maxContentWidth)
+            .padding(.horizontal, CardListMetrics.sideMargin)
+            .padding(.vertical, CardListMetrics.interCardSpacing)
+            .frame(maxWidth: .infinity)
+            .skeletonShimmer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.appTheme.cardBackdrop.ignoresSafeArea())
+        .navigationTitle("New to you")
+        #if !os(macOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .skeletonLoadingContainer()
     }
 }
 #endif

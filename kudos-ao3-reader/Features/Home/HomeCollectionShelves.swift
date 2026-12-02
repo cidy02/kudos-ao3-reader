@@ -25,32 +25,96 @@ enum HomeCollectionShelves {
     }
 }
 
-/// One collection's Home shelf, built from Home's own carousel and cards.
+/// One collection's Home shelf, built from Home's own carousel and cards,
+/// switching to a vertical list of `WorkRow` at accessibility sizes (AX5 board).
 struct HomeCollectionShelf: View {
     let collection: WorkCollection
     let works: [SavedWork]
     let onSeeAll: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         let limit = HomeBoardCopy.pinnedCollectionCardLimit
-        WorkCarouselSection(
-            title: collection.name,
-            hasItems: !works.isEmpty,
-            itemCount: works.isEmpty ? nil : works.count,
-            headerSymbol: "pin.fill",
-            headerSymbolLabel: "Pinned to Home",
-            visibleCount: min(works.count, limit),
-            onSeeAll: onSeeAll
-        ) {
-            ForEach(works.prefix(limit)) { work in
-                NavigationLink(value: LocalWorkDestination.reader(work)) {
-                    SensitiveWorkCoverCard(work: work, progress: work.isFinished ? nil : work.readingProgress)
+        if ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize) {
+            accessibilityRowsSection(limit: limit)
+        } else {
+            WorkCarouselSection(
+                title: collection.name,
+                hasItems: !works.isEmpty,
+                itemCount: works.isEmpty ? nil : works.count,
+                headerSymbol: "pin.fill",
+                headerSymbolLabel: "Pinned to Home",
+                visibleCount: min(works.count, limit),
+                onSeeAll: onSeeAll
+            ) {
+                ForEach(works.prefix(limit)) { work in
+                    NavigationLink(value: LocalWorkDestination.reader(work)) {
+                        SensitiveWorkCoverCard(work: work, progress: work.isFinished ? nil : work.readingProgress)
+                    }
+                    .buttonStyle(.plain)
+                    .localWorkContextMenu(work: work)
                 }
-                .buttonStyle(.plain)
-                .localWorkContextMenu(work: work)
+            } emptyState: {
+                SectionEmptyState(
+                    message: "Add works to this collection to see them here.",
+                    systemImage: "square.stack"
+                )
             }
-        } emptyState: {
-            SectionEmptyState(message: "Add works to this collection to see them here.", systemImage: "square.stack")
+        }
+    }
+
+    private func accessibilityRowsSection(limit: Int) -> some View {
+        let visibleWorks = Array(works.prefix(limit))
+        let decision = SectionSeeAllDecision(
+            totalCount: works.count,
+            visibleCount: visibleWorks.count
+        )
+        return VStack(alignment: .leading, spacing: 4) {
+            SectionRuleHeader(
+                title: collection.name,
+                count: works.isEmpty ? nil : works.count,
+                trailingSymbol: "pin.fill",
+                trailingSymbolLabel: "Pinned to Home",
+                actionTitle: decision.headerLinkLabel,
+                onSeeAll: !works.isEmpty && decision.headerLinkLabel != nil ? onSeeAll : nil
+            )
+            .dashboardLeadingRegion()
+
+            if works.isEmpty {
+                SectionEmptyState(
+                    message: "Add works to this collection to see them here.",
+                    systemImage: "square.stack"
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .dashboardLeadingRegion()
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(visibleWorks.enumerated()), id: \.element.id) { index, work in
+                        SensitiveWorkRow(
+                            work: work,
+                            openMode: .reader,
+                            presentation: .ledger,
+                            showsFavoriteStar: true,
+                            showsFullLedgerStats: true,
+                            showsSummary: false,
+                            showsSeparator: index < visibleWorks.count - 1 || decision.showsListMoreRow,
+                            usesInlineNavigation: true
+                        )
+                    }
+
+                    if decision.showsListMoreRow {
+                        ListMoreRow(
+                            count: decision.hiddenCount,
+                            sectionTitle: collection.name,
+                            leadingInset: WorkRowMetrics.screenInset,
+                            action: onSeeAll
+                        )
+                    }
+                }
+                .dashboardLeadingRegion()
+            }
         }
     }
 }
