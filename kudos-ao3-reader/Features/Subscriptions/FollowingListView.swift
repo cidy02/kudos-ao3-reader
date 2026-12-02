@@ -534,10 +534,10 @@ struct FollowedWorkRow: View {
         return snapshot == nil ? ("Not checked yet", .quiet) : nil
     }
 
-    /// "+2 · 9 posted": chapters AO3 posted after the reader was last shown its count.
+    /// "+2 · 9 posted": chapters AO3 has that the reader's copy does not.
     private var newMarker: String? {
         guard state == .stillGoing, let library, let latest = snapshot?.chaptersPosted,
-              library.newSinceLooked(posted: latest) > 0 else { return nil }
+              library.newSinceCopy(posted: latest) > 0 else { return nil }
         return WaitingRowBoardCopy.scanBadge(posted: latest, chapter: nil, library: library)
     }
 

@@ -101,7 +101,10 @@ struct WaitingListView: View {
                 if mailSince != nil || scanStatus != nil {
                     Section {
                         VStack(alignment: .leading, spacing: 12) {
-                            summary(waiting: shown.count)
+                            summary(
+                                waiting: shown.count,
+                                tagCount: shown.filter { SubscriptionKind($0.source) == .tag }.count
+                            )
                             if !mix.isEmpty, scanStatus?.coldStart == nil {
                                 SubscriptionMixBar(counts: mix)
                             }
@@ -166,7 +169,8 @@ struct WaitingListView: View {
     }
 
     @ViewBuilder
-    private func summary(waiting: Int) -> some View {
+    private func summary(waiting: Int, tagCount: Int) -> some View {
+        let mailCount = waiting - tagCount
         if let scanStatus, let cold = scanStatus.coldStart {
             VStack(alignment: .leading, spacing: 12) {
                 SubscriptionsSummaryHeader(
@@ -190,9 +194,10 @@ struct WaitingListView: View {
             )
         } else if let mailSince {
             SubscriptionsSummaryHeader(
-                caption: "From your mail · since " + mailSince.formatted(.dateTime.month(.abbreviated).year()),
+                caption: "\(mailCount.formatted()) from your mail since "
+                    + mailSince.formatted(.dateTime.month(.abbreviated).year()) + " · no requests to AO3",
                 headline: "\(waiting.formatted()) waiting",
-                detail: "No requests to AO3",
+                detail: tagCount > 0 ? "\(tagCount.formatted()) from followed tags" : nil,
                 notes: [
                     unverifiedCount > 0 ? "\(unverifiedCount.formatted()) updates couldn't be verified" : nil,
                     refreshError
@@ -371,8 +376,12 @@ struct WaitingRow: View {
     /// The rating privacy judges a row by: the saved copy's, when the row shows its
     /// symbols, so a newer Explicit copy is not shown under an older General mail.
     static func privacyRating(_ update: SubscriptionUpdate, library: SubscriptionLibraryFacts?) -> String? {
-        if let rating = library?.rating, !rating.isEmpty { return rating }
-        return update.rating
+        // The more adult of the two: a rating can rise after the copy was saved, or
+        // after the mail was sent. Then whichever one is known.
+        let known = [update.rating, library?.rating].compactMap { $0 }.filter {
+            !$0.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        return known.first(where: MatureContentRating.isAdult) ?? known.first
     }
 
     private var kind: SubscriptionKind { SubscriptionKind(update.source) }
@@ -690,14 +699,15 @@ enum WaitingRowBoardCopy {
     }
 
     /// The boards' line for a followed work the reader has a copy of: "Not started
-    /// · 11 posted", "4 new since you looked" (chapters posted after the reader was
-    /// last shown the count), else "3 chapters ahead". Nil without a copy (the reader
+    /// · 11 posted", "4 new since your download" (the boards' "new since you looked":
+    /// nothing records when the reader last looked, but the book records what it has),
+    /// else "3 chapters ahead". Nil without a copy (the reader
     /// may have read it elsewhere), without AO3's count, or with nothing to say.
     static func readingLine(library: SubscriptionLibraryFacts?, posted: Int?) -> String? {
         guard let library, let posted, posted > 0 else { return nil }
         guard library.hasStarted else { return "Not started · \(posted.formatted()) posted" }
-        let new = library.newSinceLooked(posted: posted)
-        if new > 0 { return "\(new.formatted()) new since you looked" }
+        let new = library.newSinceCopy(posted: posted)
+        if new > 0 { return "\(new.formatted()) new since your download" }
         guard let chapter = library.readingChapter, posted > chapter else { return nil }
         let ahead = posted - chapter
         return ahead == 1 ? "1 chapter ahead" : "\(ahead.formatted()) chapters ahead"
@@ -708,7 +718,7 @@ enum WaitingRowBoardCopy {
     /// known. "Ch." only when the check found exactly one new chapter.
     static func scanBadge(posted: Int, chapter: Int?, library: SubscriptionLibraryFacts?) -> String {
         let place = chapter.map { "Ch. \($0)" } ?? "\(posted.formatted()) posted"
-        let new = library?.newSinceLooked(posted: posted) ?? 0
+        let new = library?.newSinceCopy(posted: posted) ?? 0
         return new > 0 ? "+\(new) · \(place)" : place
     }
 

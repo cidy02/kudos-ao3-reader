@@ -73,6 +73,8 @@ struct SubscriptionsView: View {
     /// if this load fails, and so a failure is an error rather than an empty group.
     @State private var listsPhase = Phase.idle
     @State private var reloadToken = 0
+    /// The session whose series and author pages are loaded, so a pill switch keeps them.
+    @State private var listsLoadedFor: String?
     @State private var showingLogin = false
     @AppStorage("hideMatureContent") private var hideMature = true
 
@@ -85,10 +87,13 @@ struct SubscriptionsView: View {
     }
 
     /// Series and authors load when Following opens on a kind that shows them or
-    /// counts them, not on Waiting, Tidy up or Following › Tags.
-    private var followedListsKey: String {
-        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(reloadToken)|\(wantsFollowedLists)"
+    /// counts them, not on Waiting, Tidy up or Following › Tags; once loaded for this
+    /// session they stay (a visit to Tags must not throw away a second page).
+    private var followedListsSession: String {
+        "\(auth.username ?? "")|\(auth.isLoggedIn)|\(reloadToken)"
     }
+
+    private var followedListsKey: String { "\(followedListsSession)|\(wantsFollowedLists)" }
 
     private var wantsFollowedLists: Bool { selectedTab == .following && followingKind != .tags }
 
@@ -298,7 +303,7 @@ struct SubscriptionsView: View {
                 await loadFollowing()
             }
             .task(id: followedListsKey) {
-                guard wantsFollowedLists, auth.isLoggedIn else { return }
+                guard wantsFollowedLists, auth.isLoggedIn, listsLoadedFor != followedListsSession else { return }
                 await loadFollowedLists()
             }
             .sheet(isPresented: $showingLogin) { AO3LoginView() }
@@ -613,6 +618,7 @@ struct SubscriptionsView: View {
             followed.authorsPage = authorsLoaded.currentPage
             followed.authorsTotal = authorsLoaded.totalPages
             listsPhase = .loaded
+            listsLoadedFor = followedListsSession
         } catch is CancellationError {
             return
         } catch AO3Error.authenticationRequired {

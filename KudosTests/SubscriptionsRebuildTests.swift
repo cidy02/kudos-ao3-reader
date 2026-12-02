@@ -10,12 +10,12 @@ struct SubscriptionsRebuildTests {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
 
     private func facts(
-        chapter: Int?, progress: Double, copy: Int, posted: Int? = nil, seen: Int = 0,
+        chapter: Int?, progress: Double, copy: Int, posted: Int? = nil,
         started: Bool = true, finished: Bool = false
     ) -> SubscriptionLibraryFacts {
         SubscriptionLibraryFacts(
             hasStarted: started, readingChapter: chapter, progress: progress, isFinished: finished,
-            copyChapters: copy, postedChapters: posted, seenChapters: seen
+            copyChapters: copy, postedChapters: posted
         )
     }
 
@@ -33,8 +33,9 @@ struct SubscriptionsRebuildTests {
         let reading = facts(chapter: 15, progress: 0.74, copy: 19)
         #expect(reading.gutter(posted: 20) == "15/20")
         #expect(reading.gutter(posted: nil) == "15/19")
-        // A count older than the copy's never shrinks it.
-        #expect(reading.gutter(posted: 12) == "15/19")
+        // Review 2: the row's own AO3 count wins, even when lower (chapters deleted).
+        #expect(reading.gutter(posted: 12) == "12/12")
+        #expect(reading.railProgress(posted: 12) == 1)
         // Where the reader is in chapters is not known: no numerator.
         #expect(facts(chapter: nil, progress: 0.4, copy: 0, posted: 0).gutter(posted: 8) == "—/8")
         #expect(facts(chapter: 0, progress: 0, copy: 0).gutter(posted: nil) == "—")
@@ -56,13 +57,13 @@ struct SubscriptionsRebuildTests {
         #expect(WaitingRowBoardCopy.readingLine(
             library: facts(chapter: 0, progress: 0, copy: 11, started: false), posted: 11
         ) == "Not started · 11 posted")
-        // New since looked: chapters AO3 posted after the reader was shown its count.
-        #expect(WaitingRowBoardCopy.readingLine(library: facts(chapter: 16, progress: 0.8, copy: 16, seen: 16), posted: 20)
-            == "4 new since you looked")
+        // New since the download: chapters AO3 has that the book does not.
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(chapter: 16, progress: 0.8, copy: 16), posted: 20)
+            == "4 new since your download")
         // Review: chapters already there when the reader stopped are "ahead", not "new".
-        #expect(WaitingRowBoardCopy.readingLine(library: facts(chapter: 3, progress: 0.1, copy: 20, seen: 20), posted: 20)
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(chapter: 3, progress: 0.1, copy: 20), posted: 20)
             == "17 chapters ahead")
-        #expect(WaitingRowBoardCopy.readingLine(library: facts(chapter: 20, progress: 1, copy: 20, seen: 20), posted: 20) == nil)
+        #expect(WaitingRowBoardCopy.readingLine(library: facts(chapter: 20, progress: 1, copy: 20), posted: 20) == nil)
         // A started copy whose chapter count is unknown says nothing about chapters.
         #expect(WaitingRowBoardCopy.readingLine(library: facts(chapter: nil, progress: 0.5, copy: 0), posted: 9) == nil)
     }
@@ -82,7 +83,7 @@ struct SubscriptionsRebuildTests {
     /// Review: a scan that jumped several chapters leaves the number unset; the marker
     /// must not name one.
     @Test func aCheckedWorksMarkerNamesAChapterOnlyWhenTheCheckDid() {
-        let copy = facts(chapter: 3, progress: 1, copy: 3, seen: 3)
+        let copy = facts(chapter: 3, progress: 1, copy: 3)
         #expect(WaitingRowBoardCopy.scanBadge(posted: 4, chapter: 4, library: copy) == "+1 · Ch. 4")
         #expect(WaitingRowBoardCopy.scanBadge(posted: 16, chapter: nil, library: nil) == "16 posted")
         #expect(WaitingRowBoardCopy.scanBadge(posted: 16, chapter: 16, library: nil) == "Ch. 16")
@@ -99,6 +100,16 @@ struct SubscriptionsRebuildTests {
         )
         #expect(WaitingRow.privacyRating(mail, library: copy) == "Explicit")
         #expect(WaitingRow.privacyRating(mail, library: nil) == "General Audiences")
+        // Review 2: the other way round too — an Explicit mail beats a General copy.
+        let explicitMail = SubscriptionUpdate(
+            uid: 10, workID: 9, chapterID: nil, chapterNumber: nil, isNewWork: true, isContested: false,
+            isAnchoredToWork: true, workTitle: "T", author: "a", at: now, source: .work, rating: "Explicit"
+        )
+        var general = copy
+        general.rating = "General Audiences"
+        #expect(WaitingRow.privacyRating(explicitMail, library: general) == "Explicit")
+        general.rating = ""
+        #expect(WaitingRow.privacyRating(mail, library: general) == "General Audiences")
     }
 
     // MARK: - Following's wording

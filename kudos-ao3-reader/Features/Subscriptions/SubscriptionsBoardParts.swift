@@ -85,19 +85,17 @@ struct SubscriptionLibraryFacts: Equatable {
     /// The reader has opened it (or marked it finished).
     var hasStarted: Bool
     /// The chapter the reader is in, counted in the copy they have: 0 before they
-    /// start, the copy's last chapter once finished, nil when the copy's chapter
-    /// count is unknown. Chapters are taken as equal in length, as Library's
-    /// "Ch 7 · 58%" does without the book's own lengths.
+    /// start, the copy's last chapter once finished, nil when the copy's own chapter
+    /// lengths are not recorded. Weighted by those lengths (word counts read from the
+    /// book), never by equal shares: a long first chapter keeps the reader in it.
     var readingChapter: Int?
     /// 0…1 through the copy they have.
     var progress: Double
     var isFinished: Bool
-    /// Chapters in the reader's copy, and AO3's count as the library last saw it.
+    /// Chapters in the reader's copy, from the book itself (0 when not recorded),
+    /// and AO3's count as the library last saw it.
     var copyChapters: Int
     var postedChapters: Int
-    /// AO3's posted count the reader has already been shown (Home's New Chapters
-    /// baseline); 0 when never baselined.
-    var seenChapters: Int
     var rating: String
     var categories: [String]
     var warnings: [String]
@@ -105,22 +103,22 @@ struct SubscriptionLibraryFacts: Equatable {
     var fandom: String?
 
     @MainActor init(work: SavedWork) {
-        let posted = work.postedChapterCount
         let started = work.hasStartedReading || work.isFinished
-        let copy = work.knownChapterCount > 0 ? work.knownChapterCount : posted
+        // The book's own chapters: `knownChapterCount` and `chapters` both move with AO3.
+        let lengths = work.chapterWordCounts.filter { $0 > 0 }
+        let copy = lengths.count
         let progress = work.isFinished ? 1 : (started ? (work.readingProgress.map { min(max($0, 0), 1) } ?? 0) : 0)
         hasStarted = started
         isFinished = work.isFinished
         copyChapters = copy
-        postedChapters = max(posted, copy)
-        seenChapters = work.knownChapterCount
+        postedChapters = work.postedChapterCount
         self.progress = progress
         if !started {
             readingChapter = 0
         } else if copy > 0 {
             readingChapter = work.isFinished
                 ? copy
-                : ChapterBarGeometry.readingChapter(posted: copy, progress: progress, weights: nil)
+                : ChapterBarGeometry.readingChapter(posted: copy, progress: progress, weights: lengths.map(Double.init))
         } else {
             readingChapter = nil
         }
@@ -133,7 +131,7 @@ struct SubscriptionLibraryFacts: Equatable {
 
     init(
         hasStarted: Bool = true, readingChapter: Int?, progress: Double, isFinished: Bool = false,
-        copyChapters: Int, postedChapters: Int? = nil, seenChapters: Int = 0,
+        copyChapters: Int, postedChapters: Int? = nil,
         rating: String = "", categories: [String] = [], warnings: [String] = [],
         completion: WorkCompletionStatus = .unknown, fandom: String? = nil
     ) {
@@ -143,7 +141,6 @@ struct SubscriptionLibraryFacts: Equatable {
         self.isFinished = isFinished
         self.copyChapters = copyChapters
         self.postedChapters = postedChapters ?? copyChapters
-        self.seenChapters = seenChapters
         self.rating = rating
         self.categories = categories
         self.warnings = warnings
@@ -169,11 +166,14 @@ struct SubscriptionLibraryFacts: Equatable {
     @MainActor private static func isBetter(_ work: SavedWork, than kept: SavedWork) -> Bool {
         let read = work.lastReadDate ?? .distantPast, keptRead = kept.lastReadDate ?? .distantPast
         if read != keptRead { return read > keptRead }
+        if work.isFinished != kept.isFinished { return work.isFinished }
         if work.hasStartedReading != kept.hasStartedReading { return work.hasStartedReading }
         return work.id.uuidString < kept.id.uuidString
     }
 
-    private func total(_ posted: Int?) -> Int { max(posted ?? 0, postedChapters) }
+    /// AO3's count: the row's own when it has one (a fresh scan can be lower: chapters
+    /// get deleted), else the library's.
+    private func total(_ posted: Int?) -> Int { posted ?? max(postedChapters, copyChapters) }
 
     /// "15/20": the chapter the reader is in over AO3's count. "—/20" when where they
     /// are in chapters is not known.
@@ -188,14 +188,14 @@ struct SubscriptionLibraryFacts: Equatable {
     /// chapters the copy does not have show as unread line.
     func railProgress(posted: Int?) -> Double {
         let total = total(posted)
-        guard copyChapters > 0, total > copyChapters else { return progress }
-        return progress * Double(copyChapters) / Double(total)
+        guard copyChapters > 0, total > 0, total != copyChapters else { return progress }
+        return min(progress * Double(copyChapters) / Double(total), 1)
     }
 
-    /// Chapters AO3 posted after the reader was last shown its count.
-    func newSinceLooked(posted: Int?) -> Int {
-        guard seenChapters > 0 else { return 0 }
-        return max(total(posted) - seenChapters, 0)
+    /// Chapters AO3 has that the reader's copy does not.
+    func newSinceCopy(posted: Int?) -> Int {
+        guard copyChapters > 0 else { return 0 }
+        return max(total(posted) - copyChapters, 0)
     }
 
     var hasSymbols: Bool { !rating.isEmpty }
@@ -203,7 +203,7 @@ struct SubscriptionLibraryFacts: Equatable {
     /// The gutter in words, for VoiceOver and for large text, where the gutter is
     /// gone. Without a copy nothing is said about the reader: only AO3's count.
     static func spokenChapters(library: SubscriptionLibraryFacts?, posted: Int?) -> String {
-        let total = max(posted ?? 0, library?.postedChapters ?? 0)
+        let total = posted ?? library.map { max($0.postedChapters, $0.copyChapters) } ?? 0
         guard total > 0 else { return "Chapters not known" }
         let posted = total == 1 ? "1 chapter posted" : "\(total.formatted()) chapters posted"
         guard let library, let chapter = library.readingChapter else { return posted }
@@ -406,6 +406,7 @@ struct SubscriptionCheckBar: View {
     let checked: Int
     let total: Int
 
+    @Environment(ThemeManager.self) private var theme
     @Environment(\.accentInk) private var accentInk
 
     var body: some View {
@@ -413,7 +414,9 @@ struct SubscriptionCheckBar: View {
             let fraction = total > 0 ? min(Double(checked) / Double(total), 1) : 0
             HStack(spacing: 2) {
                 if fraction > 0 {
-                    Rectangle().fill(accentInk).frame(width: max((geo.size.width - 2) * fraction, 0))
+                    Rectangle()
+                        .fill(SubscriptionKind.work.ink(accentInk: accentInk, on: theme.appTheme.contentBackdrop))
+                        .frame(width: max((geo.size.width - 2) * fraction, 0))
                 }
                 Rectangle().fill(Color.primary.opacity(0.08))
             }
