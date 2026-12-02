@@ -799,10 +799,11 @@ extension WorkResumeCard {
                         .font(.footnote)
                         .foregroundStyle(Color.white.opacity(0.88))
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true) // the track below speaks the percent
                     accessibilityProgressTrack(fraction: fraction, accessibilityLabel: "Download progress")
                 }
             }
-        } else if variant == .detail, model.progress == nil {
+        } else if variant != .home, model.progress == nil {
             EmptyView()
         } else {
             VStack(alignment: .leading, spacing: 6) {
@@ -811,6 +812,7 @@ extension WorkResumeCard {
                         .font(.footnote)
                         .foregroundStyle(Color.white.opacity(0.88))
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true) // the track below speaks the percent
                 }
                 accessibilityProgressTrack(fraction: model.progress ?? 0, accessibilityLabel: "Reading progress")
             }

@@ -875,6 +875,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                             )
                         }
                         .buttonStyle(.plain)
+                        .collectionCardMenu(collection)
                     }
                 }
                 .padding(.horizontal, 16)
