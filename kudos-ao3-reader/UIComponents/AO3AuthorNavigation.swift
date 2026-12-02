@@ -349,12 +349,19 @@ struct AO3SeriesNavigationStack<Content: View>: View {
         }
         NavigationStack(path: $path) {
             content()
-                .navigationDestination(for: AO3SeriesSummary.self) { AO3SeriesDetailView(series: $0) }
+                .navigationDestination(for: AO3SeriesSummary.self) {
+                    AO3SeriesDetailView(series: $0, onOpenAuthor: openAuthor)
+                }
         }
         .environment(\.seriesRowNavigation, navigation)
         .onDisappear {
             if isPresented != nil { handoff.cancel() }
         }
+    }
+
+    private func openAuthor(_ route: AO3AuthorRoute) {
+        guard isPresented?() != false else { return }
+        path.append(route)
     }
 
     private func openSeries(_ series: AO3SeriesSummary) {

@@ -46,6 +46,7 @@ struct QueueSortNewView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accentFill) private var accentFill
@@ -77,6 +78,7 @@ struct QueueSortNewView: View {
     @State private var containerWidth: CGFloat = 390
     @State private var undoErrorMessage: String?
     @State private var undoNoticeMessage: String?
+    @State private var path = NavigationPath()
 
     /// Caps the card on iPad / wide macOS windows so it does not stretch edge-to-edge.
     private static let maxCardWidth: CGFloat = 560
@@ -130,7 +132,7 @@ struct QueueSortNewView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        AO3SeriesNavigationStack(path: $path, isPresented: { isPresented }) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.cardBackdrop.ignoresSafeArea())
@@ -138,10 +140,7 @@ struct QueueSortNewView: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
-                .navigationDestination(for: SavedWork.self) { WorkDetailView(work: $0) }
-                .navigationDestination(for: LocalWorkDestination.self) {
-                    LocalWorkDestinationView(destination: $0)
-                }
+                .standaloneWorkDestinations()
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
         .onAppear {

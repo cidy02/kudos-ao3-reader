@@ -243,9 +243,6 @@ struct CommentsView: View {
                     onFocusOutsideSubtree: { scrollToComment($0, proxy: proxy) }
                 )
             }
-            .navigationDestination(for: AO3WorkSummary.self) { summary in
-                WorkDetailView(remote: summary)
-            }
             .navigationDestination(item: $readerDestination) { destination in
                 BookReaderView(
                     work: destination.work,
@@ -1546,10 +1543,12 @@ private struct CommentsSheetModifier: ViewModifier {
     @Environment(AppRouter.self) private var router
     @State private var pendingReaderDestination: CommentReaderDestination?
     @State private var readerDestination: CommentReaderDestination?
+    @State private var sheetPath = NavigationPath()
 
     #if !os(macOS)
     @State private var isFullScreen = false
     @State private var pendingExpand = false
+    @State private var fullScreenPath = NavigationPath()
     #endif
 
     func body(content: Content) -> some View {
@@ -1557,17 +1556,19 @@ private struct CommentsSheetModifier: ViewModifier {
         // macOS has no fullScreenCover concept (sheets already resize to the
         // window); present as a plain sheet with no expand affordance.
         content.sheet(isPresented: $isPresented, onDismiss: {
+            sheetPath = NavigationPath()
             finishReaderOpenIfNeeded()
             // Real completion signal for an author byline/reply-quote tap queued by
             // the presented CommentsView — see `requestAuthorProfileAfterDismiss`.
             router.openPendingAuthorProfileAfterDismiss()
         }) {
-            NavigationStack {
+            AO3SeriesNavigationStack(path: $sheetPath, isPresented: { isPresented }) {
                 CommentsView(
                     workID: workID, context: context, initialChapterPosition: initialChapterPosition,
                     isModal: true, readerSections: readerSections,
                     onOpenReaderChapter: requestReaderOpen
                 )
+                .standaloneWorkDestinations()
             }
         }
         .navigationDestination(item: $readerDestination) { destination in
@@ -1586,6 +1587,7 @@ private struct CommentsSheetModifier: ViewModifier {
             // dismissed (onDismiss) — flipping both bindings in the same pass
             // races the two presentations and can drop the fullScreenCover.
             .sheet(isPresented: $isPresented, onDismiss: {
+                sheetPath = NavigationPath()
                 if pendingExpand {
                     pendingExpand = false
                     isFullScreen = true
@@ -1596,7 +1598,7 @@ private struct CommentsSheetModifier: ViewModifier {
                 // No-ops during an expand handoff (nothing queued in that flow).
                 router.openPendingAuthorProfileAfterDismiss()
             }) {
-                NavigationStack {
+                AO3SeriesNavigationStack(path: $sheetPath, isPresented: { isPresented }) {
                     CommentsView(
                         workID: workID, context: context, initialChapterPosition: initialChapterPosition,
                         isModal: true,
@@ -1607,19 +1609,22 @@ private struct CommentsSheetModifier: ViewModifier {
                         readerSections: readerSections,
                         onOpenReaderChapter: requestReaderOpen
                     )
+                    .standaloneWorkDestinations()
                 }
                 .presentationBackgroundInteraction(undimmed ? .enabled(upThrough: .large) : .automatic)
             }
             .fullScreenCover(isPresented: $isFullScreen, onDismiss: {
+                fullScreenPath = NavigationPath()
                 finishReaderOpenIfNeeded()
                 router.openPendingAuthorProfileAfterDismiss()
             }) {
-                NavigationStack {
+                AO3SeriesNavigationStack(path: $fullScreenPath, isPresented: { isFullScreen }) {
                     CommentsView(
                         workID: workID, context: context, initialChapterPosition: initialChapterPosition,
                         isModal: true, readerSections: readerSections,
                         onOpenReaderChapter: requestReaderOpen
                     )
+                    .standaloneWorkDestinations()
                 }
             }
             .navigationDestination(item: $readerDestination) { destination in

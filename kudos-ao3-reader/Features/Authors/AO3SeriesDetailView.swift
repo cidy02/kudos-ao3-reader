@@ -15,6 +15,7 @@ struct AO3SeriesDetailView: View {
     var preloadedPageOneHTML: String?
     var initialOrigin: ReadingQueueMembershipOrigin?
     var onPageOneLoaded: (() -> Void)?
+    var onOpenAuthor: ((AO3AuthorRoute) -> Void)?
     @State private var recordedSeriesView = false
     @State private var didConsumePreloaded = false
     @State private var didNotifyPageOneLoaded = false
@@ -223,7 +224,8 @@ struct AO3SeriesDetailView: View {
             if shown.hasCreatorByline {
                 AO3AuthorBylineView(
                     names: shown.creatorNames, identities: shown.creatorIdentities,
-                    includesBy: false, compact: !dynamicTypeSize.isAccessibilitySize
+                    includesBy: false, compact: !dynamicTypeSize.isAccessibilitySize,
+                    onOpenRoute: onOpenAuthor
                 )
             }
             Text(Self.facts(for: shown))
