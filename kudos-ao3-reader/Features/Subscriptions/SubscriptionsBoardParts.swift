@@ -134,13 +134,20 @@ struct SubscriptionLibraryFacts: Equatable {
     @MainActor static func index(_ works: [SavedWork], ids: Set<Int>) -> [Int: SubscriptionLibraryFacts] {
         guard !ids.isEmpty else { return [:] }
         var best: [Int: SavedWork] = [:]
+        var adult: [Int: String] = [:]
         for work in works where !work.isPendingDeletion {
             guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL), ids.contains(id),
                   work.hasEPUB || work.hasStartedReading || work.isFinished else { continue }
+            if !work.rating.isEmpty, MatureContentRating.isAdult(work.rating) { adult[id] = work.rating }
             if let kept = best[id], !isBetter(work, than: kept) { continue }
             best[id] = work
         }
-        return best.mapValues { SubscriptionLibraryFacts(work: $0) }
+        // Progress from the copy read last; privacy from any copy that is adult.
+        return best.reduce(into: [:]) { result, entry in
+            var facts = SubscriptionLibraryFacts(work: entry.value)
+            if let rating = adult[entry.key] { facts.rating = rating }
+            result[entry.key] = facts
+        }
     }
 
     @MainActor private static func isBetter(_ work: SavedWork, than kept: SavedWork) -> Bool {

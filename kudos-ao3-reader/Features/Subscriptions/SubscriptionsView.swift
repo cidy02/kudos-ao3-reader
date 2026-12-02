@@ -75,7 +75,8 @@ struct SubscriptionsView: View {
     @State private var reloadToken = 0
     /// The session whose series and author pages are loaded, so a pill switch keeps them.
     @State private var listsLoadedFor: String?
-    @State private var hasAppeared = false
+    /// `AO3SubscriptionWrites.revision` when the lists last loaded.
+    @State private var listsRevision = 0
     @State private var showingLogin = false
     @AppStorage("hideMatureContent") private var hideMature = true
 
@@ -272,10 +273,9 @@ struct SubscriptionsView: View {
             }
             .onAppear {
                 if hostTab == nil { hostTab = router.selection }
-                // Back from a series or author page, where an unsubscribe may have happened:
-                // their lists load again. A pill switch keeps them (no appearance).
-                if hasAppeared { listsLoadedFor = nil }
-                hasAppeared = true
+                // Back from a page that subscribed or unsubscribed: the lists load again.
+                // Plain navigation and pill switches keep their loaded pages.
+                if listsRevision != AO3SubscriptionWrites.revision { listsLoadedFor = nil }
                 isScreenVisible = true
                 startTagCheckIfNeeded()
             }
@@ -417,7 +417,9 @@ struct SubscriptionsView: View {
                 scanStatus: scanStatus,
                 baselines: scan.partialBaselines,
                 // The note describes a first look's alphabetical prefix, not a rescan's old rows.
-                alphabeticalNote: scan.partialBaselines.isEmpty || !isFirstLook
+                // Only when every row shown is this run's own: the note describes the
+                // alphabetical prefix a first look has reached, not older snapshots.
+                alphabeticalNote: scan.partialBaselines.isEmpty || scan.snapshots.count > scan.checked
                     ? nil
                     : SubscriptionScanCopy.alphabeticalHonesty,
                 onCheck: canStartScan ? { startScan() } : nil,
@@ -634,6 +636,7 @@ struct SubscriptionsView: View {
             followed.authorsTotal = authorsLoaded.totalPages
             listsPhase = .loaded
             listsLoadedFor = followedListsSession
+            listsRevision = AO3SubscriptionWrites.revision
         } catch is CancellationError {
             return
         } catch AO3Error.authenticationRequired {

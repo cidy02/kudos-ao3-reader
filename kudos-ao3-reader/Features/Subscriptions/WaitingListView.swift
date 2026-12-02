@@ -289,9 +289,10 @@ private struct WaitingBaselineRow: View {
                 )
             }
             VStack(alignment: .leading, spacing: 3) {
+                // Wraps in full: this row has no detail to open.
                 Text(snapshot.title.isEmpty ? "Work #\(snapshot.workID)" : snapshot.title)
                     .font(.headline)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !snapshot.author.isEmpty {
                     Text(snapshot.author)
                         .font(.footnote)

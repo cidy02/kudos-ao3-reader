@@ -65,9 +65,8 @@ struct FollowingListView: View {
 
     /// Hide omits a work whose saved copy is known to be adult, as well as one whose own
     /// rating is (the subscriptions index prints none).
-    private var visible: [AO3WorkSummary] {
-        let adult = isWorksScope ? adultCopyRatings : [:]
-        return works
+    private func visible(adult: [Int: String]) -> [AO3WorkSummary] {
+        works
             .filter { !unfollowed.contains($0.id) }
             .filter { !privacyGate.isHidden($0, enabled: hideMature, mode: matureMode) }
             .filter { work in
@@ -78,43 +77,20 @@ struct FollowingListView: View {
             .sorted(by: sort.areInOrder)
     }
 
-    /// The adult rating of each work on this page whose saved copy has one.
-    private var adultCopyRatings: [Int: String] {
-        SubscriptionLibraryFacts.index(libraryWorks, ids: Set(works.map(\.id)))
-            .compactMapValues { WaitingListView.adultRating($0) }
-    }
-
     private func isDeleted(_ work: AO3WorkSummary) -> Bool { deletedIDs.contains(work.id) }
 
     private func isFinished(_ work: AO3WorkSummary) -> Bool { work.isComplete == true && !isDeleted(work) }
 
-    private var stillGoing: [AO3WorkSummary] {
-        // nil is deliberately optimistic: the subscriptions page supplies no completion bit, so unknown stays in Still going until a source provides a real one.
-        visible.filter { $0.isComplete != true && !isDeleted($0) }
-    }
-
-    private var cannotNotify: [AO3WorkSummary] {
-        visible.filter { isFinished($0) || isDeleted($0) }
-    }
-
     private var isWorksScope: Bool { scope == .works || scope == .tidyUp }
 
-    private var hasVisibleRows: Bool {
-        scope == .works ? !visible.isEmpty : (scope == .tidyUp ? !cannotNotify.isEmpty : false)
-    }
-
-    /// Keeps the spec's sentence shape; a clause with a zero count is left out entirely.
-    private var cannotNotifySentence: String {
-        FollowingBoardCopy.cannotNotifySentence(
-            finished: cannotNotify.filter(isFinished).count,
-            deleted: cannotNotify.filter(isDeleted).count
-        )
-    }
-
     var body: some View {
-        let library = isWorksScope
-            ? SubscriptionLibraryFacts.index(libraryWorks, ids: Set(visible.map(\.id)))
-            : [:]
+        // Built once per render: the library walk is the expensive part (review 6).
+        let library = isWorksScope ? SubscriptionLibraryFacts.index(libraryWorks, ids: Set(works.map(\.id))) : [:]
+        let visible = visible(adult: library.compactMapValues { WaitingListView.adultRating($0) })
+        // nil is deliberately optimistic: the subscriptions page supplies no completion bit, so unknown stays in Still going until a source provides a real one.
+        let stillGoing = visible.filter { $0.isComplete != true && !isDeleted($0) }
+        let cannotNotify = visible.filter { isFinished($0) || isDeleted($0) }
+        let hasVisibleRows = scope == .works ? !visible.isEmpty : (scope == .tidyUp ? !cannotNotify.isEmpty : false)
         List {
             Group {
                 if isWorksScope, let sourceNote {
@@ -142,7 +118,10 @@ struct FollowingListView: View {
 
                 if isWorksScope, !cannotNotify.isEmpty {
                     Section {
-                        Text(cannotNotifySentence)
+                        Text(FollowingBoardCopy.cannotNotifySentence(
+                            finished: cannotNotify.filter(isFinished).count,
+                            deleted: cannotNotify.filter(isDeleted).count
+                        ))
                             .font(.subheadline)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -187,7 +166,7 @@ struct FollowingListView: View {
             .listRowBackground(Color.clear)
         }
         .cardList()
-        .overlay { emptyState }
+        .overlay { emptyState(visible: visible, cannotNotify: cannotNotify) }
         .toolbar {
             if hasVisibleRows {
                 ToolbarItem(placement: .primaryAction) {
@@ -221,7 +200,7 @@ struct FollowingListView: View {
     }
 
     @ViewBuilder
-    private var emptyState: some View {
+    private func emptyState(visible: [AO3WorkSummary], cannotNotify: [AO3WorkSummary]) -> some View {
         switch scope {
         case .tidyUp where cannotNotify.isEmpty:
             ContentUnavailableView(
