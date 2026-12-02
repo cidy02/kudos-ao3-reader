@@ -1510,6 +1510,28 @@ nonisolated enum ReadingAnnotationColor: String, Codable, CaseIterable {
 
 extension SavedWork {
     /// `locations.totalProgression` from a Readium locator JSON string.
+    /// Drops the whole-publication fraction from both readers but keeps the resume
+    /// place: Readium goes back by `href` and in-chapter `progression`, which a new
+    /// copy of the same work still has.
+    func forgetWholeBookFraction() {
+        legacyReaderProgress = nil
+        readiumLocator = Self.locatorWithoutTotalProgression(readiumLocator)
+    }
+
+    static func locatorWithoutTotalProgression(_ locator: String) -> String {
+        guard let data = locator.data(using: .utf8),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var locations = object["locations"] as? [String: Any],
+              locations["totalProgression"] != nil
+        else { return locator }
+        locations["totalProgression"] = nil
+        object["locations"] = locations
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let string = String(data: out, encoding: .utf8)
+        else { return locator }
+        return string
+    }
+
     static func totalProgression(in locator: String) -> Double? {
         guard !locator.isEmpty,
               let data = locator.data(using: .utf8),

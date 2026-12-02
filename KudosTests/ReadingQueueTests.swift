@@ -980,6 +980,49 @@ struct ReadingQueueTests {
         #expect(!FileManager.default.fileExists(atPath: replacement.path))
     }
 
+    @Test func replacingTheBookDropsTheWholeBookPercentButKeepsTheResumePlace() throws {
+        let schema = Schema([
+            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self, SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self
+        ])
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: [configuration])
+        let context = ModelContext(container)
+
+        let work = SavedWork(title: "Updated", author: "Writer")
+        context.insert(work)
+        try Data("old".utf8).write(to: work.fileURL)
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+        work.epubDigest = Storage.fileDigest(at: work.fileURL) ?? ""
+        work.readiumLocator = #"{"href":"chapter_3.xhtml","locations":{"progression":0.4,"totalProgression":0.58},"type":"application/xhtml+xml"}"#
+        work.legacyReaderProgress = 0.58
+        #expect(work.publicationProgress == 0.58)
+
+        let replacement = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("epub")
+        try FileManager.default.copyItem(at: try sampleEPUB, to: replacement)
+        try ReadingQueueService.replaceEPUB(for: work, with: replacement)
+
+        #expect(work.publicationProgress == nil)
+        let kept = try #require(
+            JSONSerialization.jsonObject(with: Data(work.readiumLocator.utf8)) as? [String: Any]
+        )
+        let locations = try #require(kept["locations"] as? [String: Any])
+        #expect(kept["href"] as? String == "chapter_3.xhtml")
+        #expect(locations["progression"] as? Double == 0.4)
+        #expect(locations["totalProgression"] == nil)
+
+        // The same bytes again change nothing.
+        work.readiumLocator = #"{"href":"chapter_3.xhtml","locations":{"progression":0.4,"totalProgression":0.6}}"#
+        let same = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("epub")
+        try FileManager.default.copyItem(at: try sampleEPUB, to: same)
+        try ReadingQueueService.replaceEPUB(for: work, with: same)
+        #expect(work.publicationProgress == 0.6)
+    }
+
     @Test func seriesManualConfirmationShowsSizeOrUnknownWarning() {
         let preview = AO3SeriesPreview(
             works: [summary(1), summary(2)],
