@@ -22,9 +22,15 @@ enum LibraryFilterFacet: String, Identifiable, Sendable {
     }
 }
 
+/// A host may drive the same picker presentation used by the facet rows and
+/// wait for SwiftUI to finish dismissing it.
+struct LibraryFilterPickerPresentation {
+    let facet: Binding<LibraryFilterFacet?>
+    let onDismiss: () -> Void
+}
+
 extension EnvironmentValues {
-    /// A host may drive the same picker presentation used by the facet rows.
-    @Entry var libraryFilterPicker: Binding<LibraryFilterFacet?>?
+    @Entry var libraryFilterPicker: LibraryFilterPickerPresentation?
 }
 
 /// The Library's filter panel — parity with the Search filters, but the options
@@ -47,7 +53,7 @@ struct LibraryFilterPanel: View {
     let userTagNames: [String]
     @State private var presentedFacet: LibraryFilterFacet?
 
-    private var picker: Binding<LibraryFilterFacet?> { hostedPicker ?? $presentedFacet }
+    private var picker: Binding<LibraryFilterFacet?> { hostedPicker?.facet ?? $presentedFacet }
 
     private var isDark: Bool {
         theme.appTheme == .dark || theme.appTheme == .oled
@@ -77,7 +83,7 @@ struct LibraryFilterPanel: View {
                     .padding(.leading, bookLeadingInset)
                 }
         }
-        .sheet(item: picker) { facet in
+        .sheet(item: picker, onDismiss: hostedPicker?.onDismiss) { facet in
             LibraryOptionPicker(
                 title: facet.rawValue,
                 availableOptions: { options(for: facet) },

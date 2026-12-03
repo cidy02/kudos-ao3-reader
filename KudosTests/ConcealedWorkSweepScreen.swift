@@ -154,10 +154,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             push(HomeSectionListView(kind: .readingNow))
         case .newChapters:
             push(HomeSectionListView(kind: .recentlyUpdated))
-        case .library, .libraryQueueCard:
+        case .library, .libraryQueueCard, .libraryFilters:
             AnyView(LibraryView())
-        case .libraryFilters:
-            libraryFilters(fixture: fixture)
         case .readingNow:
             push(LibrarySectionListView(kind: .readingNow))
         case .finished:
@@ -290,12 +288,6 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .studioPostDraft, .studioDraftPreview:
             AnyView(fixture.studioPostDraft(showsPreview: self == .studioDraftPreview))
         }
-    }
-
-    @MainActor
-    private func libraryFilters(fixture: ConcealedWorkSweepFixture) -> AnyView {
-        fixture.router.panel = .libraryFilters
-        return AnyView(LibraryView())
     }
 
     @MainActor
