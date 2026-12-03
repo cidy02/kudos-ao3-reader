@@ -373,13 +373,10 @@ enum WorkReaderPreparation {
             try? FileManager.default.removeItem(at: temp)
             throw error
         }
-        if InsightsEventIdentity.ao3ID(for: work) == id {
-            try InsightsEventStore.recordChapters(
-                ao3WorkID: id, workID: work.id, previous: work.knownChapterCount,
-                posted: work.postedChapterCount, detectedAt: Date(), postedDate: nil, in: context
-            )
-        }
-        work.knownChapterCount = work.postedChapterCount
+        let observationWorkID = InsightsEventIdentity.ao3ID(for: work) == id ? work.id : nil
+        let previous = work.knownChapterCount
+        let posted = work.postedChapterCount
+        work.knownChapterCount = posted
         if work.isQueuedForLater {
             work.epubPreservationStatus = .preserved
             work.preservedAt = Date()
@@ -388,6 +385,12 @@ enum WorkReaderPreparation {
         await AO3EPUBChapterWordCounter.populate(for: work, force: true)
         work.markModified()
         try context.save()
+        if let observationWorkID {
+            InsightsEventStore.recordChapters(
+                ao3WorkID: id, workID: observationWorkID, previous: previous,
+                posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
+            )
+        }
     }
 
     /// Rescales whole-book percents (`locations.totalProgression` and non-nil

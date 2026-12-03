@@ -213,12 +213,6 @@ final class MailSubscriptionDriver {
                 adoptStoredState()
                 var nextState = stateForHarvest(returnedCursor: returnedCursor, currentCursor: cursor)
                 let mapped = harvest.readings.compactMap(SubscriptionUpdate.init(reading:))
-                if let insightsModelContainer {
-                    let context = ModelContext(insightsModelContainer)
-                    try InsightsEventStore.recordMail(mapped, detectedAt: now(), in: context)
-                    try InsightsEventStore.saveObservations(in: context)
-                }
-
                 nextState.updates = merge(nextState.updates, with: mapped)
                 nextState.counts.refused = adding(nextState.counts.refused, harvest.refused)
                 nextState.counts.otherAO3Mail = adding(
@@ -240,6 +234,9 @@ final class MailSubscriptionDriver {
                 try store.saveState(nextState)
                 try store.saveCursor(returnedCursor)
                 state = nextState
+                if let insightsModelContainer {
+                    InsightsEventStore.recordMail(mapped, detectedAt: now(), in: insightsModelContainer)
+                }
                 LocalSnapshotChange.post()
                 cursor = returnedCursor
                 moreWaiting = harvest.moreWaiting

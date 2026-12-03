@@ -70,17 +70,22 @@ enum InsightsEventStore {
     /// Remote snapshots and mail may be useful before the user saves the work.
     static func recordChapters(
         ao3WorkID: Int, workID: UUID? = nil, previous: Int, posted: Int,
-        detectedAt: Date, postedDate: Date?, in context: ModelContext
-    ) throws {
+        detectedAt: Date, postedDate: Date?, in container: ModelContainer
+    ) {
         let observation = ChapterUpdateObservation(
             workID: workID, ao3WorkID: ao3WorkID, previousChapterCount: previous,
             chapterCount: posted, detectedAt: detectedAt,
             postedDate: postedDate.flatMap { $0 <= detectedAt ? $0 : nil },
             lastModifiedAt: detectedAt
         )
-        guard observation.isValid,
-              context.container.schema.entitiesByName[Schema.entityName(for: ChapterUpdateEvent.self)] != nil
-        else { return }
+        guard observation.isValid else { return }
+        recordChapterObservations(in: container) { context in
+            try upsertChapter(observation, in: context)
+        }
+    }
+
+    private static func upsertChapter(_ observation: ChapterUpdateObservation, in context: ModelContext) throws {
+        guard observation.isValid else { return }
         let id = observation.id
         var fetch = FetchDescriptor<ChapterUpdateEvent>(predicate: #Predicate { $0.id == id })
         fetch.fetchLimit = 1
@@ -95,7 +100,6 @@ enum InsightsEventStore {
         } else {
             context.insert(ChapterUpdateEvent(observation))
         }
-        FolderSyncService.markDirty()
     }
 
     static func recordAction(
@@ -134,34 +138,54 @@ enum InsightsEventStore {
 
     static func recordScan(
         ao3WorkID: Int, previous: Int?, localPosted: Int?, facts: SubscriptionScanWorkFacts,
-        detectedAt: Date, in context: ModelContext
-    ) throws {
+        detectedAt: Date, in container: ModelContainer
+    ) {
         // First look may use a trustworthy count already held by the library.
         guard let baseline = [previous, localPosted].compactMap({ $0 }).max(),
               let posted = facts.chaptersPosted, posted > baseline else { return }
-        try recordChapters(
+        recordChapters(
             ao3WorkID: ao3WorkID, previous: baseline, posted: posted, detectedAt: detectedAt,
-            postedDate: facts.updatedAt, in: context
+            postedDate: facts.updatedAt, in: container
         )
     }
 
-    static func recordMail(_ updates: [SubscriptionUpdate], detectedAt: Date, in context: ModelContext) throws {
-        for update in updates {
-            guard update.certainty == .confirmed, case let .newChapter(number) = update.change,
-                  let id = Int(exactly: update.workID) else { continue }
-            let singleChapterCount = update.extraCreations == 0 ? update.chaptersPosted.map(Int.init) : nil
-            guard let chapter = number ?? singleChapterCount, chapter > 1 else { continue }
-            // The message date isn't AO3's posting date. The first observed time is the fallback.
-            try recordChapters(
-                ao3WorkID: id, previous: chapter - 1, posted: chapter, detectedAt: detectedAt,
-                postedDate: nil, in: context
-            )
+    static func recordMail(_ updates: [SubscriptionUpdate], detectedAt: Date, in container: ModelContainer) {
+        guard !updates.isEmpty else { return }
+        recordChapterObservations(in: container) { context in
+            for update in updates {
+                guard update.certainty == .confirmed, case let .newChapter(number) = update.change,
+                      let id = Int(exactly: update.workID) else { continue }
+                let singleChapterCount = update.extraCreations == 0 ? update.chaptersPosted.map(Int.init) : nil
+                guard let chapter = number ?? singleChapterCount, chapter > 1 else { continue }
+                // The message date isn't AO3's posting date. The first observed time is the fallback.
+                let observation = ChapterUpdateObservation(
+                    workID: nil, ao3WorkID: id, previousChapterCount: chapter - 1, chapterCount: chapter,
+                    detectedAt: detectedAt, postedDate: nil, lastModifiedAt: detectedAt
+                )
+                try upsertChapter(observation, in: context)
+            }
         }
     }
 
-    static func saveObservations(in context: ModelContext) throws {
-        guard context.hasChanges else { return }
-        try context.save()
-        FolderSyncService.markDirty()
+    /// Call after saving the source data. Only the observation is rolled back on failure.
+    private static func recordChapterObservations(
+        in container: ModelContainer, apply: (ModelContext) throws -> Void
+    ) {
+        guard container.schema.entitiesByName[Schema.entityName(for: ChapterUpdateEvent.self)] != nil else { return }
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        do {
+            try apply(context)
+            guard context.hasChanges else { return }
+            if context.commitNow(reason: "Saving a chapter update observation failed") {
+                FolderSyncService.markDirty()
+            } else {
+                context.rollback()
+            }
+        } catch {
+            context.rollback()
+            let reason = error.localizedDescription
+            Log.library.error("Could not record a chapter update observation: \(reason, privacy: .private)")
+        }
     }
 }

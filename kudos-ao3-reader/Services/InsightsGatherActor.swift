@@ -162,17 +162,22 @@ actor InsightsGatherActor {
 
         let chapters = try await activitySnapshots(FetchDescriptor<ChapterUpdateEvent>(), batchSize: batchSize)
         let account = InsightsEventIdentity.account(request.ao3Account)
-        let actions: [OwnAO3ActionObservation]
+        let observedActions: [OwnAO3ActionObservation]
         if let account {
-            let descriptor = FetchDescriptor<OwnAO3ActionEvent>(predicate: #Predicate { $0.account == account })
-            actions = try await activitySnapshots(descriptor, batchSize: batchSize).filter(\.isValid)
+            let kudos = OwnAO3ActionKind.kudos.rawValue
+            let descriptor = FetchDescriptor<OwnAO3ActionEvent>(
+                predicate: #Predicate { $0.account == account || $0.kindRaw == kudos }
+            )
+            observedActions = try await activitySnapshots(descriptor, batchSize: batchSize).filter(\.isValid)
         } else {
-            actions = []
+            observedActions = []
         }
         try Task.checkCancellation()
         let inputs = Inputs(
             works: works, sessions: sessions, aliases: aliases, seriesSnapshots: seriesSnapshots,
-            softDeleted: softDeleted, chapters: chapters, actions: actions
+            softDeleted: softDeleted, chapters: chapters, actions: observedActions.filter { $0.account == account },
+            attributedKudosAO3IDs: Set(observedActions.lazy
+                .filter { $0.kindRaw == OwnAO3ActionKind.kudos.rawValue }.map(\.ao3WorkID))
         )
         let main = figures(for: request.scope, from: inputs, request: request)
         var hidden: InsightsGatherFigures?
@@ -237,6 +242,7 @@ actor InsightsGatherActor {
         var softDeleted: InsightsSoftDeletedWorks
         var chapters: [ChapterUpdateObservation]
         var actions: [OwnAO3ActionObservation]
+        var attributedKudosAO3IDs: Set<Int>
     }
 
     private func figures(
@@ -260,6 +266,7 @@ actor InsightsGatherActor {
         let activity = InsightsActivityFigures.ActivityScope(
             kudosAO3IDs: Set(inputs.actions.lazy
                 .filter { $0.kindRaw == OwnAO3ActionKind.kudos.rawValue }.map(\.ao3WorkID)),
+            attributedKudosAO3IDs: inputs.attributedKudosAO3IDs,
             coveredAO3IDs: coveredIDs
         )
         let signedIn = InsightsEventIdentity.account(request.ao3Account) != nil
@@ -287,7 +294,8 @@ actor InsightsGatherActor {
         if signedIn {
             let libraryIDs = Set(selection.libraryWorks.map(\.id))
             figures.ao3Feedback = InsightsActivityFigures.feedback(
-                works: visibleWorks.filter { libraryIDs.contains($0.id) }, observations: inputs.actions
+                works: visibleWorks.filter { libraryIDs.contains($0.id) }, observations: inputs.actions,
+                kudosLeftPercent: result.library.kudosLeftPercent
             )
         }
         return figures

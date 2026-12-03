@@ -362,22 +362,19 @@ final class SubscriptionScanService {
                 nextUpdateUID: file.nextUpdateUID
             )
             try ensure(token)
-            if let insightsModelContainer {
-                let context = ModelContext(insightsModelContainer)
-                try InsightsEventStore.recordScan(
-                    ao3WorkID: follow.workID, previous: previous?.chaptersPosted,
-                    localPosted: library[follow.workID]?.postedChapters, facts: facts,
-                    detectedAt: decision.snapshot.checkedAt, in: context
-                )
-                try InsightsEventStore.saveObservations(in: context)
-            }
             file.upsert(decision.snapshot)
             file.nextUpdateUID = decision.nextUpdateUID
             if let update = decision.update {
                 file.updates.append(update)
                 trimUpdates()
             }
-            persist(token)
+            if persist(token), let insightsModelContainer {
+                InsightsEventStore.recordScan(
+                    ao3WorkID: follow.workID, previous: previous?.chaptersPosted,
+                    localPosted: library[follow.workID]?.postedChapters, facts: facts,
+                    detectedAt: decision.snapshot.checkedAt, in: insightsModelContainer
+                )
+            }
         } catch AO3Error.notFound {
             try await checkpoint(token)
             recordSample(since: started)
@@ -488,12 +485,15 @@ final class SubscriptionScanService {
         file.updates = Array(file.updates.suffix(limit))
     }
 
-    private func persist(_ token: SubscriptionScanRun) {
-        guard accepts(token), !storeLocked else { return }
+    @discardableResult
+    private func persist(_ token: SubscriptionScanRun) -> Bool {
+        guard accepts(token), !storeLocked else { return false }
         do {
             try store.save(file)
+            return true
         } catch {
             statusNote = "Couldn't save this scan on this device."
+            return false
         }
     }
 

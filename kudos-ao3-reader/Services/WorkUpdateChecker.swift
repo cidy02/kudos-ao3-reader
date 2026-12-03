@@ -39,12 +39,7 @@ enum WorkUpdateChecker {
                 guard work.modelContext != nil, !work.isPendingDeletion,
                       !groups.isEmpty, !groups.chapters.isEmpty else { continue }
                 let posted = SavedWork.postedChapterCount(from: groups.chapters)
-                if !Task.isCancelled, InsightsEventIdentity.ao3ID(for: work) == id {
-                    try InsightsEventStore.recordChapters(
-                        ao3WorkID: id, workID: work.id, previous: work.postedChapterCount,
-                        posted: posted, detectedAt: Date(), postedDate: nil, in: context
-                    )
-                }
+                let previous = work.postedChapterCount
                 if work.shouldResumeStacking(postedChapters: posted) {
                     work.setReadingStatus(.reading)
                 }
@@ -54,7 +49,12 @@ enum WorkUpdateChecker {
                     work.knownChapterCount = work.postedChapterCount
                 }
                 work.lastUpdateCheck = Date()
-                try? context.save()
+                if (try? context.save()) != nil, !Task.isCancelled, InsightsEventIdentity.ao3ID(for: work) == id {
+                    InsightsEventStore.recordChapters(
+                        ao3WorkID: id, workID: work.id, previous: previous,
+                        posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
+                    )
+                }
             } catch is CancellationError {
                 break
             } catch {

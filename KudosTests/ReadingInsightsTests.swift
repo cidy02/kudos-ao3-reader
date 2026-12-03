@@ -7,8 +7,8 @@ import Testing
 /// which answer was chosen and would fail if the other one were substituted —
 /// a test that only checked "a number came out" would pass on either.
 ///
-/// No `ModelContainer`: the rules take `ReadingSessionFacts`, which is the point
-/// of that type.
+/// Most rules take `ReadingSessionFacts`. Gather tests also check figures loaded
+/// from the library store.
 struct ReadingInsightsTests {
     private let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -1607,7 +1607,7 @@ struct ReadingInsightsTests {
         #expect(mixed.arrivalRows.first?.finished == 1)
     }
 
-    @Test func seriesRequiresFinishedLastPartChecksDeletedPartsAndKudosRequiresLiveAO3() {
+    @Test func seriesRequiresFinishedLastPartAndChecksDeletedParts() {
         let part1 = SavedWork(title: "Part 1", author: "A")
         part1.ao3WorkID = 201
         part1.ao3SeriesID = 99
@@ -1648,12 +1648,29 @@ struct ReadingInsightsTests {
         #expect(deletedPartResult.seriesReadToLastCount == 1)
         #expect(deletedPartResult.seriesNextWaitingCount == 0)
         #expect(deletedPartResult.longestFinishedSeries?.title == "Duology")
+    }
 
-        // Non-AO3 imported EPUB and gone AO3 work must be excluded from Kudos left and Favourites Without Kudos.
+    @MainActor
+    @Test func displayedKudosUsesAvailableAO3WorksAndOnlySharesUnattributedKudos() async throws {
+        let schema = Schema([
+            SavedWork.self, Tag.self, WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
+            ReadingSession.self, TagAlias.self, SavedSeries.self, OwnAO3ActionEvent.self
+        ])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        let context = container.mainContext
         let liveAO3 = SavedWork(title: "Live AO3", author: "A")
         liveAO3.ao3WorkID = 301
         liveAO3.isFinished = true
         liveAO3.hasGivenKudos = true
+        liveAO3.isFavorite = true
+
+        let attributed = SavedWork(title: "Kudosed by Alice", author: "A")
+        attributed.ao3WorkID = 303
+        attributed.isFinished = true
+        attributed.isFavorite = true
+        attributed.hasGivenKudos = true
 
         let localEPUB = SavedWork(title: "Local", author: "A")
         localEPUB.isFinished = true
@@ -1667,12 +1684,25 @@ struct ReadingInsightsTests {
         goneAO3.isFavorite = true
         goneAO3.hasGivenKudos = false
 
-        let kudosResult = ReadingLibraryInsights.make(
-            works: [liveAO3, localEPUB, goneAO3], facts: [],
-            periodInterval: DateInterval(start: day(1), end: day(5)), calendar: calendar
+        for work in [liveAO3, attributed, localEPUB, goneAO3] {
+            work.isSaved = true
+            context.insert(work)
+        }
+        try context.save()
+        InsightsEventStore.recordAction(.kudos, ao3WorkID: 303, username: "Alice", in: context)
+        let actor = InsightsGatherActor(modelContainer: container)
+        let period = DateInterval(start: day(1), end: day(5))
+        let alice = try await actor.gather(.init(period: period, calendar: calendar, ao3Account: "alice"))
+        #expect(alice.main.ao3Feedback?.kudosLeftPercent == 100)
+        #expect(alice.main.library.favoriteWithoutKudosCount == 0)
+
+        let bob = try await actor.gather(.init(period: period, calendar: calendar, ao3Account: "bob"))
+        #expect(bob.main.ao3Feedback?.kudosLeftPercent == 50)
+        #expect(
+            bob.main.library.drillDownItems[.favoritesWithoutKudos] == [.saved(attributed.id)]
         )
-        #expect(kudosResult.kudosLeftPercent == 100)
-        #expect(kudosResult.favoriteWithoutKudosCount == 0)
+        let signedOut = try await actor.gather(.init(period: period, calendar: calendar))
+        #expect(signedOut.main.ao3Feedback == nil)
     }
 
     @Test func readingAndListeningComputesWeightedPlaybackRateAndWorksCount() {

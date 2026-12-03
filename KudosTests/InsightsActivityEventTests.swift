@@ -9,24 +9,44 @@ extension PersistenceGateSuites {
 struct InsightsActivityEventTests {
     private let posted = Date(timeIntervalSince1970: 1_760_000_000)
 
-    @Test func aStoreCreatedBeforeTheEventTablesKeepsItsWorksOnUpgrade() throws {
+    @Test func aStoreCreatedBeforeT625KeepsItsWorksAndSittingsOnUpgrade() throws {
         let folder = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("Library.store")
-        let oldSchema = Schema(libraryModels)
-        let savedID = try addLegacyWork(to: url, schema: oldSchema)
+        let oldSchema = Schema(
+            libraryModels.filter { $0 != ReadingSession.self } + [PreT625ReadingSessionSchema.ReadingSession.self]
+        )
+        let oldSession = try #require(oldSchema.entitiesByName[Schema.entityName(for: ReadingSession.self)])
+        #expect(!oldSession.attributes.contains { $0.name == "reachedStoryChaptersJSON" })
+        let savedID = try addLegacyWorkAndSitting(to: url, schema: oldSchema)
         let newSchema = Schema(libraryModels + [ChapterUpdateEvent.self, OwnAO3ActionEvent.self])
         let upgraded = try ModelContainer(for: newSchema, configurations: [ModelConfiguration(schema: newSchema, url: url)])
         let context = upgraded.mainContext
         #expect(try context.fetch(FetchDescriptor<SavedWork>()).map(\.id) == [savedID])
+        let sessions = try context.fetch(FetchDescriptor<ReadingSession>())
+        #expect(sessions.count == 1)
+        let session = try #require(sessions.first)
+        #expect(session.workID == savedID)
+        #expect(session.durationSeconds == 600)
+        #expect(session.chapterSecondsJSON == #"{"3":600}"#)
+        #expect(session.reachedStoryChaptersJSON == nil)
+        session.reachedStoryChaptersJSON = ChapterTiming.encode(list: [4])
+        try context.save()
+        let reloaded = try #require(try ModelContext(upgraded).fetch(FetchDescriptor<ReadingSession>()).first)
+        #expect(ChapterTiming.decodeList(reloaded.reachedStoryChaptersJSON) == [4])
         #expect(try context.fetchCount(FetchDescriptor<ChapterUpdateEvent>()) == 0)
         #expect(try context.fetchCount(FetchDescriptor<OwnAO3ActionEvent>()) == 0)
     }
 
-    private func addLegacyWork(to url: URL, schema: Schema) throws -> UUID {
+    private func addLegacyWorkAndSitting(to url: URL, schema: Schema) throws -> UUID {
         let legacy = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)])
         let saved = work(42)
         legacy.mainContext.insert(saved)
+        let session = PreT625ReadingSessionSchema.ReadingSession()
+        session.workID = saved.id
+        session.durationSeconds = 600
+        session.chapterSecondsJSON = #"{"3":600}"#
+        legacy.mainContext.insert(session)
         try legacy.mainContext.save()
         return saved.id
     }
@@ -86,7 +106,8 @@ struct InsightsActivityEventTests {
         #expect(try afterReplace.fetchCount(FetchDescriptor<OwnAO3ActionEvent>()) == 3)
     }
 
-    @Test func folderSyncMergesNewerPrivacyAndSweepsRowsDeletedByReplace() async throws {
+    @Test(arguments: [true, false])
+    func folderSyncMergesNewerPrivacyAndSweepsRowsDeletedByReplace(newerIsPrivate: Bool) async throws {
         let source = try makeContainer()
         let target = try makeContainer()
         let sourceDefaults = try testDefaults()
@@ -101,16 +122,23 @@ struct InsightsActivityEventTests {
         let work = work(42)
         try writeChapter(on: work, in: source.mainContext)
         InsightsEventStore.recordAction(.bookmark, ao3WorkID: 42, username: "Alice",
-                                        bookmarkIsPrivate: true, at: posted.addingTimeInterval(100), in: source.mainContext)
+                                        bookmarkIsPrivate: !newerIsPrivate, at: posted, in: source.mainContext)
+        let newerStamp = posted.addingTimeInterval(100)
         InsightsEventStore.recordAction(.bookmark, ao3WorkID: 42, username: "Alice",
-                                        bookmarkIsPrivate: false, at: posted, in: target.mainContext)
+                                        bookmarkIsPrivate: newerIsPrivate, at: newerStamp, in: target.mainContext)
 
         _ = try await FolderSyncService.syncNow(in: source.mainContext, defaults: sourceDefaults)
         _ = try await FolderSyncService.syncNow(in: target.mainContext, defaults: targetDefaults)
-        let snapshot = ModelContext(target)
-        #expect(try snapshot.fetchCount(FetchDescriptor<ChapterUpdateEvent>()) == 1)
-        let bookmark = try #require(try snapshot.fetch(FetchDescriptor<OwnAO3ActionEvent>()).first)
-        #expect(bookmark.bookmarkIsPrivate == true)
+        _ = try await FolderSyncService.syncDown(in: source.mainContext, defaults: sourceDefaults)
+        for device in [target, source] {
+            let snapshot = ModelContext(device)
+            #expect(try snapshot.fetchCount(FetchDescriptor<ChapterUpdateEvent>()) == 1)
+            let actions = try snapshot.fetch(FetchDescriptor<OwnAO3ActionEvent>())
+            #expect(actions.count == 1)
+            let bookmark = try #require(actions.first)
+            #expect(bookmark.bookmarkIsPrivate == newerIsPrivate)
+            #expect(bookmark.lastModifiedAt == newerStamp)
+        }
 
         let empty = try KudosBackupService.makeContents(
             works: [], bookmarks: [], fonts: [], readingQueues: [],
@@ -149,9 +177,9 @@ struct InsightsActivityEventTests {
             context.insert(saved)
             try writeChapter(on: saved, in: context)
         }
-        try InsightsEventStore.recordChapters(
+        InsightsEventStore.recordChapters(
             ao3WorkID: 1, workID: UUID(), previous: 2, posted: 4, detectedAt: posted,
-            postedDate: posted, in: context
+            postedDate: posted, in: container
         )
         for saved in [general, explicit, unknown, imported] {
             context.insert(sitting(on: saved, after: 2, chapters: [4]))
@@ -172,7 +200,7 @@ struct InsightsActivityEventTests {
         #expect(newChapters.medianDays == 2)
         let feedback = try #require(alice.main.ao3Feedback)
         #expect(feedback.bookmarked == 1)
-        #expect(feedback.kudos == 1)
+        #expect(feedback.kudosLeftPercent == 50)
         #expect(feedback.commented == 1)
         #expect(feedback.privateBookmarks == 1)
         #expect(feedback.publicBookmarks == 0)
@@ -241,11 +269,11 @@ struct InsightsActivityEventTests {
     }
 
     private func writeChapter(on work: SavedWork, in context: ModelContext) throws {
-        try InsightsEventStore.recordChapters(
-            ao3WorkID: work.ao3WorkID ?? 0, workID: work.id, previous: 3, posted: 4,
-            detectedAt: posted.addingTimeInterval(300), postedDate: posted, in: context
-        )
         try context.save()
+        InsightsEventStore.recordChapters(
+            ao3WorkID: work.ao3WorkID ?? 0, workID: work.id, previous: 3, posted: 4,
+            detectedAt: posted.addingTimeInterval(300), postedDate: posted, in: context.container
+        )
     }
 
     private func writeActions(for id: Int, in context: ModelContext) {

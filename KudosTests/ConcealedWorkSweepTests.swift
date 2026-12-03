@@ -94,6 +94,38 @@ struct ConcealedWorkSweepTests {
         check(relocked, for: forbiddenText, screen: screen, phase: "relocked")
     }
 
+    @Test func newChaptersHidesTheTrackedReadBeforeRevealAndAfterRelock() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .insights)
+        defer { fixture.cleanUp() }
+        let defaults = UserDefaults.standard
+        let key = "requireBiometricToReveal"
+        let previous = defaults.object(forKey: key)
+        defaults.set(false, forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+
+        let host = try SweepWindow(root: fixture.root(for: .insights))
+        defer { host.close() }
+        let habits = try await host.activate("Habits")
+        try #require(habits)
+        let empty = "No first reads of tracked chapter updates in this period."
+        let sample = "median of 1"
+        let covered = try await host.read(until: empty, attempts: 12, scrolling: true)
+        #expect(covered.contains(empty))
+        #expect(!covered.contains(sample))
+
+        fixture.gate.toggleRevealAll()
+        fixture.setHideMature(false)
+        let visible = try await host.read(until: sample, attempts: 12, scrolling: true)
+        try #require(visible.contains(sample))
+
+        fixture.setHideMature(true)
+        fixture.gate.handleScenePhase(.background)
+        #expect(!fixture.gate.revealAll)
+        let relocked = try await host.read(until: empty, attempts: 12, scrolling: true)
+        #expect(relocked.contains(empty))
+        #expect(!relocked.contains(sample))
+    }
+
     @Test(arguments: [LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags])
     func libraryFiltersHideCoveredOptionsAndDropSelections(_ facet: LibraryFilterFacet) async throws {
         let screen = ConcealedWorkSweepScreen.libraryFilters
@@ -435,11 +467,7 @@ private final class SweepWindow {
                     return true
                 }
             }
-            if attempt > 0, let scroll = verticalScrollView(in: view) {
-                let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-                let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
-                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
-            }
+            if attempt > 0 { scrollDown(in: view) }
         }
         return false
     }
@@ -450,6 +478,13 @@ private final class SweepWindow {
             return scroll
         }
         return view.subviews.lazy.compactMap { self.verticalScrollView(in: $0) }.first
+    }
+
+    private func scrollDown(in view: UIView) {
+        guard let scroll = verticalScrollView(in: view) else { return }
+        let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
     }
 
     private struct Presentation {
@@ -506,7 +541,7 @@ private final class SweepWindow {
 
     func read(
         until expected: String? = nil, alsoContaining receipt: String? = nil,
-        attempts: Int = 1, minimumSheetDepth: Int = 0
+        attempts: Int = 1, minimumSheetDepth: Int = 0, scrolling: Bool = false
     ) async throws -> SweepSurface {
         let expectedText = [expected, receipt].compactMap { $0 }
         var captured: SweepSurface?
@@ -534,6 +569,7 @@ private final class SweepWindow {
 
             captured = surface
             if depth >= minimumSheetDepth, expectedText.allSatisfy(surface.contains) { break }
+            if scrolling { scrollDown(in: view) }
         }
         return try #require(captured, "The presentation did not attach to a window in the test scene")
     }

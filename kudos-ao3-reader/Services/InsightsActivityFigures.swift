@@ -3,6 +3,7 @@ import Foundation
 nonisolated enum InsightsActivityFigures {
     struct ActivityScope {
         let kudosAO3IDs: Set<Int>
+        let attributedKudosAO3IDs: Set<Int>
         let coveredAO3IDs: Set<Int>
 
         func includes(_ work: SavedWork) -> Bool {
@@ -17,7 +18,8 @@ nonisolated enum InsightsActivityFigures {
 
     static func hasKudos(on work: SavedWork, activity: ActivityScope?) -> Bool {
         guard let activity else { return work.hasGivenKudos }
-        return InsightsEventIdentity.ao3ID(for: work).map { activity.kudosAO3IDs.contains($0) } ?? false
+        guard let id = InsightsEventIdentity.ao3ID(for: work) else { return false }
+        return activity.kudosAO3IDs.contains(id) || (work.hasGivenKudos && !activity.attributedKudosAO3IDs.contains(id))
     }
 
     struct NewChapters: Equatable, Sendable {
@@ -27,7 +29,8 @@ nonisolated enum InsightsActivityFigures {
 
     struct Feedback: Equatable, Sendable {
         let finished: Int
-        let kudos: Int
+        /// Uses the available AO3 works denominator from ReadingLibraryInsights.
+        let kudosLeftPercent: Int?
         let publicBookmarks: Int
         let privateBookmarks: Int
         let unknownVisibilityBookmarks: Int
@@ -93,7 +96,7 @@ nonisolated enum InsightsActivityFigures {
     }
 
     static func feedback(
-        works: [SavedWork], observations: [OwnAO3ActionObservation]
+        works: [SavedWork], observations: [OwnAO3ActionObservation], kudosLeftPercent: Int?
     ) -> Feedback {
         let finishedIDs = Set(works.lazy.filter(\.isFinished).compactMap {
             InsightsEventIdentity.ao3ID(for: $0)
@@ -102,14 +105,12 @@ nonisolated enum InsightsActivityFigures {
             observations.lazy.filter { finishedIDs.contains($0.ao3WorkID) }.map { ($0.id, $0) },
             uniquingKeysWith: { $0.merged(with: $1) }
         )
-        var kudos = 0
         var publicBookmarks = 0
         var privateBookmarks = 0
         var unknownVisibility = 0
         var commented = 0
         for action in byID.values {
             switch OwnAO3ActionKind(rawValue: action.kindRaw) {
-            case .kudos: kudos += 1
             case .comment: commented += 1
             case .bookmark:
                 switch action.bookmarkIsPrivate {
@@ -117,11 +118,11 @@ nonisolated enum InsightsActivityFigures {
                 case false?: publicBookmarks += 1
                 case nil: unknownVisibility += 1
                 }
-            case nil: break
+            case .kudos, nil: break
             }
         }
         return Feedback(
-            finished: finishedIDs.count, kudos: kudos, publicBookmarks: publicBookmarks,
+            finished: finishedIDs.count, kudosLeftPercent: kudosLeftPercent, publicBookmarks: publicBookmarks,
             privateBookmarks: privateBookmarks, unknownVisibilityBookmarks: unknownVisibility, commented: commented
         )
     }

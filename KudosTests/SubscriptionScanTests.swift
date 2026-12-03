@@ -28,6 +28,29 @@ struct SubscriptionScanTests {
         #expect(event.postedDate == SubscriptionScanWorkFacts.parseUpdatedDate("02 Jan 2026"))
     }
 
+    @Test func scanKeepsItsUpdatesWhenTheInsightsSaveFails() async throws {
+        let harness = ScanHarness()
+        defer { try? FileManager.default.removeItem(at: harness.directory) }
+        harness.page([follow(1), follow(2)])
+        harness.facts(1, posted: 5)
+        harness.facts(2, posted: 8)
+        try harness.seed(snapshots: [snapshot(workID: 1, posted: 3, checkedAt: .distantPast)])
+        let service = try harness.service()
+        let container = try ModelContainer(
+            for: ChapterUpdateEvent.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+
+        await SaveBestEffortTesting.$budget.withValue(SaveBestEffortTesting.SaveBudget(0)) {
+            await service.run(username: "ada", fetcher: harness.fetcher, insightsModelContainer: container)
+        }
+
+        #expect(service.phase == .finished)
+        let saved = try SubscriptionScanStore(directoryURL: harness.directory, authenticationScope: harness.scope).load()
+        #expect(saved.snapshots.map(\.chaptersPosted) == [5, 8])
+        #expect(saved.updates.map(\.workID) == [1])
+        #expect(try ModelContext(container).fetchCount(FetchDescriptor<ChapterUpdateEvent>()) == 0)
+    }
+
     @Test func pacesBetweenRequestStartsAndStaysSequential() async throws {
         let harness = ScanHarness()
         harness.page([follow(1), follow(2), follow(3)])

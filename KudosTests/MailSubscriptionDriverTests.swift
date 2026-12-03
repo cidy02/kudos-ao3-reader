@@ -398,6 +398,28 @@ struct MailSubscriptionDriverTests {
         #expect(try store.loadCursor()?.lastUID == 43)
     }
 
+    @Test func harvestKeepsItsUpdatesAndCursorWhenTheInsightsSaveFails() async throws {
+        let vault = MemoryMailCredentialsVault()
+        try vault.save(credentials)
+        let store = MemorySubscriptionUpdateStore()
+        let mailbox = FakeMailbox(harvests: [
+            harvest(readings: [reading(uid: 42, chapter: 4)], lastUID: 42, moreWaiting: true),
+            harvest(readings: [reading(uid: 43, chapter: 5)], lastUID: 43)
+        ])
+        let driver = makeDriver(vault: vault, store: store, mailbox: mailbox)
+        let container = try ModelContainer(
+            for: ChapterUpdateEvent.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        driver.insightsModelContainer = container
+
+        await SaveBestEffortTesting.$budget.withValue(SaveBestEffortTesting.SaveBudget(0)) { await driver.refresh() }
+
+        #expect(driver.errorMessage == nil)
+        #expect(Set(try store.loadState().updates.map(\.workID)) == [42, 43])
+        #expect(try store.loadCursor()?.lastUID == 43)
+        #expect(try ModelContext(container).fetchCount(FetchDescriptor<ChapterUpdateEvent>()) == 0)
+    }
+
     private func makeDriver(
         vault: MemoryMailCredentialsVault,
         store: MemorySubscriptionUpdateStore,

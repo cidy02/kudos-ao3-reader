@@ -4952,7 +4952,7 @@ struct LibraryFeedbackCard: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondaryInk)
                 }
-                feedbackRow(label: "Kudos left", percent: feedback.percent(feedback.kudos))
+                if let percent = feedback.kudosLeftPercent { feedbackRow(label: "Kudos left", percent: percent) }
                 feedbackRow(label: "Bookmarked", percent: feedback.percent(feedback.bookmarked))
                 feedbackRow(label: "Commented", percent: feedback.percent(feedback.commented))
 
