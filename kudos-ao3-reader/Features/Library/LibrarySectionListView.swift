@@ -19,6 +19,7 @@ struct LibrarySectionListView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accentFill) private var accentFill
+    @Environment(\.accentInk) private var accentInk
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     /// Persisted per section, matching WorkCarouselSection's collapse-state convention.
@@ -162,11 +163,7 @@ struct LibrarySectionListView: View {
     }
 
     private var selectedWorks: [SavedWork] {
-        selectableItems.filter { selection.contains($0.id) }
-    }
-
-    private var actionableSelection: [SavedWork] {
-        selectedWorks.filter { !isConcealed($0) }
+        LibraryWorkSwipePrivacy.actionableWorks(visibleItems, selectedIDs: selection, gate: gate, hideMature: hideMature)
     }
 
     private var isFoldWorkList: Bool {
@@ -186,9 +183,16 @@ struct LibrarySectionListView: View {
         )
     }
 
+    private var usesFoldWorkListSurface: Bool {
+        #if os(iOS)
+        isFoldWorkList && !showsAffinityList
+        #else
+        false
+        #endif
+    }
+
     private func isConcealed(_ work: SavedWork) -> Bool {
-        gate.isHidden(work, enabled: hideMature, mode: matureMode)
-            || gate.isBlurred(work, enabled: hideMature, mode: matureMode)
+        gate.isConcealed(work, enabled: hideMature)
     }
 
     private func toggleSelection(_ work: SavedWork) {
@@ -227,7 +231,7 @@ struct LibrarySectionListView: View {
             .navigationTitle(kind.title)
         #if os(iOS)
             .sheet(isPresented: $showingEPUBExport) {
-                WorkEPUBExportSheet(works: actionableSelection.filter(\.hasEPUB))
+                WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
             }
         #endif
         #if os(iOS)
@@ -254,7 +258,7 @@ struct LibrarySectionListView: View {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Menu {
                             WorkBulkActionBar(
-                                selectedWorks: actionableSelection,
+                                selectedWorks: selectedWorks,
                                 onDeleted: exitSelectMode,
                                 onDone: exitSelectMode,
                                 onExportEPUB: { showingEPUBExport = true }
@@ -262,7 +266,7 @@ struct LibrarySectionListView: View {
                         } label: {
                             Label("Actions", systemImage: "ellipsis.circle")
                         }
-                        .disabled(actionableSelection.isEmpty)
+                        .disabled(selectedWorks.isEmpty)
 
                         Button("Done") {
                             exitSelectMode()
@@ -284,48 +288,18 @@ struct LibrarySectionListView: View {
                         SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
                             .disabled(selectableItems.isEmpty)
                         WorkBulkActionBar(
-                            selectedWorks: actionableSelection,
+                            selectedWorks: selectedWorks,
                             onDeleted: exitSelectMode,
                             onDone: exitSelectMode
                         )
                     }
                     #endif
-                } else {
-                    let hasMature = hideMature
-                    // Gated as a whole, not just its inner pieces — an empty HStack
-                    // still reserves an (empty-looking) toolbar slot when the section
-                    // has no works and no mature works to reveal.
-                    //
-                    // Matches the pattern already established in LibraryView.swift's
-                    // dashboard toolbar. WorkListMoreMenu's own gate widened to
-                    // `hasAnyContent || hasMature` — Privacy now lives inside it, so
-                    // it needs a home even when the section has no other content.
-                    if hasAnyContent || hasMature {
-                        ActionToolbar(items: [
-                            hasAnyContent
-                                ? AnyView(FilterButton(filtersActive: filters.hasActiveFilters,
-                                                        showingFilters: $showingFilters,
-                                                        filterHelp: "Filter the works in this section",
-                                                        onClearFilters: { filters = LibraryFilters() },
-                                                        badgeCount: filters.summaryLabels(includesSort: false).count))
-                                : nil,
-                            AnyView(WorkListMoreMenu {
-                                if hasMature {
-                                    MatureRevealToggle()
-                                }
-                                if !items.isEmpty {
-                                    Button {
-                                        isSelecting = true
-                                    } label: {
-                                        Label("Select", systemImage: "checklist")
-                                    }
-                                }
-                                if kind != .history {
-                                    ListGridMenuPicker(arrangement: $arrangement)
-                                }
-                            })
-                        ].compactMap { $0 })
-                    }
+                } else if !showsListActionsInHeader, hasAnyContent || hideMature {
+                    // An empty fold list still needs the toolbar's Reveal All action.
+                    ActionToolbar(items: [
+                        hasAnyContent ? AnyView(sectionFilterButton) : nil,
+                        AnyView(WorkListMoreMenu { sectionListMenuItems })
+                    ].compactMap { $0 })
                 }
             }
         #if os(iOS)
@@ -337,7 +311,7 @@ struct LibrarySectionListView: View {
                 try? await Task.sleep(for: .seconds(1))
                 if DebugLaunchRoute.opensFilters { showingFilters = true }
                 if DebugLaunchRoute.takeSheet("libselect") {
-                    for work in visibleItems.prefix(2) {
+                    for work in selectableItems.prefix(2) {
                         selection.insert(work.id)
                     }
                     if !selection.isEmpty { isSelecting = true }
@@ -357,7 +331,7 @@ struct LibrarySectionListView: View {
     @ViewBuilder
     private var content: some View {
         #if os(iOS)
-        if !showsAffinityList, isFoldWorkList {
+        if usesFoldWorkListSurface {
             foldDetailLayout
         } else {
             singleSurface
@@ -501,7 +475,7 @@ struct LibrarySectionListView: View {
 
     private var headerTallyLine: String {
         LibraryShelfHeaderCopy.tallyLine(
-            visibleCount: visibleItems.count,
+            visibleCount: isSelecting ? selectableItems.count : visibleItems.count,
             totalCount: items.count,
             orderDescription: kind.orderDescription,
             arrangement: arrangement,
@@ -522,8 +496,60 @@ struct LibrarySectionListView: View {
         )
     }
 
+    private var showsListActionsInHeader: Bool {
+        usesFoldWorkListSurface && hasAnyContent && !isSelecting
+    }
+
+    private var sectionFilterButton: some View {
+        FilterButton(
+            filtersActive: filters.hasActiveFilters,
+            showingFilters: $showingFilters,
+            filterHelp: "Filter the works in this section",
+            onClearFilters: { filters = LibraryFilters() },
+            badgeCount: filters.summaryLabels(includesSort: false).count,
+            inactiveTint: showsListActionsInHeader ? accentInk : .primary
+        )
+    }
+
+    @ViewBuilder
+    private var sectionListMenuItems: some View {
+        if hideMature { MatureRevealToggle() }
+        if hasAnyContent {
+            Button {
+                isSelecting = true
+            } label: {
+                Label("Select", systemImage: "checklist")
+            }
+        }
+        if kind != .history { ListGridMenuPicker(arrangement: $arrangement) }
+    }
+
+    private var foldListHeaderActions: some View {
+        HStack(spacing: 4) {
+            sectionFilterButton.minimumHitTarget()
+            Menu {
+                Menu("Sort by", systemImage: "arrow.up.arrow.down") {
+                    LibrarySortPicker(sort: $filters.sort)
+                }
+                sectionListMenuItems
+            } label: {
+                Label("Sort and List Options", systemImage: "arrow.up.arrow.down")
+                    .labelStyle(.iconOnly)
+                    .imageScale(.large)
+            }
+            .tint(accentInk)
+            .minimumHitTarget()
+        }
+        .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder
     private var subjectHeader: some View {
-        SubjectPageFact(headerTallyLine)
+        if showsListActionsInHeader {
+            SubjectPageFact(text: headerTallyLine) { foldListHeaderActions }
+        } else {
+            SubjectPageFact(headerTallyLine)
+        }
     }
 
     private var subjectHeaderSection: some View {
@@ -543,7 +569,7 @@ struct LibrarySectionListView: View {
     }
 
     /// The Reading Now pills, or an active filter's chips. With neither the
-    /// rail would be an empty row: the toolbar Filter is the way in.
+    /// rail would be an empty row: the Filter button is the way in.
     private var hasFilterRailContent: Bool {
         kind == .readingNow || !filters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
     }
@@ -839,7 +865,7 @@ struct LibrarySectionListView: View {
             header: { subjectHeaderSection },
             offTimelineRow: { work, summary in
                 row(work, summary: summary).cardRow(
-                    isSelected: isSelecting && selection.contains(work.id),
+                    isSelected: isSelecting && selection.contains(work.id) && !isConcealed(work),
                     chrome: .plain
                 )
             }
@@ -962,9 +988,10 @@ struct LibrarySectionListView: View {
     ) -> some View {
         ForEach(group.workIDs, id: \.self) { id in
             if let work = byID[id] {
-                let isPreviewed = detailID == id && !isConcealed(work)
+                let concealed = isConcealed(work)
+                let isPreviewed = detailID == id && !concealed
                 row(work, summary: summaries[id], showsInlineDetail: detailID != nil, isPreviewed: isPreviewed).cardRow(
-                    isSelected: isSelecting ? selection.contains(id) : isPreviewed,
+                    isSelected: isSelecting ? selection.contains(id) && !concealed : isPreviewed,
                     chrome: .plain
                 )
             }
@@ -997,7 +1024,7 @@ struct LibrarySectionListView: View {
                         footer: gridCardFooter(for: work),
                         metadataStyle: kind == .downloaded ? .downloaded : .standard,
                         isSelecting: true,
-                        isSelected: selection.contains(work.id),
+                        isSelected: selection.contains(work.id) && !isConcealed(work),
                         onToggleSelection: { toggleSelection(work) }
                     )
                     .localWorkContextMenu(work: work)
@@ -1039,7 +1066,7 @@ struct LibrarySectionListView: View {
                     work: work,
                     openMode: .reader,
                     isSelecting: true,
-                    isSelected: selection.contains(work.id),
+                    isSelected: selection.contains(work.id) && !isConcealed(work),
                     onToggleSelection: { toggleSelection(work) },
                     presentation: .ledger,
                     showsFavoriteStar: showsShelfLedgerFacts,
@@ -1106,17 +1133,21 @@ struct LibrarySectionListView: View {
             }
             WorkRowSeparator()
         }
-        if concealed {
-            content
-        } else {
-            content.libraryWorkSwipeActions(
-                work,
-                kind: kind,
-                isFavoritesList: showsFavoriteWorks,
-                pendingDelete: $pendingDelete,
-                pendingRemoval: $pendingRemoval
-            )
+        Group {
+            if showsInlineDetail, !concealed {
+                content.accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(isPreviewed ? .isSelected : [])
+            } else {
+                content
+            }
         }
+        .libraryWorkSwipeActions(
+            work,
+            kind: kind,
+            isFavoritesList: showsFavoriteWorks,
+            pendingDelete: $pendingDelete,
+            pendingRemoval: $pendingRemoval
+        )
     }
 
     private func refreshSectionList() async {

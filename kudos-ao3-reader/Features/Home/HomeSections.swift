@@ -96,6 +96,11 @@ enum HomeReadingNowCount {
         let underHeader = max(0, total - 1)
         return (sectionCount: underHeader, visibleCount: min(underHeader, carouselLimit))
     }
+
+    /// The split dashboard names the whole Reading Now section, including Resume.
+    static func duoHeaderCount(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> Int {
+        works.count { !gate.isConcealed($0, enabled: hideMature) }
+    }
 }
 
 /// The count beside Home's Subscriptions header. Home loads only page 1, and AO3
@@ -129,6 +134,7 @@ enum HomeBoardCopy {
     static let alsoReadingTitle = "Also Reading"
     static let queuesTitle = "Queues"
     static let queuesActionTitle = "Organise"
+    static let duoQueuesActionTitle = "All Queues"
     static let pinnedCollectionCardLimit = 4
     static let subscriptionVisibleRowLimit = 4
 

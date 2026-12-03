@@ -857,11 +857,9 @@ struct SensitiveWorkRow: View {
             )
             selectingOrNavigating(for: row, title: work.title) {
                 if let onOpen {
-                    row.onTapGesture(perform: onOpen)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel(work.title)
-                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-                        .accessibilityAction { onOpen() }
+                    Button(action: onOpen) { row }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                 } else {
                     switch openMode {
                     case .detail:

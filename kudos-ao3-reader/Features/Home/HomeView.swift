@@ -691,20 +691,20 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let carouselWorks = Array(readingNow.dropFirst().prefix(HomeReadingNowCount.carouselLimit))
         let counts = HomeReadingNowCount.shelfCounts(total: readingNow.count)
         if !carouselWorks.isEmpty {
-            if ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize) {
-                alsoReadingAccessibilitySection(carouselWorks, counts: counts)
-            } else {
-                WorkCarouselSection(
-                    title: "Reading Now",
-                    hasItems: true,
-                    itemCount: counts.sectionCount,
-                    visibleCount: counts.visibleCount,
-                    onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
-                ) {
-                    readingNowCarouselCards(carouselWorks)
-                } emptyState: {
-                    EmptyView()
-                }
+            // AX sizes use the host's single-column fallback and its vertical rows.
+            let headerCount = HomeReadingNowCount.duoHeaderCount(readingNow, gate: gate, hideMature: hideMature)
+            // Overflow is based on the carousel alone; its preview never repeats Resume.
+            WorkCarouselSection(
+                title: HomeSectionKind.readingNow.title,
+                hasItems: true,
+                itemCount: counts.sectionCount,
+                countText: headerCount.formatted(),
+                visibleCount: counts.visibleCount,
+                onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
+            ) {
+                readingNowCarouselCards(carouselWorks)
+            } emptyState: {
+                EmptyView()
             }
         }
     }
@@ -943,7 +943,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
     private func readingQueuesSection(inFoldPane: Bool = false) -> some View {
         let title = inFoldPane ? "Reading Queues" : HomeBoardCopy.queuesTitle
-        let allQueuesTitle = inFoldPane ? "All Queues" : HomeBoardCopy.queuesActionTitle
+        let allQueuesTitle = inFoldPane ? HomeBoardCopy.duoQueuesActionTitle : HomeBoardCopy.queuesActionTitle
         let customQueues = readingQueues
             .filter(\.isUserQueue)
             .sorted { $0.sortOrder < $1.sortOrder }

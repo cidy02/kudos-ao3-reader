@@ -32,8 +32,12 @@ enum LibraryWorkSwipePrivacy {
 
     /// What a selection, Select All or bulk action may touch: never a concealed work.
     /// Callers re-run it when the action fires, so a relock after selecting still drops it.
-    static func actionableWorks(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> [SavedWork] {
-        works.filter { allowsRowActions(for: $0, gate: gate, hideMature: hideMature) }
+    static func actionableWorks(
+        _ works: [SavedWork], selectedIDs: Set<UUID>? = nil, gate: PrivacyGate, hideMature: Bool
+    ) -> [SavedWork] {
+        works.filter {
+            (selectedIDs?.contains($0.id) ?? true) && allowsRowActions(for: $0, gate: gate, hideMature: hideMature)
+        }
     }
 
     static func confirmableWork(
