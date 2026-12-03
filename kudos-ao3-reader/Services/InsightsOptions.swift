@@ -288,6 +288,8 @@ nonisolated struct InsightsOptions: Equatable, Sendable {
         let matchers = ExclusionMatchers(options: self, aliases: aliases)
 
         var excludedLiveWorkIDs: Set<UUID> = []
+        var excludedAO3WorkIDs: Set<Int> = []
+        var excludedSeriesParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
         var includedWorks: [SavedWork] = []
         includedWorks.reserveCapacity(works.count)
 
@@ -296,6 +298,12 @@ nonisolated struct InsightsOptions: Equatable, Sendable {
                 && matchers.excludedWorkIDs.contains(work.id.uuidString.lowercased())
             if isWorkIDExcluded || isExcluded(work: work, matchers: matchers, aliases: aliases) {
                 excludedLiveWorkIDs.insert(work.id)
+                if let ao3ID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) {
+                    excludedAO3WorkIDs.insert(ao3ID)
+                }
+                if let seriesID = work.ao3SeriesID, work.seriesPosition > 0 {
+                    excludedSeriesParts.insert(.init(seriesID: seriesID, position: work.seriesPosition))
+                }
                 continue
             }
             includedWorks.append(work)
@@ -308,10 +316,14 @@ nonisolated struct InsightsOptions: Equatable, Sendable {
             let workID = session.workID
             let isWorkIDExcluded = !matchers.excludedWorkIDs.isEmpty
                 && matchers.excludedWorkIDs.contains(workID.uuidString.lowercased())
-            if isWorkIDExcluded || excludedLiveWorkIDs.contains(workID) {
-                continue
-            }
-            if isExcluded(session: session, matchers: matchers, aliases: aliases) {
+            if isWorkIDExcluded || excludedLiveWorkIDs.contains(workID)
+                || isExcluded(session: session, matchers: matchers, aliases: aliases) {
+                if let ao3ID = session.ao3WorkID ?? WorkTags.ao3WorkID(from: session.sourceURL) {
+                    excludedAO3WorkIDs.insert(ao3ID)
+                }
+                if let seriesID = session.ao3SeriesID, session.seriesPosition > 0 {
+                    excludedSeriesParts.insert(.init(seriesID: seriesID, position: session.seriesPosition))
+                }
                 continue
             }
             includedWorkSessions.append(session)
@@ -336,7 +348,9 @@ nonisolated struct InsightsOptions: Equatable, Sendable {
         return InsightsFilteredData(
             works: includedWorks,
             sessions: filteredSessions,
-            historySessions: includedWorkSessions
+            historySessions: includedWorkSessions,
+            excludedAO3WorkIDs: excludedAO3WorkIDs,
+            excludedSeriesParts: excludedSeriesParts
         )
     }
 
@@ -403,15 +417,21 @@ nonisolated struct InsightsFilteredData {
     /// (`countRereads`) filtering — passed as `history:` to `wordsRead` so
     /// excluding `.listen` never inflates a following nil-start visual sitting.
     var historySessions: [ReadingSession]
+    var excludedAO3WorkIDs: Set<Int>
+    var excludedSeriesParts: Set<ReadingLibraryInsights.SeriesPartKey>
 
     init(
         works: [SavedWork],
         sessions: [ReadingSession],
-        historySessions: [ReadingSession]? = nil
+        historySessions: [ReadingSession]? = nil,
+        excludedAO3WorkIDs: Set<Int> = [],
+        excludedSeriesParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
     ) {
         self.works = works
         self.sessions = sessions
         self.historySessions = historySessions ?? sessions
+        self.excludedAO3WorkIDs = excludedAO3WorkIDs
+        self.excludedSeriesParts = excludedSeriesParts
     }
 }
 
@@ -639,8 +659,36 @@ nonisolated struct InsightsDiscreetMasker: Equatable, Sendable {
         var library: ReadingLibraryInsights?
         var stats: ReadingStatistics?
         var finishedWorks: [SavedWork]
+        var finishedCompletions: [ReadingInsights.FinishedCompletion] = []
         var works: [SavedWork]
         var sessions: [ReadingSession]
+    }
+
+    /// Standalone single-work masker used when `InsightsStoppedSheet` opens outside Insights
+    /// (from Work Detail or a context menu) while Discreet Mode is on.
+    static func forWork(
+        _ work: SavedWork,
+        aliases: TagAliasResolver = .empty
+    ) -> InsightsDiscreetMasker {
+        var builder = Builder(aliases: aliases)
+        builder.registerWork(id: work.id, title: work.title)
+        builder.registerAuthor(work.author)
+        work.verifiedAuthorIdentities.compactMap(\.username).forEach { builder.registerAuthor($0) }
+        if !work.seriesTitle.isEmpty { builder.registerSeries(work.seriesTitle) }
+        work.workFandoms.forEach { builder.registerFandom($0) }
+        work.workRelationships.forEach { builder.registerShip($0) }
+        work.workCharacters.forEach { builder.registerCharacter($0) }
+        let sortedStopChoices = Array(
+            Set(
+                (work.workWarnings + ReadingInsights.freeformTags(of: work))
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            )
+        ).sorted()
+        sortedStopChoices.forEach { builder.registerTag($0) }
+        (work.workFreeforms + work.workTags + work.workWarnings).forEach { builder.registerTag($0) }
+        if !work.stopTag.isEmpty { builder.registerTag(work.stopTag) }
+        return builder.build()
     }
 
     /// Builds a screen-wide masker seeded in visible card order, then falls back
@@ -651,7 +699,12 @@ nonisolated struct InsightsDiscreetMasker: Equatable, Sendable {
         aliases: TagAliasResolver = .empty
     ) -> InsightsDiscreetMasker {
         var builder = Builder(aliases: aliases)
-        registerOverview(seed.insights, finishedWorks: seed.finishedWorks, into: &builder)
+        registerOverview(
+            seed.insights,
+            finishedWorks: seed.finishedWorks,
+            finishedCompletions: seed.finishedCompletions,
+            into: &builder
+        )
         registerTaste(seed.taste, into: &builder)
         registerHabits(seed.habits, into: &builder)
         registerLibrary(seed.library, stats: seed.stats, into: &builder)
@@ -662,6 +715,7 @@ nonisolated struct InsightsDiscreetMasker: Equatable, Sendable {
     private static func registerOverview(
         _ insights: ReadingInsights,
         finishedWorks: [SavedWork],
+        finishedCompletions: [ReadingInsights.FinishedCompletion],
         into builder: inout Builder
     ) {
         for item in insights.fandomWordsShares where !item.isRemainder {
@@ -669,6 +723,10 @@ nonisolated struct InsightsDiscreetMasker: Equatable, Sendable {
         }
         for item in insights.byFandom where !item.isRemainder {
             builder.registerFandom(item.name)
+        }
+        for completion in finishedCompletions {
+            builder.registerWork(id: completion.workID, title: completion.title)
+            if !completion.fandom.isEmpty { builder.registerFandom(completion.fandom) }
         }
         for work in finishedWorks {
             builder.registerWork(id: work.id, title: work.title)
@@ -741,7 +799,23 @@ nonisolated struct InsightsDiscreetMasker: Equatable, Sendable {
         if let series = library?.longestFinishedSeries {
             builder.registerSeries(series.title)
         }
-        library?.authors.forEach { builder.registerAuthor($0.name) }
+        if let items = library?.drillDownItems[.nextPartWaiting] {
+            for item in items {
+                if case let .remoteNextPart(_, seriesTitle, _) = item, !seriesTitle.isEmpty {
+                    builder.registerSeries(seriesTitle)
+                }
+            }
+        }
+        library?.authors.forEach { author in
+            builder.registerAuthor(author.name)
+            for item in library?.drillDownItems[.author(author.name)] ?? [] {
+                if case let .historical(work) = item {
+                    builder.registerWork(id: work.workID, title: work.title)
+                    if !work.author.isEmpty { builder.registerAuthor(work.author) }
+                    if !work.fandom.isEmpty { builder.registerFandom(work.fandom) }
+                }
+            }
+        }
         stats?.topFandoms.forEach { builder.registerFandom($0.name) }
     }
 
