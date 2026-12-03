@@ -14,7 +14,9 @@ struct ReadingInsightsView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(PrivacyGate.self) private var gate
+    private var workPrivacy = WorkPresentationPrivacy()
     // The app-wide key (Settings, Home, Library); "hideMature" was never written, so the
     // gate here was always off.
     @AppStorage("hideMatureContent") private var hideMature = true
@@ -56,9 +58,7 @@ struct ReadingInsightsView: View {
     @State private var showingOptionsSheet: Bool = false
     @State private var showingHowCountedSheet: Bool = false
     @State private var stoppedWork: SavedWork?
-    @State private var finishedWorkIDs: [UUID] = []
     @State private var finishedCompletions: [ReadingInsights.FinishedCompletion] = []
-    @State private var finishedOn: [UUID: Date] = [:]
     @State private var discreetMasker: InsightsDiscreetMasker = .empty
     @State private var gatherRunner = InsightsGatherRunner<InsightsGatherOutput>()
     @State private var optionsRevision: Int = 0
@@ -239,7 +239,7 @@ struct ReadingInsightsView: View {
         }
         .onAppear {
             isOnScreen = true
-            now = Date()
+            refreshClock()
             if hasLoadedOnce { reload() }
         }
         .onDisappear {
@@ -290,19 +290,22 @@ struct ReadingInsightsView: View {
             )
         }
         .refreshable {
-            now = Date()
+            refreshClock()
             reload()
             await gatherRunner.waitForCurrent()
         }
-        .task(id: ReadingInsights.currentReadingDay(at: now, calendar: calendar)) {
+        .task(id: now) {
             let boundary = ReadingInsights.nextReadingDayBoundary(after: Date(), calendar: calendar)
             let delay = max(1, boundary.timeIntervalSinceNow)
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            now = Date()
+            refreshClock()
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            now = Date()
+            refreshClock()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshClock() }
         }
         .sheet(isPresented: $showingOptionsSheet) {
             InsightsOptionsSheet(
@@ -506,13 +509,20 @@ struct ReadingInsightsView: View {
 
     @ViewBuilder
     private var overviewContent: some View {
+        let worksByID = liveWorksByID
+        let includesHidden = screenScope == .combined
+        let visibleCompletions = InsightsRowPrivacy.visibleCompletions(
+            finishedCompletions, worksByID: worksByID, gate: gate, hideMature: hideMature,
+            mode: matureMode, includesHidden: includesHidden
+        )
         WordsReadHeroCard(
             insights: insights,
             periodName: periodTitle,
             previousPeriodName: previousPeriodShortName,
             hideReadingTime: hideReadingTime,
             totalDaysElapsed: totalDaysElapsedInPeriod,
-            palette: theme.scopePalette
+            palette: theme.scopePalette,
+            visibleFinishedCount: visibleCompletions.count
         )
 
         WordsPerDayCard(
@@ -558,22 +568,17 @@ struct ReadingInsightsView: View {
 
         LengthOfWhatYouReadCard(mix: insights.lengthMix)
 
-        let worksByID = Dictionary(libraryWorks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let visibleCompletions = finishedCompletions.filter {
-            !InsightsRowPrivacy.isHidden(
-                completion: $0, liveWork: worksByID[$0.workID],
-                gate: gate, hideMature: hideMature, mode: matureMode
-            )
-        }
         if !visibleCompletions.isEmpty {
             FinishedInPeriodSection(
-                completions: finishedCompletions,
+                completions: visibleCompletions,
                 worksByID: worksByID,
                 discreetMode: discreetMode,
                 discreetMasker: discreetMasker,
+                includesHidden: includesHidden,
                 seeAll: InsightsWorkListRoute(
                     title: "Finished",
-                    finishedCompletions: finishedCompletions
+                    finishedCompletions: visibleCompletions,
+                    includesHiddenCompletions: includesHidden
                 )
             )
         }
@@ -622,7 +627,7 @@ struct ReadingInsightsView: View {
 
     @ViewBuilder
     private func workListDestination(_ route: InsightsWorkListRoute) -> some View {
-        let byID = Dictionary(libraryWorks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = liveWorksByID
         if !route.finishedCompletions.isEmpty {
             // Finished's See All: the card's own completion rows, each with its finish day.
             ScrollView {
@@ -630,7 +635,8 @@ struct ReadingInsightsView: View {
                     completions: route.finishedCompletions,
                     worksByID: byID,
                     discreetMode: discreetMode,
-                    discreetMasker: discreetMasker
+                    discreetMasker: discreetMasker,
+                    includesHidden: route.includesHiddenCompletions
                 )
                 .padding(.horizontal, SubjectMetrics.gutter)
                 .padding(.vertical, 12)
@@ -645,6 +651,7 @@ struct ReadingInsightsView: View {
             InsightsWorkListView(
                 route: route,
                 worksByID: byID,
+                includesHidden: screenScope == .combined,
                 discreetMasker: discreetMasker
             )
         }
@@ -806,7 +813,7 @@ struct ReadingInsightsView: View {
                 )
             }
 
-            let worksByID = Dictionary(libraryWorks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let worksByID = liveWorksByID
             if HabitsRereadsCard.shouldShow(
                 rereads: habits.rereads,
                 rereadTimeShare: habits.rereadTimeShare,
@@ -856,6 +863,7 @@ struct ReadingInsightsView: View {
     @ViewBuilder
     private var libraryContent: some View {
         if let lib = libraryInsights, let stats = libraryStats {
+            let worksByID = liveWorksByID
             LibraryUnreadCard(
                 unreadWords: lib.unreadWords,
                 unreadCount: lib.unreadWorksCount,
@@ -868,17 +876,25 @@ struct ReadingInsightsView: View {
             LibraryWhereEverythingStandsCard(partition: lib.statuses, drillDownItems: lib.drillDownItems)
 
             if let candidate = lib.stillReadingCandidate,
-               let candidateWork = libraryWorks.first(where: { $0.id == candidate.id }) {
+               let candidateWork = libraryWorks.first(where: { $0.id == candidate.id }),
+               InsightsStoppedSheet.canOfferStoppedReading(for: candidateWork),
+               workPrivacy.allows(.work(CanonicalWork(local: candidateWork, remote: nil))) {
                 LibraryStillReadingCard(
                     candidate: candidate,
                     work: candidateWork,
                     discreetMode: discreetMode,
                     discreetMasker: discreetMasker,
                     onStillReading: {
+                        guard candidateWork.modelContext != nil, !candidateWork.isPendingDeletion,
+                              workPrivacy.allows(.work(CanonicalWork(local: candidateWork, remote: nil)))
+                        else { return }
                         WorkLifecycle.keepInProgress(candidateWork, in: context)
                         reload()
                     },
                     onStoppedReading: {
+                        guard InsightsStoppedSheet.canOfferStoppedReading(for: candidateWork),
+                              workPrivacy.allows(.work(CanonicalWork(local: candidateWork, remote: nil)))
+                        else { return }
                         stoppedWork = candidateWork
                     }
                 )
@@ -921,8 +937,11 @@ struct ReadingInsightsView: View {
                     started: lib.seriesStartedCount,
                     readToLast: lib.seriesReadToLastCount,
                     longestFinished: lib.longestFinishedSeries,
-                    nextWaiting: lib.seriesNextWaitingCount,
-                    nextWaitingItems: lib.drillDownItems[.nextPartWaiting] ?? [],
+                    nextWaitingItems: InsightsRowPrivacy.nextWaitingItems(
+                        lib.drillDownItems[.nextPartWaiting] ?? [], worksByID: worksByID,
+                        gate: gate, hideMature: hideMature, mode: matureMode,
+                        includesHidden: screenScope == .combined
+                    ),
                     discreetMode: discreetMode,
                     discreetMasker: discreetMasker
                 )
@@ -930,9 +949,14 @@ struct ReadingInsightsView: View {
 
             // Empty cards hide, as the board does (T-610); Bookmarked · Commented above stays,
             // since it explains data not recorded yet (D11).
-            if !lib.authors.isEmpty {
+            let namedAuthors = lib.authors.filter { author in
+                (lib.drillDownItems[.author(author.name)] ?? []).contains { item in
+                    InsightsRowPrivacy.canNameAuthorWork(item, worksByID: worksByID, gate: gate, hideMature: hideMature)
+                }
+            }
+            if !namedAuthors.isEmpty {
                 LibraryAuthorsCard(
-                    authors: lib.authors,
+                    authors: namedAuthors,
                     drillDownItems: lib.drillDownItems,
                     discreetMode: discreetMode,
                     discreetMasker: discreetMasker
@@ -993,9 +1017,23 @@ struct ReadingInsightsView: View {
         }
     }
 
+}
+
+extension ReadingInsightsView {
     // MARK: - Period Calculation & Navigation
 
     private var calendar: Calendar { .current }
+
+    private func refreshClock() {
+        let updatedNow = Date()
+        let previousDay = ReadingInsights.currentReadingDay(at: now, calendar: calendar)
+        let currentDay = ReadingInsights.currentReadingDay(at: updatedNow, calendar: calendar)
+        if currentDay != previousDay,
+           calendar.isDate(referenceDate, equalTo: previousDay, toGranularity: range.component) {
+            referenceDate = currentDay
+        }
+        now = updatedNow
+    }
 
     private var periodTitle: String {
         switch range {
@@ -1058,10 +1096,11 @@ struct ReadingInsightsView: View {
 
     // MARK: - Reload Data
 
-    private var finishedWorksInPeriod: [SavedWork] {
-        guard !finishedWorkIDs.isEmpty else { return [] }
-        let byID = Dictionary(libraryWorks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return finishedWorkIDs.compactMap { byID[$0] }
+    private var liveWorksByID: [UUID: SavedWork] {
+        Dictionary(
+            libraryWorks.lazy.filter { !$0.isPendingDeletion }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     private func clearMainDisplayState() {
@@ -1071,15 +1110,14 @@ struct ReadingInsightsView: View {
         chapterTiming = InsightsProvenance.ChapterTimingFigure()
         libraryInsights = nil
         libraryStats = nil
-        finishedWorkIDs = []
         finishedCompletions = []
-        finishedOn = [:]
         discreetMasker = .empty
     }
 
     /// - Parameter baseline: the digest snapshot a coalesced save refresh already took;
     ///   adopted as-is so that refresh walks the library once.
     private func reload(baseline: InsightsReloadDigest.Snapshot? = nil) {
+        refreshClock()
         if let digest = baseline.map({ reloadCoordinator.tracker.adopt($0) }) {
             libraryDigest = digest
         }
@@ -1094,8 +1132,6 @@ struct ReadingInsightsView: View {
         let activeScope = screenScope
         let hideMatureAtStart = hideMature
         let revealedAtStart = gate.revealAll
-        let currentNow = Date()
-        now = currentNow
         let request = InsightsGatherRequest(
             period: currentInterval,
             previousPeriod: previousInterval,
@@ -1107,7 +1143,7 @@ struct ReadingInsightsView: View {
             revealed: revealedAtStart,
             includesHiddenSection: hideMatureAtStart && revealedAtStart,
             computesDigest: baseline == nil,
-            now: currentNow
+            now: now
         )
         let container = context.container
         lastReloadKey = reloadKey
@@ -1144,9 +1180,7 @@ struct ReadingInsightsView: View {
                 chapterTiming = output.main.chapterTiming
                 libraryInsights = output.main.library
                 libraryStats = output.main.libraryStats
-                finishedWorkIDs = output.main.finishedWorkIDs
                 finishedCompletions = output.main.finishedCompletions
-                finishedOn = output.main.finishedOn
                 discreetMasker = output.main.discreetMasker
                 lastReloadKey = reloadKey
                 hasLoadedOnce = true

@@ -235,7 +235,7 @@ actor InsightsGatherActor {
         sessions: [ReadingSession],
         aliases: TagAliasResolver,
         seriesSnapshots: [SavedSeriesSnapshot],
-        softDeleted: (all: Set<UUID>, adult: Set<UUID>),
+        softDeleted: InsightsSoftDeletedWorks,
         request: InsightsGatherRequest
     ) -> InsightsGatherFigures {
         let selection = HomeReadingStats.insightsScope(
@@ -331,9 +331,8 @@ actor InsightsGatherActor {
         batchSize: Int,
         fetches: inout InsightsGatherFetchStatistics,
         afterBatch: (@Sendable () async -> Void)?
-    ) async throws -> (all: Set<UUID>, adult: Set<UUID>) {
-        var all: Set<UUID> = []
-        var adult: Set<UUID> = []
+    ) async throws -> InsightsSoftDeletedWorks {
+        var result = InsightsSoftDeletedWorks()
         var offset = 0
         while true {
             try Task.checkCancellation()
@@ -348,15 +347,14 @@ actor InsightsGatherActor {
             fetches.softDeletedWorksFetched += batch.count
             fetches.largestBatch = max(fetches.largestBatch, batch.count)
             for work in batch {
-                all.insert(work.id)
-                if work.isAdult { adult.insert(work.id) }
+                result.insert(work)
             }
             offset += batch.count
             if batch.count < batchSize { break }
             if let afterBatch { await afterBatch() }
             await Task.yield()
         }
-        return (all, adult)
+        return result
     }
 
     private func fetchSessions(

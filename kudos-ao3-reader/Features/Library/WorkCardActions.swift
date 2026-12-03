@@ -719,7 +719,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
 
                     if InsightsStoppedSheet.canOfferStoppedReading(for: work) {
                         Button {
-                            guard !isConcealed else { return }
+                            guard !isConcealed, InsightsStoppedSheet.canOfferStoppedReading(for: work) else { return }
                             showingStopped = true
                         } label: {
                             Label(InsightsStoppedSheet.menuTitle(for: work), systemImage: "xmark.circle")

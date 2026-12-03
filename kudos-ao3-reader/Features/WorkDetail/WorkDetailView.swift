@@ -286,6 +286,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         pendingDelete = nil
         confirmingRedundantRebuild = false
         showingAddTag = false
+        showingStopped = false
         workActions.clearBookmarkComposer()
         workActions.showingCommentsScreen = false
         seriesPreservationTask?.cancel()
@@ -813,7 +814,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                         localWorkMenuItems(includesQuickToggles: ao3WorkID != nil)
                         if let work = localWork, InsightsStoppedSheet.canOfferStoppedReading(for: work) {
                             Button {
-                                guard !isWorkConcealed else { return }
+                                guard !isWorkConcealed, InsightsStoppedSheet.canOfferStoppedReading(for: work)
+                                else { return }
                                 showingStopped = true
                             } label: {
                                 Label(InsightsStoppedSheet.menuTitle(for: work), systemImage: "xmark.circle")

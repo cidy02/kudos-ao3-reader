@@ -32,6 +32,7 @@ struct WordsPerDayChartTests {
 
         let year = DateInterval(start: date(1, month: 1), end: date(1, month: 12))
         #expect(ReadingInsights.chartDays(for: year, now: date(3).addingTimeInterval(5 * 3600), calendar: calendar) == nil)
+        #expect(ReadingInsights.chartDays(for: year, now: date(3, month: 1), calendar: calendar) == nil)
     }
 
     @Test func emptyDaysAreSlotsButNeverTheBiggestDay() {

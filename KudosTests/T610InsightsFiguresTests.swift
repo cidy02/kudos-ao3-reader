@@ -174,8 +174,18 @@ struct T610InsightsFiguresTests {
             let remoteSummary = InsightsRowPrivacy.remoteSummary(
                 ao3WorkID: 555, seriesTitle: "The Bath Letters", partNumber: 2, discreetMode: true, masker: masker
             )
+            #expect(remoteSummary.id == 555)
             #expect(gate.isBlurred(remoteSummary, enabled: true, mode: .hide))
             #expect(!remoteSummary.title.contains("The Bath Letters"))
+
+            work.rating = ""
+            #expect(!InsightsRowPrivacy.canNameAuthorWork(
+                .saved(work.id), worksByID: worksByID, gate: gate, hideMature: true
+            ))
+            #expect(InsightsRowPrivacy.isConcealedSnapshot(
+                workID: historical.workID, rating: "", ao3WorkID: nil, sourceURL: "",
+                gate: gate, hideMature: true, mode: .hide
+            ))
         }
     }
 
@@ -195,6 +205,15 @@ struct T610InsightsFiguresTests {
 
             let sheet = InsightsStoppedSheet(work: work) {}
             #expect(sheet.privacyTarget.concealedTarget(gate: gate, enabled: true) == nil)
+            var didWriteBeforeRelock = false
+            let savedBeforeRelock = InsightsStoppedSheet.performSaveIfAllowed(
+                work: work,
+                allowsPresentation: { sheet.privacyTarget.concealedTarget(gate: gate, enabled: true) == nil }
+            ) {
+                didWriteBeforeRelock = true
+            }
+            #expect(savedBeforeRelock)
+            #expect(didWriteBeforeRelock)
 
             // Account change or backgrounding clears the reveal while the sheet is open.
             gate.noteSignedInAccount("reader_two")
@@ -202,7 +221,8 @@ struct T610InsightsFiguresTests {
 
             var didWriteAfterRelock = false
             let savedAfterRelock = InsightsStoppedSheet.performSaveIfAllowed(
-                target: sheet.privacyTarget, gate: gate, hideMature: true
+                work: work,
+                allowsPresentation: { sheet.privacyTarget.concealedTarget(gate: gate, enabled: true) == nil }
             ) {
                 didWriteAfterRelock = true
             }
@@ -219,7 +239,8 @@ struct T610InsightsFiguresTests {
             #expect(syncedSheet.privacyTarget.concealedTarget(gate: gate, enabled: true) != nil)
             var didWriteAfterSync = false
             let savedAfterSync = InsightsStoppedSheet.performSaveIfAllowed(
-                target: syncedSheet.privacyTarget, gate: gate, hideMature: true
+                work: syncedWork,
+                allowsPresentation: { syncedSheet.privacyTarget.concealedTarget(gate: gate, enabled: true) == nil }
             ) {
                 didWriteAfterSync = true
             }
@@ -394,6 +415,20 @@ struct T610InsightsFiguresTests {
         #expect(gathered.finishedCompletions.map(\.workID) == [deletedID, returnedWork.id])
         #expect(gathered.finishedWorksInPeriod.map(\.id) == [returnedWork.id])
         #expect(gathered.finishedCompletions.first?.title == "Deleted Completion")
+
+        let gate = PrivacyGate()
+        let worksByID = [returnedWork.id: returnedWork]
+        let visible = InsightsRowPrivacy.visibleCompletions(
+            gathered.finishedCompletions, worksByID: worksByID, gate: gate,
+            hideMature: true, mode: .obscure, includesHidden: false
+        )
+        #expect(visible.map(\.workID) == [deletedID, returnedWork.id])
+        returnedWork.rating = "Explicit"
+        let afterRatingChange = InsightsRowPrivacy.visibleCompletions(
+            gathered.finishedCompletions, worksByID: worksByID, gate: gate,
+            hideMature: true, mode: .obscure, includesHidden: false
+        )
+        #expect(afterRatingChange.map(\.workID) == [deletedID])
     }
 
     // MARK: - P1 #5: Next Part Waiting Resolves Sequel & Excludes Hidden Sequel
@@ -479,6 +514,15 @@ struct T610InsightsFiguresTests {
         s4Part2Saved.isSaved = true
         context.insert(s4Part2Saved)
 
+        // An old local series position must not override the next part's cached AO3 ID.
+        let stalePart = SavedWork(title: "Wrong Part", author: "A")
+        stalePart.ao3WorkID = 403
+        stalePart.ao3SeriesID = 4
+        stalePart.seriesPosition = 2
+        stalePart.rating = "General Audiences"
+        stalePart.isSaved = true
+        context.insert(stalePart)
+
         try context.save()
 
         let snapshots = [
@@ -488,7 +532,7 @@ struct T610InsightsFiguresTests {
             SavedSeriesSnapshot(ao3SeriesID: 4, title: "Saved Sequel Series", partCount: 2, isComplete: true, wordCount: 25_000, partWorkIDs: [401, 402])
         ]
 
-        let allLiveWorks = [s1Part1, s3Part1, s3Part2Explicit, s4Part1, s4Part2Saved]
+        let allLiveWorks = [s1Part1, s3Part1, s3Part2Explicit, s4Part1, s4Part2Saved, stalePart]
         let mainScope = HomeReadingStats.insightsScope(
             .main, from: allLiveWorks, hideMature: true, revealed: false
         )
@@ -510,6 +554,34 @@ struct T610InsightsFiguresTests {
             .remoteNextPart(ao3WorkID: 202, seriesTitle: "Log Only Series", partNumber: 2),
             .saved(s4Part2Saved.id)
         ])
+
+        s3Part2Explicit.isPendingDeletion = true
+        try context.save()
+        let afterDeletion = ReadingLogService.gatherInsights(
+            for: oct, previousPeriod: nil,
+            scope: HomeReadingStats.insightsScope(.main, from: allLiveWorks, hideMature: true, revealed: false),
+            calendar: calendar, context: context, seriesSnapshots: snapshots, now: day(27)
+        )
+        #expect(afterDeletion.library.drillDownItems[.nextPartWaiting] == waitingItems)
+    }
+
+    @Test func openNextPartListUsesTheLiveSequelWhenSyncSavesIt() {
+        let remote = ReadingLibraryInsights.DrillDownItem.remoteNextPart(
+            ao3WorkID: 102, seriesTitle: "The Bath Letters", partNumber: 2
+        )
+        let gate = PrivacyGate()
+        func resolve(_ works: [UUID: SavedWork]) -> [ReadingLibraryInsights.DrillDownItem] {
+            InsightsRowPrivacy.nextWaitingItems(
+                [remote], worksByID: works, gate: gate, hideMature: true, mode: .hide, includesHidden: false
+            )
+        }
+        let sequel = SavedWork(title: "Part Two", author: "A", sourceURL: "https://archiveofourown.org/works/102")
+        let works = [sequel.id: sequel]
+        sequel.rating = "General Audiences"
+        #expect(resolve([:]) == [remote])
+        #expect(resolve(works) == [.saved(sequel.id)])
+        sequel.rating = "Explicit"
+        #expect(resolve(works).isEmpty)
     }
 
     // MARK: - P1 #6: Authors Drill-Down Includes Scoped Deleted Works
@@ -610,11 +682,18 @@ struct T610InsightsFiguresTests {
             #expect(InsightsRowPrivacy.isConcealed(
                 reread: reread, liveWork: work, gate: gate, hideMature: true, mode: .obscure
             ))
-            InsightsRowPrivacy.reveal(completion: completion, liveWork: work, gate: gate)
+            gate.reveal(work)
             #expect(!InsightsRowPrivacy.isConcealed(
                 completion: completion, liveWork: work, gate: gate, hideMature: true, mode: .obscure
             ))
             #expect(!InsightsRowPrivacy.isConcealed(
+                reread: reread, liveWork: work, gate: gate, hideMature: true, mode: .obscure
+            ))
+            gate.clearReveals()
+            #expect(InsightsRowPrivacy.isConcealed(
+                completion: completion, liveWork: work, gate: gate, hideMature: true, mode: .obscure
+            ))
+            #expect(InsightsRowPrivacy.isConcealed(
                 reread: reread, liveWork: work, gate: gate, hideMature: true, mode: .obscure
             ))
         }
@@ -679,10 +758,10 @@ struct T610InsightsFiguresTests {
         let fourFandomInsights = ReadingInsights.make(facts: facts, calendar: calendar)
         #expect(fourFandomInsights.distinctFandomCount == 4)
         #expect(fourFandomInsights.fandomWordsShares.count == 4)
-        #expect(!fourFandomInsights.fandomWordsShares.contains(where: \.isRemainder))
+        #expect(fourFandomInsights.fandomWordsShares.filter(\.isRemainder).isEmpty)
 
         // Add four more positive-word fandoms (8 named total) plus unattributed words:
-        // folded fandoms ("4 other fandoms") and unattributed ("Everything else") stay separate.
+        // Folded fandoms and words whose fandom is unknown stay separate.
         for (offset, name) in ["E", "F", "G", "H"].enumerated() {
             facts.append(fact(at: day(10 + offset), words: 500, fandom: name))
         }
@@ -691,7 +770,7 @@ struct T610InsightsFiguresTests {
         let eightFandomInsights = ReadingInsights.make(facts: facts, calendar: calendar)
         #expect(eightFandomInsights.distinctFandomCount == 8)
         #expect(eightFandomInsights.fandomWordsShares.map(\.name) == [
-            "D", "C", "B", "A", "4 other fandoms", ReadingInsights.remainderName
+            "D", "C", "B", "A", "4 other fandoms", "Fandom not recorded"
         ])
     }
 
@@ -764,7 +843,7 @@ struct T610InsightsFiguresTests {
 
     // MARK: - P2 #7 & Status Drill-Downs: WIP Freshness & Library Rows
 
-    @Test func multiChapterWIPWithoutDateUpdatedIsNotCheckedWhileSingleChapterUsesPublished() {
+    @Test func wipFreshnessRequiresAnAO3UpdateDateRegardlessOfChapterCount() {
         let updatedWIP = SavedWork(title: "Updated", author: "A")
         updatedWIP.isComplete = false
         updatedWIP.chapters = "5/10"
@@ -785,9 +864,9 @@ struct T610InsightsFiguresTests {
             now: day(27),
             calendar: calendar
         )
-        #expect(freshness.active == 2)
+        #expect(freshness.active == 1)
         #expect(freshness.dormant == 0)
-        #expect(freshness.notChecked == 1)
+        #expect(freshness.notChecked == 2)
         #expect(freshness.total == 3)
     }
 

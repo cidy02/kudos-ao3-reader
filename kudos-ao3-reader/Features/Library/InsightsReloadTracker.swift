@@ -182,10 +182,7 @@ nonisolated enum InsightsReloadDigest {
     }
 
     private static func wipFreshnessBucket(for work: SavedWork, now: Date, calendar: Calendar) -> Int {
-        let singleChapterFallback = work.postedChapterCount == 1
-            ? WorkStat.date(from: work.datePublished)
-            : nil
-        guard let updateDate = WorkStat.date(from: work.dateUpdated) ?? singleChapterFallback else {
+        guard let updateDate = WorkStat.date(from: work.dateUpdated) else {
             return 3
         }
         let days = calendar.dateComponents([.day], from: updateDate, to: now).day ?? 0
@@ -241,6 +238,7 @@ nonisolated enum InsightsReloadDigest {
         let digest: String
         let liveWorkSignatures: [UUID: UInt64]
         let softDeletedAdultFlags: [UUID: Bool]
+        let softDeletedRatings: [UUID: String]
     }
 
     #if DEBUG
@@ -264,6 +262,7 @@ nonisolated enum InsightsReloadDigest {
         private var liveSignatures: [UUID: UInt64] = [:]
         private var deletedBag = BagDigest()
         private var deletedFlags: [UUID: Bool] = [:]
+        private var deletedRatings: [UUID: String] = [:]
         private var sessionBag = BagDigest()
         private var aliasBag = BagDigest()
         private var seriesBag = BagDigest()
@@ -281,14 +280,28 @@ nonisolated enum InsightsReloadDigest {
             liveBag.add(sig)
         }
 
-        mutating func addSoftDeleted(_ softDeleted: (all: Set<UUID>, adult: Set<UUID>)) {
+        mutating func addSoftDeleted(_ softDeleted: InsightsSoftDeletedWorks) {
             deletedFlags.reserveCapacity(deletedFlags.count + softDeleted.all.count)
+            deletedRatings.merge(softDeleted.ratings) { _, current in current }
             for id in softDeleted.all {
                 let isAdult = softDeleted.adult.contains(id)
                 deletedFlags[id] = isAdult
                 var hasher = DeterministicHasher()
                 hasher.mix(id)
-                hasher.mix(isAdult)
+                hasher.mix(softDeleted.ratings[id] ?? "")
+                deletedBag.add(hasher.state)
+            }
+            for workID in softDeleted.adultAO3WorkIDs {
+                var hasher = DeterministicHasher()
+                hasher.mix("AO3 work")
+                hasher.mix(workID)
+                deletedBag.add(hasher.state)
+            }
+            for part in softDeleted.adultSeriesParts {
+                var hasher = DeterministicHasher()
+                hasher.mix("Series part")
+                hasher.mix(part.seriesID)
+                hasher.mix(part.position)
                 deletedBag.add(hasher.state)
             }
         }
@@ -313,7 +326,8 @@ nonisolated enum InsightsReloadDigest {
             return Snapshot(
                 digest: digest,
                 liveWorkSignatures: liveSignatures,
-                softDeletedAdultFlags: deletedFlags
+                softDeletedAdultFlags: deletedFlags,
+                softDeletedRatings: deletedRatings
             )
         }
     }
@@ -376,7 +390,7 @@ final class InsightsReloadTracker {
     }
 
     private var liveWorkSignatures: [UUID: UInt64] = [:]
-    private var softDeletedAdultFlags: [UUID: Bool] = [:]
+    private var softDeletedRatings: [UUID: String] = [:]
     private(set) var lastDigest: String = ""
     private var hasBaseline = false
 
@@ -394,7 +408,7 @@ final class InsightsReloadTracker {
             calendar: calendar
         )
         liveWorkSignatures = snap.liveWorkSignatures
-        softDeletedAdultFlags = snap.softDeletedAdultFlags
+        softDeletedRatings = snap.softDeletedRatings
         lastDigest = snap.digest
         hasBaseline = true
         return snap.digest
@@ -405,7 +419,7 @@ final class InsightsReloadTracker {
     @discardableResult
     func adopt(_ snapshot: InsightsReloadDigest.Snapshot) -> String {
         liveWorkSignatures = snapshot.liveWorkSignatures
-        softDeletedAdultFlags = snapshot.softDeletedAdultFlags
+        softDeletedRatings = snapshot.softDeletedRatings
         lastDigest = snapshot.digest
         hasBaseline = true
         return snapshot.digest
@@ -489,9 +503,9 @@ final class InsightsReloadTracker {
     private func workChangedInsights(_ work: SavedWork, now: Date, calendar: Calendar) -> Bool {
         if work.isPendingDeletion {
             return liveWorkSignatures[work.id] != nil
-                || softDeletedAdultFlags[work.id] != work.isAdult
+                || softDeletedRatings[work.id] != work.rating
         }
-        if softDeletedAdultFlags[work.id] != nil {
+        if softDeletedRatings[work.id] != nil {
             return true
         }
         guard let previous = liveWorkSignatures[work.id] else {

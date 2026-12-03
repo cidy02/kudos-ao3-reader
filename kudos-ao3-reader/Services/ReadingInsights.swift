@@ -239,7 +239,7 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
     static func make(
         facts: [ReadingSessionFacts],
         previousPeriodFacts: [ReadingSessionFacts] = [],
-        finishFacts: [ReadingSessionFacts]? = nil,
+        finishedWorkCount: Int? = nil,
         dayRange: DateInterval? = nil,
         calendar: Calendar = .current,
         aliases: TagAliasResolver = .empty
@@ -271,8 +271,9 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
         insights.previousPeriodWordsRead = previousWordFacts.isEmpty
             ? nil
             : previousWordFacts.reduce(0) { $0 + $1.wordsRead }
-        insights.fandomWordsShares = fandomWordsShares(from: facts, aliases: aliases)
-        insights.distinctFandomCount = distinctWordFandomCount(from: facts, aliases: aliases)
+        let fandomWords = fandomWordBreakdown(from: facts, aliases: aliases)
+        insights.fandomWordsShares = fandomWords.shares
+        insights.distinctFandomCount = fandomWords.namedCount
         insights.sittingsCount = mergedSittingDurations(of: facts).count
 
         // Owner review: include every work read in the period (both `.words` and
@@ -308,13 +309,16 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
         insights.listeningPlaybackRate = weightedRateSeconds > 0
             ? weightedRateSum / weightedRateSeconds
             : nil
-        insights.finishedWorksCount = Set((finishFacts ?? facts).filter(\.didFinish).map(\.workID)).count
+        insights.finishedWorksCount = finishedWorkCount ?? Set(facts.lazy.filter(\.didFinish).map(\.workID)).count
         insights.readingDaysCount = Set(facts.map { sittingTime(for: $0, calendar: calendar).day }).count
         // Days without reading are empty chart slots, never the biggest day.
         insights.biggestDay = insights.dailyWords.filter { $0.words > 0 }.max(by: { $0.words < $1.words })
         return insights
     }
 
+}
+
+nonisolated extension ReadingInsights {
     // MARK: The rules
 
     /// The hour at which one reading day ends and the next begins (04:00 local).
@@ -761,6 +765,7 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
         finishes: [ReadingSessionFacts],
         allFacts: [ReadingSessionFacts],
         works: [SavedWork],
+        historicalRatings: [UUID: String] = [:],
         in period: DateInterval? = nil,
         calendar: Calendar = .current,
         aliases: TagAliasResolver = .empty
@@ -793,7 +798,8 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
                 ?? rev.first(where: { !$0.fandom.isEmpty })?.fandom
                 ?? ""
             let wordCount = rev.first(where: { $0.wordCount > 0 })?.wordCount ?? fact.wordCount
-            let rating = rev.first(where: { !$0.rating.isEmpty })?.rating ?? fact.rating
+            let rating = historicalRatings[fact.workID]
+                ?? rev.first(where: { !$0.rating.isEmpty })?.rating ?? fact.rating
             let ao3ID = rev.compactMap(\.ao3WorkID).first
                 ?? rev.lazy.compactMap { WorkTags.ao3WorkID(from: $0.sourceURL) }.first
             let sourceURL = rev.first(where: { !$0.sourceURL.isEmpty })?.sourceURL ?? fact.sourceURL
@@ -821,21 +827,6 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
 
     static func otherFandomsCountLabel(_ count: Int) -> String {
         count > 0 ? "\(count) \(count == 1 ? "other fandom" : "other fandoms")" : remainderName
-    }
-
-    /// Named fandoms with positive words read, resolved as Where the Words Went attributes them (T-610).
-    static func distinctWordFandomCount(
-        from facts: [ReadingSessionFacts],
-        aliases: TagAliasResolver = .empty
-    ) -> Int {
-        var wordsByFandom: [String: Int] = [:]
-        for fact in facts where fact.wordUnit == .words && fact.wordsRead > 0 {
-            let fandom = aliases.resolve(fact.fandom, kind: .fandom)
-            if !fandom.isEmpty {
-                wordsByFandom[fandom, default: 0] += fact.wordsRead
-            }
-        }
-        return wordsByFandom.values.filter { $0 > 0 }.count
     }
 
     // MARK: Display
@@ -922,7 +913,7 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) ?? period.end
         let end = min(period.end, tomorrow)
         guard end > period.start else { return nil }
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: period.start), to: end).day ?? 0
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: period.start), to: period.end).day ?? 0
         return days <= 31 ? DateInterval(start: period.start, end: end) : nil
     }
 
@@ -1077,10 +1068,10 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
 
     /// Where the words went: primary fandom shares by positive word count (top 4 + folded fandoms,
     /// with unattributed words kept on their own remainder row).
-    static func fandomWordsShares(
+    private static func fandomWordBreakdown(
         from facts: [ReadingSessionFacts],
-        aliases: TagAliasResolver = .empty
-    ) -> [FandomWordsShare] {
+        aliases: TagAliasResolver
+    ) -> (shares: [FandomWordsShare], namedCount: Int) {
         var wordsMap: [String: Int] = [:]
         var worksMap: [String: Set<UUID>] = [:]
         var unattributedWords: Int = 0
@@ -1097,10 +1088,9 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
             }
         }
 
-        let totalPositiveWords = wordsMap.values.reduce(0, +) + unattributedWords
-        guard totalPositiveWords > 0 else { return [] }
-        let totalWords = max(1, totalPositiveWords)
-        let ranked = wordsMap.filter { $0.value > 0 }.sorted { lhs, rhs in
+        let totalWords = wordsMap.values.reduce(0, +) + unattributedWords
+        guard totalWords > 0 else { return ([], 0) }
+        let ranked = wordsMap.sorted { lhs, rhs in
             if lhs.value != rhs.value { return lhs.value > rhs.value }
             return lhs.key < rhs.key
         }
@@ -1136,7 +1126,7 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
         if unattributedWords > 0 {
             shares.append(
                 FandomWordsShare(
-                    name: remainderName,
+                    name: "Fandom not recorded",
                     words: unattributedWords,
                     worksCount: unattributedWorks.count,
                     share: Double(unattributedWords) / Double(totalWords),
@@ -1144,7 +1134,7 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
                 )
             )
         }
-        return shares
+        return (shares, ranked.count)
     }
 
     /// Romantic vs Platonic relationship detection.
@@ -1315,14 +1305,8 @@ nonisolated struct ReadingInsights: Equatable, Sendable {
     static func wipFreshness(works: [SavedWork], now: Date = Date(), calendar: Calendar = .current) -> WIPFreshness {
         var freshness = WIPFreshness()
         for work in works where !work.isComplete {
-            // A work whose AO3 update date was never fetched is "not checked", not dated by
-            // the last local edit or an old posting date (T-610; Insights-Data). Only a known
-            // single-chapter WIP (postedChapterCount == 1) falls back to datePublished.
-            let singleChapterPublished = work.postedChapterCount == 1
-                ? WorkStat.date(from: work.datePublished)
-                : nil
-            guard let updateDate = WorkStat.date(from: work.dateUpdated) ?? singleChapterPublished
-            else {
+            // An absent AO3 update date is "not checked" (T-610; Insights-Data).
+            guard let updateDate = WorkStat.date(from: work.dateUpdated) else {
                 freshness.notChecked += 1
                 continue
             }
@@ -2682,6 +2666,13 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         case author(String)
     }
 
+    private nonisolated struct AuthorEntry {
+        var sortDate: Date
+        var item: DrillDownItem
+        var words: Int
+        var finished: Bool
+    }
+
     static func == (lhs: ReadingLibraryInsights, rhs: ReadingLibraryInsights) -> Bool {
         lhs.unreadWords == rhs.unreadWords
             && lhs.unreadWorksCount == rhs.unreadWorksCount
@@ -2747,6 +2738,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         seriesSnapshots: [SavedSeriesSnapshot] = [],
         unavailableNextPartAO3IDs: Set<Int> = [],
         unavailableNextSeriesParts: Set<SeriesPartKey> = [],
+        historicalRatings: [UUID: String] = [:],
         periodInterval: DateInterval,
         periodMonths: Double = 1,
         calendar: Calendar = .current,
@@ -2963,8 +2955,10 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         for work in authorWorks {
             let started = work.hasStartedReading || work.isFinished
             let workFinished = work.isFinished || (finishCounts[work.id] ?? 0) > 0
-            if started, let ao3ID = work.ao3WorkID { readAO3WorkIDs.insert(ao3ID) }
-            if workFinished, let ao3ID = work.ao3WorkID { finishedAO3WorkIDs.insert(ao3ID) }
+            if let ao3ID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) {
+                if started { readAO3WorkIDs.insert(ao3ID) }
+                if workFinished { finishedAO3WorkIDs.insert(ao3ID) }
+            }
             guard started, let seriesID = work.ao3SeriesID else { continue }
             if readPartsBySeries[seriesID] == nil { readPartsBySeries[seriesID] = [] }
             if work.seriesPosition > 0 {
@@ -2982,7 +2976,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
             }
         }
         for fact in allFacts {
-            if let ao3ID = fact.ao3WorkID {
+            if let ao3ID = fact.ao3WorkID ?? WorkTags.ao3WorkID(from: fact.sourceURL) {
                 readAO3WorkIDs.insert(ao3ID)
                 if fact.didFinish { finishedAO3WorkIDs.insert(ao3ID) }
             }
@@ -2999,7 +2993,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
                 }
             }
         }
-        for (seriesID, snapshot) in seriesByID {
+        for (seriesID, snapshot) in seriesByID where snapshot.partWorkIDs.count == snapshot.effectivePartCount {
             for (index, partWorkID) in snapshot.partWorkIDs.enumerated() where partWorkID > 0 {
                 let position = index + 1
                 if readAO3WorkIDs.contains(partWorkID) {
@@ -3068,7 +3062,8 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
             }
             let snapshot = seriesByID[id]
             let nextWorkID: Int?
-            if let snapshot, snapshot.partWorkIDs.count >= nextPosition,
+            if let snapshot, snapshot.partWorkIDs.count == snapshot.effectivePartCount,
+               snapshot.partWorkIDs.count >= nextPosition,
                snapshot.partWorkIDs[nextPosition - 1] > 0 {
                 nextWorkID = snapshot.partWorkIDs[nextPosition - 1]
             } else {
@@ -3078,8 +3073,12 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
                readAO3WorkIDs.contains(nextWorkID) || unavailableNextPartAO3IDs.contains(nextWorkID) {
                 continue
             }
-            let localNext = authorWorks.first { $0.ao3SeriesID == id && $0.seriesPosition == nextPosition }
-                ?? nextWorkID.flatMap { scopedWorksByAO3ID[$0] }
+            let localNext: SavedWork?
+            if let nextWorkID {
+                localNext = scopedWorksByAO3ID[nextWorkID]
+            } else {
+                localNext = authorWorks.first { $0.ao3SeriesID == id && $0.seriesPosition == nextPosition }
+            }
             if let localNext {
                 guard !localNext.hasStartedReading && !localNext.isFinished else { continue }
                 nextWaitingItems.append(.saved(localNext.id))
@@ -3095,8 +3094,8 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
             }
         }
 
-        let wordsByWork = Dictionary(grouping: allFacts, by: \.workID)
-            .mapValues { $0.reduce(0) { $0 + ($1.wordUnit == .words ? $1.wordsRead : 0) } }
+        let factsByWork = Dictionary(grouping: allFacts, by: \.workID)
+        let wordsByWork = factsByWork.mapValues { $0.reduce(0) { $0 + ($1.wordUnit == .words ? $1.wordsRead : 0) } }
         var drillWorks: [DrillDown: [SavedWork]] = [:]
         for work in works {
             let status: DrillDown = switch work.insightsReadingStatus {
@@ -3113,8 +3112,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         drillWorks[.noLongerOnAO3] = goneWorks
         drillWorks[.favoritesWithoutKudos] = favoriteWithoutKudos
 
-        var authorTotals: [String: (works: Int, words: Int, finished: Int)] = [:]
-        var authorEntries: [String: [(sortDate: Date, item: DrillDownItem)]] = [:]
+        var authorEntries: [String: [AuthorEntry]] = [:]
         let liveWorkIDs = Set(authorWorks.map(\.id))
         for work in authorWorks where wordsByWork[work.id] != nil {
             let names = Set(work.verifiedAuthorIdentities.compactMap { identity -> String? in
@@ -3124,18 +3122,12 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
             })
             let sortDate = work.lastReadDate ?? work.dateAdded
             for name in names {
-                drillWorks[.author(name), default: []].append(work)
-                authorEntries[name, default: []].append((sortDate: sortDate, item: .saved(work.id)))
-                var total = authorTotals[name] ?? (works: 0, words: 0, finished: 0)
-                total.works += 1
-                total.words += wordsByWork[work.id] ?? 0
-                if work.isFinished { total.finished += 1 }
-                authorTotals[name] = total
+                authorEntries[name, default: []].append(AuthorEntry(
+                    sortDate: sortDate, item: .saved(work.id), words: wordsByWork[work.id] ?? 0, finished: work.isFinished
+                ))
             }
         }
-        let deletedFacts = allFacts.filter { !liveWorkIDs.contains($0.workID) }
-        let deletedByWork = Dictionary(grouping: deletedFacts, by: \.workID)
-        for (deletedID, sessions) in deletedByWork {
+        for (deletedID, sessions) in factsByWork where !liveWorkIDs.contains(deletedID) {
             // Only deleted AO3 works appear in Library -> Authors; deleted non-AO3 local
             // EPUBs have no AO3 account and must stay excluded just as they are while live.
             let isAO3Work = sessions.contains { (fact: ReadingSessionFacts) -> Bool in
@@ -3150,9 +3142,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
             guard !names.isEmpty else { continue }
             let ordered = sessions.sorted(by: ReadingInsights.sittingOrder)
             let rev = Array(ordered.reversed())
-            let words = sessions.reduce(0) { total, fact in
-                total + (fact.wordUnit == .words ? fact.wordsRead : 0)
-            }
+            let words = wordsByWork[deletedID] ?? 0
             let finished = sessions.contains(where: \.didFinish)
             let latestDate = ordered.map(ReadingInsights.finishTimestamp).max()
                 ?? ordered.last?.startedAt
@@ -3169,44 +3159,43 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
                 wordsRead: words,
                 isFinished: finished,
                 lastReadAt: latestDate,
-                rating: rev.first(where: { !$0.rating.isEmpty })?.rating ?? "",
+                rating: historicalRatings[deletedID] ?? rev.first(where: { !$0.rating.isEmpty })?.rating ?? "",
                 ao3WorkID: rev.compactMap(\.ao3WorkID).first
                     ?? rev.lazy.compactMap { WorkTags.ao3WorkID(from: $0.sourceURL) }.first,
                 sourceURL: rev.first(where: { !$0.sourceURL.isEmpty })?.sourceURL ?? ""
             )
             for name in names {
-                authorEntries[name, default: []].append((sortDate: latestDate, item: .historical(historical)))
-                var total = authorTotals[name] ?? (works: 0, words: 0, finished: 0)
-                total.works += 1
-                total.words += words
-                if finished { total.finished += 1 }
-                authorTotals[name] = total
+                authorEntries[name, default: []].append(AuthorEntry(
+                    sortDate: latestDate, item: .historical(historical), words: words, finished: finished
+                ))
             }
         }
-        var authors: [AuthorRow] = []
-        authors.reserveCapacity(authorTotals.count)
-        for (name, total) in authorTotals {
-            authors.append(AuthorRow(name: name, works: total.works, words: total.words, finished: total.finished))
-        }
-        authors.sort { (lhs: AuthorRow, rhs: AuthorRow) -> Bool in
+        let authors = authorEntries.map { name, entries in
+            AuthorRow(
+                name: name, works: entries.count, words: entries.reduce(0) { $0 + $1.words },
+                finished: entries.lazy.filter { $0.finished }.count
+            )
+        }.sorted { (lhs: AuthorRow, rhs: AuthorRow) -> Bool in
             if lhs.works != rhs.works { return lhs.works > rhs.works }
             return lhs.name < rhs.name
         }
 
-        var sortedDrillIDs = drillWorks.mapValues { (list: [SavedWork]) -> [UUID] in
-            list.sorted { ($0.lastReadDate ?? $0.dateAdded) > ($1.lastReadDate ?? $1.dateAdded) }.map(\.id)
+        var drillDownItems = drillWorks.mapValues { list in
+            list.sorted { ($0.lastReadDate ?? $0.dateAdded) > ($1.lastReadDate ?? $1.dateAdded) }
+                .map { DrillDownItem.saved($0.id) }
         }
-        sortedDrillIDs[.nextPartWaiting] = nextWaitingItems.compactMap { item in
-            if case .saved(let id) = item { return id }
-            return nil
-        }
-        var drillDownItems: [DrillDown: [DrillDownItem]] = sortedDrillIDs.mapValues { $0.map(DrillDownItem.saved) }
         drillDownItems[.nextPartWaiting] = nextWaitingItems
         for (name, entries) in authorEntries {
             drillDownItems[.author(name)] = entries.sorted { lhs, rhs in
                 if lhs.sortDate != rhs.sortDate { return lhs.sortDate > rhs.sortDate }
                 return lhs.item.id < rhs.item.id
             }.map(\.item)
+        }
+        let sortedDrillIDs = drillDownItems.mapValues { items in
+            items.compactMap { item -> UUID? in
+                if case .saved(let id) = item { return id }
+                return nil
+            }
         }
 
         return ReadingLibraryInsights(

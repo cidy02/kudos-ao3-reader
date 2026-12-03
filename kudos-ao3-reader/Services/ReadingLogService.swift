@@ -619,6 +619,9 @@ enum ReadingLogService {
         )
     }
 
+}
+
+extension ReadingLogService {
     // MARK: Queries
 
     static func saveAffectsSessions(_ notification: Notification) -> Bool {
@@ -1157,6 +1160,9 @@ enum ReadingLogService {
         }
     }
 
+}
+
+extension ReadingLogService {
     /// Everything artboard 1bi prints, for one period and the one before it.
     ///
     /// `period` is the window on screen; `previousPeriod` is what the delta is
@@ -1190,6 +1196,7 @@ enum ReadingLogService {
         var rawHistory: [ReadingSession] = []
         var unavailableNextPartAO3IDs: Set<Int> = []
         var unavailableNextSeriesParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
+        var softDeletedRatings: [UUID: String] = [:]
         var periodMonths: Double
         var calendar: Calendar
         var context: ModelContext
@@ -1215,11 +1222,13 @@ enum ReadingLogService {
         aliases: TagAliasResolver? = nil,
         rawSessions: [ReadingSession]? = nil,
         seriesSnapshots: [SavedSeriesSnapshot]? = nil,
-        softDeleted: (all: Set<UUID>, adult: Set<UUID>)? = nil,
+        softDeleted: InsightsSoftDeletedWorks? = nil,
         now: Date = Date()
     ) -> InsightsGatherResult {
         let rawHistory = rawSessions ?? ((try? context.fetch(FetchDescriptor<ReadingSession>())) ?? [])
-        let history = scope.sessions(rawHistory, in: context, preloadedSoftDeleted: softDeleted)
+        let deleted = softDeleted ?? HomeReadingStats.softDeletedWorkIDs(in: context)
+        let history = scope.sessions(rawHistory, preloadedSoftDeleted: deleted)
+        let excludesMature = scope.hideMature && (!scope.revealed || scope.scope == .main)
         return gatherInsightsCore(GatherRequest(
             period: period,
             previousPeriod: previousPeriod,
@@ -1227,8 +1236,11 @@ enum ReadingLogService {
             readingWorks: scope.readingWorks,
             history: history,
             rawHistory: rawHistory,
-            unavailableNextPartAO3IDs: scope.hiddenAO3WorkIDs,
-            unavailableNextSeriesParts: scope.hiddenSeriesParts,
+            unavailableNextPartAO3IDs: excludesMature
+                ? scope.hiddenAO3WorkIDs.union(deleted.adultAO3WorkIDs) : scope.hiddenAO3WorkIDs,
+            unavailableNextSeriesParts: excludesMature
+                ? scope.hiddenSeriesParts.union(deleted.adultSeriesParts) : scope.hiddenSeriesParts,
+            softDeletedRatings: deleted.ratings,
             periodMonths: periodMonths,
             calendar: calendar,
             context: context,
@@ -1296,11 +1308,36 @@ enum ReadingLogService {
         )
         let periods = insightsPeriods(from: allFacts, sessions: filtered.sessions, request: req)
         let periodFacts = periods.current
+        let liveIDs = Set(req.readingWorks.map(\.id))
+        var historicalRatings = req.softDeletedRatings
+        var unavailableAO3IDs = req.unavailableNextPartAO3IDs.union(filtered.excludedAO3WorkIDs)
+        var unavailableSeriesParts = req.unavailableNextSeriesParts.union(filtered.excludedSeriesParts)
+        for session in req.rawHistory {
+            if let ao3ID = session.ao3WorkID ?? WorkTags.ao3WorkID(from: session.sourceURL) {
+                unavailableAO3IDs.insert(ao3ID)
+            }
+            if let seriesID = session.ao3SeriesID, session.seriesPosition > 0 {
+                unavailableSeriesParts.insert(.init(seriesID: seriesID, position: session.seriesPosition))
+            }
+            // Keep a cover on deleted history after relock whenever the scope treats it as adult.
+            if !liveIDs.contains(session.workID), historicalRatings[session.workID] == nil,
+               MatureContentRating.isAdult(session.rating) {
+                historicalRatings[session.workID] = session.rating
+            }
+        }
+        let finishedCompletions = ReadingInsights.finishedCompletions(
+            finishes: periods.finishes,
+            allFacts: allFacts,
+            works: filtered.works,
+            historicalRatings: historicalRatings,
+            calendar: req.calendar,
+            aliases: resolvedAliases
+        )
 
         let figures = ReadingInsights.make(
             facts: periodFacts,
             previousPeriodFacts: periods.previous,
-            finishFacts: periods.finishes,
+            finishedWorkCount: finishedCompletions.count,
             dayRange: ReadingInsights.chartDays(for: req.period, now: req.now, calendar: req.calendar),
             calendar: req.calendar,
             aliases: resolvedAliases
@@ -1324,16 +1361,6 @@ enum ReadingLogService {
             sessions: periods.sessions,
             paceHistorySessions: periods.paceHistory
         )
-        var unavailableAO3IDs = req.unavailableNextPartAO3IDs.union(filtered.excludedAO3WorkIDs)
-        var unavailableSeriesParts = req.unavailableNextSeriesParts.union(filtered.excludedSeriesParts)
-        for session in req.rawHistory {
-            if let ao3ID = session.ao3WorkID ?? WorkTags.ao3WorkID(from: session.sourceURL) {
-                unavailableAO3IDs.insert(ao3ID)
-            }
-            if let seriesID = session.ao3SeriesID, session.seriesPosition > 0 {
-                unavailableSeriesParts.insert(.init(seriesID: seriesID, position: session.seriesPosition))
-            }
-        }
         let library = ReadingLibraryInsights.make(
             works: libraryWorks,
             readingWorks: filtered.works,
@@ -1342,6 +1369,7 @@ enum ReadingLogService {
             seriesSnapshots: req.seriesSnapshots ?? SavedSeriesStore.snapshots(in: req.context),
             unavailableNextPartAO3IDs: unavailableAO3IDs,
             unavailableNextSeriesParts: unavailableSeriesParts,
+            historicalRatings: historicalRatings,
             periodInterval: req.period,
             periodMonths: req.periodMonths,
             calendar: req.calendar,
@@ -1353,15 +1381,6 @@ enum ReadingLogService {
         let libraryStats = ReadingStatistics(
             works: libraryWorks,
             now: req.now,
-            calendar: req.calendar,
-            aliases: resolvedAliases
-        )
-        // Newest finish first, each with the reading day it finished (T-610), retaining
-        // works later marked Still Reading and historical completions whose copy was deleted.
-        let finishedCompletions = ReadingInsights.finishedCompletions(
-            finishes: periods.finishes,
-            allFacts: allFacts,
-            works: filtered.works,
             calendar: req.calendar,
             aliases: resolvedAliases
         )
@@ -1475,12 +1494,12 @@ enum ReadingLogService {
         let previous = previousPeriod.map { interval in
             allFacts.filter { ReadingInsights.isInPeriod($0, period: interval, calendar: calendar) }
         } ?? []
-        let finishes = allFacts.filter {
+        let finishes = allFacts.lazy.filter {
             ReadingInsights.isFinishInPeriod($0, period: period, calendar: calendar)
         }
         return ReadingInsights.make(
             facts: current, previousPeriodFacts: previous,
-            finishFacts: finishes,
+            finishedWorkCount: Set(finishes.map(\.workID)).count,
             dayRange: ReadingInsights.chartDays(for: period, calendar: calendar),
             calendar: calendar,
             aliases: resolvedAliases
