@@ -19,7 +19,8 @@ final class ConcealedWorkSweepFixture {
     // A common prefix detects truncation, and the suffixes detect a line break
     // or a rendering of just part of one field (for example, a chart label).
     static let markers = [
-        "ZZQ Concealed", "7731", "7732", "7733", "7734", "7735", "7736", "7737", "58,267", "58267"
+        "ZZQ Concealed", "7731", "7732", "7733", "7734", "7735", "7736", "7737",
+        "58,267", "58267", "2025-10-28", "28 Oct 2025", "Oct 28, 2025"
     ]
 
     let gate = PrivacyGate()
@@ -75,38 +76,15 @@ final class ConcealedWorkSweepFixture {
         guard let defaults = UserDefaults(suiteName: defaultsName) else { throw FixtureError.defaults }
         self.defaults = defaults
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(sessionID, isDirectory: true)
-        epubURL = screen.needsReader || screen == .export || screen == .exportShare ? work.fileURL : nil
+        // Reading Now and Downloaded use the same file-existence predicate as
+        // the reader. A metadata-only work never reaches those shelves.
+        epubURL = hasLocal && screen != .restoreReader ? work.fileURL : nil
 
         auth = Self.makeAuth()
         inbox = try Self.makeInbox(screen: screen, summary: summary)
         defaults.set(true, forKey: "hideMatureContent")
         defaults.set(MaturePrivacyMode.obscure.rawValue, forKey: "matureContentMode")
-        work.ao3WorkID = isLinked ? id : nil
-        work.rating = Self.rating
-        work.workFandoms = [Self.fandom]
-        work.workFreeforms = [Self.tag]
-        work.workTags = [Self.fandom, Self.tag]
-        work.workTagsFetched = true
-        // Render the cached work. Opening a fixture must never fetch metadata from AO3.
-        work.lastTagRefreshAttemptAt = .now
-        work.language = summary.language
-        work.chapters = summary.chapters
-        work.wordCount = summary.words ?? 0
-        work.seriesTitle = Self.series
-        work.seriesPosition = 2
-        work.chapterWordCounts = [work.wordCount]
-        work.isSaved = true
-        work.isFavorite = true
-        work.lastReadDate = .now
-        work.readiumLocator = """
-        {"href":"OEBPS/chapter-1.xhtml","type":"application/xhtml+xml",
-        "title":"\(Self.chapter)","locations":{"totalProgression":0.25}}
-        """
-        if screen == .recentlyDeleted {
-            work.isPendingDeletion = true
-            work.deletedAt = .now
-            work.permanentDeletionScheduledAt = .now.addingTimeInterval(86_400)
-        }
+        configureSavedWork(for: screen)
         let context = container.mainContext
         if hasLocal {
             context.insert(work)
@@ -141,6 +119,57 @@ final class ConcealedWorkSweepFixture {
             )
             try data.write(to: epubURL, options: .atomic)
         }
+    }
+
+    private func configureSavedWork(for screen: ConcealedWorkSweepScreen) {
+        work.ao3WorkID = isLinked ? remote.id : nil
+        work.rating = Self.rating
+        work.workFandoms = [Self.fandom]
+        work.workFreeforms = [Self.tag]
+        work.workTags = [Self.fandom, Self.tag]
+        work.workTagsFetched = true
+        // Render the cached work. Opening a fixture must never fetch metadata from AO3.
+        work.lastTagRefreshAttemptAt = .now
+        work.language = remote.language
+        work.chapters = remote.chapters
+        work.wordCount = remote.words ?? 0
+        work.dateUpdated = remote.dateUpdated
+        work.seriesTitle = Self.series
+        work.seriesPosition = 2
+        work.chapterWordCounts = [work.wordCount]
+        work.isSaved = true
+        work.isFavorite = true
+        work.isFinished = screen == .finished
+        if screen == .newChapters {
+            work.chapters = "2/3"
+            work.knownChapterCount = 1
+        }
+        work.lastReadDate = .now
+        work.readiumLocator = """
+        {"href":"OEBPS/chapter-1.xhtml","type":"application/xhtml+xml",
+        "title":"\(Self.chapter)","locations":{"totalProgression":0.25}}
+        """
+        if screen == .recentlyDeleted {
+            work.isPendingDeletion = true
+            work.deletedAt = .now
+            work.permanentDeletionScheduledAt = .now.addingTimeInterval(86_400)
+        }
+    }
+
+    func forbiddenText(for screen: ConcealedWorkSweepScreen) -> [String] {
+        // With one member the collection or queue total identifies that
+        // work's reading time, even while the row is covered.
+        let estimate: String?
+        switch screen {
+        case .collection:
+            estimate = ReadingQueueFacts.readingTimeEstimate(wordCount: work.wordCount)
+        case .queue:
+            estimate = ReadingQueueFacts.remainingMinutes(for: [work])
+                .flatMap { ReadingQueueFacts.readingTimeEstimate(minutes: $0) }
+        default:
+            estimate = nil
+        }
+        return Self.markers + [estimate].compactMap { $0 }
     }
 
     private static func makeAuth() -> AO3AuthService {
@@ -187,10 +216,13 @@ final class ConcealedWorkSweepFixture {
 
     func prepare(_ screen: ConcealedWorkSweepScreen) async throws {
         switch screen {
+        case .tagWorks:
+            await auth.restoreSession()
+            try #require(auth.status == .signedOut)
         case .comments, .commentsSheet, .commentsChapterPicker, .studioComment:
             await auth.login(username: "privacy-sweep-fixture", password: "fixture")
             try #require(auth.isLoggedIn)
-            #expect((try? auth.authenticatedRequest(for: remote.workURL)) == nil)
+            try #require((try? auth.authenticatedRequest(for: remote.workURL)) == nil)
             if screen == .studioComment {
                 await inbox.refresh(auth: auth)
                 try #require(inbox.items.contains { $0.id == 9001 && $0.workID == remote.id })
@@ -232,6 +264,11 @@ final class ConcealedWorkSweepFixture {
             .modelContainer(container)
             .defaultAppStorage(defaults)
             .preferredColorScheme(.light))
+    }
+
+    var tagListingURL: URL {
+        remote.workURL.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("tags").appendingPathComponent("privacy-test-tag").appendingPathComponent("works")
     }
 
     var commentsContext: AO3CommentsWorkContext { .init(remote: remote) }
@@ -322,7 +359,9 @@ final class ConcealedWorkSweepFixture {
             workTitle: Self.title, chapterNumber: 1, chapterTitle: .constant(Self.chapter),
             summary: .constant(Self.summary), notesBefore: .constant(""), notesAfter: .constant(""),
             content: .constant(Self.summary), recoveryTarget: "privacy-sweep-\(directory.lastPathComponent)",
-            ao3Actions: .init(ao3WorkID: remote.id, ao3ChapterID: remote.id + 1, isPosted: true, workRating: Self.rating),
+            ao3Actions: .init(
+                ao3WorkID: remote.id, ao3ChapterID: remote.id + 1, isPosted: true, workRating: Self.rating
+            ),
             manuscriptRating: Self.rating, documentStore: WritingDocumentStore(root: directory)
         )
     }

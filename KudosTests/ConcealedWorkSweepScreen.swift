@@ -6,9 +6,10 @@ import SwiftUI
 /// Production roots for the work routes in DemoLibrary and the presentations in
 /// T-600. Load fixture data directly so these arguments work in a plain test host.
 enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
-    case home, library, readingNow, history, favorites, recentlyDeleted
+    case home, homeReadingNow, newChapters, library, readingNow, finished, downloaded, wantToRead
+    case history, favorites, recentlyDeleted
     case queue, queueSortNew, collection, collectionReorder, insights
-    case localSearch, remoteResultsRow, remoteCover, waiting, newToYou
+    case localSearch, tagWorks, remoteResultsRow, remoteCover, waiting, following, newToYou
     case localDetails, pairedDetails, remoteDetails, linkedWork, myCopy
     case reader, linkedReader, restoreReader, remoteReader
     case readerContents, readerDisplay, readerFind
@@ -24,12 +25,12 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
 
     var origin: Origin {
         switch self {
-        case .remoteDetails, .remoteResultsRow, .remoteCover, .newToYou, .waiting,
+        case .remoteDetails, .tagWorks, .remoteResultsRow, .remoteCover, .newToYou, .waiting, .following,
              .readerResponse, .comments, .commentsSheet, .commentsChapterPicker, .commentThread,
              .commentComposer, .commentFormatting,
              .bookmarkComposer, .studioComment:
             .remote
-        case .pairedDetails, .linkedWork, .linkedReader, .remoteReader, .workEdit, .chapterList,
+        case .newChapters, .pairedDetails, .linkedWork, .linkedReader, .remoteReader, .workEdit, .chapterList,
              .chapterEdit, .editTags, .editTagValues, .orphan, .seriesReorder, .seriesRemove, .studioDetails,
              .studioFiles, .studioStoryNote, .studioEditor, .studioNotes, .studioPostChapter, .studioPostDraft,
              .studioChapterPreview, .studioDraftPreview:
@@ -59,8 +60,9 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
 
     var hasCoverPlaceholder: Bool {
         switch self {
-        case .home, .library, .readingNow, .history, .favorites, .recentlyDeleted, .queue, .queueSortNew,
-             .collection, .localSearch, .remoteResultsRow, .remoteCover, .waiting, .newToYou, .insights: false
+        case .home, .homeReadingNow, .newChapters, .library, .readingNow, .finished, .downloaded, .wantToRead,
+             .history, .favorites, .recentlyDeleted, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
+             .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights: false
         default: true
         }
     }
@@ -95,6 +97,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         }
     }
 
+    var opensNestedSheet: Bool { self != .editTagValues && !controls.isEmpty }
+
     var controls: [String] {
         switch self {
         case .commentsChapterPicker: ["Browse comments by chapter"]
@@ -115,10 +119,20 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         switch self {
         case .home:
             AnyView(HomeView())
+        case .homeReadingNow:
+            push(HomeSectionListView(kind: .readingNow))
+        case .newChapters:
+            push(HomeSectionListView(kind: .recentlyUpdated))
         case .library:
             AnyView(LibraryView())
         case .readingNow:
             push(LibrarySectionListView(kind: .readingNow))
+        case .finished:
+            push(LibrarySectionListView(kind: .finished))
+        case .downloaded:
+            push(LibrarySectionListView(kind: .downloaded))
+        case .wantToRead:
+            push(LibrarySectionListView(kind: .savedForLater))
         case .history:
             push(LibrarySectionListView(kind: .history))
         case .favorites:
@@ -143,12 +157,19 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
                 query: "privacy fixture", matches: .init(works: [fixture.work]), works: [fixture.work],
                 isSelecting: .constant(false), selection: .constant([]), onSearchAO3: {}, onSearchFandom: { _ in }
             ))
+        case .tagWorks:
+            push(TagWorksView(
+                request: .init(url: fixture.tagListingURL, title: "Privacy test tag"),
+                preloadedPage: .init(works: [fixture.remote], currentPage: 1, totalPages: 1)
+            ))
         case .remoteResultsRow:
             push(List { EnrichingAO3WorkRow(work: fixture.remote) })
         case .remoteCover:
             push(CanonicalWorkCoverCard(entry: CanonicalWork(local: nil, remote: fixture.remote)))
         case .waiting:
             push(WaitingListView(updates: [fixture.update], mailSince: nil, unverifiedCount: 0))
+        case .following:
+            push(FollowingListView(works: [fixture.remote], unfollowed: .constant([])))
         case .newToYou:
             push(NewToYouCardsView(cards: [.init(preview: fixture.remote, source: .author("Privacy test source"))]))
         case .localDetails, .pairedDetails, .myCopy:
@@ -185,7 +206,9 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .export, .exportShare:
             AnyView(WorkEPUBExportSheet(works: [fixture.work]))
         case .stoppedReading:
-            AnyView(InsightsStoppedSheet(work: fixture.work, discreetMode: false, discreetMasker: .empty, onChanged: {}))
+            AnyView(InsightsStoppedSheet(
+                work: fixture.work, discreetMode: false, discreetMasker: .empty, onChanged: {}
+            ))
         case .readerResponse:
             AnyView(QualityResponseSheet(work: fixture.remote))
         case .bookmarkComposer:
@@ -193,9 +216,13 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .workEdit:
             push(WorkEditView(form: fixture.workForm))
         case .chapterList:
-            push(WritingChaptersView(workID: fixture.remote.id, workTitle: fixture.remote.title, workRating: fixture.remote.rating))
+            push(WritingChaptersView(
+                workID: fixture.remote.id, workTitle: fixture.remote.title, workRating: fixture.remote.rating
+            ))
         case .chapterEdit:
-            push(AddChapterView(form: fixture.chapterForm, workTitle: fixture.remote.title, workRating: fixture.remote.rating))
+            push(AddChapterView(
+                form: fixture.chapterForm, workTitle: fixture.remote.title, workRating: fixture.remote.rating
+            ))
         case .editTags, .editTagValues:
             push(EditTagsView(form: fixture.tagsForm, workTitle: fixture.remote.title))
         case .orphan:

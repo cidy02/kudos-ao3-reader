@@ -1,5 +1,6 @@
 #if os(iOS)
 
+import Accessibility
 import SwiftUI
 import Testing
 import UIKit
@@ -30,18 +31,21 @@ struct ConcealedWorkSweepTests {
         if screen.hasCoverPlaceholder {
             #expect(initiallyCovered.contains("Hidden mature work"), "\(screen) never showed the privacy cover")
         }
-        check(initiallyCovered, screen: screen, phase: "initially concealed")
+        let forbiddenText = fixture.forbiddenText(for: screen)
+        check(initiallyCovered, for: forbiddenText, screen: screen, phase: "initially concealed")
 
         fixture.reveal()
         #expect(fixture.gate.hasActiveReveals)
         for control in screen.controls {
             let activated = try await host.activate(control)
-            try #require(activated, "\(screen) could not reach the \(control) control")
+            #expect(activated, "\(screen) could not reach the \(control) control")
+            if !activated { break }
         }
         let opened = try await host.read(
-            until: screen.revealedText, attempts: screen.needsReader || !screen.controls.isEmpty ? 12 : 3
+            until: screen.revealedText, attempts: screen.needsReader || !screen.controls.isEmpty ? 12 : 3,
+            minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : 0
         )
-        if !screen.controls.isEmpty, screen != .editTagValues {
+        if screen.opensNestedSheet {
             #expect(opened.sheetDepth > initiallyCovered.sheetDepth, "\(screen) did not present its nested sheet")
         }
         #expect(opened.contains(screen.revealedText), "\(screen) never exposed its fixture after reveal")
@@ -56,7 +60,7 @@ struct ConcealedWorkSweepTests {
         if screen.hasCoverPlaceholder {
             #expect(relocked.contains("Hidden mature work"), "\(screen) never showed the cover after lock")
         }
-        check(relocked, screen: screen, phase: "relocked")
+        check(relocked, for: forbiddenText, screen: screen, phase: "relocked")
     }
 
     // Positive controls for the scanner. The drawn Text is absent from accessibility,
@@ -67,6 +71,9 @@ struct ConcealedWorkSweepTests {
             Text("ZZQ Painted Text 7741")
                 .font(.title2)
                 .accessibilityHidden(true)
+            UILabelProbe()
+                .frame(height: 35)
+                .accessibilityHidden(true)
             Text("VoiceOver control")
                 .accessibilityLabel("ZZQ Spoken Label 7742")
                 .accessibilityValue("ZZQ Spoken Value 7743")
@@ -76,21 +83,34 @@ struct ConcealedWorkSweepTests {
 
         let surface = try await host.read()
         #expect(surface.paint.contains { $0.contains("Painted Text") })
+        #expect(surface.labels.contains("ZZQ UIKit Label 7745"))
         #expect(surface.accessibility.contains("ZZQ Spoken Label 7742"))
         #expect(surface.accessibility.contains("ZZQ Spoken Value 7743"))
         #expect(surface.accessibility.contains("ZZQ Spoken Hint 7744"))
     }
 
-    private func check(_ surface: SweepSurface, screen: ConcealedWorkSweepScreen, phase: String) {
+    private func check(
+        _ surface: SweepSurface, for forbiddenText: [String], screen: ConcealedWorkSweepScreen, phase: String
+    ) {
         for (channel, strings) in surface.channels {
             let leaked = strings.filter { text in
-                ConcealedWorkSweepFixture.markers.contains { marker in
+                forbiddenText.contains { marker in
                     SweepSurface.matches(marker, in: text)
                 }
             }
             #expect(leaked.isEmpty, "\(screen) [\(phase)] \(channel) exposed \(leaked)")
         }
     }
+}
+
+private struct UILabelProbe: UIViewRepresentable {
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.text = "ZZQ UIKit Label 7745"
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {}
 }
 
 private struct SweepSurface {
@@ -133,17 +153,7 @@ private struct SweepSurface {
         guard visited.insert(ObjectIdentifier(object)).inserted, !object.accessibilityElementsHidden else { return }
         if let view = object as? UIView, view.isHidden || view.alpha == 0 { return }
 
-        for text in [object.accessibilityLabel, object.accessibilityValue, object.accessibilityHint,
-                     object.accessibilityAttributedLabel?.string, object.accessibilityAttributedValue?.string,
-                     object.accessibilityAttributedHint?.string].compactMap({ $0 }) {
-            accessibility.insert(text)
-        }
-        if object.accessibilityTraits.contains(.button), let title = object.accessibilityLabel {
-            buttons[title, default: []].append(object)
-        }
-        for action in object.accessibilityCustomActions ?? [] {
-            accessibility.insert(action.name)
-        }
+        collectAccessibilityStrings(from: object)
         // A combined element owns its spoken strings. Its UIKit implementation may
         // also retain decorative child views that VoiceOver never visits.
         guard !object.isAccessibilityElement else { return }
@@ -164,6 +174,27 @@ private struct SweepSurface {
             for child in view.subviews { visitAccessibility(child, visited: &visited) }
         }
     }
+    private mutating func collectAccessibilityStrings(from object: NSObject) {
+        for text in [object.accessibilityLabel, object.accessibilityValue, object.accessibilityHint,
+                     object.accessibilityAttributedLabel?.string, object.accessibilityAttributedValue?.string,
+                     object.accessibilityAttributedHint?.string].compactMap({ $0 }) {
+            accessibility.insert(text)
+        }
+        if object.accessibilityTraits.contains(.button), let title = object.accessibilityLabel {
+            buttons[title, default: []].append(object)
+        }
+        for action in object.accessibilityCustomActions ?? [] {
+            accessibility.insert(action.name)
+        }
+        if let provider = object as? AXCustomContentProvider {
+            let content = (provider.accessibilityCustomContentBlock ?? nil)?()
+                ?? provider.accessibilityCustomContent ?? []
+            for item in content {
+                accessibility.insert(item.label)
+                accessibility.insert(item.value)
+            }
+        }
+    }
 }
 
 @MainActor
@@ -173,9 +204,9 @@ private final class SweepWindow {
     private let animationsWereEnabled: Bool
 
     init(root: AnyView) throws {
-        let scene = try #require(UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { scene in scene.windows.contains(where: \.isKeyWindow) })
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let foreground = scenes.first { $0.windows.contains(where: \.isKeyWindow) }
+        let scene = try #require(foreground ?? scenes.first)
         previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
         animationsWereEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
@@ -235,7 +266,9 @@ private final class SweepWindow {
         return (view, depth)
     }
 
-    func read(until expected: String? = nil, attempts: Int = 1) async throws -> SweepSurface {
+    func read(
+        until expected: String? = nil, attempts: Int = 1, minimumSheetDepth: Int = 0
+    ) async throws -> SweepSurface {
         var surface = SweepSurface()
         for _ in 0..<attempts {
             // SwiftUI presentation, AX and Core Animation commit on the run loop.
@@ -263,7 +296,7 @@ private final class SweepWindow {
             try VNImageRequestHandler(cgImage: rendered).perform([request])
             surface.paint = Set((request.results ?? []).compactMap { $0.topCandidates(1).first?.string })
 
-            if expected.map(surface.contains) ?? true { break }
+            if depth >= minimumSheetDepth, expected.map(surface.contains) ?? true { break }
         }
         return surface
     }
