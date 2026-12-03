@@ -162,7 +162,7 @@ private struct SweepSurface {
     }
 
     mutating func visitAccessibility(_ object: NSObject, visited: inout Set<ObjectIdentifier>) {
-        let hidesElements = object.accessibilityElementsHiddenBlock?() ?? object.accessibilityElementsHidden
+        let hidesElements = object.axBlock(Selector(("accessibilityElementsHiddenBlock"))) { $0.accessibilityElementsHiddenBlock }?() ?? object.accessibilityElementsHidden
         guard visited.insert(ObjectIdentifier(object)).inserted, !hidesElements else { return }
         if let view = object as? UIView, view.isHidden || view.alpha == 0 { return }
 
@@ -177,7 +177,7 @@ private struct SweepSurface {
 
     private func accessibilityChildren(of object: NSObject) -> [NSObject] {
         // UIKit accepts both dynamic containers and providers backed by blocks.
-        let elements = (object.accessibilityElementsBlock?() ?? object.accessibilityElements ?? [])
+        let elements = (object.axBlock(Selector(("accessibilityElementsBlock"))) { $0.accessibilityElementsBlock }?() ?? object.accessibilityElements ?? [])
             .compactMap { $0 as? NSObject }
         if !elements.isEmpty { return elements }
 
@@ -194,17 +194,17 @@ private struct SweepSurface {
     }
 
     private mutating func collectAccessibilityStrings(from object: NSObject) {
-        let label = object.accessibilityLabelBlock?() ?? object.accessibilityLabel
-        let value = object.accessibilityValueBlock?() ?? object.accessibilityValue
-        let hint = object.accessibilityHintBlock?() ?? object.accessibilityHint
-        let attributedLabel = object.accessibilityAttributedLabelBlock?() ?? object.accessibilityAttributedLabel
-        let attributedValue = object.accessibilityAttributedValueBlock?() ?? object.accessibilityAttributedValue
-        let attributedHint = object.accessibilityAttributedHintBlock?() ?? object.accessibilityAttributedHint
+        let label = object.axBlock(Selector(("accessibilityLabelBlock"))) { $0.accessibilityLabelBlock }?() ?? object.accessibilityLabel
+        let value = object.axBlock(Selector(("accessibilityValueBlock"))) { $0.accessibilityValueBlock }?() ?? object.accessibilityValue
+        let hint = object.axBlock(Selector(("accessibilityHintBlock"))) { $0.accessibilityHintBlock }?() ?? object.accessibilityHint
+        let attributedLabel = object.axBlock(Selector(("accessibilityAttributedLabelBlock"))) { $0.accessibilityAttributedLabelBlock }?() ?? object.accessibilityAttributedLabel
+        let attributedValue = object.axBlock(Selector(("accessibilityAttributedValueBlock"))) { $0.accessibilityAttributedValueBlock }?() ?? object.accessibilityAttributedValue
+        let attributedHint = object.axBlock(Selector(("accessibilityAttributedHintBlock"))) { $0.accessibilityAttributedHintBlock }?() ?? object.accessibilityAttributedHint
         for text in [label, value, hint, attributedLabel?.string, attributedValue?.string,
                      attributedHint?.string].compactMap({ $0 }) {
             accessibility.insert(text)
         }
-        let traits = object.accessibilityTraitsBlock?() ?? object.accessibilityTraits
+        let traits = object.axBlock(Selector(("accessibilityTraitsBlock"))) { $0.accessibilityTraitsBlock }?() ?? object.accessibilityTraits
         if traits.contains(.button), let title = label, !traits.contains(.notEnabled) {
             buttons[title, default: []].append(object)
         }
@@ -257,7 +257,7 @@ private final class SweepWindow {
                 SweepSurface.matches(title, in: label)
             }
             for button in matching.values.joined() {
-                if button.accessibilityActivateBlock?() ?? button.accessibilityActivate() { return true }
+                if button.axBlock(Selector(("accessibilityActivateBlock"))) { $0.accessibilityActivateBlock }?() ?? button.accessibilityActivate() { return true }
                 if let control = button as? UIControl, control.isEnabled,
                    control.allControlEvents.contains(.primaryActionTriggered) {
                     control.sendActions(for: .primaryActionTriggered)
@@ -411,3 +411,12 @@ private final class SweepWindow {
 }
 
 #endif
+
+private extension NSObject {
+    /// Reads a block-backed accessibility property only from an object that answers its getter: iOS 27's UIWindow
+    /// doesn't implement `accessibilityElementsHiddenBlock`, and asking it threw an uncaught exception that killed the
+    /// test process (gate out/t616/g2).
+    func axBlock<B>(_ getter: Selector, _ read: (NSObject) -> B?) -> B? {
+        responds(to: getter) ? read(self) : nil
+    }
+}
