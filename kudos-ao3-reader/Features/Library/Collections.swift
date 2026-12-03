@@ -131,8 +131,13 @@ struct CollectionDetailView: View {
     }
 
     private var knownTotalWordCount: Int? {
-        guard !works.isEmpty, works.allSatisfy({ $0.wordCount > 0 }) else { return nil }
-        return works.reduce(0) { $0 + $1.wordCount }
+        let members = works
+        // Withhold the total when even one member is concealed. In a
+        // one-work collection the estimate would describe that work directly.
+        guard !members.isEmpty, members.allSatisfy({
+            $0.wordCount > 0 && !gate.isConcealed($0, enabled: hideMature)
+        }) else { return nil }
+        return members.reduce(0) { $0 + $1.wordCount }
     }
 
     private var tallyLine: String {
