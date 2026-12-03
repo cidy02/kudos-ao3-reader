@@ -118,6 +118,30 @@ struct CommentsHeaderLayoutTests {
         #expect(sub == nil)
     }
 
+    /// The Comments screen's cover, decided by the shared boundary since T-600 (it replaced
+    /// `CommentsHeaderLayout.isWorkConcealed`): the same cases, through the target Comments builds.
+    @MainActor
+    @Test func matureWorkConcealment() {
+        func target(_ rating: String) -> WorkPrivacyTarget {
+            var remote = AO3WorkSummary.subscription(id: 9_100, title: "Remote", authors: [])
+            remote.rating = rating
+            return .work(CanonicalWork(local: nil, remote: remote))
+        }
+        let gate = PrivacyGate()
+        #expect(target("Mature").concealedTarget(gate: gate, enabled: true) != nil)
+        #expect(target("Explicit").concealedTarget(gate: gate, enabled: true) != nil)
+        #expect(target("General Audiences").concealedTarget(gate: gate, enabled: true) == nil)
+        #expect(target("Teen And Up Audiences").concealedTarget(gate: gate, enabled: true) == nil)
+        #expect(target("Mature").concealedTarget(gate: gate, enabled: false) == nil)
+        // A rating not known yet counts as covered (house rule since T-600; it was uncovered before).
+        #expect(target("").concealedTarget(gate: gate, enabled: true) != nil)
+        let key = "requireBiometricToReveal", previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(false, forKey: key)   // reveal would otherwise ask for Face ID
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        target("Mature").reveal(using: gate)
+        #expect(target("Mature").concealedTarget(gate: gate, enabled: true) == nil)
+    }
+
     @Test func shortChapterLabelUsesBoardForm() {
         #expect(CommentsHeaderLayout.shortChapterLabel("Chapter 7") == "Ch 7")
         #expect(CommentsHeaderLayout.shortChapterLabel("Chapter 12: The Flats") == "Ch 12")
