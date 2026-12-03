@@ -1,5 +1,14 @@
 import Foundation
+import Testing
 @testable import Kudos
+
+extension Trait where Self == ConditionTrait {
+    /// Runs a test only when Scripts/test-casefold-fonts.sh has mounted the case-sensitive volume; the plain
+    /// gate has no such volume, so these tests show as skipped there instead of failing on every run.
+    static var caseSensitiveFontVolume: Self {
+        .enabled(if: CaseSensitiveFontTestVolume.isMounted, "needs the volume Scripts/test-casefold-fonts.sh mounts")
+    }
+}
 
 /// A mounted APFS test volume supplied by Scripts/test-casefold-fonts.sh.
 ///
@@ -9,7 +18,16 @@ import Foundation
 /// case variants before routing production restore code through it.
 @MainActor
 enum CaseSensitiveFontTestVolume {
-    private static let sentinelName = ".kudos-case-sensitive-fonts"
+    nonisolated private static let sentinelName = ".kudos-case-sensitive-fonts"
+
+    nonisolated static var isMounted: Bool {
+        FileManager.default.fileExists(atPath: mountedDirectory.appendingPathComponent(sentinelName).path)
+    }
+
+    nonisolated private static var mountedDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("KudosCaseSensitiveFonts", isDirectory: true)
+    }
 
     static func withFontsDirectory<T>(
         _ operation: () async throws -> T
@@ -30,14 +48,7 @@ enum CaseSensitiveFontTestVolume {
     }
 
     private static func requiredMountedDirectory() throws -> URL {
-        let applicationSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        )[0]
-        let directory = applicationSupport.appendingPathComponent(
-            "KudosCaseSensitiveFonts",
-            isDirectory: true
-        )
+        let directory = mountedDirectory
         guard FileManager.default.fileExists(
             atPath: directory.appendingPathComponent(sentinelName).path
         ) else {

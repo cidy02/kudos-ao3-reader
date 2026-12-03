@@ -93,7 +93,11 @@ struct KokoroCastDiscoveryTests {
         let names = KokoroCastDiscovery.recognisedNames(
             in: "Sarah Connor walked to London with Michael."
         )
-        #expect(names.contains("Sarah Connor") || names.contains("Sarah"))
+        // Known issue: the iOS 27 simulator's tagger returns no names here (it failed every gate since 2026-11).
+        // If it starts passing, this reports an unexpected pass: remove the wrapper. T-615 checks a real phone.
+        withKnownIssue("NLTagger finds no names on the iOS 27 simulator (T-615)") {
+            #expect(names.contains("Sarah Connor") || names.contains("Sarah"))
+        }
     }
 
     /// The defect this pins, and why every other test here missed it.
