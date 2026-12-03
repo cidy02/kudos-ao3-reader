@@ -50,6 +50,45 @@ struct ReaderEndOfWorkTests {
         #expect(ReaderEndOfWorkFacts.subtitle(durationSeconds: 0, isFinished: false) == nil)
     }
 
+    /// Reader-End: "Read in 1 h 20 min over 3 evenings · moved to Finished" (T-627).
+    @Test func subtitleSaysOverHowManyEveningsOnceTheReadingSpansTwoDays() {
+        #expect(
+            ReaderEndOfWorkFacts.subtitle(durationSeconds: 4800, isFinished: true, readingDays: 3)
+            == "Read in 1 h 20 min over 3 evenings · moved to Finished"
+        )
+        #expect(
+            ReaderEndOfWorkFacts.subtitle(durationSeconds: 4800, isFinished: false, readingDays: 2)
+            == "Read in 1 h 20 min over 2 evenings"
+        )
+        // One day is not "over 1 evening".
+        #expect(
+            ReaderEndOfWorkFacts.subtitle(durationSeconds: 4800, isFinished: false, readingDays: 1)
+            == "Read in 1 h 20 min"
+        )
+        // No logged time: no count of evenings either.
+        #expect(ReaderEndOfWorkFacts.subtitle(durationSeconds: 0, isFinished: true, readingDays: 3) == "Moved to Finished")
+    }
+
+    @Test func readingDaysCountDistinctCalendarDaysAndToday() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let day = 86_400.0
+        let monday = Date(timeIntervalSince1970: 1_764_547_200) // 2025-12-01 00:00 UTC
+        let sessions = [
+            monday.addingTimeInterval(20 * 3600),
+            monday.addingTimeInterval(22 * 3600), // same evening
+            monday.addingTimeInterval(day + 21 * 3600)
+        ]
+        // Read today too: three days.
+        let wednesday = monday.addingTimeInterval(2 * day + 19 * 3600)
+        #expect(ReaderEndOfWorkFacts.readingDayCount(sessionStarts: sessions, now: wednesday, calendar: calendar) == 3)
+        // Today already logged: still two.
+        let tuesday = monday.addingTimeInterval(day + 23 * 3600)
+        #expect(ReaderEndOfWorkFacts.readingDayCount(sessionStarts: sessions, now: tuesday, calendar: calendar) == 2)
+        // Nothing saved yet: the open sitting is one day.
+        #expect(ReaderEndOfWorkFacts.readingDayCount(sessionStarts: [], now: tuesday, calendar: calendar) == 1)
+    }
+
     @Test func readingTimeEstimateCalculatesEstimatedTime() {
         // 10,000 words / 200 = 50 min
         #expect(ReaderEndOfWorkFacts.readingTimeEstimate(wordCount: 10000) == "about 50 min")

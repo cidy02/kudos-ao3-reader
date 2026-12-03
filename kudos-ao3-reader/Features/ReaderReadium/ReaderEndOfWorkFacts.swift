@@ -45,17 +45,30 @@ enum ReaderEndOfWorkFacts {
     }
 
     /// Subtitle under the title on the End of Work screen, or nil when there is nothing to say.
-    /// Logged time and finished: "Read in 1 h 20 min · moved to Finished"
-    /// Logged time only: "Read in 1 h 20 min"
+    /// Logged time and finished: "Read in 1 h 20 min over 3 evenings · moved to Finished"
+    /// Logged time only: "Read in 1 h 20 min" (the board's "over N evenings" needs two days or more)
     /// Finished with no logged time: "Moved to Finished"
-    static func subtitle(durationSeconds: Double, isFinished: Bool) -> String? {
-        let read = durationString(seconds: durationSeconds).map { "Read in \($0)" }
+    static func subtitle(durationSeconds: Double, isFinished: Bool, readingDays: Int = 0) -> String? {
+        let over = readingDays > 1 ? " over \(readingDays) evenings" : ""
+        let read = durationString(seconds: durationSeconds).map { "Read in \($0)\(over)" }
         switch (read, isFinished) {
         case let (read?, true): return "\(read) · moved to Finished"
         case let (read?, false): return read
         case (nil, true): return "Moved to Finished"
         case (nil, false): return nil
         }
+    }
+
+    /// Calendar days this work was read on, from its `ReadingSession` rows. Today counts: the
+    /// reader is at the end now, and the open session may not be saved yet.
+    static func readingDayCount(sessionStarts: [Date], now: Date, calendar: Calendar) -> Int {
+        Set((sessionStarts + [now]).map { calendar.startOfDay(for: $0) }).count
+    }
+
+    static func readingDayCount(of workID: UUID, in context: ModelContext, now: Date = Date()) -> Int {
+        let descriptor = FetchDescriptor<ReadingSession>(predicate: #Predicate { $0.workID == workID })
+        let starts = ((try? context.fetch(descriptor)) ?? []).map(\.startedAt)
+        return readingDayCount(sessionStarts: starts, now: now, calendar: .current)
     }
 
     /// Reading time estimate for a work: "about 50 min" or "about 1 h 20 min".

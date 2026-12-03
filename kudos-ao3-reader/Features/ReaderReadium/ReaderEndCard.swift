@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The end of a work (board 34, T-496).
 ///
-/// Complete: "The End", the title, "Read in 1 h 20 min · moved to Finished" (when finished),
+/// Complete: "The End", the title, "Read in 1 h 20 min over 3 evenings · moved to Finished" (when finished),
 /// Give Kudos (with a given state), Comment, Bookmark, then "Up next in <queue>" with Start.
 /// WIP: "You're caught up", the title, "Read in 1 h 20 min", Give Kudos, Comment, Bookmark.
 struct ReaderEndCard: View {
@@ -11,6 +11,8 @@ struct ReaderEndCard: View {
     var isComplete: Bool = true
     /// Logged reading time, computed once by the reader on arrival (never fetched in `body`).
     var durationSeconds: Double = 0
+    /// Days the work was read on ("over 3 evenings"), counted with the duration.
+    var readingDays: Int = 0
     var isFinished: Bool = false
     /// Kudos and Comment exist only for a work that has an AO3 page.
     var showsAO3Actions: Bool = true
@@ -105,7 +107,8 @@ struct ReaderEndCard: View {
 
             if let subtitle = ReaderEndOfWorkFacts.subtitle(
                 durationSeconds: durationSeconds,
-                isFinished: isFinished
+                isFinished: isFinished,
+                readingDays: readingDays
             ) {
                 Text(subtitle)
                     .font(.footnote)
