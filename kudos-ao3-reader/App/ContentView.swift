@@ -54,6 +54,7 @@ struct ContentView: View {
     @State private var dismissedSyncFolderOnboardingThisSession = false
     /// Shake-to-report bug reporter (also reachable from Settings → About).
     @State private var showingBugReport = false
+    @State private var bugReportOpenedFromShake = false
     /// Set by the "New Idea" App Intent (Shortcuts, Spotlight, Siri, Action button).
     @State private var newIdeaRequest = NewIdeaRequest.shared
     #if DEBUG
@@ -105,7 +106,12 @@ struct ContentView: View {
             .sheet(isPresented: $showingDebugLogin) { DebugLoginView() }
             .task { if DebugLaunchRoute.opensLogin { showingDebugLogin = true } }
             // `-KudosDebugRoute bugreport`: the shake-to-report sheet, for side-by-side shots.
-            .task { if DebugLaunchRoute.value == "bugreport" { showingBugReport = true } }
+            .task {
+                if DebugLaunchRoute.value == "bugreport" {
+                    bugReportOpenedFromShake = true
+                    showingBugReport = true
+                }
+            }
             // `-KudosDebugRoute newidea`: the New Idea sheet the App Intent opens (T-576e), for screenshots.
             .task { if DebugLaunchRoute.value == "newidea" { NewIdeaRequest.shared.request() } }
             #if os(iOS)
@@ -252,6 +258,7 @@ struct ContentView: View {
                 // Grab the screen now, before the report sheet covers it.
                 bugReportScreenshot = ScreenshotCapture.captureKeyWindow()
                 #endif
+                bugReportOpenedFromShake = true
                 showingBugReport = true
             }
             .newIdeaSheetPresenter(request: newIdeaRequest, theme: theme)
@@ -285,23 +292,18 @@ struct ContentView: View {
                     .environment(theme)
                     .accentTint(theme.effectiveTint, on: theme.appTheme)
             }
-            .fullScreenCover(isPresented: syncFolderOnboardingPresented) {
-                SyncFolderOnboardingView(onFinished: { dismissedSyncFolderOnboardingThisSession = true })
-                    .environment(theme)
-                    .accentTint(theme.effectiveTint, on: theme.appTheme)
-            }
         #else
             .sheet(isPresented: onboardingPresented) {
                 WelcomeView(onContinue: { hasCompletedOnboarding = true })
                     .environment(theme)
                     .accentTint(theme.effectiveTint, on: theme.appTheme)
             }
+        #endif
             .sheet(isPresented: syncFolderOnboardingPresented) {
                 SyncFolderOnboardingView(onFinished: { dismissedSyncFolderOnboardingThisSession = true })
                     .environment(theme)
                     .accentTint(theme.effectiveTint, on: theme.appTheme)
             }
-        #endif
     }
 
     /// The sheets an AO3 link or a shake opens from anywhere, presented by whichever is on top: the
@@ -348,13 +350,18 @@ struct ContentView: View {
                     )
                 }
             }
-            .sheet(isPresented: hosted($showingBugReport, isHost)) {
+            .sheet(isPresented: hosted($showingBugReport, isHost), onDismiss: {
+                bugReportOpenedFromShake = false
                 #if os(iOS)
-                BugReportView(screenshot: bugReportScreenshot)
+                bugReportScreenshot = nil
+                #endif
+            }) {
+                #if os(iOS)
+                BugReportView(openedFromShake: bugReportOpenedFromShake, screenshot: bugReportScreenshot)
                     .environment(theme)
                     .accentTint(theme.effectiveTint, on: theme.appTheme)
                 #else
-                BugReportView()
+                BugReportView(openedFromShake: bugReportOpenedFromShake)
                     .environment(theme)
                     .accentTint(theme.effectiveTint, on: theme.appTheme)
                 #endif
@@ -422,6 +429,7 @@ struct ContentView: View {
                 if DebugLaunchRoute.pageRoute == "welcome" { return false }
                 #endif
                 return hasCompletedOnboarding
+                    && whatsNewEntries.isEmpty
                     && !hasConfiguredSyncFolder
                     && !FolderSyncService.snapshot().isConnected
                     && !syncOnboardingDismissedPermanently

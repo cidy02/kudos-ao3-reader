@@ -1,8 +1,20 @@
 import SwiftUI
 
-/// About Kudos, presented from its Settings page.
+/// Copy shown on the `About` board (`About.dc.html`).
+enum AboutBoardCopy {
+    static var whatsNewItems: [String] {
+        var items: [String] = []
+        #if os(iOS)
+        items.append("Read Aloud with natural voices that run on your iPhone.")
+        items.append("iPhone Duo: two-page reading when open, one page each side in Book pose.")
+        #endif
+        items.append("Reading Queues remember where you left off in every work.")
+        return items
+    }
+}
+
+/// About Kudos, pushed from Settings and Account.
 struct AboutView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var themeManager
     @State private var showingBugReport = false
@@ -29,16 +41,6 @@ struct AboutView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button { dismiss() } label: {
-                    Image(systemName: "checkmark")
-                }
-                .sheetConfirmStyle()
-                .accessibilityLabel("Done")
-            }
-        }
-        .presentationDragIndicator(.visible)
         .sheet(isPresented: $showingBugReport) {
             BugReportView()
                 .environment(themeManager)
@@ -55,83 +57,72 @@ struct AboutView: View {
     }
 
     private var identity: some View {
-        VStack(spacing: 10) {
+        HStack(spacing: 14) {
             Image("AppIconArt")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 84, height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-                .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 13.5, style: .continuous))
+                .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
                 .accessibilityHidden(true)
-            VStack(spacing: 1) {
-                Text("Kudos").font(.title.bold())
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Kudos").font(.title2.bold())
                 Text("Version \(Self.versionString)")
                     .font(.subheadline)
                     .foregroundStyle(.secondaryInk)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .multilineTextAlignment(.center)
-        .padding(.top, 4)
-        .padding(.bottom, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
     }
 
     private var whatsNewCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
                 showingWhatsNew = true
             } label: {
-                Text("What’s New")
-                    .font(.title3.bold())
+                Text("What's New")
+                    .font(.headline)
                     .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
 
-            #if os(iOS)
-            feature("Natural Read Aloud", symbol: "waveform",
-                    detail: "Voices that run on your iPhone, and keep reading when you close the reader.")
-            feature("Made for iPhone Duo", symbol: "book.pages")
-            #endif
-            feature("Queues remember your place", symbol: "list.bullet.rectangle",
-                    detail: "Every work in a queue picks up where you left off.")
+            ForEach(AboutBoardCopy.whatsNewItems, id: \.self) { item in
+                whatsNewBullet(item)
+            }
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background(themeManager.appTheme.cardSurface, in: cardShape)
     }
 
-    private func feature(_ title: String, symbol: String, detail: String? = nil) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.title2)
-                .foregroundStyle(.accentInk)
-                .frame(width: 32)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    private func whatsNewBullet(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Circle()
+                .fill(.accentInk)
+                .frame(width: 6, height: 6)
+                .offset(y: -2)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.subheadline.weight(.semibold))
-                if let detail {
-                    Text(detail)
-                        .font(.footnote)
-                        .foregroundStyle(.secondaryInk)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var aboutLinks: some View {
         VStack(spacing: 0) {
-            Text("Help & Feedback")
-                .foregroundStyle(.secondaryInk)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 46)
-                .accessibilityAddTraits(.isHeader)
-            rowSeparator
+            if let issues = URL(string: AppLinks.issues) {
+                Link(destination: issues) {
+                    row("Help & Feedback")
+                }
+                rowSeparator
+            }
             Button {
                 showingBugReport = true
             } label: {
@@ -140,7 +131,7 @@ struct AboutView: View {
             if let repo = URL(string: AppLinks.repository) {
                 rowSeparator
                 Link(destination: repo) {
-                    row("Source on GitHub", icon: "arrow.up.right")
+                    row("Source on GitHub")
                 }
             }
             rowSeparator

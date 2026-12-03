@@ -97,4 +97,67 @@ struct SystemBoardCopyTests {
             == "Now reading aloud: Salt & Starlight, Chapter 16")
         #expect(SystemReadAloudBoardCopy.readerLabel(title: "Reading Aloud", subtitle: nil) == "Reading Aloud")
     }
+
+    @Test func aboutWhatsNewBulletsMatchLiveBoard() {
+        #if os(iOS)
+        #expect(AboutBoardCopy.whatsNewItems == [
+            "Read Aloud with natural voices that run on your iPhone.",
+            "iPhone Duo: two-page reading when open, one page each side in Book pose.",
+            "Reading Queues remember where you left off in every work."
+        ])
+        #else
+        #expect(AboutBoardCopy.whatsNewItems == [
+            "Reading Queues remember where you left off in every work."
+        ])
+        #endif
+    }
+
+    @Test func bugReportCopyMatchesShakeAndManualPresentation() {
+        #expect(
+            BugReportBoardCopy.introText(fromShake: true, deviceName: "iPhone")
+                == "You shook your iPhone. Tell us what went wrong and we'll open a GitHub issue "
+                + "with the details filled in."
+        )
+        #expect(BugReportBoardCopy.introText(fromShake: false, deviceName: "iPhone")
+            == "Tell us what went wrong and we'll open a GitHub issue with the details filled in.")
+        #expect(BugReportBoardCopy.privacyText == "No account details or reading history are sent.")
+    }
+
+    @Test func syncOnboardingOneTapDismissWritesExistingPreference() throws {
+        let suiteName = "KudosTests.SyncOnboarding.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        FolderSyncOnboardingState.apply(.notNow, defaults: defaults)
+        #expect(!defaults.bool(forKey: FolderSyncOnboardingState.permanentlyDismissedKey))
+        #expect(!defaults.bool(forKey: FolderSyncOnboardingState.configuredKey))
+
+        FolderSyncOnboardingState.apply(.dontRemindAgain, defaults: defaults)
+        #expect(defaults.bool(forKey: FolderSyncOnboardingState.permanentlyDismissedKey))
+        #expect(!defaults.bool(forKey: FolderSyncOnboardingState.configuredKey))
+
+        #expect(SyncOnboardingBoardCopy.points == [
+            .init(
+                symbol: "folder",
+                title: "Choose a folder",
+                message: "Kudos keeps a second copy of your library there. In iCloud Drive, "
+                    + "Apple keeps it on your other devices too."
+            ),
+            .init(
+                symbol: "wifi.slash",
+                title: "Works fully offline",
+                message: "Skip this and Kudos still works; nothing needs the internet."
+            ),
+            .init(
+                symbol: "clock",
+                title: "Changes take a moment",
+                message: "Kudos saves the same file as a backup. Updates are not instant."
+            ),
+            .init(
+                symbol: "ipad.and.iphone",
+                title: "More than one device?",
+                message: "Point each one at the same folder, then pair them in Settings."
+            )
+        ])
+    }
 }

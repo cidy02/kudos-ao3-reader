@@ -443,7 +443,7 @@ struct SettingsDestination: View {
         case .importFiles: SettingsImportPage()
         case .account: SettingsAccountPage()
         case .privacySettings: SettingsPrivacyPage()
-        case .about: SettingsAboutPage()
+        case .about: AboutView()
         case .privacy: PrivacyDataView()
         }
     }
