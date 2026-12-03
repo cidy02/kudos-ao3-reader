@@ -350,6 +350,7 @@ struct StudioCommentsThreadView: View {
                     parentCommentID: parentID,
                     content: body,
                     expectedGeneration: expectedGeneration,
+                    workID: item.workID,
                     onFormPrepared: onFormPrepared
                 )
             }
