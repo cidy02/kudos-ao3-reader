@@ -264,7 +264,10 @@ struct CollectionDetailView: View {
                 // T-276: on fetches the works still missing their EPUB,
                 // through the paced download queue. Only this tap starts it.
                 if newValue {
-                    downloadQueue.enqueue(KeepOffline.downloadItems(for: collection.works), into: context)
+                    WorkDownload.enqueue(collection.works, in: context, queue: downloadQueue) { work in
+                        allows(work) && KeepOffline.collectionKeeps(collection.keepsWorksOffline)
+                            && work.activeCollections.contains { $0.id == collection.id }
+                    }
                 }
             }
         )
@@ -699,7 +702,7 @@ struct CollectionDetailView: View {
                     return "“\(work.title)” will no longer be in “\(collection.name)”. "
                         + "The work itself stays in your Library."
                 },
-                perform: { remove($0) }
+                perform: { bulkRemove([$0]) }
             )
             .onChange(of: confirmableRemoval.wrappedValue == nil) { _, refused in
                 if refused { pendingRemoval = nil }
@@ -715,13 +718,7 @@ struct CollectionDetailView: View {
     }
 
     private func remove(_ work: SavedWork) {
-        guard work.modelContext != nil, allows(work), work.collections.contains(where: { $0.id == collection.id })
-        else { return }
-        SyncTombstones.recordCollectionMembershipRemoval(work: work, collection: collection, in: context)
-        work.collections.removeAll { $0.id == collection.id }
-        work.markModified()
-        collection.markMembershipChanged()
-        try? context.save()
+        bulkRemove([work])
     }
 
     // MARK: Multi-select / bulk actions
@@ -745,7 +742,8 @@ struct CollectionDetailView: View {
     }
 
     private func toggleSelectAll() {
-        selection = allSelected ? [] : Set(selectableWorks.map(\.id))
+        let eligible = CollectionWorkPicker.selectAllIDs(visibleWorks, gate: gate, hideMature: hideMature)
+        selection = eligible.isSubset(of: selection) ? [] : eligible
     }
 
     private func toggleSelection(_ work: SavedWork) {
@@ -763,9 +761,7 @@ struct CollectionDetailView: View {
     }
 
     private func bulkRemove(_ targets: [SavedWork]) {
-        for work in targets {
-            remove(work)
-        }
+        CollectionWorkPicker.remove(targets, from: collection, in: context, gate: gate, hideMature: hideMature)
     }
 }
 
@@ -947,9 +943,7 @@ struct AddToCollectionView: View {
 
 // MARK: - Add works to a collection (from inside the collection)
 
-/// The membership rules behind a collection's `AddLibraryWorksSheet`, kept free of view/@Query
-/// state so they're unit-testable. Privacy filtering stays in the view (it needs the
-/// live `PrivacyGate`); everything here is pure eligibility + the add mutation.
+/// The membership rules and mutations shared by the collection's pickers and rows.
 enum CollectionWorkPicker {
     /// Library works eligible to be added to `collection`: real works only (queue-only
     /// EPUB-preservation records are excluded) that aren't already members.
@@ -964,6 +958,30 @@ enum CollectionWorkPicker {
         works.filter { work in
             !work.isQueueOnlyWork && !work.collections.contains { $0.id == collection.id }
         }
+    }
+
+    static func selectAllIDs(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> Set<UUID> {
+        Set(LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature).map(\.id))
+    }
+
+    static func remove(
+        _ proposed: [SavedWork], from collection: WorkCollection, in context: ModelContext,
+        gate: PrivacyGate, hideMature: Bool
+    ) {
+        guard collection.modelContext != nil, !collection.isPendingDeletion else { return }
+        let members = proposed.filter { work in
+            work.modelContext != nil && !work.isPendingDeletion && work.collections.contains { $0.id == collection.id }
+        }
+        let targets = LibraryWorkSwipePrivacy.actionableWorks(members, gate: gate, hideMature: hideMature)
+        guard !targets.isEmpty else { return }
+        let now = Date()
+        for work in targets {
+            SyncTombstones.recordCollectionMembershipRemoval(work: work, collection: collection, in: context)
+            work.collections.removeAll { $0.id == collection.id }
+            work.markModified(now)
+        }
+        collection.markMembershipChanged(now)
+        try? context.save()
     }
 
     /// Adds `works` to `collection`, idempotently (already-members are skipped), stamping

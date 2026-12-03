@@ -357,6 +357,7 @@ struct AddToQueueView: View {
     let works: [SavedWork]
     private let remoteWorks: [AO3WorkSummary]
     private let onMoved: (([SavedWork]) -> Void)?
+    private let sourceQueueID: UUID?
     private var privacy = WorkPresentationPrivacy()
 
     var privacyTarget: WorkPrivacyTarget {
@@ -375,6 +376,7 @@ struct AddToQueueView: View {
         works = [work]
         remoteWorks = remote.map { [$0] } ?? []
         onMoved = nil
+        sourceQueueID = movingFrom?.id
         entryState = .inLine
         self.origin = origin
         _sourceQueue = State(initialValue: movingFrom)
@@ -382,11 +384,12 @@ struct AddToQueueView: View {
 
     init(
         works: [SavedWork], origin: ReadingQueueMembershipOrigin? = nil, remoteWorks: [AO3WorkSummary] = [],
-        onMoved: (([SavedWork]) -> Void)? = nil
+        sourceQueueID: UUID? = nil, onMoved: (([SavedWork]) -> Void)? = nil
     ) {
         self.works = works
         self.remoteWorks = remoteWorks
         self.onMoved = onMoved
+        self.sourceQueueID = sourceQueueID
         entryState = .new
         self.origin = origin
         _sourceQueue = State(initialValue: nil)
@@ -543,7 +546,7 @@ struct AddToQueueView: View {
     }
 
     private var sortedQueues: [ReadingQueue] {
-        queues.filter { $0.kind != .smart }.sorted {
+        queues.filter { $0.kind != .smart && (onMoved == nil || $0.id != sourceQueueID) }.sorted {
             if $0.kind != $1.kind { return $0.kind == .savedForLater }
             if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
             return $0.displayName < $1.displayName
@@ -655,17 +658,16 @@ struct AddToQueueView: View {
             ReadingQueueService.removeFromQueue(works, from: queue, in: context)
             return
         }
-        let nonMembers = works.filter { work in !work.queueMemberships.contains { $0.queue?.id == queue.id } }
         let resolvedOrigin = origin ?? ReadingQueueMembershipOrigin(kind: .manual)
         if let onMoved {
-            guard !nonMembers.isEmpty else { return }
-            ReadingQueueService.append(nonMembers, to: queue, state: entryState, origin: resolvedOrigin, in: context)
-            let moved = nonMembers.filter { $0.activeQueueMemberships.contains { $0.queue?.id == queue.id } }
-            guard !moved.isEmpty else { return }
-            onMoved(moved)
+            let result = ReadingQueueService.prepareBulkMove(
+                works, to: queue, excluding: sourceQueueID, state: entryState, origin: resolvedOrigin, in: context
+            )
+            guard !result.moved.isEmpty else { return }
+            onMoved(result.moved)
             if KeepOffline.queueKeeps(queue.keepsWorksOffline) {
                 Task {
-                    for work in moved {
+                    for work in result.added {
                         guard work.modelContext != nil, !work.isPendingDeletion,
                               work.activeQueueMemberships.contains(where: { $0.queue?.id == queue.id })
                         else { continue }
@@ -679,6 +681,7 @@ struct AddToQueueView: View {
             dismiss()
             return
         }
+        let nonMembers = works.filter { work in !work.queueMemberships.contains { $0.queue?.id == queue.id } }
         workingQueueIDs.insert(queue.id)
         Task {
             defer { workingQueueIDs.remove(queue.id) }
@@ -745,6 +748,10 @@ struct AddToQueueView: View {
         guard !trimmed.isEmpty else { return }
         let queue = ReadingQueueService.createQueue(named: trimmed, in: context)
         newName = ""
+        if onMoved != nil {
+            toggle(queue)
+            return
+        }
         if let sourceQueue {
             move(to: queue, from: sourceQueue)
             return

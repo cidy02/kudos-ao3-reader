@@ -403,7 +403,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     isHomeVisible = false
                     cancelHomeTagCheck()
                 }
-                .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
+                .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                     selection.formIntersection(ids)
                 }
                 .onChange(of: router.selection) { _, selection in
@@ -1727,6 +1727,7 @@ private struct HomeQueueRow: View {
     @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
     @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(\.accentFill) private var accentFill
     /// The up-next work's measured chapters, so its "Ch N" matches its bars elsewhere.
     @State private var upNextLengths: ChapterLengths?
@@ -1762,6 +1763,9 @@ private struct HomeQueueRow: View {
         let upNextWork: SavedWork?
         let worksBehind: [SavedWork]
         let emptyLabel: String
+        let noVisibleWorks = visibleWorks.isEmpty ? ReadingQueueFacts.noVisibleWorksLabel(
+            kind: queue.kind, works: queuedWorks, gate: gate, hideMature: hideMature, mode: matureMode
+        ) : nil
         if queue.kind == .smart {
             upNextWork = visibleWorks.first { !$0.isFinished }
             if let first = upNextWork {
@@ -1770,15 +1774,15 @@ private struct HomeQueueRow: View {
             } else {
                 worksBehind = Array(visibleWorks.prefix(CoverStackLayout.maxBacks))
             }
-            emptyLabel = visibleWorks.isEmpty ? "No matches" : "All finished"
+            emptyLabel = noVisibleWorks ?? "All finished"
         } else {
             let split = ReadingQueueFacts.upNext(inMemberships: visibleMemberships)
             upNextWork = split.upNext
             var ordered = split.inLine
             if let upNext = split.upNext { ordered.insert(upNext, at: 0) }
             worksBehind = Array(ordered.prefix(CoverStackLayout.maxBacks))
-            if visibleMemberships.isEmpty {
-                emptyLabel = "Empty queue"
+            if let noVisibleWorks {
+                emptyLabel = noVisibleWorks
             } else {
                 let partition = ReadingQueueFacts.partition(memberships: visibleMemberships)
                 if !partition.new.isEmpty {

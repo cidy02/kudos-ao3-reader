@@ -101,6 +101,29 @@ extension ReadingQueueService {
         removeFromQueue(works, from: source, in: context)
     }
 
+    /// Makes the destination safe before the picker removes the source memberships.
+    /// Existing destination memberships satisfy a move without a second download.
+    static func prepareBulkMove(
+        _ works: [SavedWork], to destination: ReadingQueue, excluding sourceID: UUID?,
+        state: ReadingQueueMembershipState, origin: ReadingQueueMembershipOrigin?, in context: ModelContext
+    ) -> (moved: [SavedWork], added: [SavedWork]) {
+        guard destination.id != sourceID, destination.kind != .smart,
+              destination.modelContext != nil, !destination.isPendingDeletion
+        else { return ([], []) }
+        let candidates = works.filter { $0.modelContext != nil && !$0.isPendingDeletion }
+        let existing = Set(orderedMemberships(in: destination).compactMap { $0.work?.id })
+        let additions = candidates.filter { !existing.contains($0.id) }.map {
+            MembershipAddition(work: $0, state: state, origin: origin)
+        }
+        if appendMemberships(additions, to: destination, in: context),
+           !context.saveBestEffort(reason: "Saving destination queue memberships failed") {
+            return ([], [])
+        }
+        let joined = Set(orderedMemberships(in: destination).compactMap { $0.work?.id })
+        let moved = candidates.filter { joined.contains($0.id) }
+        return (moved, moved.filter { !existing.contains($0.id) })
+    }
+
     static func removeFromQueue(_ works: [SavedWork], from queue: ReadingQueue, in context: ModelContext) {
         guard queue.kind != .smart, !works.isEmpty else { return }
         var seen = Set<ObjectIdentifier>()

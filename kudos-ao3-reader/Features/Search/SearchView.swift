@@ -252,7 +252,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     }
                 }
                 #endif
-                .onChange(of: selectableLocalWorks.map(\.id), initial: true) { _, ids in
+                .onChange(of: isSelectingLocal ? selectableLocalWorks.map(\.id) : [], initial: true) { _, ids in
                     localSelection.formIntersection(ids)
                 }
                 .task(id: localMatchKey) { await refreshLocalMatches() }

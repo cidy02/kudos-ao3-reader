@@ -7,14 +7,14 @@ struct MoveBackToInProgressButton: View {
     let work: SavedWork
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    private var privacy = WorkPresentationPrivacy()
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
 
     @ScaledMetric(relativeTo: .footnote) private var buttonLabelSize: CGFloat = 12.5
 
     var body: some View {
         Button {
-            guard privacy.allows(.work(CanonicalWork(local: work, remote: nil))) else { return }
-            WorkLifecycle.keepInProgress(work, in: context)
+            Self.moveBack(work, in: context, gate: gate, hideMature: hideMature)
         } label: {
             Label("Move back to In progress", systemImage: "arrow.uturn.backward")
                 .font(.system(size: buttonLabelSize, weight: .medium))
@@ -30,6 +30,17 @@ struct MoveBackToInProgressButton: View {
         .buttonStyle(.borderless)
         .minimumHitTarget()
         .foregroundStyle(.primary)
+    }
+
+    static func canMoveBack(_ work: SavedWork, gate: PrivacyGate, hideMature: Bool) -> Bool {
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+            && ReadingLogService.isAbandoned(work: work)
+    }
+
+    static func moveBack(_ work: SavedWork, in context: ModelContext, gate: PrivacyGate, hideMature: Bool) {
+        guard work.modelContext != nil, !work.isPendingDeletion, canMoveBack(work, gate: gate, hideMature: hideMature)
+        else { return }
+        WorkLifecycle.keepInProgress(work, in: context)
     }
 }
 

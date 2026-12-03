@@ -23,6 +23,7 @@ struct ScopedRemovalBulkActionBar: View {
     /// Download · Move to · Tag · Remove — up front, with the rest in a "…" menu.
     /// Collections keep the Remove + Actions menu layout.
     var showsQueueActions = false
+    var sourceQueueID: UUID?
 
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
@@ -128,12 +129,12 @@ struct ScopedRemovalBulkActionBar: View {
             AddToQueueView(works: works, origin: ReadingQueueMembershipOrigin(kind: .manual))
         }
         .sheet(isPresented: $showingMoveToQueue) {
-            AddToQueueView(works: works, origin: ReadingQueueMembershipOrigin(kind: .manual), onMoved: { moved in
+            AddToQueueView(works: works, origin: ReadingQueueMembershipOrigin(kind: .manual), sourceQueueID: sourceQueueID) { moved in
                 let targets = moved.filter(allows)
                 guard !targets.isEmpty else { return }
                 onRemove(targets)
                 onDone()
-            })
+            }
         }
         .sheet(isPresented: $showingAddToCollection) {
             AddToCollectionView(works: works)

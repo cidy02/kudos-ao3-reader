@@ -481,7 +481,9 @@ struct RecentlyDeletedView: View {
     }
 
     private var confirmableOriginalExport: OriginalImportExport? {
-        guard let originalExportEntry, !isConcealed(originalExportEntry) else { return nil }
+        guard let originalExportEntry,
+              Self.originalFile(for: originalExportEntry, gate: gate, hideMature: hideMature) != nil
+        else { return nil }
         return originalExport
     }
 
@@ -493,11 +495,22 @@ struct RecentlyDeletedView: View {
     }
 
     private func exportOriginal(_ id: UUID) {
-        guard let entry = permanentTargets([id])?.first, let original = entry.originalFile else { return }
+        guard let entry = entries.first(where: { $0.id == id }),
+              let original = Self.originalFile(for: entry, gate: gate, hideMature: hideMature)
+        else { return }
         clearOriginalExport()
         originalExport = OriginalImportExport.prepare(url: original.url, suggestedName: original.suggestedName)
         originalExportEntry = entry
         exportingOriginal = originalExport != nil
+    }
+
+    static func originalFile(
+        for entry: RecentlyDeletedEntry, gate: PrivacyGate, hideMature: Bool
+    ) -> (url: URL, suggestedName: String)? {
+        guard let work = entry.savedWork,
+              LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+        else { return nil }
+        return entry.originalFile
     }
 
     private func toggleSelectAll() {

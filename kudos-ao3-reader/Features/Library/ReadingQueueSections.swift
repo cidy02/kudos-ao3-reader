@@ -77,6 +77,30 @@ struct ReadingQueueSectionPartition {
 }
 
 extension ReadingQueueFacts {
+    static func pageMemberships(
+        _ memberships: [ReadingQueueMembership], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode
+    ) -> [ReadingQueueMembership] {
+        memberships.filter { membership in
+            guard let work = membership.work else { return false }
+            return !gate.isHidden(work, enabled: hideMature, mode: mode)
+        }
+    }
+
+    static func actionableInLine(
+        _ memberships: [ReadingQueueMembership], gate: PrivacyGate, hideMature: Bool
+    ) -> [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(partition(memberships: memberships).inLineAll.map(\.work),
+                                                gate: gate, hideMature: hideMature)
+    }
+
+    static func inLinePositions(_ works: [SavedWork]) -> [UUID: Int] {
+        Dictionary(works.enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    static func reorderMenu(inLineCount: Int, isNarrowed: Bool) -> (title: String, isEnabled: Bool) {
+        (isNarrowed ? "Clear Filters to Reorder" : "Reorder", !isNarrowed && inLineCount > 1)
+    }
+
     /// Single source of truth for deriving a queued work's section from its
     /// stored `ReadingQueueMembershipState` and live `SavedWork` progress.
     ///

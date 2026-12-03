@@ -49,6 +49,8 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
     /// The period holds `now`: there is no next period to step to, and today
     /// does not break the streak before it is over.
     var isCurrent: Bool
+    /// IDs used for anonymous placeholders. The sittings themselves stay out of the rail and totals.
+    private(set) var coveredWorkIDs: Set<UUID> = []
     var totalSeconds: Double = 0
     /// Distinct works read in the period.
     var workCount: Int = 0
@@ -249,14 +251,15 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
         scope: ReadingHistoryScope,
         containing reference: Date,
         works: [SavedWork],
+        coveredWorkIDs: Set<UUID> = [],
         in context: ModelContext,
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> ReadingHistoryTimeline {
         let period = interval(for: scope, containing: reference, calendar: calendar)
         let visibleIDs = Set(works.map(\.id))
-        let periodSessions = try ReadingLogService.sessions(startingIn: period, in: context)
-            .filter { visibleIDs.contains($0.workID) }
+        let sessions = try ReadingLogService.sessions(startingIn: period, in: context)
+        let periodSessions = sessions.filter { visibleIDs.contains($0.workID) }
         let readIDs = Set(periodSessions.map(\.workID))
         let history = try ReadingLogService.history(for: readIDs, in: context)
         // A later visit can validate the EPUB's chapter counts against its own
@@ -276,8 +279,10 @@ nonisolated struct ReadingHistoryTimeline: Equatable, Sendable {
             in: context,
             visibleWorkIDs: visibleIDs
         )
-        return make(scope: scope, containing: reference, facts: facts, now: now, calendar: calendar,
-                    knownStreakDays: streakDays)
+        var timeline = make(scope: scope, containing: reference, facts: facts, now: now, calendar: calendar,
+                            knownStreakDays: streakDays)
+        timeline.coveredWorkIDs = Set(sessions.lazy.map(\.workID).filter { coveredWorkIDs.contains($0) })
+        return timeline
     }
 
     static func interval(for scope: ReadingHistoryScope, containing reference: Date, calendar: Calendar)

@@ -71,6 +71,7 @@ struct ReadingQueueBrowserView: View {
     @State private var arrangement: WorkListArrangement = .list
 
     @State private var isReordering = false
+    @State private var showReorderFailure = false
     @State private var refreshTask: Task<Void, Never>?
     @State private var sourcePages: [UUID: QueueSourceFetchedPage] = [:]
     @State private var sourceCheckTask: Task<Void, Never>?
@@ -200,10 +201,7 @@ struct ReadingQueueBrowserView: View {
     }
 
     private var privacyVisibleMemberships: [ReadingQueueMembership] {
-        orderedMemberships.filter { membership in
-            guard let work = membership.work else { return false }
-            return !gate.isHidden(work, enabled: hideMature, mode: matureMode)
-        }
+        ReadingQueueFacts.pageMemberships(orderedMemberships, gate: gate, hideMature: hideMature, mode: matureMode)
     }
 
     private var unfilteredVisiblePartition: ReadingQueueSectionPartition {
@@ -214,16 +212,22 @@ struct ReadingQueueBrowserView: View {
         ReadingQueueFacts.partition(memberships: visibleMemberships)
     }
 
-    private var actionableInLineIDs: [UUID] {
-        actionable(unfilteredVisiblePartition.inLineAll.map(\.work)).map(\.id)
+    private var actionableInLine: [SavedWork] {
+        ReadingQueueFacts.actionableInLine(privacyVisibleMemberships, gate: gate, hideMature: hideMature)
     }
+
+    private var actionableInLineIDs: [UUID] { actionableInLine.map(\.id) }
 
     private var isNarrowed: Bool {
         filters.hasActiveFilters || quickFilter != .all
     }
 
     private var canReorder: Bool {
-        !isNarrowed && actionableInLineIDs.count > 1
+        reorderMenu.isEnabled
+    }
+
+    private var reorderMenu: (title: String, isEnabled: Bool) {
+        ReadingQueueFacts.reorderMenu(inLineCount: actionableInLine.count, isNarrowed: isNarrowed)
     }
 
     private var isDragLive: Bool {
@@ -335,7 +339,7 @@ struct ReadingQueueBrowserView: View {
     /// 1h's numbered In line rows: the work's place within `In line`, so filtering
     /// narrows the list without renumbering it.
     private var queuePositions: [UUID: Int] {
-        Dictionary(uniqueKeysWithValues: actionableInLineIDs.enumerated().map { ($1, $0 + 1) })
+        ReadingQueueFacts.inLinePositions(actionableInLine)
     }
 
     /// The Resume card's next variant. Start opens the reader. A tap on the
@@ -676,6 +680,11 @@ struct ReadingQueueBrowserView: View {
             }
             .onChange(of: actionableInLineIDs) { _, _ in
                 setReordering(isReordering && canReorder)
+            }
+            .alert("Couldn’t Reorder", isPresented: $showReorderFailure) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Kudos couldn’t save this move. Try moving a different row.")
             }
             .onChange(of: router.selection) { _, tab in
                 if tab != sourceOpeningTab {
@@ -1630,7 +1639,7 @@ extension ReadingQueueBrowserView {
                             setReordering(true)
                         } label: {
                             Label(
-                                isNarrowed ? "Clear Filters to Reorder" : "Reorder",
+                                reorderMenu.title,
                                 systemImage: "arrow.up.arrow.down"
                             )
                         }
@@ -1741,7 +1750,8 @@ extension ReadingQueueBrowserView {
                 scopeName: "queue",
                 onRemove: { bulkRemove($0, from: queue) },
                 onDone: exitSelectMode,
-                showsQueueActions: true
+                showsQueueActions: true,
+                sourceQueueID: queue.id
             )
         }
     }
@@ -2077,14 +2087,10 @@ extension ReadingQueueBrowserView {
     }
 
     private func commitReorder(_ requested: [UUID]) {
-        let eligible = actionableInLineIDs
-        guard requested != eligible, let queue = selectedQueue,
-              let fullOrder = LibraryWorkSwipePrivacy.reorderTargets(
-                  requested, in: orderedMemberships.compactMap(\.work),
-                  candidates: unfilteredVisiblePartition.inLineAll.map(\.work), gate: gate, hideMature: hideMature
-              )
-        else { return }
-        ReadingQueueService.reorder(fullOrder, in: queue, context: context, preservingUnmovedSlots: true)
+        guard let queue = selectedQueue else { return }
+        if !ReadingQueueService.reorderInLine(requested, in: queue, context: context, gate: gate, hideMature: hideMature) {
+            showReorderFailure = true
+        }
     }
 
     private func deleteSelectedQueue() {

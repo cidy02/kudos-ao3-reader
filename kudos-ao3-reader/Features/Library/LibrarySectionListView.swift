@@ -853,7 +853,7 @@ struct LibrarySectionListView: View {
     /// 1ai's Abandoned rows, which the timeline gathers into their own section
     /// below the rail: greyed, with the way back to In progress.
     private func isAbandonedRow(_ work: SavedWork) -> Bool {
-        kind == .history && !isConcealed(work) && ReadingLogService.isAbandoned(work: work)
+        kind == .history && MoveBackToInProgressButton.canMoveBack(work, gate: gate, hideMature: hideMature)
     }
 
     /// Shelves and History both print the full ledger. History does not draw the
@@ -1097,7 +1097,7 @@ struct LibrarySectionListView: View {
             )
             .environment(\.ledgerKickerMuted, isAbandonedRow(work))
             factsStrip(work, summary: summary)
-            if !concealed, isAbandonedRow(work) {
+            if isAbandonedRow(work) {
                 MoveBackToInProgressButton(work: work)
                     .padding(.horizontal, WorkRowMetrics.horizontalPadding)
             }

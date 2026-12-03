@@ -53,6 +53,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
         let scope: ReadingHistoryScope
         let period: DateInterval
         let workIDs: Set<UUID>
+        let coveredWorkIDs: Set<UUID>
     }
 
     private nonisolated struct TimelineRequest: Equatable {
@@ -125,9 +126,10 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
         let reference = anchor
         let actionable = LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
         let byID = Dictionary(actionable.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let coveredWorks = works.filter { byID[$0.id] == nil }
         let window = TimelineWindow(
             scope: scope, period: ReadingHistoryTimeline.interval(for: scope, containing: reference, calendar: calendar),
-            workIDs: Set(byID.keys)
+            workIDs: Set(byID.keys), coveredWorkIDs: Set(coveredWorks.map(\.id))
         )
         let timelineRequest = TimelineRequest(
             window: window, calendar: calendar, day: calendar.startOfDay(for: now), sessionRevision: sessionRevision
@@ -138,12 +140,17 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
             scope: scope, containing: reference, facts: [], now: now, calendar: calendar
         )
         let workInputs = current.map { timelineWorkInputs($0, byID: byID) }
-        let covered = works.filter { byID[$0.id] == nil }
         let abandoned = actionable.filter { ReadingLogService.isAbandoned(work: $0, now: now) }
-        let offTimelineFilter = OffTimelineFilter(workIDs: window.workIDs, abandonedIDs: Set(abandoned.map(\.id)))
+        let coveredAbandonedIDs = Set(coveredWorks.filter { ReadingLogService.isAbandoned(work: $0, now: now) }.map(\.id))
+        let offTimelineFilter = OffTimelineFilter(
+            workIDs: window.workIDs.union(window.coveredWorkIDs.subtracting(coveredAbandonedIDs)),
+            abandonedIDs: Set(abandoned.map(\.id))
+        )
         let offTimelineRequest = OffTimelineRequest(filter: offTimelineFilter, sessionRevision: sessionRevision)
         let offTimeline = loadedOffTimeline?.filter == offTimelineFilter ? loadedOffTimeline?.value : nil
         let unlogged = actionable.filter { offTimeline?.unloggedWorkIDs.contains($0.id) == true }
+        let coveredIDs = timeline.coveredWorkIDs.union(coveredAbandonedIDs).union(offTimeline?.unloggedWorkIDs ?? [])
+        let covered = coveredWorks.filter { coveredIDs.contains($0.id) }
 
         return historyList(
             timeline, byID: byID, abandoned: abandoned, unlogged: unlogged, covered: covered,
@@ -206,7 +213,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                 }
             }
 
-            if hasLoadedPeriod, timeline.days.isEmpty {
+            if hasLoadedPeriod, timeline.days.isEmpty, timeline.coveredWorkIDs.isEmpty {
                 Section {
                     Text("Nothing read \(periodNoun(timeline)).")
                         .font(.subheadline)
@@ -244,6 +251,12 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
             if !covered.isEmpty {
                 Section {
                     ForEach(covered) { work in offTimelineRow(work, nil) }
+                } header: {
+                    SectionRuleHeader(title: "Hidden works")
+                        .textCase(nil)
+                        .listRowInsets(EdgeInsets())
+                        .padding(.top, 22)
+                        .padding(.bottom, 10)
                 }
             }
         }
@@ -252,7 +265,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
 
     private func loadTimeline(window: TimelineWindow, reference: Date, now: Date, byID: [UUID: SavedWork]) {
         let loaded = try? ReadingHistoryTimeline.make(
-            scope: window.scope, containing: reference, works: Array(byID.values),
+            scope: window.scope, containing: reference, works: Array(byID.values), coveredWorkIDs: window.coveredWorkIDs,
             in: context, now: now, calendar: calendar
         )
         if loaded == nil, loadedTimeline?.window == window { return }

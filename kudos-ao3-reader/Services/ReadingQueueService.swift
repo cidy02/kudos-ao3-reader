@@ -1412,18 +1412,37 @@ enum ReadingQueueService {
         return ids
     }
 
+    /// Resolves a retained In line move against the current queue immediately before saving.
+    @discardableResult
+    static func reorderInLine(
+        _ requested: [UUID], in queue: ReadingQueue, context: ModelContext, gate: PrivacyGate, hideMature: Bool
+    ) -> Bool {
+        guard queue.modelContext != nil, !queue.isPendingDeletion, queue.kind != .smart else { return true }
+        let memberships = orderedMemberships(in: queue)
+        let works = memberships.compactMap(\.work)
+        let inLine = ReadingQueueFacts.partition(memberships: memberships).inLineAll.map(\.work)
+        guard let fullOrder = LibraryWorkSwipePrivacy.reorderTargets(
+            requested, in: works, candidates: inLine, gate: gate, hideMature: hideMature
+        ), fullOrder != works.map(\.id) else { return true }
+        let hasCoveredWork = works.contains {
+            !LibraryWorkSwipePrivacy.allowsRowActions(for: $0, gate: gate, hideMature: hideMature)
+        }
+        return reorder(fullOrder, in: queue, context: context, preservingUnmovedSlots: hasCoveredWork)
+    }
+
     /// Applies a user-dragged reorder of a queue's works. `workIDs` is the full,
     /// unfiltered work list in its new order; each matching membership's
     /// `sortOrderInQueue` is rewritten to its index, so the same ordering survives
     /// relaunch, backup/restore, and sync exactly like the existing sort already does.
+    @discardableResult
     static func reorder(
         _ workIDs: [UUID], in queue: ReadingQueue, context: ModelContext, preservingUnmovedSlots: Bool = false
-    ) {
-        guard queue.kind != .smart else { return }
+    ) -> Bool {
+        guard queue.kind != .smart else { return false }
         let ordered = preservingUnmovedSlots ? orderedMemberships(in: queue) : []
         let oldIDs = ordered.compactMap { $0.work?.id }
         if preservingUnmovedSlots {
-            guard workIDs.count == oldIDs.count, Set(workIDs) == Set(oldIDs), workIDs != oldIDs else { return }
+            guard workIDs.count == oldIDs.count, Set(workIDs) == Set(oldIDs), workIDs != oldIDs else { return false }
         }
         let membershipsByWorkID = Dictionary(
             (preservingUnmovedSlots ? ordered : queue.memberships).compactMap { membership in
@@ -1441,7 +1460,7 @@ enum ReadingQueueService {
                 guard let previous = membershipsByWorkID[workIDs[index - 1]],
                       let current = membershipsByWorkID[workIDs[index]],
                       previous.queuedAt > current.queuedAt
-                else { return }
+                else { return false }
             }
         }
         let slotOrders = ordered.map(\.sortOrderInQueue)
@@ -1454,6 +1473,6 @@ enum ReadingQueueService {
             membership.markModified()
         }
         queue.markMembershipChanged()
-        context.saveBestEffort(reason: "Saving queue reorder failed")
+        return context.saveBestEffort(reason: "Saving queue reorder failed")
     }
 }

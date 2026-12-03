@@ -161,7 +161,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             }
             .scrollAwayTopChrome()
             .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
-            .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
+            .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                 selection.formIntersection(ids)
             }
             .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")

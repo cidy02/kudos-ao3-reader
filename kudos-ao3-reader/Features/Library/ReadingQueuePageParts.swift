@@ -9,6 +9,15 @@ enum ReadingQueueFacts {
     /// and round to five minutes so the line stays useful rather than precise.
     static let wordsPerMinute: Double = 200
 
+    static func noVisibleWorksLabel(
+        kind: ReadingQueueKind, works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode
+    ) -> String {
+        if mode == .obscure, works.contains(where: { gate.isBlurred($0, enabled: hideMature, mode: mode) }) {
+            return "Hidden works"
+        }
+        return kind == .smart ? "No matches" : "Empty queue"
+    }
+
     static func rowDetail(workCount: Int, totalWordCount: Int, offlineCount: Int) -> String {
         rowDetail(
             workCount: workCount,
