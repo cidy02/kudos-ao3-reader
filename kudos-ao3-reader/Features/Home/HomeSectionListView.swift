@@ -12,7 +12,6 @@ struct HomeSectionListView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(AO3AuthService.self) private var auth
     @Environment(AppRouter.self) private var router
-    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     /// List or Grid, remembered per Home shelf.
@@ -30,8 +29,9 @@ struct HomeSectionListView: View {
     @State private var updatePill: HomeUpdatePill = .all
     @State private var showingFilters = false
     @State private var isSelecting: Bool
-    @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
-    @State private var pendingDelete: SavedWork?
+    /// The shared Library swipes' asks, which carry the privacy guard (T-609).
+    @State private var pendingDelete: PendingLibraryDelete?
+    @State private var pendingRemoval: PendingLibraryRemoval?
     @State private var selection: Set<UUID>
 
     /// Seeded from the dashboard's own selection so tapping a carousel's "see all"
@@ -224,17 +224,7 @@ struct HomeSectionListView: View {
                     #endif
                     .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
             }
-            .deleteConfirmation(
-                for: $pendingDelete,
-                title: "Delete this work?",
-                confirmLabel: "Delete",
-                message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
-                perform: {
-                    let outcome = WorkActionUndo.softDelete($0, in: context)
-                    toastCenter?.show(outcome, in: context)
-                    Haptics.deleted()
-                }
-            )
+            .libraryWorkRemovalConfirmations(pendingDelete: $pendingDelete, pendingRemoval: $pendingRemoval)
     }
 
     private var detailedList: some View {
@@ -261,41 +251,14 @@ struct HomeSectionListView: View {
                             chrome: .plain
                         )
                         // The same local actions Library's rows carry, so a row means
-                        // the same thing wherever it is drawn.
-                        // No full swipe: a flick should not un-keep a download.
-                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                            WorkDownloadButton(work: work)
-
-                            Button {
-                                work.isFavorite.toggle()
-                                work.markModified()
-                                try? context.save()
-                            } label: {
-                                let labels = WorkActionLabels.favorite(isFavorite: work.isFavorite)
-                                Label(labels.title, systemImage: labels.systemImage)
-                            }
-                            .tint(.yellow)
-                        }
-                        // Queue-only works are never deleted by a generic swipe (see
-                        // LibrarySectionListView); they leave through their queue.
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if !work.isQueueOnlyWork {
-                                Button(role: .destructive) {
-                                    if PreservedWorkService.shouldConfirmDelete(
-                                        work,
-                                        settingOn: confirmBeforeDelete
-                                    ) {
-                                        pendingDelete = work
-                                    } else {
-                                        let outcome = WorkActionUndo.softDelete(work, in: context)
-                                        toastCenter?.show(outcome, in: context)
-                                        Haptics.deleted()
-                                    }
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                        }
+                        // the same thing wherever it is drawn, covered rows included.
+                        .libraryWorkSwipeActions(
+                            work,
+                            kind: .readingNow,
+                            isFavoritesList: false,
+                            pendingDelete: $pendingDelete,
+                            pendingRemoval: $pendingRemoval
+                        )
                     }
                 } header: {
                     SectionRuleHeader(title: kind.groupTitle, count: visibleItems.count)
