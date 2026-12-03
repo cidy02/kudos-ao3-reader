@@ -37,4 +37,38 @@ struct LibrarySelectModeChromeTests {
         #expect(reflected.contains("Menu"))
         #expect(reflected.contains("Button"))
     }
+
+    @Test func shelfSelectionCountsDropCoveredWorksFromTheSameSelection() {
+        let general = SavedWork(title: "General", author: "Author")
+        general.rating = "General Audiences"
+        let explicit = SavedWork(title: "Explicit", author: "Author")
+        explicit.rating = "Explicit"
+        let sparse = SavedWork(title: "Sparse AO3 work", author: "Author")
+        sparse.ao3WorkID = 1234
+        let unselected = SavedWork(title: "Unselected local EPUB", author: "Author")
+        let visibleItems = [general, explicit, sparse, unselected]
+        let selectedIDs: Set<UUID> = [general.id, explicit.id, sparse.id]
+        let gate = PrivacyGate()
+
+        let before = LibraryWorkSwipePrivacy.actionableWorks(
+            visibleItems, selectedIDs: selectedIDs, gate: gate, hideMature: false
+        )
+        let selected = LibraryWorkSwipePrivacy.actionableWorks(
+            visibleItems, selectedIDs: selectedIDs, gate: gate, hideMature: true
+        )
+        let selectable = LibraryWorkSwipePrivacy.actionableWorks(visibleItems, gate: gate, hideMature: true)
+
+        #expect(before.count == 3)
+        #expect(selected.map(\.id) == [general.id])
+        #expect(WorkSelectionTitle.text(selectedCount: selected.count) == "1 Selected")
+        #expect(LibraryShelfHeaderCopy.tallyLine(
+            visibleCount: selectable.count,
+            totalCount: visibleItems.count,
+            orderDescription: "",
+            arrangement: .list,
+            hasActiveFilters: false,
+            isSelecting: true,
+            selectedCount: selected.count
+        ) == "1 of 2 selected")
+    }
 }

@@ -5,8 +5,7 @@ import SwiftUI
 /// The full, vertically scrolling list behind a Library section's `>` chevron.
 /// Mirrors `HomeSectionListView`, adding the Library's per-row swipe actions.
 /// Saved for Later contains only the permanent local queue. AO3 Marked for Later
-/// lives in Account. Local rows open the reader; Work Details remains in the
-/// long-press menu.
+/// lives in Account. Local rows open the reader or select the detail pane on Duo.
 struct LibrarySectionListView: View {
     let kind: LibrarySectionKind
 
@@ -15,9 +14,12 @@ struct LibrarySectionListView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(AO3AuthService.self) private var auth
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppRouter.self) private var router
     @Environment(\.duoLayout) private var duoLayout
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accentFill) private var accentFill
+    @Environment(\.accentInk) private var accentInk
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     /// Persisted per section, matching WorkCarouselSection's collapse-state convention.
@@ -48,6 +50,7 @@ struct LibrarySectionListView: View {
     @State private var showingFilters = false
     @State private var isSelecting: Bool
     @State private var selection: Set<UUID>
+    @State private var previewedWorkID: UUID?
     #if os(iOS)
     @State private var showingEPUBExport = false
     #endif
@@ -160,7 +163,36 @@ struct LibrarySectionListView: View {
     }
 
     private var selectedWorks: [SavedWork] {
-        selectableItems.filter { selection.contains($0.id) }
+        LibraryWorkSwipePrivacy.actionableWorks(visibleItems, selectedIDs: selection, gate: gate, hideMature: hideMature)
+    }
+
+    private var isFoldWorkList: Bool {
+        LibraryFoldLayout.isFoldWorkList(
+            duoLayout: duoLayout,
+            rightToLeft: layoutDirection == .rightToLeft,
+            kind: kind,
+            arrangement: arrangement
+        )
+    }
+
+    private var usesFoldDetail: Bool {
+        LibraryFoldLayout.showsDetail(
+            inFoldWorkList: isFoldWorkList,
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize,
+            showingFilters: showingFilters
+        )
+    }
+
+    private var usesFoldWorkListSurface: Bool {
+        #if os(iOS)
+        isFoldWorkList && !showsAffinityList
+        #else
+        false
+        #endif
+    }
+
+    private func isConcealed(_ work: SavedWork) -> Bool {
+        gate.isConcealed(work, enabled: hideMature)
     }
 
     private func toggleSelection(_ work: SavedWork) {
@@ -262,42 +294,12 @@ struct LibrarySectionListView: View {
                         )
                     }
                     #endif
-                } else {
-                    let hasMature = hideMature
-                    // Gated as a whole, not just its inner pieces — an empty HStack
-                    // still reserves an (empty-looking) toolbar slot when the section
-                    // has no works and no mature works to reveal.
-                    //
-                    // Matches the pattern already established in LibraryView.swift's
-                    // dashboard toolbar. WorkListMoreMenu's own gate widened to
-                    // `hasAnyContent || hasMature` — Privacy now lives inside it, so
-                    // it needs a home even when the section has no other content.
-                    if hasAnyContent || hasMature {
-                        ActionToolbar(items: [
-                            hasAnyContent
-                                ? AnyView(FilterButton(filtersActive: filters.hasActiveFilters,
-                                                        showingFilters: $showingFilters,
-                                                        filterHelp: "Filter the works in this section",
-                                                        onClearFilters: { filters = LibraryFilters() },
-                                                        badgeCount: filters.summaryLabels(includesSort: false).count))
-                                : nil,
-                            AnyView(WorkListMoreMenu {
-                                if hasMature {
-                                    MatureRevealToggle()
-                                }
-                                if !items.isEmpty {
-                                    Button {
-                                        isSelecting = true
-                                    } label: {
-                                        Label("Select", systemImage: "checklist")
-                                    }
-                                }
-                                if kind != .history {
-                                    ListGridMenuPicker(arrangement: $arrangement)
-                                }
-                            })
-                        ].compactMap { $0 })
-                    }
+                } else if !showsListActionsInHeader, hasAnyContent || hideMature {
+                    // An empty fold list still needs the toolbar's Reveal All action.
+                    ActionToolbar(items: [
+                        hasAnyContent ? AnyView(sectionFilterButton) : nil,
+                        AnyView(WorkListMoreMenu { sectionListMenuItems })
+                    ].compactMap { $0 })
                 }
             }
         #if os(iOS)
@@ -309,7 +311,7 @@ struct LibrarySectionListView: View {
                 try? await Task.sleep(for: .seconds(1))
                 if DebugLaunchRoute.opensFilters { showingFilters = true }
                 if DebugLaunchRoute.takeSheet("libselect") {
-                    for work in visibleItems.prefix(2) {
+                    for work in selectableItems.prefix(2) {
                         selection.insert(work.id)
                     }
                     if !selection.isEmpty { isSelecting = true }
@@ -328,24 +330,27 @@ struct LibrarySectionListView: View {
 
     @ViewBuilder
     private var content: some View {
+        #if os(iOS)
+        if usesFoldWorkListSurface {
+            foldDetailLayout
+        } else {
+            singleSurface
+        }
+        #else
+        singleSurface
+        #endif
+    }
+
+    @ViewBuilder
+    private var singleSurface: some View {
         if showsAffinityList {
             // Ahead of the empty-shelf branch on purpose: a reader with no starred
             // works still has authors and tags behind what they have read, and
             // `hasAnyContent` only knows about starred works.
             affinityList
-        } else if kind.isPlaceholder {
-            ContentUnavailableView {
-                Label(kind.title, systemImage: kind.emptyIcon)
-            } description: {
-                Text(kind.emptyMessage)
-            }
-        } else if !hasAnyContent {
+        } else if kind.isPlaceholder || !hasAnyContent {
             // The section genuinely has no works (independent of any filter).
-            ContentUnavailableView {
-                Label(kind.title, systemImage: kind.emptyIcon)
-            } description: {
-                Text(kind.emptyMessage)
-            }
+            emptySection
         } else {
             Group {
                 if kind == .history, !visibleItems.isEmpty {
@@ -360,17 +365,106 @@ struct LibrarySectionListView: View {
                 ) {
                     uprightTwoColumnList
                 } else {
-                    detailedList
+                    detailedList(works: visibleItems)
                 }
             }
-            .refreshable {
-                let task = Task { await refreshSection() }
-                refreshTask = task
-                await task.value
-            }
+            .refreshable { await refreshSectionList() }
             .cancelRefreshOnTabChange($refreshTask)
         }
     }
+
+    private var emptySection: some View {
+        ContentUnavailableView {
+            Label(kind.title, systemImage: kind.emptyIcon)
+        } description: {
+            Text(kind.emptyMessage)
+        }
+    }
+
+    #if os(iOS)
+    private var foldDetailLayout: some View {
+        GeometryReader { proxy in
+            let regions = AdaptiveContentRegions(viewport: proxy)
+            let viewport = regions.viewport
+            let panes = foldListPanes(in: regions, globalMinX: proxy.frame(in: .global).minX)
+            let showsDetail = panes.count == 2
+            let works = visibleItems
+            let work = showsDetail ? (works.first { $0.id == previewedWorkID } ?? works.first) : nil
+
+            // Keep the leading List mounted as the inspector opens and closes.
+            DashboardRegionRow(panes: panes, width: viewport.width, fillsHeight: true) {
+                Group {
+                    if hasAnyContent {
+                        detailedList(works: works, detailID: work?.id)
+                            .refreshable { await refreshSectionList() }
+                            .cancelRefreshOnTabChange($refreshTask)
+                    } else {
+                        emptySection
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilitySortPriority(1)
+
+                if showsDetail {
+                    detailPane(for: work)
+                        .disabled(isSelecting)
+                        .accessibilityHidden(isSelecting)
+                        .clipped()
+                        .accessibilityElement(children: .contain)
+                        .accessibilitySortPriority(0)
+                }
+            }
+            .frame(width: viewport.width, height: viewport.height)
+            .position(x: viewport.midX, y: viewport.midY)
+            .onChange(of: work?.id, initial: true) { _, id in
+                if showsDetail { previewedWorkID = id }
+            }
+        }
+    }
+
+    private func foldListPanes(in regions: AdaptiveContentRegions, globalMinX: CGFloat) -> [CGRect] {
+        let viewport = regions.viewport
+        let viewportMinX = globalMinX + viewport.minX
+        let rightToLeft = layoutDirection == .rightToLeft
+        let activeDivision = regions.divisionFrames.first { $0.height > $0.width }?
+            .offsetBy(dx: -viewport.minX, dy: 0)
+        if let panes = duoLayout.foldPanes(
+            viewportWidth: viewport.width,
+            viewportMinX: viewportMinX,
+            viewportHeight: viewport.height,
+            activeDivision: activeDivision
+        ) {
+            let ordered = panes.ordered(rightToLeft: rightToLeft)
+            return usesFoldDetail ? [ordered.leading, ordered.trailing] : [ordered.leading]
+        }
+        let clearance = duoLayout.singlePaneTrailingFoldClearance(
+            viewportWidth: viewport.width,
+            viewportMinX: viewportMinX,
+            rightToLeft: rightToLeft,
+            activeDivision: activeDivision
+        )
+        return [CGRect(x: rightToLeft ? clearance : 0, y: 0,
+                       width: viewport.width - clearance, height: viewport.height)]
+    }
+
+    @ViewBuilder
+    private func detailPane(for work: SavedWork?) -> some View {
+        if let work {
+            if isConcealed(work) {
+                Image(systemName: "book.closed")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .concealedForPrivacy(true) { gate.reveal(work) }
+            } else {
+                WorkDetailView(work: work, isLibraryPane: true, showsToolbarActions: !isSelecting)
+                    .id(work.id)
+            }
+        } else {
+            ContentUnavailableView("No Work Selected", systemImage: "doc.text")
+        }
+    }
+    #endif
 
     /// Library's sections span every fandom in the library, so this page is
     /// scoped to the tab rather than to one work: its wash comes from the app
@@ -381,7 +475,7 @@ struct LibrarySectionListView: View {
 
     private var headerTallyLine: String {
         LibraryShelfHeaderCopy.tallyLine(
-            visibleCount: visibleItems.count,
+            visibleCount: isSelecting ? selectableItems.count : visibleItems.count,
             totalCount: items.count,
             orderDescription: kind.orderDescription,
             arrangement: arrangement,
@@ -402,8 +496,60 @@ struct LibrarySectionListView: View {
         )
     }
 
+    private var showsListActionsInHeader: Bool {
+        usesFoldWorkListSurface && hasAnyContent && !isSelecting
+    }
+
+    private var sectionFilterButton: some View {
+        FilterButton(
+            filtersActive: filters.hasActiveFilters,
+            showingFilters: $showingFilters,
+            filterHelp: "Filter the works in this section",
+            onClearFilters: { filters = LibraryFilters() },
+            badgeCount: filters.summaryLabels(includesSort: false).count,
+            inactiveTint: showsListActionsInHeader ? accentInk : .primary
+        )
+    }
+
+    @ViewBuilder
+    private var sectionListMenuItems: some View {
+        if hideMature { MatureRevealToggle() }
+        if hasAnyContent {
+            Button {
+                isSelecting = true
+            } label: {
+                Label("Select", systemImage: "checklist")
+            }
+        }
+        if kind != .history { ListGridMenuPicker(arrangement: $arrangement) }
+    }
+
+    private var foldListHeaderActions: some View {
+        HStack(spacing: 4) {
+            sectionFilterButton.minimumHitTarget()
+            Menu {
+                Menu("Sort by", systemImage: "arrow.up.arrow.down") {
+                    LibrarySortPicker(sort: $filters.sort)
+                }
+                sectionListMenuItems
+            } label: {
+                Label("Sort and List Options", systemImage: "arrow.up.arrow.down")
+                    .labelStyle(.iconOnly)
+                    .imageScale(.large)
+            }
+            .tint(accentInk)
+            .minimumHitTarget()
+        }
+        .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder
     private var subjectHeader: some View {
-        SubjectPageFact(headerTallyLine)
+        if showsListActionsInHeader {
+            SubjectPageFact(text: headerTallyLine) { foldListHeaderActions }
+        } else {
+            SubjectPageFact(headerTallyLine)
+        }
     }
 
     private var subjectHeaderSection: some View {
@@ -423,7 +569,7 @@ struct LibrarySectionListView: View {
     }
 
     /// The Reading Now pills, or an active filter's chips. With neither the
-    /// rail would be an empty row: the toolbar Filter is the way in.
+    /// rail would be an empty row: the Filter button is the way in.
     private var hasFilterRailContent: Bool {
         kind == .readingNow || !filters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
     }
@@ -574,39 +720,6 @@ struct LibrarySectionListView: View {
         rows.compactMap(\.username)
     }
 
-    private func authorNewestWorkPrefetchKey(for rows: [ReadingAffinities.Row]) -> String {
-        guard favoriteScope == .authors else { return favoriteScope.rawValue }
-        // Sort changes the rendered order but must not cancel and restart the same
-        // author batch. `prefetch` keeps the displayed order when it does run.
-        let usernames = Set(authorUsernames(in: rows).map { $0.lowercased() }).sorted()
-        return authorNewestWorkCacheScope + "|" + usernames.joined(separator: "\u{001F}")
-    }
-
-    /// Both halves are load-bearing, and dropping either one breaks a different way.
-    ///
-    /// `authorNewestWorkComplete` is what makes the transition *visible*: the store
-    /// is a plain static dictionary, so filling it cannot invalidate this view, and
-    /// SwiftUI does not re-render a same-value `@State` write — deriving readiness
-    /// from the cache alone left the rail stuck on "Checking new work…" for the
-    /// whole of the success path.
-    ///
-    /// The cache scan is what keeps it *honest*: entries expire on a 30-minute TTL,
-    /// and a settled batch does not un-settle when they do. Trusting the flag alone
-    /// would filter against a half-expired cache and silently drop the very authors
-    /// this filter exists to surface — the defect it was built to fix.
-    ///
-    /// ponytail: an expiry while the screen is open un-filters the list and shows
-    /// the retry chip rather than re-fetching on the spot. `.task(id:)`'s key is the
-    /// author set, so leaving the scope and coming back is what re-fires the batch —
-    /// which is exactly what the chip's copy tells the reader to do.
-    private func authorNewestWorkFilterReady(for rows: [ReadingAffinities.Row]) -> Bool {
-        guard authorNewestWorkComplete == true else { return false }
-        let scope = authorNewestWorkCacheScope
-        return authorUsernames(in: rows).allSatisfy {
-            AuthorNewestWorkStore.cached(username: $0, scope: scope) != nil
-        }
-    }
-
     private func displayedAffinityRows(
         from rows: [ReadingAffinities.Row], ready: Bool
     ) -> [ReadingAffinities.Row] {
@@ -719,7 +832,7 @@ struct LibrarySectionListView: View {
             header: { subjectHeaderSection },
             offTimelineRow: { work, summary in
                 row(work, summary: summary).cardRow(
-                    isSelected: isSelecting && selection.contains(work.id),
+                    isSelected: isSelecting && selection.contains(work.id) && !isConcealed(work),
                     chrome: .plain
                 )
             }
@@ -728,10 +841,10 @@ struct LibrarySectionListView: View {
     }
 
     /// The visible works as one unnamed group. History draws its timeline instead.
-    private var groupedItems: [LibraryHistoryGrouping.Bucket] {
-        visibleItems.isEmpty
+    private func groupedItems(_ works: [SavedWork]) -> [LibraryHistoryGrouping.Bucket] {
+        works.isEmpty
             ? []
-            : [LibraryHistoryGrouping.Bucket(title: kind.groupTitle, workIDs: visibleItems.map(\.id))]
+            : [LibraryHistoryGrouping.Bucket(title: kind.groupTitle, workIDs: works.map(\.id))]
     }
 
     /// 1ai's Abandoned rows, which the timeline gathers into their own section
@@ -744,7 +857,7 @@ struct LibrarySectionListView: View {
     /// favorite star.
     private var showsShelfLedgerFacts: Bool { kind != .history }
 
-    private var detailedList: some View {
+    private func detailedList(works: [SavedWork], detailID: UUID? = nil) -> some View {
         // Both bound once: `groupedItems` buckets the whole list and `summaries`
         // fetches the session table. Reading either through its property inside the
         // builder would repeat that work per section.
@@ -756,11 +869,11 @@ struct LibrarySectionListView: View {
         // needs every session. The Rereads chip does not: it counts finishes, which
         // the `finishingSessions` query already holds, and it runs inside
         // `visibleItems` where a fetch would run many times per frame.
-        let groups = groupedItems
+        let groups = groupedItems(works)
         let summaries = showsFavoriteWorks
             ? ReadingLogService.summaries(in: context)
             : [:]
-        let byID = Dictionary(visibleItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(works.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return List {
             subjectHeaderSection
 
@@ -773,15 +886,15 @@ struct LibrarySectionListView: View {
                 }
             }
 
-            if !visibleItems.isEmpty {
+            if !works.isEmpty {
                 ForEach(groups) { group in
                     if groups.count == 1, kind != .history {
                         Section {
-                            sectionRows(for: group, byID: byID, summaries: summaries)
+                            sectionRows(for: group, byID: byID, summaries: summaries, detailID: detailID)
                         }
                     } else {
                         Section {
-                            sectionRows(for: group, byID: byID, summaries: summaries)
+                            sectionRows(for: group, byID: byID, summaries: summaries, detailID: detailID)
                         } header: {
                             SectionRuleHeader(title: group.title, count: group.workIDs.count)
                                 .textCase(nil)
@@ -820,7 +933,7 @@ struct LibrarySectionListView: View {
                 if items.isEmpty, filters.hasActiveFilters {
                     filterCollisionCard.padding(.horizontal, 16)
                 } else {
-                    let groups = groupedItems
+                    let groups = groupedItems(items)
                     ForEach(groups) { group in
                         if groups.count > 1 {
                             SectionRuleHeader(title: group.title, count: group.workIDs.count)
@@ -837,12 +950,15 @@ struct LibrarySectionListView: View {
     private func sectionRows(
         for group: LibraryHistoryGrouping.Bucket,
         byID: [UUID: SavedWork],
-        summaries: [UUID: WorkReadingSummary]
+        summaries: [UUID: WorkReadingSummary],
+        detailID: UUID?
     ) -> some View {
         ForEach(group.workIDs, id: \.self) { id in
             if let work = byID[id] {
-                row(work, summary: summaries[id]).cardRow(
-                    isSelected: isSelecting && selection.contains(work.id),
+                let concealed = isConcealed(work)
+                let isPreviewed = detailID == id && !concealed
+                row(work, summary: summaries[id], showsInlineDetail: detailID != nil, isPreviewed: isPreviewed).cardRow(
+                    isSelected: isSelecting ? selection.contains(id) && !concealed : isPreviewed,
                     chrome: .plain
                 )
             }
@@ -875,7 +991,7 @@ struct LibrarySectionListView: View {
                         footer: gridCardFooter(for: work),
                         metadataStyle: kind == .downloaded ? .downloaded : .standard,
                         isSelecting: true,
-                        isSelected: selection.contains(work.id),
+                        isSelected: selection.contains(work.id) && !isConcealed(work),
                         onToggleSelection: { toggleSelection(work) }
                     )
                     .localWorkContextMenu(work: work)
@@ -901,18 +1017,23 @@ struct LibrarySectionListView: View {
     }
 
     /// A local work row with the Library's standard swipe actions (save / favorite /
-    /// delete). Tapping opens the reader via the root `LocalWorkDestination`. In
+    /// delete). Tapping opens the reader or selects the work in the paired pane. In
     /// selection mode, swipe actions give way to a plain selectable row, matching
     /// LibraryView's own selectList (swipe and selection don't mix well in one row).
     @ViewBuilder
-    private func row(_ work: SavedWork, summary: WorkReadingSummary?) -> some View {
+    private func row(
+        _ work: SavedWork,
+        summary: WorkReadingSummary?,
+        showsInlineDetail: Bool = false,
+        isPreviewed: Bool = false
+    ) -> some View {
         if isSelecting {
             VStack(alignment: .leading, spacing: 8) {
                 SensitiveWorkRow(
                     work: work,
                     openMode: .reader,
                     isSelecting: true,
-                    isSelected: selection.contains(work.id),
+                    isSelected: selection.contains(work.id) && !isConcealed(work),
                     onToggleSelection: { toggleSelection(work) },
                     presentation: .ledger,
                     showsFavoriteStar: showsShelfLedgerFacts,
@@ -926,7 +1047,7 @@ struct LibrarySectionListView: View {
                 WorkRowSeparator(selecting: true)
             }
         } else {
-            swipeableRow(work, summary: summary)
+            swipeableRow(work, summary: summary, showsInlineDetail: showsInlineDetail, isPreviewed: isPreviewed)
         }
     }
 
@@ -939,7 +1060,7 @@ struct LibrarySectionListView: View {
     private func factsStrip(_ work: SavedWork, summary: WorkReadingSummary?) -> some View {
         // A blurred row exposes nothing, read time and reread count included (house rule, as Queue's footnotes).
         if let summary, summary.visitCount > 0, kind == .history || showsFavoriteWorks,
-           !gate.isBlurred(work, enabled: hideMature, mode: matureMode) {
+           !isConcealed(work) {
             ReadingHistoryFactsStrip(
                 summary: summary,
                 postedChapterCount: work.postedChapterCount,
@@ -950,37 +1071,92 @@ struct LibrarySectionListView: View {
         }
     }
 
-    private func swipeableRow(_ work: SavedWork, summary: WorkReadingSummary?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    @ViewBuilder
+    private func swipeableRow(
+        _ work: SavedWork, summary: WorkReadingSummary?, showsInlineDetail: Bool, isPreviewed: Bool
+    ) -> some View {
+        let concealed = isConcealed(work)
+        let content = VStack(alignment: .leading, spacing: 8) {
             SensitiveWorkRow(
                 work: work,
                 openMode: .reader,
                 onSelect: { isSelecting = true; selection = [work.id] },
+                isSelected: isPreviewed,
                 presentation: .ledger,
                 showsFavoriteStar: showsShelfLedgerFacts,
                 showsFullLedgerStats: showsShelfLedgerFacts,
                 showsSummary: false,
-                showsSeparator: false
+                showsSeparator: false,
+                onOpen: showsInlineDetail ? {
+                    guard !isSelecting, !router.shouldSuppressCardNavigation, !isConcealed(work) else { return }
+                    previewedWorkID = work.id
+                } : nil
             )
             .environment(\.ledgerKickerMuted, isAbandonedRow(work))
             factsStrip(work, summary: summary)
-            if isAbandonedRow(work) {
+            if !concealed, isAbandonedRow(work) {
                 MoveBackToInProgressButton(work: work)
                     .padding(.horizontal, WorkRowMetrics.horizontalPadding)
             }
             WorkRowSeparator()
         }
-            .libraryWorkSwipeActions(
-                work,
-                kind: kind,
-                isFavoritesList: showsFavoriteWorks,
-                pendingDelete: $pendingDelete,
-                pendingRemoval: $pendingRemoval
-            )
+        Group {
+            if showsInlineDetail, !concealed {
+                content.accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(isPreviewed ? .isSelected : [])
+            } else {
+                content
+            }
+        }
+        .libraryWorkSwipeActions(
+            work,
+            kind: kind,
+            isFavoritesList: showsFavoriteWorks,
+            pendingDelete: $pendingDelete,
+            pendingRemoval: $pendingRemoval
+        )
     }
 
-    private func refreshSection() async {
-        _ = await WorkMetadataRefresh.refresh(visibleItems, in: context, auth: auth)
+    private func refreshSectionList() async {
+        let task = Task { _ = await WorkMetadataRefresh.refresh(visibleItems, in: context, auth: auth) }
+        refreshTask = task
+        await task.value
+    }
+}
+
+// Author-filter readiness, kept out of the struct body (SwiftLint type_body_length; T-611 crossed 900 lines).
+extension LibrarySectionListView {
+    private func authorNewestWorkPrefetchKey(for rows: [ReadingAffinities.Row]) -> String {
+        guard favoriteScope == .authors else { return favoriteScope.rawValue }
+        // Sort changes the rendered order but must not cancel and restart the same
+        // author batch. `prefetch` keeps the displayed order when it does run.
+        let usernames = Set(authorUsernames(in: rows).map { $0.lowercased() }).sorted()
+        return authorNewestWorkCacheScope + "|" + usernames.joined(separator: "\u{001F}")
+    }
+
+    /// Both halves are load-bearing, and dropping either one breaks a different way.
+    ///
+    /// `authorNewestWorkComplete` is what makes the transition *visible*: the store
+    /// is a plain static dictionary, so filling it cannot invalidate this view, and
+    /// SwiftUI does not re-render a same-value `@State` write — deriving readiness
+    /// from the cache alone left the rail stuck on "Checking new work…" for the
+    /// whole of the success path.
+    ///
+    /// The cache scan is what keeps it *honest*: entries expire on a 30-minute TTL,
+    /// and a settled batch does not un-settle when they do. Trusting the flag alone
+    /// would filter against a half-expired cache and silently drop the very authors
+    /// this filter exists to surface — the defect it was built to fix.
+    ///
+    /// ponytail: an expiry while the screen is open un-filters the list and shows
+    /// the retry chip rather than re-fetching on the spot. `.task(id:)`'s key is the
+    /// author set, so leaving the scope and coming back is what re-fires the batch —
+    /// which is exactly what the chip's copy tells the reader to do.
+    private func authorNewestWorkFilterReady(for rows: [ReadingAffinities.Row]) -> Bool {
+        guard authorNewestWorkComplete == true else { return false }
+        let scope = authorNewestWorkCacheScope
+        return authorUsernames(in: rows).allSatisfy {
+            AuthorNewestWorkStore.cached(username: $0, scope: scope) != nil
+        }
     }
 }
 
@@ -991,7 +1167,7 @@ private extension LibrarySectionListView {
     /// (including queue removal for queue-only works).
     var uprightTwoColumnList: some View {
         let items = visibleItems
-        let groups = groupedItems
+        let groups = groupedItems(items)
         let summaries = showsFavoriteWorks ? ReadingLogService.summaries(in: context) : [:]
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let columns = Array(
@@ -1077,5 +1253,21 @@ nonisolated enum LibraryUprightDuoLayout {
             && duoLayout.isUprightFold
             && !accessibilitySize
             && duoLayout.width >= minimumTwoColumnWidth
+    }
+}
+
+nonisolated enum LibraryFoldLayout {
+    static func isFoldWorkList(
+        duoLayout: DuoLayoutSignal,
+        rightToLeft: Bool,
+        kind: LibrarySectionKind,
+        arrangement: WorkListArrangement
+    ) -> Bool {
+        kind != .history && kind != .collections
+            && arrangement == .list && duoLayout.isFoldSplitLandscape(rightToLeft: rightToLeft)
+    }
+
+    static func showsDetail(inFoldWorkList: Bool, accessibilitySize: Bool, showingFilters: Bool) -> Bool {
+        inFoldWorkList && !accessibilitySize && !showingFilters
     }
 }

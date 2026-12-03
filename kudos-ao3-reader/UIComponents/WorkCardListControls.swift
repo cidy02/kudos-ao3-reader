@@ -16,6 +16,7 @@ struct FilterButton: View {
     /// page still shows *why* the list is empty. 0 hides the number; the filled
     /// glyph still marks an active set.
     var badgeCount: Int = 0
+    var inactiveTint: Color = .primary
     @ScaledMetric(relativeTo: .caption2) private var badgeFontSize: CGFloat = 9
 
     var body: some View {
@@ -48,7 +49,7 @@ struct FilterButton: View {
                 }
         }
         // nil inherits the screen's tint, so an active filter takes its colour.
-        .tint(filtersActive ? nil : Color.primary)
+        .tint(filtersActive ? nil : inactiveTint)
         .labelStyle(.iconOnly)
         .accessibilityValue(badgeCount > 0 ? "\(badgeCount) active" : "")
         // The default toolbar glyph size left the filled circle visibly smaller

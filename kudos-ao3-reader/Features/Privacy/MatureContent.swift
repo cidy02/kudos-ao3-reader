@@ -508,6 +508,7 @@ struct SensitiveWorkRow: View {
     var expandAll: Bool = false
     var openMode: LocalWorkRowOpenMode = .detail
     var onSelect: (() -> Void)?
+    private var onOpen: (() -> Void)?
     var isSelecting: Bool = false
     var isSelected: Bool = false
     var onToggleSelection: (() -> Void)?
@@ -570,13 +571,15 @@ struct SensitiveWorkRow: View {
         scopedRemoval: ScopedRemoval? = nil,
         queueMenu: QueueItemMenuActions? = nil,
         accessibilityPosition: String? = nil,
-        twin: AO3WorkSummary? = nil
+        twin: AO3WorkSummary? = nil,
+        onOpen: (() -> Void)? = nil
     ) {
         self.target = .saved(work)
         self.twin = twin
         self.expandAll = expandAll
         self.openMode = openMode
         self.onSelect = onSelect
+        self.onOpen = onOpen
         self.isSelecting = isSelecting
         self.isSelected = isSelected
         self.onToggleSelection = onToggleSelection
@@ -853,17 +856,23 @@ struct SensitiveWorkRow: View {
                 work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu, remote: twin
             )
             selectingOrNavigating(for: row, title: work.title) {
-                switch openMode {
-                case .detail:
-                    if let twin {
-                        localNavigation(row, to: .detail(work, remote: twin), title: work.title)
-                    } else if usesInlineNavigation {
-                        NavigationLink(value: work) { row }.buttonStyle(.plain)
-                    } else {
-                        row.cardNavigation(to: work, accessibilityLabel: work.title)
+                if let onOpen {
+                    Button(action: onOpen) { row }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                } else {
+                    switch openMode {
+                    case .detail:
+                        if let twin {
+                            localNavigation(row, to: .detail(work, remote: twin), title: work.title)
+                        } else if usesInlineNavigation {
+                            NavigationLink(value: work) { row }.buttonStyle(.plain)
+                        } else {
+                            row.cardNavigation(to: work, accessibilityLabel: work.title)
+                        }
+                    case .reader:
+                        localNavigation(row, to: .reader(work, remote: twin), title: work.title)
                     }
-                case .reader:
-                    localNavigation(row, to: .reader(work, remote: twin), title: work.title)
                 }
             }
 

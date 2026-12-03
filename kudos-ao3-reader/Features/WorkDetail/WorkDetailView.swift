@@ -42,22 +42,35 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     /// `read()` has nothing useful to push — it dismisses back to the live
     /// reader underneath instead of stacking a second reader on top of it.
     private let openedFromReader: Bool
+    private let isLibraryPane: Bool
+    private let showsToolbarActions: Bool
     private let savedTwin: AO3WorkSummary?
     private var privacy = WorkPresentationPrivacy()
     @State private var recordedSeriesView = false
 
-    init(work: SavedWork, remote: AO3WorkSummary? = nil,
-         openedFromReader: Bool = false, linkedChapterID: Int? = nil) {
+    init(
+        work: SavedWork,
+        remote: AO3WorkSummary? = nil,
+        openedFromReader: Bool = false,
+        linkedChapterID: Int? = nil,
+        isLibraryPane: Bool = false,
+        showsToolbarActions: Bool = true
+    ) {
         source = .saved(work)
         savedTwin = remote
         self.openedFromReader = openedFromReader
         self.linkedChapterID = linkedChapterID
+        self.isLibraryPane = isLibraryPane
+        self.showsToolbarActions = showsToolbarActions
+        if isLibraryPane { _localWork = State(initialValue: work) }
     }
 
     init(remote: AO3WorkSummary, linkedChapterID: Int? = nil) {
         source = .remote(remote)
         savedTwin = nil
         openedFromReader = false
+        isLibraryPane = false
+        showsToolbarActions = true
         self.linkedChapterID = linkedChapterID
     }
 
@@ -185,7 +198,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     #endif
 
     private func dismissIfAuthorBylineConflict() {
-        guard router.shouldSuppressCardNavigation else { return }
+        guard !isLibraryPane, router.shouldSuppressCardNavigation else { return }
         // Only a same-touch race at this view's own genuine push can make it the
         // spurious duplicate `cardNavigationSuppressed` guards against. Without this,
         // tapping this already-settled screen's own author byline flips the same
@@ -205,6 +218,19 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         switch source {
         case let .remote(summary): (summary.zoomKey, zoomNamespace)
         case let .saved(work): (work.zoomKey, nil)
+        }
+    }
+
+    @ViewBuilder
+    private var detailSurface: some View {
+        let surface = detailContent
+            // Rows at their own padding, not the List minimum (L3-FORM-1).
+            .environment(\.defaultMinListRowHeight, 0)
+            .subjectScreenWash(palette: workPalette, role: .subjectWash)
+        if isLibraryPane {
+            surface
+        } else {
+            surface.subjectOwnHeadingChrome(title: displayTitle)
         }
     }
 
@@ -234,7 +260,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         // must never re-trigger it.
         .onAppear {
             resolveExistingIfNeeded()
-            if appearedAt == nil {
+            if !isLibraryPane, appearedAt == nil {
                 appearedAt = Date()
                 dismissIfAuthorBylineConflict()
             }
@@ -264,11 +290,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     }
 
     private var revealedBody: some View {
-        detailContent
-        // Rows at their own padding, not the List minimum (L3-FORM-1).
-        .environment(\.defaultMinListRowHeight, 0)
-        .subjectScreenWash(palette: workPalette, role: .subjectWash)
-        .subjectOwnHeadingChrome(title: displayTitle)
+        detailSurface
         .refreshable { await refreshDetails() }
         .onAppear {
             #if DEBUG
@@ -307,6 +329,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             // switching sections re-renders from this already-loaded state without
             // re-fetching anything.
             resolveExistingIfNeeded()
+            // The shelf selects its first work on entry. Previewing or changing
+            // that selection must use saved metadata and never trigger AO3 traffic.
+            guard !isLibraryPane else { return }
             if !openedFromReader, !recordedSeriesView {
                 recordedSeriesView = true
                 SavedSeriesWeeklyCheck.recordView(
@@ -416,7 +441,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             privacyTarget: privacyTarget, bookmarkContext: bookmarkContext
         )
         .sensoryFeedback(.selection, trigger: favoriteToggles)
-        .toolbar { detailToolbar }
+        .toolbar {
+            if showsToolbarActions { detailToolbar }
+        }
         .screenTint(workPalette)
     }
 
@@ -874,7 +901,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         let outcome = WorkActionUndo.softDelete(work, in: context)
         toastCenter?.show(outcome, in: context)
         Haptics.deleted()
-        dismiss()
+        if !isLibraryPane { dismiss() }
     }
 
     private func markKudosGiven() {
@@ -1368,7 +1395,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             // No AO3 identity and the local record is soft-deleted — nothing left
             // to display without mutating a hidden row.
             toastCenter?.show(outcome, in: context)
-            dismiss()
+            if !isLibraryPane { dismiss() }
         }
     }
 
