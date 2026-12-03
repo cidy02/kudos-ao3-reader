@@ -27,7 +27,7 @@ struct ConcealedWorkSweepTests {
         let host = try SweepWindow(root: fixture.root(for: screen))
         defer { host.close() }
 
-        let minimumDepth = screen.isSheet ? 1 : 0
+        let minimumDepth = screen.isSheet || screen == .readerContents ? 1 : 0
         let initiallyCovered = try await host.read(
             until: screen.hasCoverPlaceholder ? "Hidden mature work" : nil, attempts: 4,
             minimumSheetDepth: minimumDepth
@@ -46,7 +46,7 @@ struct ConcealedWorkSweepTests {
             #expect(activated, "\(screen) could not reach the \(control) control")
         }
         let opened = try await host.read(
-            until: screen.revealedText, alsoContaining: screen.editorReceipt,
+            until: screen.revealedText, alsoContaining: screen.additionalRevealedText,
             attempts: screen.openingAttempts,
             minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
         )
@@ -54,8 +54,8 @@ struct ConcealedWorkSweepTests {
             #expect(opened.sheetDepth > initiallyCovered.sheetDepth, "\(screen) did not present its nested sheet")
         }
         #expect(opened.contains(screen.revealedText), "\(screen) never exposed its fixture after reveal")
-        if let receipt = screen.editorReceipt {
-            #expect(opened.contains(receipt), "\(screen) did not push the chosen-tag editor")
+        if let expected = screen.additionalRevealedText {
+            #expect(opened.contains(expected), "\(screen) never showed \(expected) in its revealed content")
         }
         if let readingTime {
             #expect(opened.contains(readingTime), "\(screen) never restored the reading-time subtitle")
@@ -71,6 +71,10 @@ struct ConcealedWorkSweepTests {
         )
         if screen.hasCoverPlaceholder {
             #expect(relocked.contains("Hidden mature work"), "\(screen) never showed the cover after lock")
+        }
+        if screen == .readerContents || screen == .myCopy {
+            let depths = [initiallyCovered.sheetDepth, opened.sheetDepth, relocked.sheetDepth]
+            #expect(depths.allSatisfy { $0 >= minimumDepth }, "\(screen) must stay presented through the lock cycle")
         }
         check(relocked, for: forbiddenText, screen: screen, phase: "relocked")
     }
@@ -274,9 +278,10 @@ private final class SweepWindow {
     func activate(_ title: String) async throws -> Bool {
         for attempt in 0..<9 {
             try await Task.sleep(for: .milliseconds(40))
-            let (view, depth) = try frontView()
+            guard let presentation = try frontPresentation() else { continue }
+            let view = presentation.view
             var surface = SweepSurface()
-            collectAccessibility(in: view, depth: depth, into: &surface)
+            collectAccessibility(in: presentation, into: &surface)
             let matching = surface.buttons.filter { label, _ in
                 label.caseInsensitiveCompare(title) == .orderedSame
             }
@@ -308,7 +313,13 @@ private final class SweepWindow {
         return view.subviews.lazy.compactMap { self.verticalScrollView(in: $0) }.first
     }
 
-    private func frontView() throws -> (UIView, Int) {
+    private struct Presentation {
+        let view: UIView
+        let window: UIWindow
+        let depth: Int
+    }
+
+    private func frontPresentation() throws -> Presentation? {
         window.layoutIfNeeded()
         var depth = 0
         var controller = try #require(window.rootViewController)
@@ -316,19 +327,24 @@ private final class SweepWindow {
             controller = presented
             depth += 1
         }
-        let view = try #require(controller.viewIfLoaded)
-        try #require(view.window === window, "The hosting view is detached")
+        // UIKit can link a presented controller before attaching its view. Let
+        // the caller wait for the real sheet, without sampling the page behind it.
+        guard let view = controller.viewIfLoaded, let attachedWindow = view.window else { return nil }
+        try #require(attachedWindow.windowScene === window.windowScene, "The presentation left the test scene")
+        attachedWindow.layoutIfNeeded()
         view.layoutIfNeeded()
-        return (view, depth)
+        guard view.window === attachedWindow, !attachedWindow.isHidden else { return nil }
+        return Presentation(view: view, window: attachedWindow, depth: depth)
     }
 
-    private func collectAccessibility(in view: UIView, depth: Int, into surface: inout SweepSurface) {
+    private func collectAccessibility(in presentation: Presentation, into surface: inout SweepSurface) {
         var visited: Set<ObjectIdentifier> = []
         // UIKit publishes root hosting elements at the window. For a presented
         // sheet, stay inside its presentation so covered pages behind it cannot
         // contribute to the foreground accessibility tree.
-        surface.visitAccessibility(depth == 0 ? window : view, visited: &visited)
-        if depth == 0 {
+        let view = presentation.view
+        surface.visitAccessibility(presentation.depth == 0 ? presentation.window : view, visited: &visited)
+        if presentation.depth == 0 {
             // A window may suppress the root controller during its transition.
             surface.visitAccessibility(view, visited: &visited)
         }
@@ -339,35 +355,41 @@ private final class SweepWindow {
         attempts: Int = 1, minimumSheetDepth: Int = 0
     ) async throws -> SweepSurface {
         let expectedText = [expected, receipt].compactMap { $0 }
-        var surface = SweepSurface()
+        var captured: SweepSurface?
         for attempt in 0..<attempts {
             // SwiftUI presentation, AX and Core Animation commit on the run loop.
             try await Task.sleep(for: .milliseconds(40))
-            let (view, depth) = try frontView()
+            guard let presentation = try frontPresentation() else {
+                captured = nil
+                continue
+            }
+            let view = presentation.view
+            let depth = presentation.depth
 
-            surface = SweepSurface(sheetDepth: depth)
-            surface.visitViews(view, in: window)
-            let rendered = try render(view)
-            collectAccessibility(in: view, depth: depth, into: &surface)
+            var surface = SweepSurface(sheetDepth: depth)
+            surface.visitViews(view, in: presentation.window)
+            let rendered = try render(presentation)
+            collectAccessibility(in: presentation, into: &surface)
             surface.paint = try recognizeText(in: rendered, level: .fast)
-            surface.labels.formUnion(await renderedWebText(in: view))
+            surface.labels.formUnion(await renderedWebText(in: presentation))
             if attempt == attempts - 1, !expectedText.allSatisfy(surface.contains), depth >= minimumSheetDepth {
                 // Accurate recognition recovers dim and multiline labels that
                 // the fast pass occasionally omits on compact presentations.
                 surface.paint.formUnion(try recognizeText(in: rendered, level: .accurate))
             }
 
+            captured = surface
             if depth >= minimumSheetDepth, expectedText.allSatisfy(surface.contains) { break }
         }
-        return surface
+        return try #require(captured, "The presentation did not attach to a window in the test scene")
     }
 
-    private func renderedWebText(in view: UIView) async -> Set<String> {
+    private func renderedWebText(in presentation: Presentation) async -> Set<String> {
         // WebKit may composite separately from drawHierarchy. Inspect the text
         // of the attached reader page, never the fixture file or an unloaded DOM.
         var strings: Set<String> = []
-        for webView in ReadiumBook.allWKWebViews(in: view)
-            where webView.window === window && !webView.isLoading && !webView.isHidden {
+        for webView in ReadiumBook.allWKWebViews(in: presentation.view)
+            where webView.window === presentation.window && !webView.isLoading && !webView.isHidden {
             let script = """
             (() => {
                 const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -393,7 +415,9 @@ private final class SweepWindow {
         return strings
     }
 
-    private func render(_ view: UIView) throws -> CGImage {
+    private func render(_ presentation: Presentation) throws -> CGImage {
+        let view = presentation.view
+        let window = presentation.window
         let frame = view.convert(view.bounds, to: window).intersection(window.bounds)
         try #require(!frame.isEmpty, "The presentation has no visible pixels")
         let format = UIGraphicsImageRendererFormat()

@@ -51,8 +51,9 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
 
     var isSheet: Bool {
         switch self {
-        case .linkedWork, .commentsSheet, .commentComposer, .commentFormatting, .collectionReorder, .queueSortNew,
-             .addToQueue, .addToCollection, .downloadedDate, .export, .exportShare, .stoppedReading, .readerResponse,
+        case .linkedWork, .myCopy, .commentsSheet, .commentComposer, .commentFormatting, .collectionReorder,
+             .queueSortNew, .addToQueue, .addToCollection, .downloadedDate, .export, .exportShare,
+             .stoppedReading, .readerResponse,
              .orphan, .studioPostChapter, .studioPostDraft, .studioChapterPreview, .studioDraftPreview:
             true
         default:
@@ -103,16 +104,21 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     @MainActor
     var opensNestedSheet: Bool { self != .editTagValues && control != nil }
 
-    // The Edit Tags parent already shows the fandom. This count only appears
-    // in the pushed editor, alongside the chosen fandom chip.
-    var editorReceipt: String? { self == .editTagValues ? "1 chosen" : nil }
+    @MainActor
+    var additionalRevealedText: String? {
+        switch self {
+        // The parent also shows the fandom. Only the pushed editor has this count.
+        case .editTagValues: "1 chosen"
+        case .myCopy: ConcealedWorkSweepFixture.myCopyQueue
+        default: nil
+        }
+    }
 
     @MainActor
     var control: String? {
         switch self {
         case .commentsChapterPicker: "Browse comments by chapter"
         case .commentFormatting: CommentFormatBar.moreFormattingLabel
-        case .myCopy: "Storage and History"
         case .exportShare: "Export"
         case .studioNotes: "Notes"
         case .studioStoryNote: "New story note for \(ConcealedWorkSweepFixture.title)"
@@ -181,8 +187,10 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             push(FollowingListView(works: [fixture.remote], unfollowed: .constant([])))
         case .newToYou:
             push(NewToYouCardsView(cards: [.init(preview: fixture.remote, source: .author("Privacy test source"))]))
-        case .localDetails, .pairedDetails, .myCopy:
+        case .localDetails, .pairedDetails:
             push(LocalWorkDestinationView(destination: .detail(fixture.work, remote: fixture.twin)))
+        case .myCopy:
+            AnyView(WorkDetailView(myCopyFor: fixture.work))
         case .remoteDetails:
             push(WorkDetailView(remote: fixture.remote))
         case .linkedWork:

@@ -17,11 +17,12 @@ final class ConcealedWorkSweepFixture {
     static let author = "ZZQ Concealed Author 7735"
     static let series = "ZZQ Concealed Series 7736"
     static let chapter = "ZZQ Concealed Chapter 7737"
+    static let myCopyQueue = "ZZQ Concealed Queue 7746"
     static let rating = "Explicit"
     // A common prefix detects truncation, and the suffixes detect a line break
     // or a rendering of just part of one field (for example, a chart label).
     static let markers = [
-        "ZZQ Concealed", "ZZQ Title", "7731", "7732", "7733", "7734", "7735", "7736", "7737",
+        "ZZQ Concealed", "ZZQ Title", "7731", "7732", "7733", "7734", "7735", "7736", "7737", "7746",
         "58,267", "58267", "2025-10-28", "28 Oct 2025", "Oct 28, 2025"
     ]
 
@@ -91,7 +92,7 @@ final class ConcealedWorkSweepFixture {
             let arrangement = LibraryPageArrangement.default.settingStyle(.favourites, to: .list)
             defaults.set(arrangement.rawValue, forKey: LibraryPageArrangement.storageKey)
         }
-        if screen == .myCopy { defaults.set(true, forKey: "workDetailMyCopyExpanded") }
+        if screen == .myCopy { queue.name = Self.myCopyQueue }
         configureSavedWork(for: screen)
         let context = container.mainContext
         if hasLocal {
