@@ -493,7 +493,10 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                     onToggleSelection: { toggle(work) },
                     presentation: .ledger
                 )
-                sittingFacts(sitting, time: time)
+                // Chapters and minutes describe the work, so a covered row shows none (T-609).
+                if !gate.isConcealed(work, enabled: hideMature) {
+                    sittingFacts(sitting, time: time)
+                }
                 if !isLast {
                     SubjectRowSeparator(inset: 0)
                 }
@@ -590,6 +593,11 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     // MARK: Labels
 
     private func toggle(_ work: SavedWork) {
+        // A covered row asks to be revealed before it can be picked.
+        guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else {
+            gate.reveal(work)
+            return
+        }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {

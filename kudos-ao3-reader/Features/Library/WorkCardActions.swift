@@ -372,9 +372,147 @@ enum WorkReaderPreparation {
             work.epubPreservationStatus = .preserved
             work.preservedAt = Date()
         }
+        await recomputePublicationProgress(for: work)
         await AO3EPUBChapterWordCounter.populate(for: work, force: true)
         work.markModified()
         try context.save()
+    }
+
+    /// Rescales whole-book percents (`locations.totalProgression` and non-nil
+    /// `legacyReaderProgress`) to the newly installed EPUB's spine weights while
+    /// keeping the resume place untouched. Leaves either value as it was when the
+    /// book cannot be opened or its spine has no length for that chapter.
+    @MainActor
+    private static func recomputePublicationProgress(for work: SavedWork) async {
+        guard work.modelContext != nil, hasReadableEPUB(for: work) else { return }
+        let locatorBefore = work.readiumLocator
+        let locatorPosition = locatorHrefAndProgression(in: locatorBefore)
+        let legacyBefore = work.legacyReaderProgress
+        let spineIndex = work.lastSpineIndex
+        let scrollFraction = work.lastScrollFraction
+        guard locatorPosition != nil || legacyBefore != nil else { return }
+
+        let fileURL = work.fileURL
+        let digestBefore = work.epubDigest
+        let layout = await Task.detached(priority: .utility) {
+            spineLayout(ofEPUBAt: fileURL)
+        }.value
+        guard let layout,
+              work.modelContext != nil,
+              hasReadableEPUB(for: work),
+              work.epubDigest == digestBefore
+        else { return }
+
+        if let locatorPosition,
+           work.readiumLocator == locatorBefore,
+           let index = Self.spineIndex(forHref: locatorPosition.href, in: layout.hrefs),
+           let total = WorkReadingPosition.publicationProgress(
+               spineIndex: index,
+               chapterFraction: locatorPosition.progression,
+               resourceLengths: layout.lengths
+           ) {
+            work.readiumLocator = locatorSettingTotalProgression(total, in: locatorBefore)
+        }
+
+        if legacyBefore != nil,
+           work.legacyReaderProgress == legacyBefore,
+           work.lastSpineIndex == spineIndex,
+           work.lastScrollFraction == scrollFraction,
+           let total = WorkReadingPosition.publicationProgress(
+               spineIndex: spineIndex,
+               chapterFraction: scrollFraction,
+               resourceLengths: layout.lengths
+           ) {
+            work.legacyReaderProgress = total
+        }
+    }
+
+    nonisolated private static func spineLayout(
+        ofEPUBAt epubURL: URL
+    ) -> (hrefs: [String], lengths: [Int?])? {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-progress-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let document = try EPUBDocument.open(epubURL: epubURL, into: directory)
+            let root = directory.standardizedFileURL.path + "/"
+            let hrefs = document.spineURLs.map { url -> String in
+                let path = url.standardizedFileURL.path
+                return path.hasPrefix(root) ? String(path.dropFirst(root.count)) : url.lastPathComponent
+            }
+            return (hrefs, document.spineEntryLengths)
+        } catch {
+            return nil
+        }
+    }
+
+    static func spineIndex(forHref href: String, in spineHrefs: [String]) -> Int? {
+        let targetPath = normalizedHrefPath(href)
+        guard !targetPath.isEmpty, !targetPath.hasSuffix("/") else { return nil }
+        if let exact = spineHrefs.firstIndex(where: { normalizedHrefPath($0) == targetPath }) {
+            return exact
+        }
+        // A full path that is not in the new book is left alone (the old percent stays). Only a bare
+        // file name may match by name, and only when exactly one spine item has it.
+        guard !targetPath.contains("/") else { return nil }
+        let matches = spineHrefs.indices.filter {
+            (normalizedHrefPath(spineHrefs[$0]) as NSString).lastPathComponent == targetPath
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    private static func normalizedHrefPath(_ href: String) -> String {
+        var trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cut = trimmed.firstIndex(where: { $0 == "#" || $0 == "?" }) {
+            trimmed = String(trimmed[..<cut])
+        }
+        if let scheme = trimmed.range(of: "://") {
+            let afterScheme = trimmed[scheme.upperBound...]
+            if let slash = afterScheme.firstIndex(of: "/") {
+                trimmed = String(afterScheme[afterScheme.index(after: slash)...])
+            } else {
+                trimmed = ""
+            }
+        }
+        while trimmed.hasPrefix("/") { trimmed.removeFirst() }
+        // Case kept: an EPUB is a ZIP, and `Text/` and `text/` are different entries.
+        return trimmed.removingPercentEncoding ?? trimmed
+    }
+
+    private static func locatorHrefAndProgression(
+        in locator: String
+    ) -> (href: String, progression: Double)? {
+        guard !locator.isEmpty,
+              let data = locator.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let href = object["href"] as? String,
+              let locations = object["locations"] as? [String: Any],
+              let rawProgression = locations["progression"],
+              !(rawProgression is Bool),
+              let progression = rawProgression as? Double,
+              progression.isFinite
+        else { return nil }
+        return (href, progression)
+    }
+
+    private static func locatorSettingTotalProgression(_ total: Double, in locator: String) -> String {
+        guard total.isFinite,
+              let data = locator.data(using: .utf8),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var locations = object["locations"] as? [String: Any]
+        else { return locator }
+        if !(locations["totalProgression"] is Bool),
+           (locations["totalProgression"] as? Double) == total {
+            return locator
+        }
+        locations["totalProgression"] = total
+        object["locations"] = locations
+        guard JSONSerialization.isValidJSONObject(object),
+              let out = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let string = String(data: out, encoding: .utf8)
+        else { return locator }
+        return string
     }
 
     /// Test seam matches `ReadingQueueService.preserve`: nil uses the one

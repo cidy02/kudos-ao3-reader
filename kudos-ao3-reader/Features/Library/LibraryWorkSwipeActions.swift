@@ -30,6 +30,12 @@ enum LibraryWorkSwipePrivacy {
             && !(twin.map { gate.isConcealed($0, enabled: hideMature) } ?? false)
     }
 
+    /// What a selection, Select All or bulk action may touch: never a concealed work.
+    /// Callers re-run it when the action fires, so a relock after selecting still drops it.
+    static func actionableWorks(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> [SavedWork] {
+        works.filter { allowsRowActions(for: $0, gate: gate, hideMature: hideMature) }
+    }
+
     static func confirmableWork(
         _ work: SavedWork?,
         gate: PrivacyGate,
@@ -305,5 +311,12 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
                     }
                 }
             )
+            // A relock while an ask is open drops it, so the next reveal does not reopen it.
+            .onChange(of: confirmableDelete.wrappedValue == nil) { _, refused in
+                if refused { pendingDelete = nil }
+            }
+            .onChange(of: confirmableRemoval.wrappedValue == nil) { _, refused in
+                if refused { pendingRemoval = nil }
+            }
     }
 }
