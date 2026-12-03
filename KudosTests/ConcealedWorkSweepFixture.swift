@@ -54,7 +54,7 @@ final class ConcealedWorkSweepFixture {
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
             SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self, ReadingAnnotation.self,
             ReadingSession.self, ReadingFavorite.self, FandomReadWatermark.self, FollowedTag.self,
-            TagAlias.self, SavedSeries.self
+            TagAlias.self, SavedSeries.self, ChapterUpdateEvent.self, OwnAO3ActionEvent.self
         ])
         container = try ModelContainer(
             for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
@@ -137,15 +137,33 @@ final class ConcealedWorkSweepFixture {
                 context.insert(publicWork)
             }
             WorkSearchIndex.reindex(work)
-            if screen == .history || screen == .insights {
+            if screen == .history {
                 context.insert(ReadingSession(
                     workID: work.id, workTitle: Self.title,
                     startedAt: .now.addingTimeInterval(-300), endedAt: .now, durationSeconds: 300,
                     chapterTitle: Self.chapter, endingProgress: 0.25, wordCount: work.wordCount
                 ))
+            } else if screen == .insights {
+                let started = Date()
+                // Use the current reading day even when the sweep runs near 4 a.m.
+                let sitting = ReadingSession(
+                    workID: work.id, ao3WorkID: remote.id, sourceURL: work.sourceURL, workTitle: Self.title,
+                    startedAt: started, endedAt: started.addingTimeInterval(300), durationSeconds: 300,
+                    chapterTitle: Self.chapter, endingProgress: 0.25, wordCount: work.wordCount
+                )
+                sitting.reachedStoryChaptersJSON = ChapterTiming.encode(list: [2])
+                context.insert(sitting)
             }
         }
         try context.save()
+        if screen == .insights {
+            let sitting = try #require(try context.fetch(FetchDescriptor<ReadingSession>()).first)
+            let posted = sitting.startedAt.addingTimeInterval(-86_400)
+            InsightsEventStore.recordChapters(
+                ao3WorkID: remote.id, workID: work.id, previous: 1, posted: 2,
+                detectedAt: posted, postedDate: posted, in: container
+            )
+        }
 
         if let epubURL {
             let data = try EPUBBuilder.archive(
@@ -289,6 +307,10 @@ final class ConcealedWorkSweepFixture {
 
     func reveal() {
         target.reveal(using: gate)
+    }
+
+    func setHideMature(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "hideMatureContent")
     }
 
     func cleanUp() {

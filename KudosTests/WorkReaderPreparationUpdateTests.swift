@@ -85,7 +85,36 @@ struct WorkReaderPreparationUpdateTests {
         #expect(stored.readiumLocator == Self.locator)
         #expect(stored.knownChapterCount == 8)
         #expect(stored.epubPreservationStatus == .preserved)
+        let events = try fixture.context.fetch(FetchDescriptor<ChapterUpdateEvent>())
+        #expect(events.count == 1)
+        let event = try #require(events.first)
+        #expect(event.workID == work.id)
+        #expect(event.ao3WorkID == 476)
+        #expect(event.previousChapterCount == 5)
+        #expect(event.chapterCount == 8)
         log.removeTemps()
+    }
+
+    @Test func updateCommitsEPUBAndWatermarkWhenTheInsightsSaveFails() async throws {
+        let fixture = try makeFixture(queued: true)
+        let work = fixture.work
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+        let log = DownloadLog()
+        defer { log.removeTemps() }
+        log.make = { try Self.stageSample(into: log) }
+
+        try await SaveBestEffortTesting.$budget.withValue(SaveBestEffortTesting.SaveBudget(0)) {
+            try await update(work, in: fixture.context, log: log)
+        }
+
+        let stored = try refetch(work.id, in: fixture.container)
+        #expect(stored.knownChapterCount == 8)
+        #expect(!stored.hasUpdate)
+        #expect(stored.epubPreservationStatus == .preserved)
+        #expect(stored.lastSpineIndex == 4)
+        #expect(stored.epubDigest == Storage.fileDigest(at: work.fileURL))
+        #expect(try EPUBDocument.metadata(ofEPUBAt: work.fileURL).title == "A Test Work")
+        #expect(try fixture.context.fetchCount(FetchDescriptor<ChapterUpdateEvent>()) == 0)
     }
 
     @Test func updateRecomputesReadiumTotalProgressionForMatchingHref() async throws {
@@ -533,7 +562,7 @@ struct WorkReaderPreparationUpdateTests {
         queued: Bool = false
     ) throws -> Fixture {
         let schema = Schema([
-            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            ChapterUpdateEvent.self, SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self, SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)

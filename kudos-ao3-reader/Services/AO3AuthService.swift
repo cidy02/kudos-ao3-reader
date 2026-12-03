@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import OSLog
 import SwiftSoup
 import WebKit
@@ -376,6 +377,19 @@ final class AO3AuthService {
     /// The last series write AO3 was sent, for the screens that show that series: they read it
     /// again. Set by `AO3WorkActions` and `AO3WritingRequestActions`; nothing else writes it.
     var lastSeriesWrite: AO3SeriesWrite?
+    /// The window provides its library; standalone auth clients still work without one.
+    @ObservationIgnored var insightsModelContainer: ModelContainer?
+
+    func recordInsightsAction(
+        _ kind: OwnAO3ActionKind, workID: Int, account: String?, bookmarkIsPrivate: Bool? = nil,
+        at: Date = Date(), observed: Bool = false
+    ) {
+        guard let insightsModelContainer else { return }
+        InsightsEventStore.recordAction(
+            kind, ao3WorkID: workID, username: account, bookmarkIsPrivate: bookmarkIsPrivate,
+            at: at, observed: observed, in: ModelContext(insightsModelContainer)
+        )
+    }
 
     /// Distinguishes two auth services that happen to be at the same generation.
     private let writeSessionID = UUID()

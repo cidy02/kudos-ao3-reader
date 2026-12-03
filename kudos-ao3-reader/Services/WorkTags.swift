@@ -63,6 +63,7 @@ enum WorkTags {
                 + work.workCharacters + work.workFreeforms)
             work.applyLanguageMetadata(groups.language)
             if let words = groups.words { work.wordCount = words }
+            let previous = work.postedChapterCount
             work.chapters = groups.chapters
             // Insights D9: the first figures a just-saved work sees are its figures at save.
             work.recordStatsAtSaveIfJustSaved(kudos: groups.kudos, hits: groups.hits, bookmarks: groups.bookmarks)
@@ -78,7 +79,13 @@ enum WorkTags {
             // stale `ao3Unavailable` if the work has come back. Routed through
             // `WorkAvailability` so both callers stamp the same fields.
             WorkAvailability.record(.present, on: work, in: context)
-            try? context.save()
+            if (try? context.save()) != nil, InsightsEventIdentity.ao3ID(for: work) == id {
+                InsightsEventStore.recordChapters(
+                    ao3WorkID: id, workID: work.id, previous: previous,
+                    posted: work.postedChapterCount, detectedAt: Date(),
+                    postedDate: WorkStat.date(from: metadata.dateUpdated), in: context.container
+                )
+            }
         } catch AO3Error.notFound {
             // 404 — the work has been deleted from AO3. Stop re-fetching it and keep
             // whatever tags it already has (EPUB-derived or a prior AO3 fetch).
@@ -119,7 +126,7 @@ enum WorkTags {
     }
 
     /// Extracts the numeric AO3 work id from a `…/works/<id>` source URL.
-    static func ao3WorkID(from urlString: String) -> Int? {
+    nonisolated static func ao3WorkID(from urlString: String) -> Int? {
         guard let url = URL(string: urlString) else { return nil }
         let parts = url.pathComponents
         guard let index = parts.firstIndex(of: "works"), index + 1 < parts.count else { return nil }

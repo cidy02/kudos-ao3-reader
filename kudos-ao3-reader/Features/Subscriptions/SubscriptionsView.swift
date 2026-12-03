@@ -801,7 +801,8 @@ private enum SubscriptionScanLaunch {
         scan.start(
             username: auth.username ?? "",
             fetcher: LiveSubscriptionScanFetcher(auth: auth),
-            library: libraryHints(in: modelContext)
+            library: libraryHints(in: modelContext),
+            insightsModelContainer: modelContext.container
         )
     }
 
@@ -811,8 +812,7 @@ private enum SubscriptionScanLaunch {
         let works = (try? modelContext.fetch(FetchDescriptor<SavedWork>())) ?? []
         var hints: [Int: SubscriptionScanLibraryHint] = [:]
         for work in works where !work.isPendingDeletion {
-            let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)
-            guard let id else { continue }
+            guard let id = InsightsEventIdentity.ao3ID(for: work) else { continue }
             hints[id] = merged(
                 hints[id],
                 posted: SubscriptionScanWorkFacts.chapterCounts(work.chapters).posted,

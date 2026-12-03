@@ -965,6 +965,7 @@ final class CommentsModel {
                 parentCommentID: parentID,
                 content: body,
                 expectedGeneration: expectedGeneration,
+                workID: context.workID,
                 onFormPrepared: onFormPrepared
             )
         } else {

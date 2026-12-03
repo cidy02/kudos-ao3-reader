@@ -75,6 +75,10 @@ import SwiftData
     /// knows chapters and not spine items, can leave a skimmed chapter's coverage uncredited.
     var skimmedStoryChaptersJSON: String? = nil
 
+    /// AO3 story chapter numbers with credited reading time in this sitting.
+    /// A spine index alone cannot distinguish chapters from EPUB front matter.
+    var reachedStoryChaptersJSON: String?
+
     var skimmedStoryChapters: [Int] {
         get { ChapterTiming.decodeList(skimmedStoryChaptersJSON) }
         set { skimmedStoryChaptersJSON = ChapterTiming.encode(list: newValue) }

@@ -1210,6 +1210,10 @@ struct AO3WriteActionsTests {
     @MainActor
     @Test func adultBookmarkEditPostsPutAfterViewAdultGet() async throws {
         let auth = await makeSignedInAuth()
+        let activityStore = try ModelContainer(
+            for: OwnAO3ActionEvent.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        auth.insightsModelContainer = activityStore
         let bookmarked = try workFixture("ao3_work_bookmarked_subscribed")
         let interstitial = """
         <html><head><meta name="csrf-token" content="interstitial-csrf"></head>
@@ -1225,7 +1229,7 @@ struct AO3WriteActionsTests {
         })
         let message = try await auth.saveBookmark(
             workID: 42,
-            input: AO3AuthService.BookmarkInput(notes: "adult-note"),
+            input: AO3AuthService.BookmarkInput(notes: "adult-note", isPrivate: true),
             expectedBookmark: try #require(AO3Client.parseExistingBookmark(from: bookmarked)),
             using: stubWorkClient()
         )
@@ -1239,6 +1243,70 @@ struct AO3WriteActionsTests {
         let fields = formFields(hits[1].body)
         #expect(fields["_method"] == "put")
         #expect(fields["bookmark[bookmarker_notes]"] == "adult-note")
+        let action = try #require(try ModelContext(activityStore).fetch(FetchDescriptor<OwnAO3ActionEvent>()).first)
+        #expect(action.account == "alice")
+        #expect(action.kindRaw == OwnAO3ActionKind.bookmark.rawValue)
+        #expect(action.ao3WorkID == 42)
+        #expect(action.bookmarkIsPrivate == true)
+    }
+
+    @MainActor
+    @Test func successfulKudosCommentsAndRepliesRecordTheSubmittingAccount() async throws {
+        let auth = await makeSignedInAuth(username: "alice")
+        let activityStore = try ModelContainer(
+            for: OwnAO3ActionEvent.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        auth.insightsModelContainer = activityStore
+        let client = stubWorkClient()
+        WorkSubscribeStub.reset(
+            html: focusedReplyFormHTML, postStatus: 200,
+            postBody: #"<div class="flash comment_notice">Comment created!</div>"#
+        )
+        _ = try await auth.giveKudos(workID: 41, using: client)
+        _ = try await auth.postComment(
+            workID: 42, content: "Thanks for writing.", expectedGeneration: auth.sessionGeneration, using: client
+        )
+        _ = try await auth.postCommentReply(
+            parentCommentID: 123, content: "Thanks for replying.", expectedGeneration: auth.sessionGeneration,
+            workID: 43, using: client
+        )
+        let observations = try ModelContext(activityStore).fetch(FetchDescriptor<OwnAO3ActionEvent>())
+        #expect(observations.count == 3)
+        #expect(observations.allSatisfy { $0.account == "alice" })
+        #expect(Set(observations.filter { $0.kindRaw == "comment" }.map(\.ao3WorkID)) == [42, 43])
+        #expect(observations.first { $0.kindRaw == "kudos" }?.ao3WorkID == 41)
+        #expect(WorkSubscribeStub.recordedMethods() == ["GET", "POST", "GET", "POST", "GET", "POST"])
+    }
+
+    @MainActor
+    @Test func refreshingMetadataRecordsAnObservedChapterAndKnownKudos() async throws {
+        let auth = await makeSignedInAuth(username: "alice")
+        let schema = Schema([SavedWork.self, Tag.self, WorkCollection.self, OwnAO3ActionEvent.self, ChapterUpdateEvent.self])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        auth.insightsModelContainer = container
+        let work = SavedWork(title: "Work", author: "Author", sourceURL: "https://archiveofourown.org/works/42")
+        work.chapters = "3/?"
+        let context = container.mainContext
+        context.insert(work)
+
+        _ = try await WorkMetadataRefresh.refresh(work, in: context, auth: auth) { id, request, username in
+            #expect(id == 42)
+            #expect(request != nil)
+            #expect(username == "alice")
+            return AO3WorkMetadata(
+                id: id, title: "Work", chapters: "4/?", dateUpdated: "02 Jan 2026", kudosGivenByCurrentUser: true
+            )
+        }
+
+        let fresh = ModelContext(container)
+        let event = try #require(try fresh.fetch(FetchDescriptor<ChapterUpdateEvent>()).first)
+        #expect(event.previousChapterCount == 3)
+        #expect(event.chapterCount == 4)
+        let action = try #require(try fresh.fetch(FetchDescriptor<OwnAO3ActionEvent>()).first)
+        #expect(action.account == "alice")
+        #expect(action.kindRaw == OwnAO3ActionKind.kudos.rawValue)
     }
 
     /// Logout and a switch to bob land while the bookmark GET is still open.
