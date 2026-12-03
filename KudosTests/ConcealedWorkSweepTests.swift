@@ -1,6 +1,7 @@
 #if os(iOS)
 
 import Accessibility
+import Darwin
 import SwiftUI
 import Testing
 import UIKit
@@ -40,19 +41,22 @@ struct ConcealedWorkSweepTests {
 
         fixture.reveal()
         #expect(fixture.gate.hasActiveReveals)
-        for control in screen.controls {
+        if let control = screen.control {
             let activated = try await host.activate(control)
             #expect(activated, "\(screen) could not reach the \(control) control")
-            if !activated { break }
         }
         let opened = try await host.read(
-            until: screen.revealedText, attempts: screen.openingAttempts,
+            until: screen.revealedText, alsoContaining: screen.editorReceipt,
+            attempts: screen.openingAttempts,
             minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
         )
         if screen.opensNestedSheet {
             #expect(opened.sheetDepth > initiallyCovered.sheetDepth, "\(screen) did not present its nested sheet")
         }
         #expect(opened.contains(screen.revealedText), "\(screen) never exposed its fixture after reveal")
+        if let receipt = screen.editorReceipt {
+            #expect(opened.contains(receipt), "\(screen) did not push the chosen-tag editor")
+        }
         if let readingTime {
             #expect(opened.contains(readingTime), "\(screen) never restored the reading-time subtitle")
         }
@@ -85,8 +89,7 @@ struct ConcealedWorkSweepTests {
             UILabelProbe()
                 .frame(height: 35)
                 .accessibilityHidden(true)
-            Text("VoiceOver control")
-                .accessibilityElement(children: .ignore)
+            Button("VoiceOver control") {}
                 .accessibilityLabel("ZZQ Spoken Label 7742")
                 .accessibilityValue("ZZQ Spoken Value 7743")
                 .accessibilityHint("ZZQ Spoken Hint 7744")
@@ -162,8 +165,11 @@ private struct SweepSurface {
     }
 
     mutating func visitAccessibility(_ object: NSObject, visited: inout Set<ObjectIdentifier>) {
-        let hidesElements = object.axBlock(Selector(("accessibilityElementsHiddenBlock"))) { $0.accessibilityElementsHiddenBlock }?() ?? object.accessibilityElementsHidden
-        guard visited.insert(ObjectIdentifier(object)).inserted, !hidesElements else { return }
+        guard visited.insert(ObjectIdentifier(object)).inserted else { return }
+        let hidesElements = object.axBlock(Selector(("accessibilityElementsHiddenBlock"))) {
+            $0.accessibilityElementsHiddenBlock
+        }?() ?? object.accessibilityElementsHidden
+        guard !hidesElements else { return }
         if let view = object as? UIView, view.isHidden || view.alpha == 0 { return }
 
         collectAccessibilityStrings(from: object)
@@ -177,9 +183,10 @@ private struct SweepSurface {
 
     private func accessibilityChildren(of object: NSObject) -> [NSObject] {
         // UIKit accepts both dynamic containers and providers backed by blocks.
-        let elements = (object.axBlock(Selector(("accessibilityElementsBlock"))) { $0.accessibilityElementsBlock }?() ?? object.accessibilityElements ?? [])
-            .compactMap { $0 as? NSObject }
-        if !elements.isEmpty { return elements }
+        let elements = object.axBlock(Selector(("accessibilityElementsBlock"))) {
+            $0.accessibilityElementsBlock
+        }?() ?? object.accessibilityElements ?? []
+        if !elements.isEmpty { return elements.compactMap { $0 as? NSObject } }
 
         let count = object.accessibilityElementCount()
         if count > 0, count != NSNotFound {
@@ -194,18 +201,32 @@ private struct SweepSurface {
     }
 
     private mutating func collectAccessibilityStrings(from object: NSObject) {
-        let label = object.axBlock(Selector(("accessibilityLabelBlock"))) { $0.accessibilityLabelBlock }?() ?? object.accessibilityLabel
-        let value = object.axBlock(Selector(("accessibilityValueBlock"))) { $0.accessibilityValueBlock }?() ?? object.accessibilityValue
-        let hint = object.axBlock(Selector(("accessibilityHintBlock"))) { $0.accessibilityHintBlock }?() ?? object.accessibilityHint
-        let attributedLabel = object.axBlock(Selector(("accessibilityAttributedLabelBlock"))) { $0.accessibilityAttributedLabelBlock }?() ?? object.accessibilityAttributedLabel
-        let attributedValue = object.axBlock(Selector(("accessibilityAttributedValueBlock"))) { $0.accessibilityAttributedValueBlock }?() ?? object.accessibilityAttributedValue
-        let attributedHint = object.axBlock(Selector(("accessibilityAttributedHintBlock"))) { $0.accessibilityAttributedHintBlock }?() ?? object.accessibilityAttributedHint
+        let label = object.axBlock(Selector(("accessibilityLabelBlock"))) {
+            $0.accessibilityLabelBlock
+        }?() ?? object.accessibilityLabel
+        let value = object.axBlock(Selector(("accessibilityValueBlock"))) {
+            $0.accessibilityValueBlock
+        }?() ?? object.accessibilityValue
+        let hint = object.axBlock(Selector(("accessibilityHintBlock"))) {
+            $0.accessibilityHintBlock
+        }?() ?? object.accessibilityHint
+        let attributedLabel = object.axBlock(Selector(("accessibilityAttributedLabelBlock"))) {
+            $0.accessibilityAttributedLabelBlock
+        }?() ?? object.accessibilityAttributedLabel
+        let attributedValue = object.axBlock(Selector(("accessibilityAttributedValueBlock"))) {
+            $0.accessibilityAttributedValueBlock
+        }?() ?? object.accessibilityAttributedValue
+        let attributedHint = object.axBlock(Selector(("accessibilityAttributedHintBlock"))) {
+            $0.accessibilityAttributedHintBlock
+        }?() ?? object.accessibilityAttributedHint
         for text in [label, value, hint, attributedLabel?.string, attributedValue?.string,
                      attributedHint?.string].compactMap({ $0 }) {
             accessibility.insert(text)
         }
-        let traits = object.axBlock(Selector(("accessibilityTraitsBlock"))) { $0.accessibilityTraitsBlock }?() ?? object.accessibilityTraits
-        if traits.contains(.button), let title = label, !traits.contains(.notEnabled) {
+        let traits = object.axBlock(Selector(("accessibilityTraitsBlock"))) {
+            $0.accessibilityTraitsBlock
+        }?() ?? object.accessibilityTraits
+        if traits.contains(.button), let title = label ?? attributedLabel?.string, !traits.contains(.notEnabled) {
             buttons[title, default: []].append(object)
         }
         for action in object.accessibilityCustomActions ?? [] {
@@ -227,12 +248,14 @@ private final class SweepWindow {
     private let window: UIWindow
     private weak var previousKeyWindow: UIWindow?
     private let animationsWereEnabled: Bool
+    private let accessibilityAutomation: SweepAccessibilityAutomation
 
     init(root: AnyView) throws {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let foreground = scenes.first { $0.windows.contains(where: \.isKeyWindow) }
         let scene = try #require(foreground ?? scenes.first)
         previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        accessibilityAutomation = try SweepAccessibilityAutomation()
         animationsWereEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
         window = UIWindow(windowScene: scene)
@@ -245,19 +268,23 @@ private final class SweepWindow {
         window.rootViewController = nil
         previousKeyWindow?.makeKey()
         UIView.setAnimationsEnabled(animationsWereEnabled)
+        accessibilityAutomation.restore()
     }
 
     func activate(_ title: String) async throws -> Bool {
-        for attempt in 0..<6 {
+        for attempt in 0..<9 {
             try await Task.sleep(for: .milliseconds(40))
             let (view, depth) = try frontView()
             var surface = SweepSurface()
             collectAccessibility(in: view, depth: depth, into: &surface)
             let matching = surface.buttons.filter { label, _ in
-                SweepSurface.matches(title, in: label)
+                label.caseInsensitiveCompare(title) == .orderedSame
             }
             for button in matching.values.joined() {
-                if button.axBlock(Selector(("accessibilityActivateBlock"))) { $0.accessibilityActivateBlock }?() ?? button.accessibilityActivate() { return true }
+                let activate = button.axBlock(Selector(("accessibilityActivateBlock"))) {
+                    $0.accessibilityActivateBlock
+                }
+                if activate?() ?? button.accessibilityActivate() { return true }
                 if let control = button as? UIControl, control.isEnabled,
                    control.allControlEvents.contains(.primaryActionTriggered) {
                     control.sendActions(for: .primaryActionTriggered)
@@ -266,7 +293,7 @@ private final class SweepWindow {
             }
             if attempt > 0, let scroll = verticalScrollView(in: view) {
                 let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-                let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.7)
+                let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
                 scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
             }
         }
@@ -308,8 +335,10 @@ private final class SweepWindow {
     }
 
     func read(
-        until expected: String? = nil, attempts: Int = 1, minimumSheetDepth: Int = 0
+        until expected: String? = nil, alsoContaining receipt: String? = nil,
+        attempts: Int = 1, minimumSheetDepth: Int = 0
     ) async throws -> SweepSurface {
+        let expectedText = [expected, receipt].compactMap { $0 }
         var surface = SweepSurface()
         for attempt in 0..<attempts {
             // SwiftUI presentation, AX and Core Animation commit on the run loop.
@@ -322,13 +351,13 @@ private final class SweepWindow {
             collectAccessibility(in: view, depth: depth, into: &surface)
             surface.paint = try recognizeText(in: rendered, level: .fast)
             surface.labels.formUnion(await renderedWebText(in: view))
-            if attempt == attempts - 1, let expected, !surface.contains(expected), depth >= minimumSheetDepth {
+            if attempt == attempts - 1, !expectedText.allSatisfy(surface.contains), depth >= minimumSheetDepth {
                 // Accurate recognition recovers dim and multiline labels that
                 // the fast pass occasionally omits on compact presentations.
                 surface.paint.formUnion(try recognizeText(in: rendered, level: .accurate))
             }
 
-            if depth >= minimumSheetDepth, expected.map(surface.contains) ?? true { break }
+            if depth >= minimumSheetDepth, expectedText.allSatisfy(surface.contains) { break }
         }
         return surface
     }
@@ -410,7 +439,47 @@ private final class SweepWindow {
     }
 }
 
-#endif
+/// A hosted unit test has no UI-test automation client. Enable the simulator's
+/// accessibility bridge before mounting SwiftUI, then restore its old setting
+/// when the window goes away. These SPI calls are confined to the test bundle.
+@MainActor
+private struct SweepAccessibilityAutomation {
+    #if targetEnvironment(simulator)
+    private typealias ReadSetting = @convention(c) () -> Int32
+    private typealias WriteSetting = @convention(c) (Int32) -> Void
+
+    private let library: UnsafeMutableRawPointer
+    private let write: WriteSetting
+    private let previous: Int32
+
+    init() throws {
+        let library = try #require(
+            dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW | RTLD_LOCAL),
+            "Simulator accessibility library unavailable"
+        )
+        do {
+            let readSymbol = try #require(dlsym(library, "_AXSAutomationEnabled"))
+            let writeSymbol = try #require(dlsym(library, "_AXSSetAutomationEnabled"))
+            self.library = library
+            let read = unsafeBitCast(readSymbol, to: ReadSetting.self)
+            write = unsafeBitCast(writeSymbol, to: WriteSetting.self)
+            previous = read()
+            if previous == 0 { write(1) }
+        } catch {
+            dlclose(library)
+            throw error
+        }
+    }
+
+    func restore() {
+        if previous == 0 { write(previous) }
+        dlclose(library)
+    }
+    #else
+    init() throws {}
+    func restore() {}
+    #endif
+}
 
 private extension NSObject {
     /// Reads a block-backed accessibility property only from an object that answers its getter: iOS 27's UIWindow
@@ -420,3 +489,5 @@ private extension NSObject {
         responds(to: getter) ? read(self) : nil
     }
 }
+
+#endif

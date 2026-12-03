@@ -9,8 +9,8 @@ import Testing
 @MainActor
 final class ConcealedWorkSweepFixture {
     static let title = "ZZQ Concealed Title 7731"
-    // The generated cover has a two-line title limit at carousel width.
-    static let coverTitle = "ZZQ Title 7731"
+    // Fits both the generated cover and the compact Studio title/value row.
+    static let compactTitle = "ZZQ Title 7731"
     static let summary = "ZZQ Concealed Summary 7732"
     static let fandom = "ZZQ Concealed Fandom 7733"
     static let tag = "ZZQ Concealed Tag 7734"
@@ -21,7 +21,7 @@ final class ConcealedWorkSweepFixture {
     // A common prefix detects truncation, and the suffixes detect a line break
     // or a rendering of just part of one field (for example, a chart label).
     static let markers = [
-        "ZZQ Concealed", "7731", "7732", "7733", "7734", "7735", "7736", "7737",
+        "ZZQ Concealed", "ZZQ Title", "7731", "7732", "7733", "7734", "7735", "7736", "7737",
         "58,267", "58267", "2025-10-28", "28 Oct 2025", "Oct 28, 2025"
     ]
 
@@ -53,7 +53,7 @@ final class ConcealedWorkSweepFixture {
             for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
         )
         let id = screen == .studioComment ? 123456 : 9_616_773
-        let title = screen == .remoteCover ? Self.coverTitle : Self.title
+        let title = screen == .remoteCover || screen == .studioDetails ? Self.compactTitle : Self.title
         var summary = AO3WorkSummary.subscription(id: id, title: title, authors: [Self.author])
         summary.rating = Self.rating
         summary.summary = Self.summary
@@ -71,7 +71,7 @@ final class ConcealedWorkSweepFixture {
         hasLocal = screen.origin != .remote
         isLinked = screen.origin == .linked
         work = SavedWork(
-            title: Self.title, author: Self.author, summary: Self.summary,
+            title: title, author: Self.author, summary: Self.summary,
             sourceURL: isLinked ? summary.workURL.absoluteString : ""
         )
         let sessionID = UUID().uuidString
@@ -91,6 +91,7 @@ final class ConcealedWorkSweepFixture {
             let arrangement = LibraryPageArrangement.default.settingStyle(.favourites, to: .list)
             defaults.set(arrangement.rawValue, forKey: LibraryPageArrangement.storageKey)
         }
+        if screen == .myCopy { defaults.set(true, forKey: "workDetailMyCopyExpanded") }
         configureSavedWork(for: screen)
         let context = container.mainContext
         if hasLocal {
@@ -116,7 +117,7 @@ final class ConcealedWorkSweepFixture {
         if let epubURL {
             let data = try EPUBBuilder.archive(
                 metadata: .init(
-                    title: Self.title, author: Self.author, summary: Self.summary,
+                    title: work.title, author: Self.author, summary: Self.summary,
                     sourceURL: work.sourceURL, subjects: work.workTags
                 ),
                 chapters: [.init(title: Self.chapter, bodyXHTML: "<h1>\(Self.chapter)</h1><p>\(Self.summary)</p>")]
@@ -286,7 +287,7 @@ final class ConcealedWorkSweepFixture {
         AO3WorkForm(
             kind: .edit, workID: remote.id, actionURL: remote.workURL, httpMethodOverride: "patch",
             csrfToken: "privacy-test", isDraft: false, isPosted: true,
-            title: Self.title, rating: Self.rating, fandoms: [Self.fandom],
+            title: remote.title, rating: Self.rating, fandoms: [Self.fandom],
             additionalTags: [Self.tag], summary: Self.summary
         )
     }

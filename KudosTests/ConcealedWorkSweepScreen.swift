@@ -40,11 +40,12 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         }
     }
 
+    @MainActor
     var openingAttempts: Int {
         switch self {
-        case .reader, .linkedReader, .remoteReader: 24
+        case .reader, .linkedReader, .remoteReader, .exportShare: 24
         case .readerContents, .readerDisplay, .readerFind: 12
-        default: controls.isEmpty ? 3 : 12
+        default: control == nil ? 3 : 12
         }
     }
 
@@ -74,7 +75,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .reader, .linkedReader, .remoteReader, .commentThread, .chapterEdit, .studioEditor:
             ConcealedWorkSweepFixture.chapter
         case .restoreReader: "Couldn't Open Reader"
-        case .remoteCover: ConcealedWorkSweepFixture.coverTitle
+        case .remoteCover, .studioDetails: ConcealedWorkSweepFixture.compactTitle
         case .readerDisplay: "Themes & Settings"
         case .readerFind: "Find in Work"
         case .export: "Include Cover"
@@ -99,18 +100,24 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         }
     }
 
-    var opensNestedSheet: Bool { self != .editTagValues && !controls.isEmpty }
+    @MainActor
+    var opensNestedSheet: Bool { self != .editTagValues && control != nil }
 
-    var controls: [String] {
+    // The Edit Tags parent already shows the fandom. This count only appears
+    // in the pushed editor, alongside the chosen fandom chip.
+    var editorReceipt: String? { self == .editTagValues ? "1 chosen" : nil }
+
+    @MainActor
+    var control: String? {
         switch self {
-        case .commentsChapterPicker: ["Browse comments by chapter"]
-        case .commentFormatting: ["More formatting"]
-        case .myCopy: ["My copy", "Storage and History"]
-        case .exportShare: ["Export"]
-        case .studioNotes: ["Notes"]
-        case .studioStoryNote: ["New story note for"]
-        case .editTagValues: ["Add Fandoms"]
-        default: []
+        case .commentsChapterPicker: "Browse comments by chapter"
+        case .commentFormatting: CommentFormatBar.moreFormattingLabel
+        case .myCopy: "Storage and History"
+        case .exportShare: "Export"
+        case .studioNotes: "Notes"
+        case .studioStoryNote: "New story note for \(ConcealedWorkSweepFixture.title)"
+        case .editTagValues: "Add Fandoms"
+        default: nil
         }
     }
 
