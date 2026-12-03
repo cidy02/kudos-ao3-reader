@@ -16,6 +16,7 @@ struct AllReadingQueuesDestination: Hashable {
 
 struct ReadingQueueCard: View {
     @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(ThemeManager.self) private var themeManager
     @Environment(PrivacyGate.self) private var gate
     let queue: ReadingQueue
@@ -43,11 +44,16 @@ struct ReadingQueueCard: View {
     var body: some View {
         let orderedMemberships = memberships
         let works: [SavedWork] = if queue.kind == .smart {
-            precomputedSmartWorks ?? ReadingQueueService.orderedWorks(in: queue)
+            precomputedSmartWorks ?? ReadingQueueService.orderedWorks(in: queue) {
+                !gate.isHidden($0, enabled: hideMature, mode: matureMode)
+            }
         } else {
             orderedMemberships.compactMap(\.work)
         }
-        let queued = LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
+        let population = ReadingQueueFacts.SummaryPopulation(
+            works, gate: gate, hideMature: hideMature, mode: matureMode
+        )
+        let queued = population.uncovered
         let progress = ReadingQueueFacts.progress(of: queued.map(\.readingState))
         let palette = themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
         HStack(spacing: 12) {
@@ -57,7 +63,7 @@ struct ReadingQueueCard: View {
                     .font(.system(size: titleSize, weight: .semibold))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(detailLine(works: queued))
+                Text(population.planFacts())
                     .font(.system(size: detailSize))
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -93,11 +99,7 @@ struct ReadingQueueCard: View {
         .accessibilityHidden(true)
     }
 
-    private func detailLine(works: [SavedWork]) -> String {
-        ReadingQueueFacts.planFacts(for: works)
-    }
-
-    /// Cover art, counts and progress share the same uncovered works.
+    /// Cover art and progress share the same uncovered works.
     private func worksBehind(
         in memberships: [ReadingQueueMembership],
         works: [SavedWork]
@@ -354,6 +356,9 @@ struct ReadingQueueStorageView: View {
 // MARK: - Add to queue
 
 struct AddToQueueView: View {
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     let works: [SavedWork]
     private let remoteWorks: [AO3WorkSummary]
     private let onMoved: (([SavedWork]) -> Void)?
@@ -558,16 +563,9 @@ struct AddToQueueView: View {
     }
 
     private func queueDetail(_ queue: ReadingQueue) -> String {
-        let activeWorks = queue.memberships.compactMap { membership -> SavedWork? in
-            guard !membership.isPendingDeletion, let work = membership.work, !work.isPendingDeletion else {
-                return nil
-            }
-            return work
-        }
-        let totalWords = activeWorks.allSatisfy { $0.wordCount > 0 }
-            ? activeWorks.reduce(0) { $0 + $1.wordCount }
-            : 0
-        return ReadingQueueFacts.rowDetail(workCount: activeWorks.count, totalWordCount: totalWords, offlineCount: 0)
+        let works = ReadingQueueService.orderedMemberships(in: queue).compactMap(\.work)
+        return ReadingQueueFacts.SummaryPopulation(works, gate: gate, hideMature: hideMature, mode: matureMode)
+            .planDetail(offlineCount: 0)
     }
 
     private func queueSymbol(_ queue: ReadingQueue) -> String {

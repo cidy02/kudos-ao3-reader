@@ -542,7 +542,11 @@ struct AllReadingQueuesGridView: View {
 
     @ViewBuilder
     private func organizerRow(_ queue: ReadingQueue, works: [SavedWork], isReorderable: Bool) -> some View {
-        let detail = ReadingQueueFacts.planFacts(for: works)
+        let population = ReadingQueueFacts.SummaryPopulation(
+            works, gate: gate, hideMature: hideMature, mode: matureMode
+        )
+        let uncovered = population.uncovered
+        let detail = population.planFacts()
         let palette = queue.isUserQueue
             ? themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
             : organizerPalette
@@ -552,7 +556,7 @@ struct AllReadingQueuesGridView: View {
             if isSelecting {
                 WorkLeadingSelectionCheck(isSelected: isSelected)
             }
-            peekTile(queue, works: works)
+            peekTile(queue, works: uncovered)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(queue.displayName)
@@ -563,11 +567,11 @@ struct AllReadingQueuesGridView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                if !works.isEmpty {
+                if !uncovered.isEmpty {
                     QueueProgressStrip(
-                        progress: ReadingQueueFacts.progress(of: works.map(\.readingState)),
+                        progress: ReadingQueueFacts.progress(of: uncovered.map(\.readingState)),
                         palette: palette,
-                        fills: works.map {
+                        fills: uncovered.map {
                             ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress)
                         },
                         height: 3,
@@ -623,8 +627,7 @@ struct AllReadingQueuesGridView: View {
             identity: queue.id,
             hue: queue.hue,
             pickedHex: queue.colorHex,
-            backs: Array(works.filter { !gate.isConcealed($0, enabled: hideMature) }
-                .prefix(CoverStackLayout.maxBacks)),
+            backs: Array(works.prefix(CoverStackLayout.maxBacks)),
             size: CGSize(width: 48, height: 48)
         )
         .accessibilityHidden(true)

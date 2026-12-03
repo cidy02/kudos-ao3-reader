@@ -135,6 +135,15 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         !gate.isHidden(work, enabled: hideMature, mode: matureMode)
     }
 
+    private var privacySafeFilters: LibraryFilters {
+        guard hideMature, filters.hasWorkFacets else { return filters }
+        return filters.keepingWorkFacets(from: works.filter { !gate.isConcealed($0, enabled: hideMature) })
+    }
+
+    private var filterPanelSelection: Binding<LibraryFilters> {
+        Binding(get: { privacySafeFilters }, set: { filters = $0 })
+    }
+
     /// The user's own tag names, for the filter panel's "Your Tags" facet.
     private var userTagNames: [String] {
         tags.map(\.name)
@@ -244,12 +253,11 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     onDismiss: { router.panelDidDismiss() },
                     zoomNamespace: toolbarZoomNamespace
                 ) {
-                    // The lists are drawn from what the Library can show: not a work Hide
-                    // mode hides (its fandoms and tags were offered here). A queue's
-                    // entry stays: the Saved for Later shelf shows it.
+                    // The results count follows the Library. The panel only
+                    // offers named facets from uncovered results.
                     let inspectorWidth = duoLayout.inspectorWidth(rightToLeft: layoutDirection == .rightToLeft)
                     LibraryFilterPanel(
-                        filters: $filters,
+                        filters: filterPanelSelection,
                         works: works.filter(passesPrivacy),
                         userTagNames: userTagNames
                     )
@@ -257,6 +265,12 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                             min: 280, ideal: inspectorWidth ?? 320,
                             max: max(380, inspectorWidth ?? 0)
                         )
+                }
+                .onChange(of: gate.hasActiveReveals) { _, revealed in
+                    if !revealed { filters = privacySafeFilters }
+                }
+                .onChange(of: hideMature) { _, enabled in
+                    if enabled { filters = privacySafeFilters }
                 }
                 .task {
                     // ContentView already normalizes the full library at launch.
@@ -402,6 +416,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     private func rebuildSectionCache() {
+        let filters = privacySafeFilters
         var next: [LibrarySectionKind: [SavedWork]] = [:]
         let localKinds: [LibrarySectionKind] = [
             .readingNow, .savedForLater, .finished, .downloaded, .history, .favorites

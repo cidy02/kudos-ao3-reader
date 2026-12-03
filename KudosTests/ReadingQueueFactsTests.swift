@@ -7,6 +7,38 @@ import Testing
 /// filter counts, "Last read", the kicker path, and 1j's tags on create.
 @MainActor
 struct ReadingQueueFactsTests {
+    @Test func queueSummaryKeepsBlurCountAndOnlyTimesUncoveredPopulations() {
+        let gate = PrivacyGate()
+        let explicit = SavedWork(title: "Explicit", author: "Author")
+        explicit.rating = "Explicit"
+        explicit.wordCount = 20_000
+        explicit.hasEPUB = true
+        let general = SavedWork(title: "General", author: "Author")
+        general.rating = "General Audiences"
+        general.wordCount = 10_000
+        let unknown = SavedWork(title: "Unknown", author: "Author", sourceURL: "https://archiveofourown.org/works/123")
+        unknown.wordCount = 5_000
+        let all = [explicit, general, unknown]
+
+        let blur = ReadingQueueFacts.SummaryPopulation(all, gate: gate, hideMature: true, mode: .obscure)
+        #expect(blur.planFacts(fileExists: { _ in true }) == "3 works")
+        let preview = ReadingQueueFacts.previewSubtitle(for: blur.counted, showsReadingTime: blur.showsReadingTime)
+        #expect(preview == "3 works")
+        #expect(ReadingQueueFacts.contextCardMeta(for: blur, offlineCount: 0) == "0 offline")
+
+        let hide = ReadingQueueFacts.SummaryPopulation(all, gate: gate, hideMature: true, mode: .hide)
+        #expect(hide.counted.map(\.id) == [general.id, unknown.id])
+        #expect(hide.planDetail(offlineCount: 0) == "2 works")
+
+        let hideKnown = ReadingQueueFacts.SummaryPopulation(
+            [explicit, general], gate: gate, hideMature: true, mode: .hide
+        )
+        #expect(hideKnown.planDetail(offlineCount: 0) == ReadingQueueFacts.planFacts(for: [general]))
+        let privacyOff = ReadingQueueFacts.SummaryPopulation(all, gate: gate, hideMature: false, mode: .obscure)
+        #expect(privacyOff.planFacts(fileExists: { _ in true })
+            == ReadingQueueFacts.planFacts(for: all, fileExists: { _ in true }))
+    }
+
     @Test func rowDetailIncludesRoundedReadingTimeAndOfflineCount() {
         #expect(ReadingQueueFacts.rowDetail(workCount: 0, totalWordCount: 0, offlineCount: 0) == "No works yet")
         #expect(ReadingQueueFacts.rowDetail(workCount: 8, totalWordCount: 116_000, offlineCount: 6)

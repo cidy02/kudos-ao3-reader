@@ -17,12 +17,15 @@ final class ConcealedWorkSweepFixture {
     static let author = "ZZQ Concealed Author 7735"
     static let series = "ZZQ Concealed Series 7736"
     static let chapter = "ZZQ Concealed Chapter 7737"
+    static let character = "ZZQ Concealed Character 7738"
+    static let relationship = "ZZQ Concealed Relationship 7739"
+    static let queueName = "Privacy sweep queue"
     static let myCopyQueue = "ZZQ Concealed Queue 7746"
     static let rating = "Explicit"
     // A common prefix detects truncation, and the suffixes detect a line break
     // or a rendering of just part of one field (for example, a chart label).
     static let markers = [
-        "ZZQ Concealed", "ZZQ Title", "7731", "7732", "7733", "7734", "7735", "7736", "7737", "7746",
+        "ZZQ Concealed", "ZZQ Title", "7731", "7732", "7733", "7734", "7735", "7736", "7737", "7738", "7739", "7746",
         "58,267", "58267", "2025-10-28", "28 Oct 2025", "Oct 28, 2025"
     ]
 
@@ -31,9 +34,10 @@ final class ConcealedWorkSweepFixture {
     let auth: AO3AuthService
     let inbox: AO3InboxModel
     let work: SavedWork
+    let publicWork = SavedWork(title: "Work being added", author: "Public author")
     let remote: AO3WorkSummary
     let collection = WorkCollection(name: "Privacy sweep collection")
-    let queue = ReadingQueue(name: "Privacy sweep queue")
+    let queue = ReadingQueue(name: ConcealedWorkSweepFixture.queueName)
     let container: ModelContainer
     let directory: URL
     private let defaults: UserDefaults
@@ -92,6 +96,10 @@ final class ConcealedWorkSweepFixture {
             let arrangement = LibraryPageArrangement.default.settingStyle(.favourites, to: .list)
             defaults.set(arrangement.rawValue, forKey: LibraryPageArrangement.storageKey)
         }
+        if screen == .libraryQueueCard {
+            let arrangement = LibraryPageArrangement(sections: [.init(id: .queues, style: .carousel)], buttons: [])
+            defaults.set(arrangement.rawValue, forKey: LibraryPageArrangement.storageKey)
+        }
         if screen == .myCopy { queue.name = Self.myCopyQueue }
         configureSavedWork(for: screen)
         let context = container.mainContext
@@ -104,6 +112,10 @@ final class ConcealedWorkSweepFixture {
                 queue: queue, work: work, state: screen == .queueSortNew ? .new : .inLine
             )
             context.insert(membership)
+            if screen == .addToQueueList {
+                publicWork.rating = "General Audiences"
+                context.insert(publicWork)
+            }
             WorkSearchIndex.reindex(work)
             if screen == .history || screen == .insights {
                 context.insert(ReadingSession(
@@ -136,6 +148,11 @@ final class ConcealedWorkSweepFixture {
         work.workFandoms = [Self.fandom]
         work.workFreeforms = [Self.tag]
         work.workTags = [Self.fandom, Self.tag]
+        if screen == .libraryFilters {
+            work.workCharacters = [Self.character]
+            work.workRelationships = [Self.relationship]
+            work.workTags += [Self.character, Self.relationship]
+        }
         work.workTagsFetched = true
         // Render the cached work. Opening a fixture must never fetch metadata from AO3.
         work.lastTagRefreshAttemptAt = .now
@@ -169,13 +186,23 @@ final class ConcealedWorkSweepFixture {
         // With one member the collection or queue total identifies that
         // work's reading time, even while the row is covered.
         switch screen {
-        case .collection:
+        case .collection, .libraryQueueCard, .queueOrganizer, .addToQueueList:
             ReadingQueueFacts.readingTimeEstimate(wordCount: work.wordCount)
-        case .queue:
+        case .queue, .editQueue, .queueSources:
             ReadingQueueFacts.remainingMinutes(for: [work])
                 .flatMap { ReadingQueueFacts.readingTimeEstimate(minutes: $0) }
         default:
             nil
+        }
+    }
+
+    func forbiddenReadingTimes(for screen: ConcealedWorkSweepScreen) -> [String] {
+        switch screen {
+        case .library, .libraryQueueCard, .queue, .queueSortNew, .queueOrganizer, .addToQueue, .addToQueueList,
+             .editQueue, .queueSources:
+            return [readingTime(for: .libraryQueueCard), readingTime(for: .queue)].compactMap { $0 }
+        default:
+            return [readingTime(for: screen)].compactMap { $0 }
         }
     }
 

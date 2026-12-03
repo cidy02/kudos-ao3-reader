@@ -26,13 +26,38 @@ enum ReadingQueueFacts {
         )
     }
 
-    /// What a queue header may count, time and tally offline, even when covered
-    /// rows keep their placeholders in the list.
+    /// Count the queue's listed members, including privacy placeholders.
+    /// Withhold the estimate entirely if any counted work is covered, since
+    /// comparing the totals before and after Reveal would give away its time.
+    struct SummaryPopulation {
+        let counted: [SavedWork]
+        let uncovered: [SavedWork]
+
+        var showsReadingTime: Bool { counted.count == uncovered.count }
+
+        init(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode) {
+            counted = works.filter { !gate.isHidden($0, enabled: hideMature, mode: mode) }
+            uncovered = LibraryWorkSwipePrivacy.actionableWorks(counted, gate: gate, hideMature: hideMature)
+        }
+
+        func planDetail(offlineCount: Int) -> String {
+            ReadingQueueFacts.planDetail(
+                for: counted, offlineCount: offlineCount, showsReadingTime: showsReadingTime
+            )
+        }
+
+        func planFacts(fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) -> String {
+            planDetail(offlineCount: uncovered.count { $0.hasEPUB && fileExists($0.fileURL) })
+        }
+    }
+
+    /// The page counts Blur placeholders. Covers, offline counts and progress
+    /// still use only the uncovered works.
     static func headerPopulation(
-        works: [SavedWork], preservedIDs: Set<UUID>, gate: PrivacyGate, hideMature: Bool
-    ) -> (works: [SavedWork], preservedIDs: Set<UUID>) {
-        let shown = LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
-        return (shown, preservedIDs.intersection(shown.map(\.id)))
+        works: [SavedWork], preservedIDs: Set<UUID>, gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode
+    ) -> (population: SummaryPopulation, preservedIDs: Set<UUID>) {
+        let population = SummaryPopulation(works, gate: gate, hideMature: hideMature, mode: mode)
+        return (population, preservedIDs.intersection(population.uncovered.map(\.id)))
     }
 
     /// Computes the queue header detail line using each work's remaining reading
@@ -72,14 +97,21 @@ enum ReadingQueueFacts {
         let offlineCount = works.filter {
             $0.hasEPUB && fileExists($0.fileURL)
         }.count
-        let totalWordCount = works.allSatisfy { $0.wordCount > 0 }
-            ? works.reduce(0) { $0 + $1.wordCount }
-            : 0
+        return planDetail(for: works, offlineCount: offlineCount, showsReadingTime: true)
+    }
+
+    private static func planDetail(for works: [SavedWork], offlineCount: Int, showsReadingTime: Bool) -> String {
+        let estimate = showsReadingTime ? planReadingTime(for: works) : nil
         return rowDetail(
             workCount: works.count,
-            totalWordCount: totalWordCount,
+            timeEstimate: estimate,
             offlineCount: offlineCount
         )
+    }
+
+    private static func planReadingTime(for works: [SavedWork]) -> String? {
+        guard works.allSatisfy({ $0.wordCount > 0 }) else { return nil }
+        return readingTimeEstimate(wordCount: works.reduce(0) { $0 + $1.wordCount })
     }
 
     /// Unrounded reading time in minutes at `wordsPerMinute` (200 wpm), or nil
@@ -235,13 +267,10 @@ enum ReadingQueueFacts {
 
     /// Preview subtitle on the New Queue sheet (`Queues.dc.html`):
     /// `"2 works · about 3 h 50 min"`, omitting the offline tally before creation.
-    static func previewSubtitle(for works: [SavedWork]) -> String {
+    static func previewSubtitle(for works: [SavedWork], showsReadingTime: Bool = true) -> String {
         guard !works.isEmpty else { return "No works yet" }
-        let totalWordCount = works.allSatisfy { $0.wordCount > 0 }
-            ? works.reduce(0) { $0 + $1.wordCount }
-            : 0
         var parts = ["\(works.count) work\(works.count == 1 ? "" : "s")"]
-        if let estimate = readingTimeEstimate(wordCount: totalWordCount) {
+        if showsReadingTime, let estimate = planReadingTime(for: works) {
             parts.append(estimate)
         }
         return parts.joined(separator: " · ")
@@ -270,11 +299,13 @@ enum ReadingQueueFacts {
     }
 
     /// Live context-card meta line matching the queue header's remaining-time rule.
-    static func contextCardMeta(for works: [SavedWork], offlineCount: Int) -> String {
-        let timeEstimate = remainingMinutes(for: works).flatMap { readingTimeEstimate(minutes: $0) }
-        let finishedCount = works.count { $0.readingState == .finished }
+    static func contextCardMeta(for population: SummaryPopulation, offlineCount: Int) -> String {
+        let timeEstimate = population.showsReadingTime
+            ? remainingMinutes(for: population.counted).flatMap { readingTimeEstimate(minutes: $0) }
+            : nil
+        let finishedCount = population.uncovered.count { $0.readingState == .finished }
         return contextCardMeta(
-            workCount: works.count,
+            workCount: population.counted.count,
             timeEstimate: timeEstimate,
             finishedCount: finishedCount,
             offlineCount: offlineCount
@@ -498,7 +529,7 @@ struct QueueProgressStrip: View {
 /// legend ("2 finished · 1 in progress · 5 to go") + neutral tag chips.
 struct QueuePageHeader<FilterRail: View>: View {
     let queue: ReadingQueue
-    let works: [SavedWork]
+    let population: ReadingQueueFacts.SummaryPopulation
     let preservedIDs: Set<UUID>
     let palette: SubjectPalette
     let onAddTag: () -> Void
@@ -509,24 +540,23 @@ struct QueuePageHeader<FilterRail: View>: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var themeManager
-    @Environment(PrivacyGate.self) private var gate
-    @AppStorage("hideMatureContent") private var hideMature = true
 
     var body: some View {
-        let progress = ReadingQueueFacts.progress(of: works.map(\.readingState))
-        let fills = works.map {
+        let uncovered = population.uncovered
+        let progress = ReadingQueueFacts.progress(of: uncovered.map(\.readingState))
+        let fills = uncovered.map {
             ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress)
         }
         let detailLine = ReadingQueueFacts.headerDetail(
-            for: works,
+            for: population.counted,
             offlineCount: preservedIDs.count,
-            showsReadingTime: works.allSatisfy { !gate.isConcealed($0, enabled: hideMature) }
+            showsReadingTime: population.showsReadingTime
         )
 
         VStack(alignment: .leading, spacing: 16) {
             headerTop(detailLine: detailLine)
 
-            if !works.isEmpty {
+            if !uncovered.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     QueueProgressStrip(
                         progress: progress,
@@ -679,7 +709,7 @@ struct QueuePageHeader<FilterRail: View>: View {
             hue: queue.hue,
             pickedHex: queue.colorHex,
             // StackedWorkCover's rule: a concealed work's fandom colour stays out.
-            backs: Array(works.filter { !gate.isConcealed($0, enabled: hideMature) }.prefix(CoverStackLayout.maxBacks)),
+            backs: Array(population.uncovered.prefix(CoverStackLayout.maxBacks)),
             size: CGSize(width: 96, height: 96)
         )
         .accessibilityHidden(true)
@@ -872,6 +902,7 @@ struct QueueContextCard: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
 
     init(
         name: String,
@@ -910,12 +941,12 @@ struct QueueContextCard: View {
     }
 
     var body: some View {
-        let visibleBacks = Array(
-            works.filter { !gate.isConcealed($0, enabled: hideMature) }
-                .prefix(CoverStackLayout.maxBacks)
+        let population = ReadingQueueFacts.SummaryPopulation(
+            works, gate: gate, hideMature: hideMature, mode: matureMode
         )
-        let kicker = ReadingQueueFacts.contextCardKicker(workCount: works.count)
-        let meta = ReadingQueueFacts.contextCardMeta(for: works, offlineCount: offlineCount)
+        let visibleBacks = Array(population.uncovered.prefix(CoverStackLayout.maxBacks))
+        let kicker = ReadingQueueFacts.contextCardKicker(workCount: population.counted.count)
+        let meta = ReadingQueueFacts.contextCardMeta(for: population, offlineCount: offlineCount)
         let cover = StackedWorkCover(
             kind: .queue,
             name: name,

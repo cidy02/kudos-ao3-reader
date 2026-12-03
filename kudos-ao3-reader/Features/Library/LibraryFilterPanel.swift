@@ -10,8 +10,10 @@ struct LibraryFilterPanel: View {
     @Environment(\.duoLayout) private var duoLayout
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
     @Binding var filters: LibraryFilters
-    /// All saved works, used to populate the tag/language facet lists.
+    /// The population used for the results count, including Blur placeholders.
     let works: [SavedWork]
     /// The user's own tag names, for the "Your Tags" facet.
     let userTagNames: [String]
@@ -25,6 +27,10 @@ struct LibraryFilterPanel: View {
 
     private var matchingCount: Int {
         works.filter(filters.matches).count
+    }
+
+    private var facetWorks: [SavedWork] {
+        works.filter { !gate.isConcealed($0, enabled: hideMature) }
     }
 
     var body: some View {
@@ -326,11 +332,11 @@ struct LibraryFilterPanel: View {
 
     // MARK: - Facet option lists
 
-    /// Distinct, sorted values of a string-array field across all saved works.
+    /// Distinct, sorted values of a string-array field across uncovered works.
     private func distinct(_ keyPath: KeyPath<SavedWork, [String]>) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
-        for work in works {
+        for work in facetWorks {
             for value in work[keyPath: keyPath] where seen.insert(value).inserted {
                 result.append(value)
             }
@@ -341,7 +347,7 @@ struct LibraryFilterPanel: View {
     private var languageOptions: [String] {
         var seen = Set<String>()
         var result: [String] = []
-        for work in works where !work.language.isEmpty && seen.insert(work.language).inserted {
+        for work in facetWorks where !work.language.isEmpty && seen.insert(work.language).inserted {
             result.append(work.language)
         }
         return result.sorted()
@@ -647,13 +653,12 @@ private struct LibraryOptionPicker: View {
     @Binding var selection: Set<String>
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var normalizedOptions: [(value: String, normalized: String)] = []
 
     private var filtered: [String] {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return options }
         let normalizedQuery = WorkSearchIndex.normalize(trimmed)
-        return normalizedOptions.filter { $0.normalized.contains(normalizedQuery) }.map(\.value)
+        return options.filter { WorkSearchIndex.normalize($0).contains(normalizedQuery) }
     }
 
     var body: some View {
@@ -697,9 +702,6 @@ private struct LibraryOptionPicker: View {
                 .navigationBarTitleDisplayMode(.inline)
             #endif
                 .searchable(text: $query, prompt: "Filter \(title)")
-                .task {
-                    normalizedOptions = options.map { ($0, WorkSearchIndex.normalize($0)) }
-                }
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button { dismiss() } label: {
