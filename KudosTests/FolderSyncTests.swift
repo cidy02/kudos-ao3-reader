@@ -90,7 +90,7 @@ struct FolderSyncTests {
         #expect(try Data(contentsOf: manifestURL) == newer)
     }
 
-    @Test func aListedLowercaseAndroidEPUBIsKeptAndRead() async throws {
+    @Test(.caseSensitiveFontVolume) func aListedLowercaseAndroidEPUBIsKeptAndRead() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let container = try container()
             let context = container.mainContext
@@ -541,7 +541,7 @@ struct FolderSyncTests {
         #expect(third.skippedUnchanged, "A converged font library must regain the unchanged stamp.")
     }
 
-    @Test func syncDownPreservesEveryCaseFoldedDatabaseRow() async throws {
+    @Test(.caseSensitiveFontVolume) func syncDownPreservesEveryCaseFoldedDatabaseRow() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let folder = try temporaryDirectory()
             defer { try? FileManager.default.removeItem(at: folder) }
@@ -605,7 +605,7 @@ struct FolderSyncTests {
         }
     }
 
-    @Test func syncDownTreatsTwoLocalFilesAsAmbiguousWhenIncomingMatchesDatabaseFile() async throws {
+    @Test(.caseSensitiveFontVolume) func syncDownTreatsTwoLocalFilesAsAmbiguousWhenIncomingMatchesDatabaseFile() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let folder = try temporaryDirectory()
             defer { try? FileManager.default.removeItem(at: folder) }

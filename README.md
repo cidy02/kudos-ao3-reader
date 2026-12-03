@@ -119,8 +119,9 @@ KUDOS_CASEFOLD_SIMULATOR_UDID='<simulator-udid>' \
 
 `Scripts/test.sh` and `Scripts/verify.sh` use the same harness and therefore
 also require that variable (or accept the UDID as their first argument). Do not
-run raw `xcodebuild test` for the complete target: the case-fold tests fail
-loudly without the mounted volume rather than reporting vacuous coverage.
+rely on raw `xcodebuild test` for the case-fold tests: without the mounted volume
+they are skipped, with the reason "needs the volume Scripts/test-casefold-fonts.sh
+mounts", so only the harness covers them.
 
 ## Linting & formatting
 

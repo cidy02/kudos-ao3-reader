@@ -275,7 +275,7 @@ struct KudosBackupFontRestoreTests {
         #expect(try Data(contentsOf: localURL) == fontData)
     }
 
-    @Test func zipRestorePreservesAmbiguousCaseFoldedRowsAndFiles() async throws {
+    @Test(.caseSensitiveFontVolume) func zipRestorePreservesAmbiguousCaseFoldedRowsAndFiles() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let fixture = try makeCaseVariantFixture()
             defer { cleanUpCaseVariantFixture(fixture) }
@@ -295,7 +295,7 @@ struct KudosBackupFontRestoreTests {
         }
     }
 
-    @Test func restorePreservesOneRowAndTwoCaseVariantFilesWhenIncomingMatchesOrphan() async throws {
+    @Test(.caseSensitiveFontVolume) func restorePreservesOneRowAndTwoCaseVariantFilesWhenIncomingMatchesOrphan() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let context = try setupSchema()
             let defaults = try testDefaults()
@@ -365,7 +365,7 @@ struct KudosBackupFontRestoreTests {
         }
     }
 
-    @Test func restoreTreatsTwoLocalFilesAsAmbiguousWhenIncomingMatchesDatabaseFile() async throws {
+    @Test(.caseSensitiveFontVolume) func restoreTreatsTwoLocalFilesAsAmbiguousWhenIncomingMatchesDatabaseFile() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let fixture = try makeLocalFileAmbiguityFixture()
             defer { cleanUpLocalFileAmbiguityFixture(fixture) }
@@ -380,7 +380,7 @@ struct KudosBackupFontRestoreTests {
         }
     }
 
-    @Test func legacyDirectoryRestorePreservesAmbiguousCaseFoldedRowsAndFiles() async throws {
+    @Test(.caseSensitiveFontVolume) func legacyDirectoryRestorePreservesAmbiguousCaseFoldedRowsAndFiles() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let fixture = try makeCaseVariantFixture()
             defer { cleanUpCaseVariantFixture(fixture) }
@@ -407,7 +407,7 @@ struct KudosBackupFontRestoreTests {
         }
     }
 
-    @Test func zipRestoreTreatsTwoLocalFilesAsAmbiguousWhenIncomingMatchesDatabaseFile() async throws {
+    @Test(.caseSensitiveFontVolume) func zipRestoreTreatsTwoLocalFilesAsAmbiguousWhenIncomingMatchesDatabaseFile() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let fixture = try makeLocalFileAmbiguityFixture()
             defer { cleanUpLocalFileAmbiguityFixture(fixture) }
@@ -427,7 +427,7 @@ struct KudosBackupFontRestoreTests {
         }
     }
 
-    @Test func legacyDirectoryRestoreTreatsTwoLocalFilesAsAmbiguousWhenIncomingMatchesDatabaseFile() async throws {
+    @Test(.caseSensitiveFontVolume) func legacyDirectoryRestoreTreatsTwoLocalFilesAsAmbiguousWhenIncomingMatchesDatabaseFile() async throws {
         try await CaseSensitiveFontTestVolume.withFontsDirectory {
             let fixture = try makeLocalFileAmbiguityFixture()
             defer { cleanUpLocalFileAmbiguityFixture(fixture) }
