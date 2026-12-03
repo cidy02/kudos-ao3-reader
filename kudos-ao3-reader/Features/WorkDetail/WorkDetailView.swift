@@ -116,6 +116,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State var newTagName = ""
     @State var showingAddToCollection = false
     @State private var showingEPUBExport = false
+    /// Insights-Stopped's sheet, from the ••• menu (T-610).
+    @State private var showingStopped = false
     @State var working = false // a download / import is in flight
     @State var loadError: String?
     #if os(iOS)
@@ -301,6 +303,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         .sheet(isPresented: $showingMyCopy) { myCopySheet }
         .sheet(isPresented: $showingPageDateEditor) {
             if let work = localWork { DownloadedDateEditor(work: work) }
+        }
+        .sheet(isPresented: $showingStopped) {
+            if let work = localWork {
+                InsightsStoppedSheet(work: work, discreetMode: false, discreetMasker: .empty) {}
+            }
         }
         .alert("Add a tag", isPresented: $showingAddTag) {
             TextField("Tag name", text: $newTagName)
@@ -713,6 +720,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
                     Section("Library") {
                         localWorkMenuItems(includesQuickToggles: ao3WorkID != nil)
+                        if let work = localWork, !work.isFinished {
+                            Button { showingStopped = true } label: {
+                                Label("Stopped Reading?…", systemImage: "xmark.circle")
+                            }
+                        }
                         #if os(iOS)
                         if let work = localWork, work.hasEPUB {
                             Button { showingEPUBExport = true } label: {

@@ -194,8 +194,9 @@ struct InsightsBoardCopyTests {
         #expect(InsightsBoardCopy.typicalSittingDetail(sittingsCount: 35) == "median of 35 sittings")
         #expect(InsightsBoardCopy.typicalSittingDetail(sittingsCount: 1) == "median of 1 sitting")
         #expect(InsightsBoardCopy.typicalSittingDetail(sittingsCount: 0) == "no sittings yet")
-        #expect(InsightsBoardCopy.paceDetail(isCharacters: false) == "an hour, reading only")
-        #expect(InsightsBoardCopy.paceDetail(isCharacters: true) == "characters an hour, reading only")
+        // T-610: the board's Pace tile reads "words an hour".
+        #expect(InsightsBoardCopy.paceDetail(isCharacters: false) == "words an hour")
+        #expect(InsightsBoardCopy.paceDetail(isCharacters: true) == "characters an hour")
     }
 
     @Test func lengthMixAndFinishedMetaMatchOverviewBoard() {

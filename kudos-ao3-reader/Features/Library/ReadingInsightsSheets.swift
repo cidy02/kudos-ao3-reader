@@ -14,10 +14,16 @@ struct InsightsStoppedSheet: View {
         var note: String
 
         init(work: SavedWork) {
-            reason = work.stopReasonRaw.isEmpty ? "lostInterest" : work.stopReasonRaw
+            // No reason is chosen for the reader (Insights-Stopped).
+            reason = work.stopReasonRaw
             tag = work.stopTag
             note = work.stopNote
         }
+
+        /// The board asks Which Tag only for Tag Dealbreaker; another reason keeps no tag.
+        var savedTag: String { Self.asksForTag(reason: reason) ? tag : "" }
+
+        static func asksForTag(reason: String) -> Bool { reason == "tagDealbreaker" }
     }
 
     let work: SavedWork
@@ -130,11 +136,12 @@ struct InsightsStoppedSheet: View {
                     }
                     .padding(.horizontal, 2)
 
-                    sectionHeading(availableTags.isEmpty ? "Private Note" : "Which Tag")
+                    let asksForTag = Draft.asksForTag(reason: draft.reason) && !availableTags.isEmpty
+                    sectionHeading(asksForTag ? "Which Tag" : "Private Note")
                         .padding(.top, 10)
 
                     VStack(alignment: .leading, spacing: 0) {
-                        if !availableTags.isEmpty {
+                        if asksForTag {
                             FlowLayout(spacing: 8, rowSpacing: 8) {
                                 ForEach(availableTags, id: \.self) { choice in
                                     let isSelected = draft.tag == choice
@@ -204,7 +211,7 @@ struct InsightsStoppedSheet: View {
                                 try WorkLifecycle.recordStopped(
                                     work,
                                     reason: draft.reason,
-                                    tag: draft.tag,
+                                    tag: draft.savedTag,
                                     note: draft.note,
                                     in: context
                                 )
@@ -865,7 +872,7 @@ struct HowInsightsAreCountedSheet: View {
             paragraphs: [
                 "Words read: Each sitting’s advance through a work in words (never below zero), using per-chapter EPUB word counts when available and falling back to progress × AO3 word count.",
                 "Novels’ worth: Words read divided by 70,000, rounded to the nearest half. Hidden under 35,000 words.",
-                "Where the Words Went: Words read by each work’s first-listed fandom so the shares add up to the total (top 4, then the rest folded together).",
+                "Where the Words Went: Words read by each work’s first-listed fandom so the shares add up to the total (top 4, then the rest folded together); the count above them is every fandom read.",
                 "Reading and Listening: Time split by reading mode, with Read Aloud’s weighted playback rate and works listened to.",
                 "Typical sitting and Pace: Typical sitting is the median sitting duration. Pace is reading-mode words divided by reading-mode time (Read Aloud is left out); character-counted languages get their own pace in characters an hour beside it.",
                 "Length of What You Read: Works with a sitting in the period by AO3 word count: under 5k, 5k–50k, 50k–150k, and 150k+."
@@ -887,8 +894,8 @@ struct HowInsightsAreCountedSheet: View {
             symbol: "clock.arrow.circlepath",
             paragraphs: [
                 "Time of Day: Each sitting’s reading time spread across the local hours it covered, highlighting late-night reading between 1:00 and 5:00.",
-                "Reading Days: Calendar shaded in four steps using the quartiles of your reading days over the last 12 months (or fixed steps under 20 reading days).",
-                "Sittings: Distribution by length (< 10 m, 10–30 m, 30–60 m, 1–2 h, 2 h +), typical sitting, average chapters entered per sitting, and share ending at a chapter end. Skimmed and Peeked at the Ending appear after 20 measured chapters of pace history.",
+                "Reading Days: Calendar shaded in four steps using the quartiles of your reading days over the last 12 months (or fixed steps under 20 reading days). “Now” is the run of reading days up to today, or up to yesterday while today has none yet.",
+                "Sittings: Distribution by length (< 10 m, 10–30 m, 30–60 m, 1–2 h, 2 h +), typical sitting, median chapters entered per sitting, and share ending at a chapter end. Skimmed and Peeked at the Ending appear after 20 measured chapters of pace history.",
                 "From Saved to Finished: Median days from saved to first sitting (works first opened in the period) and from first sitting to first finish (complete works finished in the period).",
                 "Rereads, Fandom Timeline and Stopped Reading: Rereads show share of reading time on already-finished works and top works by finishing sittings. Fandom Timeline leaves months under 5,000 words blank. Stopped Reading lists tags carried by at least 5 opened works at twice your overall stopped share."
             ]
@@ -900,7 +907,7 @@ struct HowInsightsAreCountedSheet: View {
                 "Unread and Added vs Read: Never-opened saved works (not deleted or stopped). Months to clear divides unread words by your daily pace over the last 90 days (shown as a range from 7 reading days, and one figure from 30).",
                 "Where Everything Stands: Every library work lands in exactly one status, checked in order: Stopped, On Hold, Letting Chapters Stack, Finished, Caught Up, Reading, and Saved for Later.",
                 "Still reading?: Asks about a work partway through with unread posted chapters after your untouched threshold. A work is never marked stopped by itself.",
-                "Works in Progress and No Longer on AO3: WIPs are grouped as Active (within 6 months), Quiet (6–12 months), or Dormant (over a year). No Longer on AO3 counts confirmed last-copy and gone works only.",
+                "Works in Progress and No Longer on AO3: WIPs are grouped as Active (within 6 months), Quiet (6–12 months), or Dormant (over a year); a WIP never refreshed from AO3 has no date and is shown as not checked. No Longer on AO3 counts confirmed last-copy and gone works only.",
                 "On Finished Works, Series and Authors: Kudos left is a lower bound (browser kudos are unseen until refreshed). Series uses fetched AO3 series part counts. Authors counts AO3 author accounts, not pseuds, and leaves out orphan_account and anonymous works.",
                 "How Finished Works Arrived and Found Early: Tracks where finished works came from (with each source’s finish rate) and finished works saved with under 500 kudos whose kudos have at least tripled since recording began."
             ]

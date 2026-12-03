@@ -1171,6 +1171,8 @@ enum ReadingLogService {
         var library: ReadingLibraryInsights
         var libraryStats: ReadingStatistics
         var finishedWorksInPeriod: [SavedWork]
+        /// The reading day each of `finishedWorksInPeriod` was last finished.
+        var finishedOn: [UUID: Date] = [:]
         var filteredWorks: [SavedWork]
         var filteredSessions: [ReadingSession]
         var discreetMasker: InsightsDiscreetMasker
@@ -1331,8 +1333,14 @@ enum ReadingLogService {
             calendar: req.calendar,
             aliases: resolvedAliases
         )
-        let finishedIDs = Set(periodFacts.filter(\.didFinish).map(\.workID))
-        let finishedWorksInPeriod = filtered.works.filter { $0.isFinished && finishedIDs.contains($0.id) }
+        // Newest finish first, each with the day it was finished (T-610), not library order.
+        let finishes = ReadingInsights.finishesNewestFirst(periodFacts, calendar: req.calendar)
+        let finishedWorksByID = Dictionary(
+            filtered.works.filter(\.isFinished).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let finishedWorksInPeriod = finishes.compactMap { finishedWorksByID[$0.workID] }
+        let finishedOn = Dictionary(finishes.map { ($0.workID, $0.finishedOn) }, uniquingKeysWith: { first, _ in first })
         let masker = InsightsDiscreetMasker.forScreen(
             InsightsDiscreetMasker.ScreenSeed(
                 insights: figures,
@@ -1354,6 +1362,7 @@ enum ReadingLogService {
             library: library,
             libraryStats: libraryStats,
             finishedWorksInPeriod: finishedWorksInPeriod,
+            finishedOn: finishedOn,
             filteredWorks: filtered.works,
             filteredSessions: filtered.sessions,
             discreetMasker: masker

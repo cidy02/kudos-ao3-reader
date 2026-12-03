@@ -172,9 +172,41 @@ nonisolated enum InsightsBoardCopy {
         return "median of \(countLabel(sittingsCount, singular: "sitting", plural: "sittings"))"
     }
 
-    /// `Insights-Overview` Pace detail: `"an hour, reading only"`.
+    /// `Insights-Overview` Pace detail: `"words an hour"` (Read Aloud never counts toward pace).
     static func paceDetail(isCharacters: Bool = false) -> String {
-        isCharacters ? "characters an hour, reading only" : "an hour, reading only"
+        isCharacters ? "characters an hour" : "words an hour"
+    }
+
+    /// `Insights-Overview` Where the Words Went folded row: `"4 other fandoms"`; the old name
+    /// when only unattributed words are folded.
+    static func otherFandomsLabel(count: Int) -> String {
+        count > 0 ? countLabel(count, singular: "other fandom", plural: "other fandoms") : ReadingInsights.remainderName
+    }
+
+    /// `Insights-Habits` Reading Days footer: `"Longest streak 11 days · now 1 day"`.
+    static func streakFooter(longest: Int, current: Int?) -> String {
+        let longestText = "Longest streak \(countLabel(longest, singular: "day", plural: "days"))"
+        guard let current, current > 0 else { return longestText }
+        return "\(longestText) · now \(countLabel(current, singular: "day", plural: "days"))"
+    }
+
+    /// `Insights-Habits` Fandom Timeline footer: `"New this year: Jane Eyre, from July"`.
+    static func newThisYearLine(
+        fandom: String,
+        month: Int,
+        isCurrentYear: Bool,
+        year: Int,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        var parts = DateComponents()
+        parts.year = year
+        parts.month = month
+        parts.day = 1
+        let monthName = calendar.date(from: parts)
+            .map { formatter(template: "LLLL", calendar: calendar, locale: locale).string(from: $0) } ?? ""
+        let lead = isCurrentYear ? "New this year" : "New in \(year)"
+        return monthName.isEmpty ? "\(lead): \(fandom)" : "\(lead): \(fandom), from \(monthName)"
     }
 
     /// `Insights-Overview` Words per Day X-axis ticks: `["Oct 1", "8", "15", "22", "27"]`.
@@ -231,10 +263,17 @@ nonisolated enum InsightsBoardCopy {
             + "\(mix.from50kTo150k) from 50,000 to 150,000, \(mix.over150k) over 150,000"
     }
 
-    /// `Insights-Overview` Finished work row detail: `"21,880 words · Read ×4"`.
-    static func finishedWorkMeta(wordCount: Int, finishCount: Int) -> String {
+    /// `Insights-Overview` Finished work row detail: `"21,880 words · Oct 24 · Read ×4"`.
+    static func finishedWorkMeta(
+        wordCount: Int,
+        finishCount: Int,
+        finishedOn: Date? = nil,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
         let parts: [String?] = [
             wordCount > 0 ? "\(wordCount.formatted()) words" : nil,
+            finishedOn.map { formatter(template: "MMM d", calendar: calendar, locale: locale).string(from: $0) },
             finishCount > 1 ? "Read ×\(finishCount)" : nil
         ]
         return parts.compactMap { $0 }.joined(separator: " · ")
@@ -422,6 +461,7 @@ nonisolated enum InsightsBoardCopy {
     static func wipFreshnessBarLabel(_ freshness: WIPFreshness) -> String {
         "\(freshness.active) updated in the last 6 months, \(freshness.quiet) in 6 to 12 months, "
             + "\(freshness.dormant) not for over a year"
+            + (freshness.notChecked > 0 ? ", \(freshness.notChecked) not checked" : "")
     }
 
     /// `Insights-Library` No Longer on AO3 subtitle: `"14 works · 1.1M words · 12 kept as your last copy"`.
@@ -648,9 +688,7 @@ struct WordsPerDayCard: View {
     }
 
     private var avgWords: Double {
-        guard !days.isEmpty else { return 0 }
-        let sum = days.reduce(0) { $0 + $1.words }
-        return Double(sum) / Double(days.count)
+        ReadingInsights.averageWordsPerDay(days, elapsedDays: totalDays)
     }
 
     private var avgWordsK: String {
@@ -758,6 +796,8 @@ struct WordsPerDayCard: View {
 
 struct WhereTheWordsWentCard: View {
     let fandoms: [ReadingInsights.FandomWordsShare]
+    /// Every named fandom read (T-610); the rows fold all but four into one.
+    let distinctFandomCount: Int
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -770,7 +810,7 @@ struct WhereTheWordsWentCard: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                 Spacer()
-                Text(InsightsBoardCopy.countLabel(fandoms.count, singular: "fandom", plural: "fandoms"))
+                Text(InsightsBoardCopy.countLabel(distinctFandomCount, singular: "fandom", plural: "fandoms"))
                     .font(.footnote)
                     .foregroundStyle(.secondaryInk)
             }
@@ -795,7 +835,10 @@ struct WhereTheWordsWentCard: View {
                             .overlay(theme.appTheme.cardBorder)
                     }
 
-                    let displayName = discreetMode && !f.isRemainder ? discreetMasker.fandom(f.name) : f.name
+                    let namedCount = fandoms.filter { !$0.isRemainder }.count
+                    let displayName = f.isRemainder
+                        ? InsightsBoardCopy.otherFandomsLabel(count: max(0, distinctFandomCount - namedCount))
+                        : (discreetMode ? discreetMasker.fandom(f.name) : f.name)
                     let detailText = "\(formatK(f.words)) · \(InsightsBoardCopy.countLabel(f.worksCount, singular: "work", plural: "works"))"
                     let shareText = "\(Int((f.share * 100).rounded()))%"
 
@@ -1251,6 +1294,8 @@ struct LibrarySeriesCard: View {
     let readToLast: Int
     let longestFinished: ReadingLibraryInsights.LongestFinishedSeries?
     let nextWaiting: Int
+    /// Next Part Waiting opens a work of each such series (T-610).
+    var nextWaitingIDs: [UUID] = []
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1310,24 +1355,32 @@ struct LibrarySeriesCard: View {
             if nextWaiting > 0 {
                 Divider()
                     .overlay(theme.appTheme.cardBorder)
-                HStack(spacing: 10) {
-                    Image(systemName: "books.vertical")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(theme.accentInk)
-                        .accessibilityHidden(true)
-                    Text("Next Part Waiting")
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(nextWaiting) series")
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondaryInk)
+                NavigationLink(value: InsightsWorkListRoute(title: "Next Part Waiting", workIDs: nextWaitingIDs)) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "books.vertical")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(theme.accentInk)
+                            .accessibilityHidden(true)
+                        Text("Next Part Waiting")
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("\(nextWaiting) series")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondaryInk)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, SubjectMetrics.gutter)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
                 }
-                .padding(.horizontal, SubjectMetrics.gutter)
-                .padding(.vertical, 12)
-                .frame(minHeight: 48)
-                .accessibilityElement(children: .combine)
+                .buttonStyle(.plain)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1342,6 +1395,8 @@ struct LibrarySeriesCard: View {
 
 struct LibraryAuthorsCard: View {
     let authors: [ReadingLibraryInsights.AuthorRow]
+    /// Each author opens their works in the library (T-610); nothing is fetched from AO3.
+    var drillDowns: [ReadingLibraryInsights.DrillDown: [UUID]] = [:]
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1357,7 +1412,8 @@ struct LibraryAuthorsCard: View {
                 .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
-                let shown = Array(authors.prefix(5))
+                // The board lists three.
+                let shown = Array(authors.prefix(3))
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, author in
                     if index > 0 {
                         Divider()
@@ -1369,36 +1425,47 @@ struct LibraryAuthorsCard: View {
                     let avatarHue = CoverArt.workHue(fandoms: [author.name], title: "")
                     let avatarPalette = theme.appTheme.subjectPalette(hue: avatarHue)
 
-                    HStack(spacing: 12) {
-                        Text(initial.isEmpty ? "?" : initial)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(discreetMode ? AnyShapeStyle(.secondaryInk) : AnyShapeStyle(avatarPalette.accent))
-                            .frame(width: 34, height: 34)
-                            .background(discreetMode ? Color.primary.opacity(0.08) : avatarPalette.chipFill)
-                            .clipShape(Circle())
-                            .accessibilityHidden(true)
+                    NavigationLink(value: InsightsWorkListRoute(
+                        title: displayName, workIDs: drillDowns[.author(author.name)] ?? []
+                    )) {
+                        HStack(spacing: 12) {
+                            Text(initial.isEmpty ? "?" : initial)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(discreetMode ? AnyShapeStyle(.secondaryInk) : AnyShapeStyle(avatarPalette.accent))
+                                .frame(width: 34, height: 34)
+                                .background(discreetMode ? Color.primary.opacity(0.08) : avatarPalette.chipFill)
+                                .clipShape(Circle())
+                                .accessibilityHidden(true)
 
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(displayName)
-                                .font(.callout)
-                                .foregroundStyle(.primary)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                            Text(InsightsBoardCopy.authorDetail(
-                                works: author.works,
-                                words: author.words,
-                                finished: author.finished
-                            ))
-                            .font(.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondaryInk)
-                            .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(displayName)
+                                    .font(.callout)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                                Text(InsightsBoardCopy.authorDetail(
+                                    works: author.works,
+                                    words: author.words,
+                                    finished: author.finished
+                                ))
+                                .font(.footnote)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, SubjectMetrics.gutter)
+                        .padding(.vertical, 10)
+                        .frame(minHeight: 58)
+                        .contentShape(Rectangle())
+                        .accessibilityElement(children: .combine)
                     }
-                    .padding(.horizontal, SubjectMetrics.gutter)
-                    .padding(.vertical, 10)
-                    .frame(minHeight: 58)
-                    .accessibilityElement(children: .combine)
+                    .buttonStyle(.plain)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1646,106 +1713,119 @@ struct InsightsHiddenHeader: View {
     }
 }
 
+/// A list behind an Insights figure (T-610), pushed on whichever stack shows Insights:
+/// Finished's See All, a Where Everything Stands row, an author. Ids resolve against the
+/// library on screen; a work since deleted drops out.
+struct InsightsWorkListRoute: Hashable {
+    var title: String
+    var workIDs: [UUID]
+    /// Overview's Finished only: the day each work was last finished, drawn in its row.
+    var finishedOn: [UUID: Date] = [:]
+}
+
+/// The Library drill-downs' page: the standard privacy-aware work rows (Hide drops a work,
+/// Blur draws it blurred with no title, counts or actions until revealed).
+struct InsightsWorkListView: View {
+    let title: String
+    let works: [SavedWork]
+    @Environment(ThemeManager.self) private var themeManager
+
+    var body: some View {
+        List {
+            ForEach(works) { work in
+                SensitiveWorkRow(
+                    work: work,
+                    presentation: .ledger,
+                    showsFavoriteStar: true,
+                    showsFullLedgerStats: true,
+                    showsSummary: false
+                )
+                .cardRow(isSelected: false)
+            }
+        }
+        .cardList()
+        .overlay {
+            if works.isEmpty {
+                ContentUnavailableView(title, systemImage: "books.vertical", description: Text("No works to show."))
+            }
+        }
+        .subjectScreenWash(palette: themeManager.scopePalette, role: .content)
+        .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+}
+
 struct FinishedInPeriodSection: View {
     let works: [SavedWork]
+    var finishedOn: [UUID: Date] = [:]
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
     var rereadFinishCounts: [UUID: Int] = [:]
+    /// Overview's card: the first three rows and See All. Nil draws every work (the pushed list).
+    var seeAll: InsightsWorkListRoute?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
 
     var body: some View {
+        // A work Hide keeps out is in no row and no count here.
+        let visible = works.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
+        let shownWorks = seeAll == nil ? visible : Array(visible.prefix(3))
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let seeAll {
+                HStack(alignment: .firstTextBaseline) {
                     Text("Finished")
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.primary)
-                    Text("\(works.count)")
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondaryInk)
+                        .accessibilityAddTraits(.isHeader)
+
+                    Spacer()
+
+                    NavigationLink(value: seeAll) {
+                        Text("See All \(visible.count)")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.accentInk)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("See all \(visible.count) finished works")
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-
-                Spacer()
-
-                Text("See All")
-                    .font(.subheadline)
-                    .foregroundStyle(theme.accentInk)
+                .padding(.horizontal, 4)
             }
-            .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
-                let shownWorks = Array(works.prefix(3))
                 ForEach(Array(shownWorks.enumerated()), id: \.element.id) { index, work in
                     if index > 0 {
                         Divider()
                             .overlay(theme.appTheme.cardBorder)
                     }
-
-                    NavigationLink(value: work) {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                if let fandom = work.workFandoms.first, !fandom.isEmpty {
-                                    HStack(spacing: 6) {
-                                        Circle()
-                                            .fill(fandomColor(for: fandom))
-                                            .frame(width: 8, height: 8)
-                                            .accessibilityHidden(true)
-                                        let displayName = discreetMode ? discreetMasker.fandom(fandom) : fandom
-                                        Text(displayName)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondaryInk)
-                                    }
-                                }
-
-                                Text(discreetMode ? discreetMasker.work(id: work.id, title: work.title) : work.title)
-                                    .font(.callout)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-
-                                let meta = InsightsBoardCopy.finishedWorkMeta(
-                                    wordCount: work.wordCount,
-                                    finishCount: rereadFinishCounts[work.id] ?? 0
-                                )
-                                if !meta.isEmpty {
-                                    Text(meta)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondaryInk)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.horizontal, SubjectMetrics.gutter)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    row(work)
                 }
 
-                if works.count > 3 {
+                if let seeAll, visible.count > 3 {
                     Divider()
                         .overlay(theme.appTheme.cardBorder)
                         .padding(.leading, SubjectMetrics.gutter)
-                    HStack(spacing: 6) {
-                        Text("\(works.count - 3) more")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.accentInk)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(theme.accentInk)
-                            .accessibilityHidden(true)
+                    NavigationLink(value: seeAll) {
+                        HStack(spacing: 6) {
+                            Text("\(visible.count - 3) more")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.accentInk)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(theme.accentInk)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, SubjectMetrics.gutter)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, SubjectMetrics.gutter)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(visible.count - 3) more finished works")
                 }
             }
             .background(theme.appTheme.cardSurface)
@@ -1755,7 +1835,58 @@ struct FinishedInPeriodSection: View {
                     .strokeBorder(theme.appTheme.cardBorder, lineWidth: 0.5)
             )
         }
-        .padding(.top, 6)
+        .padding(.top, seeAll == nil ? 0 : 6)
+    }
+
+    private func row(_ work: SavedWork) -> some View {
+        NavigationLink(value: work) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if let fandom = work.workFandoms.first, !fandom.isEmpty {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(fandomColor(for: fandom))
+                                .frame(width: 8, height: 8)
+                                .accessibilityHidden(true)
+                            let displayName = discreetMode ? discreetMasker.fandom(fandom) : fandom
+                            Text(displayName)
+                                .font(.caption)
+                                .foregroundStyle(.secondaryInk)
+                        }
+                    }
+
+                    Text(discreetMode ? discreetMasker.work(id: work.id, title: work.title) : work.title)
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+
+                    let meta = InsightsBoardCopy.finishedWorkMeta(
+                        wordCount: work.wordCount,
+                        finishCount: rereadFinishCounts[work.id] ?? 0,
+                        finishedOn: finishedOn[work.id]
+                    )
+                    if !meta.isEmpty {
+                        Text(meta)
+                            .font(.footnote)
+                            .foregroundStyle(.secondaryInk)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, SubjectMetrics.gutter)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Blur names nothing (no title, date or count) and opens nothing until revealed.
+        .concealedForPrivacy(gate.isBlurred(work, enabled: hideMature, mode: matureMode)) {
+            gate.reveal(work)
+        }
     }
 
     private func fandomColor(for fandom: String) -> Color {
@@ -2842,6 +2973,8 @@ struct HabitsCalendarCard: View {
     let thresholds: [Int]
     var totalDaysElapsed: Int? = nil
     var isMonthPeriod: Bool = false
+    /// The streak running now (T-610); nil when the period is not the current one.
+    var currentStreak: Int? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
 
@@ -2976,7 +3109,7 @@ struct HabitsCalendarCard: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                 : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
             footerLayout {
-                Text("Longest streak \(InsightsBoardCopy.countLabel(longestStreak, singular: "day", plural: "days"))")
+                Text(InsightsBoardCopy.streakFooter(longest: longestStreak, current: currentStreak))
                     .font(.caption)
                     .foregroundStyle(.secondaryInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -3106,8 +3239,8 @@ struct HabitsSittingsCard: View {
                 )
                 if let timing = chapterTiming {
                     statColumn(
-                        label: "Chapters each, avg",
-                        value: timing.averageChaptersEach.map { String(format: "%.1f", $0) } ?? "—"
+                        label: "Chapters each",
+                        value: timing.medianChaptersEach.map { String(format: "%.1f", $0) } ?? "—"
                     )
                     statColumn(
                         label: "End on a chapter",
@@ -3352,8 +3485,13 @@ struct HabitsRereadsCard: View {
     let rereadTimeShare: Double?
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
+    /// Library works by id: a reread still in the library opens it (T-610).
+    var works: [UUID: SavedWork] = [:]
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -3382,45 +3520,15 @@ struct HabitsRereadsCard: View {
                     .padding(.vertical, 12)
                     .padding(.horizontal, SubjectMetrics.gutter)
             } else {
-                ForEach(Array(rereads.prefix(3).enumerated()), id: \.element.id) { _, work in
+                // Hide leaves a hidden work out of the rows.
+                let shown = rereads.filter { reread in
+                    works[reread.id].map { !gate.isHidden($0, enabled: hideMature, mode: matureMode) } ?? true
+                }
+                ForEach(Array(shown.prefix(3).enumerated()), id: \.element.id) { _, work in
                     Divider()
                         .overlay(theme.appTheme.cardBorder)
 
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(discreetMode ? discreetMasker.work(id: work.id, title: work.title) : work.title)
-                                .font(.callout)
-                                .foregroundStyle(.primary)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-
-                            HStack(spacing: 5) {
-                                if !work.fandom.isEmpty {
-                                    Circle()
-                                        .fill(fandomColor(for: work.fandom))
-                                        .frame(width: 7, height: 7)
-                                        .accessibilityHidden(true)
-                                }
-                                Text(InsightsBoardCopy.rereadDetail(
-                                    fandom: work.fandom,
-                                    totalWordsAcrossReads: work.totalWordsAcrossReads,
-                                    discreetMode: discreetMode,
-                                    discreetMasker: discreetMasker
-                                ))
-                                .font(.caption)
-                                .foregroundStyle(.secondaryInk)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Text("×\(work.finishCount)")
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(.primary)
-                    }
-                    .padding(.horizontal, SubjectMetrics.gutter)
-                    .padding(.vertical, 9)
-                    .accessibilityElement(children: .combine)
+                    rereadRow(work)
                 }
             }
         }
@@ -3432,6 +3540,61 @@ struct HabitsRereadsCard: View {
         )
     }
 
+    /// Opens the work when it is still in the library; Blur names and opens nothing until revealed.
+    @ViewBuilder
+    private func rereadRow(_ work: ReadingHabitsInsights.RereadWork) -> some View {
+        if let saved = works[work.id] {
+            NavigationLink(value: saved) {
+                rereadRowContent(work)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .concealedForPrivacy(gate.isBlurred(saved, enabled: hideMature, mode: matureMode)) {
+                gate.reveal(saved)
+            }
+        } else {
+            rereadRowContent(work)
+        }
+    }
+
+    private func rereadRowContent(_ work: ReadingHabitsInsights.RereadWork) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(discreetMode ? discreetMasker.work(id: work.id, title: work.title) : work.title)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+
+                HStack(spacing: 5) {
+                    if !work.fandom.isEmpty {
+                        Circle()
+                            .fill(fandomColor(for: work.fandom))
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                    }
+                    Text(InsightsBoardCopy.rereadDetail(
+                        fandom: work.fandom,
+                        totalWordsAcrossReads: work.totalWordsAcrossReads,
+                        discreetMode: discreetMode,
+                        discreetMasker: discreetMasker
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondaryInk)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text("×\(work.finishCount)")
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, SubjectMetrics.gutter)
+        .padding(.vertical, 9)
+        .accessibilityElement(children: .combine)
+    }
+
     private func fandomColor(for fandom: String) -> Color {
         let hue = CoverArt.workHue(fandoms: [fandom], title: "")
         return theme.appTheme.subjectPalette(hue: hue).accent
@@ -3441,6 +3604,8 @@ struct HabitsRereadsCard: View {
 struct HabitsFandomTimelineCard: View {
     let lanes: [ReadingHabitsInsights.FandomTimelineLane]
     var year: Int = 0
+    /// "New this year: <fandom>, from <month>" (T-610).
+    var newThisYear: ReadingHabitsInsights.NewFandom? = nil
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -3528,6 +3693,18 @@ struct HabitsFandomTimelineCard: View {
                     }
                     .accessibilityHidden(true)
                 }
+            }
+
+            if let newThisYear {
+                Text(InsightsBoardCopy.newThisYearLine(
+                    fandom: discreetMode ? discreetMasker.fandom(newThisYear.name) : newThisYear.name,
+                    month: newThisYear.month,
+                    isCurrentYear: year == Calendar.current.component(.year, from: Date()),
+                    year: year
+                ))
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 14)
@@ -3841,6 +4018,8 @@ struct LibraryUnreadCard: View {
 
 struct LibraryWhereEverythingStandsCard: View {
     let partition: ReadingStatusPartition
+    /// Each row opens the works it counts (T-610).
+    var drillDowns: [ReadingLibraryInsights.DrillDown: [UUID]] = [:]
     @Environment(ThemeManager.self) private var theme
     @Environment(\.secondaryInk) private var secondaryInk
 
@@ -3854,19 +4033,19 @@ struct LibraryWhereEverythingStandsCard: View {
                 .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
-                statusRow(icon: "book.fill", color: theme.effectiveTint, label: "Reading", count: partition.readingCount)
+                statusRow(icon: "book.fill", color: theme.effectiveTint, key: .reading, label: "Reading", count: partition.readingCount)
                 Divider().overlay(theme.appTheme.cardBorder)
-                statusRow(icon: "clock.fill", color: Color(red: 0.17, green: 0.43, blue: 0.69), label: "Caught Up", detail: "every posted chapter read", count: partition.caughtUpCount)
+                statusRow(icon: "clock.fill", color: Color(red: 0.17, green: 0.43, blue: 0.69), key: .caughtUp, label: "Caught Up", detail: "every posted chapter read", count: partition.caughtUpCount)
                 Divider().overlay(theme.appTheme.cardBorder)
-                statusRow(icon: "square.stack.3d.up.fill", color: Color(red: 0.37, green: 0.36, blue: 0.90), label: "Letting Chapters Stack", detail: "back when 3 more are posted", count: partition.stackingCount)
+                statusRow(icon: "square.stack.3d.up.fill", color: Color(red: 0.37, green: 0.36, blue: 0.90), key: .stacking, label: "Letting Chapters Stack", detail: "back when 3 more are posted", count: partition.stackingCount)
                 Divider().overlay(theme.appTheme.cardBorder)
-                statusRow(icon: "pause.circle.fill", color: secondaryInk ?? Color.secondary, label: "On Hold", count: partition.onHoldCount)
+                statusRow(icon: "pause.circle.fill", color: secondaryInk ?? Color.secondary, key: .onHold, label: "On Hold", count: partition.onHoldCount)
                 Divider().overlay(theme.appTheme.cardBorder)
-                statusRow(icon: "bookmark.fill", color: Color(red: 0.69, green: 0.49, blue: 0.07), label: "Saved for Later", count: partition.savedForLaterCount)
+                statusRow(icon: "bookmark.fill", color: Color(red: 0.69, green: 0.49, blue: 0.07), key: .savedForLater, label: "Saved for Later", count: partition.savedForLaterCount)
                 Divider().overlay(theme.appTheme.cardBorder)
-                statusRow(icon: "checkmark.circle.fill", color: Color(red: 0.18, green: 0.48, blue: 0.29), label: "Finished", count: partition.finishedCount)
+                statusRow(icon: "checkmark.circle.fill", color: Color(red: 0.18, green: 0.48, blue: 0.29), key: .finished, label: "Finished", count: partition.finishedCount)
                 Divider().overlay(theme.appTheme.cardBorder)
-                statusRow(icon: "xmark.circle.fill", color: Color(red: 0.39, green: 0.39, blue: 0.40), label: "Stopped", count: partition.stoppedCount)
+                statusRow(icon: "xmark.circle.fill", color: Color(red: 0.39, green: 0.39, blue: 0.40), key: .stopped, label: "Stopped", count: partition.stoppedCount)
             }
             .background(theme.appTheme.cardSurface)
             .clipShape(RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
@@ -3877,7 +4056,17 @@ struct LibraryWhereEverythingStandsCard: View {
         }
     }
 
-    private func statusRow(icon: String, color: Color, label: String, detail: String? = nil, count: Int) -> some View {
+    private func statusRow(
+        icon: String, color: Color, key: ReadingLibraryInsights.DrillDown,
+        label: String, detail: String? = nil, count: Int
+    ) -> some View {
+        NavigationLink(value: InsightsWorkListRoute(title: label, workIDs: drillDowns[key] ?? [])) {
+            statusRowContent(icon: icon, color: color, label: label, detail: detail, count: count)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func statusRowContent(icon: String, color: Color, label: String, detail: String?, count: Int) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.system(size: 15))
@@ -3912,6 +4101,7 @@ struct LibraryWhereEverythingStandsCard: View {
         .padding(.horizontal, SubjectMetrics.gutter)
         .padding(.vertical, 10)
         .frame(minHeight: 52)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -4067,6 +4257,14 @@ struct LibraryWIPFreshnessCard: View {
                 freshnessCol(label: "Quiet", count: freshness.quiet, detail: "6–12 months", color: quietColor)
                 freshnessCol(label: "Dormant", count: freshness.dormant, detail: "over a year", color: dormantColor)
             }
+
+            if freshness.notChecked > 0 {
+                // Never refreshed from AO3, so no update date to sort by (Insights-Data).
+                Text("\(freshness.notChecked) not checked")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondaryInk)
+            }
         }
         .padding(.vertical, 14)
         .padding(.horizontal, SubjectMetrics.gutter)
@@ -4150,6 +4348,8 @@ struct LibraryFeedbackCard: View {
     let kudosLeftPercent: Int?
     var finishedCount: Int? = nil
     var favoriteWithoutKudosCount: Int = 0
+    /// Favourites Without Kudos opens those works (T-610).
+    var favoritesWithoutKudosIDs: [UUID] = []
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
 
@@ -4185,24 +4385,34 @@ struct LibraryFeedbackCard: View {
             if favoriteWithoutKudosCount > 0 {
                 Divider()
                     .overlay(theme.appTheme.cardBorder)
-                HStack(spacing: 10) {
-                    Image(systemName: "heart")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(theme.accentInk)
-                        .accessibilityHidden(true)
-                    Text("Favourites Without Kudos")
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(favoriteWithoutKudosCount)")
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondaryInk)
+                NavigationLink(value: InsightsWorkListRoute(
+                    title: "Favourites Without Kudos", workIDs: favoritesWithoutKudosIDs
+                )) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "heart")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(theme.accentInk)
+                            .accessibilityHidden(true)
+                        Text("Favourites Without Kudos")
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("\(favoriteWithoutKudosCount)")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondaryInk)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, SubjectMetrics.gutter)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
                 }
-                .padding(.horizontal, SubjectMetrics.gutter)
-                .padding(.vertical, 12)
-                .frame(minHeight: 48)
-                .accessibilityElement(children: .combine)
+                .buttonStyle(.plain)
             }
         }
         .background(theme.appTheme.cardSurface)

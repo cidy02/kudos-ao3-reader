@@ -55,6 +55,8 @@ nonisolated struct InsightsGatherFigures: Equatable, Sendable {
     var library: ReadingLibraryInsights
     var libraryStats: ReadingStatistics
     var finishedWorkIDs: [UUID]
+    /// The reading day each finished work was last finished (T-610).
+    var finishedOn: [UUID: Date]
     var discreetMasker: InsightsDiscreetMasker
 
     init(_ result: ReadingLogService.InsightsGatherResult) {
@@ -65,6 +67,7 @@ nonisolated struct InsightsGatherFigures: Equatable, Sendable {
         library = result.library
         libraryStats = result.libraryStats
         finishedWorkIDs = result.finishedWorksInPeriod.map { $0.id }
+        finishedOn = result.finishedOn
         discreetMasker = result.discreetMasker
     }
 }

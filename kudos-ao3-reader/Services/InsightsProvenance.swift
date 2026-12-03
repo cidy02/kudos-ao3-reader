@@ -29,9 +29,16 @@ enum InsightsProvenance {
         var chapterSpansMeasured = 0
         var eligibleChapterEnds = 0
         var chapterEnds = 0
+        /// Chapters entered by each measured sitting, for the board's median (T-610).
+        var chaptersPerSpan: [Int] = []
 
         var averageChaptersEach: Double? {
             chapterSpansMeasured == 0 ? nil : Double(chaptersEntered) / Double(chapterSpansMeasured)
+        }
+
+        /// Chapters Each as Insights-Metrics defines it: chapters entered per sitting, median.
+        var medianChaptersEach: Double? {
+            ReadingHabitsInsights.median(chaptersPerSpan.map(Double.init))
         }
 
         var chapterEndShare: Double? {
@@ -63,6 +70,7 @@ enum InsightsProvenance {
             if let start = session.startSpineIndex, session.lastSpineIndex >= start {
                 figure.chapterSpansMeasured += 1
                 figure.chaptersEntered += session.lastSpineIndex - start + 1
+                figure.chaptersPerSpan.append(session.lastSpineIndex - start + 1)
             }
             if let ended = session.endedAtChapterEnd {
                 figure.sittingsMeasured += 1

@@ -55,6 +55,7 @@ struct ReadingInsightsView: View {
     @State private var showingHowCountedSheet: Bool = false
     @State private var stoppedWork: SavedWork?
     @State private var finishedWorkIDs: [UUID] = []
+    @State private var finishedOn: [UUID: Date] = [:]
     @State private var discreetMasker: InsightsDiscreetMasker = .empty
     @State private var gatherRunner = InsightsGatherRunner<InsightsGatherOutput>()
     @State private var optionsRevision: Int = 0
@@ -185,6 +186,8 @@ struct ReadingInsightsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .wrappingInlineTitle("Reading Insights", isActive: dynamicTypeSize.isAccessibilitySize)
+        // Declared here, not on Home's or Library's stack, so a drill-down opens from either.
+        .navigationDestination(for: InsightsWorkListRoute.self) { workListDestination($0) }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -502,18 +505,23 @@ struct ReadingInsightsView: View {
 
         WhereTheWordsWentCard(
             fandoms: insights.fandomWordsShares,
+            distinctFandomCount: insights.distinctFandomCount,
             discreetMode: discreetMode,
             discreetMasker: discreetMasker
         )
 
-        ReadingAndListeningCard(
-            readingSeconds: insights.readingSeconds,
-            silentReadingSeconds: insights.silentReadingSeconds,
-            listeningSeconds: insights.listeningSeconds,
-            listeningPlaybackRate: insights.listeningPlaybackRate,
-            listeningWorksCount: insights.listeningWorksCount,
-            hideReadingTime: hideReadingTime
-        )
+        // A split with nothing listened to is just Time reading again: hidden, as the board's
+        // shared rule hides a card with too little data (T-610).
+        if insights.listeningSeconds > 0 {
+            ReadingAndListeningCard(
+                readingSeconds: insights.readingSeconds,
+                silentReadingSeconds: insights.silentReadingSeconds,
+                listeningSeconds: insights.listeningSeconds,
+                listeningPlaybackRate: insights.listeningPlaybackRate,
+                listeningWorksCount: insights.listeningWorksCount,
+                hideReadingTime: hideReadingTime
+            )
+        }
 
         RecordsGridCard(
             streakDays: insights.longestStreakDays,
@@ -528,7 +536,7 @@ struct ReadingInsightsView: View {
                 calendar: calendar
             ),
             biggestDayDate: insights.biggestDay?.date,
-            sittingsCount: insights.sittingBuckets.reduce(0) { $0 + $1.count }
+            sittingsCount: insights.sittingsCount
         )
 
         LengthOfWhatYouReadCard(mix: insights.lengthMix)
@@ -541,12 +549,12 @@ struct ReadingInsightsView: View {
             )
             FinishedInPeriodSection(
                 works: finishedWorksInPeriod,
+                finishedOn: finishedOn,
                 discreetMode: discreetMode,
                 discreetMasker: discreetMasker,
-                rereadFinishCounts: rereadFinishCounts
+                rereadFinishCounts: rereadFinishCounts,
+                seeAll: InsightsWorkListRoute(title: "Finished", workIDs: finishedWorkIDs, finishedOn: finishedOn)
             )
-        } else {
-            InsightsUnavailableCard(title: "Finished", explanation: "No works finished in this period.")
         }
 
         if hideMature {
@@ -589,6 +597,39 @@ struct ReadingInsightsView: View {
         .accessibilityLabel("How Reading Insights Are Counted")
     }
 
+    // MARK: - Drill-down Lists (T-610)
+
+    @ViewBuilder
+    private func workListDestination(_ route: InsightsWorkListRoute) -> some View {
+        let byID = Dictionary(libraryWorks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let works = route.workIDs.compactMap { byID[$0] }
+        if route.finishedOn.isEmpty {
+            InsightsWorkListView(title: route.title, works: works)
+        } else {
+            // Finished's See All: the card's own rows, every one, each with its finish day.
+            ScrollView {
+                FinishedInPeriodSection(
+                    works: works,
+                    finishedOn: route.finishedOn,
+                    discreetMode: discreetMode,
+                    discreetMasker: discreetMasker,
+                    rereadFinishCounts: Dictionary(
+                        (habitsInsights?.rereads ?? []).map { ($0.id, $0.finishCount) },
+                        uniquingKeysWith: { first, _ in first }
+                    )
+                )
+                .padding(.horizontal, SubjectMetrics.gutter)
+                .padding(.vertical, 12)
+            }
+            .appThemedScroll()
+            .background(theme.appTheme.cardBackdrop.ignoresSafeArea())
+            .navigationTitle(route.title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+        }
+    }
+
     // MARK: - Hidden Section
 
     /// Only the hidden (mature, Hide Mature) works' reading, with the Overview's own cards.
@@ -612,6 +653,7 @@ struct ReadingInsightsView: View {
 
             WhereTheWordsWentCard(
                 fandoms: hidden.fandomWordsShares,
+                distinctFandomCount: hidden.distinctFandomCount,
                 discreetMode: discreetMode,
                 discreetMasker: scopeState.hiddenSectionMasker(
                     mainMasker: discreetMasker,
@@ -715,7 +757,9 @@ struct ReadingInsightsView: View {
                 longestStreak: habits.longestStreak,
                 thresholds: habits.calendarWordThresholds,
                 totalDaysElapsed: totalDaysElapsedInPeriod,
-                isMonthPeriod: range == .month && habits.calendarIsMonthGrid
+                isMonthPeriod: range == .month && habits.calendarIsMonthGrid,
+                currentStreak: calendar.isDate(referenceDate, equalTo: Date(), toGranularity: range.component)
+                    ? habits.currentStreak : nil
             )
 
             HabitsSittingsCard(
@@ -741,17 +785,21 @@ struct ReadingInsightsView: View {
                 )
             }
 
-            HabitsRereadsCard(
-                rereads: habits.rereads,
-                rereadTimeShare: habits.rereadTimeShare,
-                discreetMode: discreetMode,
-                discreetMasker: discreetMasker
-            )
+            if !habits.rereads.isEmpty {
+                HabitsRereadsCard(
+                    rereads: habits.rereads,
+                    rereadTimeShare: habits.rereadTimeShare,
+                    discreetMode: discreetMode,
+                    discreetMasker: discreetMasker,
+                    works: Dictionary(libraryWorks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                )
+            }
 
             if !habits.fandomTimeline.isEmpty {
                 HabitsFandomTimelineCard(
                     lanes: habits.fandomTimeline,
                     year: habits.fandomTimelineYear,
+                    newThisYear: habits.newThisYear,
                     discreetMode: discreetMode,
                     discreetMasker: discreetMasker
                 )
@@ -786,7 +834,7 @@ struct ReadingInsightsView: View {
                 readWords: lib.readWordsInPeriod
             )
 
-            LibraryWhereEverythingStandsCard(partition: lib.statuses)
+            LibraryWhereEverythingStandsCard(partition: lib.statuses, drillDowns: lib.drillDowns)
 
             if let candidate = lib.stillReadingCandidate,
                let candidateWork = libraryWorks.first(where: { $0.id == candidate.id }) {
@@ -805,21 +853,30 @@ struct ReadingInsightsView: View {
                 )
             }
 
-            LibraryWIPFreshnessCard(freshness: lib.wipFreshness)
+            if lib.wipFreshness.total > 0 {
+                LibraryWIPFreshnessCard(freshness: lib.wipFreshness)
+            }
 
             if lib.noLongerOnAO3Count > 0 {
-                LibraryNoLongerOnAO3Card(
-                    count: lib.noLongerOnAO3Count,
-                    words: lib.noLongerOnAO3Words,
-                    lastCopies: lib.noLongerOnAO3LastCopies
-                )
+                NavigationLink(value: InsightsWorkListRoute(
+                    title: "No Longer on AO3", workIDs: lib.drillDowns[.noLongerOnAO3] ?? []
+                )) {
+                    LibraryNoLongerOnAO3Card(
+                        count: lib.noLongerOnAO3Count,
+                        words: lib.noLongerOnAO3Words,
+                        lastCopies: lib.noLongerOnAO3LastCopies
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
 
             if lib.kudosLeftPercent != nil || lib.favoriteWithoutKudosCount > 0 {
                 LibraryFeedbackCard(
                     kudosLeftPercent: lib.kudosLeftPercent,
                     finishedCount: stats.finishedWorks,
-                    favoriteWithoutKudosCount: lib.favoriteWithoutKudosCount
+                    favoriteWithoutKudosCount: lib.favoriteWithoutKudosCount,
+                    favoritesWithoutKudosIDs: lib.drillDowns[.favoritesWithoutKudos] ?? []
                 )
             } else {
                 InsightsUnavailableCard(
@@ -834,26 +891,28 @@ struct ReadingInsightsView: View {
                     readToLast: lib.seriesReadToLastCount,
                     longestFinished: lib.longestFinishedSeries,
                     nextWaiting: lib.seriesNextWaitingCount,
+                    nextWaitingIDs: lib.drillDowns[.nextPartWaiting] ?? [],
                     discreetMode: discreetMode,
                     discreetMasker: discreetMasker
                 )
             }
 
-            if lib.authors.isEmpty {
-                InsightsUnavailableCard(title: "Authors", explanation: "No read works have a recorded AO3 author account yet.")
-            } else {
-                LibraryAuthorsCard(authors: lib.authors, discreetMode: discreetMode, discreetMasker: discreetMasker)
+            // Empty cards hide, as the board does (T-610); Bookmarked · Commented above stays,
+            // since it explains data not recorded yet (D11).
+            if !lib.authors.isEmpty {
+                LibraryAuthorsCard(
+                    authors: lib.authors,
+                    drillDowns: lib.drillDowns,
+                    discreetMode: discreetMode,
+                    discreetMasker: discreetMasker
+                )
             }
 
-            if lib.arrivalRows.isEmpty {
-                InsightsUnavailableCard(title: "How Finished Works Arrived", explanation: "No finished works have a recorded import source yet.")
-            } else {
+            if !lib.arrivalRows.isEmpty {
                 LibraryArrivalCard(rows: lib.arrivalRows, since: lib.arrivalSince)
             }
 
-            if lib.foundEarlyRecordedFinishedCount == 0 || lib.foundEarlyCount == 0 {
-                InsightsUnavailableCard(title: "Found Early", explanation: "No finished work has a recorded kudos count under 500 at save yet.")
-            } else {
+            if lib.foundEarlyRecordedFinishedCount > 0 && lib.foundEarlyCount > 0 {
                 LibraryFoundEarlyCard(
                     recordedFinishedCount: lib.foundEarlyRecordedFinishedCount,
                     count: lib.foundEarlyCount,
@@ -955,6 +1014,7 @@ struct ReadingInsightsView: View {
         libraryInsights = nil
         libraryStats = nil
         finishedWorkIDs = []
+        finishedOn = [:]
         discreetMasker = .empty
     }
 
@@ -1024,6 +1084,7 @@ struct ReadingInsightsView: View {
                 libraryInsights = output.main.library
                 libraryStats = output.main.libraryStats
                 finishedWorkIDs = output.main.finishedWorkIDs
+                finishedOn = output.main.finishedOn
                 discreetMasker = output.main.discreetMasker
                 lastReloadKey = reloadKey
                 hasLoadedOnce = true
