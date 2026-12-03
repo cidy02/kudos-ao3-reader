@@ -1171,7 +1171,10 @@ enum ReadingLogService {
         var library: ReadingLibraryInsights
         var libraryStats: ReadingStatistics
         var finishedWorksInPeriod: [SavedWork]
-        /// The reading day each of `finishedWorksInPeriod` was last finished.
+        /// Every scoped completion in `period` (live, returned to Still Reading, or deleted),
+        /// newest finish first, matching `insights.finishedWorksCount`.
+        var finishedCompletions: [ReadingInsights.FinishedCompletion] = []
+        /// The reading day each completion was last finished.
         var finishedOn: [UUID: Date] = [:]
         var filteredWorks: [SavedWork]
         var filteredSessions: [ReadingSession]
@@ -1184,6 +1187,9 @@ enum ReadingLogService {
         var works: [SavedWork]
         var readingWorks: [SavedWork]
         var history: [ReadingSession]
+        var rawHistory: [ReadingSession] = []
+        var unavailableNextPartAO3IDs: Set<Int> = []
+        var unavailableNextSeriesParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
         var periodMonths: Double
         var calendar: Calendar
         var context: ModelContext
@@ -1220,6 +1226,9 @@ enum ReadingLogService {
             works: scope.libraryWorks,
             readingWorks: scope.readingWorks,
             history: history,
+            rawHistory: rawHistory,
+            unavailableNextPartAO3IDs: scope.hiddenAO3WorkIDs,
+            unavailableNextSeriesParts: scope.hiddenSeriesParts,
             periodMonths: periodMonths,
             calendar: calendar,
             context: context,
@@ -1261,6 +1270,7 @@ enum ReadingLogService {
             works: works,
             readingWorks: readingWorks ?? works,
             history: history,
+            rawHistory: rawHistory,
             periodMonths: periodMonths,
             calendar: calendar,
             context: context,
@@ -1290,6 +1300,7 @@ enum ReadingLogService {
         let figures = ReadingInsights.make(
             facts: periodFacts,
             previousPeriodFacts: periods.previous,
+            finishFacts: periods.finishes,
             dayRange: ReadingInsights.chartDays(for: req.period, now: req.now, calendar: req.calendar),
             calendar: req.calendar,
             aliases: resolvedAliases
@@ -1313,12 +1324,24 @@ enum ReadingLogService {
             sessions: periods.sessions,
             paceHistorySessions: periods.paceHistory
         )
+        var unavailableAO3IDs = req.unavailableNextPartAO3IDs.union(filtered.excludedAO3WorkIDs)
+        var unavailableSeriesParts = req.unavailableNextSeriesParts.union(filtered.excludedSeriesParts)
+        for session in req.rawHistory {
+            if let ao3ID = session.ao3WorkID ?? WorkTags.ao3WorkID(from: session.sourceURL) {
+                unavailableAO3IDs.insert(ao3ID)
+            }
+            if let seriesID = session.ao3SeriesID, session.seriesPosition > 0 {
+                unavailableSeriesParts.insert(.init(seriesID: seriesID, position: session.seriesPosition))
+            }
+        }
         let library = ReadingLibraryInsights.make(
             works: libraryWorks,
             readingWorks: filtered.works,
             facts: periodFacts,
             allFacts: allFacts,
             seriesSnapshots: req.seriesSnapshots ?? SavedSeriesStore.snapshots(in: req.context),
+            unavailableNextPartAO3IDs: unavailableAO3IDs,
+            unavailableNextSeriesParts: unavailableSeriesParts,
             periodInterval: req.period,
             periodMonths: req.periodMonths,
             calendar: req.calendar,
@@ -1333,14 +1356,24 @@ enum ReadingLogService {
             calendar: req.calendar,
             aliases: resolvedAliases
         )
-        // Newest finish first, each with the day it was finished (T-610), not library order.
-        let finishes = ReadingInsights.finishesNewestFirst(periodFacts, calendar: req.calendar)
-        let finishedWorksByID = Dictionary(
-            filtered.works.filter(\.isFinished).map { ($0.id, $0) },
+        // Newest finish first, each with the reading day it finished (T-610), retaining
+        // works later marked Still Reading and historical completions whose copy was deleted.
+        let finishedCompletions = ReadingInsights.finishedCompletions(
+            finishes: periods.finishes,
+            allFacts: allFacts,
+            works: filtered.works,
+            calendar: req.calendar,
+            aliases: resolvedAliases
+        )
+        let liveWorksByID = Dictionary(
+            filtered.works.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let finishedWorksInPeriod = finishes.compactMap { finishedWorksByID[$0.workID] }
-        let finishedOn = Dictionary(finishes.map { ($0.workID, $0.finishedOn) }, uniquingKeysWith: { first, _ in first })
+        let finishedWorksInPeriod = finishedCompletions.compactMap { liveWorksByID[$0.workID] }
+        let finishedOn = Dictionary(
+            finishedCompletions.map { ($0.workID, $0.finishedOn) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let masker = InsightsDiscreetMasker.forScreen(
             InsightsDiscreetMasker.ScreenSeed(
                 insights: figures,
@@ -1349,6 +1382,7 @@ enum ReadingLogService {
                 library: library,
                 stats: libraryStats,
                 finishedWorks: finishedWorksInPeriod,
+                finishedCompletions: finishedCompletions,
                 works: filtered.works,
                 sessions: filtered.sessions
             ),
@@ -1362,6 +1396,7 @@ enum ReadingLogService {
             library: library,
             libraryStats: libraryStats,
             finishedWorksInPeriod: finishedWorksInPeriod,
+            finishedCompletions: finishedCompletions,
             finishedOn: finishedOn,
             filteredWorks: filtered.works,
             filteredSessions: filtered.sessions,
@@ -1377,10 +1412,12 @@ enum ReadingLogService {
         request: GatherRequest
     ) -> (
         current: [ReadingSessionFacts], previous: [ReadingSessionFacts],
+        finishes: [ReadingSessionFacts],
         sessions: [ReadingSession], paceHistory: [ReadingSession]
     ) {
         var current: [ReadingSessionFacts] = []
         var previous: [ReadingSessionFacts] = []
+        var finishes: [ReadingSessionFacts] = []
         var periodSessions: [ReadingSession] = []
         var paceHistory: [ReadingSession] = []
         let currentDays = ReadingInsights.readingDays(in: request.period, calendar: request.calendar)
@@ -1393,6 +1430,12 @@ enum ReadingLogService {
                 current.append(fact)
                 periodSessions.append(session)
             }
+            if fact.didFinish {
+                let finishDay = ReadingInsights.finishReadingDay(for: fact, calendar: request.calendar)
+                if currentDays.contains(finishDay) {
+                    finishes.append(fact)
+                }
+            }
             if day < currentDays.upperBound, fact.mode == .read,
                session.chapterWordsJSON != nil, session.chapterSecondsJSON != nil {
                 paceHistory.append(session)
@@ -1401,7 +1444,7 @@ enum ReadingLogService {
                 previous.append(fact)
             }
         }
-        return (current, previous, periodSessions, paceHistory)
+        return (current, previous, finishes, periodSessions, paceHistory)
     }
 
     static func insights(
@@ -1432,8 +1475,12 @@ enum ReadingLogService {
         let previous = previousPeriod.map { interval in
             allFacts.filter { ReadingInsights.isInPeriod($0, period: interval, calendar: calendar) }
         } ?? []
+        let finishes = allFacts.filter {
+            ReadingInsights.isFinishInPeriod($0, period: period, calendar: calendar)
+        }
         return ReadingInsights.make(
             facts: current, previousPeriodFacts: previous,
+            finishFacts: finishes,
             dayRange: ReadingInsights.chartDays(for: period, calendar: calendar),
             calendar: calendar,
             aliases: resolvedAliases

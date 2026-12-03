@@ -17,12 +17,21 @@ struct WordsPerDayChartTests {
 
     @Test func aMonthStopsAtTodayAndAYearDrawsReadingDaysOnly() throws {
         let november = DateInterval(start: date(1), end: date(1, month: 12))
-        let days = try #require(ReadingInsights.chartDays(for: november, now: date(3).addingTimeInterval(3600), calendar: calendar))
+        // Before 04:00 on Nov 3 is still Nov 2's reading day; after 04:00 includes Nov 3.
+        let beforeBoundary = try #require(
+            ReadingInsights.chartDays(for: november, now: date(3).addingTimeInterval(3600), calendar: calendar)
+        )
+        #expect(beforeBoundary.start == date(1))
+        #expect(beforeBoundary.end == date(3))
+
+        let days = try #require(
+            ReadingInsights.chartDays(for: november, now: date(3).addingTimeInterval(5 * 3600), calendar: calendar)
+        )
         #expect(days.start == date(1))
         #expect(days.end == date(4))
 
         let year = DateInterval(start: date(1, month: 1), end: date(1, month: 12))
-        #expect(ReadingInsights.chartDays(for: year, now: date(3), calendar: calendar) == nil)
+        #expect(ReadingInsights.chartDays(for: year, now: date(3).addingTimeInterval(5 * 3600), calendar: calendar) == nil)
     }
 
     @Test func emptyDaysAreSlotsButNeverTheBiggestDay() {

@@ -182,7 +182,12 @@ nonisolated enum InsightsReloadDigest {
     }
 
     private static func wipFreshnessBucket(for work: SavedWork, now: Date, calendar: Calendar) -> Int {
-        let updateDate = WorkStat.date(from: work.dateUpdated) ?? work.lastModifiedAt
+        let singleChapterFallback = work.postedChapterCount == 1
+            ? WorkStat.date(from: work.datePublished)
+            : nil
+        guard let updateDate = WorkStat.date(from: work.dateUpdated) ?? singleChapterFallback else {
+            return 3
+        }
         let days = calendar.dateComponents([.day], from: updateDate, to: now).day ?? 0
         if days <= 180 { return 0 }
         if days <= 365 { return 1 }
@@ -645,15 +650,20 @@ enum InsightsReloadKey {
         untouchedDays: Int,
         optionsRevision: Int,
         libraryCount: Int,
-        libraryDigest: String
+        libraryDigest: String,
+        readingDay: Date? = nil
     ) -> String {
-        [
+        var components = [
             range,
             "\(referenceDate.timeIntervalSince1970)",
             "\(hideMature)-\(revealAll)-\(includeHidden)",
             "\(countRereads)-\(countReadAloud)-\(askAboutUntouched)-\(untouchedDays)",
             "\(optionsRevision)",
             "\(libraryCount)-\(libraryDigest)"
-        ].joined(separator: "|")
+        ]
+        if let readingDay {
+            components.append("\(readingDay.timeIntervalSince1970)")
+        }
+        return components.joined(separator: "|")
     }
 }

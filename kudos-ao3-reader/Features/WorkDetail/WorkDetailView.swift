@@ -362,7 +362,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
         .sheet(isPresented: $showingStopped) {
             if let work = localWork {
-                InsightsStoppedSheet(work: work, discreetMode: false, discreetMasker: .empty) {}
+                InsightsStoppedSheet(work: work, remote: privacyRemote) {}
             }
         }
         .alert("Add a tag", isPresented: $showingAddTag) {
@@ -784,9 +784,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
                     Section("Library") {
                         localWorkMenuItems(includesQuickToggles: ao3WorkID != nil)
-                        if let work = localWork, !work.isFinished {
-                            Button { showingStopped = true } label: {
-                                Label("Stopped Reading?…", systemImage: "xmark.circle")
+                        if let work = localWork, InsightsStoppedSheet.canOfferStoppedReading(for: work) {
+                            Button {
+                                guard !isWorkConcealed else { return }
+                                showingStopped = true
+                            } label: {
+                                Label(InsightsStoppedSheet.menuTitle(for: work), systemImage: "xmark.circle")
                             }
                         }
                         #if os(iOS)

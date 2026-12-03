@@ -281,8 +281,9 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     }
 
     func recordStopped(reason: String, tag: String, note: String, at date: Date = .now) {
+        let existingStopDate = readingStatusRaw == ExplicitReadingStatus.stopped.rawValue ? stoppedAt : nil
         setReadingStatus(.stopped, at: date)
-        stoppedAt = date
+        stoppedAt = existingStopDate ?? date
         stopReasonRaw = reason
         stopTag = tag
         stopNote = note

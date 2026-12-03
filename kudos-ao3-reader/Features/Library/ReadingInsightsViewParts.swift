@@ -66,9 +66,10 @@ nonisolated enum InsightsBoardCopy {
             let prevYear = yearFmt.string(from: prevDate)
             return "\(year) · vs \(prevYear)\(scopeSuffix)"
         }
-        let isCurrentMonth = calendar.isDate(referenceDate, equalTo: now, toGranularity: .month)
+        let today = ReadingInsights.currentReadingDay(at: now, calendar: calendar)
+        let isCurrentMonth = calendar.isDate(referenceDate, equalTo: today, toGranularity: .month)
         let endDay = isCurrentMonth
-            ? calendar.component(.day, from: now)
+            ? calendar.component(.day, from: today)
             : (calendar.range(of: .day, in: .month, for: referenceDate)?.count ?? 30)
         let shortMonth = formatter(template: "LLL", calendar: calendar, locale: locale).string(from: referenceDate)
         let prevDate = calendar.date(byAdding: .month, value: -1, to: referenceDate) ?? referenceDate
@@ -90,11 +91,12 @@ nonisolated enum InsightsBoardCopy {
             let prevDate = calendar.date(byAdding: .year, value: -1, to: referenceDate) ?? referenceDate
             return formatter(template: "y", calendar: calendar, locale: locale).string(from: prevDate)
         }
+        let today = ReadingInsights.currentReadingDay(at: now, calendar: calendar)
         let prevDate = calendar.date(byAdding: .month, value: -1, to: referenceDate) ?? referenceDate
         let prevShort = formatter(template: "LLL", calendar: calendar, locale: locale).string(from: prevDate)
-        let isCurrentMonth = calendar.isDate(referenceDate, equalTo: now, toGranularity: .month)
+        let isCurrentMonth = calendar.isDate(referenceDate, equalTo: today, toGranularity: .month)
         let endDay = isCurrentMonth
-            ? calendar.component(.day, from: now)
+            ? calendar.component(.day, from: today)
             : (calendar.range(of: .day, in: .month, for: referenceDate)?.count ?? 30)
         let prevMonthDays = calendar.range(of: .day, in: .month, for: prevDate)?.count ?? 30
         if endDay < prevMonthDays {
@@ -180,7 +182,7 @@ nonisolated enum InsightsBoardCopy {
     /// `Insights-Overview` Where the Words Went folded row: `"4 other fandoms"`; the old name
     /// when only unattributed words are folded.
     static func otherFandomsLabel(count: Int) -> String {
-        count > 0 ? countLabel(count, singular: "other fandom", plural: "other fandoms") : ReadingInsights.remainderName
+        ReadingInsights.otherFandomsCountLabel(count)
     }
 
     /// `Insights-Habits` Reading Days footer: `"Longest streak 11 days · now 1 day"`.
@@ -190,12 +192,14 @@ nonisolated enum InsightsBoardCopy {
         return "\(longestText) · now \(countLabel(current, singular: "day", plural: "days"))"
     }
 
-    /// `Insights-Habits` Fandom Timeline footer: `"New this year: Jane Eyre, from July"`.
+    /// `Insights-Habits` Fandom Timeline footer: `"New this year: Jane Eyre, from July"`,
+    /// or `"First recorded: Jane Eyre, from July"` during the log's own first year.
     static func newThisYearLine(
         fandom: String,
         month: Int,
         isCurrentYear: Bool,
         year: Int,
+        isFirstYearOfLog: Bool = false,
         calendar: Calendar = .current,
         locale: Locale = .current
     ) -> String {
@@ -205,7 +209,7 @@ nonisolated enum InsightsBoardCopy {
         parts.day = 1
         let monthName = calendar.date(from: parts)
             .map { formatter(template: "LLLL", calendar: calendar, locale: locale).string(from: $0) } ?? ""
-        let lead = isCurrentYear ? "New this year" : "New in \(year)"
+        let lead = isFirstYearOfLog ? "First recorded" : (isCurrentYear ? "New this year" : "New in \(year)")
         return monthName.isEmpty ? "\(lead): \(fandom)" : "\(lead): \(fandom), from \(monthName)"
     }
 
@@ -835,9 +839,8 @@ struct WhereTheWordsWentCard: View {
                             .overlay(theme.appTheme.cardBorder)
                     }
 
-                    let namedCount = fandoms.filter { !$0.isRemainder }.count
                     let displayName = f.isRemainder
-                        ? InsightsBoardCopy.otherFandomsLabel(count: max(0, distinctFandomCount - namedCount))
+                        ? f.name
                         : (discreetMode ? discreetMasker.fandom(f.name) : f.name)
                     let detailText = "\(formatK(f.words)) · \(InsightsBoardCopy.countLabel(f.worksCount, singular: "work", plural: "works"))"
                     let shareText = "\(Int((f.share * 100).rounded()))%"
@@ -1294,8 +1297,8 @@ struct LibrarySeriesCard: View {
     let readToLast: Int
     let longestFinished: ReadingLibraryInsights.LongestFinishedSeries?
     let nextWaiting: Int
-    /// Next Part Waiting opens a work of each such series (T-610).
-    var nextWaitingIDs: [UUID] = []
+    /// Next Part Waiting opens the actual unread next part per series (T-610).
+    var nextWaitingItems: [ReadingLibraryInsights.DrillDownItem] = []
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1355,7 +1358,11 @@ struct LibrarySeriesCard: View {
             if nextWaiting > 0 {
                 Divider()
                     .overlay(theme.appTheme.cardBorder)
-                NavigationLink(value: InsightsWorkListRoute(title: "Next Part Waiting", workIDs: nextWaitingIDs)) {
+                NavigationLink(value: InsightsWorkListRoute(
+                    title: "Next Part Waiting",
+                    items: nextWaitingItems,
+                    isSeriesWaiting: true
+                )) {
                     HStack(spacing: 10) {
                         Image(systemName: "books.vertical")
                             .font(.system(size: 16, weight: .semibold))
@@ -1395,8 +1402,8 @@ struct LibrarySeriesCard: View {
 
 struct LibraryAuthorsCard: View {
     let authors: [ReadingLibraryInsights.AuthorRow]
-    /// Each author opens their works in the library (T-610); nothing is fetched from AO3.
-    var drillDowns: [ReadingLibraryInsights.DrillDown: [UUID]] = [:]
+    /// Each author opens their works (live and historical) in the library (T-610); nothing is fetched from AO3.
+    var drillDownItems: [ReadingLibraryInsights.DrillDown: [ReadingLibraryInsights.DrillDownItem]] = [:]
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1412,8 +1419,7 @@ struct LibraryAuthorsCard: View {
                 .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
-                // The board lists three.
-                let shown = Array(authors.prefix(3))
+                let shown = Array(authors.prefix(5))
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, author in
                     if index > 0 {
                         Divider()
@@ -1426,7 +1432,9 @@ struct LibraryAuthorsCard: View {
                     let avatarPalette = theme.appTheme.subjectPalette(hue: avatarHue)
 
                     NavigationLink(value: InsightsWorkListRoute(
-                        title: displayName, workIDs: drillDowns[.author(author.name)] ?? []
+                        title: displayName,
+                        authorName: author.name,
+                        items: drillDownItems[.author(author.name)] ?? []
                     )) {
                         HStack(spacing: 12) {
                             Text(initial.isEmpty ? "?" : initial)
@@ -1713,57 +1721,505 @@ struct InsightsHiddenHeader: View {
     }
 }
 
-/// A list behind an Insights figure (T-610), pushed on whichever stack shows Insights:
-/// Finished's See All, a Where Everything Stands row, an author. Ids resolve against the
-/// library on screen; a work since deleted drops out.
-struct InsightsWorkListRoute: Hashable {
-    var title: String
-    var workIDs: [UUID]
-    /// Overview's Finished only: the day each work was last finished, drawn in its row.
-    var finishedOn: [UUID: Date] = [:]
+/// Shared privacy and Discreet Mode evaluation for Insights drill-downs, Finished, and Rereads.
+@MainActor
+enum InsightsRowPrivacy {
+    static func isHidden(
+        work: SavedWork,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        gate.isHidden(work, enabled: hideMature, mode: mode)
+    }
+
+    static func isConcealed(
+        work: SavedWork,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        gate.isBlurred(work, enabled: hideMature, mode: mode)
+    }
+
+    static func isHiddenSnapshot(
+        workID: UUID,
+        rating: String,
+        ao3WorkID: Int?,
+        sourceURL: String,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        if let remoteID = ao3WorkID ?? WorkTags.ao3WorkID(from: sourceURL) {
+            return gate.isHidden(remoteID: remoteID, rating: rating, enabled: hideMature, mode: mode)
+        }
+        guard hideMature, mode == .hide, !PrivacyGate.isBlankRating(rating) else { return false }
+        return MatureContentRating.isAdult(rating) && !gate.revealAll && !gate.revealedIDs.contains(workID)
+    }
+
+    static func isConcealedSnapshot(
+        workID: UUID,
+        rating: String,
+        ao3WorkID: Int?,
+        sourceURL: String,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        if let remoteID = ao3WorkID ?? WorkTags.ao3WorkID(from: sourceURL) {
+            return gate.isBlurred(remoteID: remoteID, rating: rating, enabled: hideMature, mode: mode)
+        }
+        guard hideMature, !PrivacyGate.isBlankRating(rating) else { return false }
+        return MatureContentRating.isAdult(rating) && !gate.revealAll && !gate.revealedIDs.contains(workID)
+    }
+
+    static func revealSnapshot(
+        ao3WorkID: Int?,
+        sourceURL: String,
+        gate: PrivacyGate
+    ) {
+        if let remoteID = ao3WorkID ?? WorkTags.ao3WorkID(from: sourceURL) {
+            gate.reveal(remoteID: remoteID)
+        } else {
+            gate.toggleRevealAll()
+        }
+    }
+
+    static func isHidden(
+        completion: ReadingInsights.FinishedCompletion,
+        liveWork: SavedWork?,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        if let liveWork {
+            return isHidden(work: liveWork, gate: gate, hideMature: hideMature, mode: mode)
+        }
+        return isHiddenSnapshot(
+            workID: completion.workID,
+            rating: completion.rating,
+            ao3WorkID: completion.ao3WorkID,
+            sourceURL: completion.sourceURL,
+            gate: gate,
+            hideMature: hideMature,
+            mode: mode
+        )
+    }
+
+    static func isConcealed(
+        completion: ReadingInsights.FinishedCompletion,
+        liveWork: SavedWork?,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        if let liveWork {
+            return isConcealed(work: liveWork, gate: gate, hideMature: hideMature, mode: mode)
+        }
+        return isConcealedSnapshot(
+            workID: completion.workID,
+            rating: completion.rating,
+            ao3WorkID: completion.ao3WorkID,
+            sourceURL: completion.sourceURL,
+            gate: gate,
+            hideMature: hideMature,
+            mode: mode
+        )
+    }
+
+    static func reveal(
+        completion: ReadingInsights.FinishedCompletion,
+        liveWork: SavedWork?,
+        gate: PrivacyGate
+    ) {
+        if let liveWork {
+            gate.reveal(liveWork)
+        } else {
+            revealSnapshot(ao3WorkID: completion.ao3WorkID, sourceURL: completion.sourceURL, gate: gate)
+        }
+    }
+
+    static func isHidden(
+        reread: ReadingHabitsInsights.RereadWork,
+        liveWork: SavedWork?,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        if let liveWork {
+            return isHidden(work: liveWork, gate: gate, hideMature: hideMature, mode: mode)
+        }
+        return isHiddenSnapshot(
+            workID: reread.id,
+            rating: reread.rating,
+            ao3WorkID: reread.ao3WorkID,
+            sourceURL: reread.sourceURL,
+            gate: gate,
+            hideMature: hideMature,
+            mode: mode
+        )
+    }
+
+    static func isConcealed(
+        reread: ReadingHabitsInsights.RereadWork,
+        liveWork: SavedWork?,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        if let liveWork {
+            return isConcealed(work: liveWork, gate: gate, hideMature: hideMature, mode: mode)
+        }
+        return isConcealedSnapshot(
+            workID: reread.id,
+            rating: reread.rating,
+            ao3WorkID: reread.ao3WorkID,
+            sourceURL: reread.sourceURL,
+            gate: gate,
+            hideMature: hideMature,
+            mode: mode
+        )
+    }
+
+    static func reveal(
+        reread: ReadingHabitsInsights.RereadWork,
+        liveWork: SavedWork?,
+        gate: PrivacyGate
+    ) {
+        if let liveWork {
+            gate.reveal(liveWork)
+        } else {
+            revealSnapshot(ao3WorkID: reread.ao3WorkID, sourceURL: reread.sourceURL, gate: gate)
+        }
+    }
+
+    static func remoteSummary(
+        ao3WorkID: Int,
+        seriesTitle: String,
+        partNumber: Int,
+        discreetMode: Bool,
+        masker: InsightsDiscreetMasker
+    ) -> AO3WorkSummary {
+        let displaySeries = discreetMode && !seriesTitle.isEmpty
+            ? masker.series(seriesTitle)
+            : seriesTitle
+        let title = displaySeries.isEmpty
+            ? "Part \(partNumber)"
+            : "\(displaySeries) · Part \(partNumber)"
+        return AO3WorkSummary.subscription(id: ao3WorkID, title: title, authors: [])
+    }
+
+    static func isHidden(
+        _ item: ReadingLibraryInsights.DrillDownItem,
+        worksByID: [UUID: SavedWork],
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        switch item {
+        case .saved(let id):
+            guard let work = worksByID[id] else { return true }
+            return isHidden(work: work, gate: gate, hideMature: hideMature, mode: mode)
+        case let .remoteNextPart(ao3WorkID, _, _):
+            return gate.isHidden(remoteID: ao3WorkID, rating: nil, enabled: hideMature, mode: mode)
+        case .historical(let work):
+            return isHiddenSnapshot(
+                workID: work.workID,
+                rating: work.rating,
+                ao3WorkID: work.ao3WorkID,
+                sourceURL: work.sourceURL,
+                gate: gate,
+                hideMature: hideMature,
+                mode: mode
+            )
+        }
+    }
+
+    static func discreetDrillDownLabels(
+        for item: ReadingLibraryInsights.DrillDownItem,
+        worksByID: [UUID: SavedWork],
+        discreetMode: Bool,
+        masker: InsightsDiscreetMasker
+    ) -> (fandom: String?, title: String, author: String?, detail: String, isNavigable: Bool)? {
+        switch item {
+        case .saved(let id):
+            guard let work = worksByID[id] else { return nil }
+            let rawFandom = work.workFandoms.first(where: { !$0.isEmpty })
+            let fandom = rawFandom.map { discreetMode ? masker.fandom($0) : FandomDisplayName.bareTitle($0) }
+            let title = discreetMode ? masker.work(id: work.id, title: work.title) : work.title
+            let author = work.author.isEmpty
+                ? nil
+                : (discreetMode ? masker.author(work.author) : work.author)
+            var detailParts: [String] = []
+            if work.wordCount > 0 {
+                detailParts.append("\(work.wordCount.formatted()) words")
+            }
+            if !work.chapters.isEmpty {
+                detailParts.append("\(work.chapters) chapters")
+            }
+            if let progress = work.readingProgress, progress > 0, !work.isFinished {
+                detailParts.append("\(Int((progress * 100).rounded()))%")
+            } else if work.isFinished {
+                detailParts.append("Finished")
+            }
+            return (fandom: fandom, title: title, author: author, detail: detailParts.joined(separator: " · "), isNavigable: true)
+
+        case let .remoteNextPart(_, seriesTitle, partNumber):
+            let seriesLabel = seriesTitle.isEmpty
+                ? nil
+                : (discreetMode ? masker.series(seriesTitle) : seriesTitle)
+            return (
+                fandom: seriesLabel,
+                title: "Part \(partNumber)",
+                author: nil,
+                detail: "On AO3 · unread",
+                isNavigable: true
+            )
+
+        case .historical(let work):
+            let fandom = work.fandom.isEmpty
+                ? nil
+                : (discreetMode ? masker.fandom(work.fandom) : FandomDisplayName.bareTitle(work.fandom))
+            let title = discreetMode ? masker.work(id: work.workID, title: work.title) : work.title
+            let author = work.author.isEmpty
+                ? nil
+                : (discreetMode ? masker.author(work.author) : work.author)
+            var detailParts: [String] = []
+            let words = work.wordCount > 0 ? work.wordCount : work.wordsRead
+            if words > 0 {
+                detailParts.append("\(words.formatted()) words")
+            }
+            if work.isFinished {
+                detailParts.append("Finished")
+            }
+            detailParts.append("Deleted from library")
+            return (fandom: fandom, title: title, author: author, detail: detailParts.joined(separator: " · "), isNavigable: false)
+        }
+    }
 }
 
-/// The Library drill-downs' page: the standard privacy-aware work rows (Hide drops a work,
-/// Blur draws it blurred with no title, counts or actions until revealed).
+/// A list behind an Insights figure (T-610), pushed on whichever stack shows Insights:
+/// Finished's See All, a Where Everything Stands row, Next Part Waiting, or an author.
+struct InsightsWorkListRoute: Hashable {
+    var title: String
+    var authorName: String? = nil
+    var items: [ReadingLibraryInsights.DrillDownItem] = []
+    var finishedCompletions: [ReadingInsights.FinishedCompletion] = []
+    var isSeriesWaiting: Bool = false
+
+    init(
+        title: String,
+        authorName: String? = nil,
+        items: [ReadingLibraryInsights.DrillDownItem] = [],
+        finishedCompletions: [ReadingInsights.FinishedCompletion] = [],
+        isSeriesWaiting: Bool = false
+    ) {
+        self.title = title
+        self.authorName = authorName
+        self.items = items
+        self.finishedCompletions = finishedCompletions
+        self.isSeriesWaiting = isSeriesWaiting
+    }
+
+    init(title: String, workIDs: [UUID]) {
+        self.title = title
+        self.items = workIDs.map(ReadingLibraryInsights.DrillDownItem.saved)
+    }
+}
+
+/// The Library drill-downs' page: `SensitiveWorkRow` for live and remote works when Discreet Mode
+/// is off; masked rows under the shared privacy cover when Discreet Mode is on or for inert
+/// historical works whose local copy was deleted.
 struct InsightsWorkListView: View {
-    let title: String
-    let works: [SavedWork]
+    let route: InsightsWorkListRoute
+    let worksByID: [UUID: SavedWork]
+    var discreetMasker: InsightsDiscreetMasker = .empty
+    @AppStorage(InsightsOptions.Keys.discreetMode) private var discreetMode = false
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
+    @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
 
+    private var effectiveTitle: String {
+        guard let authorName = route.authorName else { return route.title }
+        return discreetMode ? discreetMasker.author(authorName) : authorName
+    }
+
+    private var visibleItems: [ReadingLibraryInsights.DrillDownItem] {
+        route.items.filter {
+            !InsightsRowPrivacy.isHidden($0, worksByID: worksByID, gate: gate, hideMature: hideMature, mode: matureMode)
+        }
+    }
+
+    private var seriesOrigin: ReadingQueueMembershipOrigin? {
+        route.isSeriesWaiting ? ReadingQueueMembershipOrigin(kind: .manual, importSourceHint: .series) : nil
+    }
+
     var body: some View {
+        let shown = visibleItems
         List {
-            ForEach(works) { work in
-                SensitiveWorkRow(
-                    work: work,
-                    presentation: .ledger,
-                    showsFavoriteStar: true,
-                    showsFullLedgerStats: true,
-                    showsSummary: false
-                )
-                .cardRow(isSelected: false)
+            ForEach(shown) { item in
+                rowView(for: item)
             }
         }
         .cardList()
+        .environment(\.queueMembershipOrigin, seriesOrigin)
         .overlay {
-            if works.isEmpty {
-                ContentUnavailableView(title, systemImage: "books.vertical", description: Text("No works to show."))
+            if shown.isEmpty {
+                ContentUnavailableView(effectiveTitle, systemImage: "books.vertical", description: Text("No works to show."))
             }
         }
         .subjectScreenWash(palette: themeManager.scopePalette, role: .content)
-        .navigationTitle(title)
+        .navigationTitle(effectiveTitle)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
     }
+
+    @ViewBuilder
+    private func rowView(for item: ReadingLibraryInsights.DrillDownItem) -> some View {
+        switch item {
+        case .saved(let id):
+            if let work = worksByID[id] {
+                if !discreetMode {
+                    SensitiveWorkRow(
+                        work: work,
+                        presentation: .ledger,
+                        showsFavoriteStar: true,
+                        showsFullLedgerStats: true,
+                        showsSummary: false
+                    )
+                    .cardRow(isSelected: false)
+                } else if InsightsRowPrivacy.isConcealed(
+                    work: work, gate: gate, hideMature: hideMature, mode: matureMode
+                ) {
+                    ConcealedMatureWorkView(reveal: { gate.reveal(work) }, isRow: true)
+                        .padding(.horizontal, SubjectMetrics.gutter)
+                        .padding(.vertical, 12)
+                        .cardRow(isSelected: false)
+                } else if let labels = InsightsRowPrivacy.discreetDrillDownLabels(
+                    for: item, worksByID: worksByID, discreetMode: true, masker: discreetMasker
+                ) {
+                    NavigationLink(value: work) {
+                        drillDownMetadataRow(labels: labels, showsChevron: true)
+                    }
+                    .buttonStyle(.plain)
+                    .cardRow(isSelected: false)
+                }
+            }
+
+        case let .remoteNextPart(ao3WorkID, seriesTitle, partNumber):
+            let summary = InsightsRowPrivacy.remoteSummary(
+                ao3WorkID: ao3WorkID,
+                seriesTitle: seriesTitle,
+                partNumber: partNumber,
+                discreetMode: discreetMode,
+                masker: discreetMasker
+            )
+            if !discreetMode {
+                SensitiveWorkRow(
+                    work: summary,
+                    presentation: .searchLedger,
+                    showsSummary: false
+                )
+                .cardRow(isSelected: false)
+            } else if gate.isBlurred(summary, enabled: hideMature, mode: matureMode) {
+                ConcealedMatureWorkView(reveal: { gate.reveal(summary) }, isRow: true)
+                    .padding(.horizontal, SubjectMetrics.gutter)
+                    .padding(.vertical, 12)
+                    .cardRow(isSelected: false)
+            } else if let labels = InsightsRowPrivacy.discreetDrillDownLabels(
+                for: item, worksByID: worksByID, discreetMode: true, masker: discreetMasker
+            ) {
+                RemoteWorkLink(work: summary) {
+                    drillDownMetadataRow(labels: labels, showsChevron: true)
+                }
+                .buttonStyle(.plain)
+                .cardRow(isSelected: false)
+            }
+
+        case .historical(let historical):
+            if InsightsRowPrivacy.isConcealedSnapshot(
+                workID: historical.workID,
+                rating: historical.rating,
+                ao3WorkID: historical.ao3WorkID,
+                sourceURL: historical.sourceURL,
+                gate: gate,
+                hideMature: hideMature,
+                mode: matureMode
+            ) {
+                ConcealedMatureWorkView(
+                    reveal: {
+                        InsightsRowPrivacy.revealSnapshot(
+                            ao3WorkID: historical.ao3WorkID,
+                            sourceURL: historical.sourceURL,
+                            gate: gate
+                        )
+                    },
+                    isRow: true
+                )
+                .padding(.horizontal, SubjectMetrics.gutter)
+                .padding(.vertical, 12)
+                .cardRow(isSelected: false)
+            } else if let labels = InsightsRowPrivacy.discreetDrillDownLabels(
+                for: item, worksByID: worksByID, discreetMode: discreetMode, masker: discreetMasker
+            ) {
+                drillDownMetadataRow(labels: labels, showsChevron: false)
+                    .cardRow(isSelected: false)
+            }
+        }
+    }
+
+    private func drillDownMetadataRow(
+        labels: (fandom: String?, title: String, author: String?, detail: String, isNavigable: Bool),
+        showsChevron: Bool
+    ) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let fandom = labels.fandom, !fandom.isEmpty {
+                    Text(fandom)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondaryInk)
+                }
+                Text(labels.title)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let author = labels.author, !author.isEmpty {
+                    Text(author)
+                        .font(.footnote)
+                        .foregroundStyle(.secondaryInk)
+                }
+                if !labels.detail.isEmpty {
+                    Text(labels.detail)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondaryInk)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, SubjectMetrics.gutter)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
 }
 
 struct FinishedInPeriodSection: View {
-    let works: [SavedWork]
-    var finishedOn: [UUID: Date] = [:]
+    let completions: [ReadingInsights.FinishedCompletion]
+    var worksByID: [UUID: SavedWork] = [:]
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
-    var rereadFinishCounts: [UUID: Int] = [:]
-    /// Overview's card: the first three rows and See All. Nil draws every work (the pushed list).
+    /// Overview's card: the first three rows and See All. Nil draws every completion (the pushed list).
     var seeAll: InsightsWorkListRoute?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
@@ -1772,9 +2228,13 @@ struct FinishedInPeriodSection: View {
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
 
     var body: some View {
-        // A work Hide keeps out is in no row and no count here.
-        let visible = works.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
-        let shownWorks = seeAll == nil ? visible : Array(visible.prefix(3))
+        let visible = completions.filter {
+            !InsightsRowPrivacy.isHidden(
+                completion: $0, liveWork: worksByID[$0.workID],
+                gate: gate, hideMature: hideMature, mode: matureMode
+            )
+        }
+        let shown = seeAll == nil ? visible : Array(visible.prefix(3))
         VStack(alignment: .leading, spacing: 6) {
             if let seeAll {
                 HStack(alignment: .firstTextBaseline) {
@@ -1797,12 +2257,12 @@ struct FinishedInPeriodSection: View {
             }
 
             VStack(spacing: 0) {
-                ForEach(Array(shownWorks.enumerated()), id: \.element.id) { index, work in
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, completion in
                     if index > 0 {
                         Divider()
                             .overlay(theme.appTheme.cardBorder)
                     }
-                    row(work)
+                    row(completion)
                 }
 
                 if let seeAll, visible.count > 3 {
@@ -1838,55 +2298,77 @@ struct FinishedInPeriodSection: View {
         .padding(.top, seeAll == nil ? 0 : 6)
     }
 
-    private func row(_ work: SavedWork) -> some View {
-        NavigationLink(value: work) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    if let fandom = work.workFandoms.first, !fandom.isEmpty {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(fandomColor(for: fandom))
-                                .frame(width: 8, height: 8)
-                                .accessibilityHidden(true)
-                            let displayName = discreetMode ? discreetMasker.fandom(fandom) : fandom
-                            Text(displayName)
-                                .font(.caption)
-                                .foregroundStyle(.secondaryInk)
-                        }
-                    }
+    @ViewBuilder
+    private func row(_ completion: ReadingInsights.FinishedCompletion) -> some View {
+        let liveWork = worksByID[completion.workID]
+        if InsightsRowPrivacy.isConcealed(
+            completion: completion, liveWork: liveWork,
+            gate: gate, hideMature: hideMature, mode: matureMode
+        ) {
+            ConcealedMatureWorkView(
+                reveal: { InsightsRowPrivacy.reveal(completion: completion, liveWork: liveWork, gate: gate) },
+                isRow: true
+            )
+            .padding(.horizontal, SubjectMetrics.gutter)
+            .padding(.vertical, 10)
+        } else if let liveWork {
+            NavigationLink(value: liveWork) {
+                revealedRowContent(completion, showsChevron: true)
+            }
+            .buttonStyle(.plain)
+        } else {
+            revealedRowContent(completion, showsChevron: false)
+        }
+    }
 
-                    Text(discreetMode ? discreetMasker.work(id: work.id, title: work.title) : work.title)
-                        .font(.callout)
-                        .foregroundStyle(.primary)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-
-                    let meta = InsightsBoardCopy.finishedWorkMeta(
-                        wordCount: work.wordCount,
-                        finishCount: rereadFinishCounts[work.id] ?? 0,
-                        finishedOn: finishedOn[work.id]
-                    )
-                    if !meta.isEmpty {
-                        Text(meta)
-                            .font(.footnote)
+    private func revealedRowContent(
+        _ completion: ReadingInsights.FinishedCompletion,
+        showsChevron: Bool
+    ) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                if !completion.fandom.isEmpty {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(fandomColor(for: completion.fandom))
+                            .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
+                        let displayName = discreetMode ? discreetMasker.fandom(completion.fandom) : completion.fandom
+                        Text(displayName)
+                            .font(.caption)
                             .foregroundStyle(.secondaryInk)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
+                Text(discreetMode ? discreetMasker.work(id: completion.workID, title: completion.title) : completion.title)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+
+                let meta = InsightsBoardCopy.finishedWorkMeta(
+                    wordCount: completion.wordCount,
+                    finishCount: completion.finishCount,
+                    finishedOn: completion.finishedOn
+                )
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.footnote)
+                        .foregroundStyle(.secondaryInk)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, SubjectMetrics.gutter)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        // Blur names nothing (no title, date or count) and opens nothing until revealed.
-        .concealedForPrivacy(gate.isBlurred(work, enabled: hideMature, mode: matureMode)) {
-            gate.reveal(work)
-        }
+        .padding(.horizontal, SubjectMetrics.gutter)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     private func fandomColor(for fandom: String) -> Color {
@@ -3493,7 +3975,37 @@ struct HabitsRereadsCard: View {
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
 
+    static func visibleRereads(
+        _ rereads: [ReadingHabitsInsights.RereadWork],
+        works: [UUID: SavedWork],
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> [ReadingHabitsInsights.RereadWork] {
+        rereads.filter { reread in
+            !InsightsRowPrivacy.isHidden(
+                reread: reread, liveWork: works[reread.id],
+                gate: gate, hideMature: hideMature, mode: mode
+            )
+        }
+    }
+
+    static func shouldShow(
+        rereads: [ReadingHabitsInsights.RereadWork],
+        rereadTimeShare: Double?,
+        works: [UUID: SavedWork],
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        (rereadTimeShare ?? 0) > 0
+            || !visibleRereads(rereads, works: works, gate: gate, hideMature: hideMature, mode: mode).isEmpty
+    }
+
     var body: some View {
+        let shown = Self.visibleRereads(
+            rereads, works: works, gate: gate, hideMature: hideMature, mode: matureMode
+        )
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Rereads")
@@ -3511,7 +4023,7 @@ struct HabitsRereadsCard: View {
             .padding(.horizontal, SubjectMetrics.gutter)
             .padding(.bottom, 8)
 
-            if rereads.isEmpty {
+            if shown.isEmpty {
                 Divider()
                     .overlay(theme.appTheme.cardBorder)
                 Text("Works you complete multiple times will appear here as rereads.")
@@ -3520,10 +4032,6 @@ struct HabitsRereadsCard: View {
                     .padding(.vertical, 12)
                     .padding(.horizontal, SubjectMetrics.gutter)
             } else {
-                // Hide leaves a hidden work out of the rows.
-                let shown = rereads.filter { reread in
-                    works[reread.id].map { !gate.isHidden($0, enabled: hideMature, mode: matureMode) } ?? true
-                }
                 ForEach(Array(shown.prefix(3).enumerated()), id: \.element.id) { _, work in
                     Divider()
                         .overlay(theme.appTheme.cardBorder)
@@ -3540,18 +4048,27 @@ struct HabitsRereadsCard: View {
         )
     }
 
-    /// Opens the work when it is still in the library; Blur names and opens nothing until revealed.
+    /// Opens the work when it is still in the library; concealed works render the cover only
+    /// and construct their metadata only once revealed.
     @ViewBuilder
     private func rereadRow(_ work: ReadingHabitsInsights.RereadWork) -> some View {
-        if let saved = works[work.id] {
+        let saved = works[work.id]
+        if InsightsRowPrivacy.isConcealed(
+            reread: work, liveWork: saved,
+            gate: gate, hideMature: hideMature, mode: matureMode
+        ) {
+            ConcealedMatureWorkView(
+                reveal: { InsightsRowPrivacy.reveal(reread: work, liveWork: saved, gate: gate) },
+                isRow: true
+            )
+            .padding(.horizontal, SubjectMetrics.gutter)
+            .padding(.vertical, 9)
+        } else if let saved {
             NavigationLink(value: saved) {
                 rereadRowContent(work)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .concealedForPrivacy(gate.isBlurred(saved, enabled: hideMature, mode: matureMode)) {
-                gate.reveal(saved)
-            }
         } else {
             rereadRowContent(work)
         }
@@ -3606,6 +4123,8 @@ struct HabitsFandomTimelineCard: View {
     var year: Int = 0
     /// "New this year: <fandom>, from <month>" (T-610).
     var newThisYear: ReadingHabitsInsights.NewFandom? = nil
+    var now: Date = Date()
+    var calendar: Calendar = .current
     let discreetMode: Bool
     var discreetMasker: InsightsDiscreetMasker = .empty
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -3613,17 +4132,21 @@ struct HabitsFandomTimelineCard: View {
 
     private let monthInitials = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"]
 
+    private var currentReadingDay: Date {
+        ReadingInsights.currentReadingDay(at: now, calendar: calendar)
+    }
+
     private var yearSubtitle: String? {
         guard year > 0 else { return nil }
-        let currentYear = Calendar.current.component(.year, from: Date())
+        let currentYear = calendar.component(.year, from: currentReadingDay)
         return year == currentYear ? "\(year) so far" : "\(year)"
     }
 
     private var visibleMonthCount: Int {
-        let now = Date()
-        let currentYear = Calendar.current.component(.year, from: now)
+        let today = currentReadingDay
+        let currentYear = calendar.component(.year, from: today)
         guard year == currentYear else { return 12 }
-        let currentMonth = max(1, min(12, Calendar.current.component(.month, from: now)))
+        let currentMonth = max(1, min(12, calendar.component(.month, from: today)))
         let highestActive = lanes.compactMap { lane in
             lane.monthlyActivity.lastIndex(where: { $0 > 0 }).map { $0 + 1 }
         }.max() ?? currentMonth
@@ -3699,8 +4222,10 @@ struct HabitsFandomTimelineCard: View {
                 Text(InsightsBoardCopy.newThisYearLine(
                     fandom: discreetMode ? discreetMasker.fandom(newThisYear.name) : newThisYear.name,
                     month: newThisYear.month,
-                    isCurrentYear: year == Calendar.current.component(.year, from: Date()),
-                    year: year
+                    isCurrentYear: year == calendar.component(.year, from: currentReadingDay),
+                    year: year,
+                    isFirstYearOfLog: newThisYear.isFirstYearOfLog,
+                    calendar: calendar
                 ))
                 .font(.footnote)
                 .foregroundStyle(.secondaryInk)
@@ -4019,7 +4544,7 @@ struct LibraryUnreadCard: View {
 struct LibraryWhereEverythingStandsCard: View {
     let partition: ReadingStatusPartition
     /// Each row opens the works it counts (T-610).
-    var drillDowns: [ReadingLibraryInsights.DrillDown: [UUID]] = [:]
+    var drillDownItems: [ReadingLibraryInsights.DrillDown: [ReadingLibraryInsights.DrillDownItem]] = [:]
     @Environment(ThemeManager.self) private var theme
     @Environment(\.secondaryInk) private var secondaryInk
 
@@ -4060,7 +4585,7 @@ struct LibraryWhereEverythingStandsCard: View {
         icon: String, color: Color, key: ReadingLibraryInsights.DrillDown,
         label: String, detail: String? = nil, count: Int
     ) -> some View {
-        NavigationLink(value: InsightsWorkListRoute(title: label, workIDs: drillDowns[key] ?? [])) {
+        NavigationLink(value: InsightsWorkListRoute(title: label, items: drillDownItems[key] ?? [])) {
             statusRowContent(icon: icon, color: color, label: label, detail: detail, count: count)
         }
         .buttonStyle(.plain)
@@ -4349,7 +4874,7 @@ struct LibraryFeedbackCard: View {
     var finishedCount: Int? = nil
     var favoriteWithoutKudosCount: Int = 0
     /// Favourites Without Kudos opens those works (T-610).
-    var favoritesWithoutKudosIDs: [UUID] = []
+    var favoritesWithoutKudosItems: [ReadingLibraryInsights.DrillDownItem] = []
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
 
@@ -4386,7 +4911,7 @@ struct LibraryFeedbackCard: View {
                 Divider()
                     .overlay(theme.appTheme.cardBorder)
                 NavigationLink(value: InsightsWorkListRoute(
-                    title: "Favourites Without Kudos", workIDs: favoritesWithoutKudosIDs
+                    title: "Favourites Without Kudos", items: favoritesWithoutKudosItems
                 )) {
                     HStack(spacing: 10) {
                         Image(systemName: "heart")

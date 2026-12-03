@@ -27,11 +27,13 @@ struct InsightsStoppedSheet: View {
     }
 
     let work: SavedWork
+    var remote: AO3WorkSummary?
     private var privacy = WorkPresentationPrivacy()
-    private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: nil)) }
-    let discreetMode: Bool
-    let discreetMasker: InsightsDiscreetMasker
+    var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
+    private let discreetModeOverride: Bool?
+    private let providedMasker: InsightsDiscreetMasker?
     let onChanged: () -> Void
+    @AppStorage(InsightsOptions.Keys.discreetMode) private var storedDiscreetMode = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modelContext) private var context
@@ -42,15 +44,79 @@ struct InsightsStoppedSheet: View {
 
     init(
         work: SavedWork,
-        discreetMode: Bool,
-        discreetMasker: InsightsDiscreetMasker,
+        remote: AO3WorkSummary? = nil,
+        discreetMode: Bool? = nil,
+        discreetMasker: InsightsDiscreetMasker? = nil,
         onChanged: @escaping () -> Void
     ) {
         self.work = work
-        self.discreetMode = discreetMode
-        self.discreetMasker = discreetMasker
+        self.remote = remote
+        self.discreetModeOverride = discreetMode
+        self.providedMasker = discreetMasker
         self.onChanged = onChanged
         _draft = State(initialValue: Draft(work: work))
+    }
+
+    private var effectiveDiscreetMode: Bool {
+        discreetModeOverride ?? storedDiscreetMode
+    }
+
+    private var effectiveMasker: InsightsDiscreetMasker {
+        if let providedMasker { return providedMasker }
+        guard effectiveDiscreetMode else { return .empty }
+        return InsightsDiscreetMasker.forWork(work, aliases: TagAliasStore.resolver(in: context))
+    }
+
+    /// Shared eligibility rule for Work Detail and card context menus: started, unfinished,
+    /// non-deleted works (including already-stopped works so their reason or note can be edited).
+    static func canOfferStoppedReading(for work: SavedWork) -> Bool {
+        !work.isFinished && !work.isPendingDeletion
+            && (work.hasStartedReading || work.insightsReadingStatus == .stopped)
+    }
+
+    static func menuTitle(for work: SavedWork) -> String {
+        work.insightsReadingStatus == .stopped ? "Edit Stopped Reason…" : "Stopped Reading?…"
+    }
+
+    static func primaryActionTitle(for work: SavedWork) -> String {
+        work.insightsReadingStatus == .stopped ? "Save" : "Mark as Stopped"
+    }
+
+    @discardableResult
+    static func performSaveIfAllowed(
+        target: WorkPrivacyTarget,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        commit: () throws -> Void
+    ) rethrows -> Bool {
+        guard target.concealedTarget(gate: gate, enabled: hideMature) == nil else { return false }
+        try commit()
+        return true
+    }
+
+    static func availableTagChoices(for work: SavedWork) -> [String] {
+        let freeforms = ReadingInsights.freeformTags(of: work)
+        let cleaned = (work.workWarnings + freeforms)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return Array(Set(cleaned)).sorted()
+    }
+
+    static func summaryPresentation(
+        for work: SavedWork,
+        discreetMode: Bool,
+        masker: InsightsDiscreetMasker? = nil,
+        aliases: TagAliasResolver = .empty
+    ) -> (fandom: String?, title: String, progress: String, tagChoices: [(raw: String, label: String)]) {
+        let activeMasker = masker ?? (discreetMode ? InsightsDiscreetMasker.forWork(work, aliases: aliases) : .empty)
+        let rawFandom = work.workFandoms.first(where: { !$0.isEmpty })
+        let fandom = rawFandom.map { discreetMode ? activeMasker.fandom($0) : $0 }
+        let title = discreetMode ? activeMasker.work(id: work.id, title: work.title) : work.title
+        let progress = progressSummary(for: work, discreetMode: discreetMode)
+        let tags = availableTagChoices(for: work).map { choice in
+            (raw: choice, label: discreetMode ? activeMasker.tag(choice) : choice)
+        }
+        return (fandom: fandom, title: title, progress: progress, tagChoices: tags)
     }
 
     private struct ReasonChoice: Identifiable {
@@ -67,11 +133,7 @@ struct InsightsStoppedSheet: View {
     ]
 
     private var availableTags: [String] {
-        let freeforms = ReadingInsights.freeformTags(of: work)
-        let cleaned = (work.workWarnings + freeforms)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return Array(Set(cleaned)).sorted()
+        Self.availableTagChoices(for: work)
     }
 
     /// Builds the board's chapter / progress / last-read context line (e.g.
@@ -97,10 +159,23 @@ struct InsightsStoppedSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
+            if privacy.allows(privacyTarget) {
+                revealedSheetBody
+            } else {
+                Color.clear
+            }
+        }
+        .workPrivacyBoundary(privacyTarget, onConceal: { saveError = nil })
+    }
+
+    private var revealedSheetBody: some View {
+        let isDiscreet = effectiveDiscreetMode
+        let masker = effectiveMasker
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    workSummaryCard
+                    workSummaryCard(discreetMode: isDiscreet, masker: masker)
 
                     sectionHeading("Reason")
                         .padding(.top, 10)
@@ -147,7 +222,7 @@ struct InsightsStoppedSheet: View {
                             FlowLayout(spacing: 8, rowSpacing: 8) {
                                 ForEach(availableTags, id: \.self) { choice in
                                     let isSelected = draft.tag == choice
-                                    let label = discreetMode ? discreetMasker.tag(choice) : choice
+                                    let label = isDiscreet ? masker.tag(choice) : choice
                                     Button {
                                         draft.tag = isSelected ? "" : choice
                                     } label: {
@@ -219,7 +294,7 @@ struct InsightsStoppedSheet: View {
                                 )
                             }
                         } label: {
-                            Text("Mark as Stopped")
+                            Text(Self.primaryActionTitle(for: work))
                                 .font(.headline)
                                 .foregroundStyle(ThemeManager.label(on: theme.effectiveTint))
                                 .frame(maxWidth: .infinity)
@@ -284,30 +359,29 @@ struct InsightsStoppedSheet: View {
         } message: {
             Text(saveError ?? "")
         }
-        .workPrivacyBoundary(privacyTarget)
     }
 
-    private var workSummaryCard: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            if let rawFandom = work.workFandoms.first, !rawFandom.isEmpty {
+    private func workSummaryCard(discreetMode: Bool, masker: InsightsDiscreetMasker) -> some View {
+        let summary = Self.summaryPresentation(for: work, discreetMode: discreetMode, masker: masker)
+        return VStack(alignment: .leading, spacing: 1) {
+            if let fandomLabel = summary.fandom, let rawFandom = work.workFandoms.first, !rawFandom.isEmpty {
                 let hue = CoverArt.workHue(fandoms: [rawFandom], title: "")
                 HStack(spacing: 6) {
                     Circle()
                         .fill(theme.appTheme.subjectPalette(hue: hue).accent)
                         .frame(width: 8, height: 8)
                         .accessibilityHidden(true)
-                    Text(discreetMode ? discreetMasker.fandom(rawFandom) : rawFandom)
+                    Text(fandomLabel)
                         .font(.caption)
                         .foregroundStyle(.secondaryInk)
                 }
             }
-            Text(discreetMode ? discreetMasker.work(id: work.id, title: work.title) : work.title)
+            Text(summary.title)
                 .font(.headline)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            let progressLine = Self.progressSummary(for: work, discreetMode: discreetMode)
-            if !progressLine.isEmpty {
-                Text(progressLine)
+            if !summary.progress.isEmpty {
+                Text(summary.progress)
                     .font(.footnote)
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)

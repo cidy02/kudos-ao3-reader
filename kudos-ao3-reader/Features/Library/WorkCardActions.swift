@@ -717,11 +717,12 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                         Label(labels.title, systemImage: labels.systemImage)
                     }
 
-                    if !work.isFinished {
+                    if InsightsStoppedSheet.canOfferStoppedReading(for: work) {
                         Button {
+                            guard !isConcealed else { return }
                             showingStopped = true
                         } label: {
-                            Label("Stopped Reading?…", systemImage: "xmark.circle")
+                            Label(InsightsStoppedSheet.menuTitle(for: work), systemImage: "xmark.circle")
                         }
                     }
 
@@ -786,7 +787,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                 AddToCollectionView(work: work, remote: remote)
             }
             .sheet(isPresented: $showingStopped) {
-                InsightsStoppedSheet(work: work, discreetMode: false, discreetMasker: .empty) {}
+                InsightsStoppedSheet(work: work, remote: remote) {}
             }
             .commentsSheet(
                 isPresented: $showingComments,

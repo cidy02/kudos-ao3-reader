@@ -299,6 +299,16 @@ struct HomeReadingStats: Equatable, Sendable {
             )
         case .main, .combined:
             let reading = liveWorks.filter { !hidden.contains($0.id) }
+            var hiddenAO3: Set<Int> = []
+            var hiddenParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
+            for work in liveWorks where hidden.contains(work.id) {
+                if let ao3ID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) {
+                    hiddenAO3.insert(ao3ID)
+                }
+                if let seriesID = work.ao3SeriesID, work.seriesPosition > 0 {
+                    hiddenParts.insert(.init(seriesID: seriesID, position: work.seriesPosition))
+                }
+            }
             return InsightsScopeSelection(
                 libraryWorks: reading.filter { !$0.isQueueOnlyWork },
                 readingWorks: reading,
@@ -308,7 +318,9 @@ struct HomeReadingStats: Equatable, Sendable {
                 hideMature: hideMature,
                 revealed: revealed,
                 hiddenWorkIDs: hidden,
-                liveWorkIDs: liveIDs
+                liveWorkIDs: liveIDs,
+                hiddenAO3WorkIDs: hiddenAO3,
+                hiddenSeriesParts: hiddenParts
             )
         }
     }
@@ -356,6 +368,10 @@ nonisolated struct InsightsScopeSelection {
     /// classified by its current rating, so a sitting's recorded rating never
     /// overrides a re-rating; snapshots only classify works no longer live.
     var liveWorkIDs: Set<UUID> = []
+    /// AO3 work IDs and `(seriesID, position)` pairs of hidden works so Next Part Waiting
+    /// never counts a hidden local sequel via a cached series snapshot.
+    var hiddenAO3WorkIDs: Set<Int> = []
+    var hiddenSeriesParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
 
     /// Filters a set of sessions to this scope. Classifies sessions of deleted and
     /// soft-deleted mature works using `ModelContext` (soft-deleted `SavedWork`s)
