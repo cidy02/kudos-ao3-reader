@@ -40,6 +40,8 @@ struct ChapterEditorScreen: View {
     let account: String
     let recoveryTarget: String
     let ao3Actions: ChapterEditorAO3Actions?
+    /// A Studio manuscript's linked-work rating, when `ao3Actions` is nil; nil is "not known here".
+    let manuscriptRating: String?
     let localDocumentTarget: ChapterEditorDocumentTarget?
     let onSwitchLocalChapter: ((UUID) -> Void)?
     let onNewLocalChapter: (() -> Void)?
@@ -48,7 +50,10 @@ struct ChapterEditorScreen: View {
     @Environment(\.modelContext) private var privacyContext
     private var privacy = WorkPresentationPrivacy()
     private var privacyTarget: WorkPrivacyTarget {
-        .ao3Work(id: resolvedAO3WorkID, rating: ao3Actions?.workRating ?? "", in: privacyContext)
+        guard let ao3Actions else {
+            return .ownManuscript(ao3ID: localWorkAO3ID, rating: manuscriptRating, in: privacyContext)
+        }
+        return .ao3Work(id: resolvedAO3WorkID, rating: ao3Actions.workRating, in: privacyContext)
     }
     var mayActOnWork: Bool { privacy.allows(privacyTarget) }
 
@@ -57,6 +62,7 @@ struct ChapterEditorScreen: View {
     @Environment(AO3AuthService.self) var auth: AO3AuthService?
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(StudioWritingGoal.storageKey) var storedDailyGoal: Int = StudioWritingGoal.defaultGoal
 
     @State var documentBridge: ChapterEditorDocumentBridge
@@ -82,6 +88,7 @@ struct ChapterEditorScreen: View {
     @State var showingWorkDetailsDestination = false
     @State var showingEditTagsDestination = false
     @State var transientStatusMessage: String?
+    /// The debounced local save; nil once it starts saving, so a live, uncancelled one is still waiting.
     @State var metadataSaveTask: Task<Void, Never>?
     @State var statusClearTask: Task<Void, Never>?
     @State var annotationSyncTask: Task<Void, Never>?
@@ -117,6 +124,7 @@ struct ChapterEditorScreen: View {
         account: String = "",
         recoveryTarget: String,
         ao3Actions: ChapterEditorAO3Actions? = nil,
+        manuscriptRating: String? = nil,
         localDocumentTarget: ChapterEditorDocumentTarget? = nil,
         documentStore: WritingDocumentStore = WritingDocumentStore(
             root: WritingDocumentStore.defaultRoot
@@ -136,6 +144,7 @@ struct ChapterEditorScreen: View {
         self.account = account
         self.recoveryTarget = recoveryTarget
         self.ao3Actions = ao3Actions
+        self.manuscriptRating = manuscriptRating
         self.localDocumentTarget = localDocumentTarget
         self.onSwitchLocalChapter = onSwitchLocalChapter
         self.onNewLocalChapter = onNewLocalChapter
@@ -243,6 +252,7 @@ struct ChapterEditorScreen: View {
         .onChange(of: summary) { _, _ in scheduleLocalSave() }
         .onChange(of: notesBefore) { _, _ in scheduleLocalSave() }
         .onChange(of: notesAfter) { _, _ in scheduleLocalSave() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { flushPendingLocalSave() } }
         .sprintHost(sprintController, words: currentWordCount, workID: documentBridge.workID, isClosing: isClosing)
         .writingDayLogHost(words: currentWordCount, isReady: initialWordCount != nil, sessionKey: recoveryTarget)
         // the Lock Screen widget's "what you're writing" (T-576e)

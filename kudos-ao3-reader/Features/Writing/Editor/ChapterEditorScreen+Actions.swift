@@ -362,8 +362,19 @@ extension ChapterEditorScreen {
         metadataSaveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
+            metadataSaveTask = nil
             await persistLocalCopy(kind: .edit)
         }
+    }
+
+    /// Saves now an edit still waiting out its debounce. Called as the app goes inactive, before a lock's
+    /// privacy cover can take this screen away, which would cancel the wait (T-600 review 4): the body
+    /// is in the session's recovery copy by then, but the title, summary and notes are only saved here.
+    func flushPendingLocalSave() {
+        guard let pending = metadataSaveTask, !pending.isCancelled else { return }
+        pending.cancel()
+        metadataSaveTask = nil
+        Task { await persistLocalCopy(kind: .edit) }
     }
 
     @discardableResult

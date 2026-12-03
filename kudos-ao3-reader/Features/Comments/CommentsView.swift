@@ -181,6 +181,10 @@ struct CommentsView: View {
                     .task { dismiss() }
             }
         }
+        // Outside the privacy boundary, which keeps everything inside from loading while it covers.
+        .task {
+            if !privacy.allows(privacyTarget) { await model.loadWorkDetailsIfRatingUnknown(auth: auth) }
+        }
     }
 
     private func clearPendingWorkActions() {

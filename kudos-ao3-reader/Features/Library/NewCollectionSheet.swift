@@ -264,8 +264,6 @@ struct NewCollectionSheet: View {
 struct CollectionReorderSheet: View {
     let collection: WorkCollection
     let works: [SavedWork]
-    private var privacy = WorkPresentationPrivacy()
-    private var mayReorder: Bool { privacy.allows(.works(ordered, twins: [])) }
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -335,8 +333,7 @@ struct CollectionReorderSheet: View {
     /// the reorderable rows card. Keeps each row's position number and its
     /// accessibility-size stacking branch.
     var body: some View {
-        let canReorder = mayReorder
-        return NavigationStack {
+        NavigationStack {
             List {
                 Section {
                     contextHeaderCard
@@ -352,8 +349,8 @@ struct CollectionReorderSheet: View {
                         let offset = segment.offset
                         let work = segment.element
                         orderRow(work, position: offset + 1)
+                            // A covered row still moves, and Done still saves (T-600 review 4).
                             .workPrivacyBoundary(.work(CanonicalWork(local: work, remote: nil)), asRow: true)
-                            .moveDisabled(!canReorder)
                             .subjectPanelSegmentRow(
                                 isFirst: offset == 0,
                                 isLast: offset == ordered.count - 1,
@@ -361,7 +358,6 @@ struct CollectionReorderSheet: View {
                             )
                     }
                     .onMove { indices, destination in
-                        guard mayReorder else { return }
                         ordered.move(fromOffsets: indices, toOffset: destination)
                     }
                 }
@@ -414,14 +410,12 @@ struct CollectionReorderSheet: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
-                            guard mayReorder else { return }
                             collection.setReadingOrder(ordered)
                             collection.markModified()
                             context.saveBestEffort(reason: "Saving collection order failed")
                             dismiss()
                         }
                         .sheetConfirmStyle()
-                        .disabled(!canReorder)
                     }
                 }
         }

@@ -288,6 +288,7 @@ struct StudioFeaturedManuscriptCard: View {
                 workID: workID,
                 chapterID: chapter.id,
                 initialWorkTitle: workTitle,
+                workRating: work.ao3Rating,
                 store: store
             )
         } label: {

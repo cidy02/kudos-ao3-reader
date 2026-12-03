@@ -369,7 +369,6 @@ struct SeriesReorderView: View {
     @Environment(ThemeManager.self) private var theme
     @Environment(AO3AuthService.self) private var auth
     @Environment(\.modelContext) private var context
-    private var privacy = WorkPresentationPrivacy()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @ScaledMetric(relativeTo: .subheadline) private var workTitleSize: CGFloat = 14.5
@@ -402,8 +401,7 @@ struct SeriesReorderView: View {
     private var gutter: CGFloat { SubjectMetrics.accountGutter }
 
     var body: some View {
-        let canReorder = mayReorder
-        return List {
+        List {
             Section {
                 SubjectPageFact(seriesTitle, gutter: gutter)
                     .pageBodyRow(top: 12, gutter: 0)
@@ -423,7 +421,6 @@ struct SeriesReorderView: View {
                     let row = segment.element
                     orderRow(row, position: offset + 1)
                         .workPrivacyBoundary(.seriesRow(row, in: context), asRow: true)
-                        .moveDisabled(!canReorder)
                         .subjectPanelSegmentRow(
                             isFirst: offset == 0,
                             isLast: offset == rows.count - 1,
@@ -431,7 +428,6 @@ struct SeriesReorderView: View {
                         )
                 }
                 .onMove { indices, destination in
-                    guard mayReorder else { return }
                     rows.move(fromOffsets: indices, toOffset: destination)
                 }
             }
@@ -461,7 +457,7 @@ struct SeriesReorderView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { save() }.disabled(isSaving || rows.count < 2 || !canReorder)
+                Button("Save") { save() }.disabled(!Self.canSave(rowCount: rows.count, isSaving: isSaving))
             }
         }
         .onAppear { if openedGeneration == nil { openedGeneration = auth.sessionGeneration } }
@@ -500,27 +496,28 @@ struct SeriesReorderView: View {
             + (SeriesRemoveWorksView.displayMetadataText(for: row).map { ", \($0)" } ?? ""))
     }
 
-    private var mayReorder: Bool {
-        rows.allSatisfy { privacy.allows(.seriesRow($0, in: context)) }
+    /// A covered row stays covered but neither stops a drag nor holds up Save: where it sits in the order says
+    /// nothing about it (T-600 review 4).
+    static func canSave(rowCount: Int, isSaving: Bool) -> Bool {
+        !isSaving && rowCount >= 2
     }
 
     private func save() {
-        guard mayReorder, !isSaving, let generation = openedGeneration else { return }
+        guard Self.canSave(rowCount: rows.count, isSaving: isSaving), let generation = openedGeneration else { return }
         isSaving = true
         errorMessage = nil
         let order = rows.map(\.serialWorkID)
         Task {
             do {
                 let fresh = try await AO3RequestCoordinator.shared.withSlot {
-                    guard mayReorder else { throw CancellationError() }
-                    return try await auth.reorderSeries(
+                    try await auth.reorderSeries(
                         seriesID: seriesID, orderedSerialWorkIDs: order, expectedGeneration: generation
                     )
                 }
                 onSaved(SeriesRemoveWorksView.keepingMetadata(of: rows, on: fresh))
                 dismiss()
             } catch is CancellationError {
-                if mayReorder { errorMessage = "Your AO3 session changed, so the order was not saved." }
+                errorMessage = "Your AO3 session changed, so the order was not saved."
             } catch {
                 errorMessage = UserFacingError.message(for: error)
             }

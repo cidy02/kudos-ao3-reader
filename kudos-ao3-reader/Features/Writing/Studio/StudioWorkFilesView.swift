@@ -14,11 +14,9 @@ struct StudioWorkFilesView: View {
 
     @Environment(\.modelContext) private var privacyContext
     private var privacy = WorkPresentationPrivacy()
-    private var workRating: String {
-        (currentWork.ao3PostedWork ?? currentWork.ao3DraftWork)?.rating ?? ""
-    }
+    private var workRating: String { currentWork.ao3Rating ?? "" }
     private var privacyTarget: WorkPrivacyTarget {
-        .ao3Work(id: currentWork.ao3WorkID, rating: workRating, in: privacyContext)
+        .ownManuscript(ao3ID: currentWork.ao3WorkID, rating: currentWork.ao3Rating, in: privacyContext)
     }
 
     @Environment(AO3AuthService.self) var auth
@@ -135,6 +133,7 @@ struct StudioWorkFilesView: View {
                 workID: route.workID,
                 chapterID: route.chapterID,
                 initialWorkTitle: route.workTitle,
+                workRating: currentWork.ao3Rating,
                 store: store
             )
         }

@@ -24,10 +24,10 @@ struct StudioPostChapterSheet: View {
 
     @Environment(\.modelContext) private var privacyContext
     private var privacy = WorkPresentationPrivacy()
+    /// Until the work's form is in, the editor's boundary around this sheet decides: no "unknown" flash (review 4).
     private var privacyTarget: WorkPrivacyTarget {
-        let rating = workForm.map { snapshot in
-            snapshot.ratingOptions.first { $0.value == snapshot.rating }?.title ?? snapshot.rating
-        } ?? ""
+        guard let workForm else { return .works([]) }
+        let rating = workForm.ratingOptions.first { $0.value == workForm.rating }?.title ?? workForm.rating
         return .ao3Work(id: workID, rating: rating, in: privacyContext)
     }
     var mayActOnWork: Bool { privacy.allows(privacyTarget) }

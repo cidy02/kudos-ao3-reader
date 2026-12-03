@@ -44,6 +44,11 @@ struct StudioCommentsThreadView: View {
         .task(id: adoptKey) {
             if let item = model.item(commentID, in: inbox.items) {
                 model.adoptSubmission(for: item, identity: submissionIdentity)
+                // Outside the cover: a rating the inbox has not looked up yet is fetched here, so a work
+                // that turns out not to be mature uncovers itself (T-600 review 4).
+                if let workID = item.workID, PrivacyGate.isBlankRating(inbox.workContext(for: workID)?.rating ?? "") {
+                    await inbox.enrichVisibleWorkContexts(workIDs: [workID], seededContexts: [:], auth: auth)
+                }
             }
         }
     }

@@ -21,9 +21,9 @@ enum MaturePrivacyMode: String, CaseIterable, Identifiable {
 /// AO3's own rule (otwarchive `Taggable#adult?` and `ensure_required_tags.rb`): only
 /// General and Teen are not adult; Mature, Explicit and Not Rated are, and so is any
 /// rating this build does not recognize. No rating data at all (`nil`) fails closed.
-/// A blank rating is "not supplied yet" (a sparse AO3 listing, or a local file with no
-/// rating): not adult by itself; `PrivacyGate.isPrivacyUndetermined` keeps a blank remote
-/// work concealed in either mode.
+/// A blank rating is "not supplied yet": not adult by itself, but `PrivacyGate.isPrivacyUndetermined`
+/// covers it in either mode for an AO3 listing and an AO3-backed saved copy alike (a missing rating
+/// is never safe). Only a local file with no AO3 id stays uncovered.
 nonisolated enum MatureContentRating {
     static func isAdult(_ rating: String?) -> Bool {
         guard let rating else { return true }
@@ -155,6 +155,18 @@ enum WorkPrivacyTarget {
         remote.rating = rating
         let local = existingWork(forSource: remote.workURL, in: context)
         return .work(CanonicalWork(local: local?.isPendingDeletion == true ? nil : local, remote: remote))
+    }
+
+    /// A writer's own Studio manuscript, linked to AO3 or not. Owner decision 2026-12-02 (T-600 review 4):
+    /// with no rating known here (signed out, offline, or opened without the AO3 listing) it is treated
+    /// like an unlinked manuscript and not covered, because the Studio list already names it. A known
+    /// rating, from the listing or a library copy, decides as everywhere else.
+    static func ownManuscript(ao3ID: Int?, rating: String?, in context: ModelContext) -> Self {
+        let target = ao3Work(id: ao3ID, rating: rating ?? "", in: context)
+        guard case .works(let works) = target, let work = works.first,
+              PrivacyGate.isBlankRating(rating ?? ""), PrivacyGate.isBlankRating(work.local?.rating ?? "")
+        else { return target }
+        return .works([])
     }
 
     func concealedTarget(gate: PrivacyGate, enabled: Bool) -> Self? {
@@ -296,7 +308,7 @@ final class PrivacyGate {
         return mode == .obscure && MatureContentRating.isAdult(rating)
     }
 
-    private static func isBlankRating(_ rating: String) -> Bool {
+    nonisolated static func isBlankRating(_ rating: String) -> Bool {
         rating.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

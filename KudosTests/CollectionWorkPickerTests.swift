@@ -161,6 +161,8 @@ struct CollectionWorkPickerTests {
             author: "Writer",
             sourceURL: "https://archiveofourown.org/works/\(abs(title.hashValue))"
         )
+        // An AO3-backed copy with no rating counts as covered; the tame samples are General.
+        work.rating = "General Audiences"
         context.insert(work)
         try context.save()
         return work

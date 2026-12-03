@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import SwiftUI
 import Testing
 @testable import Kudos
@@ -298,6 +299,73 @@ struct MatureContentTests {
             #expect(!gate.hasActiveReveals)
             #expect(gate.isConcealed(draft, enabled: true))
         }
+    }
+
+    /// Owner decision 2026-12-02 (T-600 review 4): a writer's own manuscript is covered only by a rating
+    /// known to be adult. A linked one whose rating is not known here (signed out) is treated like an
+    /// unlinked manuscript, since the Studio list names it anyway.
+    @MainActor
+    @Test func aWritersOwnManuscriptIsCoveredOnlyByAKnownAdultRating() throws {
+        let schema = Schema([
+            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
+            SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self
+        ])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        defer { withExtendedLifetime(container) {} }
+        let context = container.mainContext
+        let gate = PrivacyGate()
+        func manuscript(linkedTo id: Int, listedRating: String?) -> StudioWorkItem {
+            var listed = AO3WorkSummary.subscription(id: id, title: "Mine", authors: ["Me"])
+            listed.rating = listedRating ?? ""
+            let local = WritingWork(
+                id: UUID(), title: "Mine", ao3WorkID: id, createdAt: .now, updatedAt: .now,
+                updatedBy: "test", chapterOrder: []
+            )
+            return StudioWorkItem(
+                id: "local:\(local.id.uuidString)", localWork: local, localChapters: [], storyNotes: [],
+                chapterExcerpts: [:], ao3PostedWork: listedRating.map { _ in listed }, ao3DraftWork: nil
+            )
+        }
+        func covered(_ item: StudioWorkItem) -> Bool {
+            WorkPrivacyTarget.ownManuscript(ao3ID: item.ao3WorkID, rating: item.ao3Rating, in: context)
+                .concealedTarget(gate: gate, enabled: true) != nil
+        }
+
+        #expect(!covered(manuscript(linkedTo: 700, listedRating: "General Audiences")))
+        #expect(covered(manuscript(linkedTo: 700, listedRating: "Explicit")))
+        let signedOut = manuscript(linkedTo: 700, listedRating: nil)
+        #expect(signedOut.ao3WorkID == 700 && signedOut.ao3Rating == nil)
+        #expect(!covered(signedOut))
+        // Elsewhere the same blank rating stays covered.
+        #expect(WorkPrivacyTarget.ao3Work(id: 700, in: context).concealedTarget(gate: gate, enabled: true) != nil)
+
+        // A library copy that knows the rating still decides.
+        let saved = SavedWork(title: "Mine", author: "Me", sourceURL: "https://archiveofourown.org/works/701")
+        saved.rating = "Mature"
+        context.insert(saved)
+        try context.save()
+        #expect(covered(manuscript(linkedTo: 701, listedRating: nil)))
+    }
+
+    /// T-600 review 4: reordering keeps each covered row covered wherever it is dragged, and a covered row
+    /// does not hold up Save (series) or Done (collections): its place in the order says nothing about it.
+    @MainActor
+    @Test func aCoveredRowMovesUnderItsCoverAndDoesNotBlockSave() {
+        let gate = PrivacyGate()
+        let posted = AO3SeriesWorkRow(serialWorkID: 7, title: "Posted", position: 1, rating: "General Audiences")
+        let draft = AO3SeriesWorkRow(serialWorkID: 18, title: "Draft", position: 2, isDraft: true)
+        var rows = [posted, draft]
+        rows.move(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+
+        #expect(rows.map(\.serialWorkID) == [18, 7])
+        #expect(WorkPrivacyTarget.seriesRow(rows[0]).concealedTarget(gate: gate, enabled: true) != nil)
+        #expect(WorkPrivacyTarget.seriesRow(rows[1]).concealedTarget(gate: gate, enabled: true) == nil)
+        #expect(SeriesReorderView.canSave(rowCount: rows.count, isSaving: false))
+        #expect(!SeriesReorderView.canSave(rowCount: rows.count, isSaving: true))
+        #expect(!SeriesReorderView.canSave(rowCount: 1, isSaving: false))
     }
 }
 

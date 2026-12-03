@@ -603,6 +603,7 @@ extension StudioPostNewWorkSheet {
             editingGeneration = generation
             startedFromBanner = banner
             form = loaded
+            loadedRating = loaded.ratingOptions.first { $0.value == loaded.rating }?.title ?? loaded.rating
             isLoading = false
         } catch is CancellationError {
             return

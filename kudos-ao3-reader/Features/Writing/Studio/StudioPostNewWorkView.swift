@@ -21,11 +21,11 @@ struct StudioPostNewWorkSheet: View {
 
     @Environment(\.modelContext) private var privacyContext
     private var privacy = WorkPresentationPrivacy()
+    /// The rating as the form loaded, as `WorkEditView` keeps it: picking another mid-edit must not swap
+    /// the sheet for the cover. Until it loads, the editor's boundary around this sheet decides (review 4).
     private var privacyTarget: WorkPrivacyTarget {
-        let rating = form.map { snapshot in
-            snapshot.ratingOptions.first { $0.value == snapshot.rating }?.title ?? snapshot.rating
-        } ?? ""
-        return .ao3Work(id: existingDraftWorkID, rating: rating, in: privacyContext)
+        guard let loadedRating else { return .works([]) }
+        return .ao3Work(id: existingDraftWorkID, rating: loadedRating, in: privacyContext)
     }
     var mayActOnWork: Bool { privacy.allows(privacyTarget) }
 
@@ -35,6 +35,7 @@ struct StudioPostNewWorkSheet: View {
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
     @State var form: AO3WorkForm?
+    @State var loadedRating: String?
     @State var editingGeneration: Int?
     @State var startedFromBanner: String?
     @State var isLoading = true
