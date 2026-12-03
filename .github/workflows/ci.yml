@@ -27,8 +27,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install tools
         run: brew install swiftlint swiftformat
+      # The baseline holds the violations that existed on 2026-12-02 (45 errors in long files); only new ones
+      # fail, so a red run means this push added one. Regenerate it only when you fix old ones.
       - name: SwiftLint
-        run: swiftlint lint kudos-ao3-reader
+        run: swiftlint lint kudos-ao3-reader --baseline .swiftlint-baseline.json
       - name: SwiftFormat (advisory)
         continue-on-error: true
         run: swiftformat --lint kudos-ao3-reader

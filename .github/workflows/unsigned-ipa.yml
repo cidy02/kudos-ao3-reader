@@ -120,6 +120,19 @@ jobs:
       - name: Fetch FluidAudio
         run: Scripts/fetch-fluidaudio.sh
 
+      # The app links build/KudosMail.xcframework (gitignored, built from the Rust crate). Without this step
+      # every run since the mail data source landed failed with "There is no XCFramework found".
+      - name: Cache KudosMail xcframework
+        id: mail-cache
+        uses: actions/cache@v4
+        with:
+          path: build/KudosMail.xcframework
+          key: kudosmail-${{ runner.os }}-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh') }}
+
+      - name: Build KudosMail xcframework
+        if: steps.mail-cache.outputs.cache-hit != 'true'
+        run: Scripts/build-mail-xcframework.sh
+
       - name: Build unsigned IPA
         run: Scripts/build-unsigned-ipa.sh
 
