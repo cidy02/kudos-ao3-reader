@@ -591,4 +591,16 @@ struct WorkReaderPreparationUpdateTests {
         try Data("not an epub".utf8).write(to: url)
         return log.stage(url)
     }
+
+    @Test func hrefMatchingKeepsCaseAndOnlyFallsBackOnAUniqueBareName() {
+        let spine = ["OEBPS/Notes/section.xhtml", "OEBPS/Text/section.xhtml", "OEBPS/text/Ch%201.xhtml", "OEBPS/Text/ch2.xhtml"]
+        // Exact archive path, case kept, leading slash and fragment ignored, percent-decoded.
+        #expect(WorkReaderPreparation.spineIndex(forHref: "/OEBPS/Text/section.xhtml#p3", in: spine) == 1)
+        #expect(WorkReaderPreparation.spineIndex(forHref: "OEBPS/text/Ch 1.xhtml", in: spine) == 2)
+        // A full path missing from the new book is left alone rather than matched by name.
+        #expect(WorkReaderPreparation.spineIndex(forHref: "OEBPS/Old/section.xhtml", in: spine) == nil)
+        // A bare name matches only when exactly one spine item has it.
+        #expect(WorkReaderPreparation.spineIndex(forHref: "ch2.xhtml", in: spine) == 3)
+        #expect(WorkReaderPreparation.spineIndex(forHref: "section.xhtml", in: spine) == nil)
+    }
 }

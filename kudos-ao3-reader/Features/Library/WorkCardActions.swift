@@ -427,17 +427,19 @@ enum WorkReaderPreparation {
         }
     }
 
-    private static func spineIndex(forHref href: String, in spineHrefs: [String]) -> Int? {
+    static func spineIndex(forHref href: String, in spineHrefs: [String]) -> Int? {
         let targetPath = normalizedHrefPath(href)
         guard !targetPath.isEmpty, !targetPath.hasSuffix("/") else { return nil }
         if let exact = spineHrefs.firstIndex(where: { normalizedHrefPath($0) == targetPath }) {
             return exact
         }
-        let targetBase = ReaderSectionBuilder.hrefKey(targetPath)
-        guard !targetBase.isEmpty else { return nil }
-        return spineHrefs.firstIndex {
-            ReaderSectionBuilder.hrefKey(normalizedHrefPath($0)) == targetBase
+        // A full path that is not in the new book is left alone (the old percent stays). Only a bare
+        // file name may match by name, and only when exactly one spine item has it.
+        guard !targetPath.contains("/") else { return nil }
+        let matches = spineHrefs.indices.filter {
+            (normalizedHrefPath(spineHrefs[$0]) as NSString).lastPathComponent == targetPath
         }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     private static func normalizedHrefPath(_ href: String) -> String {
@@ -454,7 +456,8 @@ enum WorkReaderPreparation {
             }
         }
         while trimmed.hasPrefix("/") { trimmed.removeFirst() }
-        return (trimmed.removingPercentEncoding ?? trimmed).lowercased()
+        // Case kept: an EPUB is a ZIP, and `Text/` and `text/` are different entries.
+        return trimmed.removingPercentEncoding ?? trimmed
     }
 
     private static func locatorHrefAndProgression(
