@@ -12,7 +12,7 @@ struct WorkTagsTests {
 
     private func coverContext() throws -> ModelContext {
         let schema = Schema([
-            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            ChapterUpdateEvent.self, SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
             SavedSearch.self, SyncTombstone.self, ReadingAnnotation.self
         ])
@@ -74,6 +74,7 @@ struct WorkTagsTests {
         let shuffled = SavedWork(title: "Shuffled", author: "Author",
                                  sourceURL: "https://archiveofourown.org/works/77002")
         shuffled.ao3WorkID = 77_002
+        shuffled.chapters = "9/10"
         context.insert(shuffled)
         shuffled.pinCover(salt: 2)
         let tierTwo = AO3WorkMetadata(
@@ -84,6 +85,10 @@ struct WorkTagsTests {
         #expect(shuffled.generatedCoverRecipe.salt == 2)
         #expect(shuffled.generatedCoverRecipe.tier == 2)
         #expect(shuffled.generatedCoverRecipe.fandom.isEmpty)
+        let event = try #require(try context.fetch(FetchDescriptor<ChapterUpdateEvent>()).first)
+        #expect(event.ao3WorkID == 77_002)
+        #expect(event.previousChapterCount == 9)
+        #expect(event.chapterCount == 10)
 
         // 3. Reader-reset pin (salt 0, pinnedAt > 0) is NOT overwritten when tier matches.
         let readerReset = SavedWork(title: "Reset", author: "Author",

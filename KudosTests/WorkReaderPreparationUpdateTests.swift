@@ -85,6 +85,13 @@ struct WorkReaderPreparationUpdateTests {
         #expect(stored.readiumLocator == Self.locator)
         #expect(stored.knownChapterCount == 8)
         #expect(stored.epubPreservationStatus == .preserved)
+        let events = try fixture.context.fetch(FetchDescriptor<ChapterUpdateEvent>())
+        #expect(events.count == 1)
+        let event = try #require(events.first)
+        #expect(event.workID == work.id)
+        #expect(event.ao3WorkID == 476)
+        #expect(event.previousChapterCount == 5)
+        #expect(event.chapterCount == 8)
         log.removeTemps()
     }
 
@@ -533,7 +540,7 @@ struct WorkReaderPreparationUpdateTests {
         queued: Bool = false
     ) throws -> Fixture {
         let schema = Schema([
-            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            ChapterUpdateEvent.self, SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self, SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)

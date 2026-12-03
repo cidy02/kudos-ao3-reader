@@ -123,6 +123,8 @@ extension KudosBackupService {
         fandomReadWatermarks: [FandomReadWatermark] = [],
         followedTags: [FollowedTag] = [],
         tagAliases: [TagAlias] = [],
+        chapterUpdateEvents: [ChapterUpdateObservation]? = nil,
+        ownAO3ActionEvents: [OwnAO3ActionObservation]? = nil,
         tombstones: [SyncTombstone] = [],
         defaults: UserDefaults = .standard
     ) throws -> KudosBackupExportPlan {
@@ -144,6 +146,8 @@ extension KudosBackupService {
             fandomReadWatermarks: fandomReadWatermarks.map(KudosBackupFandomReadWatermark.init),
             followedTags: followedTags.map(KudosBackupFollowedTag.init),
             tagAliases: tagAliases.map(KudosBackupTagAlias.init),
+            chapterUpdateEvents: chapterUpdateEvents,
+            ownAO3ActionEvents: ownAO3ActionEvents,
             settings: .capture(defaults: defaults),
             pronunciations: .capture(),
             tombstones: tombstones.map(KudosBackupTombstone.init)

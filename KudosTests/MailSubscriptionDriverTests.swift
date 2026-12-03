@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Kudos
 
@@ -372,6 +373,31 @@ struct MailSubscriptionDriverTests {
         #expect(actions == [1: .saved, 2: .notForMe, 3: .saved])
     }
 
+    @Test func harvestRecordsTrustedNewChapters() async throws {
+        let vault = MemoryMailCredentialsVault()
+        try vault.save(credentials)
+        let store = MemorySubscriptionUpdateStore()
+        let mailbox = FakeMailbox(harvests: [
+            harvest(readings: [reading(uid: 42, chapter: 4), reading(uid: 43, verdict: .senderOnly, chapter: 5)],
+                    lastUID: 43)
+        ])
+        let driver = makeDriver(vault: vault, store: store, mailbox: mailbox)
+        let container = try ModelContainer(
+            for: ChapterUpdateEvent.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        driver.insightsModelContainer = container
+
+        await driver.refresh()
+
+        let events = try ModelContext(container).fetch(FetchDescriptor<ChapterUpdateEvent>())
+        #expect(events.count == 1)
+        let event = try #require(events.first)
+        #expect(event.ao3WorkID == 42)
+        #expect(event.chapterCount == 4)
+        #expect(event.postedDate == nil)
+        #expect(try store.loadCursor()?.lastUID == 43)
+    }
+
     private func makeDriver(
         vault: MemoryMailCredentialsVault,
         store: MemorySubscriptionUpdateStore,
@@ -407,19 +433,19 @@ struct MailSubscriptionDriverTests {
         )
     }
 
-    private func reading(uid: UInt32, verdict: Verdict = .trusted) -> Reading {
+    private func reading(uid: UInt32, verdict: Verdict = .trusted, chapter: UInt32 = 1) -> Reading {
         Reading(
             uid: uid,
             event: Ao3Event(
                 identity: .work,
-                kind: .newChapter(number: 1),
+                kind: .newChapter(number: chapter),
                 at: Int64(when.timeIntervalSince1970) + Int64(uid),
                 workId: UInt64(uid),
                 chapterId: UInt64(uid),
                 workTitle: "Work \(uid)",
                 author: "Author",
                 via: .work(id: UInt64(uid), name: nil),
-                chaptersPosted: 1,
+                chaptersPosted: chapter,
                 chaptersTotal: nil,
                 words: nil,
                 chapterTitle: nil,

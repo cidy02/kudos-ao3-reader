@@ -130,7 +130,10 @@ struct ContentView: View {
             #if os(iOS)
             .environment(speech)
             .environment(mailSubscriptionDriver)
-            .onAppear { installSpeechPositionSaver() }
+            .onAppear {
+                installSpeechPositionSaver()
+                mailSubscriptionDriver.insightsModelContainer = modelContext.container
+            }
             .onChange(of: speechMetadataIsConcealed, initial: true) { _, concealed in
                 speech.setConcealsNowPlayingMetadata(concealed)
             }
@@ -147,6 +150,7 @@ struct ContentView: View {
                 privacyGate.handleScenePhase(phase)
             }
             #endif
+            .onAppear { auth.insightsModelContainer = modelContext.container }
             .onChange(of: auth.username, initial: true) { _, username in
                 privacyGate.noteSignedInAccount(username)
                 subscriptionScan.adopt(
@@ -1116,6 +1120,7 @@ private struct WebKitPrewarmView: View {
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
             SavedSearch.self, QueueSavedSearchLink.self, ReadingAnnotation.self,
             ReadingSession.self, ReadingFavorite.self, FandomReadWatermark.self,
+            ChapterUpdateEvent.self, OwnAO3ActionEvent.self,
             FollowedTag.self, TagAlias.self, SavedSeries.self
         ], inMemory: true)
 }

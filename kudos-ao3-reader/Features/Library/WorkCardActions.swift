@@ -361,7 +361,7 @@ enum WorkReaderPreparation {
         // record was deleted, or the file was freed or swept, while AO3 was
         // sending. Do not touch the copy. A freed work gets new chapters
         // through the normal Download path.
-        guard work.modelContext != nil, hasReadableEPUB(for: work) else {
+        guard work.modelContext != nil, !work.isPendingDeletion, hasReadableEPUB(for: work) else {
             try? FileManager.default.removeItem(at: temp)
             return
         }
@@ -372,6 +372,12 @@ enum WorkReaderPreparation {
             // temp behind. Success has already moved it into place.
             try? FileManager.default.removeItem(at: temp)
             throw error
+        }
+        if InsightsEventIdentity.ao3ID(for: work) == id {
+            try InsightsEventStore.recordChapters(
+                ao3WorkID: id, workID: work.id, previous: work.knownChapterCount,
+                posted: work.postedChapterCount, detectedAt: Date(), postedDate: nil, in: context
+            )
         }
         work.knownChapterCount = work.postedChapterCount
         if work.isQueuedForLater {

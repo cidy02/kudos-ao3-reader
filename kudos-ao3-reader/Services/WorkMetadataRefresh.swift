@@ -68,20 +68,40 @@ enum WorkMetadataRefresh {
         return summary
     }
 
+    typealias MetadataFetch = @MainActor (Int, URLRequest?, String?) async throws -> AO3WorkMetadata
+
     /// Returns the metadata it applied, for a screen that also shows it from
     /// its own remote snapshot (Work Details opened from a listing).
     @discardableResult
     static func refresh(
-        _ work: SavedWork, in context: ModelContext, auth: AO3AuthService
+        _ work: SavedWork, in context: ModelContext, auth: AO3AuthService, fetchMetadata: MetadataFetch? = nil
     ) async throws -> AO3WorkMetadata {
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else {
             throw RefreshError.missingAO3ID
         }
 
+        let generation = auth.sessionGeneration
+        let account = auth.username
         let metadata = try await AO3RequestCoordinator.shared.withSlot {
-            try await AO3Client.shared.workMetadata(
-                workID: id, request: authenticatedRequest(workID: id, auth: auth), currentUsername: auth.username
+            try auth.requireSessionGeneration(generation)
+            let request = authenticatedRequest(workID: id, auth: auth)
+            let username = request == nil ? nil : account
+            if let fetchMetadata { return try await fetchMetadata(id, request, username) }
+            return try await AO3Client.shared.workMetadata(workID: id, request: request, currentUsername: username)
+        }
+        try auth.requireSessionGeneration(generation)
+        guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
+
+        let now = Date()
+        if InsightsEventIdentity.ao3ID(for: work) == id {
+            try InsightsEventStore.recordChapters(
+                ao3WorkID: id, workID: work.id, previous: work.postedChapterCount,
+                posted: SavedWork.postedChapterCount(from: metadata.chapters),
+                detectedAt: now, postedDate: WorkStat.date(from: metadata.dateUpdated), in: context
             )
+            if metadata.kudosGivenByCurrentUser {
+                auth.recordInsightsAction(.kudos, workID: id, account: account)
+            }
         }
 
         // Safety rule: all network/parse failures throw before this point. From here

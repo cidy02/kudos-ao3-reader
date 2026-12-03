@@ -2745,7 +2745,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         aliases: TagAliasResolver = .empty,
         askAboutUntouched: Bool = true,
         untouchedDays: Int = InsightsOptions.defaultUntouchedDays,
-        now: Date = Date()
+        now: Date = Date(), activity: InsightsActivityFigures.ActivityScope? = nil
     ) -> ReadingLibraryInsights {
         let unread = works.filter { $0.insightsReadingStatus == .savedForLater }
         let unreadWords = unread.filter { $0.wordUnit == .words }.reduce(0) { $0 + max(0, $1.wordCount) }
@@ -2853,10 +2853,10 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
 
         let finished = works.filter(\.isFinished)
         let onAO3 = finished.filter { (work: SavedWork) -> Bool in
-            work.origin == .archiveOfOurOwn && work.preservationState == .available
+            InsightsActivityFigures.canShowKudos(for: work, activity: activity)
         }
         let kudosPct: Int? = onAO3.isEmpty ? nil
-            : Int(Double(onAO3.filter(\.hasGivenKudos).count) / Double(onAO3.count) * 100)
+            : Int(Double(onAO3.count { InsightsActivityFigures.hasKudos(on: $0, activity: activity) }) / Double(onAO3.count) * 100)
         let bookmarkPct: Int? = finished.isEmpty ? nil
             : Int(Double(finished.filter(\.isFavorite).count) / Double(finished.count) * 100)
 
@@ -2939,7 +2939,7 @@ nonisolated struct ReadingLibraryInsights: Equatable, Sendable {
         let finishCounts = Dictionary(grouping: allFacts.filter(\.didFinish), by: \.workID)
             .mapValues(\.count)
         let favoriteWithoutKudos = onAO3.filter { (work: SavedWork) -> Bool in
-            !work.hasGivenKudos && (work.isFavorite || (finishCounts[work.id] ?? 0) > 1)
+            !InsightsActivityFigures.hasKudos(on: work, activity: activity) && (work.isFavorite || (finishCounts[work.id] ?? 0) > 1)
         }
 
         let authorWorks = readingWorks ?? works

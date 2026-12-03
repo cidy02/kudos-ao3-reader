@@ -1002,7 +1002,9 @@ struct HowInsightsAreCountedSheet: View {
                 "Works in Progress and No Longer on AO3: WIPs are grouped as Active (within 6 months), Quiet (6–12 months), "
                     + "or Dormant (over a year); a WIP never refreshed from AO3 has no date and is shown as not checked. "
                     + "No Longer on AO3 counts confirmed last-copy and gone works only.",
-                "On Finished Works, Series and Authors: Kudos left is a lower bound (browser kudos are unseen until refreshed). Series uses fetched AO3 series part counts. Authors counts AO3 author accounts, not pseuds, and leaves out orphan_account and anonymous works.",
+                "On Finished Works counts actions Kudos knows about for the signed-in AO3 account.",
+                "New Chapters measures the delay from posting or detection to your first sitting on the chapter.",
+                "Series uses fetched AO3 part counts. Authors counts AO3 accounts and omits anonymous and orphaned works.",
                 "How Finished Works Arrived and Found Early: Tracks where finished works came from (with each source’s finish rate) and finished works saved with under 500 kudos whose kudos have at least tripled since recording began."
             ]
         )

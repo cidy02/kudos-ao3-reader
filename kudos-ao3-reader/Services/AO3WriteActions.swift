@@ -32,10 +32,12 @@ extension AO3AuthService {
     /// Leaves kudos on a work. Returns a short user-facing message on success (incl.
     /// the benign "already left kudos" case); throws `AO3WriteError`/`AO3Error` on
     /// failure (rate-limited, signed-out, rejected, …).
-    func giveKudos(workID: Int) async throws -> String {
-        guard isLoggedIn else { throw AO3WriteError.notSignedIn }
+    func giveKudos(workID: Int, using client: AO3Client = .shared) async throws -> String {
+        guard let account = username else { throw AO3WriteError.notSignedIn }
+        let expectedGeneration = sessionGeneration
         let workURL = Self.workURL(workID)
-        let (_, token) = try await fetchCSRFPage(at: workURL)
+        let (_, token) = try await fetchCSRFPage(at: workURL, using: client)
+        try requireSessionGeneration(expectedGeneration)
 
         let body = Self.formEncoded([
             ("authenticity_token", token),
@@ -45,11 +47,13 @@ extension AO3AuthService {
         let request = try writeRequest(
             to: Self.kudosEndpoint, body: body, csrf: token, referer: workURL, ajax: true
         )
-        let (status, responseBody) = try await submitWrite(request)
+        let (status, responseBody) = try await submitWrite(request, using: client)
         switch status {
         case 200 ... 299:
+            recordInsightsAction(.kudos, workID: workID, account: account)
             return "Kudos left."
         case 422 where responseBody.localizedCaseInsensitiveContains("already left kudos"):
+            recordInsightsAction(.kudos, workID: workID, account: account)
             return "You've already left kudos here."
         default:
             throw AO3WriteError.rejected(
@@ -64,10 +68,11 @@ extension AO3AuthService {
         workID: Int,
         content: String,
         expectedGeneration: Int,
+        using client: AO3Client = .shared,
         onFormPrepared: (Bool) -> Void = { _ in }
     ) async throws -> String {
         try requireSessionGeneration(expectedGeneration)
-        guard isLoggedIn else { throw AO3WriteError.notSignedIn }
+        guard let account = username else { throw AO3WriteError.notSignedIn }
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw AO3WriteError.emptyComment }
 
@@ -76,7 +81,7 @@ extension AO3AuthService {
         // the comment form — without it, an adult work's top-level comment would
         // POST pseud-less and be rejected (CAA-1).
         let formURL = Self.commentFormURL(workID: workID)
-        let (html, token) = try await fetchCSRFPage(at: formURL)
+        let (html, token) = try await fetchCSRFPage(at: formURL, using: client)
         try requireSessionGeneration(expectedGeneration)
 
         let pseud = try requiredCommentPseudID(from: html)
@@ -93,12 +98,14 @@ extension AO3AuthService {
             to: Self.commentsEndpoint(workID: workID),
             body: Self.formEncoded(params), csrf: token, referer: formURL, ajax: false
         )
-        let (status, responseBody) = try await submitWrite(request)
-        return try commentWriteResult(
+        let (status, responseBody) = try await submitWrite(request, using: client)
+        let message = try commentWriteResult(
             status: status, body: responseBody,
             onSuccess: "Comment posted.",
             rejectionFallback: "AO3 couldn't post the comment."
         )
+        recordInsightsAction(.comment, workID: workID, account: account)
+        return message
     }
 
     /// Reads the work page once for CSRF and subscription state. With `want`, AO3's
@@ -442,14 +449,22 @@ extension AO3AuthService {
     func workActionStates(
         workID: Int, using client: AO3Client = .shared
     ) async throws -> AO3WorkActionStates {
-        guard isLoggedIn else { throw AO3WriteError.notSignedIn }
+        guard let account = username else { throw AO3WriteError.notSignedIn }
+        let expectedGeneration = sessionGeneration
         let (html, _) = try await fetchCSRFPage(at: Self.workFormURL(workID: workID), using: client)
+        try requireSessionGeneration(expectedGeneration)
         guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
             throw AO3Error.authenticationRequired
         }
         let existingBookmark = AO3Client.parseExistingBookmark(from: html)
         if existingBookmark == nil, !AO3Client.hasCreateBookmarkForm(in: html, workID: workID) {
             throw AO3Error.parse
+        }
+        if let existingBookmark {
+            recordInsightsAction(
+                .bookmark, workID: workID, account: account,
+                bookmarkIsPrivate: existingBookmark.input.isPrivate, observed: true
+            )
         }
         return AO3WorkActionStates(
             isSubscribed: AO3Client.parseSubscription(from: html).isSubscribed,
@@ -470,7 +485,7 @@ extension AO3AuthService {
     ) async throws -> String {
         // Before any await: the GET below is the window where the account can change.
         let expectedGeneration = sessionGeneration
-        guard isLoggedIn else { throw AO3WriteError.notSignedIn }
+        guard let account = username else { throw AO3WriteError.notSignedIn }
         // Adult works answer this URL with the real edit form. The plain work URL
         // is the interstitial (a CSRF token and no bookmark form), so the POST
         // below would create a second bookmark.
@@ -507,8 +522,12 @@ extension AO3AuthService {
             to: endpoint,
             body: Self.formEncoded(params), csrf: token, referer: workURL, ajax: false
         )
+        let submittedAt = Date()
         let (status, responseBody) = try await submitWrite(request, using: client)
         if (200 ... 399).contains(status), AO3Client.writeErrorMessage(in: responseBody) == nil {
+            recordInsightsAction(
+                .bookmark, workID: workID, account: account, bookmarkIsPrivate: input.isPrivate, at: submittedAt
+            )
             return existing == nil ? "Bookmarked." : "Bookmark updated."
         }
         throw AO3WriteError.rejected(

@@ -63,6 +63,13 @@ enum WorkTags {
                 + work.workCharacters + work.workFreeforms)
             work.applyLanguageMetadata(groups.language)
             if let words = groups.words { work.wordCount = words }
+            if InsightsEventIdentity.ao3ID(for: work) == id {
+                try InsightsEventStore.recordChapters(
+                    ao3WorkID: id, workID: work.id, previous: work.postedChapterCount,
+                    posted: SavedWork.postedChapterCount(from: groups.chapters), detectedAt: Date(),
+                    postedDate: WorkStat.date(from: metadata.dateUpdated), in: context
+                )
+            }
             work.chapters = groups.chapters
             // Insights D9: the first figures a just-saved work sees are its figures at save.
             work.recordStatsAtSaveIfJustSaved(kudos: groups.kudos, hits: groups.hits, bookmarks: groups.bookmarks)
@@ -119,7 +126,7 @@ enum WorkTags {
     }
 
     /// Extracts the numeric AO3 work id from a `…/works/<id>` source URL.
-    static func ao3WorkID(from urlString: String) -> Int? {
+    nonisolated static func ao3WorkID(from urlString: String) -> Int? {
         guard let url = URL(string: urlString) else { return nil }
         let parts = url.pathComponents
         guard let index = parts.firstIndex(of: "works"), index + 1 < parts.count else { return nil }

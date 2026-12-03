@@ -77,7 +77,14 @@ struct FolderSyncObserver: View {
                     break
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: RunLoop.main)) { _ in
+            .onReceive(
+                NotificationCenter.default.publisher(for: ModelContext.didSave).receive(on: RunLoop.main)
+            ) { notification in
+                if WorkIdentityBatch.save(notification, affects: [
+                    Schema.entityName(for: ChapterUpdateEvent.self), Schema.entityName(for: OwnAO3ActionEvent.self)
+                ]), FolderSyncService.snapshot().isDirty {
+                    scheduleFolderSyncUp()
+                }
                 let token = Self.changeToken(in: modelContext)
                 guard let last = lastChangeToken else { lastChangeToken = token; return }
                 guard token != last else { return }

@@ -36,8 +36,15 @@ enum WorkUpdateChecker {
             guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else { continue }
             do {
                 let groups = try await fetchTags(id)
-                guard !groups.isEmpty, !groups.chapters.isEmpty else { continue }
+                guard work.modelContext != nil, !work.isPendingDeletion,
+                      !groups.isEmpty, !groups.chapters.isEmpty else { continue }
                 let posted = SavedWork.postedChapterCount(from: groups.chapters)
+                if !Task.isCancelled, InsightsEventIdentity.ao3ID(for: work) == id {
+                    try InsightsEventStore.recordChapters(
+                        ao3WorkID: id, workID: work.id, previous: work.postedChapterCount,
+                        posted: posted, detectedAt: Date(), postedDate: nil, in: context
+                    )
+                }
                 if work.shouldResumeStacking(postedChapters: posted) {
                     work.setReadingStatus(.reading)
                 }
@@ -54,6 +61,7 @@ enum WorkUpdateChecker {
                 // Network / parse / locked page — keep what we have, but still stamp
                 // the check so a failing work waits out `minInterval` instead of
                 // being retried on every Home visit.
+                guard work.modelContext != nil, !work.isPendingDeletion else { continue }
                 work.lastUpdateCheck = Date()
                 try? context.save()
             }

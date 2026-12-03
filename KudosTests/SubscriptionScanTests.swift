@@ -1,9 +1,33 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Kudos
 
 @MainActor
 struct SubscriptionScanTests {
+    @Test func recordsCountGrowthAndDoesNotTurnAColdScanIntoAnUpdate() async throws {
+        let harness = ScanHarness()
+        defer { try? FileManager.default.removeItem(at: harness.directory) }
+        harness.page([follow(1), follow(2)])
+        harness.facts(1, posted: 5, updated: "02 Jan 2026")
+        harness.facts(2, posted: 8)
+        try harness.seed(snapshots: [snapshot(workID: 1, posted: 3, checkedAt: .distantPast)])
+        let service = try harness.service()
+        let container = try ModelContainer(
+            for: ChapterUpdateEvent.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+
+        await service.run(username: "ada", fetcher: harness.fetcher, insightsModelContainer: container)
+
+        let events = try ModelContext(container).fetch(FetchDescriptor<ChapterUpdateEvent>())
+        #expect(events.count == 1)
+        let event = try #require(events.first)
+        #expect(event.ao3WorkID == 1)
+        #expect(event.previousChapterCount == 3)
+        #expect(event.chapterCount == 5)
+        #expect(event.postedDate == SubscriptionScanWorkFacts.parseUpdatedDate("02 Jan 2026"))
+    }
+
     @Test func pacesBetweenRequestStartsAndStaysSequential() async throws {
         let harness = ScanHarness()
         harness.page([follow(1), follow(2), follow(3)])

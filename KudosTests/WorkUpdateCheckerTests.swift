@@ -15,7 +15,7 @@ struct WorkUpdateCheckerTests {
 
     private func makeContext() throws -> ModelContext {
         let schema = Schema([
-            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            ChapterUpdateEvent.self, SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
             SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self, ReadingAnnotation.self
         ])
@@ -41,6 +41,11 @@ struct WorkUpdateCheckerTests {
             await WorkUpdateChecker.checkForUpdates(among: [work], in: context) { _ in response }
             #expect(work.readingStatusRaw == (posted == 6 ? "stacking" : "reading"))
         }
+        let events = try context.fetch(FetchDescriptor<ChapterUpdateEvent>(sortBy: [SortDescriptor(\.chapterCount)]))
+        try #require(events.count == 2)
+        #expect(events.map(\.workID) == [work.id, work.id])
+        #expect(events.map(\.previousChapterCount) == [4, 6])
+        #expect(events.map(\.chapterCount) == [6, 7])
     }
 
     /// `fetchThrows`: the in-flight fetch sees the cancellation (the usual case) or

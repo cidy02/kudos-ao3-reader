@@ -3921,7 +3921,7 @@ struct HabitsSavedToFinishedCard: View {
     let openedToFinishedDays: Int?
     let savedToOpenedCount: Int
     let openedToFinishedCount: Int
-    var showsNewChaptersUnavailable: Bool = false
+    var newChapters: InsightsActivityFigures.NewChapters?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
 
@@ -4004,29 +4004,11 @@ struct HabitsSavedToFinishedCard: View {
                 }
             }
 
-            if showsNewChaptersUnavailable {
+            if let newChapters {
                 Divider()
                     .overlay(theme.appTheme.cardBorder)
 
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: "sun.max")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.secondaryInk)
-                        .frame(width: 18)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("New Chapters")
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                        Text("Chapter posting and first-read dates are not available yet.")
-                            .font(.caption)
-                            .foregroundStyle(.secondaryInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .accessibilityElement(children: .combine)
+                HabitsNewChaptersRow(figure: newChapters)
             }
         }
         .padding(.vertical, 14)
@@ -4947,8 +4929,7 @@ struct LibraryNoLongerOnAO3Card: View {
 }
 
 struct LibraryFeedbackCard: View {
-    let kudosLeftPercent: Int?
-    var finishedCount: Int? = nil
+    let feedback: InsightsActivityFigures.Feedback
     var favoriteWithoutKudosCount: Int = 0
     /// Favourites Without Kudos opens those works (T-610).
     var favoritesWithoutKudosItems: [ReadingLibraryInsights.DrillDownItem] = []
@@ -4958,24 +4939,24 @@ struct LibraryFeedbackCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                layout {
                     Text("On Finished Works")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Spacer()
-                    if let finishedCount {
-                        Text("\(finishedCount) finished")
-                            .font(.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondaryInk)
-                    }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("\(feedback.finished) finished")
+                        .font(.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondaryInk)
                 }
+                feedbackRow(label: "Kudos left", percent: feedback.percent(feedback.kudos))
+                feedbackRow(label: "Bookmarked", percent: feedback.percent(feedback.bookmarked))
+                feedbackRow(label: "Commented", percent: feedback.percent(feedback.commented))
 
-                if let kudosLeftPercent {
-                    feedbackRow(label: "Kudos left", percent: kudosLeftPercent)
-                }
-
-                Text("Bookmarked and commented actions are not recorded yet.")
+                Text("Bookmarks: \(feedback.publicBookmarks) public, \(feedback.privateBookmarks) private")
                     .font(.caption)
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
