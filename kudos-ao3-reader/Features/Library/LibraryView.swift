@@ -423,8 +423,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         )
         filteredDownloadedBytes = (next[.downloaded] ?? []).reduce(0) { $0 + queueWorkFileSize($1.fileURL) }
 
-        // One chip per fandom family, counted once per work.
+        // One chip per fandom family. Concealed rows don't supply named filters.
         let counts: [String: Int] = libraryWorks
+            .filter { !gate.isConcealed($0, enabled: hideMature) }
             .flatMap { Set($0.workFandoms.map(FandomDisplayName.bareTitle)) }
             .reduce(into: [:]) { $0[$1, default: 0] += 1 }
         topFandomsCache = counts

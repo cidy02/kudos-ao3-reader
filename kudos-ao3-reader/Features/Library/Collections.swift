@@ -129,11 +129,22 @@ struct CollectionDetailView: View {
         themeManager.appTheme.subjectPalette(hue: collection.displayHue, pickedHex: collection.colorHex)
     }
 
+    /// The reading time of what the page lists, only while none of it is covered: in a one-work collection the
+    /// estimate would describe the covered work (T-616; REDESIGN_DECISIONS: the count stays, the estimate goes).
+    private var knownTotalWordCount: Int? {
+        let members = listedWorks
+        guard !members.isEmpty, members.allSatisfy({
+            $0.wordCount > 0 && !gate.isConcealed($0, enabled: hideMature)
+        }) else { return nil }
+        return members.reduce(0) { $0 + $1.wordCount }
+    }
+
+    /// Counts what the page lists: Hide mode leaves hidden works out (counting them would show they exist, T-609),
+    /// Blur keeps their placeholders in the count (T-612 + T-616).
     private var tallyLine: String {
-        let shown = previewWorks
-        return CollectionBoardCopy.subtitle(
-            workCount: shown.count,
-            totalWordCount: shown.allSatisfy { $0.wordCount > 0 } ? shown.reduce(0) { $0 + $1.wordCount } : nil,
+        CollectionBoardCopy.subtitle(
+            workCount: listedWorks.count,
+            totalWordCount: knownTotalWordCount,
             hasCustomOrder: !collection.workOrderRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         )
     }
