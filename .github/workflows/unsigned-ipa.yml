@@ -29,10 +29,14 @@ permissions:
   contents: write
 
 on:
-  push:
-    branches:
-      - 'codex/kudos-redesign'
-      - 'claude/**'
+  # Manual only since 2026-12-02 (T-619): the app now needs the iOS 27.1 SDK's hinge APIs (UIHingeInteraction,
+  # reservedRegions(kind:) in the Readium fork), which hosted macOS runners don't have yet, so every push failed and the
+  # red result meant nothing. Put the push trigger back (branches below) once a runner image ships that SDK, or point
+  # runs-on at a self-hosted Mac.
+  # push:
+  #   branches:
+  #     - 'codex/kudos-redesign'
+  #     - 'claude/**'
     # A commit that only touches prose cannot change what the app compiles to,
     # and every run here is several minutes of a macOS runner. The handoff doc
     # on this branch is updated often enough for that to add up. A commit
