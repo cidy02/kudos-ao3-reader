@@ -36,6 +36,58 @@ struct LibraryFiltersTests {
         #expect(retained.sort == filters.sort)
     }
 
+    @Test func workFacetPruningUsesTheSameFlatTagsAsFiltering() {
+        let work = SavedWork(title: "Imported from EPUB", author: "Author")
+        work.workTags = ["Flat Fandom (2005)", "Flat Character", "Flat Pairing", "Flat Tag"]
+        var filters = LibraryFilters()
+        filters.fandoms = ["Flat Fandom"]
+        filters.characters = ["Flat Character"]
+        filters.relationships = ["Flat Pairing"]
+        filters.additionalTags = ["Flat Tag"]
+
+        #expect(filters.matches(work))
+        #expect(filters.keepingWorkFacets(from: [work]) == filters)
+
+        work.workFreeforms = ["Categorized Tag"]
+        #expect(!filters.matches(work))
+        #expect(filters.keepingWorkFacets(from: [work]).additionalTags.isEmpty)
+    }
+
+    @Test func namedFiltersCannotMatchABlurPlaceholder() {
+        let safe = SavedWork(title: "Safe", author: "Author")
+        safe.rating = "General Audiences"
+        safe.workFandoms = ["Shared Fandom"]
+        let adult = SavedWork(title: "Adult", author: "Author")
+        adult.rating = "Explicit"
+        adult.workFandoms = safe.workFandoms
+        let undetermined = SavedWork(
+            title: "Sparse AO3 record", author: "Author", sourceURL: "https://archiveofourown.org/works/124"
+        )
+        undetermined.workFandoms = safe.workFandoms
+        let works = [adult, safe, undetermined]
+        let gate = PrivacyGate()
+
+        var filters = LibraryFilters()
+        #expect(filters.apply(to: works, gate: gate, hideMature: true).map(\.id) == works.map(\.id))
+        filters.fandoms = ["Shared Fandom"]
+        #expect(filters.apply(to: works, gate: gate, hideMature: true).map(\.id) == [safe.id])
+        #expect(filters.apply(to: works, gate: gate, hideMature: false).map(\.id) == works.map(\.id))
+    }
+
+    @Test func sortingLeavesBlurPlaceholdersInTheirExistingSlots() {
+        let first = SavedWork(title: "Alpha", author: "Author")
+        first.rating = "General Audiences"
+        let last = SavedWork(title: "Charlie", author: "Author")
+        last.rating = "Teen And Up Audiences"
+        let adult = SavedWork(title: "Zulu", author: "Author")
+        adult.rating = "Explicit"
+        var filters = LibraryFilters()
+        filters.sort = .title
+
+        let sorted = filters.apply(to: [last, adult, first], gate: PrivacyGate(), hideMature: true)
+        #expect(sorted.map(\.id) == [first.id, adult.id, last.id])
+    }
+
     /// Default keeps the section's own order (History and Reading Now are most
     /// recently read first); Date Added, chosen, sorts newest first.
     @Test func defaultFiltersKeepTheSectionOrderAndDateAddedSorts() throws {
@@ -215,10 +267,10 @@ struct LibraryFiltersTests {
 
         var filters = LibraryFilters()
         let works = [wipEnglish, doneEnglish, wipFrench]
-        #expect(filters.completionPillCounts(in: works) == (all: 3, wip: 2))
+        #expect(filters.completionPillCounts(in: works, gate: PrivacyGate(), hideMature: false) == (all: 3, wip: 2))
         filters.language = "English"
         filters.completion = .inProgress
-        #expect(filters.completionPillCounts(in: works) == (all: 2, wip: 1))
+        #expect(filters.completionPillCounts(in: works, gate: PrivacyGate(), hideMature: false) == (all: 2, wip: 1))
         #expect(!filters.summaryLabels(includesInProgress: false).map(\.text).contains("In Progress"))
         #expect(filters.summaryLabels().map(\.text).contains("In Progress"))
     }

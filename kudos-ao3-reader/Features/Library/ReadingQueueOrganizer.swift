@@ -148,7 +148,7 @@ struct AllReadingQueuesGridView: View {
     /// "rest of the results" being silently skipped.
     private func matchesSearch(_ queue: ReadingQueue, works: [SavedWork]?) -> Bool {
         QueueOrganizerSelection.matchesSearch(queue, term: searchText, works: works) {
-            !gate.isHidden($0, enabled: hideMature, mode: matureMode)
+            !gate.isConcealed($0, enabled: hideMature)
         }
     }
 
@@ -706,8 +706,7 @@ private func reorderCustomQueues(_ orderedIDs: [UUID], context: ModelContext) {
 @MainActor
 enum QueueOrganizerSelection {
     /// A queue answers a search by its name, a tag, or a member work's title or
-    /// author. A work Hide mode hides does not answer, here as in Search: typing
-    /// its title used to find the queue it is in.
+    /// author. Covered works do not answer by title or author in either mode.
     static func matchesSearch(
         _ queue: ReadingQueue,
         term rawTerm: String,

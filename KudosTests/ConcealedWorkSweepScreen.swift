@@ -7,10 +7,11 @@ import SwiftUI
 /// T-600. Load fixture data directly so these arguments work in a plain test host.
 enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     case home, homeReadingNow, newChapters, library, readingNow, finished, downloaded, wantToRead
-    case libraryFilters, libraryQueueCard, queueOrganizer, addToQueueList, editQueue, queueSources
-    case history, favorites, recentlyDeleted
+    case libraryFilters, sharedFacetCount, libraryQueueCard, libraryQueueLedger
+    case queueOrganizer, queueOrganizerSearch, addToQueueList, editQueue, queueSources
+    case history, favorites, favoriteAuthors, favoriteFandoms, favoriteTags, recentlyDeleted
     case queue, queueSortNew, collection, collectionReorder, insights
-    case localSearch, tagWorks, remoteResultsRow, remoteCover, waiting, following, newToYou
+    case localSearch, localFandomChips, tagWorks, remoteResultsRow, remoteCover, waiting, following, newToYou
     case localDetails, pairedDetails, remoteDetails, linkedWork, myCopy
     case reader, linkedReader, restoreReader, remoteReader
     case readerContents, readerDisplay, readerFind
@@ -23,6 +24,24 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     case studioPostChapter, studioPostDraft, studioChapterPreview, studioDraftPreview
 
     enum Origin { case local, linked, remote }
+
+    static let queueScreens: [Self] = [
+        .queue, .queueSortNew, .libraryQueueCard, .libraryQueueLedger, .queueOrganizer, .addToQueue,
+        .addToQueueList, .editQueue, .queueSources
+    ]
+
+    static let independentlyDrivenScreens: [Self] = [
+        .libraryFilters, .sharedFacetCount, .localFandomChips, .queueOrganizerSearch
+    ]
+
+    var favoriteScope: LibrarySectionListView.FavoriteScope? {
+        switch self {
+        case .favoriteAuthors: .authors
+        case .favoriteFandoms: .fandoms
+        case .favoriteTags: .tags
+        default: nil
+        }
+    }
 
     var origin: Origin {
         switch self {
@@ -66,8 +85,10 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     var hasCoverPlaceholder: Bool {
         switch self {
         case .home, .homeReadingNow, .newChapters, .library, .readingNow, .finished, .downloaded, .wantToRead,
-             .libraryFilters, .libraryQueueCard, .queueOrganizer, .addToQueueList, .editQueue, .queueSources,
+             .libraryFilters, .sharedFacetCount, .libraryQueueCard, .libraryQueueLedger,
+             .queueOrganizer, .queueOrganizerSearch, .addToQueueList, .editQueue, .queueSources,
              .history, .favorites, .recentlyDeleted, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
+             .favoriteAuthors, .favoriteFandoms, .favoriteTags, .localFandomChips,
              .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights,
              // T-612: the reorder sheet lists only works that can be acted on; a covered one keeps its slot unlisted.
              .collectionReorder: false
@@ -87,8 +108,11 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .export: "Include Cover"
         case .addToCollection: "Add to Collection"
         case .addToQueue: "Add to Queue"
-        case .libraryQueueCard, .queueOrganizer, .addToQueueList, .editQueue, .queueSources:
+        case .libraryQueueCard, .libraryQueueLedger, .queueOrganizer, .addToQueueList, .editQueue, .queueSources:
             ConcealedWorkSweepFixture.queueName
+        case .favoriteAuthors: ConcealedWorkSweepFixture.author
+        case .favoriteFandoms: ConcealedWorkSweepFixture.fandom
+        case .favoriteTags: ConcealedWorkSweepFixture.tag
         case .editTags: "Edit Tags"
         case .workEdit: "Edit Work"
         case .orphan: "Orphan"
@@ -111,7 +135,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     @MainActor
     var queueSummaryAnchor: String? {
         switch self {
-        case .libraryQueueCard, .queueOrganizer, .addToQueueList, .editQueue, .queueSources:
+        case .libraryQueueCard, .libraryQueueLedger, .queueOrganizer, .addToQueueList, .editQueue, .queueSources:
             ConcealedWorkSweepFixture.queueName
         default: nil
         }
@@ -123,6 +147,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     @MainActor
     var additionalRevealedText: String? {
         switch self {
+        case .libraryQueueLedger: "1 in progress"
         // The parent also shows the fandom. Only the pushed editor has this count.
         case .editTagValues: "1 chosen"
         case .myCopy: ConcealedWorkSweepFixture.myCopyQueue
@@ -154,7 +179,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             push(HomeSectionListView(kind: .readingNow))
         case .newChapters:
             push(HomeSectionListView(kind: .recentlyUpdated))
-        case .library, .libraryQueueCard, .libraryFilters:
+        case .library, .libraryQueueCard, .libraryQueueLedger, .libraryFilters, .sharedFacetCount:
             AnyView(LibraryView())
         case .readingNow:
             push(LibrarySectionListView(kind: .readingNow))
@@ -166,13 +191,13 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             push(LibrarySectionListView(kind: .savedForLater))
         case .history:
             push(LibrarySectionListView(kind: .history))
-        case .favorites:
+        case .favorites, .favoriteAuthors, .favoriteFandoms, .favoriteTags:
             push(LibrarySectionListView(kind: .favorites))
         case .recentlyDeleted:
             push(RecentlyDeletedView())
         case .queue:
-            AnyView(ReadingQueueDetailView(queue: fixture.queue))
-        case .queueOrganizer:
+            push(ReadingQueueDetailView(queue: fixture.queue))
+        case .queueOrganizer, .queueOrganizerSearch:
             push(AllReadingQueuesGridView())
         case .editQueue:
             AnyView(EditReadingQueueSheet(queue: fixture.queue))
@@ -194,6 +219,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
                 query: "privacy fixture", matches: .init(works: [fixture.work]), works: [fixture.work],
                 isSelecting: .constant(false), selection: .constant([]), onSearchAO3: {}, onSearchFandom: { _ in }
             ))
+        case .localFandomChips:
+            AnyView(SearchView())
         case .tagWorks:
             push(TagWorksView(
                 request: .init(url: fixture.tagListingURL, title: "Privacy test tag"),
