@@ -94,29 +94,18 @@ struct ConcealedWorkSweepTests {
         check(relocked, for: forbiddenText, screen: screen, phase: "relocked")
     }
 
-    enum LibraryFacet: String, CaseIterable, Sendable {
-        case fandoms = "Fandoms"
-        case characters = "Characters"
-        case relationships = "Relationships"
-        case freeforms = "Additional Tags"
-        case excluded = "Exclude Tags"
-
-        @MainActor
-        var value: String {
-            switch self {
-            case .fandoms: ConcealedWorkSweepFixture.fandom
-            case .characters: ConcealedWorkSweepFixture.character
-            case .relationships: ConcealedWorkSweepFixture.relationship
-            case .freeforms, .excluded: ConcealedWorkSweepFixture.tag
-            }
-        }
-    }
-
-    @Test(arguments: LibraryFacet.allCases)
-    func libraryFiltersHideCoveredOptionsAndDropSelections(_ facet: LibraryFacet) async throws {
+    @Test(arguments: [LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags])
+    func libraryFiltersHideCoveredOptionsAndDropSelections(_ facet: LibraryFilterFacet) async throws {
         let screen = ConcealedWorkSweepScreen.libraryFilters
         let fixture = try ConcealedWorkSweepFixture(screen: screen)
         defer { fixture.cleanUp() }
+        let value = switch facet {
+        case .fandoms: ConcealedWorkSweepFixture.fandom
+        case .characters: ConcealedWorkSweepFixture.character
+        case .relationships: ConcealedWorkSweepFixture.relationship
+        case .additionalTags, .excludeTags: ConcealedWorkSweepFixture.tag
+        case .userTags: "Unused user tag"
+        }
 
         let defaults = UserDefaults.standard
         let biometricKey = "requireBiometricToReveal"
@@ -124,42 +113,54 @@ struct ConcealedWorkSweepTests {
         defaults.set(false, forKey: biometricKey)
         defer { defaults.set(previousBiometric, forKey: biometricKey) }
 
-        let host = try SweepWindow(root: fixture.root(for: screen))
+        // Drive the facet row's presentation state directly. The form's lazy
+        // rows are unreliable activation targets in a hosted test window.
+        @Bindable var picker = SweepLibraryFilterPicker()
+        let root = fixture.root(for: screen).environment(\.libraryFilterPicker, $picker.facet)
+        let host = try SweepWindow(root: AnyView(root))
         defer { host.close() }
         let panel = try await host.read(until: "Show 1 Work", attempts: 8, minimumSheetDepth: 1)
         try #require(panel.sheetDepth == 1 && panel.contains("Show 1 Work"))
 
-        let addLabel = "\(facet.rawValue), Add"
-        try #require(try await host.activate(addLabel))
+        picker.facet = facet
         let emptyCopy = "Your Library has no \(facet.rawValue.lowercased()) yet."
         let covered = try await host.read(until: emptyCopy, attempts: 8, minimumSheetDepth: 2)
         #expect(covered.sheetDepth == 2 && covered.contains(emptyCopy))
         check(covered, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "\(facet.rawValue) concealed")
 
         fixture.reveal()
-        let revealed = try await host.read(until: facet.value, attempts: 8, minimumSheetDepth: 2)
-        try #require(revealed.sheetDepth == 2 && revealed.contains(facet.value))
-        try #require(try await host.activate(facet.value))
-        try #require(try await host.activate("Done"))
-        // Opening the selected field again proves that the selection reached
-        // the real panel binding before we lock with the same picker mounted.
-        try #require(try await host.activate("\(facet.rawValue), \(facet.value)"))
-        let selected = try await host.read(until: facet.value, attempts: 8, minimumSheetDepth: 2)
-        try #require(selected.sheetDepth == 2 && selected.contains(facet.value))
+        let revealed = try await host.read(until: value, attempts: 8, minimumSheetDepth: 2)
+        try #require(revealed.sheetDepth == 2 && revealed.contains(value))
+        let choseOption = try await host.activate(value)
+        try #require(choseOption, "Could not select \(facet.rawValue) from the revealed picker")
+        picker.facet = nil
+        let resultCount = facet == .excludeTags ? "Show 0 Works" : "Show 1 Work"
+        let selected = try await host.read(until: value, alsoContaining: resultCount, attempts: 8, minimumSheetDepth: 1)
+        try #require(selected.sheetDepth == 1 && selected.contains(value) && selected.contains(resultCount))
+
+        picker.facet = facet
+        let reopened = try await host.read(until: value, attempts: 8, minimumSheetDepth: 2)
+        try #require(reopened.sheetDepth == 2 && reopened.contains(value))
 
         fixture.gate.handleScenePhase(.background)
         let lockedPicker = try await host.read(until: emptyCopy, attempts: 8, minimumSheetDepth: 2)
         #expect(lockedPicker.sheetDepth == 2 && lockedPicker.contains(emptyCopy))
         check(lockedPicker, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "\(facet.rawValue) relocked")
-        try #require(try await host.activate("Done"))
-        let lockedPanel = try await host.read(until: addLabel, attempts: 8, minimumSheetDepth: 1)
-        #expect(lockedPanel.sheetDepth == 1)
+        picker.facet = nil
+        let lockedPanel = try await host.read(until: "Show 1 Work", attempts: 8, minimumSheetDepth: 1)
+        #expect(lockedPanel.sheetDepth == 1 && lockedPanel.contains("Show 1 Work"))
         check(lockedPanel, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "panel relocked")
 
         fixture.reveal()
-        // Reveal restores the option, so this fails if relock only hid the
-        // selected label and the old selection reappears with its work.
-        #expect(try await host.activate(addLabel))
+        picker.facet = facet
+        let restored = try await host.read(until: value, attempts: 8, minimumSheetDepth: 2)
+        try #require(restored.sheetDepth == 2 && restored.contains(value))
+        picker.facet = nil
+        let restoredPanel = try await host.read(until: "Show 1 Work", attempts: 8, minimumSheetDepth: 1)
+        #expect(restoredPanel.sheetDepth == 1 && restoredPanel.contains("Show 1 Work"))
+        // The picker just showed the restored option. Its name in the panel
+        // would mean relock hid the selection without clearing it.
+        check(restoredPanel, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "after a second reveal")
     }
 
     // Positive controls for the scanner. The drawn Text is absent from accessibility,
@@ -203,6 +204,11 @@ struct ConcealedWorkSweepTests {
             #expect(leaked.isEmpty, "\(screen) [\(phase)] \(channel) exposed \(leaked)")
         }
     }
+}
+
+@MainActor @Observable
+private final class SweepLibraryFilterPicker {
+    var facet: LibraryFilterFacet?
 }
 
 private struct UILabelProbe: UIViewRepresentable {

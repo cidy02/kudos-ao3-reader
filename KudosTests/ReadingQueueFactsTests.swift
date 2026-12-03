@@ -16,12 +16,16 @@ struct ReadingQueueFactsTests {
         let general = SavedWork(title: "General", author: "Author")
         general.rating = "General Audiences"
         general.wordCount = 10_000
+        general.hasEPUB = true
         let unknown = SavedWork(title: "Unknown", author: "Author", sourceURL: "https://archiveofourown.org/works/123")
         unknown.wordCount = 5_000
+        unknown.hasEPUB = true
         let all = [explicit, general, unknown]
 
         let blur = ReadingQueueFacts.SummaryPopulation(all, gate: gate, hideMature: true, mode: .obscure)
-        #expect(blur.planFacts(fileExists: { _ in true }) == "3 works")
+        #expect(blur.counted.map(\.id) == all.map(\.id))
+        #expect(blur.uncovered.map(\.id) == [general.id])
+        #expect(blur.planFacts(fileExists: { _ in true }) == "3 works · 1 offline")
         let preview = ReadingQueueFacts.previewSubtitle(for: blur.counted, showsReadingTime: blur.showsReadingTime)
         #expect(preview == "3 works")
         #expect(ReadingQueueFacts.contextCardMeta(for: blur, offlineCount: 0) == "0 offline")
