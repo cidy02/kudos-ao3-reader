@@ -45,6 +45,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     private let isLibraryPane: Bool
     private let showsToolbarActions: Bool
     private let savedTwin: AO3WorkSummary?
+    private var presentsMyCopyDirectly = false
     private var privacy = WorkPresentationPrivacy()
     @State private var recordedSeriesView = false
 
@@ -72,6 +73,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         isLibraryPane = false
         showsToolbarActions = true
         self.linkedChapterID = linkedChapterID
+    }
+
+    /// Hosts the My Copy sheet without putting Work Detail's own privacy cover in front of it.
+    init(myCopyFor work: SavedWork) {
+        self.init(work: work, isLibraryPane: true)
+        presentsMyCopyDirectly = true
     }
 
     @Environment(\.modelContext) var context
@@ -249,7 +256,16 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     private var isWorkConcealed: Bool { !privacy.allows(privacyTarget) }
 
+    @ViewBuilder
     var body: some View {
+        if presentsMyCopyDirectly {
+            protectedMyCopySheet
+        } else {
+            workDetailBody
+        }
+    }
+
+    private var workDetailBody: some View {
         revealedBody
             .workPrivacyBoundary(privacyTarget, onConceal: clearPendingWorkActions)
         .workCardZoomDestination(remoteZoom.key, in: remoteZoom.namespace)
@@ -376,7 +392,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
         }
         .sheet(isPresented: $showingMyCopy) {
-            myCopySheet.workPrivacyBoundary(privacyTarget)
+            protectedMyCopySheet
         }
         .sheet(isPresented: $showingPageDateEditor) {
             if let work = localWork {
@@ -697,6 +713,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
     }
 
+    private var protectedMyCopySheet: some View {
+        myCopySheet.workPrivacyBoundary(privacyTarget)
+    }
+
     /// Artboard 1a screen 2. The spec draws it as a sheet over the dimmed page,
     /// titled "My copy · Private to this device" — the distinction the whole
     /// screen turns on, since everything above it on the page is AO3's and
@@ -741,7 +761,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     .foregroundStyle(.secondaryInk)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button { showingMyCopy = false } label: {
+            Button(action: closeMyCopy) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondaryInk)
@@ -749,12 +769,20 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     .background(Circle().fill(themeManager.appTheme.glassFill()))
             }
             .buttonStyle(.plain)
-            .layoutFreeHitTarget { showingMyCopy = false }
+            .layoutFreeHitTarget(action: closeMyCopy)
             .accessibilityLabel("Close")
         }
         .padding(.horizontal, SubjectMetrics.gutter)
         .padding(.top, 21)
         .padding(.bottom, 14)
+    }
+
+    private func closeMyCopy() {
+        if presentsMyCopyDirectly {
+            dismiss()
+        } else {
+            showingMyCopy = false
+        }
     }
 
     private var bookmarkContext: BrowseBoardWorkContext {
