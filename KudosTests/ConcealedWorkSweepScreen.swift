@@ -7,6 +7,7 @@ import SwiftUI
 /// T-600. Load fixture data directly so these arguments work in a plain test host.
 enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     case home, homeReadingNow, newChapters, library, readingNow, finished, downloaded, wantToRead
+    case libraryFilters, libraryQueueCard, queueOrganizer, addToQueueList, editQueue, queueSources
     case history, favorites, recentlyDeleted
     case queue, queueSortNew, collection, collectionReorder, insights
     case localSearch, tagWorks, remoteResultsRow, remoteCover, waiting, following, newToYou
@@ -52,7 +53,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     var isSheet: Bool {
         switch self {
         case .linkedWork, .myCopy, .commentsSheet, .commentComposer, .commentFormatting, .collectionReorder,
-             .queueSortNew, .addToQueue, .addToCollection, .downloadedDate, .export, .exportShare,
+             .queueSortNew, .addToQueue, .addToQueueList, .editQueue, .queueSources,
+             .addToCollection, .downloadedDate, .export, .exportShare,
              .stoppedReading, .readerResponse,
              .orphan, .studioPostChapter, .studioPostDraft, .studioChapterPreview, .studioDraftPreview:
             true
@@ -64,6 +66,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     var hasCoverPlaceholder: Bool {
         switch self {
         case .home, .homeReadingNow, .newChapters, .library, .readingNow, .finished, .downloaded, .wantToRead,
+             .libraryFilters, .libraryQueueCard, .queueOrganizer, .addToQueueList, .editQueue, .queueSources,
              .history, .favorites, .recentlyDeleted, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
              .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights,
              // T-612: the reorder sheet lists only works that can be acted on; a covered one keeps its slot unlisted.
@@ -84,6 +87,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .export: "Include Cover"
         case .addToCollection: "Add to Collection"
         case .addToQueue: "Add to Queue"
+        case .libraryQueueCard, .queueOrganizer, .addToQueueList, .editQueue, .queueSources:
+            ConcealedWorkSweepFixture.queueName
         case .editTags: "Edit Tags"
         case .workEdit: "Edit Work"
         case .orphan: "Orphan"
@@ -100,6 +105,15 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .editTagValues: ConcealedWorkSweepFixture.fandom
         case .studioChapterPreview, .studioDraftPreview: ConcealedWorkSweepFixture.summary
         default: ConcealedWorkSweepFixture.title
+        }
+    }
+
+    @MainActor
+    var queueSummaryAnchor: String? {
+        switch self {
+        case .libraryQueueCard, .queueOrganizer, .addToQueueList, .editQueue, .queueSources:
+            ConcealedWorkSweepFixture.queueName
+        default: nil
         }
     }
 
@@ -140,7 +154,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             push(HomeSectionListView(kind: .readingNow))
         case .newChapters:
             push(HomeSectionListView(kind: .recentlyUpdated))
-        case .library:
+        case .library, .libraryQueueCard, .libraryFilters:
             AnyView(LibraryView())
         case .readingNow:
             push(LibrarySectionListView(kind: .readingNow))
@@ -158,6 +172,12 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             push(RecentlyDeletedView())
         case .queue:
             AnyView(ReadingQueueDetailView(queue: fixture.queue))
+        case .queueOrganizer:
+            push(AllReadingQueuesGridView())
+        case .editQueue:
+            AnyView(EditReadingQueueSheet(queue: fixture.queue))
+        case .queueSources:
+            AnyView(QueueSourcesSheet(queue: fixture.queue, works: [fixture.work], preservedCount: 0) { _ in })
         case .queueSortNew:
             AnyView(QueueSortNewView(
                 queue: fixture.queue,
@@ -218,6 +238,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             AnyView(fixture.commentComposer())
         case .addToQueue:
             AnyView(AddToQueueView(work: fixture.work))
+        case .addToQueueList:
+            AnyView(AddToQueueView(work: fixture.publicWork))
         case .addToCollection:
             AnyView(AddToCollectionView(work: fixture.work))
         case .downloadedDate:

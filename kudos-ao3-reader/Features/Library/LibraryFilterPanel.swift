@@ -1,5 +1,38 @@
 import SwiftUI
 
+enum LibraryFilterFacet: String, Identifiable, Sendable {
+    case userTags = "Your Tags"
+    case fandoms = "Fandoms"
+    case characters = "Characters"
+    case relationships = "Relationships"
+    case additionalTags = "Additional Tags"
+    case excludeTags = "Exclude Tags"
+
+    var id: Self { self }
+
+    var selection: WritableKeyPath<LibraryFilters, Set<String>> {
+        switch self {
+        case .userTags: \.userTags
+        case .fandoms: \.fandoms
+        case .characters: \.characters
+        case .relationships: \.relationships
+        case .additionalTags: \.additionalTags
+        case .excludeTags: \.excludeTags
+        }
+    }
+}
+
+/// A host may drive the same picker presentation used by the facet rows and
+/// wait for SwiftUI to finish dismissing it.
+struct LibraryFilterPickerPresentation {
+    let facet: Binding<LibraryFilterFacet?>
+    let onDismiss: () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var libraryFilterPicker: LibraryFilterPickerPresentation?
+}
+
 /// The Library's filter panel — parity with the Search filters, but the options
 /// are drawn from the user's own saved works and filtering is applied live to the
 /// local collection. Presented as a sheet on iPhone and as an inspector sidebar
@@ -10,14 +43,17 @@ struct LibraryFilterPanel: View {
     @Environment(\.duoLayout) private var duoLayout
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(ThemeManager.self) private var theme
+    @Environment(PrivacyGate.self) private var gate
+    @Environment(\.libraryFilterPicker) private var hostedPicker
+    @AppStorage("hideMatureContent") private var hideMature = true
     @Binding var filters: LibraryFilters
-    /// All saved works, used to populate the tag/language facet lists.
+    /// The population used for the results count, including Blur placeholders.
     let works: [SavedWork]
     /// The user's own tag names, for the "Your Tags" facet.
     let userTagNames: [String]
-    #if DEBUG
-    @State private var debugFandomPicker = false
-    #endif
+    @State private var presentedFacet: LibraryFilterFacet?
+
+    private var picker: Binding<LibraryFilterFacet?> { hostedPicker?.facet ?? $presentedFacet }
 
     private var isDark: Bool {
         theme.appTheme == .dark || theme.appTheme == .oled
@@ -25,6 +61,10 @@ struct LibraryFilterPanel: View {
 
     private var matchingCount: Int {
         works.filter(filters.matches).count
+    }
+
+    private var facetWorks: [SavedWork] {
+        works.filter { !gate.isConcealed($0, enabled: hideMature) }
     }
 
     var body: some View {
@@ -43,16 +83,20 @@ struct LibraryFilterPanel: View {
                     .padding(.leading, bookLeadingInset)
                 }
         }
+        .sheet(item: picker, onDismiss: hostedPicker?.onDismiss) { facet in
+            LibraryOptionPicker(
+                title: facet.rawValue,
+                availableOptions: { options(for: facet) },
+                selection: $filters[dynamicMember: facet.selection]
+            )
+        }
         #if DEBUG
         // From the panel: the Fandoms row sits below the fold, and a row a Form has not drawn
         // never runs its task.
         .task {
             guard DebugLaunchRoute.takeSheet("libpicker") else { return }
             try? await Task.sleep(for: .seconds(1))
-            debugFandomPicker = true
-        }
-        .sheet(isPresented: $debugFandomPicker) {
-            LibraryOptionPicker(title: "Fandoms", options: distinct(\.workFandoms), selection: $filters.fandoms)
+            picker.wrappedValue = .fandoms
         }
         #endif
     }
@@ -203,38 +247,13 @@ struct LibraryFilterPanel: View {
                 // MARK: Tags and creators
                 Section {
                     if !userTagNames.isEmpty {
-                        LibraryMultiSelectField(
-                            title: "Your Tags",
-                            options: userTagNames,
-                            selection: $filters.userTags
-                        )
+                        facetField(.userTags)
                     }
-                    LibraryMultiSelectField(
-                        title: "Fandoms",
-                        options: distinct(\.workFandoms),
-                        selection: $filters.fandoms
-                    )
-                    LibraryMultiSelectField(
-                        title: "Characters",
-                        options: distinct(\.workCharacters),
-                        selection: $filters.characters
-                    )
-                    LibraryMultiSelectField(
-                        title: "Relationships",
-                        options: distinct(\.workRelationships),
-                        selection: $filters.relationships
-                    )
-                    LibraryMultiSelectField(
-                        title: "Additional Tags",
-                        options: distinct(\.workFreeforms),
-                        selection: $filters.additionalTags
-                    )
-                    LibraryMultiSelectField(
-                        title: "Exclude Tags",
-                        options: distinct(\.workTags),
-                        selection: $filters.excludeTags,
-                        isExcluded: true
-                    )
+                    facetField(.fandoms)
+                    facetField(.characters)
+                    facetField(.relationships)
+                    facetField(.additionalTags)
+                    facetField(.excludeTags)
                 } header: {
                     groupLabel("Tags and creators")
                 }
@@ -326,11 +345,31 @@ struct LibraryFilterPanel: View {
 
     // MARK: - Facet option lists
 
-    /// Distinct, sorted values of a string-array field across all saved works.
+    private func facetField(_ facet: LibraryFilterFacet) -> some View {
+        LibraryMultiSelectField(
+            title: facet.rawValue,
+            selection: filters[keyPath: facet.selection],
+            isExcluded: facet == .excludeTags,
+            onOpen: { picker.wrappedValue = facet }
+        )
+    }
+
+    private func options(for facet: LibraryFilterFacet) -> [String] {
+        switch facet {
+        case .userTags: userTagNames
+        case .fandoms: distinct(\.workFandoms)
+        case .characters: distinct(\.workCharacters)
+        case .relationships: distinct(\.workRelationships)
+        case .additionalTags: distinct(\.workFreeforms)
+        case .excludeTags: distinct(\.workTags)
+        }
+    }
+
+    /// Distinct, sorted values of a string-array field across uncovered works.
     private func distinct(_ keyPath: KeyPath<SavedWork, [String]>) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
-        for work in works {
+        for work in facetWorks {
             for value in work[keyPath: keyPath] where seen.insert(value).inserted {
                 result.append(value)
             }
@@ -341,7 +380,7 @@ struct LibraryFilterPanel: View {
     private var languageOptions: [String] {
         var seen = Set<String>()
         var result: [String] = []
-        for work in works where !work.language.isEmpty && seen.insert(work.language).inserted {
+        for work in facetWorks where !work.language.isEmpty && seen.insert(work.language).inserted {
             result.append(work.language)
         }
         return result.sorted()
@@ -569,11 +608,10 @@ struct LibrarySortPicker: View {
 /// every platform. Shows "Add" when empty, or selected tag pills inline (`Library-Filters` board).
 private struct LibraryMultiSelectField: View {
     let title: String
-    let options: [String]
-    @Binding var selection: Set<String>
-    var isExcluded: Bool = false
+    let selection: Set<String>
+    let isExcluded: Bool
+    let onOpen: () -> Void
     @Environment(ThemeManager.self) private var theme
-    @State private var showPicker = false
 
     private var sortedSelection: [String] {
         selection.sorted()
@@ -590,9 +628,7 @@ private struct LibraryMultiSelectField: View {
     }
 
     var body: some View {
-        Button {
-            showPicker = true
-        } label: {
+        Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text(title)
@@ -635,31 +671,28 @@ private struct LibraryMultiSelectField: View {
                 : "\(title), \(sortedSelection.joined(separator: ", "))"
         )
         .accessibilityHint("Opens \(title) filter options")
-        .sheet(isPresented: $showPicker) {
-            LibraryOptionPicker(title: title, options: options, selection: $selection)
-        }
     }
 }
 
 private struct LibraryOptionPicker: View {
     let title: String
-    let options: [String]
+    let availableOptions: () -> [String]
     @Binding var selection: Set<String>
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var normalizedOptions: [(value: String, normalized: String)] = []
 
-    private var filtered: [String] {
+    private func filtered(_ options: [String]) -> [String] {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return options }
         let normalizedQuery = WorkSearchIndex.normalize(trimmed)
-        return normalizedOptions.filter { $0.normalized.contains(normalizedQuery) }.map(\.value)
+        return options.filter { WorkSearchIndex.normalize($0).contains(normalizedQuery) }
     }
 
     var body: some View {
+        let options = availableOptions()
         NavigationStack {
             List {
-                let matches = filtered
+                let matches = filtered(options)
                 if options.isEmpty {
                     Text("Your Library has no \(title.lowercased()) yet.")
                         .foregroundStyle(.secondaryInk)
@@ -697,9 +730,6 @@ private struct LibraryOptionPicker: View {
                 .navigationBarTitleDisplayMode(.inline)
             #endif
                 .searchable(text: $query, prompt: "Filter \(title)")
-                .task {
-                    normalizedOptions = options.map { ($0, WorkSearchIndex.normalize($0)) }
-                }
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button { dismiss() } label: {

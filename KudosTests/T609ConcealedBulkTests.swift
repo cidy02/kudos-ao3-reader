@@ -72,7 +72,8 @@ struct T609ConcealedBulkTests {
         ) == nil)
     }
 
-    @Test func queueFactsExcludeCoveredWorksAndTheirOfflineCopiesInBothModes() {
+    @Test(arguments: [MaturePrivacyMode.obscure, .hide])
+    func queueFactsExcludeCoveredWorksAndTheirOfflineCopiesFromProgress(_ mode: MaturePrivacyMode) {
         let gate = PrivacyGate()
         let explicit = work("Secret", rating: "Explicit")
         explicit.wordCount = 6_000
@@ -80,12 +81,16 @@ struct T609ConcealedBulkTests {
         general.wordCount = 6_000
 
         let facts = ReadingQueueFacts.headerPopulation(
-            works: [explicit, general], preservedIDs: [explicit.id], gate: gate, hideMature: true
+            works: [explicit, general], preservedIDs: [explicit.id], gate: gate, hideMature: true, mode: mode
         )
-        #expect(facts.works.map(\.id) == [general.id])
+        #expect(facts.population.uncovered.map(\.id) == [general.id])
         #expect(facts.preservedIDs.isEmpty)
-        let line = ReadingQueueFacts.headerDetail(for: facts.works, offlineCount: facts.preservedIDs.count)
-        #expect(line == ReadingQueueFacts.headerDetail(for: [general], offlineCount: 0))
+        let line = ReadingQueueFacts.headerDetail(
+            for: facts.population.counted, offlineCount: facts.preservedIDs.count,
+            showsReadingTime: facts.population.showsReadingTime
+        )
+        let expected = mode == .hide ? ReadingQueueFacts.headerDetail(for: [general], offlineCount: 0) : "2 works"
+        #expect(line == expected)
     }
 
     @Test func recentlyDeletedRestoreAndPermanentConfirmationResolveLiveTargets() {

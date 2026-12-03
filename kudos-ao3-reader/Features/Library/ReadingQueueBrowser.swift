@@ -264,14 +264,16 @@ struct ReadingQueueBrowserView: View {
         LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
     }
 
-    private var headerFacts: (works: [SavedWork], preservedIDs: Set<UUID>) {
+    private var headerFacts: (population: ReadingQueueFacts.SummaryPopulation, preservedIDs: Set<UUID>) {
         headerFacts(for: works)
     }
 
-    private func headerFacts(for works: [SavedWork]) -> (works: [SavedWork], preservedIDs: Set<UUID>) {
+    private func headerFacts(
+        for works: [SavedWork]
+    ) -> (population: ReadingQueueFacts.SummaryPopulation, preservedIDs: Set<UUID>) {
         let offlineIDs = Set(actionable(works).filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }.map(\.id))
         return ReadingQueueFacts.headerPopulation(
-            works: works, preservedIDs: offlineIDs, gate: gate, hideMature: hideMature
+            works: works, preservedIDs: offlineIDs, gate: gate, hideMature: hideMature, mode: matureMode
         )
     }
 
@@ -771,7 +773,7 @@ struct ReadingQueueBrowserView: View {
                     EditReadingQueueSheet(queue: selectedQueue)
                 }
             }
-            .modifier(sourcePresentationsModifier(works: actionable(pageWorks)))
+            .modifier(sourcePresentationsModifier(works: pageWorks))
             .confirmationDialog(
                 "Delete “\(selectedQueue?.displayName ?? "Queue")”?",
                 isPresented: $confirmDelete,
@@ -869,17 +871,16 @@ extension ReadingQueueBrowserView {
     // MARK: - Active queue content
 
     @ViewBuilder
-    /// `smartHeader` is the queue's visible list before quick filters (Hide Mature
-    /// applied before the limit), so the header never counts, times or shows
-    /// covers of works the reader cannot see. `works` still tells an empty
-    /// queue from an all-hidden one.
+    /// `smartHeader` is the queue's list before quick filters, with Hide mode
+    /// applied before the limit. Blur placeholders still count in the header.
+    /// `works` distinguishes an empty queue from an all-hidden one.
     private func pageContent(works: [SavedWork], smartVisible: [SavedWork], smartHeader: [SavedWork]) -> some View {
         if let selectedQueue, selectedQueue.kind == .smart {
             let header = headerFacts(for: smartHeader)
             SmartQueueWorksPage(
                 queue: selectedQueue,
                 works: works,
-                headerWorks: header.works,
+                headerPopulation: header.population,
                 visibleWorks: smartVisible,
                 preservedIDs: header.preservedIDs,
                 palette: subjectPalette,
@@ -1109,7 +1110,7 @@ extension ReadingQueueBrowserView {
                     let header = headerFacts
                     QueuePageHeader(
                         queue: selectedQueue,
-                        works: header.works,
+                        population: header.population,
                         preservedIDs: header.preservedIDs,
                         palette: subjectPalette,
                         onAddTag: { showingQueueTags = true },
@@ -1384,7 +1385,7 @@ extension ReadingQueueBrowserView {
                         let header = headerFacts
                         QueuePageHeader(
                             queue: selectedQueue,
-                            works: header.works,
+                            population: header.population,
                             preservedIDs: header.preservedIDs,
                             palette: subjectPalette,
                             onAddTag: { showingQueueTags = true },
@@ -1909,7 +1910,7 @@ extension ReadingQueueBrowserView {
             openedTagSource: $openedTagSource,
             selectedQueue: selectedQueue,
             works: currentWorks,
-            preservedCount: currentWorks.count { WorkReaderPreparation.hasReadableEPUB(for: $0) },
+            preservedCount: actionable(currentWorks).count { WorkReaderPreparation.hasReadableEPUB(for: $0) },
             isSignedOut: auth.status == .signedOut,
             sourcePages: sourcePages,
             onQueueOpenSource: { pendingSourceToOpen = $0 },

@@ -268,11 +268,13 @@ struct NewReadingQueueSheet: View {
     }
 
     private var coverPreview: some View {
-        let works = coverWorks
-        let backs = works
-            .filter { !gate.isConcealed($0, enabled: hideMature) }
-            .prefix(CoverStackLayout.maxBacks)
-        let subtitle = ReadingQueueFacts.previewSubtitle(for: works)
+        let population = ReadingQueueFacts.SummaryPopulation(
+            coverWorks, gate: gate, hideMature: hideMature, mode: matureMode
+        )
+        let backs = population.uncovered.prefix(CoverStackLayout.maxBacks)
+        let subtitle = ReadingQueueFacts.previewSubtitle(
+            for: population.counted, showsReadingTime: population.showsReadingTime
+        )
         let identity = Self.coverIdentity(for: editingQueue, options: options)
         return VStack(spacing: 8) {
             StackedWorkCover(
@@ -539,8 +541,10 @@ struct NewReadingQueueSheet: View {
     }
 
     private var smartPreviewSection: some View {
-        let matched = smartPreviewWorks
-        let copy = Self.smartPreviewCopy(for: matched)
+        let population = ReadingQueueFacts.SummaryPopulation(
+            smartPreviewWorks, gate: gate, hideMature: hideMature, mode: matureMode
+        )
+        let copy = Self.smartPreviewCopy(workCount: population.counted.count, facts: population.planFacts())
         return Section {
             groupLabel("Preview")
             VStack(alignment: .leading, spacing: 4) {
@@ -604,9 +608,12 @@ struct NewReadingQueueSheet: View {
         for works: [SavedWork],
         fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
     ) -> (count: String, detail: String) {
-        let count = works.count == 1 ? "1 work" : "\(works.count.formatted()) works"
-        guard !works.isEmpty else { return (count, "") }
-        let facts = ReadingQueueFacts.planFacts(for: works, fileExists: fileExists)
+        smartPreviewCopy(workCount: works.count, facts: ReadingQueueFacts.planFacts(for: works, fileExists: fileExists))
+    }
+
+    private static func smartPreviewCopy(workCount: Int, facts: String) -> (count: String, detail: String) {
+        let count = workCount == 1 ? "1 work" : "\(workCount.formatted()) works"
+        guard workCount > 0 else { return (count, "") }
         let parts = facts.split(separator: " · ").map(String.init)
         let detail = ReadingQueueFacts.capitalizedSentenceStart(parts.dropFirst().joined(separator: " · "))
         return (count, detail)
@@ -806,8 +813,10 @@ extension NewReadingQueueSheet {
 
     @ViewBuilder
     private var editListQueueContent: some View {
-        let works = coverWorks
-        let offlineWorks = works.filter {
+        let population = ReadingQueueFacts.SummaryPopulation(
+            coverWorks, gate: gate, hideMature: hideMature, mode: matureMode
+        )
+        let offlineWorks = population.uncovered.filter {
             $0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path)
         }
         let offlineBytes = offlineWorks.reduce(Int64(0)) { $0 + queueWorkFileSize($1.fileURL) }
@@ -818,7 +827,7 @@ extension NewReadingQueueSheet {
                 identity: Self.coverIdentity(for: editingQueue, options: options),
                 hue: hue,
                 pickedHex: options.colorHex,
-                works: works,
+                works: population.counted,
                 offlineCount: offlineWorks.count,
                 isUserQueue: editingQueue?.isUserQueue ?? true
             )
@@ -849,7 +858,7 @@ extension NewReadingQueueSheet {
             groupLabel("Offline")
             editOfflinePanel(
                 offlineCount: offlineWorks.count,
-                totalCount: works.count,
+                totalCount: population.counted.count,
                 byteCount: offlineBytes
             )
             .pageBodyRow(top: 6, gutter: gutter)

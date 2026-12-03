@@ -29,16 +29,35 @@ struct LibraryFilters: Equatable {
     /// most-recently-read first, and their headers say so.
     var sort: LibrarySort = .natural
 
+    /// Work-derived selections must still be supplied by an uncovered work.
+    /// The dashboard can also select a bare fandom name (a family chip).
+    func keepingWorkFacets(from works: [SavedWork]) -> Self {
+        var result = self
+        if !fandoms.isEmpty {
+            let names = Set(works.flatMap(\.workFandoms))
+            result.fandoms.formIntersection(names.union(names.map(FandomDisplayName.bareTitle)))
+        }
+        if !characters.isEmpty { result.characters.formIntersection(works.flatMap(\.workCharacters)) }
+        if !relationships.isEmpty { result.relationships.formIntersection(works.flatMap(\.workRelationships)) }
+        if !additionalTags.isEmpty { result.additionalTags.formIntersection(works.flatMap(\.workFreeforms)) }
+        if !excludeTags.isEmpty { result.excludeTags.formIntersection(works.flatMap(\.workTags)) }
+        if !language.isEmpty, !works.contains(where: { $0.language == language }) {
+            result.language = ""
+        }
+        return result
+    }
+
+    var hasWorkFacets: Bool {
+        !fandoms.isEmpty || !characters.isEmpty || !relationships.isEmpty
+            || !additionalTags.isEmpty || !excludeTags.isEmpty || !language.isEmpty
+    }
+
     /// Whether anything beyond the defaults is set — drives the filter button's
     /// "active" icon and the Reset action.
     var hasActiveFilters: Bool {
-        !userTags.isEmpty || !fandoms.isEmpty || !characters.isEmpty
-            || !relationships.isEmpty || !additionalTags.isEmpty || !excludeTags.isEmpty
-            || rating != .any || !warnings.isEmpty || !excludedWarnings.isEmpty
+        !userTags.isEmpty || hasWorkFacets || rating != .any || !warnings.isEmpty || !excludedWarnings.isEmpty
             || !categories.isEmpty || !excludedCategories.isEmpty
-            || completion != .any || !language.isEmpty
-            || !wordsFrom.isLibraryBlank || !wordsTo.isLibraryBlank
-            || sort != .natural
+            || completion != .any || !wordsFrom.isLibraryBlank || !wordsTo.isLibraryBlank || sort != .natural
     }
 
     /// Every stored field, in a fixed order — the filter half of the Library

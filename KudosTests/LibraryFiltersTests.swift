@@ -7,6 +7,35 @@ import Testing
 /// facet predicate had no unit suite despite backing every Library surface.
 @MainActor
 struct LibraryFiltersTests {
+    @Test func workFacetPruningKeepsSharedValuesAndBareFandomChips() {
+        let visible = SavedWork(title: "Visible", author: "Author")
+        visible.workFandoms = ["Doctor Who (2005)", "Shared Fandom"]
+        visible.workCharacters = ["Shared Character"]
+        visible.workRelationships = ["Shared Relationship"]
+        visible.workFreeforms = ["Shared Tag"]
+        visible.workTags = ["Shared Tag"]
+        visible.language = "English"
+        var filters = LibraryFilters()
+        filters.fandoms = ["Doctor Who", "Doctor Who (1963)", "Shared Fandom", "Covered Fandom"]
+        filters.characters = ["Shared Character", "Covered Character"]
+        filters.relationships = ["Shared Relationship", "Covered Relationship"]
+        filters.additionalTags = ["Shared Tag", "Covered Tag"]
+        filters.excludeTags = ["Shared Tag", "Covered Tag"]
+        filters.language = "French"
+        filters.userTags = ["For later"]
+        filters.sort = .title
+
+        let retained = filters.keepingWorkFacets(from: [visible])
+        #expect(retained.fandoms == ["Doctor Who", "Shared Fandom"])
+        #expect(retained.characters == ["Shared Character"])
+        #expect(retained.relationships == ["Shared Relationship"])
+        #expect(retained.additionalTags == ["Shared Tag"])
+        #expect(retained.excludeTags == ["Shared Tag"])
+        #expect(retained.language.isEmpty)
+        #expect(retained.userTags == filters.userTags)
+        #expect(retained.sort == filters.sort)
+    }
+
     /// Default keeps the section's own order (History and Reading Now are most
     /// recently read first); Date Added, chosen, sorts newest first.
     @Test func defaultFiltersKeepTheSectionOrderAndDateAddedSorts() throws {
