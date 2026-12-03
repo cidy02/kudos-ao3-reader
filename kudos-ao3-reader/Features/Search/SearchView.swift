@@ -430,6 +430,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 .filterPanelPresentation(
                     isPresented: router.isShowing(.searchFilters),
                     isDocked: isFiltersDocked,
+                    presentsUprightDuoAsForm: true,
                     detents: [.medium, .large],
                     onDismiss: { router.panelDidDismiss() }
                 ) {

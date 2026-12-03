@@ -1,7 +1,21 @@
 import SwiftUI
 
-/// How `AO3FilterPanel` is presented: an inspector in regular/regular iOS layouts
-/// and on macOS, a sheet in other iOS layouts.
+#if os(iOS)
+nonisolated enum FilterPanelPlacement: Equatable {
+    case inspector, formSheet, compactSheet
+
+    static func resolve(
+        duoLayout: DuoLayoutSignal, isWide: Bool, isDocked: Bool, presentsUprightDuoAsForm: Bool
+    ) -> Self {
+        if isDocked { return .inspector }
+        if presentsUprightDuoAsForm, duoLayout.isUprightFold { return .formSheet }
+        return isWide ? .inspector : .compactSheet
+    }
+}
+#endif
+
+/// Filter presentation uses an inspector on wide screens and a sheet on compact
+/// screens. Search opts into a form sheet on the upright Duo.
 ///
 /// **Why compact layouts need a real sheet.** An inspector's content is part of
 /// the *same* view tree as the screen it is attached to. In compact layouts there is no room
@@ -28,12 +42,14 @@ private struct FilterPanelPresentation<Panel: View>: ViewModifier {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.duoLayout) private var duoLayout
     #endif
 
     @Binding var isPresented: Bool
     /// When true, the panel stays open as a persistent trailing pane (e.g. Search on
     /// the open/Book iPhone Duo) and hides its Close button.
     var isDocked: Bool = false
+    var presentsUprightDuoAsForm = false
     /// The compact layout's sheet detents; nil keeps the sheet's own full height.
     var detents: Set<PresentationDetent>?
     /// A width swap can remove the compact sheet without SwiftUI's dismiss callback.
@@ -56,11 +72,15 @@ private struct FilterPanelPresentation<Panel: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        let wide = isDocked || WideLayout.isAvailable(
-            horizontal: horizontalSizeClass, vertical: verticalSizeClass
+        let placement = FilterPanelPlacement.resolve(
+            duoLayout: duoLayout,
+            isWide: WideLayout.isAvailable(horizontal: horizontalSizeClass, vertical: verticalSizeClass),
+            isDocked: isDocked,
+            presentsUprightDuoAsForm: presentsUprightDuoAsForm
         )
+        let usesInspector = placement == .inspector
         return Group {
-            if wide {
+            if usesInspector {
                 content.inspector(isPresented: inspectorPresented) {
                     inspectorPanel
                         .environment(\.filterPanelInInspector, true)
@@ -77,17 +97,21 @@ private struct FilterPanelPresentation<Panel: View>: ViewModifier {
                     }
             } else {
                 content.sheet(isPresented: $isPresented, onDismiss: onDismiss) {
-                    panel()
-                        // The panel supplies its own navigation bar; the grabber sits
-                        // above it, so the sheet still reads as swipe-to-dismiss.
-                        .presentationDragIndicator(.visible)
-                        // `[.large]` is what a sheet does when given no detents.
-                        .presentationDetents(detents ?? [.large])
-                        .workCardZoomDestination("filters", in: zoomNamespace)
+                    Group {
+                        if placement == .formSheet {
+                            panel().presentationSizing(.form)
+                        } else {
+                            panel()
+                                // `[.large]` is what a compact sheet does without detents.
+                                .presentationDetents(detents ?? [.large])
+                                .workCardZoomDestination("filters", in: zoomNamespace)
+                        }
+                    }
+                    .presentationDragIndicator(.visible)
                 }
             }
         }
-        .onChange(of: wide) { _, _ in
+        .onChange(of: usesInspector) { _, _ in
             if !isPresented { onDismiss?() }
         }
         #else
@@ -109,13 +133,15 @@ extension View {
     func filterPanelPresentation(
         isPresented: Binding<Bool>,
         isDocked: Bool = false,
+        presentsUprightDuoAsForm: Bool = false,
         detents: Set<PresentationDetent>? = nil,
         onDismiss: (() -> Void)? = nil,
         zoomNamespace: Namespace.ID? = nil,
         @ViewBuilder panel: @escaping () -> some View
     ) -> some View {
         modifier(FilterPanelPresentation(
-            isPresented: isPresented, isDocked: isDocked, detents: detents, onDismiss: onDismiss,
+            isPresented: isPresented, isDocked: isDocked, presentsUprightDuoAsForm: presentsUprightDuoAsForm,
+            detents: detents, onDismiss: onDismiss,
             zoomNamespace: zoomNamespace, panel: panel
         ))
     }

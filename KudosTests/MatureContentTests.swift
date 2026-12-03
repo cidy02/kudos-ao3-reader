@@ -64,6 +64,17 @@ struct MatureContentTests {
     }
 
     @MainActor
+    @Test func anUnlinkedLocalWorkWithABlankRatingStaysUncovered() {
+        let gate = PrivacyGate()
+        let work = SavedWork(title: "Local", author: "Writer")
+        work.rating = " \t"
+        for mode in MaturePrivacyMode.allCases {
+            #expect(!gate.isHidden(work, enabled: true, mode: mode))
+            #expect(!gate.isBlurred(work, enabled: true, mode: mode))
+        }
+    }
+
+    @MainActor
     @Test func remoteHideDecisionPreservesDisabledBlurAndHideSemantics() {
         var remote = AO3WorkSummary.subscription(id: 1, title: "Remote", authors: ["Writer"])
         remote.rating = "Mature"
