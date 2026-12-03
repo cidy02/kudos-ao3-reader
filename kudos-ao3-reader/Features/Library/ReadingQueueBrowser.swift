@@ -259,13 +259,26 @@ struct ReadingQueueBrowserView: View {
     /// Selection acts on what is on screen: Select hides the filter rail, so a
     /// filtered-out or hidden work must never be removed, moved, tagged or
     /// downloaded unseen (L3 B2 #1).
+    /// A covered work is never selected, selected-all or acted on (T-609). Read live,
+    /// so `bulkRemove` rechecks it at execution.
     private var selectedWorks: [SavedWork] {
-        displayedWorks.filter { selection.contains($0.id) }
+        selectableWorks.filter { selection.contains($0.id) }
+    }
+
+    private var selectableWorks: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(displayedWorks, gate: gate, hideMature: hideMature)
     }
 
     private var allSelected: Bool {
-        let ids = Set(displayedWorks.map(\.id))
+        let ids = Set(selectableWorks.map(\.id))
         return !ids.isEmpty && ids.isSubset(of: selection)
+    }
+
+    /// The header's works and offline tally with Hide mode applied, as the list is.
+    private var headerFacts: (works: [SavedWork], preservedIDs: Set<UUID>) {
+        ReadingQueueFacts.headerPopulation(works: works, preservedIDs: Set(preservedWorks.map(\.id))) {
+            !gate.isHidden($0, enabled: hideMature, mode: matureMode)
+        }
     }
 
     // MARK: - Subject language (artboard 1h)
@@ -396,6 +409,37 @@ struct ReadingQueueBrowserView: View {
         }
     }
 
+    /// Whether this work is currently under the mature-content privacy cover.
+    private func isConcealed(_ work: SavedWork) -> Bool {
+        !LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+    }
+
+    /// The confirmation names the work, so a row still under the privacy cover
+    /// cannot ask for it.
+    private func askToRemove(_ work: SavedWork) {
+        guard !isConcealed(work) else { return }
+        pendingRemoval = work
+    }
+
+    private var confirmableRemovalBinding: Binding<SavedWork?> {
+        Binding(
+            get: {
+                LibraryWorkSwipePrivacy.confirmableWork(
+                    pendingRemoval,
+                    gate: gate,
+                    hideMature: hideMature
+                )
+            },
+            set: { work in
+                pendingRemoval = LibraryWorkSwipePrivacy.confirmableWork(
+                    work,
+                    gate: gate,
+                    hideMature: hideMature
+                )
+            }
+        )
+    }
+
     /// The Resume card's next variant. Start opens the reader.
     /// Remove, move and the rest of the row menu stay on the card.
     private func upNextResume(_ entry: ReadingQueueSectionEntry) -> some View {
@@ -409,7 +453,7 @@ struct ReadingQueueBrowserView: View {
             onPrimary: { readerDestination = .reader(work) },
             onReadAloud: { readerDestination = .readerReadAloud(work) },
             scopedRemoval: ScopedRemoval(title: "Remove from Queue") {
-                pendingRemoval = work
+                askToRemove(work)
             },
             queueMenu: queueMenu(for: entry),
             showsVariantLabel: true
@@ -426,6 +470,7 @@ struct ReadingQueueBrowserView: View {
         presentation: WorkRow.Presentation? = nil
     ) -> some View {
         let work = entry.work
+        let concealed = isConcealed(work)
         let isBlurred = gate.isBlurred(work, enabled: hideMature, mode: matureMode)
         let offlineLabel: String? = entry.section == .inLine
             ? Self.offlineRowLabel(
@@ -463,7 +508,7 @@ struct ReadingQueueBrowserView: View {
             }
         }
         .swipeActions(edge: .leading) {
-            if !isSelecting {
+            if !isSelecting && !concealed {
                 if entry.section == .new, let queue = selectedQueue {
                     Button {
                         Haptics.selection()
@@ -483,16 +528,16 @@ struct ReadingQueueBrowserView: View {
             }
         }
         .swipeActions(edge: .trailing) {
-            if !isSelecting {
+            if !isSelecting && !concealed {
                 Button(role: .destructive) {
-                    pendingRemoval = work
+                    askToRemove(work)
                 } label: {
                     Label("Remove", systemImage: "minus.circle")
                 }
             }
         }
         .modifier(SortIntoLineAccessibilityModifier(
-            enabled: !isSelecting && !isReordering && entry.section == .new
+            enabled: !isSelecting && !isReordering && !concealed && entry.section == .new
         ) {
             guard let queue = selectedQueue else { return }
             Haptics.selection()
@@ -500,11 +545,12 @@ struct ReadingQueueBrowserView: View {
         })
         .cardRow(
             isSelected: isSelecting && selection.contains(work.id),
-            leadingNumber: position,
+            leadingNumber: concealed ? nil : position,
             chrome: .plain
         )
         // The number is drawn in the row's background, outside the card.
-        .accessibilityValue(position.map { "Position \($0)" } ?? "")
+        .accessibilityValue(concealed ? "" : (position.map { "Position \($0)" } ?? ""))
+        .moveDisabled(concealed)
     }
 
     /// Download-state label shown on `In line` queue rows (board `Queue.dc.html`).
@@ -740,7 +786,7 @@ struct ReadingQueueBrowserView: View {
                 )
             }
             .destructiveConfirmation(
-                for: $pendingRemoval,
+                for: confirmableRemovalBinding,
                 title: "Remove this work?",
                 confirmLabel: "Remove",
                 message: { work in
@@ -748,12 +794,15 @@ struct ReadingQueueBrowserView: View {
                         + "The work itself stays in your Library."
                 },
                 perform: { work in
-                    if let queue = selectedQueue {
-                        let outcome = WorkActionUndo.removeFromQueue(work, from: queue, in: context)
-                        toastCenter?.show(outcome, in: context)
-                    }
+                    guard !isConcealed(work), let queue = selectedQueue else { return }
+                    let outcome = WorkActionUndo.removeFromQueue(work, from: queue, in: context)
+                    toastCenter?.show(outcome, in: context)
                 }
             )
+            // A relock while the ask is open drops it, so the next reveal does not reopen it.
+            .onChange(of: confirmableRemovalBinding.wrappedValue == nil) { _, refused in
+                if refused { pendingRemoval = nil }
+            }
     }
 
     // MARK: - Compact (iPhone)
@@ -850,22 +899,22 @@ extension ReadingQueueBrowserView {
                 }
             )
         } else if let selectedQueue, works.isEmpty {
+            let emptySymbol = selectedQueue.kind == .savedForLater
+                ? WorkActionLabels.savedForLaterEmptySymbol
+                : "list.bullet.rectangle"
             if selectedQueue.hasVisibleSources {
                 List {
                     subjectHeaderSection
                     Section {
                         ContentUnavailableView {
-                            Label("No works yet", systemImage: "list.bullet.rectangle")
+                            Label("Nothing queued yet", systemImage: emptySymbol)
                         } description: {
-                            Text(KeepOffline.queueKeeps(selectedQueue.keepsWorksOffline)
-                                ? "Works you add here are downloaded and kept for offline reading."
-                                : "Add works to choose what to read next. This queue doesn't keep downloads for you.")
+                            Text("Add works from your library, or from any AO3 page with Add to Queue.")
                         } actions: {
-                            Button {
+                            Button("Add Works") {
                                 showingAddWorks = true
-                            } label: {
-                                Label("Add Works", systemImage: "plus")
                             }
+                            .buttonStyle(.kudosPrimary)
                         }
                         .bareListRow()
                     }
@@ -874,27 +923,20 @@ extension ReadingQueueBrowserView {
                 .environment(\.defaultMinListRowHeight, 0)
             } else {
                 ContentUnavailableView {
-                    Label(
-                        selectedQueue.displayName,
-                        systemImage: selectedQueue.kind == .savedForLater
-                            ? WorkActionLabels.savedForLaterEmptySymbol
-                            : "list.bullet.rectangle"
-                    )
+                    Label("Nothing queued yet", systemImage: emptySymbol)
                 } description: {
-                    Text(KeepOffline.queueKeeps(selectedQueue.keepsWorksOffline)
-                        ? "Works you add here are downloaded and kept for offline reading."
-                        : "Add works to choose what to read next. This queue doesn't keep downloads for you.")
+                    Text("Add works from your library, or from any AO3 page with Add to Queue.")
                 } actions: {
-                    Button {
+                    Button("Add Works") {
                         showingAddWorks = true
-                    } label: {
-                        Label("Add Works", systemImage: "plus")
                     }
+                    .buttonStyle(.kudosPrimary)
                     Button {
                         showingSources = true
                     } label: {
                         Label("Add Sources", systemImage: "square.stack.3d.up")
                     }
+                    .foregroundStyle(.accentInk)
                 }
             }
         } else {
@@ -1014,9 +1056,9 @@ extension ReadingQueueBrowserView {
                         .bareListRow(verticalPadding: 8, interCardSpacing: 8)
                         .padding(.bottom, inLineEntries.isEmpty ? 8 : 4)
                         .swipeActions(edge: .trailing) {
-                            if !isSelecting {
+                            if !isSelecting && !isConcealed(upNextEntry.work) {
                                 Button(role: .destructive) {
-                                    pendingRemoval = upNextEntry.work
+                                    askToRemove(upNextEntry.work)
                                 } label: {
                                     Label("Remove", systemImage: "minus.circle")
                                 }
@@ -1064,10 +1106,11 @@ extension ReadingQueueBrowserView {
         Section {
             if !isSelecting {
                 if let selectedQueue {
+                    let header = headerFacts
                     QueuePageHeader(
                         queue: selectedQueue,
-                        works: works,
-                        preservedIDs: Set(preservedWorks.map(\.id)),
+                        works: header.works,
+                        preservedIDs: header.preservedIDs,
                         palette: subjectPalette,
                         onAddTag: { showingQueueTags = true },
                         onOpenSource: { openSource($0, in: selectedQueue) },
@@ -1312,7 +1355,7 @@ extension ReadingQueueBrowserView {
         QueueSelectionStatusRow(
             queueName: selectedQueue?.displayName ?? "Queue",
             selectedCount: selectedWorks.count,
-            total: displayedWorks.count
+            total: selectableWorks.count
         )
     }
 
@@ -1323,10 +1366,11 @@ extension ReadingQueueBrowserView {
             VStack(alignment: .leading, spacing: 0) {
                 if !isReordering && !isSelecting {
                     if let selectedQueue {
+                        let header = headerFacts
                         QueuePageHeader(
                             queue: selectedQueue,
-                            works: works,
-                            preservedIDs: Set(preservedWorks.map(\.id)),
+                            works: header.works,
+                            preservedIDs: header.preservedIDs,
                             palette: subjectPalette,
                             onAddTag: { showingQueueTags = true },
                             onOpenSource: { openSource($0, in: selectedQueue) },
@@ -1450,7 +1494,7 @@ extension ReadingQueueBrowserView {
                     SensitiveWorkCoverCard(work: work)
                         .allowsHitTesting(false)
                         .opacity(draggedWorkID == work.id ? 0.4 : 1)
-                    if isDragLive {
+                    if isDragLive, !isConcealed(work) {
                         dragHandle(for: work)
                     }
                 }
@@ -1507,10 +1551,10 @@ extension ReadingQueueBrowserView {
             .buttonStyle(.plain)
             .localWorkContextMenu(
                 work: work,
-                scopedRemoval: ScopedRemoval(title: "Remove from Queue") { pendingRemoval = work },
+                scopedRemoval: ScopedRemoval(title: "Remove from Queue") { askToRemove(work) },
                 queueMenu: queueMenu(for: entry)
             )
-            .modifier(SortIntoLineAccessibilityModifier(enabled: entry.section == .new) {
+            .modifier(SortIntoLineAccessibilityModifier(enabled: !isConcealed(work) && entry.section == .new) {
                 guard let queue = selectedQueue else { return }
                 Haptics.selection()
                 ReadingQueueService.sortIntoLine(entry.membership, in: queue, context: context)
@@ -1966,7 +2010,9 @@ extension ReadingQueueBrowserView {
     }
 
     private func moveWorks(from source: IndexSet, to destination: Int) {
-        guard isDragLive, let queue = selectedQueue else { return }
+        guard isDragLive, let queue = selectedQueue,
+              !source.contains(where: { isConcealed(reorderedInLineWorks[$0]) })
+        else { return }
         var ids = reorderedInLineWorks.map(\.id)
         ids.move(fromOffsets: source, toOffset: destination)
         ReadingQueueService.reorder(ids + trailingReorderIDs, in: queue, context: context)
@@ -1978,6 +2024,7 @@ extension ReadingQueueBrowserView {
 
     private func moveWork(_ work: SavedWork, toIndex newIndex: Int, requireDragLive: Bool = true) {
         guard !requireDragLive || isDragLive,
+              !isConcealed(work),
               let queue = selectedQueue,
               let (from, to) = ReadingQueueService.moveOffsets(
                   currentIndex: currentIndex(of: work),
@@ -2010,11 +2057,16 @@ extension ReadingQueueBrowserView {
             if !visiblePartition.finished.isEmpty {
                 isFinishedExpanded = true
             }
-            selection = Set(displayedWorks.map(\.id))
+            selection = Set(selectableWorks.map(\.id))
         }
     }
 
     private func toggleSelection(_ work: SavedWork) {
+        // A covered row asks to be revealed before it can be picked.
+        guard !isConcealed(work) else {
+            gate.reveal(work)
+            return
+        }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {

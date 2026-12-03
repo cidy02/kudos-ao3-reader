@@ -17,6 +17,15 @@ enum ReadingQueueFacts {
         )
     }
 
+    /// What a queue header may count, time and tally offline: the works the
+    /// privacy filter leaves on the page, and only their offline IDs (T-609).
+    static func headerPopulation(
+        works: [SavedWork], preservedIDs: Set<UUID>, visible: (SavedWork) -> Bool
+    ) -> (works: [SavedWork], preservedIDs: Set<UUID>) {
+        let shown = works.filter(visible)
+        return (shown, preservedIDs.intersection(shown.map(\.id)))
+    }
+
     /// Computes the queue header detail line using each work's remaining reading
     /// time so the queue header and What Fits read the same time-left rule.
     static func headerDetail(for works: [SavedWork], offlineCount: Int) -> String {

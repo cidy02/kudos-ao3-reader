@@ -696,18 +696,33 @@ extension StudioPostNewWorkSheet {
             onCompleted(isDraft)
             dismiss()
         case let .missingRequired(missing):
+            let savedLocally = await onPersistLocalCopy?() ?? false
             isSubmitting = false
-            errorMessage = WorkEditView.postConfirmationMessage(missing: missing)
+            errorMessage = WorkEditView.postRefusalMessage(
+                WorkEditView.postConfirmationMessage(missing: missing),
+                isTextSavedOnDevice: savedLocally,
+                deviceName: ThisDevice.name
+            )
         case .sessionChanged:
+            let savedLocally = await onPersistLocalCopy?() ?? false
             isSubmitting = false
-            errorMessage = "Your AO3 session changed. Reopen this sheet before saving."
+            errorMessage = WorkEditView.postRefusalMessage(
+                "Your AO3 session changed. Reopen this sheet before saving.",
+                isTextSavedOnDevice: savedLocally,
+                deviceName: ThisDevice.name
+            )
         case let .mayHaveGoneThrough(message):
             // Clear the scroll lock so Close stays reachable. The banner keeps Post off.
             isSubmitting = false
             ambiguousOutcomeMessage = message
         case let .failed(message):
+            let savedLocally = await onPersistLocalCopy?() ?? false
             isSubmitting = false
-            errorMessage = message
+            errorMessage = WorkEditView.postRefusalMessage(
+                message,
+                isTextSavedOnDevice: savedLocally,
+                deviceName: ThisDevice.name
+            )
         }
     }
 }

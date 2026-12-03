@@ -299,7 +299,7 @@ struct SearchUprightLocalResultsView: View {
     @Environment(AppRouter.self) private var router
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.accentFill) private var accentFill
-    @State private var pendingDelete: SavedWork?
+    @State private var pendingDelete: PendingLibraryDelete?
     @State private var pendingRemoval: PendingLibraryRemoval?
 
     private let twoColumns = Array(

@@ -88,12 +88,13 @@ struct OnboardingPointRow: View {
     var iconWidth: CGFloat = 36
     var horizontalSpacing: CGFloat = 16
     var messageFont: Font = .subheadline
+    var iconColor: Color?
 
     var body: some View {
         HStack(alignment: .top, spacing: horizontalSpacing) {
             Image(systemName: symbol)
                 .font(.title2)
-                .foregroundStyle(.tint)
+                .foregroundStyle(iconColor.map(AnyShapeStyle.init) ?? AnyShapeStyle(.tint))
                 .frame(width: iconWidth)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .accessibilityHidden(true)
