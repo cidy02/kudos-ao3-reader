@@ -142,6 +142,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     @State var newTagName = ""
     @State var showingAddToCollection = false
     @State private var showingEPUBExport = false
+    /// Insights-Stopped's sheet, from the ••• menu (T-610).
+    @State private var showingStopped = false
     @State var working = false // a download / import is in flight
     @State var loadError: String?
     #if os(iOS)
@@ -300,6 +302,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         pendingDelete = nil
         confirmingRedundantRebuild = false
         showingAddTag = false
+        showingStopped = false
         workActions.clearBookmarkComposer()
         workActions.showingCommentsScreen = false
         seriesPreservationTask?.cancel()
@@ -397,6 +400,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         .sheet(isPresented: $showingPageDateEditor) {
             if let work = localWork {
                 DownloadedDateEditor(work: work, remote: privacyRemote)
+            }
+        }
+        .sheet(isPresented: $showingStopped) {
+            if let work = localWork {
+                InsightsStoppedSheet(work: work, remote: privacyRemote) {}
             }
         }
         .alert("Add a tag", isPresented: $showingAddTag) {
@@ -832,6 +840,15 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
                     Section("Library") {
                         localWorkMenuItems(includesQuickToggles: ao3WorkID != nil)
+                        if let work = localWork, InsightsStoppedSheet.canOfferStoppedReading(for: work) {
+                            Button {
+                                guard !isWorkConcealed, InsightsStoppedSheet.canOfferStoppedReading(for: work)
+                                else { return }
+                                showingStopped = true
+                            } label: {
+                                Label(InsightsStoppedSheet.menuTitle(for: work), systemImage: "xmark.circle")
+                            }
+                        }
                         #if os(iOS)
                         if let work = localWork, work.hasEPUB {
                             Button { showingEPUBExport = true } label: {

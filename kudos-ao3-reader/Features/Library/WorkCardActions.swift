@@ -572,6 +572,8 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
     @State private var showingAddToQueue = false
     @State private var showingAddToCollection = false
     @State private var showingComments = false
+    /// Insights-Stopped's sheet (T-610).
+    @State private var showingStopped = false
     @State private var rebuildError: String?
     @State private var confirmingRebuild = false
     @State private var pendingDelete: SavedWork?
@@ -715,6 +717,15 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                         Label(labels.title, systemImage: labels.systemImage)
                     }
 
+                    if InsightsStoppedSheet.canOfferStoppedReading(for: work) {
+                        Button {
+                            guard !isConcealed, InsightsStoppedSheet.canOfferStoppedReading(for: work) else { return }
+                            showingStopped = true
+                        } label: {
+                            Label(InsightsStoppedSheet.menuTitle(for: work), systemImage: "xmark.circle")
+                        }
+                    }
+
                     Button {
                         showingAddToCollection = true
                     } label: {
@@ -774,6 +785,9 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
             }
             .sheet(isPresented: $showingAddToCollection) {
                 AddToCollectionView(work: work, remote: remote)
+            }
+            .sheet(isPresented: $showingStopped) {
+                InsightsStoppedSheet(work: work, remote: remote) {}
             }
             .commentsSheet(
                 isPresented: $showingComments,

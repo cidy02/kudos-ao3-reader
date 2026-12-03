@@ -8,24 +8,45 @@ import UIKit
 /// A status decision from Library's untouched-work prompt. Edits stay on a draft
 /// until saved through `WorkLifecycle`; this sheet never visits AO3.
 struct InsightsStoppedSheet: View {
+    struct SummaryPresentation {
+        struct TagChoice: Identifiable {
+            var raw: String
+            var label: String
+            var id: String { raw }
+        }
+
+        var fandom: String?
+        var title: String
+        var progress: String
+        var tagChoices: [TagChoice]
+    }
+
     struct Draft: Equatable {
         var reason: String
         var tag: String
         var note: String
 
         init(work: SavedWork) {
-            reason = work.stopReasonRaw.isEmpty ? "lostInterest" : work.stopReasonRaw
+            // No reason is chosen for the reader (Insights-Stopped).
+            reason = work.stopReasonRaw
             tag = work.stopTag
             note = work.stopNote
         }
+
+        /// The board asks Which Tag only for Tag Dealbreaker; another reason keeps no tag.
+        var savedTag: String { Self.asksForTag(reason: reason) ? tag : "" }
+
+        static func asksForTag(reason: String) -> Bool { reason == "tagDealbreaker" }
     }
 
     let work: SavedWork
+    var remote: AO3WorkSummary?
     private var privacy = WorkPresentationPrivacy()
-    private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: nil)) }
-    let discreetMode: Bool
-    let discreetMasker: InsightsDiscreetMasker
+    var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
+    private let discreetModeOverride: Bool?
+    private let providedMasker: InsightsDiscreetMasker?
     let onChanged: () -> Void
+    @AppStorage(InsightsOptions.Keys.discreetMode) private var storedDiscreetMode = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modelContext) private var context
@@ -36,15 +57,78 @@ struct InsightsStoppedSheet: View {
 
     init(
         work: SavedWork,
-        discreetMode: Bool,
-        discreetMasker: InsightsDiscreetMasker,
+        remote: AO3WorkSummary? = nil,
+        discreetMode: Bool? = nil,
+        discreetMasker: InsightsDiscreetMasker? = nil,
         onChanged: @escaping () -> Void
     ) {
         self.work = work
-        self.discreetMode = discreetMode
-        self.discreetMasker = discreetMasker
+        self.remote = remote
+        self.discreetModeOverride = discreetMode
+        self.providedMasker = discreetMasker
         self.onChanged = onChanged
         _draft = State(initialValue: Draft(work: work))
+    }
+
+    private var effectiveDiscreetMode: Bool {
+        discreetModeOverride ?? storedDiscreetMode
+    }
+
+    private var effectiveMasker: InsightsDiscreetMasker {
+        if let providedMasker { return providedMasker }
+        guard effectiveDiscreetMode else { return .empty }
+        return InsightsDiscreetMasker.forWork(work, aliases: TagAliasStore.resolver(in: context))
+    }
+
+    /// Shared eligibility rule for Work Detail and card context menus: started, unfinished,
+    /// non-deleted works (including already-stopped works so their reason or note can be edited).
+    static func canOfferStoppedReading(for work: SavedWork) -> Bool {
+        !work.isFinished && !work.isPendingDeletion
+            && (work.hasStartedReading || work.insightsReadingStatus == .stopped)
+    }
+
+    static func menuTitle(for work: SavedWork) -> String {
+        work.insightsReadingStatus == .stopped ? "Edit Stopped Reason…" : "Stopped Reading?…"
+    }
+
+    static func primaryActionTitle(for work: SavedWork) -> String {
+        work.insightsReadingStatus == .stopped ? "Save" : "Mark as Stopped"
+    }
+
+    @discardableResult
+    static func performSaveIfAllowed(
+        work: SavedWork,
+        allowsPresentation: () -> Bool,
+        commit: () throws -> Void
+    ) rethrows -> Bool {
+        guard canOfferStoppedReading(for: work), allowsPresentation() else { return false }
+        try commit()
+        return true
+    }
+
+    static func availableTagChoices(for work: SavedWork) -> [String] {
+        let freeforms = ReadingInsights.freeformTags(of: work)
+        let cleaned = (work.workWarnings + freeforms)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return Array(Set(cleaned)).sorted()
+    }
+
+    static func summaryPresentation(
+        for work: SavedWork,
+        discreetMode: Bool,
+        masker: InsightsDiscreetMasker? = nil,
+        aliases: TagAliasResolver = .empty
+    ) -> SummaryPresentation {
+        let activeMasker = masker ?? (discreetMode ? InsightsDiscreetMasker.forWork(work, aliases: aliases) : .empty)
+        let rawFandom = work.workFandoms.first(where: { !$0.isEmpty })
+        let fandom = rawFandom.map { discreetMode ? activeMasker.fandom($0) : $0 }
+        let title = discreetMode ? activeMasker.work(id: work.id, title: work.title) : work.title
+        let progress = progressSummary(for: work, discreetMode: discreetMode)
+        let tags = availableTagChoices(for: work).map { choice in
+            SummaryPresentation.TagChoice(raw: choice, label: discreetMode ? activeMasker.tag(choice) : choice)
+        }
+        return SummaryPresentation(fandom: fandom, title: title, progress: progress, tagChoices: tags)
     }
 
     private struct ReasonChoice: Identifiable {
@@ -59,14 +143,6 @@ struct InsightsStoppedSheet: View {
         .init(id: "gotSpoiled", label: "Got Spoiled"),
         .init(id: "other", label: "Other")
     ]
-
-    private var availableTags: [String] {
-        let freeforms = ReadingInsights.freeformTags(of: work)
-        let cleaned = (work.workWarnings + freeforms)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return Array(Set(cleaned)).sorted()
-    }
 
     /// Builds the board's chapter / progress / last-read context line (e.g.
     /// "Chapter 7 of 12 · 58% · last read Oct 6"), omitting unrecorded parts.
@@ -91,10 +167,23 @@ struct InsightsStoppedSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
+            if privacy.allows(privacyTarget) {
+                revealedSheetBody
+            } else {
+                Color.clear
+            }
+        }
+        .workPrivacyBoundary(privacyTarget, onConceal: { saveError = nil })
+    }
+
+    private var revealedSheetBody: some View {
+        let isDiscreet = effectiveDiscreetMode
+        let summary = Self.summaryPresentation(for: work, discreetMode: isDiscreet, masker: effectiveMasker)
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    workSummaryCard
+                    workSummaryCard(fandom: summary.fandom, title: summary.title, progress: summary.progress)
 
                     sectionHeading("Reason")
                         .padding(.top, 10)
@@ -132,19 +221,19 @@ struct InsightsStoppedSheet: View {
                     }
                     .padding(.horizontal, 2)
 
-                    sectionHeading(availableTags.isEmpty ? "Private Note" : "Which Tag")
+                    let asksForTag = Draft.asksForTag(reason: draft.reason) && !summary.tagChoices.isEmpty
+                    sectionHeading(asksForTag ? "Which Tag" : "Private Note")
                         .padding(.top, 10)
 
                     VStack(alignment: .leading, spacing: 0) {
-                        if !availableTags.isEmpty {
+                        if asksForTag {
                             FlowLayout(spacing: 8, rowSpacing: 8) {
-                                ForEach(availableTags, id: \.self) { choice in
-                                    let isSelected = draft.tag == choice
-                                    let label = discreetMode ? discreetMasker.tag(choice) : choice
+                                ForEach(summary.tagChoices) { choice in
+                                    let isSelected = draft.tag == choice.raw
                                     Button {
-                                        draft.tag = isSelected ? "" : choice
+                                        draft.tag = isSelected ? "" : choice.raw
                                     } label: {
-                                        Text(label)
+                                        Text(choice.label)
                                             .font(.subheadline)
                                             .foregroundStyle(isSelected ? theme.accentInk : Color.primary)
                                             .padding(.horizontal, 11)
@@ -165,7 +254,7 @@ struct InsightsStoppedSheet: View {
                                             )
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel(label)
+                                    .accessibilityLabel(choice.label)
                                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 }
                             }
@@ -206,13 +295,13 @@ struct InsightsStoppedSheet: View {
                                 try WorkLifecycle.recordStopped(
                                     work,
                                     reason: draft.reason,
-                                    tag: draft.tag,
+                                    tag: draft.savedTag,
                                     note: draft.note,
                                     in: context
                                 )
                             }
                         } label: {
-                            Text("Mark as Stopped")
+                            Text(Self.primaryActionTitle(for: work))
                                 .font(.headline)
                                 .foregroundStyle(ThemeManager.label(on: theme.effectiveTint))
                                 .frame(maxWidth: .infinity)
@@ -277,30 +366,28 @@ struct InsightsStoppedSheet: View {
         } message: {
             Text(saveError ?? "")
         }
-        .workPrivacyBoundary(privacyTarget)
     }
 
-    private var workSummaryCard: some View {
+    private func workSummaryCard(fandom: String?, title: String, progress: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            if let rawFandom = work.workFandoms.first, !rawFandom.isEmpty {
+            if let fandom, let rawFandom = work.workFandoms.first(where: { !$0.isEmpty }) {
                 let hue = CoverArt.workHue(fandoms: [rawFandom], title: "")
                 HStack(spacing: 6) {
                     Circle()
                         .fill(theme.appTheme.subjectPalette(hue: hue).accent)
                         .frame(width: 8, height: 8)
                         .accessibilityHidden(true)
-                    Text(discreetMode ? discreetMasker.fandom(rawFandom) : rawFandom)
+                    Text(fandom)
                         .font(.caption)
                         .foregroundStyle(.secondaryInk)
                 }
             }
-            Text(discreetMode ? discreetMasker.work(id: work.id, title: work.title) : work.title)
+            Text(title)
                 .font(.headline)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            let progressLine = Self.progressSummary(for: work, discreetMode: discreetMode)
-            if !progressLine.isEmpty {
-                Text(progressLine)
+            if !progress.isEmpty {
+                Text(progress)
                     .font(.footnote)
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -327,9 +414,11 @@ struct InsightsStoppedSheet: View {
     }
 
     private func saveStatus(_ commit: () throws -> Void) {
-        guard privacy.allows(privacyTarget) else { return }
+        guard work.modelContext != nil else { return }
         do {
-            try commit()
+            guard try Self.performSaveIfAllowed(
+                work: work, allowsPresentation: { privacy.allows(privacyTarget) }, commit: commit
+            ) else { return }
             onChanged()
             dismiss()
         } catch {
@@ -869,7 +958,7 @@ struct HowInsightsAreCountedSheet: View {
             paragraphs: [
                 "Words read: Each sitting’s advance through a work in words (never below zero), using per-chapter EPUB word counts when available and falling back to progress × AO3 word count.",
                 "Novels’ worth: Words read divided by 70,000, rounded to the nearest half. Hidden under 35,000 words.",
-                "Where the Words Went: Words read by each work’s first-listed fandom so the shares add up to the total (top 4, then the rest folded together).",
+                "Where the Words Went: Words read by each work’s first-listed fandom so the shares add up to the total (top 4, then the rest folded together); the count above them is every fandom read.",
                 "Reading and Listening: Time split by reading mode, with Read Aloud’s weighted playback rate and works listened to.",
                 "Typical sitting and Pace: Typical sitting is the median sitting duration. Pace is reading-mode words divided by reading-mode time (Read Aloud is left out); character-counted languages get their own pace in characters an hour beside it.",
                 "Length of What You Read: Works with a sitting in the period by AO3 word count: under 5k, 5k–50k, 50k–150k, and 150k+."
@@ -891,10 +980,16 @@ struct HowInsightsAreCountedSheet: View {
             symbol: "clock.arrow.circlepath",
             paragraphs: [
                 "Time of Day: Each sitting’s reading time spread across the local hours it covered, highlighting late-night reading between 1:00 and 5:00.",
-                "Reading Days: Calendar shaded in four steps using the quartiles of your reading days over the last 12 months (or fixed steps under 20 reading days).",
-                "Sittings: Distribution by length (< 10 m, 10–30 m, 30–60 m, 1–2 h, 2 h +), typical sitting, average chapters entered per sitting, and share ending at a chapter end. Skimmed and Peeked at the Ending appear after 20 measured chapters of pace history.",
+                "Reading Days: Calendar shaded in four steps using the quartiles of your reading days over the last 12 months "
+                    + "(or fixed steps under 20 reading days). “Now” is the run of reading days up to today, "
+                    + "or up to yesterday while today has none yet.",
+                "Sittings: Distribution by length (< 10 m, 10–30 m, 30–60 m, 1–2 h, 2 h +), typical sitting, "
+                    + "median chapters entered per sitting, and share ending at a chapter end. "
+                    + "Skimmed and Peeked at the Ending appear after 20 measured chapters of pace history.",
                 "From Saved to Finished: Median days from saved to first sitting (works first opened in the period) and from first sitting to first finish (complete works finished in the period).",
-                "Rereads, Fandom Timeline and Stopped Reading: Rereads show share of reading time on already-finished works and top works by finishing sittings. Fandom Timeline leaves months under 5,000 words blank. Stopped Reading lists tags carried by at least 5 opened works at twice your overall stopped share."
+                "Rereads, Fandom Timeline and Stopped Reading: Rereads show share of reading time on already-finished works "
+                    + "and top works by finishing sittings. Fandom Timeline leaves months under 5,000 words blank. "
+                    + "Stopped Reading lists tags carried by at least 5 opened works at twice your overall stopped share."
             ]
         ),
         MetricRuleSection(
@@ -904,7 +999,9 @@ struct HowInsightsAreCountedSheet: View {
                 "Unread and Added vs Read: Never-opened saved works (not deleted or stopped). Months to clear divides unread words by your daily pace over the last 90 days (shown as a range from 7 reading days, and one figure from 30).",
                 "Where Everything Stands: Every library work lands in exactly one status, checked in order: Stopped, On Hold, Letting Chapters Stack, Finished, Caught Up, Reading, and Saved for Later.",
                 "Still reading?: Asks about a work partway through with unread posted chapters after your untouched threshold. A work is never marked stopped by itself.",
-                "Works in Progress and No Longer on AO3: WIPs are grouped as Active (within 6 months), Quiet (6–12 months), or Dormant (over a year). No Longer on AO3 counts confirmed last-copy and gone works only.",
+                "Works in Progress and No Longer on AO3: WIPs are grouped as Active (within 6 months), Quiet (6–12 months), "
+                    + "or Dormant (over a year); a WIP never refreshed from AO3 has no date and is shown as not checked. "
+                    + "No Longer on AO3 counts confirmed last-copy and gone works only.",
                 "On Finished Works, Series and Authors: Kudos left is a lower bound (browser kudos are unseen until refreshed). Series uses fetched AO3 series part counts. Authors counts AO3 author accounts, not pseuds, and leaves out orphan_account and anonymous works.",
                 "How Finished Works Arrived and Found Early: Tracks where finished works came from (with each source’s finish rate) and finished works saved with under 500 kudos whose kudos have at least tripled since recording began."
             ]

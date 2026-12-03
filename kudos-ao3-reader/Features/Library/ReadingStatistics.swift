@@ -229,11 +229,13 @@ struct HomeReadingStats: Equatable, Sendable {
     /// Every work in Recently Deleted, and the adult-rated ones among them. A
     /// soft-deleted work still exists, so it follows its current rating like a live
     /// one; only hard-deleted works fall back to a sitting's recorded rating.
-    nonisolated static func softDeletedWorkIDs(in context: ModelContext) -> (all: Set<UUID>, adult: Set<UUID>) {
+    nonisolated static func softDeletedWorkIDs(in context: ModelContext) -> InsightsSoftDeletedWorks {
         let deleted = (try? context.fetch(
             FetchDescriptor<SavedWork>(predicate: #Predicate { $0.isPendingDeletion })
         )) ?? []
-        return (Set(deleted.map { $0.id }), Set(deleted.lazy.filter { $0.isAdult }.map { $0.id }))
+        var result = InsightsSoftDeletedWorks()
+        deleted.forEach { result.insert($0) }
+        return result
     }
 
     /// Whether Library's `•••` menu offers "Reading Insights": whenever the user has
@@ -299,6 +301,16 @@ struct HomeReadingStats: Equatable, Sendable {
             )
         case .main, .combined:
             let reading = liveWorks.filter { !hidden.contains($0.id) }
+            var hiddenAO3: Set<Int> = []
+            var hiddenParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
+            for work in liveWorks where hidden.contains(work.id) {
+                if let ao3ID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) {
+                    hiddenAO3.insert(ao3ID)
+                }
+                if let seriesID = work.ao3SeriesID, work.seriesPosition > 0 {
+                    hiddenParts.insert(.init(seriesID: seriesID, position: work.seriesPosition))
+                }
+            }
             return InsightsScopeSelection(
                 libraryWorks: reading.filter { !$0.isQueueOnlyWork },
                 readingWorks: reading,
@@ -308,7 +320,9 @@ struct HomeReadingStats: Equatable, Sendable {
                 hideMature: hideMature,
                 revealed: revealed,
                 hiddenWorkIDs: hidden,
-                liveWorkIDs: liveIDs
+                liveWorkIDs: liveIDs,
+                hiddenAO3WorkIDs: hiddenAO3,
+                hiddenSeriesParts: hiddenParts
             )
         }
     }
@@ -334,6 +348,28 @@ nonisolated enum InsightsScope: Equatable, Sendable {
     case combined
 }
 
+/// Privacy metadata for works in Recently Deleted, without retaining the models.
+nonisolated struct InsightsSoftDeletedWorks {
+    var all: Set<UUID> = []
+    var adult: Set<UUID> = []
+    var ratings: [UUID: String] = [:]
+    var adultAO3WorkIDs: Set<Int> = []
+    var adultSeriesParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
+
+    mutating func insert(_ work: SavedWork) {
+        all.insert(work.id)
+        ratings[work.id] = work.rating
+        guard work.isAdult else { return }
+        adult.insert(work.id)
+        if let ao3ID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) {
+            adultAO3WorkIDs.insert(ao3ID)
+        }
+        if let seriesID = work.ao3SeriesID, work.seriesPosition > 0 {
+            adultSeriesParts.insert(.init(seriesID: seriesID, position: work.seriesPosition))
+        }
+    }
+}
+
 /// The works and sittings one `InsightsScope` counts.
 nonisolated struct InsightsScopeSelection {
     /// Saved-library works (never queue-only): the library-inventory figures (statuses,
@@ -356,6 +392,10 @@ nonisolated struct InsightsScopeSelection {
     /// classified by its current rating, so a sitting's recorded rating never
     /// overrides a re-rating; snapshots only classify works no longer live.
     var liveWorkIDs: Set<UUID> = []
+    /// AO3 work IDs and `(seriesID, position)` pairs of hidden works so Next Part Waiting
+    /// never counts a hidden local sequel via a cached series snapshot.
+    var hiddenAO3WorkIDs: Set<Int> = []
+    var hiddenSeriesParts: Set<ReadingLibraryInsights.SeriesPartKey> = []
 
     /// Filters a set of sessions to this scope. Classifies sessions of deleted and
     /// soft-deleted mature works using `ModelContext` (soft-deleted `SavedWork`s)
@@ -367,7 +407,7 @@ nonisolated struct InsightsScopeSelection {
     func sessions(
         _ all: [ReadingSession],
         in context: ModelContext? = nil,
-        preloadedSoftDeleted: (all: Set<UUID>, adult: Set<UUID>)? = nil
+        preloadedSoftDeleted: InsightsSoftDeletedWorks? = nil
     ) -> [ReadingSession] {
         if scope == .hidden && !revealed { return [] }
         guard hideMature else {
