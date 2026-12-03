@@ -1,0 +1,360 @@
+#if os(iOS)
+
+import Foundation
+import SwiftData
+import SwiftUI
+import Testing
+@testable import Kudos
+
+@MainActor
+final class ConcealedWorkSweepFixture {
+    static let title = "ZZQ Concealed Title 7731"
+    static let summary = "ZZQ Concealed Summary 7732"
+    static let fandom = "ZZQ Concealed Fandom 7733"
+    static let tag = "ZZQ Concealed Tag 7734"
+    static let author = "ZZQ Concealed Author 7735"
+    static let series = "ZZQ Concealed Series 7736"
+    static let chapter = "ZZQ Concealed Chapter 7737"
+    static let rating = "Explicit"
+    // A common prefix detects truncation, and the suffixes detect a line break
+    // or a rendering of just part of one field (for example, a chart label).
+    static let markers = [
+        "ZZQ Concealed", "7731", "7732", "7733", "7734", "7735", "7736", "7737", "58,267", "58267"
+    ]
+
+    let gate = PrivacyGate()
+    let router = AppRouter()
+    let auth: AO3AuthService
+    let inbox: AO3InboxModel
+    let work: SavedWork
+    let remote: AO3WorkSummary
+    let collection = WorkCollection(name: "Privacy sweep collection")
+    let queue = ReadingQueue(name: "Privacy sweep queue")
+    let container: ModelContainer
+    let directory: URL
+    private let defaults: UserDefaults
+    private let defaultsName: String
+    private let hasLocal: Bool
+    private let isLinked: Bool
+    private let epubURL: URL?
+
+    init(screen: ConcealedWorkSweepScreen) throws {
+        let schema = Schema([
+            SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
+            WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
+            SavedSearch.self, QueueSavedSearchLink.self, SyncTombstone.self, ReadingAnnotation.self,
+            ReadingSession.self, ReadingFavorite.self, FandomReadWatermark.self, FollowedTag.self,
+            TagAlias.self, SavedSeries.self
+        ])
+        container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        let id = screen == .studioComment ? 123456 : 9_616_773
+        var summary = AO3WorkSummary.subscription(id: id, title: Self.title, authors: [Self.author])
+        summary.rating = Self.rating
+        summary.summary = Self.summary
+        summary.fandoms = [Self.fandom]
+        summary.tags = [Self.tag]
+        summary.language = "English"
+        summary.chapters = "1/2"
+        summary.words = 58_267
+        summary.kudos = 24
+        summary.hits = 876
+        summary.dateUpdated = "2025-10-28"
+        summary.seriesTitle = Self.series
+        summary.seriesPosition = 2
+        remote = summary
+        hasLocal = screen.origin != .remote
+        isLinked = screen.origin == .linked
+        work = SavedWork(
+            title: Self.title, author: Self.author, summary: Self.summary,
+            sourceURL: isLinked ? summary.workURL.absoluteString : ""
+        )
+        let sessionID = UUID().uuidString
+        defaultsName = "ConcealedWorkSweepTests.\(sessionID)"
+        guard let defaults = UserDefaults(suiteName: defaultsName) else { throw FixtureError.defaults }
+        self.defaults = defaults
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(sessionID, isDirectory: true)
+        epubURL = screen.needsReader || screen == .export || screen == .exportShare ? work.fileURL : nil
+
+        auth = Self.makeAuth()
+        inbox = try Self.makeInbox(screen: screen, summary: summary)
+        defaults.set(true, forKey: "hideMatureContent")
+        defaults.set(MaturePrivacyMode.obscure.rawValue, forKey: "matureContentMode")
+        work.ao3WorkID = isLinked ? id : nil
+        work.rating = Self.rating
+        work.workFandoms = [Self.fandom]
+        work.workFreeforms = [Self.tag]
+        work.workTags = [Self.fandom, Self.tag]
+        work.workTagsFetched = true
+        // Render the cached work. Opening a fixture must never fetch metadata from AO3.
+        work.lastTagRefreshAttemptAt = .now
+        work.language = summary.language
+        work.chapters = summary.chapters
+        work.wordCount = summary.words ?? 0
+        work.seriesTitle = Self.series
+        work.seriesPosition = 2
+        work.chapterWordCounts = [work.wordCount]
+        work.isSaved = true
+        work.isFavorite = true
+        work.lastReadDate = .now
+        work.readiumLocator = """
+        {"href":"OEBPS/chapter-1.xhtml","type":"application/xhtml+xml",
+        "title":"\(Self.chapter)","locations":{"totalProgression":0.25}}
+        """
+        if screen == .recentlyDeleted {
+            work.isPendingDeletion = true
+            work.deletedAt = .now
+            work.permanentDeletionScheduledAt = .now.addingTimeInterval(86_400)
+        }
+        let context = container.mainContext
+        if hasLocal {
+            context.insert(work)
+            context.insert(collection)
+            collection.works = [work]
+            context.insert(queue)
+            let membership = ReadingQueueMembership(
+                queue: queue, work: work, state: screen == .queueSortNew ? .new : .inLine
+            )
+            context.insert(membership)
+            WorkSearchIndex.reindex(work)
+            if screen == .history || screen == .insights {
+                context.insert(ReadingSession(
+                    workID: work.id, workTitle: Self.title,
+                    startedAt: .now.addingTimeInterval(-300), endedAt: .now, durationSeconds: 300,
+                    chapterTitle: Self.chapter, endingProgress: 0.25, wordCount: work.wordCount
+                ))
+            }
+        }
+        try context.save()
+
+        if let epubURL {
+            let data = try EPUBBuilder.archive(
+                metadata: .init(
+                    title: Self.title, author: Self.author, summary: Self.summary,
+                    sourceURL: work.sourceURL, subjects: work.workTags
+                ),
+                chapters: [.init(title: Self.chapter, bodyXHTML: "<h1>\(Self.chapter)</h1><p>\(Self.summary)</p>")]
+            )
+            try FileManager.default.createDirectory(
+                at: epubURL.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try data.write(to: epubURL, options: .atomic)
+        }
+    }
+
+    private static func makeAuth() -> AO3AuthService {
+        let username = "privacy-sweep-fixture"
+        let session = AO3Session(username: username, cookies: [
+            // The signed-in Comments path requires an authenticated request.
+            // This cookie lets sign-in complete but cannot authorize a work URL.
+            AO3StoredCookie(name: AO3RequestDefaults.sessionCookieName, value: "stub", path: "/privacy-sweep-fixture")
+        ])
+        return AO3AuthService(
+            vault: MemoryAO3SessionVault(),
+            loginPerformer: MockAO3LoginPerformer(result: .success(session)),
+            cookieManager: MockAO3CookieManager(),
+            sessionHintStore: MemoryAO3SessionHintStore(),
+            removalTracker: MemoryAO3SessionRemovalTracker()
+        )
+    }
+
+    private static func makeInbox(
+        screen: ConcealedWorkSweepScreen, summary: AO3WorkSummary
+    ) throws -> AO3InboxModel {
+        if screen == .studioComment {
+            let url = try #require(Bundle(for: BundleAnchor.self).url(
+                forResource: "ao3_inbox_manage", withExtension: "html"
+            ))
+            let html = try String(contentsOf: url, encoding: .utf8)
+                .replacingOccurrences(of: "My Great Fic", with: Self.title)
+            let workContext = AO3CommentsWorkContext(remote: summary)
+            return AO3InboxModel(
+                workContextLoader: { _, _ in workContext },
+                pageLoader: { _, _, _, _, _ in .init(html: html, isStale: false) }
+            )
+        } else {
+            return AO3InboxModel()
+        }
+
+    }
+
+    var target: WorkPrivacyTarget {
+        .work(CanonicalWork(local: hasLocal ? work : nil, remote: isLinked || !hasLocal ? remote : nil))
+    }
+
+    var twin: AO3WorkSummary? { isLinked ? remote : nil }
+
+    func prepare(_ screen: ConcealedWorkSweepScreen) async throws {
+        switch screen {
+        case .comments, .commentsSheet, .commentsChapterPicker, .studioComment:
+            await auth.login(username: "privacy-sweep-fixture", password: "fixture")
+            try #require(auth.isLoggedIn)
+            #expect((try? auth.authenticatedRequest(for: remote.workURL)) == nil)
+            if screen == .studioComment {
+                await inbox.refresh(auth: auth)
+                try #require(inbox.items.contains { $0.id == 9001 && $0.workID == remote.id })
+            }
+        default: break
+        }
+    }
+
+    func reveal() {
+        target.reveal(using: gate)
+    }
+
+    func cleanUp() {
+        defaults.removePersistentDomain(forName: defaultsName)
+        if let epubURL { try? FileManager.default.removeItem(at: epubURL) }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func root(for screen: ConcealedWorkSweepScreen) -> AnyView {
+        let content = screen.makeView(fixture: self)
+        let presentation = screen.isSheet
+            ? AnyView(Color.clear.sheet(isPresented: .constant(true)) { content })
+            : content
+        return AnyView(presentation
+            .environment(router)
+            .environment(gate)
+            .environment(ThemeManager())
+            .environment(auth)
+            .environment(inbox)
+            .environment(DownloadQueue())
+            .environment(ActionToastCenter())
+            .environment(ReaderSpeechController())
+            .environment(SubscriptionScanService(store: .init(directoryURL: directory, authenticationScope: "fixture")))
+            .environment(FollowedTagUpdateStore(directory: nil))
+            .environment(MailSubscriptionDriver(
+                credentialsVault: KeychainMailCredentialsVault(service: defaultsName),
+                store: FileSubscriptionUpdateStore(directoryURL: directory)
+            ))
+            .modelContainer(container)
+            .defaultAppStorage(defaults)
+            .preferredColorScheme(.light))
+    }
+
+    var commentsContext: AO3CommentsWorkContext { .init(remote: remote) }
+
+    var workForm: AO3WorkForm {
+        AO3WorkForm(
+            kind: .edit, workID: remote.id, actionURL: remote.workURL, httpMethodOverride: "patch",
+            csrfToken: "privacy-test", isDraft: false, isPosted: true,
+            title: Self.title, rating: Self.rating, fandoms: [Self.fandom],
+            additionalTags: [Self.tag], summary: Self.summary
+        )
+    }
+
+    var chapterForm: AO3ChapterForm {
+        AO3ChapterForm(
+            workID: remote.id, chapterID: remote.id + 1, actionURL: remote.workURL,
+            httpMethodOverride: "patch", csrfToken: "privacy-test", title: Self.chapter,
+            summary: Self.summary, content: Self.summary
+        )
+    }
+
+    var seriesRow: AO3SeriesWorkRow {
+        .init(
+            workID: remote.id, serialWorkID: remote.id + 2, title: Self.title,
+            position: 2, words: remote.words, dateText: remote.dateUpdated,
+            rating: Self.rating, sourceWorkID: remote.id
+        )
+    }
+
+    var tagsForm: AO3EditTagsForm {
+        .init(
+            workID: remote.id, actionURL: remote.workURL, httpMethodOverride: "patch",
+            csrfToken: "privacy-test", tags: workForm.tagSet
+        )
+    }
+
+    var update: SubscriptionUpdate {
+        .init(
+            uid: 1, workID: UInt64(remote.id), chapterID: UInt64(remote.id + 1), chapterNumber: 1,
+            isNewWork: false, isContested: false, isAnchoredToWork: true,
+            workTitle: Self.title, author: Self.author, at: .now, source: .work, rating: Self.rating
+        )
+    }
+
+    var comment: AO3Comment {
+        .init(id: 1, author: Self.author, isGuest: false, chapterLabel: Self.chapter, bodyText: Self.summary)
+    }
+
+    func commentThread() -> some View {
+        let model = CommentsModel(
+            workID: remote.id, workContext: commentsContext,
+            pageLoader: { [comment] _, _, _, _ in .init(comments: [comment]) }
+        )
+        return CommentThreadScreen(
+            rootID: comment.id, model: model, privacyTarget: { self.target },
+            handlers: .noop, onFocusOutsideSubtree: { _ in }
+        )
+        .task { await model.loadInitial(auth: self.auth) }
+    }
+
+    func commentComposer() -> some View {
+        let model = CommentsModel(workID: remote.id, workContext: commentsContext)
+        model.composerText = Self.summary
+        return CommentComposerSheet(model: model, privacyTarget: { self.target })
+    }
+
+    func bookmarkComposer() -> AnyView {
+        let actions = AO3WorkActionsModel()
+        actions.startBookmark(workID: remote.id, auth: auth)
+        return AnyView(Color.clear.ao3WorkActions(
+            actions, workID: remote.id, auth: auth, privacyTarget: target,
+            bookmarkContext: BrowseBoardWorkContext(
+                title: remote.title, kicker: Self.fandom, fandoms: remote.fandoms, metadata: remote.authorText
+            )
+        ))
+    }
+
+    func studioFiles() -> some View {
+        let item = StudioWorkItem(
+            id: "privacy-sweep", localWork: nil, localChapters: [], storyNotes: [], chapterExcerpts: [:],
+            ao3PostedWork: remote, ao3DraftWork: nil, ao3DraftDaysLeft: nil
+        )
+        return StudioWorkFilesView(work: item, store: WritingDocumentStore(root: directory))
+    }
+
+    func studioEditor() -> some View {
+        ChapterEditorScreen(
+            workTitle: Self.title, chapterNumber: 1, chapterTitle: .constant(Self.chapter),
+            summary: .constant(Self.summary), notesBefore: .constant(""), notesAfter: .constant(""),
+            content: .constant(Self.summary), recoveryTarget: "privacy-sweep-\(directory.lastPathComponent)",
+            ao3Actions: .init(ao3WorkID: remote.id, ao3ChapterID: remote.id + 1, isPosted: true, workRating: Self.rating),
+            manuscriptRating: Self.rating, documentStore: WritingDocumentStore(root: directory)
+        )
+    }
+
+    private var preview: AO3PreviewHTML {
+        .init(
+            html: "", workID: remote.id, chapterID: remote.id + 1, csrfToken: nil, notice: nil,
+            blocks: [.heading(Self.summary)]
+        )
+    }
+
+    func studioPostChapter(showsPreview: Bool) -> some View {
+        StudioPostChapterSheet(
+            workID: remote.id, chapterID: remote.id + 1, workTitle: Self.title,
+            chapterTitle: .constant(Self.chapter), summary: .constant(Self.summary),
+            notesBefore: .constant(""), notesAfter: .constant(""), content: .constant(Self.summary),
+            chapterForm: chapterForm, workForm: workForm, editingGeneration: auth.sessionGeneration,
+            isLoading: false, preview: showsPreview ? preview : nil
+        )
+    }
+
+    func studioPostDraft(showsPreview: Bool) -> some View {
+        StudioPostNewWorkSheet(
+            existingDraftWorkID: remote.id, workTitle: Self.title, chapterTitle: .constant(Self.chapter),
+            summary: .constant(Self.summary), notesBefore: .constant(""), notesAfter: .constant(""),
+            content: .constant(Self.summary), form: workForm, loadedRating: Self.rating,
+            editingGeneration: auth.sessionGeneration, isLoading: false, preview: showsPreview ? preview : nil
+        )
+    }
+
+    private final class BundleAnchor {}
+    private enum FixtureError: Error { case defaults }
+}
+
+#endif

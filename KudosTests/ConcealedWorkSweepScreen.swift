@@ -1,0 +1,240 @@
+#if os(iOS)
+
+import SwiftUI
+@testable import Kudos
+
+/// Production roots for the work routes in DemoLibrary and the presentations in
+/// T-600. Load fixture data directly so these arguments work in a plain test host.
+enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
+    case home, library, readingNow, history, favorites, recentlyDeleted
+    case queue, queueSortNew, collection, collectionReorder, insights
+    case localSearch, remoteResultsRow, remoteCover, waiting, newToYou
+    case localDetails, pairedDetails, remoteDetails, linkedWork, myCopy
+    case reader, linkedReader, restoreReader, remoteReader
+    case readerContents, readerDisplay, readerFind
+    case comments, commentsSheet, commentsChapterPicker, commentThread, commentComposer, commentFormatting
+    case addToQueue, addToCollection, downloadedDate, export, exportShare, stoppedReading, readerResponse
+    case bookmarkComposer
+    case workEdit, chapterList, chapterEdit, editTags, editTagValues, orphan
+    case seriesReorder, seriesRemove
+    case studioDetails, studioFiles, studioStoryNote, studioEditor, studioNotes, studioComment
+    case studioPostChapter, studioPostDraft, studioChapterPreview, studioDraftPreview
+
+    enum Origin { case local, linked, remote }
+
+    var origin: Origin {
+        switch self {
+        case .remoteDetails, .remoteResultsRow, .remoteCover, .newToYou, .waiting,
+             .readerResponse, .comments, .commentsSheet, .commentsChapterPicker, .commentThread,
+             .commentComposer, .commentFormatting,
+             .bookmarkComposer, .studioComment:
+            .remote
+        case .pairedDetails, .linkedWork, .linkedReader, .remoteReader, .workEdit, .chapterList,
+             .chapterEdit, .editTags, .editTagValues, .orphan, .seriesReorder, .seriesRemove, .studioDetails,
+             .studioFiles, .studioStoryNote, .studioEditor, .studioNotes, .studioPostChapter, .studioPostDraft,
+             .studioChapterPreview, .studioDraftPreview:
+            .linked
+        default:
+            .local
+        }
+    }
+
+    var needsReader: Bool {
+        switch self {
+        case .reader, .linkedReader, .remoteReader, .readerContents, .readerDisplay, .readerFind: true
+        default: false
+        }
+    }
+
+    var isSheet: Bool {
+        switch self {
+        case .linkedWork, .commentsSheet, .commentComposer, .commentFormatting, .collectionReorder, .queueSortNew,
+             .addToQueue, .addToCollection, .downloadedDate, .export, .exportShare, .stoppedReading, .readerResponse,
+             .orphan, .studioPostChapter, .studioPostDraft, .studioChapterPreview, .studioDraftPreview:
+            true
+        default:
+            false
+        }
+    }
+
+    var hasCoverPlaceholder: Bool {
+        switch self {
+        case .home, .library, .readingNow, .history, .favorites, .recentlyDeleted, .queue, .queueSortNew,
+             .collection, .localSearch, .remoteResultsRow, .remoteCover, .waiting, .newToYou, .insights: false
+        default: true
+        }
+    }
+
+    @MainActor
+    var revealedText: String {
+        switch self {
+        case .reader, .linkedReader, .remoteReader, .commentThread, .chapterEdit, .studioEditor:
+            ConcealedWorkSweepFixture.chapter
+        case .restoreReader: "Couldn't Open Reader"
+        case .readerDisplay: "Themes & Settings"
+        case .readerFind: "Find in Work"
+        case .export: "Include Cover"
+        case .addToCollection: "Add to Collection"
+        case .addToQueue: "Add to Queue"
+        case .editTags: "Edit Tags"
+        case .workEdit: "Edit Work"
+        case .orphan: "Orphan"
+        case .insights: "Reading Insights"
+        case .studioPostChapter: "Post Chapter"
+        case .studioPostDraft: "Post a New Work"
+        case .commentComposer: ConcealedWorkSweepFixture.summary
+        case .commentFormatting: "Formatting"
+        case .commentsChapterPicker: "Browse Comments by Chapter"
+        case .myCopy: "Private to this device"
+        case .exportShare: ConcealedWorkSweepFixture.title
+        case .studioNotes: "Story Notes"
+        case .studioStoryNote: "New Story Note"
+        case .editTagValues: ConcealedWorkSweepFixture.fandom
+        case .studioChapterPreview, .studioDraftPreview: ConcealedWorkSweepFixture.summary
+        default: ConcealedWorkSweepFixture.title
+        }
+    }
+
+    var controls: [String] {
+        switch self {
+        case .commentsChapterPicker: ["Browse comments by chapter"]
+        case .commentFormatting: ["More formatting"]
+        case .myCopy: ["My copy", "Storage and History"]
+        case .exportShare: ["Export"]
+        case .studioNotes: ["Notes"]
+        case .studioStoryNote: ["New story note for"]
+        case .editTagValues: ["Add Fandoms"]
+        default: []
+        }
+    }
+
+    @MainActor
+    // A case-to-view table. Each switch branch instantiates one production entry point.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    func makeView(fixture: ConcealedWorkSweepFixture) -> AnyView {
+        switch self {
+        case .home:
+            AnyView(HomeView())
+        case .library:
+            AnyView(LibraryView())
+        case .readingNow:
+            push(LibrarySectionListView(kind: .readingNow))
+        case .history:
+            push(LibrarySectionListView(kind: .history))
+        case .favorites:
+            push(LibrarySectionListView(kind: .favorites))
+        case .recentlyDeleted:
+            push(RecentlyDeletedView())
+        case .queue:
+            AnyView(ReadingQueueDetailView(queue: fixture.queue))
+        case .queueSortNew:
+            AnyView(QueueSortNewView(
+                queue: fixture.queue,
+                request: .init(queueID: fixture.queue.id, membershipIDs: fixture.queue.memberships.map(\.id))
+            ))
+        case .collection:
+            push(CollectionDetailView(collection: fixture.collection))
+        case .insights:
+            push(ReadingInsightsView(libraryWorks: [fixture.work]))
+        case .collectionReorder:
+            AnyView(CollectionReorderSheet(collection: fixture.collection, works: [fixture.work]))
+        case .localSearch:
+            push(SearchLocalResultsList(
+                query: "privacy fixture", matches: .init(works: [fixture.work]), works: [fixture.work],
+                isSelecting: .constant(false), selection: .constant([]), onSearchAO3: {}, onSearchFandom: { _ in }
+            ))
+        case .remoteResultsRow:
+            push(List { EnrichingAO3WorkRow(work: fixture.remote) })
+        case .remoteCover:
+            push(CanonicalWorkCoverCard(entry: CanonicalWork(local: nil, remote: fixture.remote)))
+        case .waiting:
+            push(WaitingListView(updates: [fixture.update], mailSince: nil, unverifiedCount: 0))
+        case .newToYou:
+            push(NewToYouCardsView(cards: [.init(preview: fixture.remote, source: .author("Privacy test source"))]))
+        case .localDetails, .pairedDetails, .myCopy:
+            push(LocalWorkDestinationView(destination: .detail(fixture.work, remote: fixture.twin)))
+        case .remoteDetails:
+            push(WorkDetailView(remote: fixture.remote))
+        case .linkedWork:
+            AnyView(LinkedWorkLandingView(workID: fixture.remote.id))
+        case .reader, .linkedReader, .restoreReader:
+            push(LocalWorkDestinationView(destination: .reader(fixture.work, remote: fixture.twin)))
+        case .remoteReader:
+            push(RemoteWorkReaderDestination(summary: fixture.remote))
+        case .readerContents:
+            readerPanel(.readerChapters, fixture: fixture)
+        case .readerDisplay:
+            readerPanel(.readerDisplay, fixture: fixture)
+        case .readerFind:
+            readerPanel(.readerFind, fixture: fixture)
+        case .comments, .commentsSheet, .commentsChapterPicker:
+            push(CommentsView(
+                workID: fixture.remote.id, context: fixture.commentsContext,
+                isModal: self == .commentsSheet
+            ))
+        case .commentThread:
+            push(fixture.commentThread())
+        case .commentComposer, .commentFormatting:
+            AnyView(fixture.commentComposer())
+        case .addToQueue:
+            AnyView(AddToQueueView(work: fixture.work))
+        case .addToCollection:
+            AnyView(AddToCollectionView(work: fixture.work))
+        case .downloadedDate:
+            AnyView(DownloadedDateEditor(work: fixture.work))
+        case .export, .exportShare:
+            AnyView(WorkEPUBExportSheet(works: [fixture.work]))
+        case .stoppedReading:
+            AnyView(InsightsStoppedSheet(work: fixture.work, discreetMode: false, discreetMasker: .empty, onChanged: {}))
+        case .readerResponse:
+            AnyView(QualityResponseSheet(work: fixture.remote))
+        case .bookmarkComposer:
+            fixture.bookmarkComposer()
+        case .workEdit:
+            push(WorkEditView(form: fixture.workForm))
+        case .chapterList:
+            push(WritingChaptersView(workID: fixture.remote.id, workTitle: fixture.remote.title, workRating: fixture.remote.rating))
+        case .chapterEdit:
+            push(AddChapterView(form: fixture.chapterForm, workTitle: fixture.remote.title, workRating: fixture.remote.rating))
+        case .editTags, .editTagValues:
+            push(EditTagsView(form: fixture.tagsForm, workTitle: fixture.remote.title))
+        case .orphan:
+            AnyView(OrphanSheet(target: .work(fixture.remote.id), fallbackTitles: [fixture.remote.title],
+                                workRating: fixture.remote.rating, onOrphaned: { _ in }))
+        case .seriesReorder:
+            push(SeriesReorderView(seriesID: 42, seriesTitle: "Fixture series", rows: [fixture.seriesRow]))
+        case .seriesRemove:
+            push(SeriesRemoveWorksView(
+                seriesID: 42, seriesTitle: "Fixture series", rows: [fixture.seriesRow], onChanged: { _ in }
+            ))
+        case .studioComment:
+            push(StudioCommentsThreadView(commentID: 9001, model: StudioCommentsModel()))
+        case .studioDetails:
+            push(StudioWorkDetailsView(form: fixture.workForm))
+        case .studioFiles, .studioStoryNote:
+            push(fixture.studioFiles())
+        case .studioEditor, .studioNotes:
+            push(fixture.studioEditor())
+        case .studioPostChapter, .studioChapterPreview:
+            AnyView(fixture.studioPostChapter(showsPreview: self == .studioChapterPreview))
+        case .studioPostDraft, .studioDraftPreview:
+            AnyView(fixture.studioPostDraft(showsPreview: self == .studioDraftPreview))
+        }
+    }
+
+    @MainActor
+    private func readerPanel(_ panel: AppRouter.Panel, fixture: ConcealedWorkSweepFixture) -> AnyView {
+        // Mount the actual presenter so a mounted reader's panel has to conceal
+        // itself. BookReaderView would conceal the whole presenter and could
+        // hide a regression in the panel's own privacy boundary.
+        fixture.router.panel = panel
+        return push(ReadiumReaderView(work: fixture.work))
+    }
+
+    @MainActor
+    private func push(_ content: some View) -> AnyView {
+        AnyView(NavigationStack { content })
+    }
+}
+
+#endif
