@@ -21,10 +21,11 @@ struct ReaderThemeTests {
     }
 
     /// Dark's app background must no longer be the system's near-black default —
-    /// it should be the reader's lighter background instead.
+    /// it should be the reader's lighter background instead, and match `backgroundHex`.
     @Test func darkAppBackgroundIsLighterThanOLEDBlack() {
         #expect(ReaderTheme.dark.appBaseBackground != .black)
-        #expect(ReaderTheme.dark.backgroundHex == "#16161A")
+        #expect(ReaderTheme.dark.backgroundHex == "#16161B")
+        #expect(ReaderTheme.dark.backgroundColor.hexString == ReaderTheme.dark.backgroundHex)
     }
 
     /// Cards/rows must stay visually distinct from their backdrop in both dark

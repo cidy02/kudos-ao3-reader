@@ -143,7 +143,7 @@ extension WorkDetailView {
             libraryActivitySection(for: work)
             // Origin and conversion are facts about the local file, and 1a puts
             // everything local behind this sheet rather than on the page.
-            WorkProvenanceSections(work: work)
+            WorkProvenanceSections(work: work, remote: privacyRemote)
         } else {
             Section {
                 Text(BrowseBoardCopy.unsavedCopy)
@@ -519,11 +519,15 @@ struct DownloadedDateEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     let work: SavedWork
+    let remote: AO3WorkSummary?
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
     @State private var date: Date
     private let importFormat: String?
 
-    init(work: SavedWork) {
+    init(work: SavedWork, remote: AO3WorkSummary? = nil) {
         self.work = work
+        self.remote = remote
         _date = State(initialValue: work.downloadedAt ?? work.dateAdded)
         importFormat = work.origin.supportsLiveLookup ? nil : WorkRedownloadability.importFormatDisplayName(for: work.id)
     }
@@ -561,6 +565,7 @@ struct DownloadedDateEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
+                        guard privacy.allows(privacyTarget) else { return }
                         work.downloadedAt = date
                         work.markModified()
                         context.saveBestEffort(reason: "Saving downloaded date failed")
@@ -570,6 +575,7 @@ struct DownloadedDateEditor: View {
                 }
             }
         }
+        .workPrivacyBoundary(privacyTarget)
     }
 
     private var importedKicker: String {

@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Streamlined sheet for posting a new or draft chapter to an already-posted AO3 work
@@ -20,6 +21,16 @@ struct StudioPostChapterSheet: View {
     var openNoteCount: Int = 0
     var onPersistLocalCopy: (() async -> Bool)?
     var onCompleted: (_ isDraft: Bool) -> Void = { _ in }
+
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    /// Until the work's form is in, the editor's boundary around this sheet decides: no "unknown" flash (review 4).
+    private var privacyTarget: WorkPrivacyTarget {
+        guard let workForm else { return .works([]) }
+        let rating = workForm.ratingOptions.first { $0.value == workForm.rating }?.title ?? workForm.rating
+        return .ao3Work(id: workID, rating: rating, in: privacyContext)
+    }
+    var mayActOnWork: Bool { privacy.allows(privacyTarget) }
 
     @Environment(\.dismiss) var dismiss
     @Environment(AO3AuthService.self) var auth
@@ -135,9 +146,6 @@ struct StudioPostChapterSheet: View {
             )) {
                 previewDestination
             }
-            .task(id: "\(auth.sessionGeneration):\(reloadToken)") {
-                await loadForms()
-            }
             .alert("\(postButtonTitle)?", isPresented: $showingPostConfirmation) {
                 Button(postButtonTitle) {
                     Task { await submit(.post) }
@@ -159,6 +167,10 @@ struct StudioPostChapterSheet: View {
             }
         }
         .interactiveDismissDisabled(isSubmitting || isPreviewing)
+        .workPrivacyBoundary(privacyTarget, onConceal: { showingPostConfirmation = false })
+        .task(id: "\(auth.sessionGeneration):\(reloadToken)") {
+            await loadForms()
+        }
         .presentationDragIndicator(.visible)
         #if os(macOS)
         .frame(minWidth: 500, minHeight: 620)
@@ -199,6 +211,7 @@ struct StudioPostChapterSheet: View {
                 ),
                 post: { try await postFromPreview() }
             )
+            .workPrivacyBoundary(privacyTarget)
         }
     }
 

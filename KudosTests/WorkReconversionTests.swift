@@ -204,6 +204,63 @@ struct WorkReconversionTests {
         #expect(message.lowercased().contains("import the file again"))
     }
 
+    @Test func aCancelledRebuildDoesNotReplaceTheInstalledCopy() async throws {
+        let context = try makeContext()
+        let source = try write("Original content.", "txt")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let work = try await UserDocumentImport.perform(source, into: context).outcome.work
+        defer { cleanUp(work) }
+
+        let previousBytes = Data("Installed copy".utf8)
+        try previousBytes.write(to: work.fileURL, options: .atomic)
+        let previousRecord = WorkConversionRecord.read(for: work.id)
+
+        let rebuild = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await WorkReconversion.reconvert(work, in: context)
+        }
+        await #expect(throws: CancellationError.self) { try await rebuild.value }
+        #expect(try Data(contentsOf: work.fileURL) == previousBytes)
+        #expect(WorkConversionRecord.read(for: work.id) == previousRecord)
+
+        // Cancel that lands after detached conversion has started must also stop
+        // before replacing the installed EPUB or writing the conversion record.
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        let inFlightRebuild = Task {
+            try await WorkReconversion.reconvert(work, in: context) { url in
+                markStarted.yield()
+                markStarted.finish()
+                _ = release.wait(timeout: .now() + 5)
+                return try ImportedDocumentConverter.convert(fileAt: url)
+            }
+        }
+        for await _ in started {}
+        inFlightRebuild.cancel()
+        release.signal()
+        await #expect(throws: CancellationError.self) { try await inFlightRebuild.value }
+        #expect(try Data(contentsOf: work.fileURL) == previousBytes)
+        #expect(WorkConversionRecord.read(for: work.id) == previousRecord)
+    }
+
+    @Test func deletionDuringMetadataInspectionDoesNotRecreateTheConversionRecord() async throws {
+        let context = try makeContext()
+        let source = try write("Content to rebuild.", "txt")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let work = try await UserDocumentImport.perform(source, into: context).outcome.work
+        let id = work.id
+
+        await #expect(throws: CancellationError.self) {
+            try await WorkReconversion.reconvert(work, in: context, applyMetadata: { work, context in
+                // The replacement is already installed. Simulate deletion while its metadata is being read.
+                #expect(WorkConversionRecord.read(for: id) != nil)
+                WorkLifecycle.hardDelete(work, in: context)
+            })
+        }
+        #expect(WorkConversionRecord.read(for: id) == nil)
+        #expect(Storage.existingOriginalDocumentURL(for: id) == nil)
+    }
+
     @Test func permanentDeletionRemovesTheConversionRecordToo() async throws {
         let context = try makeContext()
         let source = try write("Prose.", "txt")

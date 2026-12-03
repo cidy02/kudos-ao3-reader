@@ -506,6 +506,7 @@ struct WritingChapterDestination: View {
     let workTitle: String
     var chapterID: Int?
     var chapterCount: Int?
+    var workRating = ""
     var onSaved: () -> Void = {}
     @State private var form: AO3ChapterForm?
     @State private var loadedGeneration: Int?
@@ -515,7 +516,10 @@ struct WritingChapterDestination: View {
     var body: some View {
         Group {
             if let form, loadedGeneration == auth.sessionGeneration {
-                AddChapterView(form: form, workTitle: workTitle, chapterCount: chapterCount, onSaved: onSaved)
+                AddChapterView(
+                    form: form, workTitle: workTitle, chapterCount: chapterCount, workRating: workRating,
+                    onSaved: onSaved
+                )
                     .id(auth.sessionGeneration)
             }
             else { WritingLoaderPage(title: "Edit chapter", message: errorMessage) { retry += 1 } }

@@ -3,7 +3,7 @@
      subscribed (delete-method subscription form) and HAS an existing
      bookmark (edit form: /bookmarks/<id> + _method=put, prefilled values,
      private checked). Drives parseSubscription + parseExistingBookmark. -->
-<html><head><meta name="csrf-token" content="fixture-token" /></head><body>
+<html><head><meta name="csrf-token" content="fixture-token" /></head><body class="logged-in">
 <ul class="work navigation actions">
     <li class="mark">
         <form class="button_to" method="post" action="/works/45053872/mark_for_later"><input type="hidden" name="_method" value="patch" autocomplete="off" /><button type="submit">Mark for Later</button><input type="hidden" name="authenticity_token" value="fixture-token" autocomplete="off" /></form>

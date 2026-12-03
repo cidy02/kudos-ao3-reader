@@ -21,6 +21,8 @@ struct InsightsStoppedSheet: View {
     }
 
     let work: SavedWork
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: nil)) }
     let discreetMode: Bool
     let discreetMasker: InsightsDiscreetMasker
     let onChanged: () -> Void
@@ -275,6 +277,7 @@ struct InsightsStoppedSheet: View {
         } message: {
             Text(saveError ?? "")
         }
+        .workPrivacyBoundary(privacyTarget)
     }
 
     private var workSummaryCard: some View {
@@ -324,6 +327,7 @@ struct InsightsStoppedSheet: View {
     }
 
     private func saveStatus(_ commit: () throws -> Void) {
+        guard privacy.allows(privacyTarget) else { return }
         do {
             try commit()
             onChanged()

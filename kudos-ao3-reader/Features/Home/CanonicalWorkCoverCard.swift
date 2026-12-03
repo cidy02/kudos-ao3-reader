@@ -17,13 +17,13 @@ struct CanonicalWorkCoverCard: View {
             // A blurred cover is its own button: its tap reveals, and it sits in no link.
             SensitiveWorkCoverCard(work: work, progress: work.readingProgress, twin: entry.remote)
         } else if let work = entry.local {
-            NavigationLink(value: LocalWorkDestination.reader(work)) {
+            NavigationLink(value: LocalWorkDestination.reader(work, remote: entry.remote)) {
                 // readingProgress is nil until there's something meaningful to show,
                 // so a freshly-saved work keeps the clean cover.
                 SensitiveWorkCoverCard(work: work, progress: work.readingProgress, twin: entry.remote)
             }
             .buttonStyle(.plain)
-            .localWorkContextMenu(work: work)
+            .localWorkContextMenu(work: work, remote: entry.remote)
         } else if let remote = entry.remote {
             // AO3WorkCoverCard applies the remote context menu itself.
             EnrichingAO3WorkCoverCard(work: remote, showsProvenanceBadge: true)

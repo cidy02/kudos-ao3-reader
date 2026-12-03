@@ -252,6 +252,7 @@ final class RemoteWorkSelectionController {
     struct ToastTarget: Identifiable {
         let id = UUID()
         let work: SavedWork
+        let remote: AO3WorkSummary
         let queue: ReadingQueue
         let membershipID: UUID
         let priorWorkState: PriorWorkState
@@ -266,8 +267,10 @@ final class RemoteWorkSelectionController {
     private(set) var isProcessingBatch = false
     fileprivate var batchTask: Task<Void, Never>?
     fileprivate var resolvedQueueWorks: [SavedWork] = []
+    fileprivate var queueTwins: [AO3WorkSummary] = []
     fileprivate var showingAddToQueue = false
     fileprivate var resolvedCollectionWorks: [SavedWork] = []
+    fileprivate var collectionTwins: [AO3WorkSummary] = []
     fileprivate var showingAddToCollection = false
     fileprivate var batchActionError: String?
     var sourceQueueID: UUID?
@@ -388,7 +391,7 @@ final class RemoteWorkSelectionController {
                 }
                 defaults.set(queue.id.uuidString, forKey: "lastAddedReadingQueueID")
                 present(ToastTarget(
-                    work: work, queue: queue, membershipID: membership.id,
+                    work: work, remote: summary, queue: queue, membershipID: membership.id,
                     priorWorkState: prior, revivedBaseline: baseline, context: context
                 ), enqueueDownload: false, enqueue: enqueue)
                 return
@@ -404,7 +407,7 @@ final class RemoteWorkSelectionController {
             try context.save()
             defaults.set(queue.id.uuidString, forKey: "lastAddedReadingQueueID")
             present(ToastTarget(
-                work: work, queue: queue, membershipID: membership.id,
+                work: work, remote: summary, queue: queue, membershipID: membership.id,
                 priorWorkState: prior, revivedBaseline: baseline, context: context
             ), enqueueDownload: true, enqueue: enqueue)
         } catch {
@@ -509,6 +512,7 @@ final class RemoteWorkSelectionController {
         defer { isProcessingBatch = false }
         batchActionError = await resolveSelectedRemoteWorks(selected, in: context, origin: origin) { works in
             resolvedCollectionWorks = works
+            collectionTwins = selected
             showingAddToCollection = true
         }
     }
@@ -519,6 +523,7 @@ final class RemoteWorkSelectionController {
         defer { isProcessingBatch = false }
         batchActionError = await resolveSelectedRemoteWorks(selected, in: context, origin: origin) { works in
             resolvedQueueWorks = works
+            queueTwins = selected
             showingAddToQueue = true
         }
     }
@@ -750,18 +755,20 @@ extension View {
             .sheet(isPresented: $controller.showingAddToQueue) {
                 AddToQueueView(
                     works: controller.resolvedQueueWorks,
-                    origin: controller.origin ?? ReadingQueueMembershipOrigin(kind: .manual)
+                    origin: controller.origin ?? ReadingQueueMembershipOrigin(kind: .manual),
+                    remoteWorks: controller.queueTwins
                 )
             }
             .sheet(item: $controller.changeTarget) { target in
                 AddToQueueView(
                     work: target.work,
                     movingFrom: target.queue,
-                    origin: controller.origin
+                    origin: controller.origin,
+                    remote: target.remote
                 )
             }
             .sheet(isPresented: $controller.showingAddToCollection) {
-                AddToCollectionView(works: controller.resolvedCollectionWorks)
+                AddToCollectionView(works: controller.resolvedCollectionWorks, remoteWorks: controller.collectionTwins)
             }
             .alert(
                 "Action Failed",

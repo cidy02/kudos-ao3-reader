@@ -111,15 +111,4 @@ enum CommentsHeaderLayout {
         }
         return nil
     }
-
-    /// Whether a mature/explicit work should be concealed under the content privacy setting.
-    static func isWorkConcealed(
-        rating: String,
-        hideMature: Bool,
-        isRevealed: Bool
-    ) -> Bool {
-        guard hideMature else { return false }
-        let isAdult = rating == "Mature" || rating == "Explicit"
-        return isAdult && !isRevealed
-    }
 }

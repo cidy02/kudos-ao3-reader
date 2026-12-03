@@ -224,6 +224,7 @@ final class ReaderSpeechController {
 
     private var publication: Publication?
     private(set) var sessionWorkID: UUID?
+    private(set) var sessionRemoteWork: AO3WorkSummary?
     private(set) var isReaderOpen = false
     private(set) var openReaderWorkID: UUID?
     private var isAuditioning = false
@@ -422,7 +423,8 @@ final class ReaderSpeechController {
         author: String,
         totalPositions: Int,
         sections: [ReaderSection],
-        chapterStartLocators: [Locator?]
+        chapterStartLocators: [Locator?],
+        remote: AO3WorkSummary? = nil
     ) {
         installWorkEPUBChangeObserverIfNeeded()
         let action = ReaderSpeechSessionPolicy.openReader(
@@ -441,6 +443,7 @@ final class ReaderSpeechController {
         self.chapterStartLocators = chapterStartLocators
 
         if action == .reattach {
+            if let remote { sessionRemoteWork = remote }
             // The reopened reader has a new Publication instance. Keep the old
             // one and its synthesizer so the current utterance is uninterrupted;
             // compatible locators are handed to the new navigator on attach.
@@ -468,6 +471,7 @@ final class ReaderSpeechController {
         self.chapterStartLocators = chapterStartLocators
         self.publication = publication
         sessionWorkID = workID
+        sessionRemoteWork = remote
 
         installTTSService(for: preferredEngineKind())
         self.status = .stopped
@@ -1544,6 +1548,7 @@ final class ReaderSpeechController {
         ttsServiceRuntimeConfiguration = nil
         publication = nil
         sessionWorkID = nil
+        sessionRemoteWork = nil
         sections = []
         chapterStartLocators = []
         resumeLocator = nil
