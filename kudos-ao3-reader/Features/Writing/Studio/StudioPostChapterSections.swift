@@ -464,7 +464,7 @@ extension StudioPostChapterSheet {
     }
 
     func submit(_ action: StudioPostChapterSubmissionFlow.Action) async {
-        guard let currentForm = chapterForm,
+        guard mayActOnWork, let currentForm = chapterForm,
               let expectedGen = editingGeneration,
               !isSubmitting,
               !isPreviewing,
@@ -489,6 +489,7 @@ extension StudioPostChapterSheet {
             currentGeneration: { authService.sessionGeneration },
             createChapter: { form, submit in
                 try await AO3RequestCoordinator.shared.withSlot {
+                    guard mayActOnWork else { throw CancellationError() }
                     guard expectedGen == authService.sessionGeneration else {
                         throw AO3WorkWriteError.notSignedIn
                     }
@@ -497,6 +498,7 @@ extension StudioPostChapterSheet {
             },
             updateChapter: { form, submit in
                 try await AO3RequestCoordinator.shared.withSlot {
+                    guard mayActOnWork else { throw CancellationError() }
                     guard expectedGen == authService.sessionGeneration else {
                         throw AO3WorkWriteError.notSignedIn
                     }
@@ -505,6 +507,7 @@ extension StudioPostChapterSheet {
             },
             updateWorkTotals: { workID, total in
                 try await AO3RequestCoordinator.shared.withSlot {
+                    guard mayActOnWork else { throw CancellationError() }
                     guard expectedGen == authService.sessionGeneration else {
                         throw AO3WorkWriteError.notSignedIn
                     }
@@ -566,7 +569,7 @@ extension StudioPostChapterSheet {
     }
 
     private func retryTotalUpdate() async {
-        guard let total = pendingTotalToRetry,
+        guard mayActOnWork, let total = pendingTotalToRetry,
               let expectedGen = editingGeneration,
               !isSubmitting
         else { return }
@@ -581,6 +584,7 @@ extension StudioPostChapterSheet {
                 guard expectedGen == authService.sessionGeneration else {
                     throw AO3WorkWriteError.notSignedIn
                 }
+                guard mayActOnWork else { throw CancellationError() }
                 return try await authService.updateWorkTotals(workID: workID, posted: nil, total: total)
             }
             StudioAO3LoadCache.shared.clear()

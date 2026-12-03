@@ -1,5 +1,6 @@
 import LocalAuthentication
 import OSLog
+import SwiftData
 import SwiftUI
 
 /// How adult or unverified-rating works are presented when content privacy is on.
@@ -20,9 +21,9 @@ enum MaturePrivacyMode: String, CaseIterable, Identifiable {
 /// AO3's own rule (otwarchive `Taggable#adult?` and `ensure_required_tags.rb`): only
 /// General and Teen are not adult; Mature, Explicit and Not Rated are, and so is any
 /// rating this build does not recognize. No rating data at all (`nil`) fails closed.
-/// A blank rating is "not supplied yet" (a sparse AO3 listing, or a local file with no
-/// rating): not adult by itself; `PrivacyGate.isPrivacyUndetermined` keeps a blank remote
-/// work concealed in either mode.
+/// A blank rating is "not supplied yet": not adult by itself, but `PrivacyGate.isPrivacyUndetermined`
+/// covers it in either mode for an AO3 listing and an AO3-backed saved copy alike (a missing rating
+/// is never safe). Only a local file with no AO3 id stays uncovered.
 nonisolated enum MatureContentRating {
     static func isAdult(_ rating: String?) -> Bool {
         guard let rating else { return true }
@@ -89,6 +90,159 @@ extension View {
     }
 }
 
+/// Placeholder shown when a full-screen work surface (reader, work detail, linked-work sheet)
+/// is open for a mature or unrated work while privacy is active.
+struct ConcealedMatureWorkView: View {
+    let reveal: () -> Void
+    var close: (() -> Void)?
+    var isRow = false
+
+    @ViewBuilder
+    var body: some View {
+        if isRow {
+            Button(action: reveal) {
+                HStack {
+                    Text("Hidden mature work")
+                    Spacer()
+                    MatureRevealCapsule()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Reveal hidden mature work")
+        } else {
+            ContentUnavailableView {
+                Label("Hidden mature work", systemImage: "eye.slash")
+            } actions: {
+                Button("Reveal", action: reveal)
+                if let close {
+                    Button("Close", action: close)
+                }
+            }
+            .navigationTitle("")
+        }
+    }
+}
+
+/// The inputs a presentation must retain even when a parent or its originating row
+/// goes away. A membership sheet can have several targets and requires all of them.
+enum WorkPrivacyTarget {
+    case works([CanonicalWork])
+    case seriesRow(AO3SeriesWorkRow, local: SavedWork? = nil)
+
+    static func work(_ work: CanonicalWork) -> Self {
+        .works([work])
+    }
+
+    static func works(_ works: [SavedWork], twins: [AO3WorkSummary]) -> Self {
+        let byID = Dictionary(twins.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return .works(works.map { work in
+            let ao3ID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)
+            return CanonicalWork(local: work, remote: ao3ID.flatMap { byID[$0] })
+        })
+    }
+
+    static func seriesRow(_ row: AO3SeriesWorkRow, in context: ModelContext) -> Self {
+        let local = row.sourceWorkID.flatMap { id in
+            existingWork(forSource: AO3AuthService.workURL(id), in: context)
+        }
+        return .seriesRow(row, local: local?.isPendingDeletion == true ? nil : local)
+    }
+
+    static func ao3Work(id: Int?, rating: String = "", in context: ModelContext) -> Self {
+        guard let id else { return .works([]) }
+        var remote = AO3WorkSummary.subscription(id: id, title: "", authors: [])
+        remote.rating = rating
+        let local = existingWork(forSource: remote.workURL, in: context)
+        return .work(CanonicalWork(local: local?.isPendingDeletion == true ? nil : local, remote: remote))
+    }
+
+    /// A writer's own Studio manuscript, linked to AO3 or not. Owner decision 2026-12-02 (T-600 review 4):
+    /// with no rating known here (signed out, offline, or opened without the AO3 listing) it is treated
+    /// like an unlinked manuscript and not covered, because the Studio list already names it. A known
+    /// rating, from the listing or a library copy, decides as everywhere else.
+    static func ownManuscript(ao3ID: Int?, rating: String?, in context: ModelContext) -> Self {
+        let target = ao3Work(id: ao3ID, rating: rating ?? "", in: context)
+        guard case .works(let works) = target, let work = works.first,
+              PrivacyGate.isBlankRating(rating ?? ""), PrivacyGate.isBlankRating(work.local?.rating ?? "")
+        else { return target }
+        return .works([])
+    }
+
+    func concealedTarget(gate: PrivacyGate, enabled: Bool) -> Self? {
+        switch self {
+        case .works(let works):
+            return works.first { gate.isConcealed($0, enabled: enabled) }.map(Self.work)
+        case .seriesRow(let row, let local):
+            if gate.isConcealed(row, enabled: enabled) { return self }
+            if let local, local.isAdult, gate.isConcealed(local, enabled: enabled) { return self }
+            return nil
+        }
+    }
+
+    func reveal(using gate: PrivacyGate) {
+        switch self {
+        case .works(let works):
+            guard let work = works.first else { return }
+            gate.reveal(work)
+        case .seriesRow(let row, _):
+            gate.reveal(row)
+        }
+    }
+}
+
+/// Used both by the presentation and by callbacks that may execute after it re-locks.
+struct WorkPresentationPrivacy: DynamicProperty {
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var enabled = true
+
+    func concealedTarget(_ target: WorkPrivacyTarget) -> WorkPrivacyTarget? {
+        target.concealedTarget(gate: gate, enabled: enabled)
+    }
+
+    func allows(_ target: WorkPrivacyTarget) -> Bool {
+        concealedTarget(target) == nil
+    }
+
+    func reveal(_ target: WorkPrivacyTarget) {
+        target.reveal(using: gate)
+    }
+}
+
+private struct WorkPrivacyBoundary: ViewModifier {
+    let target: WorkPrivacyTarget
+    var close: (() -> Void)?
+    var onConceal: (() -> Void)?
+    var asRow: Bool
+    @Environment(\.dismiss) private var dismiss
+    private var privacy = WorkPresentationPrivacy()
+
+    func body(content: Content) -> some View {
+        if let concealed = privacy.concealedTarget(target) {
+            ConcealedMatureWorkView(
+                reveal: { privacy.reveal(concealed) },
+                close: close ?? { dismiss() },
+                isRow: asRow
+            )
+            .onAppear { onConceal?() }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Place work-specific content, toolbars and nested presenters inside this boundary.
+    func workPrivacyBoundary(
+        _ target: WorkPrivacyTarget,
+        close: (() -> Void)? = nil,
+        onConceal: (() -> Void)? = nil,
+        asRow: Bool = false
+    ) -> some View {
+        modifier(WorkPrivacyBoundary(target: target, close: close, onConceal: onConceal, asRow: asRow))
+    }
+}
+
 /// Tracks which sensitive works the user has temporarily revealed this session,
 /// and gates reveals behind device biometrics when the user has enabled that.
 @MainActor
@@ -100,6 +254,11 @@ final class PrivacyGate {
     /// When true, every sensitive work is shown until toggled back off.
     private(set) var revealAll = false
     private var signedInAccount: String?
+    private var revealGeneration = 0
+
+    var hasActiveReveals: Bool {
+        revealAll || !revealedIDs.isEmpty || !revealedRemoteIDs.isEmpty || !revealedSerialWorkIDs.isEmpty
+    }
 
     func isRevealed(_ work: SavedWork) -> Bool {
         let remoteID = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)
@@ -108,7 +267,7 @@ final class PrivacyGate {
     }
 
     func isRevealed(_ work: AO3WorkSummary) -> Bool {
-        revealAll || revealedRemoteIDs.contains(work.id)
+        isRevealed(remoteID: work.id)
     }
 
     func isRevealed(remoteID: Int) -> Bool {
@@ -149,7 +308,7 @@ final class PrivacyGate {
         return mode == .obscure && MatureContentRating.isAdult(rating)
     }
 
-    private static func isBlankRating(_ rating: String) -> Bool {
+    nonisolated static func isBlankRating(_ rating: String) -> Bool {
         rating.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -182,7 +341,17 @@ final class PrivacyGate {
         Log.privacy.info("Cleared mature-content reveals after the signed-in account changed")
     }
 
-    private func clearReveals() {
+    /// Re-hides revealed works when Kudos leaves the foreground (lock / app switch).
+    /// Ignores `.inactive` so Face ID prompts and Control Center do not immediately
+    /// re-hide a work.
+    func handleScenePhase(_ phase: ScenePhase) {
+        guard phase == .background else { return }
+        clearReveals()
+        Log.privacy.info("Cleared mature-content reveals when moving to the background")
+    }
+
+    func clearReveals() {
+        revealGeneration += 1
         revealAll = false
         revealedIDs.removeAll()
         revealedRemoteIDs.removeAll()
@@ -200,13 +369,9 @@ final class PrivacyGate {
 
     /// Whether this work is drawn blurred right now (Blur mode only): until it is revealed,
     /// nothing may open it or name it.
-    func isBlurred(
-        _ work: SavedWork, enabled: Bool, mode: MaturePrivacyMode, coversUndeterminedRating: Bool = false
-    ) -> Bool {
-        guard enabled else { return false }
-        let needsCover = (coversUndeterminedRating && Self.isBlankRating(work.rating))
-            || (mode == .obscure && work.isAdult)
-        return needsCover && !isRevealed(work)
+    func isBlurred(_ work: SavedWork, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
+        (enabled && work.isAdult && mode == .obscure && !isRevealed(work))
+            || isPrivacyUndetermined(work, enabled: enabled)
     }
 
     /// An unknown rating is drawn blurred in either mode (we do not know it is safe), and
@@ -220,11 +385,20 @@ final class PrivacyGate {
     /// now: Hide keeps it out of lists, and Blur lets nothing name it until it is revealed.
     /// For anything that cannot draw the blurred card (a picker row, a tile's small cover).
     func isConcealed(_ work: SavedWork, enabled: Bool) -> Bool {
-        enabled && work.isAdult && !isRevealed(work)
+        (enabled && work.isAdult && !isRevealed(work))
+            || isPrivacyUndetermined(work, enabled: enabled)
     }
 
     func isConcealed(_ work: AO3WorkSummary, enabled: Bool) -> Bool {
         (enabled && work.isAdult && !isRevealed(work)) || isPrivacyUndetermined(work, enabled: enabled)
+    }
+
+    /// Locally imported files have no AO3 rating. An AO3-backed copy with an
+    /// empty rating, however, is a sparse record and needs a reveal just like a blurb.
+    private func isPrivacyUndetermined(_ work: SavedWork, enabled: Bool) -> Bool {
+        enabled && Self.isBlankRating(work.rating)
+            && (work.ao3WorkID != nil || WorkTags.ao3WorkID(from: work.sourceURL) != nil)
+            && !isRevealed(work)
     }
 
     /// A sparse AO3 listing has not supplied the rating yet. Keep it anonymous
@@ -243,20 +417,32 @@ final class PrivacyGate {
     /// A sparse remote with no rating defers to a rated local twin instead of blurring it.
     private func remoteDefersToLocal(_ work: CanonicalWork) -> Bool {
         guard let local = work.local, let remote = work.remote else { return false }
-        return !local.rating.isEmpty
-            && remote.rating.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !Self.isBlankRating(local.rating) && Self.isBlankRating(remote.rating)
+    }
+
+    private func localDefersToRemote(_ work: CanonicalWork) -> Bool {
+        guard let local = work.local, let remote = work.remote else { return false }
+        return Self.isBlankRating(local.rating) && !Self.isBlankRating(remote.rating)
     }
 
     func isBlurred(_ work: CanonicalWork, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
-        (work.local.map { isBlurred($0, enabled: enabled, mode: mode) } ?? false)
+        (!localDefersToRemote(work) && (work.local.map { isBlurred($0, enabled: enabled, mode: mode) } ?? false))
             || (!remoteDefersToLocal(work)
                 && (work.remote.map { isBlurred($0, enabled: enabled, mode: mode) } ?? false))
     }
 
     func isConcealed(_ work: CanonicalWork, enabled: Bool) -> Bool {
-        (work.local.map { isConcealed($0, enabled: enabled) } ?? false)
+        (!localDefersToRemote(work) && (work.local.map { isConcealed($0, enabled: enabled) } ?? false))
             || (!remoteDefersToLocal(work)
                 && (work.remote.map { isConcealed($0, enabled: enabled) } ?? false))
+    }
+
+    func reveal(_ work: CanonicalWork) {
+        if let local = work.local {
+            reveal(local, alsoRemoteID: work.remote?.id)
+        } else if let remote = work.remote {
+            reveal(remote)
+        }
     }
 
     /// A series-edit row carries only its blurb's rating and id when matched.
@@ -294,9 +480,13 @@ final class PrivacyGate {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             onSuccess(); return
         }
+        let generation = revealGeneration
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "View mature content") { success, _ in
             if success {
-                Task { @MainActor in onSuccess() }
+                Task { @MainActor in
+                    guard generation == self.revealGeneration else { return }
+                    onSuccess()
+                }
             } else {
                 Log.privacy.notice("Biometric auth failed or was cancelled; mature content stays hidden")
             }
@@ -319,7 +509,6 @@ struct SensitiveWorkRow: View {
     var openMode: LocalWorkRowOpenMode = .detail
     var onSelect: (() -> Void)?
     private var onOpen: (() -> Void)?
-    private var coversUndeterminedRating = false
     var isSelecting: Bool = false
     var isSelected: Bool = false
     var onToggleSelection: (() -> Void)?
@@ -383,8 +572,7 @@ struct SensitiveWorkRow: View {
         queueMenu: QueueItemMenuActions? = nil,
         accessibilityPosition: String? = nil,
         twin: AO3WorkSummary? = nil,
-        onOpen: (() -> Void)? = nil,
-        coversUndeterminedRating: Bool = false
+        onOpen: (() -> Void)? = nil
     ) {
         self.target = .saved(work)
         self.twin = twin
@@ -392,7 +580,6 @@ struct SensitiveWorkRow: View {
         self.openMode = openMode
         self.onSelect = onSelect
         self.onOpen = onOpen
-        self.coversUndeterminedRating = coversUndeterminedRating
         self.isSelecting = isSelecting
         self.isSelected = isSelected
         self.onToggleSelection = onToggleSelection
@@ -462,8 +649,7 @@ struct SensitiveWorkRow: View {
     private var isHidden: Bool {
         switch target {
         case .saved(let work):
-            gate.isHidden(work, enabled: hideMature, mode: mode)
-                || (twin.map { gate.isHidden($0, enabled: hideMature, mode: mode) } ?? false)
+            gate.isHidden(CanonicalWork(local: work, remote: twin), enabled: hideMature, mode: mode)
         case .remote(let work):
             gate.isHidden(work, enabled: hideMature, mode: mode)
         }
@@ -472,8 +658,7 @@ struct SensitiveWorkRow: View {
     private var blurred: Bool {
         switch target {
         case .saved(let work):
-            gate.isBlurred(work, enabled: hideMature, mode: mode, coversUndeterminedRating: coversUndeterminedRating)
-                || (twin.map { gate.isBlurred($0, enabled: hideMature, mode: mode) } ?? false)
+            gate.isBlurred(CanonicalWork(local: work, remote: twin), enabled: hideMature, mode: mode)
         case .remote(let work):
             gate.isBlurred(work, enabled: hideMature, mode: mode)
         }
@@ -668,7 +853,7 @@ struct SensitiveWorkRow: View {
             .padding(contentInsets)
             .contentShape(Rectangle())
             .localWorkContextMenu(
-                work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
+                work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu, remote: twin
             )
             selectingOrNavigating(for: row, title: work.title) {
                 if let onOpen {
@@ -677,19 +862,18 @@ struct SensitiveWorkRow: View {
                         .accessibilityLabel(work.title)
                         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                         .accessibilityAction { onOpen() }
-                } else if usesInlineNavigation {
-                    switch openMode {
-                    case .detail:
-                        NavigationLink(value: work) { row }.buttonStyle(.plain)
-                    case .reader:
-                        NavigationLink(value: LocalWorkDestination.reader(work)) { row }.buttonStyle(.plain)
-                    }
                 } else {
                     switch openMode {
                     case .detail:
-                        row.cardNavigation(to: work, accessibilityLabel: work.title)
+                        if let twin {
+                            localNavigation(row, to: .detail(work, remote: twin), title: work.title)
+                        } else if usesInlineNavigation {
+                            NavigationLink(value: work) { row }.buttonStyle(.plain)
+                        } else {
+                            row.cardNavigation(to: work, accessibilityLabel: work.title)
+                        }
                     case .reader:
-                        row.cardNavigation(to: LocalWorkDestination.reader(work), accessibilityLabel: work.title)
+                        localNavigation(row, to: .reader(work, remote: twin), title: work.title)
                     }
                 }
             }
@@ -723,6 +907,15 @@ struct SensitiveWorkRow: View {
                     row.remoteWorkNavigation(to: work)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func localNavigation(_ row: some View, to destination: LocalWorkDestination, title: String) -> some View {
+        if usesInlineNavigation {
+            NavigationLink(value: destination) { row }.buttonStyle(.plain)
+        } else {
+            row.cardNavigation(to: destination, accessibilityLabel: title)
         }
     }
 
@@ -821,8 +1014,7 @@ struct SensitiveWorkCoverCard: View {
     private var isHidden: Bool {
         switch target {
         case .saved(let work):
-            gate.isHidden(work, enabled: hideMature, mode: mode)
-                || (twin.map { gate.isHidden($0, enabled: hideMature, mode: mode) } ?? false)
+            gate.isHidden(CanonicalWork(local: work, remote: twin), enabled: hideMature, mode: mode)
         case .remote(let work):
             gate.isHidden(work, enabled: hideMature, mode: mode)
         }
@@ -831,8 +1023,7 @@ struct SensitiveWorkCoverCard: View {
     private var blurred: Bool {
         switch target {
         case .saved(let work):
-            gate.isBlurred(work, enabled: hideMature, mode: mode)
-                || (twin.map { gate.isBlurred($0, enabled: hideMature, mode: mode) } ?? false)
+            gate.isBlurred(CanonicalWork(local: work, remote: twin), enabled: hideMature, mode: mode)
         case .remote(let work):
             gate.isBlurred(work, enabled: hideMature, mode: mode)
         }

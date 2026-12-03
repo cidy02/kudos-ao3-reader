@@ -88,6 +88,160 @@ struct WorkReaderPreparationUpdateTests {
         log.removeTemps()
     }
 
+    @Test func updateRecomputesReadiumTotalProgressionForMatchingHref() async throws {
+        let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: unpacked) }
+        let sampleLengths = try EPUBDocument.open(
+            epubURL: try EPUBTests.sampleEPUB,
+            into: unpacked
+        ).spineEntryLengths
+
+        // Archive-relative Readium href ("OEBPS/ch1.xhtml" -> spine 0) with extra locator keys.
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.work.fileURL) }
+        fixture.work.legacyReaderProgress = nil
+        fixture.work.readiumLocator = #"""
+        {"href":"OEBPS/ch1.xhtml","locations":{"position":1,"progression":0.4,"totalProgression":0.85},"text":{"highlight":"passage"},"title":"Chapter One","type":"application/xhtml+xml"}
+        """#.trimmingCharacters(in: .whitespacesAndNewlines)
+        try fixture.context.save()
+
+        let log = DownloadLog()
+        log.make = { try Self.stageSample(into: log) }
+        defer { log.removeTemps() }
+        try await update(fixture.work, in: fixture.context, log: log)
+
+        let expectedFirst = try #require(
+            WorkReadingPosition.publicationProgress(
+                spineIndex: 0,
+                chapterFraction: 0.4,
+                resourceLengths: sampleLengths
+            )
+        )
+        #expect(expectedFirst != 0.85)
+        #expect(SavedWork.totalProgression(in: fixture.work.readiumLocator) == expectedFirst)
+        #expect(fixture.work.publicationProgress == expectedFirst)
+        #expect(fixture.work.legacyReaderProgress == nil)
+        #expect(fixture.work.progressModifiedAt == Self.readDate)
+        #expect(fixture.work.lastReadDate == Self.readDate)
+        #expect(fixture.work.knownChapterCount == 8)
+
+        let parsed = try #require(
+            JSONSerialization.jsonObject(with: Data(fixture.work.readiumLocator.utf8)) as? [String: Any]
+        )
+        let locations = try #require(parsed["locations"] as? [String: Any])
+        let text = try #require(parsed["text"] as? [String: Any])
+        #expect(parsed["href"] as? String == "OEBPS/ch1.xhtml")
+        #expect(parsed["title"] as? String == "Chapter One")
+        #expect(parsed["type"] as? String == "application/xhtml+xml")
+        #expect(text["highlight"] as? String == "passage")
+        #expect(locations["progression"] as? Double == 0.4)
+        #expect(locations["position"] as? Int == 1)
+        #expect(locations["totalProgression"] as? Double == expectedFirst)
+
+        let stored = try refetch(fixture.work.id, in: fixture.container)
+        #expect(SavedWork.totalProgression(in: stored.readiumLocator) == expectedFirst)
+
+        // Basename href ("ch2.xhtml" -> spine 1) maps the same way ReaderSectionBuilder.hrefKey does.
+        let second = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: second.work.fileURL) }
+        second.work.legacyReaderProgress = nil
+        second.work.readiumLocator = #"{"href":"ch2.xhtml","locations":{"progression":0.5,"totalProgression":0.95}}"#
+        try second.context.save()
+        try await update(second.work, in: second.context, log: log)
+
+        let expectedSecond = try #require(
+            WorkReadingPosition.publicationProgress(
+                spineIndex: 1,
+                chapterFraction: 0.5,
+                resourceLengths: sampleLengths
+            )
+        )
+        #expect(expectedSecond != 0.95)
+        #expect(SavedWork.totalProgression(in: second.work.readiumLocator) == expectedSecond)
+        let secondParsed = try #require(
+            JSONSerialization.jsonObject(with: Data(second.work.readiumLocator.utf8)) as? [String: Any]
+        )
+        let secondLocations = try #require(secondParsed["locations"] as? [String: Any])
+        #expect(secondParsed["href"] as? String == "ch2.xhtml")
+        #expect(secondLocations["progression"] as? Double == 0.5)
+    }
+
+    @Test func updateKeepsReadiumTotalProgressionWhenHrefIsMissingFromNewBook() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.work.fileURL) }
+        let missingLocator = #"{"href":"OEBPS/chapter-9.xhtml","locations":{"progression":0.4,"totalProgression":0.62},"type":"application/xhtml+xml"}"#
+        fixture.work.legacyReaderProgress = nil
+        fixture.work.readiumLocator = missingLocator
+        try fixture.context.save()
+
+        let log = DownloadLog()
+        log.make = { try Self.stageSample(into: log) }
+        defer { log.removeTemps() }
+        try await update(fixture.work, in: fixture.context, log: log)
+
+        #expect(fixture.work.readiumLocator == missingLocator)
+        #expect(SavedWork.totalProgression(in: fixture.work.readiumLocator) == 0.62)
+        #expect(fixture.work.publicationProgress == 0.62)
+        #expect(fixture.work.knownChapterCount == 8)
+        #expect(fixture.work.progressModifiedAt == Self.readDate)
+
+        let stored = try refetch(fixture.work.id, in: fixture.container)
+        #expect(stored.readiumLocator == missingLocator)
+    }
+
+    @Test func updateRecomputesLegacyReaderProgressWhenPresent() async throws {
+        let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: unpacked) }
+        let sampleLengths = try EPUBDocument.open(
+            epubURL: try EPUBTests.sampleEPUB,
+            into: unpacked
+        ).spineEntryLengths
+
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.work.fileURL) }
+        fixture.work.lastSpineIndex = 1
+        fixture.work.lastScrollFraction = 0.5
+        fixture.work.legacyReaderProgress = 0.92
+        fixture.work.readiumLocator = ""
+        try fixture.context.save()
+
+        let log = DownloadLog()
+        log.make = { try Self.stageSample(into: log) }
+        defer { log.removeTemps() }
+        try await update(fixture.work, in: fixture.context, log: log)
+
+        let expected = try #require(
+            WorkReadingPosition.publicationProgress(
+                spineIndex: 1,
+                chapterFraction: 0.5,
+                resourceLengths: sampleLengths
+            )
+        )
+        #expect(expected != 0.92)
+        #expect(fixture.work.legacyReaderProgress == expected)
+        #expect(fixture.work.publicationProgress == expected)
+        #expect(fixture.work.lastSpineIndex == 1)
+        #expect(fixture.work.lastScrollFraction == 0.5)
+        #expect(fixture.work.progressModifiedAt == Self.readDate)
+        #expect(fixture.work.knownChapterCount == 8)
+
+        let stored = try refetch(fixture.work.id, in: fixture.container)
+        #expect(stored.legacyReaderProgress == expected)
+
+        // Nil stays nil (never synthesizes 0% on a work without Mac reader progress).
+        let unreadMac = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: unreadMac.work.fileURL) }
+        unreadMac.work.lastSpineIndex = 0
+        unreadMac.work.lastScrollFraction = 0
+        unreadMac.work.legacyReaderProgress = nil
+        unreadMac.work.readiumLocator = ""
+        try unreadMac.context.save()
+        try await update(unreadMac.work, in: unreadMac.context, log: log)
+        #expect(unreadMac.work.legacyReaderProgress == nil)
+    }
+
     @Test func updateOfAnUnqueuedWorkDoesNotStampPreservation() async throws {
         let fixture = try makeFixture(queued: false)
         defer { try? FileManager.default.removeItem(at: fixture.work.fileURL) }
@@ -436,5 +590,17 @@ struct WorkReaderPreparationUpdateTests {
             .appendingPathExtension("epub")
         try Data("not an epub".utf8).write(to: url)
         return log.stage(url)
+    }
+
+    @Test func hrefMatchingKeepsCaseAndOnlyFallsBackOnAUniqueBareName() {
+        let spine = ["OEBPS/Notes/section.xhtml", "OEBPS/Text/section.xhtml", "OEBPS/text/Ch%201.xhtml", "OEBPS/Text/ch2.xhtml"]
+        // Exact archive path, case kept, leading slash and fragment ignored, percent-decoded.
+        #expect(WorkReaderPreparation.spineIndex(forHref: "/OEBPS/Text/section.xhtml#p3", in: spine) == 1)
+        #expect(WorkReaderPreparation.spineIndex(forHref: "OEBPS/text/Ch 1.xhtml", in: spine) == 2)
+        // A full path missing from the new book is left alone rather than matched by name.
+        #expect(WorkReaderPreparation.spineIndex(forHref: "OEBPS/Old/section.xhtml", in: spine) == nil)
+        // A bare name matches only when exactly one spine item has it.
+        #expect(WorkReaderPreparation.spineIndex(forHref: "ch2.xhtml", in: spine) == 3)
+        #expect(WorkReaderPreparation.spineIndex(forHref: "section.xhtml", in: spine) == nil)
     }
 }

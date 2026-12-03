@@ -6,6 +6,12 @@ import UIKit
 /// One sheet serves Work Detail and every selection-mode action bar.
 struct WorkEPUBExportSheet: View {
     let works: [SavedWork]
+    var remote: AO3WorkSummary?
+    private var privacy = WorkPresentationPrivacy()
+
+    private var privacyTarget: WorkPrivacyTarget {
+        .works(works.map { CanonicalWork(local: $0, remote: remote) })
+    }
     @Environment(\.dismiss) private var dismiss
     @Environment(PrivacyGate.self) private var gate
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -79,12 +85,19 @@ struct WorkEPUBExportSheet: View {
             )) { Button("OK") { error = nil } } message: { Text(error ?? "") }
             .sheet(isPresented: $showingShare, onDismiss: cleanUp) {
                 WorkEPUBActivitySheet(files: files, onComplete: cleanUp)
+                    .workPrivacyBoundary(privacyTarget, close: { showingShare = false })
             }
             .onDisappear {
                 exportTask?.cancel()
                 if progress == nil && !showingShare { cleanUp() }
             }
         }
+        .workPrivacyBoundary(privacyTarget, onConceal: {
+            exportTask?.cancel()
+            showingShare = false
+            failures = []
+            cleanUp()
+        })
     }
 
     static func safeFilename(title: String, id: UUID) -> String {
@@ -187,6 +200,7 @@ struct WorkEPUBExportSheet: View {
     }
 
     private func prepare() {
+        guard privacy.allows(privacyTarget) else { return }
         Self.removeStaleExports(in: FileManager.default.temporaryDirectory,
                                 olderThan: Date().addingTimeInterval(-24 * 60 * 60))
         let selected = eligibleWorks
@@ -213,7 +227,7 @@ struct WorkEPUBExportSheet: View {
                 hideMature: { hideMature },
                 onProgress: { progress = $0 }
             )
-            if Task.isCancelled {
+            if Task.isCancelled || !privacy.allows(privacyTarget) {
                 cleanUp()
             } else {
                 failures = outcome.failures

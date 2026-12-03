@@ -186,6 +186,20 @@ struct ReaderBoardCopyTests {
         #expect(ReaderEndCopy.authorNoteHeading == "Author’s note")
         #expect(ReaderEndCopy.kudosButtonTitle(given: false) == "Give Kudos")
         #expect(ReaderEndCopy.kudosButtonTitle(given: true) == "Kudos Given")
+        #expect(ReaderEndCopy.bookmarkButtonTitle(isAO3: true, isBookmarked: false) == "Bookmark")
+        #expect(ReaderEndCopy.bookmarkButtonTitle(isAO3: true, isBookmarked: true) == "Bookmarked")
+        #expect(ReaderEndCopy.bookmarkButtonTitle(isAO3: false, isBookmarked: false) == "Bookmark Page")
+        #expect(ReaderEndCopy.bookmarkButtonTitle(isAO3: false, isBookmarked: true) == "Bookmarked")
+        #expect(ReaderEndCopy.bookmarkAccessibilityLabel(isAO3: true, isBookmarked: false) == "Bookmark on AO3")
+        #expect(ReaderEndCopy.bookmarkAccessibilityLabel(isAO3: true, isBookmarked: true) == "Edit AO3 bookmark")
+        #expect(ReaderEndCopy.bookmarkAccessibilityLabel(isAO3: false, isBookmarked: false) == "Bookmark this page")
+        #expect(ReaderEndCopy.bookmarkAccessibilityLabel(isAO3: false, isBookmarked: true) == "Remove page bookmark")
+
+        #expect(ReaderOpenFailureCopy.heading == "This book won't open")
+        #expect(ReaderOpenFailureCopy.message
+            == "This file couldn't be opened. Your place in the story is safe.")
+        #expect(ReaderOpenFailureCopy.rebuildTitle == "Rebuild from Original")
+        #expect(ReaderOpenFailureCopy.detailsAndReportTitle == "Details · Report a Bug")
 
         // Sizes are a layout choice. What must not drift is markup or a script
         // inside the stylesheet: it is inlined into XHTML, and `<` / `>` / `&`

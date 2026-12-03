@@ -346,8 +346,9 @@ final class AO3WebLoginCoordinator: NSObject, AO3LoginPerforming {
           const logout = document.querySelector(
             'a[href="/users/logout"], form[action="/users/logout"]'
           );
-          const isLoggedIn = !!logout ||
-            !!(document.body && document.body.classList.contains('logged-in'));
+          const bodyClasses = document.body?.classList;
+          const isLoggedIn = !bodyClasses?.contains('logged-out') &&
+            (!!logout || !!bodyClasses?.contains('logged-in'));
           let username = null;
           const links = document.querySelectorAll('#greeting a[href^="/users/"]');
           for (const link of links) {

@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 // MARK: - Edit series (artboard 1br, first screen)
@@ -367,8 +368,7 @@ struct SeriesReorderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var theme
     @Environment(AO3AuthService.self) private var auth
-    @Environment(PrivacyGate.self) private var gate
-    @AppStorage("hideMatureContent") private var hideMature = true
+    @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @ScaledMetric(relativeTo: .subheadline) private var workTitleSize: CGFloat = 14.5
@@ -420,6 +420,7 @@ struct SeriesReorderView: View {
                     let offset = segment.offset
                     let row = segment.element
                     orderRow(row, position: offset + 1)
+                        .workPrivacyBoundary(.seriesRow(row, in: context), asRow: true)
                         .subjectPanelSegmentRow(
                             isFirst: offset == 0,
                             isLast: offset == rows.count - 1,
@@ -456,7 +457,7 @@ struct SeriesReorderView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save") { save() }.disabled(isSaving || rows.count < 2)
+                Button("Save") { save() }.disabled(!Self.canSave(rowCount: rows.count, isSaving: isSaving))
             }
         }
         .onAppear { if openedGeneration == nil { openedGeneration = auth.sessionGeneration } }
@@ -469,40 +470,40 @@ struct SeriesReorderView: View {
         // reorder row: beside it the title was cut ("A Lamp at the Crossi…").
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 12))
-        let concealed = gate.isConcealed(row, enabled: hideMature)
         return layout {
             Text("\(index)")
                 .font(.system(size: positionNumberSize, weight: .semibold, design: .monospaced))
                 .foregroundStyle(accountPalette.accent)
                 .frame(minWidth: 26, alignment: .trailing)
             VStack(alignment: .leading, spacing: 3) {
-                Text(SeriesRemoveWorksView.title(row, concealed: concealed))
+                Text(SeriesRemoveWorksView.title(row))
                     .font(.system(size: workTitleSize, weight: .medium))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                if let metadata = SeriesRemoveWorksView.displayMetadataText(for: row, concealed: concealed) {
+                if let metadata = SeriesRemoveWorksView.displayMetadataText(for: row) {
                     Text(metadata).font(.system(size: footnoteSize)).foregroundStyle(.secondaryInk)
                 }
             }
             Spacer(minLength: 0)
-            if concealed {
-                Button { gate.reveal(row) } label: { MatureRevealCapsule() }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Reveal hidden mature work")
-            }
-            if !concealed, row.isDraft {
+            if row.isDraft {
                 SubjectChip(text: "Draft", style: .neutral, palette: accountPalette)
             }
         }
         .accessibilityElement(children: .combine)
         // Reads what the row shows: "Untitled work" for an empty title, and
         // the Draft chip, which was drawn but never spoken.
-        .accessibilityLabel("\(index). \(SeriesRemoveWorksView.title(row, concealed: concealed))"
-            + (!concealed && row.isDraft ? ", Draft" : "")
-            + (SeriesRemoveWorksView.displayMetadataText(for: row, concealed: concealed).map { ", \($0)" } ?? ""))
+        .accessibilityLabel("\(index). \(SeriesRemoveWorksView.title(row))"
+            + (row.isDraft ? ", Draft" : "")
+            + (SeriesRemoveWorksView.displayMetadataText(for: row).map { ", \($0)" } ?? ""))
+    }
+
+    /// A covered row stays covered but neither stops a drag nor holds up Save: where it sits in the order says
+    /// nothing about it (T-600 review 4).
+    static func canSave(rowCount: Int, isSaving: Bool) -> Bool {
+        !isSaving && rowCount >= 2
     }
 
     private func save() {
-        guard !isSaving, let generation = openedGeneration else { return }
+        guard Self.canSave(rowCount: rows.count, isSaving: isSaving), let generation = openedGeneration else { return }
         isSaving = true
         errorMessage = nil
         let order = rows.map(\.serialWorkID)
@@ -536,8 +537,8 @@ struct SeriesRemoveWorksView: View {
 
     @Environment(ThemeManager.self) private var theme
     @Environment(AO3AuthService.self) private var auth
-    @Environment(PrivacyGate.self) private var gate
-    @AppStorage("hideMatureContent") private var hideMature = true
+    @Environment(\.modelContext) private var context
+    private var privacy = WorkPresentationPrivacy()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @ScaledMetric(relativeTo: .subheadline) private var workTitleSize: CGFloat = 14.5
@@ -576,6 +577,7 @@ struct SeriesRemoveWorksView: View {
             Section {
                 ForEach(PanelSegment.keyed(rows, id: \.id), id: \.key) { segment in
                     row(segment.element)
+                        .workPrivacyBoundary(.seriesRow(segment.element, in: context), asRow: true)
                         .subjectPanelSegmentRow(
                             isFirst: segment.offset == 0, isLast: segment.offset == rows.count - 1, gutter: gutter
                         )
@@ -605,12 +607,15 @@ struct SeriesRemoveWorksView: View {
         .subjectScreenWash(title: "Remove Works", palette: palette)
         .hidesFloatingTabBarInEditor()
         .onAppear { if openedGeneration == nil { openedGeneration = auth.sessionGeneration } }
+        .onChange(of: visibleRemoval != nil) { _, visible in
+            if !visible { removing = nil }
+        }
         // `presenting:` passes the staged row into the action because SwiftUI
         // runs the dismissal setter (`removing = nil`) before the button action.
         .alert(
-            "Remove “\(Self.title(removing, concealed: isConcealed(removing)))” from \(seriesTitle)?",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            presenting: removing
+            "Remove “\(Self.title(visibleRemoval))” from \(seriesTitle)?",
+            isPresented: Binding(get: { visibleRemoval != nil }, set: { if !$0 { removing = nil } }),
+            presenting: visibleRemoval
         ) { target in
             Button("Remove from Series", role: .destructive) {
                 remove(target)
@@ -622,38 +627,35 @@ struct SeriesRemoveWorksView: View {
     }
 
     private func row(_ row: AO3SeriesWorkRow) -> some View {
-        let concealed = isConcealed(row)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 // Whole at the accessibility sizes, as Android's.
-                Text(Self.title(row, concealed: concealed))
+                Text(Self.title(row))
                     .font(.system(size: workTitleSize, weight: .medium))
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                if let metadata = SeriesRemoveWorksView.displayMetadataText(for: row, concealed: concealed) {
+                if let metadata = SeriesRemoveWorksView.displayMetadataText(for: row) {
                     Text(metadata).font(.system(size: footnoteSize)).foregroundStyle(.secondaryInk)
                 }
             }
             Spacer(minLength: 0)
-            if concealed {
-                Button { gate.reveal(row) } label: { MatureRevealCapsule() }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Reveal hidden mature work")
-            }
-            if !concealed, row.isDraft { SubjectChip(text: "Draft", style: .neutral, palette: palette) }
+            if row.isDraft { SubjectChip(text: "Draft", style: .neutral, palette: palette) }
             if rows.count > 1 {
-                Button { removing = row } label: {
+                Button {
+                    if privacy.allows(.seriesRow(row, in: context)) { removing = row }
+                } label: {
                     Image(systemName: "minus.circle.fill").foregroundStyle(.red)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("Remove \(Self.title(row, concealed: concealed)) from the series")
+                .accessibilityLabel("Remove \(Self.title(row)) from the series")
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
     }
 
-    private func isConcealed(_ row: AO3SeriesWorkRow?) -> Bool {
-        row.map { gate.isConcealed($0, enabled: hideMature) } ?? false
+    private var visibleRemoval: AO3SeriesWorkRow? {
+        guard let removing, privacy.allows(.seriesRow(removing, in: context)) else { return nil }
+        return removing
     }
 
     static func title(_ row: AO3SeriesWorkRow?, concealed: Bool = false) -> String {
@@ -663,25 +665,30 @@ struct SeriesRemoveWorksView: View {
     }
 
     private func remove(_ row: AO3SeriesWorkRow) {
-        guard !isRemoving, let generation = openedGeneration else { return }
+        guard privacy.allows(.seriesRow(row, in: context)), rows.count > 1, !isRemoving,
+              let generation = openedGeneration else { return }
         isRemoving = true
         errorMessage = nil
         Task {
             do {
                 let fresh = try await AO3RequestCoordinator.shared.withSlot {
-                    try await auth.removeWorkFromSeries(
+                    guard privacy.allows(.seriesRow(row, in: context)) else { throw CancellationError() }
+                    return try await auth.removeWorkFromSeries(
                         seriesID: seriesID, serialWorkID: row.serialWorkID, expectedGeneration: generation
                     )
                 }
                 rows = Self.keepingMetadata(of: rows, on: fresh)
                 onChanged(rows)
             } catch is CancellationError {
-                errorMessage = "Your AO3 session changed, so nothing was removed."
+                if privacy.allows(.seriesRow(row, in: context)) {
+                    errorMessage = "Your AO3 session changed, so nothing was removed."
+                }
             } catch AO3WorkWriteError.unconfirmed {
                 // "Was not removed" is untrue of a removal AO3 may have carried out.
                 errorMessage = UserFacingError.message(for: AO3WorkWriteError.unconfirmed)
             } catch {
-                errorMessage = "\(Self.title(row, concealed: isConcealed(row))) was not removed. " + UserFacingError.message(for: error)
+                let title = Self.title(row, concealed: !privacy.allows(.seriesRow(row, in: context)))
+                errorMessage = "\(title) was not removed. " + UserFacingError.message(for: error)
             }
             isRemoving = false
         }

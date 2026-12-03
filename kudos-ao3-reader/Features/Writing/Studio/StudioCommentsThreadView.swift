@@ -1,9 +1,19 @@
+import SwiftData
 import SwiftUI
 
 /// The opened comment: its text, a reply box, Post Reply, and Mark Read.
 struct StudioCommentsThreadView: View {
     let commentID: Int
     var model: StudioCommentsModel
+
+    @Environment(\.modelContext) private var context
+    private var privacy = WorkPresentationPrivacy()
+
+    private func privacyTarget(for item: AO3InboxItem?) -> WorkPrivacyTarget {
+        let workID = item?.workID
+        let rating = workID.flatMap { inbox.workContext(for: $0)?.rating } ?? ""
+        return .ao3Work(id: workID, rating: rating, in: context)
+    }
 
     @Environment(AO3AuthService.self) private var auth
     @Environment(AO3InboxModel.self) private var inbox
@@ -27,6 +37,7 @@ struct StudioCommentsThreadView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .subjectScreenSurface(.content, palette: theme.scopePalette)
+        .workPrivacyBoundary(privacyTarget(for: model.item(commentID, in: inbox.items)))
         .navigationDestination(for: StudioCommentsFullThread.self) { route in
             StudioCommentsFullThreadScreen(route: route)
         }
@@ -246,7 +257,7 @@ struct StudioCommentsThreadView: View {
     }
 
     private func startPost(_ item: AO3InboxItem) {
-        guard auth.isLoggedIn else { return }
+        guard privacy.allows(privacyTarget(for: item)), auth.isLoggedIn else { return }
         let auth = auth
         let inbox = inbox
         let model = model
@@ -255,6 +266,7 @@ struct StudioCommentsThreadView: View {
         let identity = submissionIdentity
         let cacheScope = AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
         Task {
+            guard privacy.allows(privacyTarget(for: item)) else { return }
             await Self.performPost(
                 item: item,
                 identity: identity,
@@ -269,7 +281,7 @@ struct StudioCommentsThreadView: View {
     }
 
     private func startCheckAgain(_ item: AO3InboxItem) {
-        guard auth.isLoggedIn else { return }
+        guard privacy.allows(privacyTarget(for: item)), auth.isLoggedIn else { return }
         let auth = auth
         let inbox = inbox
         let model = model
@@ -277,6 +289,7 @@ struct StudioCommentsThreadView: View {
         let username = auth.username
         let cacheScope = AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
         Task {
+            guard privacy.allows(privacyTarget(for: item)) else { return }
             await Self.performCheckAgain(
                 item: item,
                 username: username,
@@ -298,7 +311,8 @@ struct StudioCommentsThreadView: View {
     }
 
     private func startMarkRead(_ item: AO3InboxItem) {
-        guard auth.isLoggedIn, !inbox.isPerformingBulkAction, let form = inbox.bulkForm else { return }
+        guard privacy.allows(privacyTarget(for: item)),
+              auth.isLoggedIn, !inbox.isPerformingBulkAction, let form = inbox.bulkForm else { return }
         let auth = auth
         let inbox = inbox
         let model = model
@@ -310,6 +324,7 @@ struct StudioCommentsThreadView: View {
             generation: auth.sessionGeneration
         )
         Task {
+            guard privacy.allows(privacyTarget(for: item)) else { return }
             await Self.performMarkRead(request, auth: auth, inbox: inbox, model: model)
         }
     }

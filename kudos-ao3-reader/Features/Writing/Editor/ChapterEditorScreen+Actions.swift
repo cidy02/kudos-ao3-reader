@@ -146,6 +146,7 @@ extension ChapterEditorScreen {
     }
 
     func openPostSheet(_ sheet: StudioEditorPostSheet) {
+        guard mayActOnWork else { return }
         guard isSignedInToAO3 else { return }
         Task {
             _ = await commitAndPersist(kind: .edit)
@@ -295,6 +296,7 @@ extension ChapterEditorScreen {
     }
 
     func confirmDeleteChapter() {
+        guard mayActOnWork else { return }
         if let deleteChapter = ao3Actions?.deleteChapter {
             commitAndClose(then: deleteChapter)
         } else if let onDeleteLocalChapter {
@@ -360,8 +362,22 @@ extension ChapterEditorScreen {
         metadataSaveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
+            metadataSaveTask = nil
             await persistLocalCopy(kind: .edit)
         }
+    }
+
+    /// Saves now an edit still waiting out its debounce. Called as the app goes inactive, before a lock's
+    /// privacy cover can take this screen away, which would cancel the wait (T-600 review 4): the body
+    /// is in the session's recovery copy by then, but the title, summary and notes are only saved here.
+    func flushPendingLocalSave() {
+        guard let pending = metadataSaveTask, !pending.isCancelled else { return }
+        pending.cancel()
+        metadataSaveTask = nil
+        // Read the fields and the chapter together, now: a chapter switch finishing before the task runs must not
+        // pair this chapter's id with the next chapter's fields (T-600 review 5).
+        let payload = currentPayload(), chapterID = ownChapterID
+        Task { _ = await documentBridge.save(payload, kind: .edit, chapterID: chapterID) }
     }
 
     @discardableResult

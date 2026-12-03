@@ -89,15 +89,25 @@ enum WorkReconversion {
     /// plainly better than resetting a long work to page one. Chapter *count* changes
     /// (a recovered Preface, say) shift positions by a chapter at most.
     @discardableResult
-    static func reconvert(_ work: SavedWork, in context: ModelContext) async throws -> WorkConversionRecord {
+    static func reconvert(
+        _ work: SavedWork,
+        in context: ModelContext,
+        applyMetadata: (@MainActor (SavedWork, ModelContext) async -> Void)? = nil,
+        convert: (@Sendable (URL) throws -> ImportedDocumentConverter.Outcome)? = nil
+    ) async throws -> WorkConversionRecord {
+        try requireLiveWork(work, in: context)
         guard let candidate = candidate(for: work) else { throw ReconversionError.noOriginalAvailable }
         let url = candidate.originalURL
 
         // Conversion unzips and re-serializes a whole work, so it stays off the main
         // actor exactly as it does during import.
+        let converter = convert ?? { try ImportedDocumentConverter.convert(fileAt: $0) }
         let outcome = try await Task.detached(priority: .userInitiated) {
-            try ImportedDocumentConverter.convert(fileAt: url)
+            try converter(url)
         }.value
+        // Detached conversion can finish after Close or after deletion. From
+        // here through replacement and save, the main actor does not yield.
+        try requireLiveWork(work, in: context)
 
         let epub: Data
         switch outcome {
@@ -117,6 +127,7 @@ enum WorkReconversion {
 
         // Same atomic replace the importer uses, so a failure here leaves the previous
         // EPUB intact rather than destroying the only readable copy.
+        try requireLiveWork(work, in: context)
         try ReadingQueueService.replaceEPUB(for: work, with: staged)
         work.hasEPUB = true
         work.markModified()
@@ -127,7 +138,14 @@ enum WorkReconversion {
         // URL, a rating, a word count, real fandoms — so its metadata is applied too.
         // Without this a rebuild swapped the text and left every field as it was, and
         // the work still claimed its origin was unknown.
-        await applyStoredEPUBMetadata(to: work, in: context)
+        if let applyMetadata {
+            await applyMetadata(work, context)
+        } else {
+            await applyStoredEPUBMetadata(to: work, in: context)
+        }
+        // Replacement has committed. Finish its bookkeeping if the work still
+        // exists, even if the reader closed during inspection.
+        try requireLiveWork(work, in: context, checkCancellation: false)
 
         let updated = updatedRecord(for: candidate)
         updated.write(for: work.id)
@@ -135,6 +153,16 @@ enum WorkReconversion {
             "Rebuilt “\(work.title)” with converter v\(ImportedDocumentConverter.converterVersion)"
         )
         return updated
+    }
+
+    private static func requireLiveWork(
+        _ work: SavedWork, in context: ModelContext, checkCancellation: Bool = true
+    ) throws {
+        if checkCancellation { try Task.checkCancellation() }
+        guard work.modelContext === context,
+              !work.isPendingDeletion,
+              !context.deletedModelsArray.contains(where: { $0 === work })
+        else { throw CancellationError() }
     }
 
     private static func updatedRecord(for candidate: Candidate) -> WorkConversionRecord {

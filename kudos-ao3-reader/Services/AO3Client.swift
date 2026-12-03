@@ -1360,6 +1360,27 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return (false, nil)
     }
 
+    /// A recognised work-page Create Bookmark form: a POST form to `/works/<id>/bookmarks`
+    /// with no `_method` override (`otwcode/otwarchive@452391b6`
+    /// `app/views/bookmarks/_bookmark_form.html.erb`, `app/helpers/bookmarks_helper.rb`,
+    /// `app/views/comments/_commentable.html.erb`).
+    static func hasCreateBookmarkForm(in html: String, workID: Int) -> Bool {
+        guard let doc = try? SwiftSoup.parse(html),
+              let forms = try? doc.select("form[action*=/bookmarks]").array() else { return false }
+        return forms.contains { form in
+            let formMethod = ((try? form.attr("method")) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard formMethod.lowercased() == "post" else { return false }
+            let methodOverride = ((try? form.select("input[name=_method]").first()?.attr("value")) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard methodOverride.isEmpty else { return false }
+            guard let rawAction = try? form.attr("action") else { return false }
+            let trimmed = rawAction.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let path = URLComponents(string: trimmed)?.percentEncodedPath else { return false }
+            return path == "/works/\(workID)/bookmarks"
+        }
+    }
+
     /// The signed-in user's existing bookmark of this work, read from the work
     /// page's embedded bookmark form. When already bookmarked, AO3 renders that
     /// form as an *edit*: `action="/bookmarks/<id>"` carrying `_method=put`,

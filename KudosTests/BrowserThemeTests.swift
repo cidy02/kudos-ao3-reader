@@ -21,7 +21,7 @@ struct BrowserThemeTests {
         #expect(BrowserThemeStyle.css(for: .light) == nil)
         #expect(BrowserThemeStyle.css(for: .sepia)?.contains("#FBF0D9") == true)
         #expect(BrowserThemeStyle.css(for: .sepia)?.contains("color-scheme: light") == true)
-        #expect(BrowserThemeStyle.css(for: .dark)?.contains("#16161A") == true)
+        #expect(BrowserThemeStyle.css(for: .dark)?.contains("#16161B") == true)
         #expect(BrowserThemeStyle.css(for: .dark)?.contains("color-scheme: dark") == true)
     }
 

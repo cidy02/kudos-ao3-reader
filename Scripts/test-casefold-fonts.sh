@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the full iOS Simulator test target with a genuinely case-sensitive APFS
 # volume mounted inside the installed Kudos app container. The case-fold tests
-# fail loudly if this harness is bypassed; they never fall back to the host volume.
+# are skipped, with a reason, when this harness is bypassed (the plain gate); they never fall back to the host volume.
 set -eu
 
 if [ "$#" -ne 1 ]; then

@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Reader Response detail sheet (FID40, Quality-Response board).
@@ -13,6 +14,7 @@ struct QualityResponseSheet: View {
     var rankedEntry: RankedWork? = nil
     var signal: WorkSignal? = nil
 
+    @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -86,6 +88,7 @@ struct QualityResponseSheet: View {
                 HowReaderResponseWorksSheet()
             }
         }
+        .workPrivacyBoundary(.ao3Work(id: work.id, rating: work.rating, in: context))
     }
 
     // MARK: - Context Card

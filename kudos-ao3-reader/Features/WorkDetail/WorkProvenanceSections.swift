@@ -17,6 +17,9 @@ import SwiftUI
 /// carrying its own.
 struct WorkProvenanceSections: View {
     let work: SavedWork
+    var remote: AO3WorkSummary?
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modelContext) private var context
@@ -160,6 +163,7 @@ struct WorkProvenanceSections: View {
                     // T-579: conversion is lossy (images dropped, layout reflowed), so the source is how a
                     // reader tells a conversion artefact from what the author wrote. Same preview as the reader's.
                     Button {
+                        guard privacy.allows(privacyTarget) else { return }
                         previewingOriginal = Self.namedPreviewURL(
                             for: candidate.originalURL,
                             name: WorkRedownloadability.originalFile(for: work.id)?.suggestedName
@@ -199,7 +203,10 @@ struct WorkProvenanceSections: View {
                 }
                 .font(.system(size: rowContentSize))
                 .myCopyRow()
-                .quickLookPreview($previewingOriginal)
+                .quickLookPreview(Binding(
+                    get: { privacy.allows(privacyTarget) ? previewingOriginal : nil },
+                    set: { previewingOriginal = $0 }
+                ))
                 .onChange(of: previewingOriginal) { previous, current in
                     if let previous {
                         Self.discardReplacedPreview(previous, current: current)
@@ -315,6 +322,7 @@ struct WorkProvenanceSections: View {
     }
 
     private func rebuild() async {
+        guard privacy.allows(privacyTarget) else { return }
         rebuilding = true
         defer { rebuilding = false }
         do {

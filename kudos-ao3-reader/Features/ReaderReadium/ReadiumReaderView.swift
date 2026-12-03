@@ -24,7 +24,20 @@ struct BookReaderView: View {
     var initialSpineIndex: Int? = nil
     @Environment(ThemeManager.self) private var theme
     @Environment(\.modelContext) private var context
+    var remote: AO3WorkSummary?
     @State private var recordedSeriesView = false
+    @State private var hasRelocked = false
+    #if os(iOS)
+    @Environment(ReaderSpeechController.self) private var speech
+    #endif
+
+    private var privacyRemote: AO3WorkSummary? {
+        #if os(iOS)
+        remote ?? (speech.sessionWorkID == work.id ? speech.sessionRemoteWork : nil)
+        #else
+        remote
+        #endif
+    }
 
     var body: some View {
         reader.keepScreenAwakeWhileReading()
@@ -36,17 +49,23 @@ struct BookReaderView: View {
                     seriesID: work.ao3SeriesID ?? ReadingQueueService.ao3SeriesID(from: work.seriesURL), in: context
                 )
             }
+            .workPrivacyBoundary(.work(CanonicalWork(local: work, remote: privacyRemote)), onConceal: {
+                if recordedSeriesView { hasRelocked = true }
+            })
     }
 
     @ViewBuilder private var reader: some View {
+        // When a revealed book locks again, reopen at its saved place.
+        let openingChapter = hasRelocked ? nil : initialSpineIndex
         #if os(iOS)
         ReadiumReaderView(
             work: work,
-            startsReadAloud: startsReadAloud,
-            initialSpineIndex: initialSpineIndex
+            startsReadAloud: startsReadAloud && !hasRelocked,
+            initialSpineIndex: openingChapter,
+            remote: privacyRemote
         )
         #else
-        ReaderView(work: work, initialSpineIndex: initialSpineIndex)
+        ReaderView(work: work, initialSpineIndex: openingChapter, remote: remote)
         #endif
     }
 }
@@ -94,6 +113,10 @@ struct ReadiumReaderView: View {
     @Bindable var work: SavedWork
     var startsReadAloud = false
     var initialSpineIndex: Int? = nil
+    var remote: AO3WorkSummary?
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
+
 
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(AppRouter.self) private var router
@@ -108,6 +131,7 @@ struct ReadiumReaderView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accentFill) private var accentFill
     @Environment(\.readerPanelSuppressed) private var readerPanelSuppressed
 
     @Query(sort: \CustomFont.dateAdded) private var customFonts: [CustomFont]
@@ -160,6 +184,10 @@ struct ReadiumReaderView: View {
     /// Non-nil while the archived original is being previewed by QuickLook.
     @State private var previewingOriginal: URL?
     @State private var rebuildError: String?
+    @State private var showingBugReport = false
+    @State private var isRecoveringBook = false
+    @State private var recoveryError: String?
+    @State private var recoveryTask: Task<Void, Never>?
 
     /// The work's cast, for ranking the pronunciation list.
     ///
@@ -317,12 +345,12 @@ struct ReadiumReaderView: View {
             // same update simply drops the editor. Handing it off here runs it
             // once the panel is really gone.
             .sheet(isPresented: readerPanelBinding, onDismiss: presentPendingNoteEditor) {
-                readerSheet
+                readerSheet.workPrivacyBoundary(privacyTarget, close: { router.panel = .none })
             }
             .commentsSheet(
                 isPresented: $showingComments,
                 workID: ao3WorkID ?? 0,
-                context: .init(savedWork: work),
+                context: remote.map(AO3CommentsWorkContext.init(remote:)) ?? .init(savedWork: work),
                 initialChapterPosition: commentsChapterOverride ?? currentAO3Chapter,
                 undimmed: true,
                 readerSections: book.sections,
@@ -346,9 +374,11 @@ struct ReadiumReaderView: View {
                     onScanChapter: scanChapterForPronunciation,
                     workContext: pronunciationWorkContext
                 )
+                .workPrivacyBoundary(privacyTarget, close: { showingSpeechSettings = false })
             }
             .sheet(item: $correctingPronunciation) { target in
                 ReaderPronunciationEditor(word: target.word, ipa: target.existing) { word, ipa in
+                    guard privacy.allows(privacyTarget) else { return false }
                     let store = KokoroPronunciationStore()
                     let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
                     let phonemes = ipa.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -356,12 +386,14 @@ struct ReadiumReaderView: View {
                     // A failed write keeps the editor open and says so.
                     return (try? store.setOverride(phonemes, for: trimmed)) != nil
                 }
+                .workPrivacyBoundary(privacyTarget, close: { correctingPronunciation = nil })
             }
             #if DEBUG
             .task { applyDebugShot() }
             #endif
             .sheet(item: $editingNote) { annotation in
                 ReaderNoteEditor(annotation: annotation) {
+                    guard privacy.allows(privacyTarget) else { return }
                     try? modelContext.save()
                     FolderSyncService.markDirty()
                     refreshHighlightDecorations()
@@ -369,6 +401,7 @@ struct ReadiumReaderView: View {
                     deleteAnnotation(annotation)
                     refreshHighlightDecorations()
                 }
+                .workPrivacyBoundary(privacyTarget, close: { editingNote = nil })
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled(upThrough: .large))
@@ -382,7 +415,7 @@ struct ReadiumReaderView: View {
             // avoids Detail→Reader→Detail stack bloat.
             .sheet(isPresented: $showingWorkDetail, onDismiss: { workDetailPath = NavigationPath() }) {
                 AO3SeriesNavigationStack(path: $workDetailPath, isPresented: { showingWorkDetail }) {
-                    WorkDetailView(work: work, openedFromReader: true)
+                    WorkDetailView(work: work, remote: remote, openedFromReader: true)
                         .standaloneWorkDestinations()
                 }
                 .preferredColorScheme(readerPageColors.colorScheme)
@@ -396,13 +429,14 @@ struct ReadiumReaderView: View {
             .onChange(of: showingComments) { _, showing in
                 if !showing { commentsChapterOverride = nil }
             }
-            .alert("AO3", isPresented: Binding(
-                get: { ao3Actions.banner != nil },
-                set: { if !$0 { ao3Actions.banner = nil } }
-            )) {
-                Button("OK", role: .cancel) { ao3Actions.banner = nil }
-            } message: {
-                Text(ao3Actions.banner ?? "")
+            .ao3WorkActions(
+                ao3Actions, workID: ao3WorkID, auth: auth,
+                privacyTarget: privacyTarget, bookmarkContext: bookmarkContext
+            )
+            .sheet(isPresented: $showingBugReport) {
+                BugReportView()
+                    .environment(themeManager)
+                    .accentTint(themeManager.effectiveTint, on: themeManager.appTheme)
             }
             .navigationDestination(item: $nextWorkDestination) { destination in
                 LocalWorkDestinationView(destination: destination)
@@ -564,6 +598,8 @@ struct ReadiumReaderView: View {
                 }
             }
             .onDisappear {
+                recoveryTask?.cancel()
+                recoveryTask = nil
                 book.cancelPageBoxRemeasure()
                 // Safety net: `isScrubbing` gates the debounced progress write,
                 // so a drag that never delivers `onEditingChanged(false)` (view
@@ -631,7 +667,8 @@ struct ReadiumReaderView: View {
             author: work.author,
             totalPositions: book.positionsByReadingOrder.reduce(0) { $0 + $1.count },
             sections: book.sections,
-            chapterStartLocators: book.positionsByReadingOrder.map(\.first)
+            chapterStartLocators: book.positionsByReadingOrder.map(\.first),
+            remote: remote
         )
         #if DEBUG
         if DebugLaunchRoute.takeSheet("readercaughtup") {
@@ -709,11 +746,8 @@ struct ReadiumReaderView: View {
             // Opaque page skeleton so the Library toolbar/menu can't show through
             // during the push transition, and so opening matches the rest of the app.
             ReaderPageSkeletonFill(background: readerPageColors.background)
-        case let .failed(message):
-            ContentUnavailableView("Couldn't open this EPUB", systemImage: "exclamationmark.triangle",
-                                   description: Text(message))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(readerPageColors.background)
+        case .failed:
+            failedToOpenView
         case .ready:
             if let navigator = book.navigator {
                 // Navigator must be in the hierarchy to load spreads, but Readium
@@ -747,6 +781,125 @@ struct ReadiumReaderView: View {
                 // Keep a full-size host even if the navigator is momentarily nil
                 // so chrome overlays never re-collapse to a zero-size anchor.
                 ReaderPageSkeletonFill(background: readerPageColors.background)
+            }
+        }
+    }
+
+    /// Failed-to-open state (`States-Error`): keeps a visible Close button, plain
+    /// copy, and only the recovery actions backed by an existing code path.
+    private var failedToOpenView: some View {
+        let canRebuild = WorkReconversion.candidate(for: work) != nil
+        return GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 10) {
+                    Image(systemName: "book.closed")
+                        .font(.system(size: 48, weight: .light))
+                        .foregroundStyle(.secondaryInk)
+                        .accessibilityHidden(true)
+
+                    Text(ReaderOpenFailureCopy.heading)
+                        .font(.title2.bold())
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 4)
+                        .accessibilityAddTraits(.isHeader)
+
+                    Text(ReaderOpenFailureCopy.message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondaryInk)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let recoveryError {
+                        Text(recoveryError)
+                            .font(.footnote)
+                            .foregroundStyle(readerTheme.errorColor)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 2)
+                    }
+
+                    if canRebuild {
+                        failedPrimaryActionButton(
+                            title: isRecoveringBook ? "Rebuilding…" : ReaderOpenFailureCopy.rebuildTitle,
+                            action: startRebuildFromError
+                        )
+                        .padding(.top, 10)
+                    }
+
+                    Button {
+                        showingBugReport = true
+                    } label: {
+                        Text(ReaderOpenFailureCopy.detailsAndReportTitle)
+                            .font(.footnote)
+                            .foregroundStyle(.secondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .minimumHitTarget()
+                    .padding(.top, 10)
+                }
+                .padding(.horizontal, 32)
+                .padding(.top, book.pageBoxChromeSafeTop + 60)
+                .padding(.bottom, max(book.pageBoxChromeSafeBottom, 24))
+                .frame(maxWidth: 420)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(readerPageColors.background)
+        .overlay(alignment: .topLeading) {
+            Group {
+                if chromeLayout == .standard {
+                    ReaderChromeCloseButton(action: dismissReader)
+                } else {
+                    ReaderDuoCloseButton(diameter: 44, action: dismissReader)
+                }
+            }
+            .padding(.top, book.pageBoxChromeSafeTop)
+            .padding(.leading, ReaderChromeTopBar.edgeInset)
+        }
+        .environment(\.colorScheme, readerPageColors.colorScheme)
+    }
+
+    private func failedPrimaryActionButton(title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if isRecoveringBook {
+                    ProgressView()
+                        .tint(ThemeManager.label(on: accentFill))
+                }
+                Text(title)
+                    .font(.callout.weight(.semibold))
+            }
+            .foregroundStyle(ThemeManager.label(on: accentFill))
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .frame(minHeight: 46)
+            .background(accentFill, in: SubjectMetrics.controlShape(dynamicTypeSize))
+        }
+        .buttonStyle(.plain)
+        .disabled(isRecoveringBook)
+        .minimumHitTarget()
+    }
+
+    private func startRebuildFromError() {
+        guard privacy.allows(privacyTarget) else { return }
+        guard !isRecoveringBook else { return }
+        recoveryTask?.cancel()
+        isRecoveringBook = true
+        recoveryError = nil
+        recoveryTask = Task {
+            defer { isRecoveringBook = false }
+            guard work.modelContext != nil else { return }
+            do {
+                try await WorkReconversion.reconvert(work, in: modelContext)
+                guard !Task.isCancelled, work.modelContext != nil else { return }
+                await openBook()
+            } catch is CancellationError {
+                return
+            } catch {
+                recoveryError = UserFacingError.message(for: error)
             }
         }
     }
@@ -856,6 +1009,7 @@ struct ReadiumReaderView: View {
     /// range Readium needs to redraw the highlight over the exact words — and
     /// `text.highlight` is stored alongside it as the passage snapshot.
     private func createAnnotationFromSelection(withNote: Bool) {
+        guard privacy.allows(privacyTarget) else { return }
         guard let selection = book.currentSelection,
               let locatorString = selection.locator.persistenceString
         else { return }
@@ -906,6 +1060,7 @@ struct ReadiumReaderView: View {
     }
 
     private func applyHighlightColorRaw(_ raw: String, to annotation: ReadingAnnotation) {
+        guard privacy.allows(privacyTarget) else { return }
         let colorRaw = ReadingAnnotationColorStorage.normalizedRaw(raw)
         guard annotation.colorRaw != colorRaw else {
             colorBarAnnotationID = nil
@@ -965,6 +1120,7 @@ struct ReadiumReaderView: View {
     /// older archive can't resurrect it (see the merge rules in
     /// `docs/DATA_AND_PERSISTENCE_INVARIANTS.md`).
     private func toggleBookmarkAtCurrentPosition() {
+        guard privacy.allows(privacyTarget) else { return }
         if let existing = bookmarkAtCurrentPosition {
             // Signed, as every other deletion is: an unsigned tombstone is dropped by
             // the other device (`TombstoneSigning.shouldAdopt`), so this one told
@@ -1111,6 +1267,7 @@ struct ReadiumReaderView: View {
     }
 
     private func deleteAnnotation(_ annotation: ReadingAnnotation) {
+        guard privacy.allows(privacyTarget) else { return }
         if editingNote?.id == annotation.id {
             editingNote = nil
         }
@@ -1156,6 +1313,7 @@ struct ReadiumReaderView: View {
     }
 
     private func dismissReader() {
+        recoveryTask?.cancel()
         // Close button / edge swipe: kill TTS page-follow, flush the live locator
         // once, then latch so `onDisappear`'s second flush cannot re-record a
         // speech- or teardown-corrupted position. Swipe-down already flushed +
@@ -1322,7 +1480,10 @@ struct ReadiumReaderView: View {
             // QuickLook renders the archived original in place — a PDF stays a PDF, so
             // the reader can compare the conversion against the source, including the
             // images conversion drops.
-            .quickLookPreview($previewingOriginal)
+            .quickLookPreview(Binding(
+                get: { privacy.allows(privacyTarget) ? previewingOriginal : nil },
+                set: { previewingOriginal = $0 }
+            ))
             .alert(
                 "Couldn't Rebuild This Work",
                 isPresented: Binding(
@@ -1414,8 +1575,27 @@ struct ReadiumReaderView: View {
         )
     }
 
+    private var bookmarkContext: BrowseBoardWorkContext {
+        BrowseBoardWorkContext(
+            title: work.title,
+            kicker: work.workFandoms.first,
+            fandoms: work.workFandoms,
+            metadata: BrowseBoardCopy.bookmarkMeta(
+                author: work.author,
+                words: work.wordCount > 0 ? work.wordCount : nil,
+                chapters: work.chapters
+            )
+        )
+    }
+
     private var endOfWorkCard: some View {
-        ReaderEndCard(
+        let isBookmarked: Bool = if let ao3WorkID {
+            ao3Actions.isBookmarked(workID: ao3WorkID, auth: auth)
+        } else {
+            bookmarkAtCurrentPosition != nil
+        }
+        let bookmarkEnabled = ao3WorkID != nil ? !ao3Actions.isWorking : currentReadingPosition != nil
+        return ReaderEndCard(
             title: work.title,
             isComplete: work.isComplete,
             durationSeconds: endCardDuration,
@@ -1423,8 +1603,8 @@ struct ReadiumReaderView: View {
             showsAO3Actions: ao3WorkID != nil,
             kudosGiven: work.hasGivenKudos,
             kudosEnabled: !kudosWorking && !work.hasGivenKudos,
-            isBookmarked: bookmarkAtCurrentPosition != nil,
-            bookmarkEnabled: currentReadingPosition != nil,
+            isBookmarked: isBookmarked,
+            bookmarkEnabled: bookmarkEnabled,
             upNext: ReaderEndOfWorkFacts.findUpNext(
                 for: work,
                 isEligible: { !privacyGate.isConcealed($0, enabled: hideMature) }
@@ -1441,14 +1621,21 @@ struct ReadiumReaderView: View {
             isSubscribed: knownSubscribedState == true,
             subscribeEnabled: !ao3Actions.isWorking,
             onSubscribe: {
-                guard let ao3WorkID else { return }
+                guard privacy.allows(privacyTarget), let ao3WorkID else { return }
                 // Unknown state (a fresh reader, another account) subscribes: AO3 treats that as
                 // idempotent, and the answer then becomes known. No fetch happens on appearance.
                 ao3Actions.subscribe(workID: ao3WorkID, to: knownSubscribedState != true, auth: auth)
             },
             onKudos: { if let ao3WorkID { giveKudos(workID: ao3WorkID) } },
-            onComment: { showingComments = true },
-            onBookmark: { toggleBookmarkAtCurrentPosition() },
+            onComment: { if privacy.allows(privacyTarget) { showingComments = true } },
+            onBookmark: {
+                guard privacy.allows(privacyTarget) else { return }
+                if let ao3WorkID {
+                    ao3Actions.startBookmark(workID: ao3WorkID, auth: auth)
+                } else {
+                    toggleBookmarkAtCurrentPosition()
+                }
+            },
             onStartNextWork: { nextWorkDestination = .reader($0) }
         )
     }
@@ -1878,11 +2065,17 @@ extension ReadiumReaderView {
         ).resolved
     }
 
+    private var isFailed: Bool {
+        if case .failed = book.phase { return true }
+        return false
+    }
+
     /// Reader chrome (bars) visibility — driven by tapping the page.
     /// Hidden until the first spread has painted so open is skeleton-only
-    /// (no spinner, no half-ready position card over empty WebView).
+    /// (no spinner, no half-ready position card over empty WebView), and hidden
+    /// in `.failed` where `failedToOpenView` owns its own Close button.
     private var chromeVisible: Bool {
-        !book.chromeHidden && book.hasPresentedFirstPage
+        !isFailed && !book.chromeHidden && book.hasPresentedFirstPage
     }
 
     /// Collapses colour-bar dismiss triggers into one `onChange` dependency so
@@ -2359,6 +2552,7 @@ extension ReadiumReaderView {
     }
 
     private func giveKudos(workID: Int) {
+        guard privacy.allows(privacyTarget) else { return }
         guard !kudosWorking, !work.hasGivenKudos else { return }
         kudosWorking = true
         Task {
@@ -2509,9 +2703,9 @@ extension ReadiumReaderView {
     /// The status bar follows the chrome. With the Duo bars it also shows while the
     /// first page is still loading, so the page box is measured with the status bar's
     /// inset and keeps it (`ReaderPageBoxGeometry`): the first tap then shows the bars
-    /// without moving the text.
+    /// without moving the text. Stays visible when opening failed.
     private var hidesStatusBar: Bool {
-        !chromeVisible && !(chromeLayout != .standard && !book.hasPresentedFirstPage)
+        !isFailed && !chromeVisible && !(chromeLayout != .standard && !book.hasPresentedFirstPage)
     }
 
     private var duoTint: SwiftUI.Color {
@@ -2603,6 +2797,7 @@ extension ReadiumReaderView {
     private var hasChromeBlockingOverlay: Bool {
         router.panel != .none || showingComments || showingWorkDetail
             || showingSpeechSettings || editingNote != nil || correctingPronunciation != nil
+            || ao3Actions.showingBookmark || showingBugReport
     }
 
     /// A turn the reader made hides the controls, like Apple Books (T-562b): not

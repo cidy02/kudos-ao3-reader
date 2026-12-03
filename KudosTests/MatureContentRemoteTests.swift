@@ -141,7 +141,8 @@ struct MatureContentRemoteTests {
         local.rating = ""
         let entry = CanonicalWork(local: local, remote: makeSummary(id: 31, rating: "Explicit"))
 
-        #expect(!gate.isBlurred(local, enabled: true, mode: .obscure))
+        // An AO3-backed copy with no rating is undetermined, so blurred on its own (T-600 review 4).
+        #expect(gate.isBlurred(local, enabled: true, mode: .obscure))
         #expect(gate.isBlurred(entry, enabled: true, mode: .obscure))
         #expect(gate.isConcealed(entry, enabled: true))
         #expect(gate.isHidden(entry, enabled: true, mode: .hide))

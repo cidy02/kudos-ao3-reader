@@ -139,6 +139,7 @@ extension StudioWorkDetailsView {
     }
 
     func saveChanges() {
+        guard mayActOnWork else { return }
         guard !isBusy, !ao3WriteUnconfirmed, !needsTagRefresh else { return }
         guard editingGeneration == auth.sessionGeneration else {
             errorMessage = "Your AO3 session changed. Reopen Work Details before saving."
@@ -152,6 +153,7 @@ extension StudioWorkDetailsView {
                 guard expectedGeneration == auth.sessionGeneration else {
                     throw AO3WorkWriteError.notSignedIn
                 }
+                guard mayActOnWork else { throw CancellationError() }
                 _ = try await auth.saveWork(form, submit: submitAction)
                 StudioAO3LoadCache.shared.clear()
                 onChanged()
@@ -164,6 +166,7 @@ extension StudioWorkDetailsView {
     }
 
     func removeMeAsCoCreator() {
+        guard mayActOnWork else { return }
         guard let workID = form.workID, !isRemovingCoCreator, !isSaving, !ao3WriteUnconfirmed else { return }
         guard editingGeneration == auth.sessionGeneration else {
             errorMessage = AO3WorkWriteError.notSignedIn.localizedDescription
@@ -175,6 +178,7 @@ extension StudioWorkDetailsView {
                 kind: .work,
                 remove: {
                     do {
+                        guard mayActOnWork else { throw CancellationError() }
                         return try await auth.removeMeAsCoCreator(workID: workID)
                     } catch {
                         _ = messageAfterWrite(error)
@@ -198,6 +202,7 @@ extension StudioWorkDetailsView {
     }
 
     func confirmDelete() {
+        guard mayActOnWork else { return }
         guard let workID = form.workID, !isCheckingDelete, !isSaving, !ao3WriteUnconfirmed else { return }
         isCheckingDelete = true
         Task {
@@ -212,6 +217,7 @@ extension StudioWorkDetailsView {
     }
 
     func deleteWork() {
+        guard mayActOnWork else { return }
         guard let workID = form.workID, !isSaving, !isRemovingCoCreator, !ao3WriteUnconfirmed else { return }
         isSaving = true
         Task {
@@ -219,6 +225,7 @@ extension StudioWorkDetailsView {
                 guard editingGeneration == auth.sessionGeneration else {
                     throw AO3WorkWriteError.notSignedIn
                 }
+                guard mayActOnWork else { throw CancellationError() }
                 if form.isDraft {
                     _ = try await auth.deleteDraft(workID: workID)
                 } else {

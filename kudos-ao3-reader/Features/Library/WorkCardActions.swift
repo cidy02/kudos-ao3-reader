@@ -2,10 +2,10 @@ import SwiftData
 import SwiftUI
 
 enum LocalWorkDestination: Hashable {
-    case reader(SavedWork)
+    case reader(SavedWork, remote: AO3WorkSummary? = nil)
     /// The reader, then Read Aloud from its current position once the book is ready.
     case readerReadAloud(SavedWork)
-    case detail(SavedWork)
+    case detail(SavedWork, remote: AO3WorkSummary? = nil)
 }
 
 enum LocalWorkRowOpenMode {
@@ -30,19 +30,19 @@ struct LocalWorkDestinationView: View {
     /// source, since a remote card only ever knows the AO3 id.
     private var zoomKey: WorkZoomKey {
         switch destination {
-        case let .reader(work), let .readerReadAloud(work), let .detail(work): work.zoomKey
+        case let .reader(work, _), let .readerReadAloud(work), let .detail(work, _): work.zoomKey
         }
     }
 
     var body: some View {
         Group {
             switch destination {
-            case let .reader(work):
-                LocalWorkReaderDestination(work: work, onOpen: onReaderOpen)
+            case let .reader(work, remote):
+                LocalWorkReaderDestination(work: work, remote: remote, onOpen: onReaderOpen)
             case let .readerReadAloud(work):
                 LocalWorkReaderDestination(work: work, startsReadAloud: true, onOpen: onReaderOpen)
-            case let .detail(work):
-                WorkDetailView(work: work)
+            case let .detail(work, remote):
+                WorkDetailView(work: work, remote: remote)
             }
         }
         // On the *pushed view as a whole*, not inside the switch: the transition
@@ -83,6 +83,7 @@ struct LocalWorkDestinationView: View {
 
 private struct LocalWorkReaderDestination: View {
     let work: SavedWork
+    var remote: AO3WorkSummary?
     var startsReadAloud = false
     let onOpen: (SavedWork) -> Void
 
@@ -99,14 +100,17 @@ private struct LocalWorkReaderDestination: View {
     var body: some View {
         Group {
             if WorkReaderPreparation.hasReadableEPUB(for: work) {
-                BookReaderView(work: work, startsReadAloud: startsReadAloud)
+                BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
                     .onAppear { onOpen(work) }
             } else {
-                restorationView
+                restorationView.workPrivacyBoundary(.work(CanonicalWork(local: work, remote: remote)))
             }
         }
-        .task(id: work.id) { await prepareForReading() }
+        .task(id: canPrepare) { if canPrepare { await prepareForReading() } }
     }
+
+    private var privacy = WorkPresentationPrivacy()
+    private var canPrepare: Bool { privacy.allows(.work(CanonicalWork(local: work, remote: remote))) }
 
     @ViewBuilder
     private var restorationView: some View {
@@ -123,7 +127,7 @@ private struct LocalWorkReaderDestination: View {
             } description: {
                 Text(message)
             } actions: {
-                NavigationLink(value: LocalWorkDestination.detail(work)) {
+                NavigationLink(value: LocalWorkDestination.detail(work, remote: remote)) {
                     Label("Work Details", systemImage: "info.circle")
                 }
             }
@@ -149,6 +153,9 @@ private struct LocalWorkReaderDestination: View {
         do {
             try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context)
             phase = .opening
+        } catch is CancellationError {
+            didPrepare = false
+            phase = .opening
         } catch {
             phase = .failed(WorkCardActionError.message(for: error))
         }
@@ -173,6 +180,7 @@ struct RemoteWorkReaderRoute: Hashable {
 struct RemoteWorkReaderDestination: View {
     let summary: AO3WorkSummary
 
+    private var privacy = WorkPresentationPrivacy()
     @Environment(\.modelContext) private var context
     @Environment(\.queueMembershipOrigin) private var queueOrigin
     @State private var resolved: SavedWork?
@@ -181,7 +189,7 @@ struct RemoteWorkReaderDestination: View {
     var body: some View {
         Group {
             if let resolved {
-                LocalWorkDestinationView(destination: .reader(resolved))
+                LocalWorkDestinationView(destination: .reader(resolved, remote: summary))
             } else if let failure {
                 ContentUnavailableView {
                     Label("Couldn't Open Work", systemImage: "exclamationmark.triangle")
@@ -198,7 +206,17 @@ struct RemoteWorkReaderDestination: View {
                 ReaderOpeningSkeleton(accessibilityLabel: "Downloading work")
             }
         }
-        .task(id: summary) { await resolve() }
+        .task(id: mayResolve) { if mayResolve { await resolve() } }
+        .workPrivacyBoundary(privacyTarget)
+    }
+
+    private var privacyTarget: WorkPrivacyTarget {
+        let local = resolved ?? existingWork(forSource: summary.workURL, in: context)
+        return .work(CanonicalWork(local: local?.isPendingDeletion == true ? nil : local, remote: summary))
+    }
+
+    private var mayResolve: Bool {
+        privacy.allows(privacyTarget)
     }
 
     @MainActor
@@ -211,6 +229,8 @@ struct RemoteWorkReaderDestination: View {
             resolved = try await ReadingQueueService.resolveLocalWork(
                 for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
             )
+        } catch is CancellationError {
+            return
         } catch {
             failure = WorkCardActionError.message(for: error)
         }
@@ -352,9 +372,147 @@ enum WorkReaderPreparation {
             work.epubPreservationStatus = .preserved
             work.preservedAt = Date()
         }
+        await recomputePublicationProgress(for: work)
         await AO3EPUBChapterWordCounter.populate(for: work, force: true)
         work.markModified()
         try context.save()
+    }
+
+    /// Rescales whole-book percents (`locations.totalProgression` and non-nil
+    /// `legacyReaderProgress`) to the newly installed EPUB's spine weights while
+    /// keeping the resume place untouched. Leaves either value as it was when the
+    /// book cannot be opened or its spine has no length for that chapter.
+    @MainActor
+    private static func recomputePublicationProgress(for work: SavedWork) async {
+        guard work.modelContext != nil, hasReadableEPUB(for: work) else { return }
+        let locatorBefore = work.readiumLocator
+        let locatorPosition = locatorHrefAndProgression(in: locatorBefore)
+        let legacyBefore = work.legacyReaderProgress
+        let spineIndex = work.lastSpineIndex
+        let scrollFraction = work.lastScrollFraction
+        guard locatorPosition != nil || legacyBefore != nil else { return }
+
+        let fileURL = work.fileURL
+        let digestBefore = work.epubDigest
+        let layout = await Task.detached(priority: .utility) {
+            spineLayout(ofEPUBAt: fileURL)
+        }.value
+        guard let layout,
+              work.modelContext != nil,
+              hasReadableEPUB(for: work),
+              work.epubDigest == digestBefore
+        else { return }
+
+        if let locatorPosition,
+           work.readiumLocator == locatorBefore,
+           let index = Self.spineIndex(forHref: locatorPosition.href, in: layout.hrefs),
+           let total = WorkReadingPosition.publicationProgress(
+               spineIndex: index,
+               chapterFraction: locatorPosition.progression,
+               resourceLengths: layout.lengths
+           ) {
+            work.readiumLocator = locatorSettingTotalProgression(total, in: locatorBefore)
+        }
+
+        if legacyBefore != nil,
+           work.legacyReaderProgress == legacyBefore,
+           work.lastSpineIndex == spineIndex,
+           work.lastScrollFraction == scrollFraction,
+           let total = WorkReadingPosition.publicationProgress(
+               spineIndex: spineIndex,
+               chapterFraction: scrollFraction,
+               resourceLengths: layout.lengths
+           ) {
+            work.legacyReaderProgress = total
+        }
+    }
+
+    nonisolated private static func spineLayout(
+        ofEPUBAt epubURL: URL
+    ) -> (hrefs: [String], lengths: [Int?])? {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("update-progress-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let document = try EPUBDocument.open(epubURL: epubURL, into: directory)
+            let root = directory.standardizedFileURL.path + "/"
+            let hrefs = document.spineURLs.map { url -> String in
+                let path = url.standardizedFileURL.path
+                return path.hasPrefix(root) ? String(path.dropFirst(root.count)) : url.lastPathComponent
+            }
+            return (hrefs, document.spineEntryLengths)
+        } catch {
+            return nil
+        }
+    }
+
+    static func spineIndex(forHref href: String, in spineHrefs: [String]) -> Int? {
+        let targetPath = normalizedHrefPath(href)
+        guard !targetPath.isEmpty, !targetPath.hasSuffix("/") else { return nil }
+        if let exact = spineHrefs.firstIndex(where: { normalizedHrefPath($0) == targetPath }) {
+            return exact
+        }
+        // A full path that is not in the new book is left alone (the old percent stays). Only a bare
+        // file name may match by name, and only when exactly one spine item has it.
+        guard !targetPath.contains("/") else { return nil }
+        let matches = spineHrefs.indices.filter {
+            (normalizedHrefPath(spineHrefs[$0]) as NSString).lastPathComponent == targetPath
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    private static func normalizedHrefPath(_ href: String) -> String {
+        var trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cut = trimmed.firstIndex(where: { $0 == "#" || $0 == "?" }) {
+            trimmed = String(trimmed[..<cut])
+        }
+        if let scheme = trimmed.range(of: "://") {
+            let afterScheme = trimmed[scheme.upperBound...]
+            if let slash = afterScheme.firstIndex(of: "/") {
+                trimmed = String(afterScheme[afterScheme.index(after: slash)...])
+            } else {
+                trimmed = ""
+            }
+        }
+        while trimmed.hasPrefix("/") { trimmed.removeFirst() }
+        // Case kept: an EPUB is a ZIP, and `Text/` and `text/` are different entries.
+        return trimmed.removingPercentEncoding ?? trimmed
+    }
+
+    private static func locatorHrefAndProgression(
+        in locator: String
+    ) -> (href: String, progression: Double)? {
+        guard !locator.isEmpty,
+              let data = locator.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let href = object["href"] as? String,
+              let locations = object["locations"] as? [String: Any],
+              let rawProgression = locations["progression"],
+              !(rawProgression is Bool),
+              let progression = rawProgression as? Double,
+              progression.isFinite
+        else { return nil }
+        return (href, progression)
+    }
+
+    private static func locatorSettingTotalProgression(_ total: Double, in locator: String) -> String {
+        guard total.isFinite,
+              let data = locator.data(using: .utf8),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var locations = object["locations"] as? [String: Any]
+        else { return locator }
+        if !(locations["totalProgression"] is Bool),
+           (locations["totalProgression"] as? Double) == total {
+            return locator
+        }
+        locations["totalProgression"] = total
+        object["locations"] = locations
+        guard JSONSerialization.isValidJSONObject(object),
+              let out = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let string = String(data: out, encoding: .utf8)
+        else { return locator }
+        return string
     }
 
     /// Test seam matches `ReadingQueueService.preserve`: nil uses the one
@@ -397,6 +555,9 @@ private enum WorkCardActionError {
 
 private struct LocalWorkContextMenuModifier: ViewModifier {
     let work: SavedWork
+    var remote: AO3WorkSummary?
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
     var onSelect: (() -> Void)?
     /// The container this card sits in ("Remove from Queue"), above Delete —
     /// a grid of the same works must offer what its list rows swipe to.
@@ -406,10 +567,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
     var queueMenu: QueueItemMenuActions?
 
     @Environment(\.modelContext) private var context
-    @Environment(PrivacyGate.self) private var gate
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
-    @AppStorage("hideMatureContent") private var hideMature = true
-    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @AppStorage("confirmBeforeDelete") private var confirmBeforeDelete = true
     @State private var showingAddToQueue = false
     @State private var showingAddToCollection = false
@@ -422,7 +580,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
         work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)
     }
 
-    private var isBlurred: Bool { gate.isBlurred(work, enabled: hideMature, mode: matureMode) }
+    private var isConcealed: Bool { !privacy.allows(privacyTarget) }
 
     /// Long press lifts the card itself, slightly enlarged, as Apple Books does (owner,
     /// 2026-11-03), rather than swapping it for a text preview; a blurred card lifts blurred.
@@ -434,10 +592,10 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
             .contextMenu {
                 // A blurred work offers nothing until it is revealed: Read and Work Details
                 // here opened it, past the blur and past a required Face ID (audit A19-6).
-                if !isBlurred {
+                if !isConcealed {
                     if let queueMenu {
                         MenuTopRow {
-                            NavigationLink(value: LocalWorkDestination.reader(work)) {
+                            NavigationLink(value: LocalWorkDestination.reader(work, remote: remote)) {
                                 Label("Read", systemImage: "book")
                             }
                             if let sortIntoLine = queueMenu.sortIntoLine {
@@ -467,7 +625,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                     } else {
                         // Board 20: a work menu leads with its icon row.
                         MenuTopRow {
-                            NavigationLink(value: LocalWorkDestination.reader(work)) {
+                            NavigationLink(value: LocalWorkDestination.reader(work, remote: remote)) {
                                 Label("Read", systemImage: "book")
                             }
                             let fav = MenuTopRowRules.favorite(isFavorite: work.isFavorite)
@@ -579,19 +737,22 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                         }
                     }
 
-                    NavigationLink(value: LocalWorkDestination.detail(work)) {
+                    NavigationLink(value: LocalWorkDestination.detail(work, remote: remote)) {
                         Label("Work Details", systemImage: "info.circle")
                     }
 
                     Divider()
 
                     if let scopedRemoval {
-                        Button(role: .destructive, action: scopedRemoval.action) {
+                        Button(role: .destructive) {
+                            if !isConcealed { scopedRemoval.action() }
+                        } label: {
                             Label(scopedRemoval.title, systemImage: "minus.circle")
                         }
                     }
 
                     Button(role: .destructive) {
+                        guard !isConcealed else { return }
                         if PreservedWorkService.shouldConfirmDelete(work, settingOn: confirmBeforeDelete) {
                             pendingDelete = work
                         } else {
@@ -609,22 +770,30 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
             // since `role: .destructive` overrides ambient tint.
             .tint(Color.primary)
             .sheet(isPresented: $showingAddToQueue) {
-                AddToQueueView(work: work, origin: ReadingQueueMembershipOrigin(kind: .manual))
+                AddToQueueView(work: work, origin: ReadingQueueMembershipOrigin(kind: .manual), remote: remote)
             }
             .sheet(isPresented: $showingAddToCollection) {
-                AddToCollectionView(work: work)
+                AddToCollectionView(work: work, remote: remote)
             }
             .commentsSheet(
                 isPresented: $showingComments,
                 workID: commentsWorkID ?? 0,
-                context: .init(savedWork: work)
+                context: remote.map(AO3CommentsWorkContext.init(remote:)) ?? .init(savedWork: work)
             )
+            .onChange(of: isConcealed) { _, concealed in
+                if concealed {
+                    pendingDelete = nil
+                    confirmingRebuild = false
+                    rebuildError = nil
+                }
+            }
             .deleteConfirmation(
                 for: $pendingDelete,
                 title: "Delete this work?",
                 confirmLabel: "Delete",
-                message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
+                message: { isConcealed ? "" : PreservedWorkService.deleteConfirmationMessage(for: $0) },
                 perform: {
+                    guard privacy.allows(privacyTarget) else { return }
                     let outcome = WorkActionUndo.softDelete($0, in: context)
                     toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
@@ -660,6 +829,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
     /// silently did nothing would be worse than one that says why it could not.
     @MainActor
     private func rebuildFromOriginal() async {
+        guard !isConcealed else { return }
         do {
             try await WorkReconversion.reconvert(work, in: context)
         } catch {
@@ -669,6 +839,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
 
     @MainActor
     private func toggleFavorite() {
+        guard !isConcealed else { return }
         Haptics.selection()
         work.isFavorite.toggle()
         work.markModified()
@@ -677,6 +848,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
 
     @MainActor
     private func toggleFinished() {
+        guard !isConcealed else { return }
         Haptics.selection()
         if work.isFinished {
             WorkLifecycle.markStillReading(work, in: context)
@@ -687,6 +859,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
 
     @MainActor
     private func toggleSavedForLater() {
+        guard !isConcealed else { return }
         Haptics.selection()
         let outcome = ReadingQueueService.toggleSavedForLater(work, in: context)
         toastCenter?.show(outcome, in: context)
@@ -696,6 +869,10 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
 private struct RemoteWorkContextMenuModifier: ViewModifier {
     let work: AO3WorkSummary
     var quickQueue: (() -> Void)?
+    private var privacy = WorkPresentationPrivacy()
+    private var isConcealed: Bool {
+        !privacy.allows(.work(CanonicalWork(local: existingLocalWork, remote: work)))
+    }
 
     @Environment(\.modelContext) private var context
     @Environment(\.accentFill) private var accentFill
@@ -771,6 +948,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                 // swipe stays off so a flick can't destroy a saved work.
                 if let existingLocalWork, existingLocalWork.isSaved {
                     Button(role: .destructive) {
+                        guard !isConcealed else { return }
                         if PreservedWorkService.shouldConfirmDelete(
                             existingLocalWork,
                             settingOn: confirmBeforeDelete
@@ -831,6 +1009,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
 
                 if let existingLocalWork, existingLocalWork.isSaved {
                     Button(role: .destructive) {
+                        guard !isConcealed else { return }
                         if PreservedWorkService.shouldConfirmDelete(
                             existingLocalWork,
                             settingOn: confirmBeforeDelete
@@ -889,25 +1068,32 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             // Neutral, not the ambient accent (red) — matches WorkListMoreMenu /
             // LocalWorkContextMenuModifier. Delete keeps its system red regardless.
             .tint(Color.primary)
-            .navigationDestination(item: $readerWork) { BookReaderView(work: $0) }
+            .navigationDestination(item: $readerWork) { BookReaderView(work: $0, remote: work) }
             .sheet(item: $queueWork) {
                 AddToQueueView(
                     work: $0,
-                    origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual)
+                    origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual),
+                    remote: work
                 )
             }
-            .sheet(item: $collectionWork) { AddToCollectionView(work: $0) }
+            .sheet(item: $collectionWork) { AddToCollectionView(work: $0, remote: work) }
             .commentsSheet(
                 isPresented: $showingComments,
                 workID: work.id,
                 context: .init(remote: work)
             )
             .deleteConfirmation(
-                for: $pendingDelete,
+                for: Binding(
+                    get: { pendingDelete.flatMap { item in
+                        privacy.allows(.work(CanonicalWork(local: item, remote: work))) ? item : nil
+                    } },
+                    set: { pendingDelete = $0 }
+                ),
                 title: "Delete this work?",
                 confirmLabel: "Delete",
-                message: { PreservedWorkService.deleteConfirmationMessage(for: $0) },
+                message: { isConcealed ? "" : PreservedWorkService.deleteConfirmationMessage(for: $0) },
                 perform: {
+                    guard !isConcealed else { return }
                     let outcome = WorkActionUndo.softDelete($0, in: context)
                     toastCenter?.show(outcome, in: context)
                     Haptics.deleted()
@@ -948,6 +1134,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
     }
 
     private func addToQueue() {
+        guard !isConcealed else { return }
         // Present the picker immediately — EPUB preserve runs when the user joins a queue.
         // Fast path: already-local works skip even metadata ensure (and its full-library fetch).
         if let existing = existingLocalWork {
@@ -985,6 +1172,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
     }
 
     private func addToCollection() {
+        guard !isConcealed else { return }
         if let existing = existingLocalWork {
             if existing.isPendingDeletion {
                 PreservedWorkService.restore(existing, in: context)
@@ -1017,6 +1205,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
     ) {
         guard !working else { return }
         Task { @MainActor in
+            guard !isConcealed else { return }
             working = true
             actionError = nil
             defer { working = false }
@@ -1032,6 +1221,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                         for: work, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                     )
                 }
+                guard privacy.allows(.work(CanonicalWork(local: saved, remote: work))) else { return }
                 try await action(saved)
             } catch {
                 actionError = WorkCardActionError.message(for: error)
@@ -1045,10 +1235,11 @@ extension View {
         work: SavedWork,
         onSelect: (() -> Void)? = nil,
         scopedRemoval: ScopedRemoval? = nil,
-        queueMenu: QueueItemMenuActions? = nil
+        queueMenu: QueueItemMenuActions? = nil,
+        remote: AO3WorkSummary? = nil
     ) -> some View {
         modifier(LocalWorkContextMenuModifier(
-            work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
+            work: work, remote: remote, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
         ))
     }
 
