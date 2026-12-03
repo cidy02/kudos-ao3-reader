@@ -537,14 +537,6 @@ final class CommentsModel {
         return page
     }
 
-    /// Looks up a rating not known yet while the screen is covered, so a work that turns out not to be mature
-    /// uncovers without a tap (T-600 review 4). The comments themselves still wait for the screen to show.
-    func loadWorkDetailsIfRatingUnknown(auth: AO3AuthService) async {
-        guard belongsToCurrentSession(auth: auth), PrivacyGate.isBlankRating(workContext.rating) else { return }
-        syncAuthenticationContext(auth: auth)
-        await enrichWorkContextIfNeeded(auth: auth, expected: authContext)
-    }
-
     private func enrichWorkContextIfNeeded(
         auth: AO3AuthService, expected: AuthContext
     ) async {

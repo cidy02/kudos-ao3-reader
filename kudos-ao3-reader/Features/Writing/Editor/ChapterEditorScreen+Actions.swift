@@ -374,7 +374,10 @@ extension ChapterEditorScreen {
         guard let pending = metadataSaveTask, !pending.isCancelled else { return }
         pending.cancel()
         metadataSaveTask = nil
-        Task { await persistLocalCopy(kind: .edit) }
+        // Read the fields and the chapter together, now: a chapter switch finishing before the task runs must not
+        // pair this chapter's id with the next chapter's fields (T-600 review 5).
+        let payload = currentPayload(), chapterID = ownChapterID
+        Task { _ = await documentBridge.save(payload, kind: .edit, chapterID: chapterID) }
     }
 
     @discardableResult
