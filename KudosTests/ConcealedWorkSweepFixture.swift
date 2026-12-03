@@ -9,6 +9,8 @@ import Testing
 @MainActor
 final class ConcealedWorkSweepFixture {
     static let title = "ZZQ Concealed Title 7731"
+    // The generated cover has a two-line title limit at carousel width.
+    static let coverTitle = "ZZQ Title 7731"
     static let summary = "ZZQ Concealed Summary 7732"
     static let fandom = "ZZQ Concealed Fandom 7733"
     static let tag = "ZZQ Concealed Tag 7734"
@@ -51,7 +53,8 @@ final class ConcealedWorkSweepFixture {
             for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
         )
         let id = screen == .studioComment ? 123456 : 9_616_773
-        var summary = AO3WorkSummary.subscription(id: id, title: Self.title, authors: [Self.author])
+        let title = screen == .remoteCover ? Self.coverTitle : Self.title
+        var summary = AO3WorkSummary.subscription(id: id, title: title, authors: [Self.author])
         summary.rating = Self.rating
         summary.summary = Self.summary
         summary.fandoms = [Self.fandom]
@@ -84,6 +87,10 @@ final class ConcealedWorkSweepFixture {
         inbox = try Self.makeInbox(screen: screen, summary: summary)
         defaults.set(true, forKey: "hideMatureContent")
         defaults.set(MaturePrivacyMode.obscure.rawValue, forKey: "matureContentMode")
+        if screen == .library {
+            let arrangement = LibraryPageArrangement.default.settingStyle(.favourites, to: .list)
+            defaults.set(arrangement.rawValue, forKey: LibraryPageArrangement.storageKey)
+        }
         configureSavedWork(for: screen)
         let context = container.mainContext
         if hasLocal {
@@ -156,20 +163,18 @@ final class ConcealedWorkSweepFixture {
         }
     }
 
-    func forbiddenText(for screen: ConcealedWorkSweepScreen) -> [String] {
+    func readingTime(for screen: ConcealedWorkSweepScreen) -> String? {
         // With one member the collection or queue total identifies that
         // work's reading time, even while the row is covered.
-        let estimate: String?
         switch screen {
         case .collection:
-            estimate = ReadingQueueFacts.readingTimeEstimate(wordCount: work.wordCount)
+            ReadingQueueFacts.readingTimeEstimate(wordCount: work.wordCount)
         case .queue:
-            estimate = ReadingQueueFacts.remainingMinutes(for: [work])
+            ReadingQueueFacts.remainingMinutes(for: [work])
                 .flatMap { ReadingQueueFacts.readingTimeEstimate(minutes: $0) }
         default:
-            estimate = nil
+            nil
         }
-        return Self.markers + [estimate].compactMap { $0 }
     }
 
     private static func makeAuth() -> AO3AuthService {
@@ -224,6 +229,7 @@ final class ConcealedWorkSweepFixture {
             try #require(auth.isLoggedIn)
             try #require((try? auth.authenticatedRequest(for: remote.workURL)) == nil)
             if screen == .studioComment {
+                inbox.syncAuthenticationContext(auth: auth)
                 await inbox.refresh(auth: auth)
                 try #require(inbox.items.contains { $0.id == 9001 && $0.workID == remote.id })
             }
@@ -244,7 +250,10 @@ final class ConcealedWorkSweepFixture {
     func root(for screen: ConcealedWorkSweepScreen) -> AnyView {
         let content = screen.makeView(fixture: self)
         let presentation = screen.isSheet
-            ? AnyView(Color.clear.sheet(isPresented: .constant(true)) { content })
+            ? AnyView(Color.clear.sheet(isPresented: .constant(true)) {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .presentationDetents([.large])
+            })
             : content
         return AnyView(presentation
             .environment(router)

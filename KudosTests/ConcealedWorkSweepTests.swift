@@ -5,6 +5,7 @@ import SwiftUI
 import Testing
 import UIKit
 import Vision
+import WebKit
 @testable import Kudos
 
 @MainActor
@@ -25,13 +26,16 @@ struct ConcealedWorkSweepTests {
         let host = try SweepWindow(root: fixture.root(for: screen))
         defer { host.close() }
 
+        let minimumDepth = screen.isSheet ? 1 : 0
         let initiallyCovered = try await host.read(
-            until: screen.hasCoverPlaceholder ? "Hidden mature work" : nil, attempts: 4
+            until: screen.hasCoverPlaceholder ? "Hidden mature work" : nil, attempts: 4,
+            minimumSheetDepth: minimumDepth
         )
         if screen.hasCoverPlaceholder {
             #expect(initiallyCovered.contains("Hidden mature work"), "\(screen) never showed the privacy cover")
         }
-        let forbiddenText = fixture.forbiddenText(for: screen)
+        let readingTime = fixture.readingTime(for: screen)
+        let forbiddenText = ConcealedWorkSweepFixture.markers + [readingTime].compactMap { $0 }
         check(initiallyCovered, for: forbiddenText, screen: screen, phase: "initially concealed")
 
         fixture.reveal()
@@ -42,20 +46,24 @@ struct ConcealedWorkSweepTests {
             if !activated { break }
         }
         let opened = try await host.read(
-            until: screen.revealedText, attempts: screen.needsReader || !screen.controls.isEmpty ? 12 : 3,
-            minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : 0
+            until: screen.revealedText, attempts: screen.openingAttempts,
+            minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
         )
         if screen.opensNestedSheet {
             #expect(opened.sheetDepth > initiallyCovered.sheetDepth, "\(screen) did not present its nested sheet")
         }
         #expect(opened.contains(screen.revealedText), "\(screen) never exposed its fixture after reveal")
+        if let readingTime {
+            #expect(opened.contains(readingTime), "\(screen) never restored the reading-time subtitle")
+        }
 
         // MatureContentSnapshotCover invokes this on iOS when the app backgrounds.
         // Keep the same window and presentation alive while SwiftUI observes the lock.
         fixture.gate.handleScenePhase(.background)
         #expect(!fixture.gate.hasActiveReveals)
         let relocked = try await host.read(
-            until: screen.hasCoverPlaceholder ? "Hidden mature work" : nil, attempts: 4
+            until: screen.hasCoverPlaceholder ? "Hidden mature work" : nil, attempts: 4,
+            minimumSheetDepth: minimumDepth
         )
         if screen.hasCoverPlaceholder {
             #expect(relocked.contains("Hidden mature work"), "\(screen) never showed the cover after lock")
@@ -68,21 +76,25 @@ struct ConcealedWorkSweepTests {
     @Test
     func observesPaintedTextAndVoiceOverMetadata() async throws {
         let host = try SweepWindow(root: AnyView(VStack {
-            Text("ZZQ Painted Text 7741")
-                .font(.title2)
-                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("ZZQ Painted")
+                Text("Text 7741")
+            }
+            .font(.title2)
+            .accessibilityHidden(true)
             UILabelProbe()
                 .frame(height: 35)
                 .accessibilityHidden(true)
             Text("VoiceOver control")
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("ZZQ Spoken Label 7742")
                 .accessibilityValue("ZZQ Spoken Value 7743")
                 .accessibilityHint("ZZQ Spoken Hint 7744")
         }))
         defer { host.close() }
 
-        let surface = try await host.read()
-        #expect(surface.paint.contains { $0.contains("Painted Text") })
+        let surface = try await host.read(until: "ZZQ Spoken Hint 7744", attempts: 3)
+        #expect(surface.paint.contains("ZZQ Painted Text 7741"))
         #expect(surface.labels.contains("ZZQ UIKit Label 7745"))
         #expect(surface.accessibility.contains("ZZQ Spoken Label 7742"))
         #expect(surface.accessibility.contains("ZZQ Spoken Value 7743"))
@@ -150,37 +162,50 @@ private struct SweepSurface {
     }
 
     mutating func visitAccessibility(_ object: NSObject, visited: inout Set<ObjectIdentifier>) {
-        guard visited.insert(ObjectIdentifier(object)).inserted, !object.accessibilityElementsHidden else { return }
+        let hidesElements = object.accessibilityElementsHiddenBlock?() ?? object.accessibilityElementsHidden
+        guard visited.insert(ObjectIdentifier(object)).inserted, !hidesElements else { return }
         if let view = object as? UIView, view.isHidden || view.alpha == 0 { return }
 
         collectAccessibilityStrings(from: object)
         // A combined element owns its spoken strings. Its UIKit implementation may
         // also retain decorative child views that VoiceOver never visits.
         guard !object.isAccessibilityElement else { return }
-        if let elements = object.accessibilityElements {
-            for element in elements {
-                if let child = element as? NSObject { visitAccessibility(child, visited: &visited) }
-            }
-            return
-        }
-        let count = object.accessibilityElementCount()
-        if count > 0, count != NSNotFound {
-            for index in 0..<count {
-                if let child = object.accessibilityElement(at: index) as? NSObject {
-                    visitAccessibility(child, visited: &visited)
-                }
-            }
-        } else if let view = object as? UIView {
-            for child in view.subviews { visitAccessibility(child, visited: &visited) }
+        for child in accessibilityChildren(of: object) {
+            visitAccessibility(child, visited: &visited)
         }
     }
+
+    private func accessibilityChildren(of object: NSObject) -> [NSObject] {
+        // UIKit accepts both dynamic containers and providers backed by blocks.
+        let elements = (object.accessibilityElementsBlock?() ?? object.accessibilityElements ?? [])
+            .compactMap { $0 as? NSObject }
+        if !elements.isEmpty { return elements }
+
+        let count = object.accessibilityElementCount()
+        if count > 0, count != NSNotFound {
+            return (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
+        }
+
+        guard let view = object as? UIView else { return [] }
+        if let modal = view.subviews.last(where: \.accessibilityViewIsModal) { return [modal] }
+        // Some SwiftUI hosting wrappers return [] while their children vend
+        // elements. Only an explicit hidden flag suppresses that subtree.
+        return view.subviews
+    }
+
     private mutating func collectAccessibilityStrings(from object: NSObject) {
-        for text in [object.accessibilityLabel, object.accessibilityValue, object.accessibilityHint,
-                     object.accessibilityAttributedLabel?.string, object.accessibilityAttributedValue?.string,
-                     object.accessibilityAttributedHint?.string].compactMap({ $0 }) {
+        let label = object.accessibilityLabelBlock?() ?? object.accessibilityLabel
+        let value = object.accessibilityValueBlock?() ?? object.accessibilityValue
+        let hint = object.accessibilityHintBlock?() ?? object.accessibilityHint
+        let attributedLabel = object.accessibilityAttributedLabelBlock?() ?? object.accessibilityAttributedLabel
+        let attributedValue = object.accessibilityAttributedValueBlock?() ?? object.accessibilityAttributedValue
+        let attributedHint = object.accessibilityAttributedHintBlock?() ?? object.accessibilityAttributedHint
+        for text in [label, value, hint, attributedLabel?.string, attributedValue?.string,
+                     attributedHint?.string].compactMap({ $0 }) {
             accessibility.insert(text)
         }
-        if object.accessibilityTraits.contains(.button), let title = object.accessibilityLabel {
+        let traits = object.accessibilityTraitsBlock?() ?? object.accessibilityTraits
+        if traits.contains(.button), let title = label, !traits.contains(.notEnabled) {
             buttons[title, default: []].append(object)
         }
         for action in object.accessibilityCustomActions ?? [] {
@@ -225,15 +250,19 @@ private final class SweepWindow {
     func activate(_ title: String) async throws -> Bool {
         for attempt in 0..<6 {
             try await Task.sleep(for: .milliseconds(40))
-            let (view, _) = try frontView()
+            let (view, depth) = try frontView()
             var surface = SweepSurface()
-            var visited: Set<ObjectIdentifier> = []
-            surface.visitAccessibility(view, visited: &visited)
+            collectAccessibility(in: view, depth: depth, into: &surface)
             let matching = surface.buttons.filter { label, _ in
                 SweepSurface.matches(title, in: label)
             }
-            for button in matching.values.joined() where button.accessibilityActivate() {
-                return true
+            for button in matching.values.joined() {
+                if button.accessibilityActivateBlock?() ?? button.accessibilityActivate() { return true }
+                if let control = button as? UIControl, control.isEnabled,
+                   control.allControlEvents.contains(.primaryActionTriggered) {
+                    control.sendActions(for: .primaryActionTriggered)
+                    return true
+                }
             }
             if attempt > 0, let scroll = verticalScrollView(in: view) {
                 let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
@@ -266,39 +295,118 @@ private final class SweepWindow {
         return (view, depth)
     }
 
+    private func collectAccessibility(in view: UIView, depth: Int, into surface: inout SweepSurface) {
+        var visited: Set<ObjectIdentifier> = []
+        // UIKit publishes root hosting elements at the window. For a presented
+        // sheet, stay inside its presentation so covered pages behind it cannot
+        // contribute to the foreground accessibility tree.
+        surface.visitAccessibility(depth == 0 ? window : view, visited: &visited)
+        if depth == 0 {
+            // A window may suppress the root controller during its transition.
+            surface.visitAccessibility(view, visited: &visited)
+        }
+    }
+
     func read(
         until expected: String? = nil, attempts: Int = 1, minimumSheetDepth: Int = 0
     ) async throws -> SweepSurface {
         var surface = SweepSurface()
-        for _ in 0..<attempts {
+        for attempt in 0..<attempts {
             // SwiftUI presentation, AX and Core Animation commit on the run loop.
             try await Task.sleep(for: .milliseconds(40))
             let (view, depth) = try frontView()
 
             surface = SweepSurface(sheetDepth: depth)
             surface.visitViews(view, in: window)
-            var visited: Set<ObjectIdentifier> = []
-            surface.visitAccessibility(view, visited: &visited)
-
-            // SwiftUI Text usually has no UILabel. OCR the actual composited view
-            // so an accessibility-hidden label can still fail the visual check.
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = min(window.screen.scale, 2)
-            var didDraw = false
-            let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
-                didDraw = view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+            let rendered = try render(view)
+            collectAccessibility(in: view, depth: depth, into: &surface)
+            surface.paint = try recognizeText(in: rendered, level: .fast)
+            surface.labels.formUnion(await renderedWebText(in: view))
+            if attempt == attempts - 1, let expected, !surface.contains(expected), depth >= minimumSheetDepth {
+                // Accurate recognition recovers dim and multiline labels that
+                // the fast pass occasionally omits on compact presentations.
+                surface.paint.formUnion(try recognizeText(in: rendered, level: .accurate))
             }
-            try #require(didDraw, "UIKit did not draw the hosting view")
-            let rendered = try #require(image.cgImage)
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .fast
-            request.usesLanguageCorrection = false
-            try VNImageRequestHandler(cgImage: rendered).perform([request])
-            surface.paint = Set((request.results ?? []).compactMap { $0.topCandidates(1).first?.string })
 
             if depth >= minimumSheetDepth, expected.map(surface.contains) ?? true { break }
         }
         return surface
+    }
+
+    private func renderedWebText(in view: UIView) async -> Set<String> {
+        // WebKit may composite separately from drawHierarchy. Inspect the text
+        // of the attached reader page, never the fixture file or an unloaded DOM.
+        var strings: Set<String> = []
+        for webView in ReadiumBook.allWKWebViews(in: view)
+            where webView.window === window && !webView.isLoading && !webView.isHidden {
+            let script = """
+            (() => {
+                const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                const visible = [];
+                while (walker.nextNode()) {
+                    const node = walker.currentNode;
+                    const style = getComputedStyle(node.parentElement);
+                    if (!node.textContent.trim() || style.visibility !== 'visible') continue;
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    const onPage = [...range.getClientRects()].some(r =>
+                        r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 &&
+                        r.top < innerHeight && r.left < innerWidth);
+                    if (onPage) visible.push(node.textContent.trim());
+                }
+                return visible;
+            })();
+            """
+            if let snippets = (try? await webView.evaluateJavaScript(script)) as? [String] {
+                strings.formUnion(snippets)
+            }
+        }
+        return strings
+    }
+
+    private func render(_ view: UIView) throws -> CGImage {
+        let frame = view.convert(view.bounds, to: window).intersection(window.bounds)
+        try #require(!frame.isEmpty, "The presentation has no visible pixels")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(window.screen.scale, 2)
+        var didDraw = false
+        let image = UIGraphicsImageRenderer(size: frame.size, format: format).image { context in
+            // Draw the actual composited window. Drawing only the presented
+            // controller omits some of UIKit's sheet chrome and SwiftUI overlays.
+            context.cgContext.translateBy(x: -frame.minX, y: -frame.minY)
+            didDraw = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        try #require(didDraw, "UIKit did not draw the hosting window")
+        return try #require(image.cgImage)
+    }
+
+    private func recognizeText(in image: CGImage, level: VNRequestTextRecognitionLevel) throws -> Set<String> {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = level
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        let lines = (request.results ?? []).compactMap { observation -> (String, CGRect)? in
+            guard let text = observation.topCandidates(1).first?.string else { return nil }
+            return (text, observation.boundingBox)
+        }
+        var text = Set(lines.map(\.0))
+        for (first, firstFrame) in lines {
+            for (next, nextFrame) in lines where Self.isContinuation(firstFrame, nextFrame) {
+                text.insert(first + " " + next)
+            }
+        }
+        return text
+    }
+
+    private static func isContinuation(_ first: CGRect, _ next: CGRect) -> Bool {
+        let height = max(first.height, next.height)
+        let horizontalGap = next.minX - first.maxX
+        let verticalGap = first.minY - next.maxY
+        let sameLine = abs(first.midY - next.midY) < height * 0.35
+            && horizontalGap >= 0 && horizontalGap < height * 1.8
+        let wrapped = abs(first.minX - next.minX) < height
+            && first.midY > next.midY && verticalGap > -height * 0.25 && verticalGap < height * 0.9
+        return sameLine || wrapped
     }
 }
 

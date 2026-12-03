@@ -40,10 +40,11 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         }
     }
 
-    var needsReader: Bool {
+    var openingAttempts: Int {
         switch self {
-        case .reader, .linkedReader, .remoteReader, .readerContents, .readerDisplay, .readerFind: true
-        default: false
+        case .reader, .linkedReader, .remoteReader: 24
+        case .readerContents, .readerDisplay, .readerFind: 12
+        default: controls.isEmpty ? 3 : 12
         }
     }
 
@@ -73,6 +74,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .reader, .linkedReader, .remoteReader, .commentThread, .chapterEdit, .studioEditor:
             ConcealedWorkSweepFixture.chapter
         case .restoreReader: "Couldn't Open Reader"
+        case .remoteCover: ConcealedWorkSweepFixture.coverTitle
         case .readerDisplay: "Themes & Settings"
         case .readerFind: "Find in Work"
         case .export: "Include Cover"

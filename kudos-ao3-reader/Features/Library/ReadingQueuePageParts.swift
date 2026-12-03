@@ -28,8 +28,10 @@ enum ReadingQueueFacts {
 
     /// Computes the queue header detail line using each work's remaining reading
     /// time so the queue header and What Fits read the same time-left rule.
-    static func headerDetail(for works: [SavedWork], offlineCount: Int) -> String {
-        let timeEstimate = remainingMinutes(for: works).flatMap { readingTimeEstimate(minutes: $0) }
+    static func headerDetail(for works: [SavedWork], offlineCount: Int, showsReadingTime: Bool = true) -> String {
+        let timeEstimate = showsReadingTime
+            ? remainingMinutes(for: works).flatMap { readingTimeEstimate(minutes: $0) }
+            : nil
         return rowDetail(
             workCount: works.count,
             timeEstimate: timeEstimate,
@@ -508,7 +510,8 @@ struct QueuePageHeader<FilterRail: View>: View {
         }
         let detailLine = ReadingQueueFacts.headerDetail(
             for: works,
-            offlineCount: preservedIDs.count
+            offlineCount: preservedIDs.count,
+            showsReadingTime: works.allSatisfy { !gate.isConcealed($0, enabled: hideMature) }
         )
 
         VStack(alignment: .leading, spacing: 16) {
