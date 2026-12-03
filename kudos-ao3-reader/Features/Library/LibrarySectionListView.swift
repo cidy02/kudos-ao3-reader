@@ -720,39 +720,6 @@ struct LibrarySectionListView: View {
         rows.compactMap(\.username)
     }
 
-    private func authorNewestWorkPrefetchKey(for rows: [ReadingAffinities.Row]) -> String {
-        guard favoriteScope == .authors else { return favoriteScope.rawValue }
-        // Sort changes the rendered order but must not cancel and restart the same
-        // author batch. `prefetch` keeps the displayed order when it does run.
-        let usernames = Set(authorUsernames(in: rows).map { $0.lowercased() }).sorted()
-        return authorNewestWorkCacheScope + "|" + usernames.joined(separator: "\u{001F}")
-    }
-
-    /// Both halves are load-bearing, and dropping either one breaks a different way.
-    ///
-    /// `authorNewestWorkComplete` is what makes the transition *visible*: the store
-    /// is a plain static dictionary, so filling it cannot invalidate this view, and
-    /// SwiftUI does not re-render a same-value `@State` write — deriving readiness
-    /// from the cache alone left the rail stuck on "Checking new work…" for the
-    /// whole of the success path.
-    ///
-    /// The cache scan is what keeps it *honest*: entries expire on a 30-minute TTL,
-    /// and a settled batch does not un-settle when they do. Trusting the flag alone
-    /// would filter against a half-expired cache and silently drop the very authors
-    /// this filter exists to surface — the defect it was built to fix.
-    ///
-    /// ponytail: an expiry while the screen is open un-filters the list and shows
-    /// the retry chip rather than re-fetching on the spot. `.task(id:)`'s key is the
-    /// author set, so leaving the scope and coming back is what re-fires the batch —
-    /// which is exactly what the chip's copy tells the reader to do.
-    private func authorNewestWorkFilterReady(for rows: [ReadingAffinities.Row]) -> Bool {
-        guard authorNewestWorkComplete == true else { return false }
-        let scope = authorNewestWorkCacheScope
-        return authorUsernames(in: rows).allSatisfy {
-            AuthorNewestWorkStore.cached(username: $0, scope: scope) != nil
-        }
-    }
-
     private func displayedAffinityRows(
         from rows: [ReadingAffinities.Row], ready: Bool
     ) -> [ReadingAffinities.Row] {
@@ -1154,6 +1121,42 @@ struct LibrarySectionListView: View {
         let task = Task { _ = await WorkMetadataRefresh.refresh(visibleItems, in: context, auth: auth) }
         refreshTask = task
         await task.value
+    }
+}
+
+// Author-filter readiness, kept out of the struct body (SwiftLint type_body_length; T-611 crossed 900 lines).
+extension LibrarySectionListView {
+    private func authorNewestWorkPrefetchKey(for rows: [ReadingAffinities.Row]) -> String {
+        guard favoriteScope == .authors else { return favoriteScope.rawValue }
+        // Sort changes the rendered order but must not cancel and restart the same
+        // author batch. `prefetch` keeps the displayed order when it does run.
+        let usernames = Set(authorUsernames(in: rows).map { $0.lowercased() }).sorted()
+        return authorNewestWorkCacheScope + "|" + usernames.joined(separator: "\u{001F}")
+    }
+
+    /// Both halves are load-bearing, and dropping either one breaks a different way.
+    ///
+    /// `authorNewestWorkComplete` is what makes the transition *visible*: the store
+    /// is a plain static dictionary, so filling it cannot invalidate this view, and
+    /// SwiftUI does not re-render a same-value `@State` write — deriving readiness
+    /// from the cache alone left the rail stuck on "Checking new work…" for the
+    /// whole of the success path.
+    ///
+    /// The cache scan is what keeps it *honest*: entries expire on a 30-minute TTL,
+    /// and a settled batch does not un-settle when they do. Trusting the flag alone
+    /// would filter against a half-expired cache and silently drop the very authors
+    /// this filter exists to surface — the defect it was built to fix.
+    ///
+    /// ponytail: an expiry while the screen is open un-filters the list and shows
+    /// the retry chip rather than re-fetching on the spot. `.task(id:)`'s key is the
+    /// author set, so leaving the scope and coming back is what re-fires the batch —
+    /// which is exactly what the chip's copy tells the reader to do.
+    private func authorNewestWorkFilterReady(for rows: [ReadingAffinities.Row]) -> Bool {
+        guard authorNewestWorkComplete == true else { return false }
+        let scope = authorNewestWorkCacheScope
+        return authorUsernames(in: rows).allSatisfy {
+            AuthorNewestWorkStore.cached(username: $0, scope: scope) != nil
+        }
     }
 }
 
