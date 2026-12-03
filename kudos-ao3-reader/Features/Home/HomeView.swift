@@ -14,7 +14,7 @@ import AppKit
 /// long-press opens its management actions, including Work Details.
 /// Phone sections, in order: weekly stats, Resume with Also Reading, Subscriptions,
 /// New Chapters, Queues, then collections flagged Show on Home. Open and Book Duo
-/// keep Resume and Also Reading leading, and New Chapters, Queues, Subscriptions trailing.
+/// place New Chapters below Resume and the Reading Now shelf above Reading Queues.
 struct HomeView: View { // swiftlint:disable:this type_body_length
     @Environment(\.modelContext) private var context
     @Environment(AppRouter.self) private var router
@@ -260,7 +260,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 if hasSectionCache {
                     DashboardRegionHost {
                         ScrollViewReader { proxy in
-                            DuoFoldAdaptiveScrollHost(onRefresh: { await refreshHome() }) {
+                            DuoFoldAdaptiveScrollHost(
+                                onRefresh: { await refreshHome() },
+                                allowsSplit: !dynamicTypeSize.isAccessibilitySize
+                            ) {
                                 duoLeadingHomeSections
                             } trailing: {
                                 duoTrailingHomeSections
@@ -273,7 +276,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                                     .duoScrollAnchor("subscriptions")
                                 newChaptersSection
                                     .duoScrollAnchor("chapters")
-                                readingQueuesSection
+                                readingQueuesSection()
                                     .duoScrollAnchor("queues")
                                 pinnedCollectionShelves
                             }
@@ -643,19 +646,30 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         .buttonStyle(.plain)
     }
 
-    /// Open & Book Duo leading pane (`Duo-Open-Home`, `Duo-Book-Home`):
-    /// weekly stats, Resume card, Reading Now ("Also Reading") carousel, then pinned collections.
-    @ViewBuilder
     private var duoLeadingHomeSections: some View {
-        statsLine
-            .duoScrollAnchor("stats")
-        if readingNow.isEmpty {
-            resumeEmptySection
-                .duoScrollAnchor("resume")
-        } else {
-            let heroWork = readingNow[0]
-            let carouselWorks = Array(readingNow.dropFirst().prefix(HomeReadingNowCount.carouselLimit))
-            let counts = HomeReadingNowCount.shelfCounts(total: readingNow.count)
+        ForEach(HomeFoldSections.leading, id: \.self) { duoHomeSection($0) }
+    }
+
+    private var duoTrailingHomeSections: some View {
+        ForEach(HomeFoldSections.trailing, id: \.self) { duoHomeSection($0) }
+    }
+
+    @ViewBuilder
+    private func duoHomeSection(_ section: HomeFoldSections.Section) -> some View {
+        switch section {
+        case .stats: statsLine.duoScrollAnchor("stats")
+        case .resume: duoResumeSection.duoScrollAnchor("resume")
+        case .newChapters: newChaptersSection.duoScrollAnchor("chapters")
+        case .readingNow: duoReadingNowSection.duoScrollAnchor("readingNow")
+        case .readingQueues: readingQueuesSection(inFoldPane: true).duoScrollAnchor("queues")
+        case .pinnedCollections: pinnedCollectionShelves
+        case .subscriptions: subscriptionsSection.duoScrollAnchor("subscriptions")
+        }
+    }
+
+    @ViewBuilder
+    private var duoResumeSection: some View {
+        if let heroWork = readingNow.first {
             HomeResumeHero(
                 work: heroWork,
                 isSelecting: isSelecting,
@@ -667,41 +681,32 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             )
             .downloadDimmed(heroWork)
             .padding(.horizontal, 16)
-            .duoScrollAnchor("resume")
+        } else {
+            resumeEmptySection
+        }
+    }
 
-            if !carouselWorks.isEmpty {
-                if ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize) {
-                    alsoReadingAccessibilitySection(carouselWorks, counts: counts)
-                        .duoScrollAnchor("readingNow")
-                } else {
-                    WorkCarouselSection(
-                        title: HomeBoardCopy.alsoReadingTitle,
-                        hasItems: true,
-                        itemCount: counts.sectionCount,
-                        visibleCount: counts.visibleCount,
-                        onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
-                    ) {
-                        readingNowCarouselCards(carouselWorks)
-                    } emptyState: {
-                        EmptyView()
-                    }
-                    .duoScrollAnchor("readingNow")
+    @ViewBuilder
+    private var duoReadingNowSection: some View {
+        let carouselWorks = Array(readingNow.dropFirst().prefix(HomeReadingNowCount.carouselLimit))
+        let counts = HomeReadingNowCount.shelfCounts(total: readingNow.count)
+        if !carouselWorks.isEmpty {
+            if ShelfAccessibilityLayout.usesVerticalRows(dynamicTypeSize) {
+                alsoReadingAccessibilitySection(carouselWorks, counts: counts)
+            } else {
+                WorkCarouselSection(
+                    title: "Reading Now",
+                    hasItems: true,
+                    itemCount: counts.sectionCount,
+                    visibleCount: counts.visibleCount,
+                    onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
+                ) {
+                    readingNowCarouselCards(carouselWorks)
+                } emptyState: {
+                    EmptyView()
                 }
             }
         }
-        pinnedCollectionShelves
-    }
-
-    /// Open & Book Duo trailing pane (`Duo-Open-Home`, `Duo-Book-Home`):
-    /// New Chapters, Reading Queues, and Subscriptions.
-    @ViewBuilder
-    private var duoTrailingHomeSections: some View {
-        newChaptersSection
-            .duoScrollAnchor("chapters")
-        readingQueuesSection
-            .duoScrollAnchor("queues")
-        subscriptionsSection
-            .duoScrollAnchor("subscriptions")
     }
 
     @ViewBuilder
@@ -936,7 +941,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         }
     }
 
-    private var readingQueuesSection: some View {
+    private func readingQueuesSection(inFoldPane: Bool = false) -> some View {
+        let title = inFoldPane ? "Reading Queues" : HomeBoardCopy.queuesTitle
+        let allQueuesTitle = inFoldPane ? "All Queues" : HomeBoardCopy.queuesActionTitle
         let customQueues = readingQueues
             .filter(\.isUserQueue)
             .sorted { $0.sortOrder < $1.sortOrder }
@@ -958,11 +965,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
         return VStack(alignment: .leading, spacing: 4) {
             SectionRuleHeader(
-                title: HomeBoardCopy.queuesTitle,
+                title: title,
                 count: nil,
                 actionTitle: customQueues.isEmpty && duoLayout.hidesHomeSecondaryToolbarActions
                     ? "New Queue"
-                    : HomeBoardCopy.queuesActionTitle,
+                    : allQueuesTitle,
                 onSeeAll: !customQueues.isEmpty
                     ? { path.append(AllReadingQueuesDestination(initialQueueID: nil)) }
                     : (duoLayout.hidesHomeSecondaryToolbarActions
@@ -1021,7 +1028,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             .padding(.horizontal, 16)
                         ListMoreRow(
                             count: customQueues.count - queueLimit,
-                            sectionTitle: HomeBoardCopy.queuesTitle,
+                            sectionTitle: title,
                             leadingInset: 80,
                             label: HomeBoardCopy.moreQueuesLabel(customQueues.count - queueLimit),
                             action: { path.append(AllReadingQueuesDestination(initialQueueID: nil)) }
@@ -1969,6 +1976,16 @@ private struct HomeQueueRow: View {
             .accessibilityLabel("\(state.actionTitle) \(work.title)")
         }
     }
+}
+
+/// The same section order in Open and Book pose.
+nonisolated enum HomeFoldSections {
+    enum Section: Hashable {
+        case stats, resume, newChapters, readingNow, readingQueues, pinnedCollections, subscriptions
+    }
+
+    static let leading: [Section] = [.stats, .resume, .newChapters, .pinnedCollections]
+    static let trailing: [Section] = [.readingNow, .readingQueues, .subscriptions]
 }
 
 /// Pure layout decision for Home's upright Duo two-column Reading Queues grid (`Duo-Portrait-Home`).

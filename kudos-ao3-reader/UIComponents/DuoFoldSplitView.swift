@@ -442,6 +442,7 @@ struct DuoFoldAdaptiveScrollHost<Leading: View, Trailing: View, Fallback: View>:
     var spacing: CGFloat = SubjectMetrics.sectionSpacing
     var verticalPadding: CGFloat = 12
     var onRefresh: (@Sendable () async -> Void)?
+    var allowsSplit = true
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var fallback: () -> Fallback
@@ -459,13 +460,15 @@ struct DuoFoldAdaptiveScrollHost<Leading: View, Trailing: View, Fallback: View>:
     }
 
     var body: some View {
-        if let regions,
-           let panes = duoLayout.foldPanes(
-               viewportWidth: regions.viewport.width,
-               viewportMinX: viewportMinX,
-               viewportHeight: regions.viewport.height,
-               activeDivision: activeVerticalDivision
-           ) {
+        let panes = regions.flatMap {
+            duoLayout.foldPanes(
+                viewportWidth: $0.viewport.width,
+                viewportMinX: viewportMinX,
+                viewportHeight: $0.viewport.height,
+                activeDivision: activeVerticalDivision
+            )
+        }
+        if allowsSplit, let regions, let panes {
             DuoFoldSplitScrollView(
                 panes: panes,
                 viewportWidth: regions.viewport.width,
@@ -476,6 +479,9 @@ struct DuoFoldAdaptiveScrollHost<Leading: View, Trailing: View, Fallback: View>:
                 leading: leading,
                 trailing: trailing
             )
+        } else if let regions, let panes {
+            let leading = panes.ordered(rightToLeft: layoutDirection == .rightToLeft).leading
+            fallbackScroll(trailingClearance: regions.viewport.width - leading.width)
         } else {
             let clearance = regions.map {
                 duoLayout.singlePaneTrailingFoldClearance(

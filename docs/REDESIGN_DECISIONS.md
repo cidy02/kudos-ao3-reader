@@ -196,3 +196,9 @@ i will tell you". Each row stands until overridden.
 | **Unfollow on a work still going (T-597)** | A swipe (as Mail and Messages), the context menu and a VoiceOver action, with the same confirmation. Finished and deleted rows keep the board's Unfollow button. | The board shows the button only under Finished; nothing is lost. |
 | **A checked work's marker (T-597)** | "+1 · Ch. 4" when the saved copy shows how many are new, "Ch. 16" when only AO3's count is known. Mail rows keep their rules. | The scan reads the count off AO3's own work page. |
 | **Not built from the Subs boards (T-597)** | "New to you" inline on Waiting (its only source is mail; still in ⋯). The floating scan card at the top (the app-wide banner stays at the bottom). "Restore from a backup first" on a cold account. Subs-Sources's three tiers (the app has two sources and no watched folder). Symbols on rows without a saved copy (AO3's subscriptions page gives none). Checking AO3 on opening the screen (Subs-Sources says so; it would be new AO3 traffic, which is the owner's call). | Each needs data or behaviour the app does not have, or the owner's OK. |
+
+## 2026-12-02 — best-effort decisions (Claude, for owner review)
+
+| Question | Decision | Why, and how to undo it |
+|---|---|---|
+| **Where the extra Home sections go on Open and Book Duo (T-611)** | Stats, Resume and New Chapters lead, followed by Pinned Collections. Reading Now and Reading Queues trail, followed by Subscriptions. Reading Now uses the existing Also Reading shelf with the board's title. | The four-row Subscriptions preview goes under the shorter board pane, and pinned shelves follow the leading sections in their existing order. The stable placement keeps sections in place when their content changes. |

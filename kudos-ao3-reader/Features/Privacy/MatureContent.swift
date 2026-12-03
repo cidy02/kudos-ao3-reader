@@ -200,8 +200,13 @@ final class PrivacyGate {
 
     /// Whether this work is drawn blurred right now (Blur mode only): until it is revealed,
     /// nothing may open it or name it.
-    func isBlurred(_ work: SavedWork, enabled: Bool, mode: MaturePrivacyMode) -> Bool {
-        enabled && work.isAdult && mode == .obscure && !isRevealed(work)
+    func isBlurred(
+        _ work: SavedWork, enabled: Bool, mode: MaturePrivacyMode, coversUndeterminedRating: Bool = false
+    ) -> Bool {
+        guard enabled else { return false }
+        let needsCover = (coversUndeterminedRating && Self.isBlankRating(work.rating))
+            || (mode == .obscure && work.isAdult)
+        return needsCover && !isRevealed(work)
     }
 
     /// An unknown rating is drawn blurred in either mode (we do not know it is safe), and
@@ -313,6 +318,8 @@ struct SensitiveWorkRow: View {
     var expandAll: Bool = false
     var openMode: LocalWorkRowOpenMode = .detail
     var onSelect: (() -> Void)?
+    private var onOpen: (() -> Void)?
+    private var coversUndeterminedRating = false
     var isSelecting: Bool = false
     var isSelected: Bool = false
     var onToggleSelection: (() -> Void)?
@@ -375,13 +382,17 @@ struct SensitiveWorkRow: View {
         scopedRemoval: ScopedRemoval? = nil,
         queueMenu: QueueItemMenuActions? = nil,
         accessibilityPosition: String? = nil,
-        twin: AO3WorkSummary? = nil
+        twin: AO3WorkSummary? = nil,
+        onOpen: (() -> Void)? = nil,
+        coversUndeterminedRating: Bool = false
     ) {
         self.target = .saved(work)
         self.twin = twin
         self.expandAll = expandAll
         self.openMode = openMode
         self.onSelect = onSelect
+        self.onOpen = onOpen
+        self.coversUndeterminedRating = coversUndeterminedRating
         self.isSelecting = isSelecting
         self.isSelected = isSelected
         self.onToggleSelection = onToggleSelection
@@ -461,7 +472,7 @@ struct SensitiveWorkRow: View {
     private var blurred: Bool {
         switch target {
         case .saved(let work):
-            gate.isBlurred(work, enabled: hideMature, mode: mode)
+            gate.isBlurred(work, enabled: hideMature, mode: mode, coversUndeterminedRating: coversUndeterminedRating)
                 || (twin.map { gate.isBlurred($0, enabled: hideMature, mode: mode) } ?? false)
         case .remote(let work):
             gate.isBlurred(work, enabled: hideMature, mode: mode)
@@ -660,7 +671,13 @@ struct SensitiveWorkRow: View {
                 work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
             )
             selectingOrNavigating(for: row, title: work.title) {
-                if usesInlineNavigation {
+                if let onOpen {
+                    row.onTapGesture(perform: onOpen)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel(work.title)
+                        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                        .accessibilityAction { onOpen() }
+                } else if usesInlineNavigation {
                     switch openMode {
                     case .detail:
                         NavigationLink(value: work) { row }.buttonStyle(.plain)
