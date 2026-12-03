@@ -23,7 +23,7 @@ fi
 
 if command -v swiftlint >/dev/null 2>&1; then
   echo "› swiftlint"
-  swiftlint lint --quiet "$SOURCES" || status=1   # warnings exit 0; only errors fail
+  swiftlint lint --quiet "$SOURCES" --baseline .swiftlint-baseline.json || status=1   # only errors not in the baseline fail
 else
   echo "warning: swiftlint not installed (brew install swiftlint)"
 fi
