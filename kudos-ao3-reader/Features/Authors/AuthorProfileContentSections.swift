@@ -224,14 +224,14 @@ struct AO3AuthorFandomFilterSection: View {
 nonisolated enum AO3OwnWorkAction: Identifiable, Hashable, Sendable {
     case edit(workID: Int)
     case tags(workID: Int, title: String)
-    case chapter(workID: Int, title: String)
+    case chapter(workID: Int, title: String, rating: String)
     case delete(workID: Int, title: String)
 
     var id: String {
         switch self {
         case let .edit(id): "edit-\(id)"
         case let .tags(id, _): "tags-\(id)"
-        case let .chapter(id, _): "chapter-\(id)"
+        case let .chapter(id, _, _): "chapter-\(id)"
         case let .delete(id, _): "delete-\(id)"
         }
     }
@@ -412,7 +412,7 @@ struct AO3AuthorWorksSection: View {
 
             if Self.offersAddChapter(remote) {
                 Button {
-                    onOwnWorkAction(.chapter(workID: remote.id, title: remote.title))
+                    onOwnWorkAction(.chapter(workID: remote.id, title: remote.title, rating: remote.rating))
                 } label: {
                     Label("Chapter", systemImage: "text.append")
                 }

@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// 1bo's Chapters row: the work's chapters, each opening its edit form.
@@ -13,6 +14,8 @@ struct WritingChaptersView: View {
     @Environment(ThemeManager.self) private var theme
     let workID: Int
     let workTitle: String
+    var workRating = ""
+    @Environment(\.modelContext) private var context
     var onSaved: () -> Void = {}
     @State private var chapters: [AO3ChapterRef]?
     @State private var loadedGeneration: Int?
@@ -52,6 +55,7 @@ struct WritingChaptersView: View {
         .subjectScreenWash(title: "Chapters", palette: theme.scopePalette)
         .hidesFloatingTabBarInEditor()
         .task(id: "\(auth.sessionGeneration):\(reload)") { await load() }
+        .workPrivacyBoundary(.ao3Work(id: workID, rating: workRating, in: context))
     }
 
     @ViewBuilder
@@ -61,7 +65,7 @@ struct WritingChaptersView: View {
                 .subjectRowNavigation(accessibilityLabel: chapter.displayName) {
                     WritingChapterDestination(
                         workID: workID, workTitle: workTitle,
-                        chapterID: chapter.id, chapterCount: chapters.count
+                        chapterID: chapter.id, chapterCount: chapters.count, workRating: workRating
                     ) {
                         reload += 1
                         onSaved()

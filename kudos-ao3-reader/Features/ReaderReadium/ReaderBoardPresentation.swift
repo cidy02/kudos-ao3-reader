@@ -205,4 +205,24 @@ nonisolated enum ReaderEndCopy {
     static func kudosButtonTitle(given: Bool) -> String {
         given ? "Kudos Given" : "Give Kudos"
     }
+
+    static func bookmarkButtonTitle(isAO3: Bool, isBookmarked: Bool) -> String {
+        if isBookmarked { return "Bookmarked" }
+        return isAO3 ? "Bookmark" : "Bookmark Page"
+    }
+
+    static func bookmarkAccessibilityLabel(isAO3: Bool, isBookmarked: Bool) -> String {
+        if isAO3 {
+            return isBookmarked ? "Edit AO3 bookmark" : "Bookmark on AO3"
+        }
+        return isBookmarked ? "Remove page bookmark" : "Bookmark this page"
+    }
+}
+
+/// Copy for the reader's failed-to-open state (`States-Error`).
+nonisolated enum ReaderOpenFailureCopy {
+    static let heading = "This book won't open"
+    static let message = "This file couldn't be opened. Your place in the story is safe."
+    static let rebuildTitle = "Rebuild from Original"
+    static let detailsAndReportTitle = "Details · Report a Bug"
 }

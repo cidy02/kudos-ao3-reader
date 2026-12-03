@@ -380,6 +380,12 @@ struct ReadingQueueStorageView: View {
 
 struct AddToQueueView: View {
     let works: [SavedWork]
+    private let remoteWorks: [AO3WorkSummary]
+    private var privacy = WorkPresentationPrivacy()
+
+    var privacyTarget: WorkPrivacyTarget {
+        .works(works, twins: remoteWorks)
+    }
     let entryState: ReadingQueueMembershipState
     let origin: ReadingQueueMembershipOrigin?
     @State private var sourceQueue: ReadingQueue?
@@ -387,16 +393,21 @@ struct AddToQueueView: View {
     init(
         work: SavedWork,
         movingFrom: ReadingQueue? = nil,
-        origin: ReadingQueueMembershipOrigin? = nil
+        origin: ReadingQueueMembershipOrigin? = nil,
+        remote: AO3WorkSummary? = nil
     ) {
         works = [work]
+        remoteWorks = remote.map { [$0] } ?? []
         entryState = .inLine
         self.origin = origin
         _sourceQueue = State(initialValue: movingFrom)
     }
 
-    init(works: [SavedWork], origin: ReadingQueueMembershipOrigin? = nil) {
+    init(
+        works: [SavedWork], origin: ReadingQueueMembershipOrigin? = nil, remoteWorks: [AO3WorkSummary] = []
+    ) {
         self.works = works
+        self.remoteWorks = remoteWorks
         entryState = .new
         self.origin = origin
         _sourceQueue = State(initialValue: nil)
@@ -541,16 +552,15 @@ struct AddToQueueView: View {
                         seriesResult = nil
                     }
                 }
-                // Search → Add to Queue creates a metadata-only stub so the sheet can
-                // open instantly. If the user never joins a queue, drop that stub so it
-                // doesn't show up as empty History.
-                .onDisappear {
-                    for work in works {
-                        ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
-                    }
-                }
         }
+        .workPrivacyBoundary(privacyTarget, onConceal: cancelSeriesPreservation)
         .presentationDragIndicator(.visible)
+        .onDisappear {
+            // A metadata-only work opened for this picker may never join a queue or collection.
+            for work in works {
+                ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
+            }
+        }
     }
 
     private var sortedQueues: [ReadingQueue] {
@@ -612,12 +622,18 @@ struct AddToQueueView: View {
     }
 
     private func preserveSelectedSeries() {
-        guard !preservingSeries, let soloWork, URL(string: soloWork.seriesURL) != nil else { return }
+        guard privacy.allows(privacyTarget), !preservingSeries, let soloWork,
+              URL(string: soloWork.seriesURL) != nil else { return }
         let queues = selectedQueuesForSeries
         guard !queues.isEmpty else { return }
         preservingSeries = true
         seriesResult = nil
         seriesTask = Task { @MainActor in
+            defer {
+                preservingSeries = false
+                seriesTask = nil
+            }
+            guard !Task.isCancelled, privacy.allows(privacyTarget) else { return }
             let result: ReadingQueueService.SeriesPreservationResult = if let seriesPrompt,
                                                                           seriesPrompt.canUsePreviewForPreservation,
                                                                           let summaries = seriesPrompt.preview?.works {
@@ -639,9 +655,7 @@ struct AddToQueueView: View {
                     progress: { seriesResult = $0 }
                 )
             }
-            seriesResult = result
-            preservingSeries = false
-            seriesTask = nil
+            if privacy.allows(privacyTarget) { seriesResult = result }
         }
     }
 
@@ -651,6 +665,7 @@ struct AddToQueueView: View {
     }
 
     private func toggle(_ queue: ReadingQueue) {
+        guard privacy.allows(privacyTarget) else { return }
         guard !workingQueueIDs.contains(queue.id) else { return }
         Haptics.selection()
         if let sourceQueue {
@@ -665,18 +680,21 @@ struct AddToQueueView: View {
         let resolvedOrigin = origin ?? ReadingQueueMembershipOrigin(kind: .manual)
         workingQueueIDs.insert(queue.id)
         Task {
+            defer { workingQueueIDs.remove(queue.id) }
+            guard privacy.allows(privacyTarget) else { return }
             await addWorks(nonMembers, to: queue, origin: resolvedOrigin)
             UserDefaults.standard.set(queue.id.uuidString, forKey: "lastAddedReadingQueueID")
-            workingQueueIDs.remove(queue.id)
         }
     }
 
     private func addWorks(_ works: [SavedWork], to queue: ReadingQueue, origin: ReadingQueueMembershipOrigin) async {
+        guard privacy.allows(privacyTarget) else { return }
         guard KeepOffline.queueKeeps(queue.keepsWorksOffline) else {
             ReadingQueueService.append(works, to: queue, state: entryState, origin: origin, in: context)
             return
         }
         for work in works {
+            guard privacy.allows(privacyTarget) else { return }
             _ = await ReadingQueueService.addAndPreserve(work, to: queue, state: entryState, origin: origin, in: context)
         }
     }
@@ -718,6 +736,7 @@ struct AddToQueueView: View {
     }
 
     private func create() {
+        guard privacy.allows(privacyTarget) else { return }
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let queue = ReadingQueueService.createQueue(named: trimmed, in: context)
@@ -729,9 +748,10 @@ struct AddToQueueView: View {
         let resolvedOrigin = origin ?? ReadingQueueMembershipOrigin(kind: .manual)
         workingQueueIDs.insert(queue.id)
         Task {
+            defer { workingQueueIDs.remove(queue.id) }
+            guard privacy.allows(privacyTarget) else { return }
             await addWorks(works, to: queue, origin: resolvedOrigin)
             UserDefaults.standard.set(queue.id.uuidString, forKey: "lastAddedReadingQueueID")
-            workingQueueIDs.remove(queue.id)
         }
     }
 }

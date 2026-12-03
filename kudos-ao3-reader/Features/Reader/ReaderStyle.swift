@@ -113,7 +113,7 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
         switch self {
         case .light: "#FFFFFF"
         case .sepia: "#FBF0D9"
-        case .dark: "#16161A"
+        case .dark: "#16161B"
         case .oled: "#000000"
         }
     }

@@ -27,6 +27,7 @@ struct StudioDocumentsPagesView: View {
         let workID: UUID
         let chapterID: UUID
         let workTitle: String
+        let workRating: String?
         var id: UUID { chapterID }
     }
 
@@ -34,6 +35,7 @@ struct StudioDocumentsPagesView: View {
         let workID: Int
         let workTitle: String
         let chapterCount: Int?
+        let workRating: String?
         var id: Int { workID }
     }
 
@@ -83,6 +85,7 @@ struct StudioDocumentsPagesView: View {
                 workID: route.workID,
                 chapterID: route.chapterID,
                 initialWorkTitle: route.workTitle,
+                workRating: route.workRating,
                 store: store
             )
         }
@@ -91,7 +94,8 @@ struct StudioDocumentsPagesView: View {
                 workID: route.workID,
                 workTitle: route.workTitle,
                 chapterID: nil,
-                chapterCount: route.chapterCount
+                chapterCount: route.chapterCount,
+                workRating: route.workRating ?? ""
             ) {
                 onAO3Write()
             }
@@ -249,6 +253,7 @@ struct StudioDocumentsPagesView: View {
         let spoken = [item.badgeText, item.title, item.metaLine]
             .compactMap(\.self)
             .joined(separator: ", ")
+        let workRating = snapshot.allWorks.first { $0.id == item.workItemID }?.ao3Rating
 
         switch item.target {
         case let .localChapter(workID, chapterID, workTitle):
@@ -257,6 +262,7 @@ struct StudioDocumentsPagesView: View {
                     workID: workID,
                     chapterID: chapterID,
                     initialWorkTitle: workTitle,
+                    workRating: workRating,
                     store: store
                 )
             } label: {
@@ -273,6 +279,7 @@ struct StudioDocumentsPagesView: View {
                     workID: workID,
                     chapterID: nil,
                     initialWorkTitle: workTitle,
+                    workRating: workRating,
                     store: store
                 )
             } label: {
@@ -432,13 +439,15 @@ struct StudioDocumentsPagesView: View {
                 addedChapterRoute = AddedChapterRoute(
                     workID: workID,
                     chapterID: chapterID,
-                    workTitle: workTitle
+                    workTitle: workTitle,
+                    workRating: work.ao3Rating
                 )
             case let .openAO3(workID, workTitle, chapterCount):
                 addedAO3ChapterRoute = AddedAO3ChapterRoute(
                     workID: workID,
                     workTitle: workTitle,
-                    chapterCount: chapterCount
+                    chapterCount: chapterCount,
+                    workRating: work.ao3Rating
                 )
             }
         } catch {

@@ -13,6 +13,11 @@ import SwiftUI
 struct ReaderView: View {
     @Bindable var work: SavedWork
     var initialSpineIndex: Int? = nil
+    var remote: AO3WorkSummary?
+
+    private var commentsContext: AO3CommentsWorkContext {
+        remote.map(AO3CommentsWorkContext.init(remote:)) ?? .init(savedWork: work)
+    }
 
     @Environment(AppRouter.self) private var router
     @Environment(\.readerPanelSuppressed) private var readerPanelSuppressed
@@ -167,6 +172,7 @@ struct ReaderView: View {
             workActions,
             workID: WorkTags.ao3WorkID(from: work.sourceURL),
             auth: auth,
+            privacyTarget: .work(CanonicalWork(local: work, remote: remote)),
             readerSections: sections,
             onOpenReaderChapter: { jump(to: $0) }
         )
@@ -183,7 +189,7 @@ struct ReaderView: View {
                         Menu {
                             if let id = WorkTags.ao3WorkID(from: work.sourceURL) {
                                 AO3WorkActionsMenu(workID: id, actions: workActions,
-                                                   workContext: .init(savedWork: work),
+                                                   workContext: commentsContext,
                                                    commentsInitialChapterPosition: currentAO3Chapter,
                                                    onKudosSuccess: markKudosGiven,
                                                    shareURL: WorkShareLink.url(for: work),
@@ -401,14 +407,12 @@ struct ReaderView: View {
             },
             onComment: {
                 workActions.startViewingComments(
-                    context: .init(savedWork: work),
+                    context: commentsContext,
                     initialChapterPosition: currentAO3Chapter
                 )
             },
-            onBookmark: {
-                if let ao3ID {
-                    workActions.startBookmark(workID: ao3ID, auth: auth)
-                }
+            onBookmark: ao3ID.map { id in
+                { workActions.startBookmark(workID: id, auth: auth) }
             },
             onStartNextWork: { nextWorkDestination = .reader($0) }
         )

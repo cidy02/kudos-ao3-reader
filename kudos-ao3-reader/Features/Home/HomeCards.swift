@@ -526,13 +526,14 @@ struct WorkStateBadge: View {
 struct HomeWorkDestination: View {
     let work: SavedWork
     @Environment(\.modelContext) private var context
+    private var privacy = WorkPresentationPrivacy()
 
     var body: some View {
         WorkDetailView(work: work)
             .onAppear {
                 // Opening an updated work marks its current chapters as seen — clears
                 // it from Recently Updated.
-                if work.hasUpdate {
+                if work.hasUpdate, privacy.allows(.work(CanonicalWork(local: work, remote: nil))) {
                     work.knownChapterCount = work.postedChapterCount
                     try? context.save()
                 }

@@ -13,7 +13,7 @@ struct ContentView: View {
     #if os(iOS)
     @Namespace private var speechPlayerZoom
     /// The work the mini player opened, shown over the current tab.
-    @State private var speechReaderWork: SavedWork?
+    @State private var speechReaderWork: CanonicalWork?
     /// True until the cover has finished closing: the tabs must not present a sheet it still holds.
     @State private var readerCoverOnScreen = false
     #endif
@@ -138,6 +138,13 @@ struct ContentView: View {
                 if phase == .background {
                     speech.saveDetachedPositionForBackground()
                 }
+            }
+            .background {
+                MatureContentSnapshotCover(gate: privacyGate, hasActiveReveals: privacyGate.hasActiveReveals)
+            }
+            #else
+            .onChange(of: scenePhase) { _, phase in
+                privacyGate.handleScenePhase(phase)
             }
             #endif
             .onChange(of: auth.username, initial: true) { _, username in
@@ -513,10 +520,12 @@ struct ContentView: View {
         )
         // The mini player opens the reader over the current tab, growing out of the
         // player and shrinking back into it, as Music does (owner audit, 2026-11-30).
-        .fullScreenCover(item: $speechReaderWork, onDismiss: { readerCoverOnScreen = false }) { work in
-            rootSheets(on: NavigationStack { BookReaderView(work: work) }, isHost: true)
-                .onAppear { readerCoverOnScreen = true }
-                .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
+        .fullScreenCover(item: $speechReaderWork, onDismiss: { readerCoverOnScreen = false }) { target in
+            if let work = target.local {
+                rootSheets(on: NavigationStack { BookReaderView(work: work, remote: target.remote) }, isHost: true)
+                    .onAppear { readerCoverOnScreen = true }
+                    .navigationTransition(.zoom(sourceID: "speechPlayer", in: speechPlayerZoom))
+            }
         }
         // A tag or author link inside that reader navigates the tabs underneath: close the
         // reader so the user sees where they went. The tab may already be the selected one.
@@ -820,7 +829,9 @@ struct ContentView: View {
 
     /// Also hides the title from Now Playing on the Lock Screen (line `.onChange(of: speechMetadataIsConcealed)`).
     private var speechMetadataIsConcealed: Bool {
-        speechAccessoryWork.map { privacyGate.isConcealed($0, enabled: hideMature) } ?? false
+        speechAccessoryWork.map {
+            privacyGate.isConcealed(CanonicalWork(local: $0, remote: speech.sessionRemoteWork), enabled: hideMature)
+        } ?? false
     }
 
     private func openSpeechReader() {
@@ -835,11 +846,12 @@ struct ContentView: View {
             return
         }
         // Re-hidden while it plays: the first tap reveals (asking for Face ID when that's on), like a blurred card.
-        guard !privacyGate.isConcealed(work, enabled: hideMature) else {
-            privacyGate.reveal(work)
+        let target = CanonicalWork(local: work, remote: speech.sessionRemoteWork)
+        guard !privacyGate.isConcealed(target, enabled: hideMature) else {
+            privacyGate.reveal(target)
             return
         }
-        speechReaderWork = work
+        speechReaderWork = target
     }
     #endif
 }

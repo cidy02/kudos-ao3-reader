@@ -779,13 +779,21 @@ enum CollectionBoardCopy {
 /// from a work's detail page.
 struct AddToCollectionView: View {
     let works: [SavedWork]
+    private let remoteWorks: [AO3WorkSummary]
+    private var privacy = WorkPresentationPrivacy()
 
-    init(work: SavedWork) {
-        works = [work]
+    private var privacyTarget: WorkPrivacyTarget {
+        .works(works, twins: remoteWorks)
     }
 
-    init(works: [SavedWork]) {
+    init(work: SavedWork, remote: AO3WorkSummary? = nil) {
+        works = [work]
+        remoteWorks = remote.map { [$0] } ?? []
+    }
+
+    init(works: [SavedWork], remoteWorks: [AO3WorkSummary] = []) {
         self.works = works
+        self.remoteWorks = remoteWorks
     }
 
     @Environment(\.modelContext) private var context
@@ -863,15 +871,15 @@ struct AddToCollectionView: View {
                         .accessibilityLabel("Done")
                     }
                 }
-                // Same stub cleanup as AddToQueueView: metadata-only rows created only
-                // to open this sheet shouldn't linger if the user never attaches them.
-                .onDisappear {
-                    for work in works {
-                        ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
-                    }
-                }
         }
+        .workPrivacyBoundary(privacyTarget)
         .presentationDragIndicator(.visible)
+        .onDisappear {
+            // A metadata-only work opened for this picker may never join a queue or collection.
+            for work in works {
+                ReadingQueueService.discardUnattachedMetadataIfNeeded(work, in: context)
+            }
+        }
     }
 
     private func isMember(_ collection: WorkCollection) -> Bool {
@@ -879,6 +887,7 @@ struct AddToCollectionView: View {
     }
 
     private func toggle(_ collection: WorkCollection) {
+        guard privacy.allows(privacyTarget) else { return }
         Haptics.selection()
         let now = Date()
         if isMember(collection) {
@@ -902,6 +911,7 @@ struct AddToCollectionView: View {
     }
 
     private func create() {
+        guard privacy.allows(privacyTarget) else { return }
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let collection = WorkCollection(name: trimmed)

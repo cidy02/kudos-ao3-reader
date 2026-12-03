@@ -1,4 +1,5 @@
 import Combine
+import SwiftData
 import SwiftUI
 
 /// AO3 action callbacks provided by `AddChapterView` or `WorkEditView`.
@@ -19,6 +20,7 @@ struct ChapterEditorAO3Actions {
     var canEditTags: Bool = false
     var deleteChapterName: String?
     var deleteChapter: (() -> Void)?
+    var workRating = ""
 }
 
 /// Whole-chapter Rich Text editor screen (`Studio-Editor.dc.html`), gated behind
@@ -38,16 +40,29 @@ struct ChapterEditorScreen: View {
     let account: String
     let recoveryTarget: String
     let ao3Actions: ChapterEditorAO3Actions?
+    /// A Studio manuscript's linked-work rating, when `ao3Actions` is nil; nil is "not known here".
+    let manuscriptRating: String?
     let localDocumentTarget: ChapterEditorDocumentTarget?
     let onSwitchLocalChapter: ((UUID) -> Void)?
     let onNewLocalChapter: (() -> Void)?
     let onDeleteLocalChapter: (() -> Void)?
+
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget {
+        guard let ao3Actions else {
+            return .ownManuscript(ao3ID: localWorkAO3ID, rating: manuscriptRating, in: privacyContext)
+        }
+        return .ao3Work(id: resolvedAO3WorkID, rating: ao3Actions.workRating, in: privacyContext)
+    }
+    var mayActOnWork: Bool { privacy.allows(privacyTarget) }
 
     @Environment(\.dismiss) var dismiss
     @Environment(ThemeManager.self) var theme
     @Environment(AO3AuthService.self) var auth: AO3AuthService?
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(StudioWritingGoal.storageKey) var storedDailyGoal: Int = StudioWritingGoal.defaultGoal
 
     @State var documentBridge: ChapterEditorDocumentBridge
@@ -73,6 +88,7 @@ struct ChapterEditorScreen: View {
     @State var showingWorkDetailsDestination = false
     @State var showingEditTagsDestination = false
     @State var transientStatusMessage: String?
+    /// The debounced local save; nil once it starts saving, so a live, uncancelled one is still waiting.
     @State var metadataSaveTask: Task<Void, Never>?
     @State var statusClearTask: Task<Void, Never>?
     @State var annotationSyncTask: Task<Void, Never>?
@@ -108,6 +124,7 @@ struct ChapterEditorScreen: View {
         account: String = "",
         recoveryTarget: String,
         ao3Actions: ChapterEditorAO3Actions? = nil,
+        manuscriptRating: String? = nil,
         localDocumentTarget: ChapterEditorDocumentTarget? = nil,
         documentStore: WritingDocumentStore = WritingDocumentStore(
             root: WritingDocumentStore.defaultRoot
@@ -127,6 +144,7 @@ struct ChapterEditorScreen: View {
         self.account = account
         self.recoveryTarget = recoveryTarget
         self.ao3Actions = ao3Actions
+        self.manuscriptRating = manuscriptRating
         self.localDocumentTarget = localDocumentTarget
         self.onSwitchLocalChapter = onSwitchLocalChapter
         self.onNewLocalChapter = onNewLocalChapter
@@ -146,7 +164,7 @@ struct ChapterEditorScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        withEditorPresentations(VStack(spacing: 0) {
             #if os(iOS)
             if dynamicTypeSize.isAccessibilitySize { accessibilityTitleRow }
             #else
@@ -234,6 +252,7 @@ struct ChapterEditorScreen: View {
         .onChange(of: summary) { _, _ in scheduleLocalSave() }
         .onChange(of: notesBefore) { _, _ in scheduleLocalSave() }
         .onChange(of: notesAfter) { _, _ in scheduleLocalSave() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { flushPendingLocalSave() } }
         .sprintHost(sprintController, words: currentWordCount, workID: documentBridge.workID, isClosing: isClosing)
         .writingDayLogHost(words: currentWordCount, isReady: initialWordCount != nil, sessionKey: recoveryTarget)
         // the Lock Screen widget's "what you're writing" (T-576e)
@@ -255,97 +274,111 @@ struct ChapterEditorScreen: View {
             annotationSyncTask?.cancel()
             clearKeysAccessorySuggestions()
         }
-        .sheet(
-            isPresented: $showingFormatPanel,
-            onDismiss: {
-                if pendingAddNoteAfterFormatDismiss {
-                    pendingAddNoteAfterFormatDismiss = false
-                    beginAddingNote()
+        )
+    }
+
+    /// Split out of `body`'s chain, which the type checker could no longer solve in one piece.
+    private func withEditorPresentations(_ content: some View) -> some View {
+        content
+            .sheet(
+                isPresented: $showingFormatPanel,
+                onDismiss: {
+                    if pendingAddNoteAfterFormatDismiss {
+                        pendingAddNoteAfterFormatDismiss = false
+                        beginAddingNote()
+                    }
+                }
+            ) {
+                FormatPanel(
+                    state: session?.formatState ?? FormatState(),
+                    onCommand: { command in handleFormatCommand(command) },
+                    onAddNote: isRichMode ? {
+                        pendingAddNoteAfterFormatDismiss = true
+                        showingFormatPanel = false
+                    } : nil,
+                    onDismiss: { showingFormatPanel = false }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showingLinkSheet) {
+                FormatLinkFormSheet(
+                    initialDraft: FormatLinkDraft(
+                        address: session?.formatState.currentLinkURL ?? "",
+                        isInLink: session?.formatState.isInLink ?? false
+                    ),
+                    onCommand: { command in handleFormatCommand(command) }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $notesSheetTab) { tab in
+                ChapterEditorNotesSheet(
+                    chapterTitle: $chapterTitle,
+                    summary: $summary,
+                    notesBefore: $notesBefore,
+                    notesAfter: $notesAfter,
+                    documentBridge: documentBridge,
+                    chapterHTML: currentAnnotationHTML,
+                    initialTab: tab,
+                    onAnnotationsChanged: {
+                        scheduleAnnotationSync(useCurrentHTML: true)
+                    }
+                )
+                .workPrivacyBoundary(privacyTarget, close: { notesSheetTab = nil })
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $activeAnnotationSheet) { sheet in
+                annotationSheetView(for: sheet)
+                    .workPrivacyBoundary(privacyTarget, close: { activeAnnotationSheet = nil })
+            }
+            .sheet(isPresented: $showingBetaReadingSheet) {
+                betaReadingSheetView
+                    .workPrivacyBoundary(privacyTarget, close: { showingBetaReadingSheet = false })
+            }
+            .sheet(item: $activePostSheet) { sheet in
+                studioPostSheetView(for: sheet)
+                    .workPrivacyBoundary(privacyTarget, close: { activePostSheet = nil })
+            }
+            .navigationDestination(isPresented: $showingWorkDetailsDestination) {
+                if let workID = resolvedAO3WorkID {
+                    StudioWorkDetailsDestination(workID: workID, workTitle: resolvedWorkTitle)
                 }
             }
-        ) {
-            FormatPanel(
-                state: session?.formatState ?? FormatState(),
-                onCommand: { command in handleFormatCommand(command) },
-                onAddNote: isRichMode ? {
-                    pendingAddNoteAfterFormatDismiss = true
-                    showingFormatPanel = false
-                } : nil,
-                onDismiss: { showingFormatPanel = false }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showingLinkSheet) {
-            FormatLinkFormSheet(
-                initialDraft: FormatLinkDraft(
-                    address: session?.formatState.currentLinkURL ?? "",
-                    isInLink: session?.formatState.isInLink ?? false
-                ),
-                onCommand: { command in handleFormatCommand(command) }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $notesSheetTab) { tab in
-            ChapterEditorNotesSheet(
-                chapterTitle: $chapterTitle,
-                summary: $summary,
-                notesBefore: $notesBefore,
-                notesAfter: $notesAfter,
-                documentBridge: documentBridge,
-                chapterHTML: currentAnnotationHTML,
-                initialTab: tab,
-                onAnnotationsChanged: {
-                    scheduleAnnotationSync(useCurrentHTML: true)
+            .navigationDestination(isPresented: $showingEditTagsDestination) {
+                if let workID = ao3Actions?.ao3WorkID {
+                    WritingTagsDestination(workID: workID, workTitle: workTitle)
                 }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $activeAnnotationSheet) { sheet in
-            annotationSheetView(for: sheet)
-        }
-        .sheet(isPresented: $showingBetaReadingSheet) {
-            betaReadingSheetView
-        }
-        .sheet(item: $activePostSheet) { sheet in
-            studioPostSheetView(for: sheet)
-        }
-        .navigationDestination(isPresented: $showingWorkDetailsDestination) {
-            if let workID = resolvedAO3WorkID {
-                StudioWorkDetailsDestination(workID: workID, workTitle: resolvedWorkTitle)
             }
-        }
-        .navigationDestination(isPresented: $showingEditTagsDestination) {
-            if let workID = ao3Actions?.ao3WorkID {
-                WritingTagsDestination(workID: workID, workTitle: workTitle)
+            .alert("Discard unposted changes?", isPresented: $showingDiscardChangesConfirmation) {
+                Button("Discard Changes", role: .destructive) {
+                    discardUnpostedChanges()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This reverts the text, title, summary, and notes back to the posted version.")
             }
-        }
-        .alert("Discard unposted changes?", isPresented: $showingDiscardChangesConfirmation) {
-            Button("Discard Changes", role: .destructive) {
-                discardUnpostedChanges()
+            .alert(
+                deleteAlertTitle,
+                isPresented: $showingDeleteConfirmation
+            ) {
+                Button(isLocalOnly ? "Delete Chapter" : "Delete on AO3", role: .destructive) {
+                    confirmDeleteChapter()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(deleteAlertMessage)
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This reverts the text, title, summary, and notes back to the posted version.")
-        }
-        .alert(
-            deleteAlertTitle,
-            isPresented: $showingDeleteConfirmation
-        ) {
-            Button(isLocalOnly ? "Delete Chapter" : "Delete on AO3", role: .destructive) {
-                confirmDeleteChapter()
+            .alert("What Changed", isPresented: $showingWhatChanged) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(session?.lastSwitchChanges?.nonBlockingChangesSummary ?? "")
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(deleteAlertMessage)
-        }
-        .alert("What Changed", isPresented: $showingWhatChanged) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(session?.lastSwitchChanges?.nonBlockingChangesSummary ?? "")
-        }
+            .workPrivacyBoundary(privacyTarget, onConceal: {
+                showingDeleteConfirmation = false
+                showingDiscardChangesConfirmation = false
+            })
     }
 }
 

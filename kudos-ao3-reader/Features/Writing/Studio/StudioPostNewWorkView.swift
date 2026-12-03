@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Streamlined sheet for posting a new work or unposted draft (`Studio-Post-New-Work.dc.html`),
@@ -18,12 +19,23 @@ struct StudioPostNewWorkSheet: View {
     var onPersistLocalCopy: (() async -> Bool)?
     var onCompleted: (_ isDraft: Bool) -> Void = { _ in }
 
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    /// The rating as the form loaded, as `WorkEditView` keeps it: picking another mid-edit must not swap
+    /// the sheet for the cover. Until it loads, the editor's boundary around this sheet decides (review 4).
+    private var privacyTarget: WorkPrivacyTarget {
+        guard let loadedRating else { return .works([]) }
+        return .ao3Work(id: existingDraftWorkID, rating: loadedRating, in: privacyContext)
+    }
+    var mayActOnWork: Bool { privacy.allows(privacyTarget) }
+
     @Environment(\.dismiss) var dismiss
     @Environment(AO3AuthService.self) var auth
     @Environment(ThemeManager.self) var theme
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
     @State var form: AO3WorkForm?
+    @State var loadedRating: String?
     @State var editingGeneration: Int?
     @State var startedFromBanner: String?
     @State var isLoading = true
@@ -84,9 +96,6 @@ struct StudioPostNewWorkSheet: View {
             )) {
                 previewDestination
             }
-            .task(id: "\(auth.sessionGeneration):\(reloadToken)") {
-                await loadForm()
-            }
             .alert("Post this work?", isPresented: $showingPostConfirmation) {
                 Button("Post Work") {
                     Task { await submit(.post) }
@@ -112,6 +121,10 @@ struct StudioPostNewWorkSheet: View {
             }
         }
         .interactiveDismissDisabled(isSubmitting || isPreviewing)
+        .workPrivacyBoundary(privacyTarget, onConceal: { showingPostConfirmation = false })
+        .task(id: "\(auth.sessionGeneration):\(reloadToken)") {
+            await loadForm()
+        }
         .presentationDragIndicator(.visible)
         #if os(macOS)
         .frame(minWidth: 520, minHeight: 680)
@@ -148,6 +161,7 @@ struct StudioPostNewWorkSheet: View {
                 ),
                 post: { try await postFromPreview() }
             )
+            .workPrivacyBoundary(privacyTarget)
         }
     }
 

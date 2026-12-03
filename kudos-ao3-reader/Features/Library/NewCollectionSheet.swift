@@ -349,6 +349,8 @@ struct CollectionReorderSheet: View {
                         let offset = segment.offset
                         let work = segment.element
                         orderRow(work, position: offset + 1)
+                            // A covered row still moves, and Done still saves (T-600 review 4).
+                            .workPrivacyBoundary(.work(CanonicalWork(local: work, remote: nil)), asRow: true)
                             .subjectPanelSegmentRow(
                                 isFirst: offset == 0,
                                 isLast: offset == ordered.count - 1,

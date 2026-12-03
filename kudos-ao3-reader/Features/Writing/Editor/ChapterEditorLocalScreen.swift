@@ -7,6 +7,8 @@ struct LocalChapterEditorScreen: View {
     let initialWorkID: UUID?
     let initialChapterID: UUID?
     let initialWorkTitle: String
+    /// The linked AO3 work's rating when the opening screen has it; nil is "not known here".
+    let workRating: String?
     let store: WritingDocumentStore
 
     @State private var bridge: ChapterEditorDocumentBridge
@@ -24,11 +26,13 @@ struct LocalChapterEditorScreen: View {
         workID: UUID? = nil,
         chapterID: UUID? = nil,
         initialWorkTitle: String = "",
+        workRating: String? = nil,
         store: WritingDocumentStore = WritingDocumentStore(root: WritingDocumentStore.defaultRoot)
     ) {
         self.initialWorkID = workID
         self.initialChapterID = chapterID
         self.initialWorkTitle = initialWorkTitle
+        self.workRating = workRating
         self.store = store
         _bridge = State(initialValue: ChapterEditorDocumentBridge(store: store))
         _workTitle = State(initialValue: initialWorkTitle)
@@ -48,6 +52,7 @@ struct LocalChapterEditorScreen: View {
                     account: "local",
                     recoveryTarget: "local:\(workID.uuidString):chapter:\(chapterID.uuidString)",
                     ao3Actions: nil,
+                    manuscriptRating: workRating,
                     localDocumentTarget: .local(workID: workID, chapterID: chapterID),
                     documentStore: store,
                     documentBridge: bridge,

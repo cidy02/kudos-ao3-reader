@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Loads an AO3 work's edit form and presents `StudioWorkDetailsView`
@@ -77,6 +78,13 @@ struct StudioWorkDetailsDestination: View {
 struct StudioWorkDetailsView: View {
     let subtitleText: String?
     let onChanged: () -> Void
+    private let originalRating: String
+
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget {
+        .ao3Work(id: form.workID, rating: originalRating, in: privacyContext)
+    }
 
     @Environment(\.dismiss) var dismiss
     @Environment(ThemeManager.self) var theme
@@ -112,11 +120,13 @@ struct StudioWorkDetailsView: View {
     ) {
         self.subtitleText = subtitleText
         self.onChanged = onChanged
+        self.originalRating = form.ratingOptions.first { $0.value == form.rating }?.title ?? form.rating
         _form = State(initialValue: form)
     }
 
     var appTheme: ReaderTheme { theme.appTheme }
     var gutter: CGFloat { SubjectMetrics.accountGutter }
+    var mayActOnWork: Bool { privacy.allows(privacyTarget) }
     var recoveryTarget: String { form.workID.map { "work:\($0)" } ?? "work:new" }
 
     var resolvedSubtitle: String {
@@ -207,7 +217,7 @@ struct StudioWorkDetailsView: View {
                 if let workID = form.workID {
                     OrphanSheet(
                         target: .work(workID),
-                        fallbackTitles: [form.title]
+                        fallbackTitles: [form.title], workRating: originalRating
                     ) { _ in
                         StudioAO3LoadCache.shared.clear()
                         onChanged()
@@ -218,6 +228,10 @@ struct StudioWorkDetailsView: View {
             .alert("Orphaned.", isPresented: $showOrphanedNotice) {
                 Button("OK") { dismiss() }
             }
+            .workPrivacyBoundary(privacyTarget, onConceal: {
+                showDeleteConfirmation = false
+                showRemoveMeConfirmation = false
+            })
     }
 
     private var scrollContent: some View {

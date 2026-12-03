@@ -7,6 +7,13 @@ import SwiftUI
 struct OrphanSheet: View {
     let target: AO3OrphanTarget
     var fallbackTitles: [String] = []
+    var workRating = ""
+    private var privacy = WorkPresentationPrivacy()
+
+    private var privacyTarget: WorkPrivacyTarget {
+        guard case let .work(id) = target else { return .works([]) }
+        return .ao3Work(id: id, rating: workRating, in: modelContext)
+    }
     let onOrphaned: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -147,6 +154,10 @@ struct OrphanSheet: View {
             }
         }
         .interactiveDismissDisabled(isSubmitting)
+        .workPrivacyBoundary(privacyTarget, onConceal: {
+            showFinalAlert = false
+            submissionTask?.cancel()
+        })
         .onDisappear {
             submissionTask?.cancel()
             submissionTask = nil
@@ -434,7 +445,7 @@ private extension OrphanSheet {
     }
 
     func handleFinalAlertDecision(_ decision: OrphanSubmissionFlow.FinalAlertDecision) {
-        guard !isSubmitting, ambiguousOutcomeMessage == nil, let form else { return }
+        guard privacy.allows(privacyTarget), !isSubmitting, ambiguousOutcomeMessage == nil, let form else { return }
         submissionTask?.cancel()
         submissionTask = Task {
             await submitOrphan(decision: decision, form: form)
@@ -450,6 +461,7 @@ private extension OrphanSheet {
             submissionStatus = nil
             submissionTask = nil
         }
+        guard privacy.allows(privacyTarget) else { return }
         if decision == .confirmed {
             isSubmitting = true
             submissionError = nil
@@ -475,6 +487,7 @@ private extension OrphanSheet {
                 try await OrphanSubmissionFlow.saveLocalCopy(workID: workID, in: context)
             },
             submitOrphan: { target, keepPseud, orphanForm in
+                guard privacy.allows(privacyTarget) else { throw CancellationError() }
                 submissionStatus = "Orphaning on AO3…"
                 return try await authService.orphan(
                     target, keepPseudCopy: keepPseud, form: orphanForm

@@ -603,6 +603,7 @@ extension StudioPostNewWorkSheet {
             editingGeneration = generation
             startedFromBanner = banner
             form = loaded
+            loadedRating = loaded.ratingOptions.first { $0.value == loaded.rating }?.title ?? loaded.rating
             isLoading = false
         } catch is CancellationError {
             return
@@ -669,7 +670,7 @@ extension StudioPostNewWorkSheet {
     }
 
     func submit(_ action: StudioPostNewWorkSubmissionFlow.Action) async {
-        guard let currentForm = form,
+        guard mayActOnWork, let currentForm = form,
               let expectedGen = editingGeneration,
               !isSubmitting,
               !isPreviewing,
@@ -684,7 +685,8 @@ extension StudioPostNewWorkSheet {
             expectedGeneration: expectedGen,
             currentGeneration: { authService.sessionGeneration },
             saveWork: { workForm, submitAction in
-                try await authService.saveWork(workForm, submit: submitAction)
+                guard mayActOnWork else { throw CancellationError() }
+                return try await authService.saveWork(workForm, submit: submitAction)
             }
         )
 

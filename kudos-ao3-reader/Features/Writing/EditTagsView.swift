@@ -2,6 +2,12 @@ import SwiftUI
 import SwiftData
 
 struct EditTagsView: View {
+    @Environment(\.modelContext) private var privacyContext
+    private var privacy = WorkPresentationPrivacy()
+    private var privacyTarget: WorkPrivacyTarget {
+        .ao3Work(id: form.workID, rating: originalRating, in: privacyContext)
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var theme
     @Environment(AO3AuthService.self) private var auth
@@ -23,6 +29,10 @@ struct EditTagsView: View {
         self._originalTags = State(initialValue: form.tags)
         self.workTitle = workTitle
         self.onSaved = onSaved
+    }
+
+    private var originalRating: String {
+        form.ratingOptions.first { $0.value == originalTags.rating }?.title ?? originalTags.rating
     }
 
     private var accountPalette: SubjectPalette {
@@ -112,7 +122,7 @@ struct EditTagsView: View {
         .task { if DebugLaunchRoute.takePush("tagseditor") { addingKind = .fandom } }
         #endif
         .navigationDestination(item: $addingKind) { kind in
-            tagsEditor(kind)
+            tagsEditor(kind).workPrivacyBoundary(privacyTarget)
         }
         // The error was set and never shown, so a failed save only re-enabled
         // Save and looked like nothing had happened.
@@ -129,6 +139,7 @@ struct EditTagsView: View {
                 .disabled(isSaving)
             }
         }
+        .workPrivacyBoundary(privacyTarget)
     }
 
     /// 1bp: "<title> · changes here do not touch the text". A missing title
@@ -261,8 +272,10 @@ struct EditTagsView: View {
     }
 
     private func save() {
+        guard privacy.allows(privacyTarget) else { return }
         isSaving = true
         Task {
+            guard privacy.allows(privacyTarget) else { isSaving = false; return }
             do {
                 try await auth.editTags(workID: form.workID, current: originalTags, desired: form.tags)
                 onSaved()

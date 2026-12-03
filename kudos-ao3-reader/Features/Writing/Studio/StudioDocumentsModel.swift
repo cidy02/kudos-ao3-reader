@@ -134,6 +134,9 @@ nonisolated struct StudioWorkItem: Identifiable, Equatable, Hashable, Sendable {
         ao3PostedWork?.id ?? ao3DraftWork?.id ?? localWork?.ao3WorkID
     }
 
+    /// The linked work's rating as AO3 last listed it; nil while that listing is not loaded (signed out, offline).
+    var ao3Rating: String? { (ao3PostedWork ?? ao3DraftWork)?.rating }
+
     var title: String {
         for candidate in [localWork?.title, ao3PostedWork?.title, ao3DraftWork?.title] {
             let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

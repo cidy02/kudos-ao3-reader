@@ -796,8 +796,8 @@ private extension AuthorProfileView {
             WritingTagsDestination(workID: workID, workTitle: title) {
                 Task { await model.refresh(auth: auth) }
             }
-        case let .chapter(workID, title):
-            WritingChapterDestination(workID: workID, workTitle: title) {
+        case let .chapter(workID, title, rating):
+            WritingChapterDestination(workID: workID, workTitle: title, workRating: rating) {
                 Task { await model.refresh(auth: auth) }
             }
         case .delete:

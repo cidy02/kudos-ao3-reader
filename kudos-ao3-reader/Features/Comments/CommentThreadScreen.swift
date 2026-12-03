@@ -16,6 +16,8 @@ struct CommentThreadScreen: View {
     /// top-level ancestor, matching what AO3's own thread page shows.
     let rootID: Int
     let model: CommentsModel
+    let privacyTarget: () -> WorkPrivacyTarget
+    private var privacy = WorkPresentationPrivacy()
     /// Reply/edit/delete/author actions still belong to `CommentsView`: it owns the
     /// composer, the delete confirmation and the login sheet, and it stays alive
     /// below this on the stack. `onFocusThread` is the one handler replaced here.
@@ -95,6 +97,7 @@ struct CommentThreadScreen: View {
                 }
             }
         }
+        .workPrivacyBoundary(privacyTarget())
     }
 
     private var palette: SubjectPalette {
@@ -131,6 +134,7 @@ struct CommentThreadScreen: View {
     /// "Parent Thread" can point *above* the root, though — that leaves this
     /// screen entirely, so it pops back and lets the list handle it.
     private func focus(_ commentID: Int, proxy: ScrollViewProxy) {
+        guard privacy.allows(privacyTarget()) else { return }
         guard let root,
               CommentsModel.comment(withID: commentID, in: [root]) != nil
         else {
