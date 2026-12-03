@@ -122,16 +122,24 @@ jobs:
 
       # The app links build/KudosMail.xcframework (gitignored, built from the Rust crate). Without this step
       # every run since the mail data source landed failed with "There is no XCFramework found".
+      - name: Toolchain versions (cache key)
+        id: toolchain
+        run: echo "v=$(rustc --version | tr -c 'A-Za-z0-9.\n' -)-$(xcodebuild -version | head -1 | tr -c 'A-Za-z0-9.\n' -)" >> "$GITHUB_OUTPUT"
+
       - name: Cache KudosMail xcframework
         id: mail-cache
         uses: actions/cache@v4
         with:
           path: build/KudosMail.xcframework
-          key: kudosmail-${{ runner.os }}-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh') }}
+          key: kudosmail-${{ runner.os }}-${{ steps.toolchain.outputs.v }}-${{ hashFiles('kudos-mail-core/**', 'Scripts/build-mail-xcframework.sh') }}
 
+      # The script also regenerates the tracked Swift binding. A diff here means the committed binding is stale,
+      # and a cache hit would have built the app against the old one: fail instead of depending on cache state.
       - name: Build KudosMail xcframework
         if: steps.mail-cache.outputs.cache-hit != 'true'
-        run: Scripts/build-mail-xcframework.sh
+        run: |
+          Scripts/build-mail-xcframework.sh
+          git diff --exit-code -- kudos-ao3-reader/Generated/KudosMail
 
       - name: Build unsigned IPA
         run: Scripts/build-unsigned-ipa.sh

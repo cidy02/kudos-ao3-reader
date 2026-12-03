@@ -28,7 +28,9 @@ jobs:
       - name: Install tools
         run: brew install swiftlint swiftformat
       # The baseline holds the violations that existed on 2026-12-02 (45 errors in long files); only new ones
-      # fail, so a red run means this push added one. Regenerate it only when you fix old ones.
+      # fail, so a red run means this push added one. A baselined violation's message includes its size, so
+      # shrinking a file or body that is still over the limit also shows as new: regenerate the baseline in the
+      # same commit (`swiftlint lint kudos-ao3-reader --write-baseline .swiftlint-baseline.json`) and say so.
       - name: SwiftLint
         run: swiftlint lint kudos-ao3-reader --baseline .swiftlint-baseline.json
       - name: SwiftFormat (advisory)
