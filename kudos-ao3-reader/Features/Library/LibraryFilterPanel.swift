@@ -117,9 +117,7 @@ struct LibraryFilterPanel: View {
     }
 
     private var sortPicker: some View {
-        Picker("Sort by", selection: $filters.sort) {
-            ForEach(LibrarySort.allCases) { Text($0.title).tag($0) }
-        }
+        LibrarySortPicker(sort: $filters.sort)
     }
 
     private var form: some View {
@@ -551,6 +549,16 @@ struct LibraryFilterPanel: View {
     private static func compactWordBound(_ raw: String) -> String {
         guard let value = FilterTextMatching.bound(raw) else { return raw }
         return value.compactCount.lowercased()
+    }
+}
+
+struct LibrarySortPicker: View {
+    @Binding var sort: LibrarySort
+
+    var body: some View {
+        Picker("Sort by", selection: $sort) {
+            ForEach(LibrarySort.allCases) { Text($0.title).tag($0) }
+        }
     }
 }
 
