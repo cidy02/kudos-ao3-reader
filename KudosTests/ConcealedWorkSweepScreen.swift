@@ -44,9 +44,16 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     @MainActor
     var openingAttempts: Int {
         switch self {
-        case .reader, .linkedReader, .remoteReader, .exportShare: 24
+        case .exportShare: 24
         case .readerContents, .readerDisplay, .readerFind: 12
         default: control == nil ? 3 : 12
+        }
+    }
+
+    var opensReaderChapter: Bool {
+        switch self {
+        case .reader, .linkedReader, .remoteReader: true
+        default: false
         }
     }
 

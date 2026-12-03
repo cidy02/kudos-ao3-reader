@@ -53,11 +53,16 @@ struct ConcealedWorkSweepTests {
             let activated = try await host.activate(control)
             #expect(activated, "\(screen) could not reach the \(control) control")
         }
-        let opened = try await host.read(
-            until: screen.revealedText, alsoContaining: screen.additionalRevealedText ?? readingTime,
-            attempts: screen.openingAttempts,
-            minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
-        )
+        let opened: SweepSurface
+        if screen.opensReaderChapter {
+            opened = try await host.readRevealedReaderChapter(screen.revealedText)
+        } else {
+            opened = try await host.read(
+                until: screen.revealedText, alsoContaining: screen.additionalRevealedText ?? readingTime,
+                attempts: screen.openingAttempts,
+                minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
+            )
+        }
         if screen.opensNestedSheet {
             #expect(opened.sheetDepth > initiallyCovered.sheetDepth, "\(screen) did not present its nested sheet")
         }
@@ -537,6 +542,22 @@ private final class SweepWindow {
             // A window may suppress the root controller during its transition.
             surface.visitAccessibility(view, visited: &visited)
         }
+    }
+
+    func readRevealedReaderChapter(_ chapter: String) async throws -> SweepSurface {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        // Readium opens the EPUB before WebKit renders its first page. Probe the
+        // attached page while it loads and leave OCR for the full snapshot.
+        while clock.now < deadline {
+            try await clock.sleep(for: .milliseconds(100))
+            guard let presentation = try frontPresentation(requireSettled: true) else { continue }
+            var surface = SweepSurface(sheetDepth: presentation.depth)
+            collectAccessibility(in: presentation, into: &surface)
+            surface.labels.formUnion(await renderedWebText(in: presentation))
+            if surface.contains(chapter) { break }
+        }
+        return try await read(until: chapter, attempts: 2)
     }
 
     func read(
