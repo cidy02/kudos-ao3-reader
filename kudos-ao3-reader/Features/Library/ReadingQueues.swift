@@ -42,11 +42,12 @@ struct ReadingQueueCard: View {
 
     var body: some View {
         let orderedMemberships = memberships
-        let queued: [SavedWork] = if queue.kind == .smart {
+        let works: [SavedWork] = if queue.kind == .smart {
             precomputedSmartWorks ?? ReadingQueueService.orderedWorks(in: queue)
         } else {
             orderedMemberships.compactMap(\.work)
         }
+        let queued = LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
         let progress = ReadingQueueFacts.progress(of: queued.map(\.readingState))
         let palette = themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
         HStack(spacing: 12) {
@@ -96,24 +97,20 @@ struct ReadingQueueCard: View {
         ReadingQueueFacts.planFacts(for: works)
     }
 
-    /// Blur and Hide both conceal a work's generated art; the count and progress
-    /// remain aggregate facts and reveal no title, fandom or cover colour.
+    /// Cover art, counts and progress share the same uncovered works.
     private func worksBehind(
         in memberships: [ReadingQueueMembership],
         works: [SavedWork]
     ) -> [SavedWork] {
         if queue.kind == .smart {
-            let visible = works.filter { !gate.isConcealed($0, enabled: hideMature) }
-            guard let first = visible.first(where: { !$0.isFinished }) else {
-                return Array(visible.prefix(CoverStackLayout.maxBacks))
+            guard let first = works.first(where: { !$0.isFinished }) else {
+                return Array(works.prefix(CoverStackLayout.maxBacks))
             }
-            let rest = visible.filter { $0.id != first.id }
+            let rest = works.filter { $0.id != first.id }
             return Array(([first] + rest).prefix(CoverStackLayout.maxBacks))
         }
-        let visible = memberships.filter { membership in
-            guard let work = membership.work else { return false }
-            return !gate.isConcealed(work, enabled: hideMature)
-        }
+        let ids = Set(works.map(\.id))
+        let visible = memberships.filter { $0.work.map { ids.contains($0.id) } ?? false }
         let split = ReadingQueueFacts.upNext(inMemberships: visible)
         var ordered = split.inLine
         if let upNext = split.upNext { ordered.insert(upNext, at: 0) }
@@ -152,44 +149,22 @@ struct ReadingQueueDetailView: View {
 /// inside `dropEntered` — only `performDrop`, once the gesture has actually ended, is
 /// safe for that.
 struct WorkReorderDropDelegate: DropDelegate {
-    let target: SavedWork
-    let works: [SavedWork]
-    var trailingIDs: [UUID] = []
-    @Binding var draggedWorkID: UUID?
-    @Binding var pendingOrder: [UUID]?
-    let queue: ReadingQueue
-    let context: ModelContext
+    let canDrop: () -> Bool
+    let onEnter: () -> Void
+    let onDrop: () -> Bool
 
-    /// What this drag is currently reordering relative to: the in-progress preview
-    /// if this is a continuation of the same gesture (it already crossed at least
-    /// one other card), otherwise the persisted order the drag started from.
-    private var baseOrder: [UUID] {
-        pendingOrder ?? works.map(\.id)
-    }
+    func validateDrop(info: DropInfo) -> Bool { canDrop() }
 
     func dropEntered(info: DropInfo) {
-        guard let draggedWorkID else { return }
-        pendingOrder = ReadingQueueService.reorderedIDs(base: baseOrder, moving: draggedWorkID, over: target.id)
+        onEnter()
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        // Persist only when the drag actually changed the order. `reorderedIDs` is a
-        // no-op for a self-hover (which fires at drag start, over the source card's
-        // own drop target) and for a cross-and-return, so `pendingOrder` can be
-        // non-nil yet equal to the stored order; committing that would rewrite every
-        // `sortOrderInQueue`, flip all memberships to `.pending` for sync, and hit
-        // disk for a drag that moved nothing. `works` is unmutated during the gesture
-        // (the whole point of deferring the write), so it's still the pre-drag order.
-        if let pendingOrder, pendingOrder != works.map(\.id) {
-            ReadingQueueService.reorder(pendingOrder + trailingIDs, in: queue, context: context)
-        }
-        pendingOrder = nil
-        draggedWorkID = nil
-        return true
+        onDrop()
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+        DropProposal(operation: canDrop() ? .move : .forbidden)
     }
 }
 
@@ -381,6 +356,7 @@ struct ReadingQueueStorageView: View {
 struct AddToQueueView: View {
     let works: [SavedWork]
     private let remoteWorks: [AO3WorkSummary]
+    private let onMoved: (([SavedWork]) -> Void)?
     private var privacy = WorkPresentationPrivacy()
 
     var privacyTarget: WorkPrivacyTarget {
@@ -398,16 +374,19 @@ struct AddToQueueView: View {
     ) {
         works = [work]
         remoteWorks = remote.map { [$0] } ?? []
+        onMoved = nil
         entryState = .inLine
         self.origin = origin
         _sourceQueue = State(initialValue: movingFrom)
     }
 
     init(
-        works: [SavedWork], origin: ReadingQueueMembershipOrigin? = nil, remoteWorks: [AO3WorkSummary] = []
+        works: [SavedWork], origin: ReadingQueueMembershipOrigin? = nil, remoteWorks: [AO3WorkSummary] = [],
+        onMoved: (([SavedWork]) -> Void)? = nil
     ) {
         self.works = works
         self.remoteWorks = remoteWorks
+        self.onMoved = onMoved
         entryState = .new
         self.origin = origin
         _sourceQueue = State(initialValue: nil)
@@ -665,19 +644,41 @@ struct AddToQueueView: View {
     }
 
     private func toggle(_ queue: ReadingQueue) {
-        guard privacy.allows(privacyTarget) else { return }
+        guard !works.isEmpty, privacy.allows(privacyTarget) else { return }
         guard !workingQueueIDs.contains(queue.id) else { return }
         Haptics.selection()
         if let sourceQueue {
             move(to: queue, from: sourceQueue)
             return
         }
-        if isMember(queue) {
+        if onMoved == nil, isMember(queue) {
             ReadingQueueService.removeFromQueue(works, from: queue, in: context)
             return
         }
         let nonMembers = works.filter { work in !work.queueMemberships.contains { $0.queue?.id == queue.id } }
         let resolvedOrigin = origin ?? ReadingQueueMembershipOrigin(kind: .manual)
+        if let onMoved {
+            guard !nonMembers.isEmpty else { return }
+            ReadingQueueService.append(nonMembers, to: queue, state: entryState, origin: resolvedOrigin, in: context)
+            let moved = nonMembers.filter { $0.activeQueueMemberships.contains { $0.queue?.id == queue.id } }
+            guard !moved.isEmpty else { return }
+            onMoved(moved)
+            if KeepOffline.queueKeeps(queue.keepsWorksOffline) {
+                Task {
+                    for work in moved {
+                        guard work.modelContext != nil, !work.isPendingDeletion,
+                              work.activeQueueMemberships.contains(where: { $0.queue?.id == queue.id })
+                        else { continue }
+                        try? await ReadingQueueService.preserve(work, in: context, allowsWork: {
+                            privacy.allows(.works([$0], twins: remoteWorks))
+                        })
+                    }
+                }
+            }
+            UserDefaults.standard.set(queue.id.uuidString, forKey: "lastAddedReadingQueueID")
+            dismiss()
+            return
+        }
         workingQueueIDs.insert(queue.id)
         Task {
             defer { workingQueueIDs.remove(queue.id) }
@@ -694,8 +695,11 @@ struct AddToQueueView: View {
             return
         }
         for work in works {
-            guard privacy.allows(privacyTarget) else { return }
-            _ = await ReadingQueueService.addAndPreserve(work, to: queue, state: entryState, origin: origin, in: context)
+            guard work.modelContext != nil, privacy.allows(privacyTarget) else { return }
+            _ = await ReadingQueueService.addAndPreserve(
+                work, to: queue, state: entryState, origin: origin, in: context,
+                allowsPreservation: { _ in privacy.allows(privacyTarget) }
+            )
         }
     }
 

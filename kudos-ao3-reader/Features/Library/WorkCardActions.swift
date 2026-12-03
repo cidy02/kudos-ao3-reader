@@ -307,13 +307,19 @@ enum WorkReaderPreparation {
     static func restoreReadableEPUB(
         for work: SavedWork,
         in context: ModelContext,
-        downloadEPUB: ((Int) async throws -> URL)? = nil
+        downloadEPUB: ((Int) async throws -> URL)? = nil,
+        allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async throws {
+        guard allowsWork(work) else { throw CancellationError() }
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else {
             throw WorkReaderPreparationError.missingAO3ID
         }
 
         let temp = try await fetchedEPUB(id, downloadEPUB: downloadEPUB, onProgress: nil)
+        guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
+            try? FileManager.default.removeItem(at: temp)
+            throw CancellationError()
+        }
         try ReadingQueueService.replaceEPUB(for: work, with: temp)
         work.hasEPUB = true
         work.isFinished = false

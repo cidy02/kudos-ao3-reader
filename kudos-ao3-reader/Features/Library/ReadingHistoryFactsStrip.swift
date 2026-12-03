@@ -7,11 +7,13 @@ struct MoveBackToInProgressButton: View {
     let work: SavedWork
     @Environment(\.modelContext) private var context
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private var privacy = WorkPresentationPrivacy()
 
     @ScaledMetric(relativeTo: .footnote) private var buttonLabelSize: CGFloat = 12.5
 
     var body: some View {
         Button {
+            guard privacy.allows(.work(CanonicalWork(local: work, remote: nil))) else { return }
             WorkLifecycle.keepInProgress(work, in: context)
         } label: {
             Label("Move back to In progress", systemImage: "arrow.uturn.backward")

@@ -60,8 +60,10 @@ enum WorkDownload {
     /// inline and throws.
     @MainActor
     static func perform(
-        _ action: Action, on work: SavedWork, in context: ModelContext, queue: DownloadQueue? = nil
+        _ action: Action, on work: SavedWork, in context: ModelContext, queue: DownloadQueue? = nil,
+        allowsWork: ((SavedWork) -> Bool)? = nil
     ) async throws {
+        guard allowsWork?(work) ?? true else { return }
         switch action {
         case .download:
             let hasFile = WorkReaderPreparation.hasReadableEPUB(for: work)
@@ -73,15 +75,33 @@ enum WorkDownload {
                 return
             }
             if let queue {
-                queue.enqueue(KeepOffline.downloadItems(for: [work]), into: context)
+                enqueue([work], in: context, queue: queue, allowsWork: allowsWork)
                 return
             }
-            try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context)
+            try await WorkReaderPreparation.restoreReadableEPUB(
+                for: work, in: context, allowsWork: { allowsWork?($0) ?? true }
+            )
         case .removeDownload:
             WorkLifecycle.setSaved(work, false, in: context)
         case .keptBy:
             return
         }
+    }
+
+    @MainActor
+    static func enqueue(
+        _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue,
+        allowsWork: ((SavedWork) -> Bool)? = nil
+    ) {
+        let targets = works.filter { $0.modelContext != nil && (allowsWork?($0) ?? true) }
+        let items = KeepOffline.downloadItems(for: targets)
+        guard !items.isEmpty else { return }
+        let byID = Dictionary(targets.compactMap { work in
+            (work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL)).map { ($0, work) }
+        }, uniquingKeysWith: { first, _ in first })
+        queue.enqueue(items, into: context, allowsItem: allowsWork.map { allowsWork in
+            { id in byID[id].map { $0.modelContext != nil && allowsWork($0) } ?? false }
+        })
     }
 
     // MARK: Bulk
@@ -105,13 +125,14 @@ enum WorkDownload {
     /// One at a time: the same AO3 endpoint per work, never a burst.
     @MainActor
     static func performBulk(
-        _ action: Action, on works: [SavedWork], in context: ModelContext, queue: DownloadQueue? = nil
+        _ action: Action, on works: [SavedWork], in context: ModelContext, queue: DownloadQueue? = nil,
+        allowsWork: ((SavedWork) -> Bool)? = nil
     ) async {
         for work in works {
-            guard let own = self.action(for: work) else { continue }
+            guard allowsWork?(work) ?? true, let own = self.action(for: work) else { continue }
             switch (action, own) {
             case (.download, .download), (.removeDownload, .removeDownload):
-                try? await perform(own, on: work, in: context, queue: queue)
+                try? await perform(own, on: work, in: context, queue: queue, allowsWork: allowsWork)
             case (.download, .removeDownload), (.download, .keptBy):
                 WorkLifecycle.setSaved(work, true, in: context)
             default:

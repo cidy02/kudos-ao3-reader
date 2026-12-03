@@ -192,7 +192,7 @@ struct LibrarySectionListView: View {
     }
 
     private func isConcealed(_ work: SavedWork) -> Bool {
-        gate.isConcealed(work, enabled: hideMature)
+        !LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
     }
 
     private func toggleSelection(_ work: SavedWork) {
@@ -229,6 +229,12 @@ struct LibrarySectionListView: View {
         content
             .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())
             .navigationTitle(kind.title)
+            .onChange(of: selectableItems.map(\.id), initial: true) { _, ids in
+                selection.formIntersection(ids)
+                #if os(iOS)
+                if selectedWorks.isEmpty { showingEPUBExport = false }
+                #endif
+            }
         #if os(iOS)
             .sheet(isPresented: $showingEPUBExport) {
                 WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
@@ -825,10 +831,7 @@ struct LibrarySectionListView: View {
             selection: $selection,
             pendingDelete: $pendingDelete,
             pendingRemoval: $pendingRemoval,
-            onSelect: { work in
-                isSelecting = true
-                selection = [work.id]
-            },
+            onSelect: select,
             header: { subjectHeaderSection },
             offTimelineRow: { work, summary in
                 row(work, summary: summary).cardRow(
@@ -850,7 +853,7 @@ struct LibrarySectionListView: View {
     /// 1ai's Abandoned rows, which the timeline gathers into their own section
     /// below the rail: greyed, with the way back to In progress.
     private func isAbandonedRow(_ work: SavedWork) -> Bool {
-        kind == .history && ReadingLogService.isAbandoned(work: work)
+        kind == .history && !isConcealed(work) && ReadingLogService.isAbandoned(work: work)
     }
 
     /// Shelves and History both print the full ledger. History does not draw the
@@ -1006,7 +1009,7 @@ struct LibrarySectionListView: View {
                     .buttonStyle(.plain)
                     .localWorkContextMenu(
                         work: work,
-                        onSelect: { isSelecting = true; selection = [work.id] }
+                        onSelect: { select(work) }
                     )
                 }
             }
@@ -1080,7 +1083,7 @@ struct LibrarySectionListView: View {
             SensitiveWorkRow(
                 work: work,
                 openMode: .reader,
-                onSelect: { isSelecting = true; selection = [work.id] },
+                onSelect: { select(work) },
                 isSelected: isPreviewed,
                 presentation: .ledger,
                 showsFavoriteStar: showsShelfLedgerFacts,
@@ -1161,6 +1164,12 @@ extension LibrarySectionListView {
 }
 
 private extension LibrarySectionListView {
+    func select(_ work: SavedWork) {
+        guard !isConcealed(work) else { return }
+        selection = [work.id]
+        isSelecting = true
+    }
+
     /// Upright Duo (`Duo-Portrait-Library`) two-column `.list` arrangement using the
     /// existing `SensitiveWorkRow` / `WorkRow`. SwiftUI `LazyVGrid` cells cannot host
     /// `.swipeActions`, so the row's `.localWorkContextMenu` carries the same actions
@@ -1204,7 +1213,7 @@ private extension LibrarySectionListView {
     }
 
     func uprightGridRow(_ work: SavedWork, summary: WorkReadingSummary?) -> some View {
-        let isSelected = isSelecting && selection.contains(work.id)
+        let isSelected = isSelecting && !isConcealed(work) && selection.contains(work.id)
         let queueRemoval: ScopedRemoval? = !showsFavoriteWorks && work.isQueueOnlyWork
             ? ScopedRemoval(title: "Remove from Queues") {
                 pendingRemoval = PendingLibraryRemoval(work: work, fromHistory: false)
@@ -1214,7 +1223,7 @@ private extension LibrarySectionListView {
             SensitiveWorkRow(
                 work: work,
                 openMode: .reader,
-                onSelect: isSelecting ? nil : { isSelecting = true; selection = [work.id] },
+                onSelect: isSelecting ? nil : { select(work) },
                 isSelecting: isSelecting,
                 isSelected: isSelected,
                 onToggleSelection: isSelecting ? { toggleSelection(work) } : nil,

@@ -123,7 +123,8 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
     var body: some View {
         let now = Date()
         let reference = anchor
-        let byID = Dictionary(works.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let actionable = LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
+        let byID = Dictionary(actionable.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let window = TimelineWindow(
             scope: scope, period: ReadingHistoryTimeline.interval(for: scope, containing: reference, calendar: calendar),
             workIDs: Set(byID.keys)
@@ -137,14 +138,15 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
             scope: scope, containing: reference, facts: [], now: now, calendar: calendar
         )
         let workInputs = current.map { timelineWorkInputs($0, byID: byID) }
-        let abandoned = works.filter { ReadingLogService.isAbandoned(work: $0, now: now) }
+        let covered = works.filter { byID[$0.id] == nil }
+        let abandoned = actionable.filter { ReadingLogService.isAbandoned(work: $0, now: now) }
         let offTimelineFilter = OffTimelineFilter(workIDs: window.workIDs, abandonedIDs: Set(abandoned.map(\.id)))
         let offTimelineRequest = OffTimelineRequest(filter: offTimelineFilter, sessionRevision: sessionRevision)
         let offTimeline = loadedOffTimeline?.filter == offTimelineFilter ? loadedOffTimeline?.value : nil
-        let unlogged = works.filter { offTimeline?.unloggedWorkIDs.contains($0.id) == true }
+        let unlogged = actionable.filter { offTimeline?.unloggedWorkIDs.contains($0.id) == true }
 
         return historyList(
-            timeline, byID: byID, abandoned: abandoned, unlogged: unlogged,
+            timeline, byID: byID, abandoned: abandoned, unlogged: unlogged, covered: covered,
             summaries: offTimeline?.summaries ?? [:], hasLoadedPeriod: current != nil
         )
         .task(id: timelineRequest) {
@@ -180,6 +182,7 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
         byID: [UUID: SavedWork],
         abandoned: [SavedWork],
         unlogged: [SavedWork],
+        covered: [SavedWork],
         summaries: [UUID: WorkReadingSummary],
         hasLoadedPeriod: Bool
     ) -> some View {
@@ -238,13 +241,19 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                 "No reading time recorded", works: unlogged,
                 note: "Read before Kudos kept time"
             )
+            if !covered.isEmpty {
+                Section {
+                    ForEach(covered) { work in offTimelineRow(work, nil) }
+                }
+            }
         }
         .cardList()
     }
 
     private func loadTimeline(window: TimelineWindow, reference: Date, now: Date, byID: [UUID: SavedWork]) {
         let loaded = try? ReadingHistoryTimeline.make(
-            scope: window.scope, containing: reference, works: works, in: context, now: now, calendar: calendar
+            scope: window.scope, containing: reference, works: Array(byID.values),
+            in: context, now: now, calendar: calendar
         )
         if loaded == nil, loadedTimeline?.window == window { return }
         let value = loaded ?? ReadingHistoryTimeline.make(
@@ -489,7 +498,8 @@ struct ReadingHistoryTimelineList<Header: View, OffTimelineRow: View>: View {
                     openMode: .reader,
                     onSelect: { onSelect(work) },
                     isSelecting: isSelecting,
-                    isSelected: selection.contains(work.id),
+                    isSelected: LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+                        && selection.contains(work.id),
                     onToggleSelection: { toggle(work) },
                     presentation: .ledger
                 )

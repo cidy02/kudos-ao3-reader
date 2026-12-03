@@ -13,10 +13,14 @@ final class ActionToastCenter {
     struct ActiveToast: Identifiable {
         let id = UUID()
         let message: String
+        let allowsUndo: () -> Bool
         let undoAction: () -> Void
     }
 
-    private(set) var current: ActiveToast?
+    private var active: ActiveToast?
+    var current: ActiveToast? {
+        active.flatMap { $0.allowsUndo() ? $0 : nil }
+    }
     private var dismissTask: Task<Void, Never>?
 
     let defaultDuration: Duration
@@ -36,15 +40,16 @@ final class ActionToastCenter {
         self.announce = announce
     }
 
-    func showUndo(message: String, undo: @escaping () -> Void) {
-        let toast = ActiveToast(message: message, undoAction: undo)
-        current = toast
+    func showUndo(message: String, allowsUndo: @escaping () -> Bool = { true }, undo: @escaping () -> Void) {
+        guard allowsUndo() else { return }
+        let toast = ActiveToast(message: message, allowsUndo: allowsUndo, undoAction: undo)
+        active = toast
         dismissTask?.cancel()
         let timeout = isVoiceOverRunning() ? voiceOverDuration : defaultDuration
         dismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled, self?.current?.id == toast.id else { return }
-            self?.current = nil
+            guard !Task.isCancelled, self?.active?.id == toast.id else { return }
+            self?.active = nil
         }
         announce("\(message) Undo available.")
     }
@@ -52,10 +57,11 @@ final class ActionToastCenter {
     func show(
         _ outcome: WorkUndoOutcome?,
         in context: ModelContext,
+        allowsUndo: @escaping () -> Bool = { true },
         afterUndo: (() -> Void)? = nil
     ) {
         guard let outcome else { return }
-        showUndo(message: outcome.message) {
+        showUndo(message: outcome.message, allowsUndo: allowsUndo) {
             if WorkActionUndo.undo(outcome.record, in: context) {
                 afterUndo?()
             }
@@ -66,7 +72,7 @@ final class ActionToastCenter {
         guard let toast = current else { return }
         dismissTask?.cancel()
         dismissTask = nil
-        current = nil
+        active = nil
         toast.undoAction()
         announce("Undone.")
     }
@@ -74,7 +80,11 @@ final class ActionToastCenter {
     func dismiss() {
         dismissTask?.cancel()
         dismissTask = nil
-        current = nil
+        active = nil
+    }
+
+    func dismissIfUnavailable() {
+        if active?.allowsUndo() == false { dismiss() }
     }
 
     private static func systemVoiceOverRunning() -> Bool {
@@ -124,5 +134,6 @@ struct UndoToastOverlay: View {
             reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.25),
             value: center?.current?.id
         )
+        .onChange(of: center?.current?.id) { _, _ in center?.dismissIfUnavailable() }
     }
 }

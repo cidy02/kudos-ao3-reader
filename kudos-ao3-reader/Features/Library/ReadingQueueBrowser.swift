@@ -84,6 +84,7 @@ struct ReadingQueueBrowserView: View {
     @State private var openedTagSource: OpenedQueueTagSource?
     @State private var draggedWorkID: UUID?
     @State private var pendingCompactOrder: [UUID]?
+    @State private var dragEligibleIDs: [UUID]?
     @State private var isSelecting = false
     @State private var selection = Set<UUID>()
     /// `Finished` starts collapsed on queue load and queue switch (`T-528`).
@@ -164,12 +165,9 @@ struct ReadingQueueBrowserView: View {
         guard quickFilter != .all || filters.hasActiveFilters else { return unfilteredVisible }
         // From the visible list: a downloaded visible work that hidden matches
         // pushed past the unfiltered limit is still offline.
-        let preservedIDs = Set(
-            unfilteredVisible
-                .filter { $0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path) }
-                .map(\.id)
-        )
-        let quick = quickFilter.apply(to: unfilteredVisible, preservedIDs: preservedIDs)
+        let visible = actionable(unfilteredVisible)
+        let preservedIDs = Set(visible.filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }.map(\.id))
+        let quick = quickFilter.apply(to: visible, preservedIDs: preservedIDs)
         return filters.hasActiveFilters ? filters.apply(to: quick) : quick
     }
 
@@ -180,12 +178,9 @@ struct ReadingQueueBrowserView: View {
     /// Hide mode drops Mature/Explicit works here, as every other works list
     /// does — the row wrappers only blur, they never remove.
     private var visibleMemberships: [ReadingQueueMembership] {
-        let shown = orderedMemberships.filter { membership in
-            guard let work = membership.work else { return false }
-            return !gate.isHidden(work, enabled: hideMature, mode: matureMode)
-        }
+        let shown = privacyVisibleMemberships
         guard quickFilter != .all || filters.hasActiveFilters else { return shown }
-        let shownWorks = shown.compactMap(\.work)
+        let shownWorks = actionable(shown.compactMap(\.work))
         let quick = quickFilter.apply(to: shownWorks, preservedIDs: Set(preservedWorks.map(\.id)))
         let filtered = filters.hasActiveFilters ? filters.apply(to: quick) : quick
         let allowedIDs = Set(filtered.map(\.id))
@@ -198,62 +193,49 @@ struct ReadingQueueBrowserView: View {
         if selectedQueue?.kind == .smart {
             let shown = works.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
             guard quickFilter != .all || filters.hasActiveFilters else { return shown }
-            let quick = quickFilter.apply(to: shown, preservedIDs: Set(preservedWorks.map(\.id)))
+            let quick = quickFilter.apply(to: actionable(shown), preservedIDs: Set(preservedWorks.map(\.id)))
             return filters.hasActiveFilters ? filters.apply(to: quick) : quick
         }
         return visibleMemberships.compactMap(\.work)
     }
 
-    private var wholePartition: ReadingQueueSectionPartition {
-        ReadingQueueFacts.partition(memberships: orderedMemberships)
+    private var privacyVisibleMemberships: [ReadingQueueMembership] {
+        orderedMemberships.filter { membership in
+            guard let work = membership.work else { return false }
+            return !gate.isHidden(work, enabled: hideMature, mode: matureMode)
+        }
+    }
+
+    private var unfilteredVisiblePartition: ReadingQueueSectionPartition {
+        ReadingQueueFacts.partition(memberships: privacyVisibleMemberships)
     }
 
     private var visiblePartition: ReadingQueueSectionPartition {
         ReadingQueueFacts.partition(memberships: visibleMemberships)
     }
 
-    private var reorderedInLineWorks: [SavedWork] {
-        wholePartition.inLineAll.map(\.work)
+    private var actionableInLineIDs: [UUID] {
+        actionable(unfilteredVisiblePartition.inLineAll.map(\.work)).map(\.id)
     }
 
-    private var trailingReorderIDs: [UUID] {
-        (wholePartition.new + wholePartition.waiting + wholePartition.finished).map(\.work.id)
-    }
-
-    /// Reorder needs the whole queue in order, so any narrowing blocks it.
     private var isNarrowed: Bool {
         filters.hasActiveFilters || quickFilter != .all
     }
 
-    /// Reorder draws every work in the queue; while Hide mode is keeping some
-    /// out of sight, it would put them back on screen.
-    private var hidesMatureWorks: Bool {
-        works.contains { gate.isHidden($0, enabled: hideMature, mode: matureMode) }
+    private var canReorder: Bool {
+        !isNarrowed && actionableInLineIDs.count > 1
     }
 
-    /// 1bg: selecting keeps the drag handle live, so select and reorder are
-    /// no longer exclusive states. See `ReadingQueueFacts.isDragLive`.
-    /// Hidden mature works count as narrowing: the drag maps visible rows onto
-    /// the full order, so with any work hidden it would move the wrong one and
-    /// its preview would show the hidden ones (L3 B2 #2).
     private var isDragLive: Bool {
-        ReadingQueueFacts.isDragLive(
+        canReorder && ReadingQueueFacts.isDragLive(
             isReordering: isReordering,
             isSelecting: isSelecting,
-            isNarrowed: isNarrowed || hidesMatureWorks
+            isNarrowed: isNarrowed
         )
     }
 
-    /// While reordering, filters step aside — move/drag operate on `In line` only
-    /// (`T-528`: New sorts into line via action; Waiting and Finished are derived).
     private var displayedWorks: [SavedWork] {
-        (isReordering && !isSelecting) ? reorderedInLineWorks : visibleWorks
-    }
-
-    private var compactInLineWorks: [SavedWork] {
-        guard let pendingCompactOrder else { return reorderedInLineWorks }
-        let byID = Dictionary(reorderedInLineWorks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return pendingCompactOrder.compactMap { byID[$0] }
+        (isReordering && !isSelecting) ? unfilteredVisiblePartition.inLineAll.map(\.work) : visibleWorks
     }
 
     /// Selection acts on what is on screen: Select hides the filter rail, so a
@@ -266,7 +248,7 @@ struct ReadingQueueBrowserView: View {
     }
 
     private var selectableWorks: [SavedWork] {
-        LibraryWorkSwipePrivacy.actionableWorks(displayedWorks, gate: gate, hideMature: hideMature)
+        actionable(displayedWorks)
     }
 
     private var allSelected: Bool {
@@ -274,11 +256,19 @@ struct ReadingQueueBrowserView: View {
         return !ids.isEmpty && ids.isSubset(of: selection)
     }
 
-    /// The header's works and offline tally with Hide mode applied, as the list is.
+    private func actionable(_ works: [SavedWork]) -> [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
+    }
+
     private var headerFacts: (works: [SavedWork], preservedIDs: Set<UUID>) {
-        ReadingQueueFacts.headerPopulation(works: works, preservedIDs: Set(preservedWorks.map(\.id))) {
-            !gate.isHidden($0, enabled: hideMature, mode: matureMode)
-        }
+        headerFacts(for: works)
+    }
+
+    private func headerFacts(for works: [SavedWork]) -> (works: [SavedWork], preservedIDs: Set<UUID>) {
+        let offlineIDs = Set(actionable(works).filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }.map(\.id))
+        return ReadingQueueFacts.headerPopulation(
+            works: works, preservedIDs: offlineIDs, gate: gate, hideMature: hideMature
+        )
     }
 
     // MARK: - Subject language (artboard 1h)
@@ -295,11 +285,7 @@ struct ReadingQueueBrowserView: View {
     }
 
     private var preservedWorks: [SavedWork] {
-        works.filter { $0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path) }
-    }
-
-    private var preservedByteCount: Int64 {
-        preservedWorks.reduce(0) { $0 + queueWorkFileSize($1.fileURL) }
+        actionable(works).filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }
     }
 
     /// The Library's active-filter labels, drawn only while `LibraryFilters` is
@@ -338,19 +324,18 @@ struct ReadingQueueBrowserView: View {
     /// Both use `visibleWorks` (filters applied) rather than `displayedWorks`,
     /// since that split only ever renders while `!isReordering`.
     private var upNextEntry: ReadingQueueSectionEntry? {
-        visiblePartition.upNext
+        visiblePartition.inLineAll.first { !isConcealed($0.work) }
     }
 
-    private var upNextWork: SavedWork? { upNextEntry?.work }
-
     private var inLineEntries: [ReadingQueueSectionEntry] {
-        visiblePartition.inLineRest
+        let nextID = upNextEntry?.id
+        return visiblePartition.inLineAll.filter { $0.id != nextID }
     }
 
     /// 1h's numbered In line rows: the work's place within `In line`, so filtering
     /// narrows the list without renumbering it.
-    private func queuePosition(of work: SavedWork) -> Int? {
-        wholePartition.inLineAll.firstIndex { $0.id == work.id }.map { $0 + 1 }
+    private var queuePositions: [UUID: Int] {
+        Dictionary(uniqueKeysWithValues: actionableInLineIDs.enumerated().map { ($1, $0 + 1) })
     }
 
     /// The Resume card's next variant. Start opens the reader. A tap on the
@@ -448,10 +433,10 @@ struct ReadingQueueBrowserView: View {
             work: work,
             variant: .next,
             isSelecting: isSelecting,
-            isSelected: selection.contains(work.id),
+            isSelected: !isConcealed(work) && selection.contains(work.id),
             onToggleSelection: { toggleSelection(work) },
-            onPrimary: { readerDestination = .reader(work) },
-            onReadAloud: { readerDestination = .readerReadAloud(work) },
+            onPrimary: { if !isConcealed(work) { readerDestination = .reader(work) } },
+            onReadAloud: { if !isConcealed(work) { readerDestination = .readerReadAloud(work) } },
             scopedRemoval: ScopedRemoval(title: "Remove from Queue") {
                 askToRemove(work)
             },
@@ -484,7 +469,7 @@ struct ReadingQueueBrowserView: View {
                 work: work,
                 openMode: .reader,
                 isSelecting: isSelecting,
-                isSelected: selection.contains(work.id),
+                isSelected: !isConcealed(work) && selection.contains(work.id),
                 onToggleSelection: { toggleSelection(work) },
                 presentation: presentation ?? .ledger,
                 showsFavoriteStar: true,
@@ -509,10 +494,9 @@ struct ReadingQueueBrowserView: View {
         }
         .swipeActions(edge: .leading) {
             if !isSelecting && !concealed {
-                if entry.section == .new, let queue = selectedQueue {
+                if entry.section == .new {
                     Button {
-                        Haptics.selection()
-                        ReadingQueueService.sortIntoLine(entry.membership, in: queue, context: context)
+                        sortAllIntoLine([entry])
                     } label: {
                         Label("Sort into line", systemImage: "text.insert")
                     }
@@ -539,12 +523,10 @@ struct ReadingQueueBrowserView: View {
         .modifier(SortIntoLineAccessibilityModifier(
             enabled: !isSelecting && !isReordering && !concealed && entry.section == .new
         ) {
-            guard let queue = selectedQueue else { return }
-            Haptics.selection()
-            ReadingQueueService.sortIntoLine(entry.membership, in: queue, context: context)
+            sortAllIntoLine([entry])
         })
         .cardRow(
-            isSelected: isSelecting && selection.contains(work.id),
+            isSelected: isSelecting && !concealed && selection.contains(work.id),
             leadingNumber: concealed ? nil : position,
             chrome: .plain
         )
@@ -640,17 +622,19 @@ struct ReadingQueueBrowserView: View {
             snapshot: snapshot
         )
         let smartVisible = resolvedSmartVisible(unfilteredVisible: smartUnfilteredVisible)
-        let showsOwnHeading = !currentWorks.isEmpty || (selectedQueue?.hasVisibleSources == true)
+        let pageWorks = selectedQueue?.kind == .smart
+            ? smartUnfilteredVisible : privacyVisibleMemberships.compactMap(\.work)
+        let showsOwnHeading = !pageWorks.isEmpty || (selectedQueue?.hasVisibleSources == true)
         Group {
             if horizontalSizeClass == .regular {
                 regularLayout(
                     snapshot: snapshot,
-                    works: currentWorks,
+                    works: pageWorks,
                     smartVisible: smartVisible,
                     smartHeader: smartUnfilteredVisible
                 )
             } else {
-                compactLayout(works: currentWorks, smartVisible: smartVisible, smartHeader: smartUnfilteredVisible)
+                compactLayout(works: pageWorks, smartVisible: smartVisible, smartHeader: smartUnfilteredVisible)
             }
         }
         .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())
@@ -672,18 +656,26 @@ struct ReadingQueueBrowserView: View {
                 if DebugLaunchRoute.takeSheet("sortnew"), let queue = selectedQueue {
                     // The demo queues hold no New works, so the shot sorts every
                     // visible work in the queue; a real launch only ever sorts New.
-                    let new = visiblePartition.new.map(\.membership.id)
-                    sortNewRequest = QueueSortNewRequest(
-                        queueID: queue.id,
-                        membershipIDs: new.isEmpty ? visibleMemberships.map(\.id) : new,
-                        requiresNewState: !new.isEmpty
-                    )
+                    let new = sortTargets(visiblePartition.new, in: queue).map(\.id)
+                    let visible = visibleMemberships.filter { $0.work.map { !isConcealed($0) } ?? false }
+                    let ids = new.isEmpty ? visible.map(\.id) : new
+                    if !ids.isEmpty {
+                        sortNewRequest = QueueSortNewRequest(
+                            queueID: queue.id, membershipIDs: ids, requiresNewState: !new.isEmpty
+                        )
+                    }
                 }
                 #endif
             }
             .onChange(of: selectedQueue?.id) { _, _ in
                 sourcePages = [:]
                 startSourceCheck()
+            }
+            .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
+                selection.formIntersection(ids)
+            }
+            .onChange(of: actionableInLineIDs) { _, _ in
+                setReordering(isReordering && canReorder)
             }
             .onChange(of: router.selection) { _, tab in
                 if tab != sourceOpeningTab {
@@ -759,18 +751,18 @@ struct ReadingQueueBrowserView: View {
             .filterPanelPresentation(isPresented: $showingFilters) {
                 LibraryFilterPanel(
                     filters: $filters,
-                    works: selectedQueue?.kind == .smart ? smartUnfilteredVisible : currentWorks,
+                    works: actionable(pageWorks),
                     userTagNames: allTags.map(\.name)
                 )
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
             }
-            .toolbar { manageToolbar(worksEmpty: currentWorks.isEmpty) }
+            .toolbar { manageToolbar(worksEmpty: pageWorks.isEmpty) }
             .sheet(isPresented: $showingEdit) {
                 if let selectedQueue {
                     EditReadingQueueSheet(queue: selectedQueue)
                 }
             }
-            .modifier(sourcePresentationsModifier(works: currentWorks))
+            .modifier(sourcePresentationsModifier(works: actionable(pageWorks)))
             .confirmationDialog(
                 "Delete “\(selectedQueue?.displayName ?? "Queue")”?",
                 isPresented: $confirmDelete,
@@ -796,7 +788,9 @@ struct ReadingQueueBrowserView: View {
                 perform: { work in
                     guard !isConcealed(work), let queue = selectedQueue else { return }
                     let outcome = WorkActionUndo.removeFromQueue(work, from: queue, in: context)
-                    toastCenter?.show(outcome, in: context)
+                    toastCenter?.show(outcome, in: context, allowsUndo: {
+                        work.modelContext != nil && !isConcealed(work)
+                    })
                 }
             )
             // A relock while the ask is open drops it, so the next reveal does not reopen it.
@@ -872,17 +866,13 @@ extension ReadingQueueBrowserView {
     /// queue from an all-hidden one.
     private func pageContent(works: [SavedWork], smartVisible: [SavedWork], smartHeader: [SavedWork]) -> some View {
         if let selectedQueue, selectedQueue.kind == .smart {
-            let smartPreservedIDs = Set(
-                smartHeader
-                    .filter { $0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path) }
-                    .map(\.id)
-            )
+            let header = headerFacts(for: smartHeader)
             SmartQueueWorksPage(
                 queue: selectedQueue,
                 works: works,
-                headerWorks: smartHeader,
+                headerWorks: header.works,
                 visibleWorks: smartVisible,
-                preservedIDs: smartPreservedIDs,
+                preservedIDs: header.preservedIDs,
                 palette: subjectPalette,
                 arrangement: arrangement,
                 isNarrowed: quickFilter != .all || filters.hasActiveFilters,
@@ -972,38 +962,39 @@ extension ReadingQueueBrowserView {
     }
 
     private var detailedList: some View {
-        List {
+        let positions = queuePositions
+        return List {
             if isReordering && !isSelecting {
                 // Reorder operates over `In line` as a single flat `ForEach` so
                 // `.onMove` promotes any item into Up next cleanly.
-                if !wholePartition.new.isEmpty {
-                    newSectionHeader(wholePartition.new)
+                if !unfilteredVisiblePartition.new.isEmpty {
+                    newSectionHeader(unfilteredVisiblePartition.new)
                         .bareListRow()
-                    ForEach(wholePartition.new) { entry in
+                    ForEach(unfilteredVisiblePartition.new) { entry in
                         ledgerRow(entry, position: nil)
                     }
                 }
-                if !wholePartition.inLineAll.isEmpty {
+                if !unfilteredVisiblePartition.inLineAll.isEmpty {
                     queueSectionHeader("In line")
                         .bareListRow()
-                    ForEach(wholePartition.inLineAll) { entry in
-                        ledgerRow(entry, position: queuePosition(of: entry.work))
-                            .environment(\.ledgerPositionNumber, queuePosition(of: entry.work))
+                    ForEach(unfilteredVisiblePartition.inLineAll) { entry in
+                        ledgerRow(entry, position: positions[entry.id])
+                            .environment(\.ledgerPositionNumber, positions[entry.id])
                     }
                     .onMove(perform: moveAction)
                 }
-                if !wholePartition.waiting.isEmpty {
+                if !unfilteredVisiblePartition.waiting.isEmpty {
                     waitingSectionHeader()
                         .bareListRow()
-                    ForEach(wholePartition.waiting) { entry in
+                    ForEach(unfilteredVisiblePartition.waiting) { entry in
                         ledgerRow(entry, position: nil)
                     }
                 }
-                if !wholePartition.finished.isEmpty {
-                    finishedSectionHeader(count: wholePartition.finished.count)
+                if !unfilteredVisiblePartition.finished.isEmpty {
+                    finishedSectionHeader(unfilteredVisiblePartition.finished)
                         .bareListRow()
                     if isFinishedExpanded {
-                        ForEach(wholePartition.finished) { entry in
+                        ForEach(unfilteredVisiblePartition.finished) { entry in
                             ledgerRow(entry, position: nil)
                         }
                     }
@@ -1021,8 +1012,8 @@ extension ReadingQueueBrowserView {
                     queueSectionHeader("In line")
                         .bareListRow()
                     ForEach(visiblePartition.inLineAll) { entry in
-                        ledgerRow(entry, position: queuePosition(of: entry.work))
-                            .environment(\.ledgerPositionNumber, queuePosition(of: entry.work))
+                        ledgerRow(entry, position: positions[entry.id])
+                            .environment(\.ledgerPositionNumber, positions[entry.id])
                     }
                     .onMove(perform: moveAction)
                 }
@@ -1034,7 +1025,7 @@ extension ReadingQueueBrowserView {
                     }
                 }
                 if !visiblePartition.finished.isEmpty {
-                    finishedSectionHeader(count: visiblePartition.finished.count)
+                    finishedSectionHeader(visiblePartition.finished)
                         .bareListRow()
                     if isFinishedExpanded {
                         ForEach(visiblePartition.finished) { entry in
@@ -1069,8 +1060,8 @@ extension ReadingQueueBrowserView {
                     queueSectionHeader("In line")
                         .bareListRow()
                     ForEach(inLineEntries) { entry in
-                        ledgerRow(entry, position: queuePosition(of: entry.work))
-                            .environment(\.ledgerPositionNumber, queuePosition(of: entry.work))
+                        ledgerRow(entry, position: positions[entry.id])
+                            .environment(\.ledgerPositionNumber, positions[entry.id])
                     }
                 }
                 if !visiblePartition.waiting.isEmpty {
@@ -1081,7 +1072,7 @@ extension ReadingQueueBrowserView {
                     }
                 }
                 if !visiblePartition.finished.isEmpty {
-                    finishedSectionHeader(count: visiblePartition.finished.count)
+                    finishedSectionHeader(visiblePartition.finished)
                         .bareListRow()
                     if isFinishedExpanded {
                         ForEach(visiblePartition.finished) { entry in
@@ -1150,9 +1141,10 @@ extension ReadingQueueBrowserView {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func newSectionHeader(_ entries: [ReadingQueueSectionEntry]) -> some View {
+    private func newSectionHeader(_ visibleEntries: [ReadingQueueSectionEntry]) -> some View {
+        let entries = visibleEntries.filter { !isConcealed($0.work) }
         let subtitle = ReadingQueueFacts.newBannerSubtitle(for: entries)
-        let canSort = !isSelecting && !isReordering && selectedQueue != nil
+        let canSort = !entries.isEmpty && !isSelecting && !isReordering && selectedQueue != nil
         let badge = Text("\(entries.count)")
             .font(.footnote.weight(.bold))
             .monospacedDigit()
@@ -1212,14 +1204,15 @@ extension ReadingQueueBrowserView {
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
         return Group {
-            if canSort {
+            if entries.isEmpty {
+                queueSectionHeader("New")
+            } else if canSort {
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
                         guard let queue = selectedQueue else { return }
-                        sortNewRequest = QueueSortNewRequest(
-                            queueID: queue.id,
-                            membershipIDs: entries.map(\.membership.id)
-                        )
+                        let targets = sortTargets(entries, in: queue)
+                        guard !targets.isEmpty else { return }
+                        sortNewRequest = QueueSortNewRequest(queueID: queue.id, membershipIDs: targets.map(\.id))
                     } label: {
                         bannerBody
                     }
@@ -1278,8 +1271,16 @@ extension ReadingQueueBrowserView {
 
     private func sortAllIntoLine(_ entries: [ReadingQueueSectionEntry]) {
         guard let queue = selectedQueue else { return }
+        let targets = sortTargets(entries, in: queue)
+        guard !targets.isEmpty else { return }
         Haptics.selection()
-        ReadingQueueService.sortIntoLine(entries.map(\.membership), in: queue, context: context)
+        ReadingQueueService.sortIntoLine(targets, in: queue, context: context)
+    }
+
+    private func sortTargets(
+        _ entries: [ReadingQueueSectionEntry], in queue: ReadingQueue
+    ) -> [ReadingQueueMembership] {
+        QueueSortNew.actionableMemberships(entries.map(\.membership.id), in: queue) { !isConcealed($0) }
     }
 
     private func waitingSectionHeader() -> some View {
@@ -1301,7 +1302,8 @@ extension ReadingQueueBrowserView {
         .padding(.bottom, 2)
     }
 
-    private func finishedSectionHeader(count: Int) -> some View {
+    private func finishedSectionHeader(_ entries: [ReadingQueueSectionEntry]) -> some View {
+        let count = actionable(entries.map(\.work)).count
         let countText = ReadingQueueFacts.finishedSectionCount(count)
         return Button {
             Haptics.selection()
@@ -1313,9 +1315,11 @@ extension ReadingQueueBrowserView {
                         Text("Finished")
                             .font(.headline)
                             .foregroundStyle(.primary)
-                        Text(countText)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondaryInk)
+                        if count > 0 {
+                            Text(countText)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondaryInk)
+                        }
                     }
                     Spacer(minLength: 8)
                 } else {
@@ -1323,9 +1327,11 @@ extension ReadingQueueBrowserView {
                         .font(.headline)
                         .foregroundStyle(.primary)
                     Spacer(minLength: 8)
-                    Text(countText)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondaryInk)
+                    if count > 0 {
+                        Text(countText)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondaryInk)
+                    }
                 }
                 Image(systemName: isFinishedExpanded ? "chevron.up" : "chevron.down")
                     .font(.caption.weight(.semibold))
@@ -1395,10 +1401,10 @@ extension ReadingQueueBrowserView {
                         .padding(.bottom, 8)
                 }
                 if isReordering {
-                    if !wholePartition.new.isEmpty {
-                        newSectionHeader(wholePartition.new)
+                    if !unfilteredVisiblePartition.new.isEmpty {
+                        newSectionHeader(unfilteredVisiblePartition.new)
                             .padding(.top, Self.ruleTop)
-                        coverGrid(wholePartition.new, allowReorder: false)
+                        coverGrid(unfilteredVisiblePartition.new, allowReorder: false)
                             .padding(.top, Self.afterRule)
                     }
                     if !compactInLineEntries.isEmpty {
@@ -1407,17 +1413,17 @@ extension ReadingQueueBrowserView {
                         coverGrid(compactInLineEntries, allowReorder: true)
                             .padding(.top, Self.afterRule)
                     }
-                    if !wholePartition.waiting.isEmpty {
+                    if !unfilteredVisiblePartition.waiting.isEmpty {
                         waitingSectionHeader()
                             .padding(.top, Self.ruleTop)
-                        coverGrid(wholePartition.waiting, allowReorder: false)
+                        coverGrid(unfilteredVisiblePartition.waiting, allowReorder: false)
                             .padding(.top, Self.afterRule)
                     }
-                    if !wholePartition.finished.isEmpty {
-                        finishedSectionHeader(count: wholePartition.finished.count)
+                    if !unfilteredVisiblePartition.finished.isEmpty {
+                        finishedSectionHeader(unfilteredVisiblePartition.finished)
                             .padding(.top, Self.ruleTop)
                         if isFinishedExpanded {
-                            coverGrid(wholePartition.finished, allowReorder: false)
+                            coverGrid(unfilteredVisiblePartition.finished, allowReorder: false)
                                 .padding(.top, Self.afterRule)
                         }
                     }
@@ -1443,7 +1449,7 @@ extension ReadingQueueBrowserView {
                             .padding(.top, Self.afterRule)
                     }
                     if !visiblePartition.finished.isEmpty {
-                        finishedSectionHeader(count: visiblePartition.finished.count)
+                        finishedSectionHeader(visiblePartition.finished)
                             .padding(.top, Self.ruleTop)
                         if isFinishedExpanded {
                             coverGrid(visiblePartition.finished, allowReorder: false)
@@ -1466,11 +1472,13 @@ extension ReadingQueueBrowserView {
     private static let listRuleBottom: CGFloat = afterRule - halfCardGap
 
     private var compactInLineEntries: [ReadingQueueSectionEntry] {
-        let byID = Dictionary(
-            wholePartition.inLineAll.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return compactInLineWorks.compactMap { byID[$0.id] }
+        let entries = unfilteredVisiblePartition.inLineAll
+        guard let pendingCompactOrder, let order = LibraryWorkSwipePrivacy.reorderTargets(
+            pendingCompactOrder, in: entries.map(\.work), candidates: entries.map(\.work),
+            gate: gate, hideMature: hideMature
+        ) else { return entries }
+        let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+        return order.compactMap { byID[$0] }
     }
 
     private func coverGrid(_ entries: [ReadingQueueSectionEntry], allowReorder: Bool) -> some View {
@@ -1488,7 +1496,7 @@ extension ReadingQueueBrowserView {
         let work = entry.work
         let isBlurred = gate.isBlurred(work, enabled: hideMature, mode: matureMode)
         let hasAnnotation = !isBlurred && (entry.hasNewChapter || entry.originDisplayLine != nil)
-        if isReordering, allowReorder, let queue = selectedQueue {
+        if isReordering, allowReorder, !isConcealed(work), isDragLive {
             VStack(alignment: .leading, spacing: 4) {
                 ZStack(alignment: .topTrailing) {
                     SensitiveWorkCoverCard(work: work)
@@ -1507,26 +1515,22 @@ extension ReadingQueueBrowserView {
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .onDrop(of: [.text], delegate: WorkReorderDropDelegate(
-                target: work,
-                works: reorderedInLineWorks,
-                trailingIDs: trailingReorderIDs,
-                draggedWorkID: $draggedWorkID,
-                pendingOrder: $pendingCompactOrder,
-                queue: queue,
-                context: context
+                canDrop: { canDrop(over: work.id) },
+                onEnter: { previewDrop(over: work.id) },
+                onDrop: { commitDrop(over: work.id) }
             ))
             .accessibilityActions {
                 if isDragLive {
                     Button("Move Up") { moveWork(work, toIndex: currentIndex(of: work) - 1) }
                     Button("Move Down") { moveWork(work, toIndex: currentIndex(of: work) + 1) }
                     Button("Move to Top") { moveWork(work, toIndex: 0) }
-                    Button("Move to Bottom") { moveWork(work, toIndex: reorderedInLineWorks.count - 1) }
+                    Button("Move to Bottom") { moveWork(work, toIndex: actionableInLineIDs.count - 1) }
                 }
             }
         } else if isReordering {
             VStack(alignment: .leading, spacing: 4) {
                 SensitiveWorkCoverCard(work: work)
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(isConcealed(work))
                 if hasAnnotation {
                     queueAnnotationLine(
                         hasNewChapter: entry.hasNewChapter,
@@ -1555,9 +1559,7 @@ extension ReadingQueueBrowserView {
                 queueMenu: queueMenu(for: entry)
             )
             .modifier(SortIntoLineAccessibilityModifier(enabled: !isConcealed(work) && entry.section == .new) {
-                guard let queue = selectedQueue else { return }
-                Haptics.selection()
-                ReadingQueueService.sortIntoLine(entry.membership, in: queue, context: context)
+                sortAllIntoLine([entry])
             })
         }
     }
@@ -1566,7 +1568,11 @@ extension ReadingQueueBrowserView {
         ReorderHandleView()
             .padding(6)
             .onDrag {
+                let eligibleIDs = actionableInLineIDs
+                guard isDragLive, eligibleIDs.contains(work.id) else { return NSItemProvider() }
                 draggedWorkID = work.id
+                dragEligibleIDs = eligibleIDs
+                pendingCompactOrder = nil
                 return NSItemProvider(object: work.id.uuidString as NSString)
             }
             .minimumHitTarget(28)
@@ -1624,12 +1630,11 @@ extension ReadingQueueBrowserView {
                             setReordering(true)
                         } label: {
                             Label(
-                                isNarrowed ? "Clear Filters to Reorder"
-                                    : hidesMatureWorks ? "Show Mature to Reorder" : "Reorder",
+                                isNarrowed ? "Clear Filters to Reorder" : "Reorder",
                                 systemImage: "arrow.up.arrow.down"
                             )
                         }
-                        .disabled(isNarrowed || hidesMatureWorks || reorderedInLineWorks.count < 2)
+                        .disabled(!canReorder)
                         ListGridMenuPicker(arrangement: $arrangement)
                         Divider()
                         Picker("Filter", selection: $quickFilter) {
@@ -1701,9 +1706,11 @@ extension ReadingQueueBrowserView {
                 destinationName: queue.displayName,
                 scopeName: "queue",
                 candidates: { ReadingQueueService.appendCandidates(from: $0, notIn: queue) },
-                onAdd: {
+                onAdd: { works in
+                    let targets = actionable(works)
+                    guard !targets.isEmpty else { return }
                     ReadingQueueService.append(
-                        $0,
+                        targets,
                         to: queue,
                         state: .new,
                         origin: ReadingQueueMembershipOrigin(kind: .manual),
@@ -1725,15 +1732,18 @@ extension ReadingQueueBrowserView {
         .help("Add works from your library")
     }
 
+    @ViewBuilder
     private var bulkActionBar: some View {
-        ScopedRemovalBulkActionBar(
-            selectedWorks: selectedWorks,
-            removeLabel: "Remove from Queue",
-            scopeName: "queue",
-            onRemove: bulkRemove,
-            onDone: exitSelectMode,
-            showsQueueActions: true
-        )
+        if let queue = selectedQueue {
+            ScopedRemovalBulkActionBar(
+                selectedWorks: selectedWorks,
+                removeLabel: "Remove from Queue",
+                scopeName: "queue",
+                onRemove: { bulkRemove($0, from: queue) },
+                onDone: exitSelectMode,
+                showsQueueActions: true
+            )
+        }
     }
 
     /// Queue Details, and Edit Queue / Delete for a custom queue — the same items
@@ -1889,7 +1899,7 @@ extension ReadingQueueBrowserView {
             openedTagSource: $openedTagSource,
             selectedQueue: selectedQueue,
             works: currentWorks,
-            preservedCount: preservedWorks.count,
+            preservedCount: currentWorks.count { WorkReaderPreparation.hasReadableEPUB(for: $0) },
             isSignedOut: auth.status == .signedOut,
             sourcePages: sourcePages,
             onQueueOpenSource: { pendingSourceToOpen = $0 },
@@ -1957,15 +1967,18 @@ extension ReadingQueueBrowserView {
     }
 
     private func setReordering(_ active: Bool) {
-        isReordering = active
-        draggedWorkID = nil
-        pendingCompactOrder = nil
+        isReordering = active && canReorder
+        clearDrag()
     }
 
     /// Nil while no drag is live, so the list offers no handles.
     private var moveAction: ((IndexSet, Int) -> Void)? {
         guard isDragLive else { return nil }
-        return { moveWorks(from: $0, to: $1) }
+        let rows = visiblePartition.inLineAll.map(\.id)
+        let eligibleIDs = actionableInLineIDs
+        return { source, destination in
+            moveWorks(from: source, to: destination, rows: rows, expectedEligibleIDs: eligibleIDs)
+        }
     }
 
     #if os(iOS)
@@ -1982,15 +1995,13 @@ extension ReadingQueueBrowserView {
     private func queueMenu(for entry: ReadingQueueSectionEntry) -> QueueItemMenuActions {
         let work = entry.work
         let inLineIndex = entry.section == .inLine
-            ? reorderedInLineWorks.firstIndex(where: { $0.id == work.id })
+            ? actionableInLineIDs.firstIndex(of: work.id)
             : nil
-        let step = Self.moveStepAvailability(index: inLineIndex, count: reorderedInLineWorks.count)
+        let step = Self.moveStepAvailability(index: inLineIndex, count: actionableInLineIDs.count)
         return QueueItemMenuActions(
             sortIntoLine: entry.section == .new
                 ? {
-                    guard let queue = selectedQueue else { return }
-                    Haptics.selection()
-                    ReadingQueueService.sortIntoLine(entry.membership, in: queue, context: context)
+                    sortAllIntoLine([entry])
                 }
                 : nil,
             moveToTop: entry.section == .inLine
@@ -2003,38 +2014,77 @@ extension ReadingQueueBrowserView {
                 ? { moveWork(work, toIndex: currentIndex(of: work) + 1, requireDragLive: false) }
                 : nil,
             moveToBottom: entry.section == .inLine
-                ? { moveWork(work, toIndex: reorderedInLineWorks.count - 1, requireDragLive: false) }
+                ? { moveWork(work, toIndex: actionableInLineIDs.count - 1, requireDragLive: false) }
                 : nil,
             shareURL: WorkShareLink.url(for: work)
         )
     }
 
-    private func moveWorks(from source: IndexSet, to destination: Int) {
-        guard isDragLive, let queue = selectedQueue,
-              !source.contains(where: { isConcealed(reorderedInLineWorks[$0]) })
+    private func moveWorks(from source: IndexSet, to destination: Int, rows: [UUID], expectedEligibleIDs: [UUID]) {
+        let eligible = actionableInLineIDs
+        guard isDragLive, eligible == expectedEligibleIDs, rows == visiblePartition.inLineAll.map(\.id),
+              source.allSatisfy(rows.indices.contains), (0...rows.count).contains(destination)
         else { return }
-        var ids = reorderedInLineWorks.map(\.id)
-        ids.move(fromOffsets: source, toOffset: destination)
-        ReadingQueueService.reorder(ids + trailingReorderIDs, in: queue, context: context)
+        let indices = source.compactMap { eligible.firstIndex(of: rows[$0]) }
+        guard indices.count == source.count else { return }
+        let movable = Set(eligible)
+        let offset = rows.prefix(destination).count { movable.contains($0) }
+        var order = eligible
+        order.move(fromOffsets: IndexSet(indices), toOffset: offset)
+        commitReorder(order)
     }
 
     private func currentIndex(of work: SavedWork) -> Int {
-        reorderedInLineWorks.firstIndex(where: { $0.id == work.id }) ?? 0
+        actionableInLineIDs.firstIndex(of: work.id) ?? 0
     }
 
     private func moveWork(_ work: SavedWork, toIndex newIndex: Int, requireDragLive: Bool = true) {
-        guard !requireDragLive || isDragLive,
-              !isConcealed(work),
-              let queue = selectedQueue,
+        let eligible = actionableInLineIDs
+        guard !requireDragLive || isDragLive, let index = eligible.firstIndex(of: work.id),
               let (from, to) = ReadingQueueService.moveOffsets(
-                  currentIndex: currentIndex(of: work),
-                  requestedIndex: newIndex,
-                  count: reorderedInLineWorks.count
+                  currentIndex: index, requestedIndex: newIndex, count: eligible.count
               )
         else { return }
-        var ids = reorderedInLineWorks.map(\.id)
-        ids.move(fromOffsets: from, toOffset: to)
-        ReadingQueueService.reorder(ids + trailingReorderIDs, in: queue, context: context)
+        var order = eligible
+        order.move(fromOffsets: from, toOffset: to)
+        commitReorder(order)
+    }
+
+    private func canDrop(over target: UUID) -> Bool {
+        let eligible = actionableInLineIDs
+        guard isReordering, isDragLive, dragEligibleIDs == eligible, let draggedWorkID else { return false }
+        return eligible.contains(draggedWorkID) && eligible.contains(target)
+    }
+
+    private func previewDrop(over target: UUID) {
+        guard canDrop(over: target), let draggedWorkID else { return }
+        pendingCompactOrder = ReadingQueueService.reorderedIDs(
+            base: pendingCompactOrder ?? actionableInLineIDs, moving: draggedWorkID, over: target
+        )
+    }
+
+    private func commitDrop(over target: UUID) -> Bool {
+        defer { clearDrag() }
+        guard canDrop(over: target) else { return false }
+        if let pendingCompactOrder { commitReorder(pendingCompactOrder) }
+        return true
+    }
+
+    private func clearDrag() {
+        draggedWorkID = nil
+        pendingCompactOrder = nil
+        dragEligibleIDs = nil
+    }
+
+    private func commitReorder(_ requested: [UUID]) {
+        let eligible = actionableInLineIDs
+        guard requested != eligible, let queue = selectedQueue,
+              let fullOrder = LibraryWorkSwipePrivacy.reorderTargets(
+                  requested, in: orderedMemberships.compactMap(\.work),
+                  candidates: unfilteredVisiblePartition.inLineAll.map(\.work), gate: gate, hideMature: hideMature
+              )
+        else { return }
+        ReadingQueueService.reorder(fullOrder, in: queue, context: context, preservingUnmovedSlots: true)
     }
 
     private func deleteSelectedQueue() {
@@ -2081,10 +2131,16 @@ extension ReadingQueueBrowserView {
         pendingCompactOrder = nil
     }
 
-    private func bulkRemove() {
-        guard let queue = selectedQueue else { return }
-        let outcome = WorkActionUndo.removeFromQueue(selectedWorks, from: queue, in: context)
-        toastCenter?.show(outcome, in: context)
+    private func bulkRemove(_ proposed: [SavedWork], from queue: ReadingQueue) {
+        guard queue.modelContext != nil, !queue.isPendingDeletion else { return }
+        let targets = actionable(proposed).filter { work in
+            work.modelContext != nil && work.activeQueueMemberships.contains { $0.queue?.id == queue.id }
+        }
+        guard !targets.isEmpty else { return }
+        let outcome = WorkActionUndo.removeFromQueue(targets, from: queue, in: context)
+        toastCenter?.show(outcome, in: context, allowsUndo: {
+            targets.allSatisfy { $0.modelContext != nil && !isConcealed($0) }
+        })
     }
 }
 

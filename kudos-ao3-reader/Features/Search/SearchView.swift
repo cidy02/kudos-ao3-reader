@@ -252,6 +252,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     }
                 }
                 #endif
+                .onChange(of: selectableLocalWorks.map(\.id), initial: true) { _, ids in
+                    localSelection.formIntersection(ids)
+                }
                 .task(id: localMatchKey) { await refreshLocalMatches() }
                 // A tapped tag chip elsewhere (work detail / search results) routes here to
                 // run an AO3 search for that tag. `initial` catches a request that arrived
@@ -304,7 +307,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         }
                         ToolbarItem(placement: .confirmationAction) {
                             SelectAllButton(
-                                allSelected: !localWorks.isEmpty && selectedLocalWorks.count == localWorks.count,
+                                allSelected: allLocalWorksSelected,
                                 action: toggleSelectAllLocal
                             )
                         }
@@ -1016,17 +1019,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     var showsLocalResults: Bool { phase == .idle && !localQuery.isEmpty }
 
-    private var selectedLocalWorks: [SavedWork] {
-        localWorks.filter { localSelection.contains($0.id) }
-    }
-
-    private func toggleSelectAllLocal() {
-        localSelection = selectedLocalWorks.count == localWorks.count ? [] : Set(localWorks.map(\.id))
-    }
-
-    func exitLocalSelect() {
-        isSelectingLocal = false
-        localSelection = []
+    var selectableLocalWorks: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(localWorks, gate: gate, hideMature: hideMature)
     }
 
     // MARK: Search bar + filter button

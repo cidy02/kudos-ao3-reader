@@ -107,11 +107,20 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         var kind: SubscriptionsView.FollowingKind = .works
     }
 
+    private var selectableWorks: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(allLocalSectionWorks, gate: gate, hideMature: hideMature)
+    }
+
     private var selectedWorks: [SavedWork] {
-        allLocalSectionWorks.filter { selection.contains($0.id) }
+        selectableWorks.filter { selection.contains($0.id) }
+    }
+
+    private func allowsSelection(_ work: SavedWork) -> Bool {
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
     }
 
     private func toggleSelection(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {
@@ -120,6 +129,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private func enterSelectMode(selecting work: SavedWork? = nil) {
+        guard work.map(allowsSelection) ?? true else { return }
         if isShowingAccountInspector {
             router.isPresentingAccount = false
         }
@@ -143,12 +153,12 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private var allLocalSelected: Bool {
-        let ids = Set(allLocalSectionWorks.map(\.id))
+        let ids = Set(selectableWorks.map(\.id))
         return !ids.isEmpty && ids.isSubset(of: selection)
     }
 
     private func toggleSelectAll() {
-        selection = allLocalSelected ? [] : Set(allLocalSectionWorks.map(\.id))
+        selection = allLocalSelected ? [] : Set(selectableWorks.map(\.id))
     }
 
     private func passesPrivacy(_ work: SavedWork) -> Bool {
@@ -392,6 +402,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 .onDisappear {
                     isHomeVisible = false
                     cancelHomeTagCheck()
+                }
+                .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
+                    selection.formIntersection(ids)
                 }
                 .onChange(of: router.selection) { _, selection in
                     if selection == .home {
@@ -673,7 +686,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             HomeResumeHero(
                 work: heroWork,
                 isSelecting: isSelecting,
-                isSelected: selection.contains(heroWork.id),
+                isSelected: allowsSelection(heroWork) && selection.contains(heroWork.id),
                 onToggleSelection: { toggleSelection(heroWork) },
                 onSelect: selectAction(for: heroWork),
                 onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
@@ -762,7 +775,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     footer: footer(.readingNow, work),
                     progress: progress(.readingNow, work),
                     isSelecting: true,
-                    isSelected: selection.contains(work.id),
+                    isSelected: allowsSelection(work) && selection.contains(work.id),
                     onToggleSelection: { toggleSelection(work) }
                 )
                 .localWorkContextMenu(work: work, onSelect: selectAction(for: work))
@@ -799,7 +812,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         HomeResumeHero(
                             work: heroWork,
                             isSelecting: isSelecting,
-                            isSelected: selection.contains(heroWork.id),
+                            isSelected: allowsSelection(heroWork) && selection.contains(heroWork.id),
                             onToggleSelection: { toggleSelection(heroWork) },
                             onSelect: selectAction(for: heroWork),
                             onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
@@ -823,7 +836,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         HomeResumeHero(
                             work: heroWork,
                             isSelecting: isSelecting,
-                            isSelected: selection.contains(heroWork.id),
+                            isSelected: allowsSelection(heroWork) && selection.contains(heroWork.id),
                             onToggleSelection: { toggleSelection(heroWork) },
                             onSelect: selectAction(for: heroWork),
                             onPrimary: { path.append(LocalWorkDestination.reader(heroWork)) },
@@ -865,7 +878,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         openMode: .reader,
                         onSelect: selectAction(for: work),
                         isSelecting: isSelecting,
-                        isSelected: selection.contains(work.id),
+                        isSelected: allowsSelection(work) && selection.contains(work.id),
                         onToggleSelection: isSelecting ? { toggleSelection(work) } : nil,
                         presentation: .ledger,
                         showsFavoriteStar: true,
@@ -918,7 +931,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                         HomeNewChapterRow(
                             work: work,
                             isSelecting: isSelecting,
-                            isSelected: selection.contains(work.id),
+                            isSelected: allowsSelection(work) && selection.contains(work.id),
                             onToggleSelection: { toggleSelection(work) },
                             onSelect: selectAction(for: work)
                         )
@@ -1178,7 +1191,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             HomeNewChapterRow(
                 work: work,
                 isSelecting: isSelecting,
-                isSelected: selection.contains(work.id),
+                isSelected: allowsSelection(work) && selection.contains(work.id),
                 onToggleSelection: { toggleSelection(work) },
                 onSelect: selectAction(for: work)
             )
@@ -1634,31 +1647,7 @@ private struct HomeNewChapterRow: View {
 
     @ViewBuilder
     private func obscuredBody(reveal: @escaping () -> Void) -> some View {
-        let content = rowContent
-            .blur(radius: 6)
-            .overlay {
-                if !isSelecting { MatureRevealCapsule() }
-            }
-            .contentShape(Rectangle())
-        if isSelecting {
-            Button { onToggleSelection?() } label: {
-                content.overlay(alignment: .leading) {
-                    WorkSelectionBubble(isSelected: isSelected)
-                        .padding(.leading, 16)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Hidden mature work")
-            .accessibilityValue(isSelected ? "Selected" : "Not selected")
-            .accessibilityHint("Double-tap to \(isSelected ? "deselect" : "select") this work.")
-        } else {
-            Button(action: reveal) { content }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Hidden mature work")
-                .accessibilityHint("Activate to reveal.")
-        }
+        rowContent.concealedForPrivacy(true, reveal: reveal)
     }
 
     private func rowSymbols(_ arrangement: WorkStatusIconGrid.Arrangement) -> some View {
@@ -1743,7 +1732,6 @@ private struct HomeQueueRow: View {
     @State private var upNextLengths: ChapterLengths?
 
     private struct ResolvedState {
-        let queuedWorks: [SavedWork]
         let upNextWork: SavedWork?
         let worksBehind: [SavedWork]
         let emptyUpNextLabel: String
@@ -1768,11 +1756,9 @@ private struct HomeQueueRow: View {
         } else {
             memberships.compactMap(\.work)
         }
-        let visibleMemberships = memberships.filter { membership in
-            guard let work = membership.work else { return false }
-            return !gate.isConcealed(work, enabled: hideMature)
-        }
-        let visibleWorks = queuedWorks.filter { !gate.isConcealed($0, enabled: hideMature) }
+        let visibleWorks = LibraryWorkSwipePrivacy.actionableWorks(queuedWorks, gate: gate, hideMature: hideMature)
+        let visibleIDs = Set(visibleWorks.map(\.id))
+        let visibleMemberships = memberships.filter { $0.work.map { visibleIDs.contains($0.id) } ?? false }
         let upNextWork: SavedWork?
         let worksBehind: [SavedWork]
         let emptyLabel: String
@@ -1784,23 +1770,15 @@ private struct HomeQueueRow: View {
             } else {
                 worksBehind = Array(visibleWorks.prefix(CoverStackLayout.maxBacks))
             }
-            if queuedWorks.isEmpty {
-                emptyLabel = "No matches"
-            } else if visibleWorks.isEmpty {
-                emptyLabel = "Works hidden"
-            } else {
-                emptyLabel = "All finished"
-            }
+            emptyLabel = visibleWorks.isEmpty ? "No matches" : "All finished"
         } else {
             let split = ReadingQueueFacts.upNext(inMemberships: visibleMemberships)
             upNextWork = split.upNext
             var ordered = split.inLine
             if let upNext = split.upNext { ordered.insert(upNext, at: 0) }
             worksBehind = Array(ordered.prefix(CoverStackLayout.maxBacks))
-            if queuedWorks.isEmpty {
+            if visibleMemberships.isEmpty {
                 emptyLabel = "Empty queue"
-            } else if visibleMemberships.isEmpty {
-                emptyLabel = "Works hidden"
             } else {
                 let partition = ReadingQueueFacts.partition(memberships: visibleMemberships)
                 if !partition.new.isEmpty {
@@ -1815,13 +1793,12 @@ private struct HomeQueueRow: View {
             }
         }
         return ResolvedState(
-            queuedWorks: queuedWorks,
             upNextWork: upNextWork,
             worksBehind: worksBehind,
             emptyUpNextLabel: emptyLabel,
-            leftCount: queuedWorks.count { !$0.isFinished },
-            queueProgress: ReadingQueueFacts.progress(of: queuedWorks.map(\.readingState)),
-            queueFills: queuedWorks.map {
+            leftCount: visibleWorks.count { !$0.isFinished },
+            queueProgress: ReadingQueueFacts.progress(of: visibleWorks.map(\.readingState)),
+            queueFills: visibleWorks.map {
                 ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress)
             }
         )
@@ -1963,7 +1940,10 @@ private struct HomeQueueRow: View {
     @ViewBuilder
     private func startButton(state: ResolvedState) -> some View {
         if let work = state.upNextWork {
-            Button(action: { onStartWork(work) }) {
+            Button {
+                guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else { return }
+                onStartWork(work)
+            } label: {
                 Text(state.actionTitle)
                     .font(.subheadline.weight(.semibold))
                     // The theme's app colour (Sepia brown), not the fixed asset red.

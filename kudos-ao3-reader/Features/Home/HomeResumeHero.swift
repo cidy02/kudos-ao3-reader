@@ -291,32 +291,14 @@ struct HomeResumeHero: View {
     @AppStorage("matureContentMode") private var mode: MaturePrivacyMode = .obscure
 
     private var blurred: Bool {
-        hideMature && work.isAdult && mode == .obscure && !gate.isRevealed(work)
+        gate.isBlurred(work, enabled: hideMature, mode: mode)
     }
 
     var body: some View {
         if blurred {
-            ZStack {
-                resumeCard(interactive: false, showsContent: false)
-                    .environment(\.ao3AuthorNavigationEnabled, false)
-                    .blur(radius: 6)
-                    .allowsHitTesting(false)
-                if !isSelecting { MatureRevealCapsule() }
-            }
-            .contentShape(Rectangle())
-            .overlay(alignment: .topTrailing) {
-                if isSelecting { WorkSelectionBubble(isSelected: isSelected).padding(8) }
-            }
-            .onTapGesture {
-                if isSelecting { onToggleSelection?() } else { gate.reveal(work) }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Hidden mature work")
-            .accessibilityValue(isSelecting ? (isSelected ? "Selected" : "Not selected") : "")
-            .accessibilityHint(isSelecting ? "Double-tap to toggle selection." : "Activate to reveal.")
-            .localWorkContextMenu(
-                work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu
-            )
+            resumeCard(interactive: false, showsContent: false)
+                .environment(\.ao3AuthorNavigationEnabled, false)
+                .concealedForPrivacy(true) { gate.reveal(work) }
         } else if isSelecting {
             ZStack {
                 resumeCard(interactive: false)
@@ -379,8 +361,14 @@ struct HomeResumeHero: View {
             isInteractive: interactive,
             showsContent: showsContent,
             showsVariantLabel: showsVariantLabel,
-            onPrimary: { onPrimary?() },
-            onReadAloud: { onReadAloud?() }
+            onPrimary: {
+                guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else { return }
+                onPrimary?()
+            },
+            onReadAloud: {
+                guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else { return }
+                onReadAloud?()
+            }
         )
         .workCardZoomSource(work.zoomKey, in: zoomNamespace)
     }

@@ -59,7 +59,7 @@ struct AddLibraryWorksSheet: View {
     /// matches them, so a work Blur mode blurs stays out like one Hide mode hides (a
     /// blurred work used to be listed here by name).
     static func nameable(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> [SavedWork] {
-        works.filter { !gate.isConcealed($0, enabled: hideMature) }
+        LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
     }
 
     /// Narrows the candidates through the precomputed `WorkSearchIndex` text —
@@ -159,7 +159,8 @@ struct AddLibraryWorksSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
-                        if !chosen.isEmpty { onAdd(chosen) }
+                        let targets = Self.selectedWorks(from: eligibleWorks, selection: selection)
+                        if !targets.isEmpty { onAdd(targets) }
                         dismiss()
                     }
                     .sheetConfirmStyle()
@@ -171,10 +172,14 @@ struct AddLibraryWorksSheet: View {
                 }
             }
         }
+        .onChange(of: eligible.map(\.id), initial: true) { _, ids in
+            selection.formIntersection(ids)
+        }
         .presentationDragIndicator(.visible)
     }
 
     private func toggle(_ work: SavedWork) {
+        guard LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature) else { return }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {

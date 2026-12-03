@@ -68,6 +68,7 @@ struct QueueSortNewView: View {
     }
 
     @State private var session: QueueSortSession
+    @State private var sessionWorks: [SavedWork]
     /// Fly-out horizontal travel; live finger drag stays isolated in `QueueSortSwipeContainer`
     /// so drag frames do not re-evaluate this view or fault queue memberships.
     @State private var flyOutOffset: CGFloat = 0
@@ -85,6 +86,8 @@ struct QueueSortNewView: View {
 
     init(queue: ReadingQueue, request: QueueSortNewRequest) {
         self.queue = queue
+        let ids = Set(request.membershipIDs)
+        _sessionWorks = State(initialValue: queue.memberships.filter { ids.contains($0.id) }.compactMap(\.work))
         _session = State(initialValue: QueueSortSession(
             queueID: queue.id,
             membershipIDs: request.membershipIDs,
@@ -97,7 +100,11 @@ struct QueueSortNewView: View {
     private var flyOutDistance: CGFloat { max(640, containerWidth + 80) }
 
     private func isWorkVisible(_ work: SavedWork) -> Bool {
-        !gate.isHidden(work, enabled: hideMature, mode: matureMode)
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+    }
+
+    private var sessionHasCoveredWork: Bool {
+        sessionWorks.contains { $0.modelContext != nil && !isWorkVisible($0) }
     }
 
     private var currentMembership: ReadingQueueMembership? {
@@ -198,6 +205,16 @@ struct QueueSortNewView: View {
         } message: {
             Text(undoNoticeMessage ?? "")
         }
+        .workPrivacyBoundary(
+            .works(sessionWorks.filter { $0.modelContext != nil }, twins: []),
+            close: { dismiss() },
+            onConceal: {
+                pendingDecision = nil
+                flyOutOffset = 0
+                undoErrorMessage = nil
+                undoNoticeMessage = nil
+            }
+        )
     }
 
     @ToolbarContentBuilder
@@ -539,7 +556,7 @@ extension QueueSortNewView {
     }
 
     private func decide(_ action: QueueSortAction, from startOffset: CGFloat = 0) {
-        guard !isCommitting,
+        guard !isCommitting, !sessionHasCoveredWork,
               let membership = currentMembership,
               let targetID = session.currentMembershipID,
               membership.id == targetID,
@@ -585,13 +602,15 @@ extension QueueSortNewView {
     }
 
     private func commit(_ action: QueueSortAction, membershipID: UUID, workID: UUID) {
+        guard !sessionHasCoveredWork else { return }
         let applied = QueueSortNew.apply(
             action,
             session: &session,
             queue: queue,
             context: context,
             expectedMembershipID: membershipID,
-            expectedWorkID: workID
+            expectedWorkID: workID,
+            allowsWork: isWorkVisible
         )
         skipMissing()
         if applied {
@@ -600,11 +619,12 @@ extension QueueSortNewView {
     }
 
     private func skipMissing() {
+        guard !sessionHasCoveredWork else { return }
         QueueSortNew.skipMissing(session: &session, queue: queue, isVisible: isWorkVisible)
     }
 
     private func undo() {
-        guard session.canUndo, !isCommitting else { return }
+        guard session.canUndo, !isCommitting, !sessionHasCoveredWork else { return }
         Haptics.selection()
         flyOutOffset = 0
         var outcome: QueueSortUndoResult = .nothingToUndo

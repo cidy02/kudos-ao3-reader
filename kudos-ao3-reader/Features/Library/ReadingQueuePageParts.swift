@@ -17,12 +17,12 @@ enum ReadingQueueFacts {
         )
     }
 
-    /// What a queue header may count, time and tally offline: the works the
-    /// privacy filter leaves on the page, and only their offline IDs (T-609).
+    /// What a queue header may count, time and tally offline, even when covered
+    /// rows keep their placeholders in the list.
     static func headerPopulation(
-        works: [SavedWork], preservedIDs: Set<UUID>, visible: (SavedWork) -> Bool
+        works: [SavedWork], preservedIDs: Set<UUID>, gate: PrivacyGate, hideMature: Bool
     ) -> (works: [SavedWork], preservedIDs: Set<UUID>) {
-        let shown = works.filter(visible)
+        let shown = LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
         return (shown, preservedIDs.intersection(shown.map(\.id)))
     }
 

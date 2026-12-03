@@ -25,9 +25,7 @@ enum LibraryWorkSwipePrivacy {
         gate: PrivacyGate,
         hideMature: Bool
     ) -> Bool {
-        // SensitiveWorkRow covers the pair if either side is hidden or blurred.
-        !gate.isConcealed(work, enabled: hideMature)
-            && !(twin.map { gate.isConcealed($0, enabled: hideMature) } ?? false)
+        WorkPresentationPrivacy.allows(.work(CanonicalWork(local: work, remote: twin)), gate: gate, enabled: hideMature)
     }
 
     /// What a selection, Select All or bulk action may touch: never a concealed work.
@@ -38,6 +36,29 @@ enum LibraryWorkSwipePrivacy {
         works.filter {
             (selectedIDs?.contains($0.id) ?? true) && allowsRowActions(for: $0, gate: gate, hideMature: hideMature)
         }
+    }
+
+    /// A confirmation authorizes the exact set it named. A partial match must
+    /// dismiss the ask and also stop any confirm callback already in flight.
+    static func confirmationTargets(
+        _ ids: Set<UUID>, in works: [SavedWork], gate: PrivacyGate, hideMature: Bool
+    ) -> [SavedWork]? {
+        guard !ids.isEmpty else { return nil }
+        let targets = actionableWorks(works, selectedIDs: ids, gate: gate, hideMature: hideMature)
+        return Set(targets.map(\.id)) == ids ? targets : nil
+    }
+
+    /// Inserts a permutation of the movable works into their existing slots.
+    /// A stale preview is refused if a member relocked, was added or was removed.
+    static func reorderTargets(
+        _ requested: [UUID], in works: [SavedWork], candidates: [SavedWork], gate: PrivacyGate, hideMature: Bool
+    ) -> [UUID]? {
+        let movable = Set(actionableWorks(candidates, gate: gate, hideMature: hideMature).map(\.id))
+        guard requested.count == movable.count, Set(requested) == movable,
+              movable.isSubset(of: works.map(\.id))
+        else { return nil }
+        var replacements = requested.makeIterator()
+        return works.map { movable.contains($0.id) ? (replacements.next() ?? $0.id) : $0.id }
     }
 
     static func confirmableWork(
@@ -138,9 +159,9 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                     // 1ah / 1ai / 1aj lead with Queue: Save for Later is the thing to
                     // do with a work you are looking back over.
                     if kind == .history || isFavoritesList {
-                        SaveForLaterButton(work: work)
+                        SaveForLaterButton(work: work, allowsAction: { allowsActions })
                     }
-                    WorkDownloadButton(work: work)
+                    WorkDownloadButton(work: work, allowsAction: { allowsActions })
 
                     // Favorites carries Unfavorite on the trailing edge instead (1aj), and
                     // one row offering the same toggle on both edges is two answers to
@@ -201,7 +222,9 @@ private struct LibraryWorkSwipeActions: ViewModifier {
                                 pendingDelete = PendingLibraryDelete(work: work, twin: twin)
                             } else {
                                 let outcome = WorkActionUndo.softDelete(work, in: context)
-                                toastCenter?.show(outcome, in: context)
+                                toastCenter?.show(outcome, in: context, allowsUndo: {
+                                    work.modelContext != nil && allowsActions
+                                })
                                 Haptics.deleted()
                             }
                         } label: {
@@ -281,7 +304,12 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
                         return
                     }
                     let outcome = WorkActionUndo.softDelete(deletion.work, in: context)
-                    toastCenter?.show(outcome, in: context)
+                    toastCenter?.show(outcome, in: context, allowsUndo: {
+                        let target = LibraryWorkSwipePrivacy.confirmableDelete(
+                            deletion, gate: gate, hideMature: hideMature
+                        )
+                        return deletion.work.modelContext != nil && target != nil
+                    })
                     Haptics.deleted()
                 }
             )
@@ -311,7 +339,12 @@ private struct LibraryWorkRemovalConfirmations: ViewModifier {
                         WorkLifecycle.removeFromHistory(removal.work, in: context)
                     } else {
                         let outcome = WorkActionUndo.removeFromAllQueues(removal.work, in: context)
-                        toastCenter?.show(outcome, in: context)
+                        toastCenter?.show(outcome, in: context, allowsUndo: {
+                            let target = LibraryWorkSwipePrivacy.confirmableRemoval(
+                                removal, gate: gate, hideMature: hideMature
+                            )
+                            return removal.work.modelContext != nil && target != nil
+                        })
                     }
                 }
             )

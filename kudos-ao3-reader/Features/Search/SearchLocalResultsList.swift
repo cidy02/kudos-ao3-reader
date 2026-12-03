@@ -18,6 +18,7 @@ struct SearchLocalResultsList: View {
     let onSearchFandom: (String) -> Void
 
     @Environment(AppRouter.self) private var router
+    private var privacy = WorkPresentationPrivacy()
     @State private var pendingDelete: PendingLibraryDelete?
     @State private var pendingRemoval: PendingLibraryRemoval?
 
@@ -40,10 +41,10 @@ struct SearchLocalResultsList: View {
                     // `SensitiveWorkRow`, as Library's lists: the privacy gate, the
                     // shared long-press menu, and selection (T-339).
                     ForEach(works) { work in
-                        let isSelected = selection.contains(work.id)
+                        let isSelected = allowsSelection(work) && selection.contains(work.id)
                         SensitiveWorkRow(
                             work: work,
-                            onSelect: { isSelecting = true; selection = [work.id] },
+                            onSelect: { select(work) },
                             isSelecting: isSelecting,
                             isSelected: isSelected,
                             onToggleSelection: { toggle(work) },
@@ -102,12 +103,44 @@ struct SearchLocalResultsList: View {
             .listRowInsets(EdgeInsets())
     }
 
+    private func allowsSelection(_ work: SavedWork) -> Bool {
+        privacy.allows(.work(CanonicalWork(local: work, remote: nil)))
+    }
+
+    private func select(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
+        isSelecting = true
+        selection = [work.id]
+    }
+
     private func toggle(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {
             selection.insert(work.id)
         }
+    }
+}
+
+extension SearchView {
+    var allLocalWorksSelected: Bool {
+        let ids = Set(selectableLocalWorks.map(\.id))
+        return !ids.isEmpty && ids.isSubset(of: localSelection)
+    }
+
+    var selectedLocalWorks: [SavedWork] {
+        selectableLocalWorks.filter { localSelection.contains($0.id) }
+    }
+
+    func toggleSelectAllLocal() {
+        let ids = Set(selectableLocalWorks.map(\.id))
+        localSelection = ids.isSubset(of: localSelection) ? [] : ids
+    }
+
+    func exitLocalSelect() {
+        isSelectingLocal = false
+        localSelection = []
     }
 }
 

@@ -692,7 +692,8 @@ enum ReadingQueueService {
         to queue: ReadingQueue,
         state: ReadingQueueMembershipState = .inLine,
         origin: ReadingQueueMembershipOrigin? = nil,
-        in context: ModelContext
+        in context: ModelContext,
+        allowsPreservation: (SavedWork) -> Bool = { _ in true }
     ) async -> ReadingQueueMembership {
         let membership = add(work, to: queue, state: state, origin: origin, in: context)
         // A smart queue never downloads. `add` already refused the membership.
@@ -700,7 +701,7 @@ enum ReadingQueueService {
         // T-276: a queue with Keep downloaded off is just a list; nothing is fetched.
         guard KeepOffline.queueKeeps(queue.keepsWorksOffline) else { return membership }
         do {
-            try await preserve(work, in: context)
+            try await preserve(work, in: context, allowsWork: allowsPreservation)
         } catch {
             // User-facing callers keep the queue membership and surface the
             // preservation state on the work instead of throwing out of the UI.
@@ -716,8 +717,10 @@ enum ReadingQueueService {
     static func toggleSavedForLater(
         _ work: SavedWork,
         origin: ReadingQueueMembershipOrigin = ReadingQueueMembershipOrigin(kind: .manual),
-        in context: ModelContext
+        in context: ModelContext,
+        allowsWork: @escaping (SavedWork) -> Bool = { _ in true }
     ) -> WorkUndoOutcome? {
+        guard allowsWork(work) else { return nil }
         if work.isInSavedForLaterQueue {
             return WorkActionUndo.removeFromQueue(
                 work,
@@ -728,7 +731,10 @@ enum ReadingQueueService {
         } else {
             // Discard membership: Task must not inherit a non-Sendable PersistentModel result.
             Task { @MainActor in
-                _ = await addToSavedForLater(work, state: .inLine, origin: origin, in: context)
+                guard work.modelContext != nil, allowsWork(work) else { return }
+                _ = await addToSavedForLater(
+                    work, state: .inLine, origin: origin, in: context, allowsPreservation: allowsWork
+                )
             }
             return nil
         }
@@ -739,10 +745,13 @@ enum ReadingQueueService {
         _ work: SavedWork,
         state: ReadingQueueMembershipState = .inLine,
         origin: ReadingQueueMembershipOrigin? = nil,
-        in context: ModelContext
+        in context: ModelContext,
+        allowsPreservation: (SavedWork) -> Bool = { _ in true }
     ) async -> ReadingQueueMembership {
         let queue = ensureSavedForLaterQueue(in: context)
-        return await addAndPreserve(work, to: queue, state: state, origin: origin, in: context)
+        return await addAndPreserve(
+            work, to: queue, state: state, origin: origin, in: context, allowsPreservation: allowsPreservation
+        )
     }
 
     static func addToSavedForLater(
@@ -818,8 +827,10 @@ enum ReadingQueueService {
     static func preserve(
         _ work: SavedWork,
         in context: ModelContext,
-        downloadEPUB: ((Int) async throws -> URL)? = nil
+        downloadEPUB: ((Int) async throws -> URL)? = nil,
+        allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async throws {
+        guard allowsWork(work) else { throw CancellationError() }
         normalize(work)
         guard work.isQueuedForLater else { return }
 
@@ -850,6 +861,10 @@ enum ReadingQueueService {
             } else {
                 try await AO3Client.shared.downloadEPUB(workID: id)
             }
+            guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
+                try? FileManager.default.removeItem(at: temp)
+                throw CancellationError()
+            }
             try replaceEPUB(for: work, with: temp)
             work.hasEPUB = true
             work.epubPreservationStatus = .preserved
@@ -857,9 +872,12 @@ enum ReadingQueueService {
             work.lastAvailabilityCheck = Date()
             await AO3EPUBChapterWordCounter.populate(for: work, force: true)
             try context.save()
+            guard work.modelContext != nil, allowsWork(work) else { return }
             await WorkTags.backfillFromEPUB(for: work, in: context)
+            guard work.modelContext != nil, allowsWork(work) else { return }
             await syncMetadata(for: work, in: context)
         } catch is CancellationError {
+            guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
             work.epubPreservationStatus = work.hasEPUB
                 && FileManager.default.fileExists(atPath: work.fileURL.path) ? .preserved : .queued
             try context.save()
@@ -1398,17 +1416,39 @@ enum ReadingQueueService {
     /// unfiltered work list in its new order; each matching membership's
     /// `sortOrderInQueue` is rewritten to its index, so the same ordering survives
     /// relaunch, backup/restore, and sync exactly like the existing sort already does.
-    static func reorder(_ workIDs: [UUID], in queue: ReadingQueue, context: ModelContext) {
+    static func reorder(
+        _ workIDs: [UUID], in queue: ReadingQueue, context: ModelContext, preservingUnmovedSlots: Bool = false
+    ) {
         guard queue.kind != .smart else { return }
+        let ordered = preservingUnmovedSlots ? orderedMemberships(in: queue) : []
+        let oldIDs = ordered.compactMap { $0.work?.id }
+        if preservingUnmovedSlots {
+            guard workIDs.count == oldIDs.count, Set(workIDs) == Set(oldIDs), workIDs != oldIDs else { return }
+        }
         let membershipsByWorkID = Dictionary(
-            queue.memberships.compactMap { membership in
+            (preservingUnmovedSlots ? ordered : queue.memberships).compactMap { membership in
                 membership.work.map { ($0.id, membership) }
             },
             uniquingKeysWith: { first, _ in first }
         )
+        if preservingUnmovedSlots {
+            // Old devices can leave two slots with the same numeric order.
+            // Refuse a permutation the existing date tie-break cannot express
+            // without changing a protected slot.
+            for index in ordered.indices.dropFirst() where
+                ordered[index - 1].sortOrderInQueue == ordered[index].sortOrderInQueue {
+                if oldIDs[index - 1] == workIDs[index - 1], oldIDs[index] == workIDs[index] { continue }
+                guard let previous = membershipsByWorkID[workIDs[index - 1]],
+                      let current = membershipsByWorkID[workIDs[index]],
+                      previous.queuedAt > current.queuedAt
+                else { return }
+            }
+        }
+        let slotOrders = ordered.map(\.sortOrderInQueue)
         for (index, workID) in workIDs.enumerated() {
             guard let membership = membershipsByWorkID[workID] else { continue }
-            membership.sortOrderInQueue = index
+            if preservingUnmovedSlots, oldIDs[index] == workID { continue }
+            membership.sortOrderInQueue = preservingUnmovedSlots ? slotOrders[index] : index
             // Each reordered membership is its own sync record — flip it to .pending
             // too, not just the queue's own timestamp, so the new order actually syncs.
             membership.markModified()
