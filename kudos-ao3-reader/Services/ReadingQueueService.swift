@@ -1224,9 +1224,11 @@ enum ReadingQueueService {
         for summary: AO3WorkSummary,
         importSource: WorkImportSource? = nil,
         origin: ReadingQueueMembershipOrigin? = nil,
-        in context: ModelContext
+        in context: ModelContext,
+        allowsWork: (@MainActor (SavedWork?) -> Bool)? = nil
     ) async throws -> SavedWork {
-        try await resolveLocalWork(for: summary, importSource: importSource, origin: origin, using: nil, in: context)
+        try await resolveLocalWork(for: summary, importSource: importSource, origin: origin,
+                                   using: nil, in: context, allowsWork: allowsWork)
     }
 
     static func resolveLocalWork(
@@ -1234,7 +1236,8 @@ enum ReadingQueueService {
         importSource: WorkImportSource?,
         origin: ReadingQueueMembershipOrigin?,
         using batch: WorkIdentityBatch?,
-        in context: ModelContext
+        in context: ModelContext,
+        allowsWork: (@MainActor (SavedWork?) -> Bool)? = nil
     ) async throws -> SavedWork {
         let match: SavedWork?
         if let batch {
@@ -1242,6 +1245,7 @@ enum ReadingQueueService {
         } else {
             match = existingWork(for: summary, in: context)
         }
+        guard allowsWork?(match) ?? true else { throw CancellationError() }
         if let existing = match {
             // Acting on a remote card whose local twin sits in Recently Deleted
             // revives it — otherwise the action would mutate a hidden record still
@@ -1261,9 +1265,13 @@ enum ReadingQueueService {
             knownChapterCount: SavedWork.postedChapterCount(from: summary.chapters),
             importSource: importSource,
             statsAtSave: WorkStatsAtSave(summary: summary, origin: origin),
+            canImport: allowsWork.map { allowsWork in
+                { allowsWork(existingWork(for: summary, in: context)) }
+            },
             using: batch,
             into: context
         )
+        guard allowsWork?(saved) ?? true else { throw CancellationError() }
         applyRemoteMetadata(summary, to: saved)
         if saved.coverRecipeJSON == nil || GeneratedCoverRecipe.isAutomaticPin(in: saved.coverRecipeJSON) {
             saved.pinCover(salt: 0, automatic: saved.workFandoms.isEmpty || saved.wordCount == 0)

@@ -14,13 +14,15 @@ struct WorkDownloadButton: View {
         if let action = WorkDownload.action(for: work) {
             let label = WorkDownload.label(action)
             Button {
-                guard allowsAction() else { return }
+                guard work.modelContext != nil, !work.isPendingDeletion, allowsAction() else { return }
                 Haptics.selection()
                 // Through the queue, so the download banner shows it — and a failure.
                 Task {
-                    guard work.modelContext != nil else { return }
+                    guard work.modelContext != nil, !work.isPendingDeletion else { return }
                     try? await WorkDownload.perform(
-                        action, on: work, in: context, queue: downloadQueue, allowsWork: { _ in allowsAction() }
+                        action, on: work, in: context, queue: downloadQueue, allowsWork: {
+                            $0.modelContext != nil && !$0.isPendingDeletion && allowsAction()
+                        }
                     )
                 }
             } label: {

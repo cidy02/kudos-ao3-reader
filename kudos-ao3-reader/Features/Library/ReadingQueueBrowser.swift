@@ -2087,7 +2087,7 @@ extension ReadingQueueBrowserView {
     }
 
     private func commitReorder(_ requested: [UUID]) {
-        guard let queue = selectedQueue else { return }
+        guard requested != actionableInLineIDs, let queue = selectedQueue else { return }
         if !ReadingQueueService.reorderInLine(requested, in: queue, context: context, gate: gate, hideMature: hideMature) {
             showReorderFailure = true
         }

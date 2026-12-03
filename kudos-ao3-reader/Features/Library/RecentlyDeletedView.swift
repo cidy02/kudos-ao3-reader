@@ -496,12 +496,19 @@ struct RecentlyDeletedView: View {
 
     private func exportOriginal(_ id: UUID) {
         guard let entry = entries.first(where: { $0.id == id }),
-              let original = Self.originalFile(for: entry, gate: gate, hideMature: hideMature)
+              let staged = Self.prepareOriginalExport(for: entry, gate: gate, hideMature: hideMature)
         else { return }
         clearOriginalExport()
-        originalExport = OriginalImportExport.prepare(url: original.url, suggestedName: original.suggestedName)
+        originalExport = staged
         originalExportEntry = entry
-        exportingOriginal = originalExport != nil
+        exportingOriginal = true
+    }
+
+    static func prepareOriginalExport(
+        for entry: RecentlyDeletedEntry, gate: PrivacyGate, hideMature: Bool
+    ) -> OriginalImportExport? {
+        guard let original = originalFile(for: entry, gate: gate, hideMature: hideMature) else { return nil }
+        return OriginalImportExport.prepare(url: original.url, suggestedName: original.suggestedName)
     }
 
     static func originalFile(
@@ -1121,7 +1128,7 @@ private struct RedownloadWarningNote: View {
 /// Copies the preserved original to a uniquely named temp file so the item-based
 /// `fileExporter` has a real `preferredFilename` (the same trap `KudosBackupArchiveFile`
 /// documents). Cleaned up when the exporter finishes or is cancelled.
-private struct OriginalImportExport: Transferable, Sendable {
+struct OriginalImportExport: Transferable, Sendable {
     let url: URL
     let suggestedName: String
     let cleanupURL: URL
