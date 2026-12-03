@@ -204,6 +204,7 @@ nonisolated enum InsightsReloadDigest {
         hasher.mix(session.modeRaw)
         hasher.mix(session.didFinish)
         hasher.mix(session.rating.trimmingCharacters(in: .whitespacesAndNewlines))
+        hasher.mix(session.reachedStoryChaptersJSON ?? "")
         hasher.mix(session.lastModifiedAt.timeIntervalSince1970)
         return hasher.state
     }
@@ -458,15 +459,19 @@ final class InsightsReloadTracker {
         let sessionEntity = Schema.entityName(for: ReadingSession.self)
         let aliasEntity = Schema.entityName(for: TagAlias.self)
         let seriesEntity = Schema.entityName(for: SavedSeries.self)
+        let chaptersEntity = Schema.entityName(for: ChapterUpdateEvent.self)
+        let actionsEntity = Schema.entityName(for: OwnAO3ActionEvent.self)
 
         let insertedList = inserted ?? []
         let updatedList = updated ?? []
         let deletedList = deleted ?? []
 
-        // Any ReadingSession, TagAlias, or SavedSeries change always affects Insights.
+        // These tables hold inputs that can change the figures.
         if containsEntity(sessionEntity, in: insertedList, updatedList, deletedList)
             || containsEntity(aliasEntity, in: insertedList, updatedList, deletedList)
-            || containsEntity(seriesEntity, in: insertedList, updatedList, deletedList) {
+            || containsEntity(seriesEntity, in: insertedList, updatedList, deletedList)
+            || containsEntity(chaptersEntity, in: insertedList, updatedList, deletedList)
+            || containsEntity(actionsEntity, in: insertedList, updatedList, deletedList) {
             return .needsReload
         }
 

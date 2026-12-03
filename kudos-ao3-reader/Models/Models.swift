@@ -73,6 +73,10 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// A queue source (author, series, tag, or unknown kind) the user removed
     /// from a queue. Immediate hard-delete class, like `.savedSearch`.
     case queueSource
+    case chapterUpdateEvent
+    case ownAO3ActionEvent
+
+    var isInsightsEvent: Bool { self == .chapterUpdateEvent || self == .ownAO3ActionEvent }
 }
 
 /// Durable marker for an explicit local deletion. Future cloud merge code must treat

@@ -1,6 +1,7 @@
 #if os(iOS)
 
 import Foundation
+import SwiftData
 
 private func connectGmailMailbox(_ saved: MailCredentials) async throws -> any MailboxProtocol {
     try await connect(
@@ -68,6 +69,8 @@ final class MailSubscriptionDriver {
             throw error
         }
     }
+
+    @ObservationIgnored var insightsModelContainer: ModelContainer?
 
     private let credentialsVault: any MailCredentialsPersisting
     private let store: any SubscriptionUpdateStoring
@@ -210,7 +213,6 @@ final class MailSubscriptionDriver {
                 adoptStoredState()
                 var nextState = stateForHarvest(returnedCursor: returnedCursor, currentCursor: cursor)
                 let mapped = harvest.readings.compactMap(SubscriptionUpdate.init(reading:))
-
                 nextState.updates = merge(nextState.updates, with: mapped)
                 nextState.counts.refused = adding(nextState.counts.refused, harvest.refused)
                 nextState.counts.otherAO3Mail = adding(
@@ -232,6 +234,9 @@ final class MailSubscriptionDriver {
                 try store.saveState(nextState)
                 try store.saveCursor(returnedCursor)
                 state = nextState
+                if let insightsModelContainer {
+                    InsightsEventStore.recordMail(mapped, detectedAt: now(), in: insightsModelContainer)
+                }
                 LocalSnapshotChange.post()
                 cursor = returnedCursor
                 moreWaiting = harvest.moreWaiting

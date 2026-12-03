@@ -641,6 +641,9 @@ nonisolated struct KudosBackupManifest: Codable, Equatable {
     /// Canonical tag aliases learned passively from AO3 redirects. Optional and
     /// omitted (`nil`) when empty so manifests match older iOS/Android golden archives.
     let tagAliases: [KudosBackupTagAlias]?
+    /// Absent means an older writer. An explicit empty array can be used in Replace Library.
+    let chapterUpdateEvents: [ChapterUpdateObservation]?
+    let ownAO3ActionEvents: [OwnAO3ActionObservation]?
     let settings: KudosBackupSettings
     /// Read-aloud pronunciation corrections. Hand-made, unreconstructible, and
     /// small, so they travel with the reader rather than being stranded on one
@@ -656,6 +659,9 @@ nonisolated struct KudosBackupManifest: Codable, Equatable {
     /// this file inherits the source device's deletion history, instead of having zero
     /// tombstone knowledge and silently resurrecting anything deleted after export.
     let tombstones: [KudosBackupTombstone]
+    /// Older Android importers reject an unknown type in the shared tombstones list.
+    /// Keep signed Insights deletions in an optional v8 field those builds can skip.
+    let insightsEventTombstones: [KudosBackupTombstone]?
     /// Unpublished writing saved for crash recovery (T-541). Additive, no version bump; nil
     /// (and absent from the JSON) when there is none, so such a manifest is unchanged.
     var writingRecovery: [KudosBackupRecoveryCopy]?
@@ -678,6 +684,8 @@ nonisolated struct KudosBackupManifest: Codable, Equatable {
         fandomReadWatermarks: [KudosBackupFandomReadWatermark]? = [],
         followedTags: [KudosBackupFollowedTag]? = nil,
         tagAliases: [KudosBackupTagAlias]? = nil,
+        chapterUpdateEvents: [ChapterUpdateObservation]? = nil,
+        ownAO3ActionEvents: [OwnAO3ActionObservation]? = nil,
         settings: KudosBackupSettings,
         pronunciations: KudosBackupPronunciations = .empty,
         tombstones: [KudosBackupTombstone] = []
@@ -697,9 +705,13 @@ nonisolated struct KudosBackupManifest: Codable, Equatable {
         self.fandomReadWatermarks = fandomReadWatermarks
         self.followedTags = followedTags.flatMap { $0.isEmpty ? nil : $0 }
         self.tagAliases = tagAliases.flatMap { $0.isEmpty ? nil : $0 }
+        self.chapterUpdateEvents = chapterUpdateEvents
+        self.ownAO3ActionEvents = ownAO3ActionEvents
         self.pronunciations = pronunciations
         self.settings = settings
-        self.tombstones = tombstones
+        self.tombstones = tombstones.filter { !$0.isInsightsEvent }
+        let insightsDeletions = tombstones.filter(\.isInsightsEvent)
+        self.insightsEventTombstones = insightsDeletions.isEmpty ? nil : insightsDeletions
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -718,9 +730,12 @@ nonisolated struct KudosBackupManifest: Codable, Equatable {
         case fandomReadWatermarks
         case followedTags
         case tagAliases
+        case chapterUpdateEvents
+        case ownAO3ActionEvents
         case settings
         case pronunciations
         case tombstones
+        case insightsEventTombstones
         case writingRecovery
         case documents
     }
@@ -772,6 +787,10 @@ nonisolated struct KudosBackupManifest: Codable, Equatable {
             [KudosBackupTagAlias].self,
             forKey: .tagAliases
         )
+        chapterUpdateEvents = try container.decodeIfPresent(
+            [ChapterUpdateObservation].self, forKey: .chapterUpdateEvents
+        )
+        ownAO3ActionEvents = try container.decodeIfPresent([OwnAO3ActionObservation].self, forKey: .ownAO3ActionEvents)
         settings = try container.decode(KudosBackupSettings.self, forKey: .settings)
         pronunciations = try container.decodeIfPresent(
             KudosBackupPronunciations.self,
@@ -781,6 +800,9 @@ nonisolated struct KudosBackupManifest: Codable, Equatable {
             [KudosBackupTombstone].self,
             forKey: .tombstones
         ) ?? []
+        insightsEventTombstones = try container.decodeIfPresent(
+            [KudosBackupTombstone].self, forKey: .insightsEventTombstones
+        )
         omittedKeys = Set(
             [CodingKeys.collections, .readingQueues, .annotations, .savedSearches]
                 // JSON `null` reads as an empty array above; it must not authorize a sweep either.
@@ -944,6 +966,8 @@ nonisolated struct KudosBackupPronunciations: Codable, Equatable {
 }
 
 nonisolated struct KudosBackupTombstone: Codable, Equatable {
+    var isInsightsEvent: Bool { SyncTombstoneRecordType(rawValue: recordTypeRaw)?.isInsightsEvent ?? false }
+
     let id: UUID
     let recordID: UUID
     let recordTypeRaw: String
@@ -1742,6 +1766,7 @@ nonisolated struct KudosBackupReadingSession: Codable, Equatable {
     let chapterWordsJSON: String?
     let skimmedChaptersJSON: String?
     let skimmedStoryChaptersJSON: String?
+    let reachedStoryChaptersJSON: String?
     let endedAtChapterEnd: Bool?
     let peekedAtEnding: Bool?
     let lastSpineIndex: Int
@@ -1771,7 +1796,8 @@ nonisolated struct KudosBackupReadingSession: Codable, Equatable {
         case ao3SeriesID
         case seriesPosition
         case publishedYear
-        case chapterSecondsJSON, chapterWordsJSON, skimmedChaptersJSON, skimmedStoryChaptersJSON, endedAtChapterEnd, peekedAtEnding
+        case chapterSecondsJSON, chapterWordsJSON, skimmedChaptersJSON, skimmedStoryChaptersJSON
+        case reachedStoryChaptersJSON, endedAtChapterEnd, peekedAtEnding
         case wordCount, chapterCountAtVisit, didFinish, lastModifiedAt
     }
 
@@ -1815,6 +1841,7 @@ nonisolated struct KudosBackupReadingSession: Codable, Equatable {
         chapterWordsJSON = session.chapterWordsJSON
         skimmedChaptersJSON = session.skimmedChaptersJSON
         skimmedStoryChaptersJSON = session.skimmedStoryChaptersJSON
+        reachedStoryChaptersJSON = session.reachedStoryChaptersJSON
         endedAtChapterEnd = session.endedAtChapterEnd
         peekedAtEnding = session.peekedAtEnding
         lastSpineIndex = session.lastSpineIndex
@@ -1864,6 +1891,7 @@ nonisolated struct KudosBackupReadingSession: Codable, Equatable {
         chapterWordsJSON = try container.decodeIfPresent(String.self, forKey: .chapterWordsJSON)
         skimmedChaptersJSON = try container.decodeIfPresent(String.self, forKey: .skimmedChaptersJSON)
         skimmedStoryChaptersJSON = try container.decodeIfPresent(String.self, forKey: .skimmedStoryChaptersJSON)
+        reachedStoryChaptersJSON = try container.decodeIfPresent(String.self, forKey: .reachedStoryChaptersJSON)
         endedAtChapterEnd = try container.decodeIfPresent(Bool.self, forKey: .endedAtChapterEnd)
         peekedAtEnding = try container.decodeIfPresent(Bool.self, forKey: .peekedAtEnding)
         lastSpineIndex = try container.decodeIfPresent(Int.self, forKey: .lastSpineIndex) ?? 0
@@ -3388,6 +3416,8 @@ enum KudosBackupService {
         fandomReadWatermarks: [FandomReadWatermark] = [],
         followedTags: [FollowedTag] = [],
         tagAliases: [TagAlias] = [],
+        chapterUpdateEvents: [ChapterUpdateObservation]? = nil,
+        ownAO3ActionEvents: [OwnAO3ActionObservation]? = nil,
         tombstones: [SyncTombstone] = [],
         excludingOriginalIDs: Set<UUID> = [],
         additionalWorkRecords: [KudosBackupWork] = [],
@@ -3443,6 +3473,8 @@ enum KudosBackupService {
             fandomReadWatermarks: fandomReadWatermarks.map(KudosBackupFandomReadWatermark.init),
             followedTags: followedTags.map(KudosBackupFollowedTag.init),
             tagAliases: tagAliases.map(KudosBackupTagAlias.init),
+            chapterUpdateEvents: chapterUpdateEvents,
+            ownAO3ActionEvents: ownAO3ActionEvents,
             settings: .capture(defaults: defaults),
             pronunciations: .capture(),
             tombstones: tombstones.map(KudosBackupTombstone.init)
@@ -3800,7 +3832,8 @@ enum KudosBackupService {
                 first.lastModifiedAt >= second.lastModifiedAt ? first : second
             }
         )
-        for archived in contents.manifest.tombstones {
+        let insightsDeletions = (contents.manifest.insightsEventTombstones ?? []).filter(\.isInsightsEvent)
+        for archived in contents.manifest.tombstones + insightsDeletions {
             guard TombstoneSigning.shouldAdopt(archived, defaults: defaults) else {
                 // A verified-but-untrusted signer is the count-only Settings
                 // badge's data source — the moment a delete failed to land
@@ -4816,6 +4849,14 @@ enum KudosBackupService {
             }
         }
 
+        try InsightsEventStore.restore(
+            ChapterUpdateEvent.self, archived: contents.manifest.chapterUpdateEvents,
+            tombstones: tombstones.insightsEvents[.chapterUpdateEvent] ?? [:], mode: mode, in: context
+        )
+        try InsightsEventStore.restore(
+            OwnAO3ActionEvent.self, archived: contents.manifest.ownAO3ActionEvents,
+            tombstones: tombstones.insightsEvents[.ownAO3ActionEvent] ?? [:], mode: mode, in: context
+        )
         restoreReadingSessions(
             contents: contents, context: context, tombstones: tombstones, mode: mode,
             restoredWorksByArchivedID: restoredWorksByArchivedID
@@ -5329,6 +5370,11 @@ enum KudosBackupService {
         }
         if ChapterTiming.isValidList(archived.skimmedChaptersJSON), !fillOnly || session.skimmedChaptersJSON == nil {
             session.skimmedChaptersJSON = archived.skimmedChaptersJSON
+        }
+        if ChapterTiming.isValidList(archived.reachedStoryChaptersJSON) {
+            let chapters = Set(ChapterTiming.decodeList(session.reachedStoryChaptersJSON))
+                .union(ChapterTiming.decodeList(archived.reachedStoryChaptersJSON))
+            session.reachedStoryChaptersJSON = ChapterTiming.encode(list: chapters.sorted())
         }
         if ChapterTiming.isValidList(archived.skimmedStoryChaptersJSON),
            !fillOnly || session.skimmedStoryChaptersJSON == nil {
@@ -6094,6 +6140,7 @@ enum KudosBackupService {
         private var fandomReadWatermarkTombstonesByID: [UUID: SyncTombstone] = [:]
         private var followedTagTombstonesByID: [UUID: SyncTombstone] = [:]
         private var tagAliasTombstonesByID: [UUID: SyncTombstone] = [:]
+        private(set) var insightsEvents: [SyncTombstoneRecordType: [UUID: SyncTombstone]] = [:]
         private var queueSourceTombstonesByID: [UUID: SyncTombstone] = [:]
 
         init(_ tombstones: [SyncTombstone]) {
@@ -6134,6 +6181,13 @@ enum KudosBackupService {
                     indexNewest(tombstone, byFollowedTagID: tombstone.recordID)
                 case .tagAlias:
                     indexNewest(tombstone, byTagAliasID: tombstone.recordID)
+                case .chapterUpdateEvent, .ownAO3ActionEvent:
+                    let type = tombstone.recordType
+                    let id = tombstone.recordID
+                    if let existing = insightsEvents[type]?[id], !SyncTombstones.replaces(tombstone, existing) {
+                        continue
+                    }
+                    insightsEvents[type, default: [:]][id] = tombstone
                 case .queueSource:
                     indexNewest(tombstone, byQueueSourceID: tombstone.recordID)
                 }

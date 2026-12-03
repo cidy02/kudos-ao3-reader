@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import SwiftData
 
 /// Captured when a scan starts. Later runs must not overwrite it: `adopt` bumps
 /// `generation` and swaps the account scope, and a stale run stops without writing.
@@ -23,6 +24,7 @@ final class SubscriptionScanService {
     private(set) var remaining: Duration?
     private(set) var statusNote: String?
     private(set) var file: SubscriptionScanFile
+    @ObservationIgnored private var insightsModelContainer: ModelContainer?
 
     var updates: [SubscriptionUpdate] { file.updates }
     var snapshots: [SubscriptionScanSnapshot] { file.snapshots }
@@ -159,7 +161,8 @@ final class SubscriptionScanService {
     func start(
         username: String,
         fetcher: any SubscriptionScanFetching,
-        library: [Int: SubscriptionScanLibraryHint] = [:]
+        library: [Int: SubscriptionScanLibraryHint] = [:],
+        insightsModelContainer: ModelContainer? = nil
     ) {
         guard !isExecuting else { return }
         guard !username.isEmpty else {
@@ -167,6 +170,7 @@ final class SubscriptionScanService {
             statusNote = "Log in to AO3 before scanning subscriptions."
             return
         }
+        self.insightsModelContainer = insightsModelContainer
         isExecuting = true
         let token = SubscriptionScanRun(generation: generation, scope: store.authenticationScope)
         task = Task { [weak self] in
@@ -211,9 +215,11 @@ final class SubscriptionScanService {
     func run(
         username: String,
         fetcher: any SubscriptionScanFetching,
-        library: [Int: SubscriptionScanLibraryHint] = [:]
+        library: [Int: SubscriptionScanLibraryHint] = [:],
+        insightsModelContainer: ModelContainer? = nil
     ) async {
         guard !isExecuting else { return }
+        self.insightsModelContainer = insightsModelContainer
         isExecuting = true
         let token = SubscriptionScanRun(generation: generation, scope: store.authenticationScope)
         defer {
@@ -346,9 +352,10 @@ final class SubscriptionScanService {
             // Cancel during this request: do not keep its facts.
             try await checkpoint(token)
             recordSample(since: started)
+            let previous = file.snapshot(for: follow.workID)
             let decision = SubscriptionScanJudge.decide(
                 follow: follow,
-                previous: file.snapshot(for: follow.workID),
+                previous: previous,
                 facts: facts,
                 localPosted: library[follow.workID]?.postedChapters,
                 now: timing.now(),
@@ -361,7 +368,13 @@ final class SubscriptionScanService {
                 file.updates.append(update)
                 trimUpdates()
             }
-            persist(token)
+            if persist(token), let insightsModelContainer {
+                InsightsEventStore.recordScan(
+                    ao3WorkID: follow.workID, previous: previous?.chaptersPosted,
+                    localPosted: library[follow.workID]?.postedChapters, facts: facts,
+                    detectedAt: decision.snapshot.checkedAt, in: insightsModelContainer
+                )
+            }
         } catch AO3Error.notFound {
             try await checkpoint(token)
             recordSample(since: started)
@@ -472,12 +485,15 @@ final class SubscriptionScanService {
         file.updates = Array(file.updates.suffix(limit))
     }
 
-    private func persist(_ token: SubscriptionScanRun) {
-        guard accepts(token), !storeLocked else { return }
+    @discardableResult
+    private func persist(_ token: SubscriptionScanRun) -> Bool {
+        guard accepts(token), !storeLocked else { return false }
         do {
             try store.save(file)
+            return true
         } catch {
             statusNote = "Couldn't save this scan on this device."
+            return false
         }
     }
 

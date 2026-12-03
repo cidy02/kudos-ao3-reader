@@ -16,6 +16,7 @@ struct ReadingInsightsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(PrivacyGate.self) private var gate
+    @Environment(AO3AuthService.self) private var auth: AO3AuthService?
     private var workPrivacy = WorkPresentationPrivacy()
     // The app-wide key (Settings, Home, Library); "hideMature" was never written, so the
     // gate here was always off.
@@ -53,6 +54,11 @@ struct ReadingInsightsView: View {
     @State private var chapterTiming = InsightsProvenance.ChapterTimingFigure()
     @State private var libraryInsights: ReadingLibraryInsights?
     @State private var libraryStats: ReadingStatistics?
+    @State private var newChapters: InsightsActivityFigures.NewChapters?
+    @State private var ao3Feedback: InsightsActivityFigures.Feedback?
+    @State private var loadedAO3Account: String?
+
+    private var ao3Account: String? { InsightsEventIdentity.account(auth?.username) }
 
     @State private var rankTasteByWorks: Bool = false
     @State private var showingOptionsSheet: Bool = false
@@ -260,6 +266,11 @@ struct ReadingInsightsView: View {
                 if !revealed { clearMainDisplayState() }
                 reload()
             }
+        }
+        .onChange(of: ao3Account) { _, _ in
+            ao3Feedback = nil
+            loadedAO3Account = nil
+            reload()
         }
         .onChange(of: hideMature) { _, isHiding in
             scopeState.handleHideMatureChange(hideMature: isHiding, revealed: gate.revealAll)
@@ -804,12 +815,19 @@ struct ReadingInsightsView: View {
                     openedToFinishedDays: habits.openedToFinishedMedianDays,
                     savedToOpenedCount: habits.savedToOpenedCount,
                     openedToFinishedCount: habits.openedToFinishedCount,
-                    showsNewChaptersUnavailable: true
+                    newChapters: newChapters
                 )
+            } else if let newChapters {
+                HabitsNewChaptersRow(figure: newChapters)
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, SubjectMetrics.gutter)
+                    .background(
+                        theme.appTheme.cardSurface, in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius)
+                    )
             } else {
                 InsightsUnavailableCard(
                     title: "New Chapters",
-                    explanation: "Chapter posting and first-read dates are not available yet."
+                    explanation: "No first reads of tracked chapter updates in this period."
                 )
             }
 
@@ -918,17 +936,11 @@ struct ReadingInsightsView: View {
                 .buttonStyle(.plain)
             }
 
-            if lib.kudosLeftPercent != nil || lib.favoriteWithoutKudosCount > 0 {
+            if let ao3Account, loadedAO3Account == ao3Account, let ao3Feedback, ao3Feedback.finished > 0 {
                 LibraryFeedbackCard(
-                    kudosLeftPercent: lib.kudosLeftPercent,
-                    finishedCount: stats.finishedWorks,
+                    feedback: ao3Feedback,
                     favoriteWithoutKudosCount: lib.favoriteWithoutKudosCount,
                     favoritesWithoutKudosItems: lib.drillDownItems[.favoritesWithoutKudos] ?? []
-                )
-            } else {
-                InsightsUnavailableCard(
-                    title: "Bookmarked · Commented",
-                    explanation: "Your AO3 bookmark and comment actions are not recorded yet."
                 )
             }
 
@@ -947,8 +959,6 @@ struct ReadingInsightsView: View {
                 )
             }
 
-            // Empty cards hide, as the board does (T-610); Bookmarked · Commented above stays,
-            // since it explains data not recorded yet (D11).
             let namedAuthors = lib.authors.filter { author in
                 (lib.drillDownItems[.author(author.name)] ?? []).contains { item in
                     InsightsRowPrivacy.canNameAuthorWork(item, worksByID: worksByID, gate: gate, hideMature: hideMature)
@@ -1110,6 +1120,9 @@ extension ReadingInsightsView {
         chapterTiming = InsightsProvenance.ChapterTimingFigure()
         libraryInsights = nil
         libraryStats = nil
+        newChapters = nil
+        ao3Feedback = nil
+        loadedAO3Account = nil
         finishedCompletions = []
         discreetMasker = .empty
     }
@@ -1140,6 +1153,7 @@ extension ReadingInsightsView {
             options: options,
             scope: activeScope,
             hideMature: hideMatureAtStart,
+            ao3Account: ao3Account,
             revealed: revealedAtStart,
             includesHiddenSection: hideMatureAtStart && revealedAtStart,
             computesDigest: baseline == nil,
@@ -1155,6 +1169,7 @@ extension ReadingInsightsView {
                 // Drop stale scope results if Hide Mature or PrivacyGate changed while gathering.
                 guard request.scope == screenScope,
                       request.hideMature == hideMature,
+                      request.ao3Account == ao3Account,
                       request.revealed == gate.revealAll
                 else { return }
 
@@ -1178,6 +1193,9 @@ extension ReadingInsightsView {
                 tasteInsights = output.main.taste
                 habitsInsights = output.main.habits
                 chapterTiming = output.main.chapterTiming
+                newChapters = output.main.newChapters
+                ao3Feedback = output.main.ao3Feedback
+                loadedAO3Account = request.ao3Account
                 libraryInsights = output.main.library
                 libraryStats = output.main.libraryStats
                 finishedCompletions = output.main.finishedCompletions

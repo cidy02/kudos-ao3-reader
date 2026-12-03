@@ -53,11 +53,16 @@ struct ConcealedWorkSweepTests {
             let activated = try await host.activate(control)
             #expect(activated, "\(screen) could not reach the \(control) control")
         }
-        let opened = try await host.read(
-            until: screen.revealedText, alsoContaining: screen.additionalRevealedText ?? readingTime,
-            attempts: screen.openingAttempts,
-            minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
-        )
+        let opened: SweepSurface
+        if screen.opensReaderChapter {
+            opened = try await host.readRevealedReaderChapter(screen.revealedText)
+        } else {
+            opened = try await host.read(
+                until: screen.revealedText, alsoContaining: screen.additionalRevealedText ?? readingTime,
+                attempts: screen.openingAttempts,
+                minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
+            )
+        }
         if screen.opensNestedSheet {
             #expect(opened.sheetDepth > initiallyCovered.sheetDepth, "\(screen) did not present its nested sheet")
         }
@@ -92,6 +97,38 @@ struct ConcealedWorkSweepTests {
             #expect(depths.allSatisfy { $0 >= minimumDepth }, "\(screen) must stay presented through the lock cycle")
         }
         check(relocked, for: forbiddenText, screen: screen, phase: "relocked")
+    }
+
+    @Test func newChaptersHidesTheTrackedReadBeforeRevealAndAfterRelock() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .insights)
+        defer { fixture.cleanUp() }
+        let defaults = UserDefaults.standard
+        let key = "requireBiometricToReveal"
+        let previous = defaults.object(forKey: key)
+        defaults.set(false, forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+
+        let host = try SweepWindow(root: fixture.root(for: .insights))
+        defer { host.close() }
+        let habits = try await host.activate("Habits")
+        try #require(habits)
+        let empty = "No first reads of tracked chapter updates in this period."
+        let sample = "median of 1"
+        let covered = try await host.read(until: empty, attempts: 12, scrolling: true)
+        #expect(covered.contains(empty))
+        #expect(!covered.contains(sample))
+
+        fixture.gate.toggleRevealAll()
+        fixture.setHideMature(false)
+        let visible = try await host.read(until: sample, attempts: 12, scrolling: true)
+        try #require(visible.contains(sample))
+
+        fixture.setHideMature(true)
+        fixture.gate.handleScenePhase(.background)
+        #expect(!fixture.gate.revealAll)
+        let relocked = try await host.read(until: empty, attempts: 12, scrolling: true)
+        #expect(relocked.contains(empty))
+        #expect(!relocked.contains(sample))
     }
 
     @Test(arguments: [LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags])
@@ -435,11 +472,7 @@ private final class SweepWindow {
                     return true
                 }
             }
-            if attempt > 0, let scroll = verticalScrollView(in: view) {
-                let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-                let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
-                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
-            }
+            if attempt > 0 { scrollDown(in: view) }
         }
         return false
     }
@@ -450,6 +483,13 @@ private final class SweepWindow {
             return scroll
         }
         return view.subviews.lazy.compactMap { self.verticalScrollView(in: $0) }.first
+    }
+
+    private func scrollDown(in view: UIView) {
+        guard let scroll = verticalScrollView(in: view) else { return }
+        let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
     }
 
     private struct Presentation {
@@ -504,9 +544,25 @@ private final class SweepWindow {
         }
     }
 
+    func readRevealedReaderChapter(_ chapter: String) async throws -> SweepSurface {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        // Readium opens the EPUB before WebKit renders its first page. Probe the
+        // attached page while it loads and leave OCR for the full snapshot.
+        while clock.now < deadline {
+            try await clock.sleep(for: .milliseconds(100))
+            guard let presentation = try frontPresentation(requireSettled: true) else { continue }
+            var surface = SweepSurface(sheetDepth: presentation.depth)
+            collectAccessibility(in: presentation, into: &surface)
+            surface.labels.formUnion(await renderedWebText(in: presentation))
+            if surface.contains(chapter) { break }
+        }
+        return try await read(until: chapter, attempts: 2)
+    }
+
     func read(
         until expected: String? = nil, alsoContaining receipt: String? = nil,
-        attempts: Int = 1, minimumSheetDepth: Int = 0
+        attempts: Int = 1, minimumSheetDepth: Int = 0, scrolling: Bool = false
     ) async throws -> SweepSurface {
         let expectedText = [expected, receipt].compactMap { $0 }
         var captured: SweepSurface?
@@ -534,6 +590,7 @@ private final class SweepWindow {
 
             captured = surface
             if depth >= minimumSheetDepth, expectedText.allSatisfy(surface.contains) { break }
+            if scrolling { scrollDown(in: view) }
         }
         return try #require(captured, "The presentation did not attach to a window in the test scene")
     }
