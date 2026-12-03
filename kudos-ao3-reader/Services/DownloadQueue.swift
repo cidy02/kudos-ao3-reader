@@ -67,26 +67,33 @@ final class DownloadQueue {
     }
 
     private var context: ModelContext?
+    private var itemPermissions: [Int: (Int) -> Bool] = [:]
+
+    private func allowsItem(_ item: Item) -> Bool {
+        itemPermissions[item.id]?(item.id) ?? true
+    }
+
+    private var visibleItems: [Item] { items.filter(allowsItem) }
 
     /// Works still to process (queued or in flight).
     var pendingCount: Int {
-        items.count(where: { $0.status == .queued || $0.status == .downloading })
+        visibleItems.count(where: { $0.status == .queued || $0.status == .downloading })
     }
 
     var finishedCount: Int {
-        items.count - pendingCount
+        visibleItems.count - pendingCount
     }
 
     var total: Int {
-        items.count
+        visibleItems.count
     }
 
     var failedCount: Int {
-        items.count(where: { $0.status == .failed })
+        visibleItems.count(where: { $0.status == .failed })
     }
 
     var currentTitle: String? {
-        items.first { $0.status == .downloading }?.title
+        visibleItems.first { $0.status == .downloading }?.title
     }
 
     var isActive: Bool {
@@ -95,9 +102,23 @@ final class DownloadQueue {
 
     /// Enqueues works that aren't already queued and starts processing. A fresh run
     /// (nothing in flight) first clears the previous run's finished rows.
-    func enqueue(_ newItems: [Item], into context: ModelContext) {
+    func enqueue(_ newItems: [Item], into context: ModelContext, allowsItem: ((Int) -> Bool)? = nil) {
         self.context = context
-        if !isRunning { items.removeAll() }
+        if !isRunning {
+            items.removeAll()
+            itemPermissions.removeAll()
+        }
+        for item in newItems {
+            let status = items.first { $0.id == item.id }?.status
+            if status == .queued || status == .downloading {
+                // Either live request can authorize a shared download.
+                if let prior = itemPermissions[item.id] {
+                    itemPermissions[item.id] = allowsItem.map { next in { prior($0) || next($0) } }
+                }
+            } else {
+                itemPermissions[item.id] = allowsItem
+            }
+        }
         Self.merge(newItems, into: &items)
         if !isRunning, !items.isEmpty {
             isRunning = true // set synchronously so a rapid second enqueue appends
@@ -213,6 +234,7 @@ final class DownloadQueue {
 
     /// Cancels everything still queued. A download already in flight finishes.
     func cancel() {
+        for item in items where item.status == .queued { itemPermissions[item.id] = nil }
         items.removeAll { $0.status == .queued }
     }
 
@@ -260,7 +282,7 @@ final class DownloadQueue {
             let item = items[index]
             let id = item.id
             let existing = item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
-            guard Self.shouldProcess(item, existing: existing) else {
+            guard allowsItem(item), Self.shouldProcess(item, existing: existing) else {
                 items[index].status = .skipped
                 continue
             }
@@ -282,6 +304,7 @@ final class DownloadQueue {
                     Task { @MainActor [weak self] in self?.setFraction(fraction, for: id) }
                 }
                 guard let current = self.index(of: id),
+                      allowsItem(items[current]),
                       Self.shouldProcess(
                           items[current], existing: item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
                       ) else {
@@ -295,16 +318,20 @@ final class DownloadQueue {
                     importSource: item.importSource,
                     verifyAvailability: false,
                     canImport: {
-                        guard let liveIndex = self.index(of: id) else { return false }
+                        guard let liveIndex = self.index(of: id),
+                              self.allowsItem(self.items[liveIndex])
+                        else { return false }
                         return Self.shouldProcess(
                             self.items[liveIndex],
                             existing: item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
                         )
                     }, using: batch, into: context
                 )
-                if saved.modelContext != nil, !saved.isPendingDeletion {
+                if let current = self.index(of: id), allowsItem(items[current]),
+                   saved.modelContext != nil, !saved.isPendingDeletion {
                     await verifyAvailability(saved, context)
-                    if saved.modelContext != nil, !saved.isPendingDeletion {
+                    if let live = self.index(of: id), allowsItem(items[live]),
+                       saved.modelContext != nil, !saved.isPendingDeletion {
                         Self.finishImportedWork(saved, in: context)
                     }
                 }

@@ -17,6 +17,7 @@ struct WorkBulkTagSheet: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    private var privacy = WorkPresentationPrivacy()
     @Query(sort: \Tag.name) private var allTags: [Tag]
     @State private var newTagName = ""
 
@@ -68,6 +69,7 @@ struct WorkBulkTagSheet: View {
                     }
                 }
         }
+        .workPrivacyBoundary(.works(works, twins: []), onConceal: { dismiss() })
         #if os(iOS)
             .modifier(ScopeSurfaceAccent())
         #endif
@@ -78,7 +80,7 @@ struct WorkBulkTagSheet: View {
         let coverage = coverage(tagged: tagged)
         let detail = BrowseBoardCopy.tagCoverage(tagged: tagged, selected: works.count)
         return Button {
-            toggle(tag, coverage: coverage)
+            toggle(tag)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: symbol(for: coverage))
@@ -115,7 +117,9 @@ struct WorkBulkTagSheet: View {
 
     /// "Some" applies to the rest rather than clearing, which is the direction
     /// that cannot lose a tag the reader already put on a work.
-    private func toggle(_ tag: Tag, coverage: Coverage) {
+    private func toggle(_ tag: Tag) {
+        guard !works.isEmpty, privacy.allows(.works(works, twins: [])) else { return }
+        let coverage = coverage(tagged: works.count { work in work.tags.contains { $0.id == tag.id } })
         if coverage == .all {
             for work in works {
                 work.tags.removeAll { $0.id == tag.id }
@@ -136,7 +140,7 @@ struct WorkBulkTagSheet: View {
 
     private func addTypedTag() {
         let name = trimmedNewTag
-        guard !name.isEmpty else { return }
+        guard !name.isEmpty, !works.isEmpty, privacy.allows(.works(works, twins: [])) else { return }
         // Reuse an existing tag with the same name rather than creating a second
         // one: two tags reading identically would split the Library filter.
         let tag = allTags.first { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }

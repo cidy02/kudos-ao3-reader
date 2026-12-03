@@ -360,6 +360,21 @@ enum QueueSortNew {
         }
     }
 
+    static func actionableMemberships(
+        _ ids: [UUID], in queue: ReadingQueue, allowsWork: (SavedWork) -> Bool
+    ) -> [ReadingQueueMembership] {
+        guard queue.modelContext != nil, !queue.isPendingDeletion else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: ReadingQueueService.orderedMemberships(in: queue).map {
+            ($0.id, $0)
+        })
+        return ids.compactMap { id in
+            guard let membership = byID[id], membership.state == .new,
+                  let work = membership.work, allowsWork(work)
+            else { return nil }
+            return membership
+        }
+    }
+
     private struct UndoContext {
         let queue: ReadingQueue
         let context: ModelContext
@@ -378,6 +393,7 @@ enum QueueSortNew {
         context: ModelContext,
         expectedMembershipID: UUID? = nil,
         expectedWorkID: UUID? = nil,
+        allowsWork: (SavedWork) -> Bool = { _ in true },
         syncDefaults: UserDefaults = .standard
     ) -> Bool {
         guard queue.id == session.queueID,
@@ -390,6 +406,7 @@ enum QueueSortNew {
                   requiresNewState: session.requiresNewState,
                   in: queue,
                   context: context,
+                  allowsWork: allowsWork,
                   syncDefaults: syncDefaults
               )
         else { return false }
@@ -496,13 +513,15 @@ enum QueueSortNew {
         requiresNewState: Bool = true,
         in queue: ReadingQueue,
         context: ModelContext,
+        allowsWork: (SavedWork) -> Bool = { _ in true },
         syncDefaults: UserDefaults = .standard
     ) -> QueueSortRecord? {
         guard queue.kind != .smart,
               let membership = membership(membershipID, in: queue),
               !requiresNewState || membership.state == .new,
               let work = membership.work,
-              expectedWorkID == nil || expectedWorkID == work.id
+              expectedWorkID == nil || expectedWorkID == work.id,
+              allowsWork(work)
         else { return nil }
         switch action {
         case .later:

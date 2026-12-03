@@ -95,11 +95,26 @@ struct HomeSectionListView: View {
         updatePill.apply(to: filteredItems)
     }
 
+    private var selectableWorks: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(visibleItems, gate: gate, hideMature: hideMature)
+    }
+
     private var selectedWorks: [SavedWork] {
-        visibleItems.filter { selection.contains($0.id) }
+        selectableWorks.filter { selection.contains($0.id) }
+    }
+
+    private func allowsSelection(_ work: SavedWork) -> Bool {
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+    }
+
+    private func select(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
+        isSelecting = true
+        selection = [work.id]
     }
 
     private func toggleSelection(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {
@@ -113,12 +128,12 @@ struct HomeSectionListView: View {
     }
 
     private var allVisibleSelected: Bool {
-        let ids = Set(visibleItems.map(\.id))
+        let ids = Set(selectableWorks.map(\.id))
         return !ids.isEmpty && ids.isSubset(of: selection)
     }
 
     private func toggleSelectAll() {
-        selection = allVisibleSelected ? [] : Set(visibleItems.map(\.id))
+        selection = allVisibleSelected ? [] : Set(selectableWorks.map(\.id))
     }
 
     var body: some View {
@@ -149,6 +164,9 @@ struct HomeSectionListView: View {
             }
         }
         .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())
+        .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
+            selection.formIntersection(ids)
+        }
         .navigationTitle(kind.title)
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -237,9 +255,9 @@ struct HomeSectionListView: View {
                         SensitiveWorkRow(
                             work: work,
                             openMode: .reader,
-                            onSelect: isSelecting ? nil : { isSelecting = true; selection = [work.id] },
+                            onSelect: isSelecting ? nil : { select(work) },
                             isSelecting: isSelecting,
-                            isSelected: selection.contains(work.id),
+                            isSelected: allowsSelection(work) && selection.contains(work.id),
                             onToggleSelection: { toggleSelection(work) },
                             presentation: .ledger,
                             showsFavoriteStar: true,
@@ -247,7 +265,7 @@ struct HomeSectionListView: View {
                             showsSummary: false
                         )
                         .cardRow(
-                            isSelected: isSelecting && selection.contains(work.id),
+                            isSelected: isSelecting && allowsSelection(work) && selection.contains(work.id),
                             chrome: .plain
                         )
                         // The same local actions Library's rows carry, so a row means
@@ -387,7 +405,7 @@ struct HomeSectionListView: View {
                         work: work,
                         footer: updateFooter(for: work),
                         isSelecting: true,
-                        isSelected: selection.contains(work.id),
+                        isSelected: allowsSelection(work) && selection.contains(work.id),
                         onToggleSelection: { toggleSelection(work) }
                     )
                     .localWorkContextMenu(work: work)
@@ -398,7 +416,7 @@ struct HomeSectionListView: View {
                     .buttonStyle(.plain)
                     .localWorkContextMenu(
                         work: work,
-                        onSelect: { isSelecting = true; selection = [work.id] }
+                        onSelect: { select(work) }
                     )
                 }
             }

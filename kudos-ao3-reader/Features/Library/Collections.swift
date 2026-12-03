@@ -32,13 +32,12 @@ struct CollectionCard: View {
     }
 
     private var workCount: Int {
-        works.count
+        previewWorks.count
     }
 
-    /// A cover behind the pile is its work's fandom colour, so a work Blur mode blurs is
-    /// left off it like one Hide mode hides. The count still counts it.
+    /// The count and the artwork behind the collection's cover share the uncovered works.
     private var previewWorks: [SavedWork] {
-        works.filter { !gate.isConcealed($0, enabled: hideMature) }
+        LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
     }
 
     private var scale: CGFloat { cardSize.width / CarouselCardMetrics.stackWidth }
@@ -130,19 +129,21 @@ struct CollectionDetailView: View {
         themeManager.appTheme.subjectPalette(hue: collection.displayHue, pickedHex: collection.colorHex)
     }
 
+    /// The reading time of what the page lists, only while none of it is covered: in a one-work collection the
+    /// estimate would describe the covered work (T-616; REDESIGN_DECISIONS: the count stays, the estimate goes).
     private var knownTotalWordCount: Int? {
-        let members = works
-        // Withhold the total when even one member is concealed. In a
-        // one-work collection the estimate would describe that work directly.
+        let members = listedWorks
         guard !members.isEmpty, members.allSatisfy({
             $0.wordCount > 0 && !gate.isConcealed($0, enabled: hideMature)
         }) else { return nil }
         return members.reduce(0) { $0 + $1.wordCount }
     }
 
+    /// Counts what the page lists: Hide mode leaves hidden works out (counting them would show they exist, T-609),
+    /// Blur keeps their placeholders in the count (T-612 + T-616).
     private var tallyLine: String {
         CollectionBoardCopy.subtitle(
-            workCount: works.count,
+            workCount: listedWorks.count,
             totalWordCount: knownTotalWordCount,
             hasCustomOrder: !collection.workOrderRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         )
@@ -151,7 +152,7 @@ struct CollectionDetailView: View {
     /// Works whose cover art may peek behind the collection's stack — blurred or
     /// hidden mature works stay off the stack, matching `CollectionCard`.
     private var previewWorks: [SavedWork] {
-        works.filter { !gate.isConcealed($0, enabled: hideMature) }
+        LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
     }
 
     private var trimmedDescription: String? {
@@ -184,12 +185,6 @@ struct CollectionDetailView: View {
     /// row wrappers only blur, they never remove. This page used to show them in full.
     private var listedWorks: [SavedWork] {
         CollectionWorkPicker.listed(works, gate: gate, hideMature: hideMature, mode: matureMode)
-    }
-
-    /// Reorder draws every work in the collection; while Hide mode is keeping some
-    /// out of sight, it would put them back on screen (as on a queue's page).
-    private var hidesMatureWorks: Bool {
-        listedWorks.count != works.count
     }
 
     /// Writes straight through to the model, like Rename beside it — there is no
@@ -280,7 +275,10 @@ struct CollectionDetailView: View {
                 // T-276: on fetches the works still missing their EPUB,
                 // through the paced download queue. Only this tap starts it.
                 if newValue {
-                    downloadQueue.enqueue(KeepOffline.downloadItems(for: collection.works), into: context)
+                    WorkDownload.enqueue(collection.works, in: context, queue: downloadQueue) { work in
+                        allows(work) && KeepOffline.collectionKeeps(collection.keepsWorksOffline)
+                            && work.activeCollections.contains { $0.id == collection.id }
+                    }
                 }
             }
         )
@@ -434,11 +432,12 @@ struct CollectionDetailView: View {
     @ViewBuilder
     private var workRows: some View {
         ForEach(visibleWorks) { work in
+            let canAct = allows(work)
             SensitiveWorkRow(
                 work: work,
                 openMode: .reader,
                 isSelecting: isSelecting,
-                isSelected: selection.contains(work.id),
+                isSelected: canAct && selection.contains(work.id),
                 onToggleSelection: { toggleSelection(work) },
                 presentation: .ledger,
                 showsFavoriteStar: true,
@@ -446,8 +445,9 @@ struct CollectionDetailView: View {
                 showsSummary: false
             )
             .swipeActions(edge: .trailing) {
-                if !isSelecting {
+                if !isSelecting && canAct {
                     Button(role: .destructive) {
+                        guard allows(work) else { return }
                         if confirmBeforeDelete {
                             pendingRemoval = work
                         } else {
@@ -459,7 +459,7 @@ struct CollectionDetailView: View {
                 }
             }
             .cardRow(
-                isSelected: isSelecting && selection.contains(work.id),
+                isSelected: isSelecting && canAct && selection.contains(work.id),
                 chrome: .plain
             )
         }
@@ -546,6 +546,9 @@ struct CollectionDetailView: View {
             isActive: !works.isEmpty
         )
         .onAppear(perform: loadArrangement)
+        .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
+            selection.formIntersection(ids)
+        }
         .onChange(of: arrangement) { _, arrangement in
             UserDefaults.standard.set(
                 arrangement.rawValue,
@@ -606,17 +609,18 @@ struct CollectionDetailView: View {
                                     Label("Select", systemImage: "checklist")
                                 }
                             }
-                            if works.count > 1 {
+                            if previewWorks.count > 1 {
                                 Button {
+                                    guard !filters.hasActiveFilters, selectableWorks.count > 1 else { return }
                                     showingReorder = true
                                 } label: {
                                     Label(
                                         filters.hasActiveFilters ? "Clear Filters to Reorder"
-                                            : hidesMatureWorks ? "Show Mature to Reorder" : "Reorder Works",
+                                            : "Reorder Works",
                                         systemImage: "arrow.up.arrow.down"
                                     )
                                 }
-                                .disabled(filters.hasActiveFilters || hidesMatureWorks)
+                                .disabled(filters.hasActiveFilters || selectableWorks.count < 2)
                             }
                             if !works.isEmpty {
                                 ListGridMenuPicker(arrangement: $arrangement)
@@ -662,10 +666,12 @@ struct CollectionDetailView: View {
                     scopeName: "collection",
                     candidates: { CollectionWorkPicker.candidates(from: $0, notIn: collection) },
                     onAdd: { chosen in
-                        CollectionWorkPicker.add(chosen, to: collection, in: context)
+                        let targets = chosen.filter(allows)
+                        guard !targets.isEmpty else { return }
+                        CollectionWorkPicker.add(targets, to: collection, in: context)
                         // T-276: a Keep-downloads collection fetches what it just gained.
                         if KeepOffline.collectionKeeps(collection.keepsWorksOffline) {
-                            downloadQueue.enqueue(KeepOffline.downloadItems(for: chosen), into: context)
+                            WorkDownload.enqueue(targets, in: context, queue: downloadQueue, allowsWork: allows)
                         }
                     }
                 )
@@ -681,7 +687,7 @@ struct CollectionDetailView: View {
             }
             #endif
             .sheet(isPresented: $showingReorder) {
-                CollectionReorderSheet(collection: collection, works: works)
+                CollectionReorderSheet(collection: collection, works: selectableWorks)
             }
             .alert("Rename Collection", isPresented: $showingRename) {
                 TextField("Name", text: $renameText)
@@ -699,45 +705,60 @@ struct CollectionDetailView: View {
             }
             .collectionDeleteConfirmation(collection, isPresented: $confirmDelete) { dismiss() }
             .destructiveConfirmation(
-                for: $pendingRemoval,
+                for: confirmableRemoval,
                 title: "Remove this work?",
                 confirmLabel: "Remove",
                 message: { work in
-                    "“\(work.title)” will no longer be in “\(collection.name)”. "
+                    guard allows(work) else { return "" }
+                    return "“\(work.title)” will no longer be in “\(collection.name)”. "
                         + "The work itself stays in your Library."
                 },
-                perform: { remove($0) }
+                perform: { bulkRemove([$0]) }
             )
+            .onChange(of: confirmableRemoval.wrappedValue == nil) { _, refused in
+                if refused { pendingRemoval = nil }
+            }
             .screenTint(palette)
     }
 
+    private var confirmableRemoval: Binding<SavedWork?> {
+        Binding(
+            get: { LibraryWorkSwipePrivacy.confirmableWork(pendingRemoval, gate: gate, hideMature: hideMature) },
+            set: { pendingRemoval = LibraryWorkSwipePrivacy.confirmableWork($0, gate: gate, hideMature: hideMature) }
+        )
+    }
+
     private func remove(_ work: SavedWork) {
-        SyncTombstones.recordCollectionMembershipRemoval(work: work, collection: collection, in: context)
-        work.collections.removeAll { $0.id == collection.id }
-        work.markModified()
-        collection.markMembershipChanged()
-        try? context.save()
+        bulkRemove([work])
     }
 
     // MARK: Multi-select / bulk actions
 
-    /// On what the filter still shows, as `LibrarySectionListView` does: Select All
-    /// with a filter on used to take every member, and Remove detached works the
-    /// reader could not see (audit A12-5).
+    private func allows(_ work: SavedWork) -> Bool {
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+    }
+
+    /// Selection is scoped to the filtered, uncovered members on this page.
+    private var selectableWorks: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(visibleWorks, gate: gate, hideMature: hideMature)
+    }
+
     private var selectedWorks: [SavedWork] {
-        visibleWorks.filter { selection.contains($0.id) }
+        selectableWorks.filter { selection.contains($0.id) }
     }
 
     private var allSelected: Bool {
-        let ids = Set(visibleWorks.map(\.id))
+        let ids = Set(selectableWorks.map(\.id))
         return !ids.isEmpty && ids.isSubset(of: selection)
     }
 
     private func toggleSelectAll() {
-        selection = allSelected ? [] : Set(visibleWorks.map(\.id))
+        let eligible = CollectionWorkPicker.selectAllIDs(visibleWorks, gate: gate, hideMature: hideMature)
+        selection = eligible.isSubset(of: selection) ? [] : eligible
     }
 
     private func toggleSelection(_ work: SavedWork) {
+        guard allows(work) else { return }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {
@@ -750,10 +771,8 @@ struct CollectionDetailView: View {
         selection = []
     }
 
-    private func bulkRemove() {
-        for work in selectedWorks {
-            remove(work)
-        }
+    private func bulkRemove(_ targets: [SavedWork]) {
+        CollectionWorkPicker.remove(targets, from: collection, in: context, gate: gate, hideMature: hideMature)
     }
 }
 
@@ -892,7 +911,7 @@ struct AddToCollectionView: View {
     }
 
     private func toggle(_ collection: WorkCollection) {
-        guard privacy.allows(privacyTarget) else { return }
+        guard !works.isEmpty, privacy.allows(privacyTarget) else { return }
         Haptics.selection()
         let now = Date()
         if isMember(collection) {
@@ -908,7 +927,9 @@ struct AddToCollectionView: View {
             }
             // T-276: a Keep-downloads collection fetches what it just gained.
             if KeepOffline.collectionKeeps(collection.keepsWorksOffline) {
-                downloadQueue.enqueue(KeepOffline.downloadItems(for: works), into: context)
+                WorkDownload.enqueue(works, in: context, queue: downloadQueue) { work in
+                    privacy.allows(.works([work], twins: remoteWorks))
+                }
             }
         }
         collection.markMembershipChanged(now)
@@ -916,7 +937,7 @@ struct AddToCollectionView: View {
     }
 
     private func create() {
-        guard privacy.allows(privacyTarget) else { return }
+        guard !works.isEmpty, privacy.allows(privacyTarget) else { return }
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let collection = WorkCollection(name: trimmed)
@@ -933,9 +954,7 @@ struct AddToCollectionView: View {
 
 // MARK: - Add works to a collection (from inside the collection)
 
-/// The membership rules behind a collection's `AddLibraryWorksSheet`, kept free of view/@Query
-/// state so they're unit-testable. Privacy filtering stays in the view (it needs the
-/// live `PrivacyGate`); everything here is pure eligibility + the add mutation.
+/// The membership rules and mutations shared by the collection's pickers and rows.
 enum CollectionWorkPicker {
     /// Library works eligible to be added to `collection`: real works only (queue-only
     /// EPUB-preservation records are excluded) that aren't already members.
@@ -950,6 +969,30 @@ enum CollectionWorkPicker {
         works.filter { work in
             !work.isQueueOnlyWork && !work.collections.contains { $0.id == collection.id }
         }
+    }
+
+    static func selectAllIDs(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> Set<UUID> {
+        Set(LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature).map(\.id))
+    }
+
+    static func remove(
+        _ proposed: [SavedWork], from collection: WorkCollection, in context: ModelContext,
+        gate: PrivacyGate, hideMature: Bool
+    ) {
+        guard collection.modelContext != nil, !collection.isPendingDeletion else { return }
+        let members = proposed.filter { work in
+            work.modelContext != nil && !work.isPendingDeletion && work.collections.contains { $0.id == collection.id }
+        }
+        let targets = LibraryWorkSwipePrivacy.actionableWorks(members, gate: gate, hideMature: hideMature)
+        guard !targets.isEmpty else { return }
+        let now = Date()
+        for work in targets {
+            SyncTombstones.recordCollectionMembershipRemoval(work: work, collection: collection, in: context)
+            work.collections.removeAll { $0.id == collection.id }
+            work.markModified(now)
+        }
+        collection.markMembershipChanged(now)
+        try? context.save()
     }
 
     /// Adds `works` to `collection`, idempotently (already-members are skipped), stamping

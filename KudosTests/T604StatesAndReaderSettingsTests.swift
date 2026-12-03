@@ -450,8 +450,11 @@ struct T604StatesAndReaderSettingsTests {
         #expect(LibraryWorkSwipePrivacy.confirmableRemoval(removal, gate: gate, hideMature: true) == nil)
         #expect(LibraryWorkSwipePrivacy.confirmableDelete(deletion, gate: gate, hideMature: false)?.work.id == local.id)
 
+        // A blank twin rating is resolved by the copy's known one (T-600's canonical rule, which the row's display already
+        // follows): a General copy with a blank listing isn't covered, so its actions aren't either (T-612: one rule for
+        // display and actions; T-600 round 5 found the old separate check over-blocking here).
         remote.rating = ""
-        #expect(!LibraryWorkSwipePrivacy.allowsRowActions(for: local, twin: remote, gate: gate, hideMature: true))
+        #expect(LibraryWorkSwipePrivacy.allowsRowActions(for: local, twin: remote, gate: gate, hideMature: true))
         remote.rating = "General Audiences"
         #expect(LibraryWorkSwipePrivacy.allowsRowActions(for: local, twin: remote, gate: gate, hideMature: true))
     }

@@ -70,6 +70,9 @@ struct LibraryCatalogueListView: View {
                 list
             }
         }
+        .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
+            selection.formIntersection(ids)
+        }
         .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : title)
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -180,7 +183,7 @@ struct LibraryCatalogueListView: View {
                             SensitiveWorkCoverCard(
                                 work: work,
                                 isSelecting: true,
-                                isSelected: selection.contains(work.id),
+                                isSelected: allowsSelection(work) && selection.contains(work.id),
                                 onToggleSelection: { toggleSelection(work) }
                             )
                             .localWorkContextMenu(work: work)
@@ -191,7 +194,7 @@ struct LibraryCatalogueListView: View {
                             .buttonStyle(.plain)
                             .localWorkContextMenu(
                                 work: work,
-                                onSelect: { isSelecting = true; selection = [work.id] }
+                                onSelect: { select(work) }
                             )
                         }
                     }
@@ -206,16 +209,31 @@ struct LibraryCatalogueListView: View {
         !gate.isHidden(work, enabled: hideMature, mode: matureMode)
     }
 
+    private var selectableWorks: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(items, gate: gate, hideMature: hideMature)
+    }
+
     private var selectedWorks: [SavedWork] {
-        items.filter { selection.contains($0.id) }
+        selectableWorks.filter { selection.contains($0.id) }
+    }
+
+    private func allowsSelection(_ work: SavedWork) -> Bool {
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+    }
+
+    private func select(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
+        isSelecting = true
+        selection = [work.id]
     }
 
     private var allSelected: Bool {
-        let ids = Set(items.map(\.id))
+        let ids = Set(selectableWorks.map(\.id))
         return !ids.isEmpty && ids.isSubset(of: selection)
     }
 
     private func toggleSelection(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {
@@ -224,7 +242,7 @@ struct LibraryCatalogueListView: View {
     }
 
     private func toggleSelectAll() {
-        selection = allSelected ? [] : Set(items.map(\.id))
+        selection = allSelected ? [] : Set(selectableWorks.map(\.id))
     }
 
     private func exitSelectMode() {

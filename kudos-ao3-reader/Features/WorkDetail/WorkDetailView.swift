@@ -1298,19 +1298,22 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         Task {
             working = true
             loadError = nil
+            defer { working = false }
             do {
                 let saved = try await ReadingQueueService.resolveLocalWork(
-                    for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
+                    for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context,
+                    allowsWork: { local in
+                        privacy.allows(.work(CanonicalWork(local: local, remote: refreshedRemote ?? summary)))
+                    }
                 )
                 localWork = saved
-                working = false
                 if !isWorkConcealed { action(saved) }
+            } catch is CancellationError {
+                return
             } catch let error as AO3Error {
                 loadError = error.errorDescription
-                working = false
             } catch {
                 loadError = "The download couldn't be saved."
-                working = false
             }
         }
     }
@@ -1328,7 +1331,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
         if work.isPendingDeletion { PreservedWorkService.restore(work, in: context) }
         guard let action = WorkDownload.action(for: work) else { return }
-        Task { try? await WorkDownload.perform(action, on: work, in: context, queue: downloadQueue) }
+        Task {
+            guard work.modelContext != nil, !work.isPendingDeletion else { return }
+            try? await WorkDownload.perform(action, on: work, in: context, queue: downloadQueue, allowsWork: {
+                $0.modelContext != nil && !isWorkConcealed
+            })
+        }
     }
 
     func toggleFinished() {
@@ -1734,7 +1742,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                   for: work, downloadOnSubscribe: downloadOnSubscribe
               )
         else { return }
-        downloadQueue.enqueue([item], into: context)
+        downloadQueue.enqueue([item], into: context, allowsItem: { _ in
+            work.modelContext != nil && !isWorkConcealed
+        })
     }
 
     /// Pure decision seam for `downloadIfSubscribedWithoutEPUB`, split out

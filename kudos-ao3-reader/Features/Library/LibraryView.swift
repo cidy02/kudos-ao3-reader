@@ -115,8 +115,12 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             works: deletedWorks,
             collectionCount: deletedCollections.count,
             queueCount: deletedQueues.count,
-            visible: passesPrivacy
+            visible: allowsSelection
         )
+    }
+
+    private var hasRecentlyDeletedRows: Bool {
+        recentlyDeletedCount > 0 || deletedWorks.contains(where: passesPrivacy)
     }
 
     static func visibleRecentlyDeletedCount(
@@ -157,6 +161,9 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             }
             .scrollAwayTopChrome()
             .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
+            .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
+                selection.formIntersection(ids)
+            }
             .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
             #if os(iOS)
                 .toolbarTitleDisplayMode(.inlineLarge)
@@ -461,7 +468,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     private var showsEmptyLibrary: Bool {
-        Self.showsEmptyLibraryState(
+        !hasRecentlyDeletedRows && Self.showsEmptyLibraryState(
             // Every work that passes privacy, queue-only (Saved for Later) included — the same list Filter uses.
             hasVisibleWorks: works.contains(where: passesPrivacy),
             collectionCount: collections.count,
@@ -553,7 +560,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             }
             onAO3Panel
                 .duoScrollAnchor("onAO3")
-            if recentlyDeletedCount > 0 {
+            if hasRecentlyDeletedRows {
                 recentlyDeletedRow
                     .duoScrollAnchor("recentlyDeleted")
             }
@@ -580,7 +587,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             onAO3Panel
                 .dashboardLeadingRegion()
                 .duoScrollAnchor("onAO3")
-            if recentlyDeletedCount > 0 {
+            if hasRecentlyDeletedRows {
                 recentlyDeletedRow
                     .dashboardLeadingRegion()
                     .duoScrollAnchor("recentlyDeleted")
@@ -633,10 +640,12 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 Text("Recently Deleted")
                     .font(.system(size: recentlyDeletedTitleSize, weight: .semibold))
                 Spacer()
-                Text(recentlyDeletedCount.compactCount)
-                    .font(.system(size: recentlyDeletedCountSize))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondaryInk)
+                if recentlyDeletedCount > 0 {
+                    Text(recentlyDeletedCount.compactCount)
+                        .font(.system(size: recentlyDeletedCountSize))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondaryInk)
+                }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
@@ -917,7 +926,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     private func ledgerRow(_ work: SavedWork) -> some View {
-        let selected = selection.contains(work.id)
+        let selected = allowsSelection(work) && selection.contains(work.id)
         let toggle: (() -> Void)? = isSelecting ? { toggleSelection(work) } : nil
         return SensitiveWorkRow(
             work: work,
@@ -1338,21 +1347,29 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     /// All local works visible under privacy + the active filters, for the
     /// select-mode list. Already newest-first from the query.
     private var selectableWorks: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(selectionRows, gate: gate, hideMature: hideMature)
+    }
+
+    private var selectionRows: [SavedWork] {
         filters.apply(to: Array(visibleLibraryWorks))
+    }
+
+    private func allowsSelection(_ work: SavedWork) -> Bool {
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
     }
 
     private var selectList: some View {
         List {
             Section {
-                ForEach(selectableWorks) { work in
+                ForEach(selectionRows) { work in
                     SensitiveWorkRow(
                         work: work,
                         openMode: .reader,
                         isSelecting: true,
-                        isSelected: selection.contains(work.id),
+                        isSelected: allowsSelection(work) && selection.contains(work.id),
                         onToggleSelection: { toggleSelection(work) }
                     )
-                    .cardRow(isSelected: selection.contains(work.id), chrome: .plain)
+                    .cardRow(isSelected: allowsSelection(work) && selection.contains(work.id), chrome: .plain)
                 }
             }
         }
@@ -1377,6 +1394,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     private func enterSelectMode(selecting work: SavedWork? = nil) {
         if let work {
+            guard allowsSelection(work) else { return }
             selection.insert(work.id)
         }
         showingSelectionList = false
@@ -1422,7 +1440,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 progress: progress,
                 metadataStyle: metadataStyle,
                 isSelecting: true,
-                isSelected: selection.contains(work.id),
+                isSelected: allowsSelection(work) && selection.contains(work.id),
                 onToggleSelection: { toggleSelection(work) }
             )
             .localWorkContextMenu(work: work, onSelect: selectAction(for: work))
@@ -1441,6 +1459,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     private func toggleSelection(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {
@@ -1453,7 +1472,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     private func refreshSelectableWorks() async {
-        _ = await WorkMetadataRefresh.refresh(selectableWorks, in: context, auth: auth)
+        _ = await WorkMetadataRefresh.refresh(selectionRows, in: context, auth: auth)
     }
 
     private var visibleDashboardWorks: [SavedWork] {

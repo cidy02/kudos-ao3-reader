@@ -269,7 +269,22 @@ struct CollectionReorderSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
     @State private var ordered: [SavedWork]
+
+    private var currentWorks: [SavedWork] {
+        collection.inReadingOrder(collection.works.filter { !$0.isPendingDeletion })
+    }
+
+    private var eligibleIDs: [UUID] {
+        LibraryWorkSwipePrivacy.actionableWorks(currentWorks, gate: gate, hideMature: hideMature).map(\.id)
+    }
+
+    private var hasCurrentTargets: Bool {
+        let eligible = eligibleIDs
+        return eligible.count == ordered.count && Set(eligible) == Set(ordered.map(\.id))
+    }
 
     init(collection: WorkCollection, works: [SavedWork]) {
         self.collection = collection
@@ -333,53 +348,56 @@ struct CollectionReorderSheet: View {
     /// the reorderable rows card. Keeps each row's position number and its
     /// accessibility-size stacking branch.
     var body: some View {
-        NavigationStack {
+        let displayedIDs = ordered.map(\.id)
+        return NavigationStack {
             List {
-                Section {
-                    contextHeaderCard
-                        .pageBodyRow(top: 12, gutter: gutter)
-                }
-
-                Section {
-                    // Enumerated so each row gets its position without a
-                    // `firstIndex` search — per row, per frame of a drag, over a
-                    // collection that can hold hundreds of works.
-                    // Keyed on edge position too — see `PanelSegment`.
-                    ForEach(PanelSegment.keyed(ordered, id: \.id), id: \.key) { segment in
-                        let offset = segment.offset
-                        let work = segment.element
-                        orderRow(work, position: offset + 1)
-                            // A covered row still moves, and Done still saves (T-600 review 4).
-                            .workPrivacyBoundary(.work(CanonicalWork(local: work, remote: nil)), asRow: true)
-                            .subjectPanelSegmentRow(
-                                isFirst: offset == 0,
-                                isLast: offset == ordered.count - 1,
-                                gutter: gutter
-                            )
+                if hasCurrentTargets {
+                    Section {
+                        contextHeaderCard
+                            .pageBodyRow(top: 12, gutter: gutter)
                     }
-                    .onMove { indices, destination in
-                        ordered.move(fromOffsets: indices, toOffset: destination)
-                    }
-                }
 
-                Section {
-                    // True of `inReadingOrder` and `setReadingOrder` as written,
-                    // and no more. Only Done writes `workOrderRaw` (and backup
-                    // restore), so a work removed or deleted AFTER this keeps its
-                    // slot and returns to it — an earlier draft of this note said
-                    // restored works "join at the end", which was only true of
-                    // works already in Recently Deleted when Done was tapped (they
-                    // are not in this list, so Done drops their place). Ids
-                    // missing from the order sort after it. An active Library
-                    // filter re-sorts (`LibraryFilters.apply`).
-                    Text("This order is used when no filter is on. Works you add later, or restore from "
-                        + "Recently Deleted after tapping Done, appear at the end.")
-                        .font(.system(size: footnoteSize))
-                        .foregroundStyle(.secondary.opacity(0.7))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14)
-                        .pageBodyRow(top: 8, gutter: gutter)
+                    Section {
+                        // Enumerated so each row gets its position without a
+                        // `firstIndex` search — per row, per frame of a drag, over a
+                        // collection that can hold hundreds of works.
+                        // Keyed on edge position too — see `PanelSegment`.
+                        ForEach(PanelSegment.keyed(ordered, id: \.id), id: \.key) { segment in
+                            let offset = segment.offset
+                            let work = segment.element
+                            orderRow(work, position: offset + 1)
+                                .workPrivacyBoundary(.work(CanonicalWork(local: work, remote: nil)), asRow: true)
+                                .subjectPanelSegmentRow(
+                                    isFirst: offset == 0,
+                                    isLast: offset == ordered.count - 1,
+                                    gutter: gutter
+                                )
+                        }
+                        .onMove { indices, destination in
+                            guard hasCurrentTargets, ordered.map(\.id) == displayedIDs else { return }
+                            ordered.move(fromOffsets: indices, toOffset: destination)
+                        }
+                    }
+
+                    Section {
+                        // True of `inReadingOrder` and `setReadingOrder` as written,
+                        // and no more. Only Done writes `workOrderRaw` (and backup
+                        // restore), so a work removed or deleted AFTER this keeps its
+                        // slot and returns to it — an earlier draft of this note said
+                        // restored works "join at the end", which was only true of
+                        // works already in Recently Deleted when Done was tapped (they
+                        // are not in this list, so Done drops their place). Ids
+                        // missing from the order sort after it. An active Library
+                        // filter re-sorts (`LibraryFilters.apply`).
+                        Text("This order is used when no filter is on. Works you add later, or restore from "
+                            + "Recently Deleted after tapping Done, appear at the end.")
+                            .font(.system(size: footnoteSize))
+                            .foregroundStyle(.secondary.opacity(0.7))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .pageBodyRow(top: 8, gutter: gutter)
+                    }
                 }
             }
             .cardList()
@@ -410,16 +428,24 @@ struct CollectionReorderSheet: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
-                            collection.setReadingOrder(ordered)
+                            defer { dismiss() }
+                            let works = currentWorks
+                            guard let ids = LibraryWorkSwipePrivacy.reorderTargets(
+                                ordered.map(\.id), in: works, candidates: works, gate: gate, hideMature: hideMature
+                            ), ids != works.map(\.id) else { return }
+                            let byID = Dictionary(uniqueKeysWithValues: works.map { ($0.id, $0) })
+                            collection.setReadingOrder(ids.compactMap { byID[$0] })
                             collection.markModified()
                             context.saveBestEffort(reason: "Saving collection order failed")
-                            dismiss()
                         }
                         .sheetConfirmStyle()
                     }
                 }
         }
-            .screenTint(themeManager.scopePalette)
+        .onChange(of: hasCurrentTargets, initial: true) { _, valid in
+            if !valid { dismiss() }
+        }
+        .screenTint(themeManager.scopePalette)
     }
 
     /// The number is the position after dragging — what Done will write — as

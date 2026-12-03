@@ -9,6 +9,15 @@ enum ReadingQueueFacts {
     /// and round to five minutes so the line stays useful rather than precise.
     static let wordsPerMinute: Double = 200
 
+    static func noVisibleWorksLabel(
+        kind: ReadingQueueKind, works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode
+    ) -> String {
+        if mode == .obscure, works.contains(where: { gate.isBlurred($0, enabled: hideMature, mode: mode) }) {
+            return "Hidden works"
+        }
+        return kind == .smart ? "No matches" : "Empty queue"
+    }
+
     static func rowDetail(workCount: Int, totalWordCount: Int, offlineCount: Int) -> String {
         rowDetail(
             workCount: workCount,
@@ -17,12 +26,12 @@ enum ReadingQueueFacts {
         )
     }
 
-    /// What a queue header may count, time and tally offline: the works the
-    /// privacy filter leaves on the page, and only their offline IDs (T-609).
+    /// What a queue header may count, time and tally offline, even when covered
+    /// rows keep their placeholders in the list.
     static func headerPopulation(
-        works: [SavedWork], preservedIDs: Set<UUID>, visible: (SavedWork) -> Bool
+        works: [SavedWork], preservedIDs: Set<UUID>, gate: PrivacyGate, hideMature: Bool
     ) -> (works: [SavedWork], preservedIDs: Set<UUID>) {
-        let shown = works.filter(visible)
+        let shown = LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
         return (shown, preservedIDs.intersection(shown.map(\.id)))
     }
 

@@ -201,7 +201,11 @@ struct WorkPresentationPrivacy: DynamicProperty {
     }
 
     func allows(_ target: WorkPrivacyTarget) -> Bool {
-        concealedTarget(target) == nil
+        Self.allows(target, gate: gate, enabled: enabled)
+    }
+
+    static func allows(_ target: WorkPrivacyTarget, gate: PrivacyGate, enabled: Bool) -> Bool {
+        target.concealedTarget(gate: gate, enabled: enabled) == nil
     }
 
     func reveal(_ target: WorkPrivacyTarget) {
@@ -684,13 +688,11 @@ struct SensitiveWorkRow: View {
     private var blurredBody: some View {
         switch target {
         case .saved(let work):
-            let isExpandableWork = savedPresentation == .standard
-                && WorkRow.isExpandable(for: work, showsSummary: showsSummary)
             let content = WorkRow(
                 work: work,
                 expandAll: expandAll,
-                isSelecting: isSelecting,
-                isSelected: isSelected,
+                isSelecting: false,
+                isSelected: false,
                 showsSelectionIndicator: false,
                 showsExpandButton: false,
                 externalExpanded: $blurredExpanded,
@@ -711,24 +713,9 @@ struct SensitiveWorkRow: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .blur(radius: blurRadius)
-            .overlay {
-                if !isSelecting {
-                    MatureRevealCapsule()
-                }
-            }
+            .overlay { MatureRevealCapsule() }
             .contentShape(Rectangle())
-            .overlay(alignment: .topTrailing) {
-                if isExpandableWork {
-                    WorkRowExpandButton(expanded: $blurredExpanded)
-                        // The unblurred row's controls sit inside its gutter; 8 pt left them out of line.
-                        .padding(.top, 8)
-                        .padding(.trailing, SubjectMetrics.gutter + contentInsets.trailing)
-                }
-            }
-            .overlay(alignment: blurredCheckAlignment) {
-                if isSelecting { blurredSelectionCheck }
-            }
-            sensitiveActionContainer(for: content)
+            sensitiveActionContainer(for: content, allowsSelection: false)
 
         case .remote(let work):
             let isExpandableWork = Self.showsBlurredExpandButton(for: remotePresentation)
@@ -796,8 +783,8 @@ struct SensitiveWorkRow: View {
     }
 
     @ViewBuilder
-    private func sensitiveActionContainer(for content: some View) -> some View {
-        if isSelecting {
+    private func sensitiveActionContainer(for content: some View, allowsSelection: Bool = true) -> some View {
+        if isSelecting && allowsSelection {
             Button {
                 onToggleSelection?()
             } label: {
@@ -1048,11 +1035,11 @@ struct SensitiveWorkCoverCard: View {
                 metadataStyle: metadataStyle,
                 showsInitial: false,
                 isMatureObscured: true,
-                showsMatureRevealCapsule: !isSelecting
+                showsMatureRevealCapsule: true
             )
             .environment(\.ao3AuthorNavigationEnabled, false)
             .contentShape(Rectangle())
-            sensitiveCoverContainer(for: card)
+            sensitiveCoverContainer(for: card, allowsSelection: false)
 
         case .remote(let work):
             let card = AO3WorkCoverCard(
@@ -1070,8 +1057,8 @@ struct SensitiveWorkCoverCard: View {
     }
 
     @ViewBuilder
-    private func sensitiveCoverContainer(for card: some View) -> some View {
-        if isSelecting {
+    private func sensitiveCoverContainer(for card: some View, allowsSelection: Bool = true) -> some View {
+        if isSelecting && allowsSelection {
             card
                 .overlay(alignment: .topTrailing) {
                     WorkSelectionBubble(isSelected: isSelected)
@@ -1093,6 +1080,8 @@ struct SensitiveWorkCoverCard: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Hidden mature work")
                 .accessibilityHint("Activate to reveal.")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { revealTarget() }
         }
     }
 

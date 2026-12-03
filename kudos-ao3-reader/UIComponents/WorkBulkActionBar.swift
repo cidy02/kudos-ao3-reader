@@ -24,7 +24,7 @@ struct WorkBulkActionBar: View {
     /// Optional so the bar can be built outside a view tree (its chrome test); with no gate it acts on nothing.
     @Environment(PrivacyGate.self) private var gate: PrivacyGate?
     @AppStorage("hideMatureContent") private var hideMature = true
-    @State private var confirmDelete = false
+    @State private var pendingDelete: Set<UUID>?
     @State private var showingAddToQueue = false
     @State private var showingAddToCollection = false
     @State private var showingTag = false
@@ -51,13 +51,26 @@ struct WorkBulkActionBar: View {
         !works.isEmpty && works.allSatisfy(\.isFinished)
     }
 
-    private var deleteMessage: String {
-        PreservedWorkService.deleteConfirmationMessage(for: works)
+    private var confirmableDelete: Binding<Set<UUID>?> {
+        Binding(
+            get: { pendingDelete.flatMap { deleteTargets($0) == nil ? nil : $0 } },
+            set: { pendingDelete = $0 }
+        )
+    }
+
+    private func deleteTargets(_ ids: Set<UUID>) -> [SavedWork]? {
+        guard let gate else { return nil }
+        return LibraryWorkSwipePrivacy.confirmationTargets(ids, in: selectedWorks, gate: gate, hideMature: hideMature)
+    }
+
+    private func allows(_ work: SavedWork) -> Bool {
+        guard work.modelContext != nil, let gate else { return false }
+        return LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
     }
 
     var body: some View {
         Button(role: .destructive) {
-            confirmDelete = true
+            if !works.isEmpty { pendingDelete = Set(works.map(\.id)) }
         } label: {
             Label("Delete", systemImage: "trash")
         }
@@ -69,6 +82,7 @@ struct WorkBulkActionBar: View {
             #if os(iOS)
             if works.contains(where: \.hasEPUB) {
                 Button {
+                    guard works.contains(where: \.hasEPUB) else { return }
                     if let onExportEPUB { onExportEPUB() } else { showingEPUBExport = true }
                 } label: {
                     Label("Export EPUBs…", systemImage: "square.and.arrow.up")
@@ -76,12 +90,12 @@ struct WorkBulkActionBar: View {
             }
             #endif
             Button {
-                showingAddToQueue = true
+                if !works.isEmpty { showingAddToQueue = true }
             } label: {
                 Label("Add to Queue", systemImage: "list.bullet.rectangle")
             }
             Button {
-                showingAddToCollection = true
+                if !works.isEmpty { showingAddToCollection = true }
             } label: {
                 Label("Add to Collection", systemImage: "square.stack")
             }
@@ -95,7 +109,7 @@ struct WorkBulkActionBar: View {
             // Tagging one work already existed in Work Detail; this is the same
             // local relationship applied to many.
             Button {
-                showingTag = true
+                if !works.isEmpty { showingTag = true }
             } label: {
                 Label("Tag", systemImage: "tag")
             }
@@ -108,7 +122,9 @@ struct WorkBulkActionBar: View {
             if let download = WorkDownload.bulkAction(for: works) {
                 Button {
                     Task {
-                        await WorkDownload.performBulk(download, on: works, in: context, queue: downloadQueue)
+                        await WorkDownload.performBulk(
+                            download, on: works, in: context, queue: downloadQueue, allowsWork: allows
+                        )
                     }
                 } label: {
                     let label = WorkDownload.bulkLabel(download)
@@ -154,22 +170,32 @@ struct WorkBulkActionBar: View {
         #if DEBUG
         .task { if DebugLaunchRoute.takeSheet("bulktag") { showingTag = true } }
         #endif
-        .confirmationDialog(
-            "Delete \(works.count) work\(works.count == 1 ? "" : "s")?",
-            isPresented: $confirmDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) { bulkDelete() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(deleteMessage)
+        .destructiveConfirmation(
+            for: confirmableDelete,
+            style: .dialog,
+            title: "Delete \(pendingDelete?.count ?? 0) work\(pendingDelete?.count == 1 ? "" : "s")?",
+            message: { ids in
+                deleteTargets(ids).map { PreservedWorkService.deleteConfirmationMessage(for: $0) } ?? ""
+            },
+            perform: bulkDelete
+        )
+        .onChange(of: confirmableDelete.wrappedValue) { _, ids in
+            if ids == nil { pendingDelete = nil }
+        }
+        .onChange(of: works.map(\.id)) { _, _ in
+            showingAddToQueue = false
+            showingAddToCollection = false
+            showingTag = false
+            #if os(iOS)
+            showingEPUBExport = false
+            #endif
         }
     }
 
-    private func bulkDelete() {
-        guard !works.isEmpty else { return }
+    private func bulkDelete(_ ids: Set<UUID>) {
+        guard let works = deleteTargets(ids) else { return }
         let outcome = WorkActionUndo.softDelete(works, in: context)
-        toastCenter?.show(outcome, in: context)
+        toastCenter?.show(outcome, in: context, allowsUndo: { works.allSatisfy(allows) })
         Haptics.deleted()
         onDeleted()
     }
@@ -185,17 +211,19 @@ struct WorkBulkActionBar: View {
     }
 
     private func bulkToggleSavedForLater() {
+        guard !works.isEmpty else { return }
         let shouldSave = !allSavedForLater
         if shouldSave {
-            for work in works {
-                guard !work.isInSavedForLaterQueue else { continue }
-                // Discard membership: Task must not inherit a non-Sendable PersistentModel result.
-                Task { @MainActor in
+            let targets = works
+            Task { @MainActor in
+                for work in targets {
+                    guard allows(work), !work.isInSavedForLaterQueue else { continue }
                     _ = await ReadingQueueService.addToSavedForLater(
                         work,
                         state: .new,
                         origin: ReadingQueueMembershipOrigin(kind: .manual),
-                        in: context
+                        in: context,
+                        allowsPreservation: allows
                     )
                 }
             }
@@ -207,7 +235,7 @@ struct WorkBulkActionBar: View {
                 deleteIfQueueOnly: true,
                 in: context
             )
-            toastCenter?.show(outcome, in: context)
+            toastCenter?.show(outcome, in: context, allowsUndo: { queued.allSatisfy(allows) })
         }
     }
 

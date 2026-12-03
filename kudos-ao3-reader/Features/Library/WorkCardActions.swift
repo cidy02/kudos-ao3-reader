@@ -307,13 +307,19 @@ enum WorkReaderPreparation {
     static func restoreReadableEPUB(
         for work: SavedWork,
         in context: ModelContext,
-        downloadEPUB: ((Int) async throws -> URL)? = nil
+        downloadEPUB: ((Int) async throws -> URL)? = nil,
+        allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async throws {
+        guard allowsWork(work) else { throw CancellationError() }
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else {
             throw WorkReaderPreparationError.missingAO3ID
         }
 
         let temp = try await fetchedEPUB(id, downloadEPUB: downloadEPUB, onProgress: nil)
+        guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
+            try? FileManager.default.removeItem(at: temp)
+            throw CancellationError()
+        }
         try ReadingQueueService.replaceEPUB(for: work, with: temp)
         work.hasEPUB = true
         work.isFinished = false
@@ -685,7 +691,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                     // saved (an imported file, say) had **no way to delete it from this
                     // menu at all**. Delete now lives at the bottom, where a destructive
                     // action belongs.
-                    WorkDownloadButton(work: work)
+                    WorkDownloadButton(work: work, allowsAction: { !isConcealed })
 
                     // Outside a queue these two lead the icon row above.
                     if queueMenu != nil {
@@ -935,7 +941,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                 // A work already here, even as a copy fetched only to read, takes
                 // the shared control: Download keeps it, Remove Download un-keeps it.
                 if let existingLocalWork, WorkDownload.action(for: existingLocalWork) != nil {
-                    WorkDownloadButton(work: existingLocalWork)
+                    WorkDownloadButton(work: existingLocalWork, allowsAction: { allowsAction(on: existingLocalWork) })
                 } else {
                     Button(action: save) {
                         Label(
@@ -1040,7 +1046,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                     .disabled(working)
                 }
                 if let existingLocalWork, WorkDownload.action(for: existingLocalWork) != nil {
-                    WorkDownloadButton(work: existingLocalWork)
+                    WorkDownloadButton(work: existingLocalWork, allowsAction: { allowsAction(on: existingLocalWork) })
                 } else {
                     Button {
                         save()
@@ -1141,10 +1147,17 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
     private func save() {
         performRemoteAction(requireEPUB: true) { saved in
             if !WorkReaderPreparation.hasReadableEPUB(for: saved) {
-                try await WorkReaderPreparation.restoreReadableEPUB(for: saved, in: context)
+                try await WorkReaderPreparation.restoreReadableEPUB(for: saved, in: context, allowsWork: {
+                    allowsAction(on: $0)
+                })
             }
+            guard allowsAction(on: saved) else { return }
             WorkLifecycle.setSaved(saved, true, in: context)
         }
+    }
+
+    private func allowsAction(on saved: SavedWork?) -> Bool {
+        privacy.allows(.work(CanonicalWork(local: saved, remote: work)))
     }
 
     private func addToQueue() {
@@ -1228,7 +1241,8 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                 let saved: SavedWork
                 if requireEPUB {
                     saved = try await ReadingQueueService.resolveLocalWork(
-                        for: work, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
+                        for: work, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin,
+                        in: context, allowsWork: allowsAction(on:)
                     )
                 } else {
                     saved = try ReadingQueueService.ensureLocalMetadata(
@@ -1237,6 +1251,8 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                 }
                 guard privacy.allows(.work(CanonicalWork(local: saved, remote: work))) else { return }
                 try await action(saved)
+            } catch is CancellationError {
+                return
             } catch {
                 actionError = WorkCardActionError.message(for: error)
             }

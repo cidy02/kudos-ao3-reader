@@ -42,7 +42,7 @@ struct RecentlyDeletedView: View {
     /// Set when a restore did not persist. Recently Deleted is the last stop
     /// before permanent deletion, so "it looked like it worked" is the one
     /// outcome this screen must never produce.
-    @State private var restoreFailure: String?
+    @State private var failedRestores: [RecentlyDeletedEntry] = []
     /// The row whose Delete Permanently is waiting on its alert. One slot for all
     /// three kinds: each entry carries its own message and its own delete.
     @State private var pendingPermanent: RecentlyDeletedEntry?
@@ -57,6 +57,7 @@ struct RecentlyDeletedView: View {
     /// Original File…" on a permanent-delete ask.
     @State private var originalExport: OriginalImportExport?
     @State private var exportingOriginal = false
+    @State private var originalExportEntry: RecentlyDeletedEntry?
 
     @ScaledMetric(relativeTo: .caption) private var sectionNoteSize: CGFloat = 11.5
     @ScaledMetric(relativeTo: .footnote) private var reassuranceSize: CGFloat = 12.5
@@ -65,6 +66,7 @@ struct RecentlyDeletedView: View {
         // Bound once. `entries` flattens and sorts three `@Query` results, and the
         // body reads it four times — emptiness, the header count, and both groups.
         let entries = self.entries
+        let eligibleIDs = Set(actionable(entries).map(\.id))
         return Group {
             if entries.isEmpty {
                 ContentUnavailableView {
@@ -77,7 +79,9 @@ struct RecentlyDeletedView: View {
                 list(entries)
             }
         }
-        .navigationTitle(isSelecting ? "\(selection.count) selected" : "Recently Deleted")
+        .navigationTitle(isSelecting
+            ? WorkSelectionTitle.text(selectedCount: selection.intersection(eligibleIDs).count)
+            : "Recently Deleted")
         .subjectScreenWash(palette: palette)
         .navigationBarBackButtonHidden(isSelecting)
         .toolbar { toolbarContent(entries) }
@@ -85,6 +89,14 @@ struct RecentlyDeletedView: View {
         // Select mode owns the bottom edge with its action bar.
         .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
         #endif
+        .onChange(of: eligibleIDs, initial: true) { _, ids in
+            selection.formIntersection(ids)
+            if !pendingBulkDelete.isSubset(of: ids) { pendingBulkDelete = [] }
+            if failedRestores.contains(where: isConcealed) { failedRestores = [] }
+        }
+        .onChange(of: confirmableOriginalExport == nil) { _, refused in
+            if refused { clearOriginalExport() }
+        }
         .onChange(of: entries.isEmpty) { _, isEmpty in
             if isEmpty { exitSelectMode() }
         }
@@ -95,7 +107,7 @@ struct RecentlyDeletedView: View {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             if DebugLaunchRoute.takeSheet("recentlydeleted") || DebugLaunchRoute.takeSheet("libselect") || DebugLaunchRoute.value == "recentlyDeleted" {
-                if let first = entries.first {
+                if let first = actionable(self.entries).first {
                     selection = [first.id]
                     isSelecting = true
                 }
@@ -117,26 +129,15 @@ struct RecentlyDeletedView: View {
             // control that quietly does nothing teaches people not to trust it.
             presenting: confirmablePermanent
         ) { entry in
-            if let original = entry.originalFile {
-                Button("Save the Original File…") {
-                    originalExport?.cleanUp()
-                    originalExport = OriginalImportExport.prepare(
-                        url: original.url,
-                        suggestedName: original.suggestedName
-                    )
-                    exportingOriginal = originalExport != nil
-                }
+            if entry.originalFile != nil {
+                Button("Save the Original File…") { exportOriginal(entry.id) }
             }
             Button(entry.deleteLabel, role: .destructive) {
-                if !isConcealed(entry) {
-                    entry.deletePermanently()
-                    permanentDeleteCount += 1
-                }
-                pendingPermanent = nil
+                permanentlyDelete([entry.id])
             }
             Button("Cancel", role: .cancel) { pendingPermanent = nil }
         } message: { entry in
-            Text(entry.deletionMessage())
+            Text(isConcealed(entry) ? "" : entry.deletionMessage())
         }
         // A relock while the ask is open drops it, so the next reveal does not reopen it.
         .onChange(of: confirmablePermanent == nil) { _, refused in
@@ -146,34 +147,34 @@ struct RecentlyDeletedView: View {
         // are handed INTO the action (see the per-item alert above).
         .destructiveConfirmation(
             for: Binding(
-                get: { pendingBulkDelete.isEmpty ? nil : pendingBulkDelete },
+                get: { permanentTargets(pendingBulkDelete) == nil ? nil : pendingBulkDelete },
                 set: { pendingBulkDelete = $0 ?? [] }
             ),
             style: .alert,
             title: Self.bulkDeleteTitle(count: pendingBulkDelete.count),
             confirmLabel: "Delete Permanently",
             message: { ids in
-                Self.bulkPermanentMessage(ids: ids, in: entries)
+                permanentTargets(ids).map { Self.bulkPermanentMessage(ids: ids, in: $0) } ?? ""
             },
             perform: { ids in
-                Self.deletePermanently(ids, in: actionable(entries))
-                permanentDeleteCount += 1
+                permanentlyDelete(ids)
                 exitSelectMode()
             }
         )
         .sensoryFeedback(.success, trigger: restoreCount)
         .sensoryFeedback(.impact(weight: .heavy), trigger: permanentDeleteCount)
         .fileExporter(
-            isPresented: $exportingOriginal,
-            item: originalExport,
+            isPresented: Binding(
+                get: { exportingOriginal && confirmableOriginalExport != nil },
+                set: { exportingOriginal = $0 }
+            ),
+            item: confirmableOriginalExport,
             contentTypes: [.data],
-            defaultFilename: originalExport?.suggestedName
+            defaultFilename: confirmableOriginalExport?.suggestedName
         ) { _ in
-            originalExport?.cleanUp()
-            originalExport = nil
+            clearOriginalExport()
         } onCancellation: {
-            originalExport?.cleanUp()
-            originalExport = nil
+            clearOriginalExport()
         }
     }
 
@@ -212,22 +213,20 @@ struct RecentlyDeletedView: View {
             #if os(iOS)
             ToolbarItem(placement: .topBarLeading) {
                 SelectAllButton(allSelected: allSelected) {
-                    selection = allSelected ? [] : ids
+                    toggleSelectAll()
                 }
                 .disabled(selectable.isEmpty)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        let failed = Self.restore(chosen, in: actionable(entries))
-                        if !failed.isEmpty { restoreFailure = Self.restoreFailureMessage(failed) }
-                        if failed.count < chosen.count { restoreCount += 1 }
+                        restore(chosen)
                         exitSelectMode()
                     } label: {
                         Label("Restore", systemImage: "arrow.uturn.backward")
                     }
                     Button(role: .destructive) {
-                        pendingBulkDelete = chosen
+                        if permanentTargets(chosen) != nil { pendingBulkDelete = chosen }
                     } label: {
                         Label("Delete Permanently", systemImage: "trash")
                     }
@@ -254,14 +253,12 @@ struct RecentlyDeletedView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 SelectAllButton(allSelected: allSelected) {
-                    selection = allSelected ? [] : ids
+                    toggleSelectAll()
                 }
                 .disabled(selectable.isEmpty)
 
                 Button {
-                    let failed = Self.restore(chosen, in: actionable(entries))
-                    if !failed.isEmpty { restoreFailure = Self.restoreFailureMessage(failed) }
-                    if failed.count < chosen.count { restoreCount += 1 }
+                    restore(chosen)
                     exitSelectMode()
                 } label: {
                     Label("Restore", systemImage: "arrow.uturn.backward")
@@ -269,14 +266,14 @@ struct RecentlyDeletedView: View {
                 .disabled(chosen.isEmpty)
 
                 Button(role: .destructive) {
-                    pendingBulkDelete = chosen
+                    if permanentTargets(chosen) != nil { pendingBulkDelete = chosen }
                 } label: {
                     Label("Delete Permanently", systemImage: "trash")
                 }
                 .disabled(chosen.isEmpty)
             }
             #endif
-        } else if !entries.isEmpty {
+        } else if !actionable(entries).isEmpty {
             // Select lives in the "…", as on every other list (owner, 2026-10-01).
             ActionToolbar(items: [AnyView(WorkListMoreMenu {
                 Button { isSelecting = true } label: {
@@ -295,21 +292,22 @@ struct RecentlyDeletedView: View {
     /// the copies of works you finished without keeping, held for 60. Each is
     /// soonest to expire first.
     private func list(_ entries: [RecentlyDeletedEntry]) -> some View {
+        let eligible = actionable(entries)
         let deleted = entries.filter { !$0.isHeldCopy }
         let held = entries.filter(\.isHeldCopy)
         return List {
             Section {
-                header(count: entries.count).pageBodyRow(top: 12, gutter: 0)
+                header(count: eligible.count).pageBodyRow(top: 12, gutter: 0)
                 reassurance(
-                    hasDeletedItems: !deleted.isEmpty,
-                    irreplaceableCount: Self.irreplaceableCount(in: entries)
+                    hasDeletedItems: eligible.contains { !$0.isHeldCopy },
+                    irreplaceableCount: Self.irreplaceableCount(in: eligible)
                 )
                     .pageBodyRow(top: 8, gutter: SubjectMetrics.accountGutter)
             }
 
             if !deleted.isEmpty {
                 Section {
-                    SectionRuleHeader(title: "Deleted", count: deleted.count)
+                    SectionRuleHeader(title: "Deleted", count: countBadge(for: deleted))
                         .pageBodyRow(top: 18, gutter: 0)
                     ForEach(Array(deleted.enumerated()), id: \.element.id) { index, entry in
                         row(entry, showsSeparator: index < deleted.count - 1)
@@ -319,7 +317,7 @@ struct RecentlyDeletedView: View {
 
             if !held.isEmpty {
                 Section {
-                    SectionRuleHeader(title: "Finished, Not Kept", count: held.count)
+                    SectionRuleHeader(title: "Finished, Not Kept", count: countBadge(for: held))
                         .pageBodyRow(top: 18, gutter: 0)
                     sectionNote("Works you finished without downloading, favoriting or queuing them. "
                         + "Their copies stay here for \(Self.heldWindowDays) days so you can still read them "
@@ -334,12 +332,12 @@ struct RecentlyDeletedView: View {
         .alert(
             "Couldn't Restore",
             isPresented: Binding(
-                get: { restoreFailure != nil },
-                set: { if !$0 { restoreFailure = nil } }
+                get: { confirmableRestoreFailure != nil },
+                set: { if !$0 { failedRestores = [] } }
             ),
-            presenting: restoreFailure
+            presenting: confirmableRestoreFailure
         ) { _ in
-            Button("OK", role: .cancel) { restoreFailure = nil }
+            Button("OK", role: .cancel) { failedRestores = [] }
         } message: { message in
             Text(message)
         }
@@ -351,20 +349,15 @@ struct RecentlyDeletedView: View {
             palette: palette,
             showsSeparator: showsSeparator,
             isSelecting: isSelecting,
-            isSelected: selection.contains(entry.id),
+            isSelected: !isConcealed(entry) && selection.contains(entry.id),
             concealed: isConcealed(entry),
             onToggleSelection: {
+                guard !isConcealed(entry) else { return }
                 if selection.contains(entry.id) { selection.remove(entry.id) } else { selection.insert(entry.id) }
             },
             onReveal: { if let work = entry.savedWork { gate.reveal(work) } },
-            onRestore: {
-                if entry.restore() {
-                    restoreCount += 1
-                } else {
-                    restoreFailure = Self.restoreFailureMessage([entry])
-                }
-            },
-            onDeletePermanently: { pendingPermanent = entry }
+            onRestore: { restore([entry.id]) },
+            onDeletePermanently: { pendingPermanent = permanentTargets([entry.id])?.first }
         )
         .swipeLiftRow(
             insets: entry.savedWork == nil
@@ -385,6 +378,11 @@ struct RecentlyDeletedView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .pageBodyRow(top: 6, gutter: SubjectMetrics.accountGutter)
+    }
+
+    private func countBadge(for entries: [RecentlyDeletedEntry]) -> Int? {
+        let count = actionable(entries).count
+        return count > 0 ? count : nil
     }
 
     private func header(count: Int) -> some View {
@@ -440,11 +438,15 @@ struct RecentlyDeletedView: View {
         // Hide mode leaves a hidden work off this page too, as the Library's count does.
         let shown = { (work: SavedWork) in !gate.isHidden(work, enabled: hideMature, mode: matureMode) }
         let all = deletedWorks.filter(shown).map { RecentlyDeletedEntry.work($0, in: context) }
-            + deletedCollections.map { RecentlyDeletedEntry.collection($0, in: context) }
-            + deletedQueues.map { RecentlyDeletedEntry.queue($0, in: context) }
+            + deletedCollections.map { RecentlyDeletedEntry.collection($0, in: context, allowsWork: allowsWork) }
+            + deletedQueues.map { RecentlyDeletedEntry.queue($0, in: context, allowsWork: allowsWork) }
             + heldWorks.filter { $0.isFinished && !$0.isProtected && $0.hasEPUB && shown($0) }
                 .map { RecentlyDeletedEntry.heldCopy($0, in: context) }
         return Self.sortedSoonestFirst(all)
+    }
+
+    private func allowsWork(_ work: SavedWork) -> Bool {
+        LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
     }
 
     // MARK: Select mode
@@ -470,7 +472,89 @@ struct RecentlyDeletedView: View {
     }
 
     private var confirmablePermanent: RecentlyDeletedEntry? {
-        pendingPermanent.flatMap { isConcealed($0) ? nil : $0 }
+        pendingPermanent.flatMap { permanentTargets([$0.id])?.first }
+    }
+
+    private var confirmableRestoreFailure: String? {
+        guard !failedRestores.isEmpty, !failedRestores.contains(where: isConcealed) else { return nil }
+        return Self.restoreFailureMessage(failedRestores)
+    }
+
+    private var confirmableOriginalExport: OriginalImportExport? {
+        guard let originalExportEntry,
+              Self.originalFile(for: originalExportEntry, gate: gate, hideMature: hideMature) != nil
+        else { return nil }
+        return originalExport
+    }
+
+    private func clearOriginalExport() {
+        originalExport?.cleanUp()
+        originalExport = nil
+        originalExportEntry = nil
+        exportingOriginal = false
+    }
+
+    private func exportOriginal(_ id: UUID) {
+        guard let entry = entries.first(where: { $0.id == id }),
+              let staged = Self.prepareOriginalExport(for: entry, gate: gate, hideMature: hideMature)
+        else { return }
+        clearOriginalExport()
+        originalExport = staged
+        originalExportEntry = entry
+        exportingOriginal = true
+    }
+
+    static func prepareOriginalExport(
+        for entry: RecentlyDeletedEntry, gate: PrivacyGate, hideMature: Bool
+    ) -> OriginalImportExport? {
+        guard let original = originalFile(for: entry, gate: gate, hideMature: hideMature) else { return nil }
+        return OriginalImportExport.prepare(url: original.url, suggestedName: original.suggestedName)
+    }
+
+    static func originalFile(
+        for entry: RecentlyDeletedEntry, gate: PrivacyGate, hideMature: Bool
+    ) -> (url: URL, suggestedName: String)? {
+        guard let work = entry.savedWork,
+              LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+        else { return nil }
+        return entry.originalFile
+    }
+
+    private func toggleSelectAll() {
+        let ids = Set(actionable(entries).map(\.id))
+        selection = ids.isSubset(of: selection) ? [] : ids
+    }
+
+    private func restore(_ ids: Set<UUID>) {
+        let targets = Self.targetEntries(ids, in: entries, gate: gate, hideMature: hideMature)
+        guard !targets.isEmpty else { return }
+        let failed = Self.restore(Set(targets.map(\.id)), in: targets)
+        failedRestores = failed
+        if failed.count < targets.count { restoreCount += 1 }
+    }
+
+    private func permanentlyDelete(_ ids: Set<UUID>) {
+        guard let targets = permanentTargets(ids) else { return }
+        Self.deletePermanently(ids, in: targets)
+        permanentDeleteCount += 1
+    }
+
+    private func permanentTargets(_ ids: Set<UUID>) -> [RecentlyDeletedEntry]? {
+        Self.confirmationTargets(ids, in: entries, gate: gate, hideMature: hideMature)
+    }
+
+    static func targetEntries(
+        _ ids: Set<UUID>, in entries: [RecentlyDeletedEntry], gate: PrivacyGate, hideMature: Bool
+    ) -> [RecentlyDeletedEntry] {
+        actionableEntries(entries.filter { ids.contains($0.id) }, gate: gate, hideMature: hideMature)
+    }
+
+    static func confirmationTargets(
+        _ ids: Set<UUID>, in entries: [RecentlyDeletedEntry], gate: PrivacyGate, hideMature: Bool
+    ) -> [RecentlyDeletedEntry]? {
+        guard !ids.isEmpty else { return nil }
+        let targets = targetEntries(ids, in: entries, gate: gate, hideMature: hideMature)
+        return Set(targets.map(\.id)) == ids ? targets : nil
     }
 
     /// Restores each selected entry through its own per-kind path, and returns
@@ -646,23 +730,31 @@ extension RecentlyDeletedEntry {
         )
     }
 
-    static func collection(_ collection: WorkCollection, in context: ModelContext) -> Self {
+    static func collection(
+        _ collection: WorkCollection, in context: ModelContext,
+        allowsWork: @escaping (SavedWork) -> Bool = { _ in true }
+    ) -> Self {
         RecentlyDeletedEntry(
             id: collection.id,
             // "Local" because AO3 has collections too, and those are never here.
             kicker: "Local collection",
             noun: "collection",
             title: collection.name,
-            detail: containerDetail(collection.works.count, deletedAt: collection.deletedAt),
+            detail: containerDetail(collection.works.count(where: allowsWork), deletedAt: collection.deletedAt),
             daysRemaining: RecentlyDeletedView.daysRemaining(collection.permanentDeletionScheduledAt),
             restore: { PreservedWorkService.restore(collection, in: context) },
-            deletionMessage: { RecentlyDeletedView.containerDeletionMessage(workCount: collection.works.count) },
+            deletionMessage: {
+                RecentlyDeletedView.containerDeletionMessage(workCount: collection.works.count(where: allowsWork))
+            },
             deletePermanently: { PreservedWorkService.deletePermanently(collection, in: context) }
         )
     }
 
-    static func queue(_ queue: ReadingQueue, in context: ModelContext) -> Self {
+    static func queue(
+        _ queue: ReadingQueue, in context: ModelContext, allowsWork: @escaping (SavedWork) -> Bool = { _ in true }
+    ) -> Self {
         let isSmart = queue.kind == .smart
+        let workCount = { queue.memberships.compactMap(\.work).count(where: allowsWork) }
         return RecentlyDeletedEntry(
             id: queue.id,
             kicker: isSmart ? "Smart queue" : "Reading queue",
@@ -670,13 +762,13 @@ extension RecentlyDeletedEntry {
             title: queue.displayName,
             detail: isSmart
                 ? smartQueueDetail(deletedAt: queue.deletedAt)
-                : containerDetail(queue.memberships.count, deletedAt: queue.deletedAt),
+                : containerDetail(workCount(), deletedAt: queue.deletedAt),
             daysRemaining: RecentlyDeletedView.daysRemaining(queue.permanentDeletionScheduledAt),
             restore: { PreservedWorkService.restore(queue, in: context) },
             deletionMessage: {
                 isSmart
                     ? "Your works stay in your Library. You can't undo this."
-                    : RecentlyDeletedView.containerDeletionMessage(workCount: queue.memberships.count)
+                    : RecentlyDeletedView.containerDeletionMessage(workCount: workCount())
             },
             deletePermanently: { PreservedWorkService.deletePermanently(queue, in: context) }
         )
@@ -1036,7 +1128,7 @@ private struct RedownloadWarningNote: View {
 /// Copies the preserved original to a uniquely named temp file so the item-based
 /// `fileExporter` has a real `preferredFilename` (the same trap `KudosBackupArchiveFile`
 /// documents). Cleaned up when the exporter finishes or is cancelled.
-private struct OriginalImportExport: Transferable, Sendable {
+struct OriginalImportExport: Transferable, Sendable {
     let url: URL
     let suggestedName: String
     let cleanupURL: URL

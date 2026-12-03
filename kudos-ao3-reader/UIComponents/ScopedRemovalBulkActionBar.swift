@@ -15,7 +15,7 @@ struct ScopedRemovalBulkActionBar: View {
     let scopeName: String
     /// Performs the scoped removal for every selected work. Called only after the
     /// user confirms.
-    var onRemove: () -> Void
+    var onRemove: ([SavedWork]) -> Void
     /// Called after a confirmed removal, and when the checkmark exits selection
     /// mode without removing anything.
     var onDone: () -> Void = {}
@@ -23,34 +23,52 @@ struct ScopedRemovalBulkActionBar: View {
     /// Download · Move to · Tag · Remove — up front, with the rest in a "…" menu.
     /// Collections keep the Remove + Actions menu layout.
     var showsQueueActions = false
+    var sourceQueueID: UUID?
 
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
-    @State private var confirmRemove = false
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @State private var pendingRemove: Set<UUID>?
     @State private var showingAddToQueue = false
     @State private var showingAddToCollection = false
     @State private var showingTagSheet = false
     /// 1bg's Move to. Same destination picker as Add to Queue — the difference is
     /// what happens after, so it is one flag rather than a second sheet.
     @State private var showingMoveToQueue = false
-    /// Queue-membership count across the selection, sampled when the move picker
-    /// opens. The picker is shared with Add to Queue and cannot tell this bar
-    /// whether anything was chosen, so a plain `onDismiss: onRemove` would strip
-    /// the works out of this queue even when the reader pressed Cancel.
-    @State private var membershipBeforeMove = 0
     @State private var isDownloading = false
 
+    private var works: [SavedWork] {
+        LibraryWorkSwipePrivacy.actionableWorks(selectedWorks, gate: gate, hideMature: hideMature)
+    }
+
+    private func allows(_ work: SavedWork) -> Bool {
+        work.modelContext != nil
+            && LibraryWorkSwipePrivacy.allowsRowActions(for: work, gate: gate, hideMature: hideMature)
+    }
+
+    private func removalTargets(_ ids: Set<UUID>) -> [SavedWork]? {
+        LibraryWorkSwipePrivacy.confirmationTargets(ids, in: selectedWorks, gate: gate, hideMature: hideMature)
+    }
+
+    private var confirmableRemoval: Binding<Set<UUID>?> {
+        Binding(
+            get: { pendingRemove.flatMap { removalTargets($0) == nil ? nil : $0 } },
+            set: { pendingRemove = $0 }
+        )
+    }
+
     private var allFavorited: Bool {
-        !selectedWorks.isEmpty && selectedWorks.allSatisfy(\.isFavorite)
+        !works.isEmpty && works.allSatisfy(\.isFavorite)
     }
 
     private var allSavedForLater: Bool {
-        !selectedWorks.isEmpty && selectedWorks.allSatisfy(\.isInSavedForLaterQueue)
+        !works.isEmpty && works.allSatisfy(\.isInSavedForLaterQueue)
     }
 
     private var allFinished: Bool {
-        !selectedWorks.isEmpty && selectedWorks.allSatisfy(\.isFinished)
+        !works.isEmpty && works.allSatisfy(\.isFinished)
     }
 
     var body: some View {
@@ -75,7 +93,7 @@ struct ScopedRemovalBulkActionBar: View {
                 // into Library's own bar; both surfaces that mount this bar — a queue
                 // and a collection — hold local works, so it applies to each.
                 Button {
-                    showingTagSheet = true
+                    if !works.isEmpty { showingTagSheet = true }
                 } label: {
                     Label("Tag", systemImage: "tag")
                 }
@@ -96,7 +114,7 @@ struct ScopedRemovalBulkActionBar: View {
                     .padding(.vertical, 6)
                     .background(.regularMaterial, in: Capsule())
             }
-            .disabled(selectedWorks.isEmpty)
+            .disabled(works.isEmpty)
         }
 
         Spacer()
@@ -108,39 +126,44 @@ struct ScopedRemovalBulkActionBar: View {
         }
         .accessibilityLabel("Done")
         .sheet(isPresented: $showingAddToQueue) {
-            AddToQueueView(works: selectedWorks, origin: ReadingQueueMembershipOrigin(kind: .manual))
+            AddToQueueView(works: works, origin: ReadingQueueMembershipOrigin(kind: .manual))
         }
-        // The removal runs on dismiss rather than inside the picker: the picker
-        // is shared with Add to Queue and must not learn about this scope. It
-        // runs ONLY if the selection actually joined something, so cancelling
-        // the picker leaves the works exactly where they were.
-        .sheet(isPresented: $showingMoveToQueue, onDismiss: {
-            guard totalQueueMemberships > membershipBeforeMove else { return }
-            onRemove()
-            // The moved rows have left this list; the selection went with them.
-            onDone()
-        }) {
-            AddToQueueView(works: selectedWorks, origin: ReadingQueueMembershipOrigin(kind: .manual))
-        }
-        .sheet(isPresented: $showingAddToCollection) {
-            AddToCollectionView(works: selectedWorks)
-        }
-        .sheet(isPresented: $showingTagSheet) {
-            WorkBulkTagSheet(works: selectedWorks)
-        }
-        .confirmationDialog(
-            "Remove \(selectedWorks.count) work\(selectedWorks.count == 1 ? "" : "s")?",
-            isPresented: $confirmRemove,
-            titleVisibility: .visible
-        ) {
-            Button("Remove", role: .destructive) {
-                onRemove()
+        .sheet(isPresented: $showingMoveToQueue) {
+            AddToQueueView(works: works, origin: ReadingQueueMembershipOrigin(kind: .manual), sourceQueueID: sourceQueueID) { moved in
+                let targets = moved.filter(allows)
+                guard !targets.isEmpty else { return }
+                onRemove(targets)
                 onDone()
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Kudos will remove the selected works from this \(scopeName). "
-                + "They will stay in your Library.")
+        }
+        .sheet(isPresented: $showingAddToCollection) {
+            AddToCollectionView(works: works)
+        }
+        .sheet(isPresented: $showingTagSheet) {
+            WorkBulkTagSheet(works: works)
+        }
+        .destructiveConfirmation(
+            for: confirmableRemoval,
+            style: .dialog,
+            title: "Remove \(pendingRemove?.count ?? 0) work\(pendingRemove?.count == 1 ? "" : "s")?",
+            confirmLabel: "Remove",
+            message: { _ in
+                "Kudos will remove the selected works from this \(scopeName). They will stay in your Library."
+            },
+            perform: { ids in
+                guard let targets = removalTargets(ids) else { return }
+                onRemove(targets)
+                onDone()
+            }
+        )
+        .onChange(of: confirmableRemoval.wrappedValue) { _, ids in
+            if ids == nil { pendingRemove = nil }
+        }
+        .onChange(of: works.map(\.id)) { _, _ in
+            showingMoveToQueue = false
+            showingAddToQueue = false
+            showingAddToCollection = false
+            showingTagSheet = false
         }
     }
 
@@ -158,14 +181,14 @@ struct ScopedRemovalBulkActionBar: View {
         Button(action: startMove) {
             Label("Move To", systemImage: "arrow.right.square")
         }
-        .disabled(selectedWorks.isEmpty)
+        .disabled(works.isEmpty)
         Spacer()
         Button {
-            showingTagSheet = true
+            if !works.isEmpty { showingTagSheet = true }
         } label: {
             Label("Tag", systemImage: "tag")
         }
-        .disabled(selectedWorks.isEmpty)
+        .disabled(works.isEmpty)
         Spacer()
         removeButton
         Spacer()
@@ -175,25 +198,29 @@ struct ScopedRemovalBulkActionBar: View {
         } label: {
             Label("More", systemImage: "ellipsis.circle")
         }
-        .disabled(selectedWorks.isEmpty)
+        .disabled(works.isEmpty)
     }
 
     private var removeButton: some View {
         Button(role: .destructive) {
-            confirmRemove = true
+            if !works.isEmpty { pendingRemove = Set(works.map(\.id)) }
         } label: {
             Label(removeLabel, systemImage: "minus.circle")
         }
-        .disabled(selectedWorks.isEmpty)
+        .disabled(works.isEmpty)
     }
 
     /// Save, Favorite, Saved for Later, Add to Queue, Add to Collection — the
     /// same five, in the same order, in both layouts' menus.
     @ViewBuilder
     private var libraryActions: some View {
-        if let download = WorkDownload.bulkAction(for: selectedWorks) {
+        if let download = WorkDownload.bulkAction(for: works) {
             Button {
-                Task { await WorkDownload.performBulk(download, on: selectedWorks, in: context, queue: downloadQueue) }
+                Task {
+                    await WorkDownload.performBulk(
+                        download, on: works, in: context, queue: downloadQueue, allowsWork: allows
+                    )
+                }
             } label: {
                 let label = WorkDownload.bulkLabel(download)
                 Label(label.title, systemImage: label.systemImage)
@@ -213,12 +240,12 @@ struct ScopedRemovalBulkActionBar: View {
             )
         }
         Button {
-            showingAddToQueue = true
+            if !works.isEmpty { showingAddToQueue = true }
         } label: {
             Label("Add to Queue", systemImage: "list.bullet.rectangle")
         }
         Button {
-            showingAddToCollection = true
+            if !works.isEmpty { showingAddToCollection = true }
         } label: {
             Label("Add to Collection", systemImage: "square.stack")
         }
@@ -234,21 +261,15 @@ struct ScopedRemovalBulkActionBar: View {
     }
 
     private func startMove() {
-        membershipBeforeMove = totalQueueMemberships
+        guard !works.isEmpty else { return }
         showingMoveToQueue = true
-    }
-
-    private var totalQueueMemberships: Int {
-        selectedWorks.reduce(0) { total, work in
-            total + work.queueMemberships.filter { !$0.isPendingDeletion }.count
-        }
     }
 
     /// Works whose EPUB is gone — the only ones a download can do anything for.
     /// Re-fetching a work that already has one would reset its reading position
     /// for no gain.
     private var missingCopies: [SavedWork] {
-        selectedWorks.filter { !WorkReaderPreparation.hasReadableEPUB(for: $0) }
+        works.filter { !WorkReaderPreparation.hasReadableEPUB(for: $0) }
     }
 
     /// Sequential, not concurrent: this is the same AO3 endpoint per work, and a
@@ -256,17 +277,19 @@ struct ScopedRemovalBulkActionBar: View {
     /// app rate-limited. A failure on one work does not stop the rest — the work
     /// simply still has no copy, which is the state it was already in.
     private func bulkDownload() async {
+        guard !isDownloading else { return }
         isDownloading = true
         defer { isDownloading = false }
         for work in missingCopies {
-            try? await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context)
+            guard allows(work) else { continue }
+            try? await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context, allowsWork: allows)
         }
     }
 
     private func bulkFavorite() {
         let shouldFavorite = !allFavorited
         let now = Date()
-        for work in selectedWorks {
+        for work in works {
             work.isFavorite = shouldFavorite
             work.markModified(now)
         }
@@ -274,34 +297,37 @@ struct ScopedRemovalBulkActionBar: View {
     }
 
     private func bulkToggleSavedForLater() {
+        guard !works.isEmpty else { return }
         let shouldSave = !allSavedForLater
         if shouldSave {
-            for work in selectedWorks {
-                guard !work.isInSavedForLaterQueue else { continue }
-                Task { @MainActor in
+            let targets = works
+            Task { @MainActor in
+                for work in targets {
+                    guard allows(work), !work.isInSavedForLaterQueue else { continue }
                     _ = await ReadingQueueService.addToSavedForLater(
                         work,
                         state: .new,
                         origin: ReadingQueueMembershipOrigin(kind: .manual),
-                        in: context
+                        in: context,
+                        allowsPreservation: allows
                     )
                 }
             }
         } else {
-            let queued = selectedWorks.filter(\.isInSavedForLaterQueue)
+            let queued = works.filter(\.isInSavedForLaterQueue)
             let outcome = WorkActionUndo.removeFromQueue(
                 queued,
                 from: ReadingQueueService.ensureSavedForLaterQueue(in: context),
                 deleteIfQueueOnly: true,
                 in: context
             )
-            toastCenter?.show(outcome, in: context)
+            toastCenter?.show(outcome, in: context, allowsUndo: { queued.allSatisfy(allows) })
         }
     }
 
     private func bulkToggleFinished() {
         let shouldFinish = !allFinished
-        for work in selectedWorks {
+        for work in works {
             if shouldFinish {
                 WorkLifecycle.markFinished(work, in: context)
             } else {

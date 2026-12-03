@@ -65,7 +65,9 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         switch self {
         case .home, .homeReadingNow, .newChapters, .library, .readingNow, .finished, .downloaded, .wantToRead,
              .history, .favorites, .recentlyDeleted, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
-             .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights: false
+             .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights,
+             // T-612: the reorder sheet lists only works that can be acted on; a covered one keeps its slot unlisted.
+             .collectionReorder: false
         default: true
         }
     }

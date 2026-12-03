@@ -6,6 +6,7 @@ import SwiftUI
 /// by a queue or collection names its keeper instead of offering to remove it.
 struct WorkDownloadButton: View {
     let work: SavedWork
+    var allowsAction: () -> Bool = { true }
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
 
@@ -13,9 +14,17 @@ struct WorkDownloadButton: View {
         if let action = WorkDownload.action(for: work) {
             let label = WorkDownload.label(action)
             Button {
+                guard work.modelContext != nil, !work.isPendingDeletion, allowsAction() else { return }
                 Haptics.selection()
                 // Through the queue, so the download banner shows it — and a failure.
-                Task { try? await WorkDownload.perform(action, on: work, in: context, queue: downloadQueue) }
+                Task {
+                    guard work.modelContext != nil, !work.isPendingDeletion else { return }
+                    try? await WorkDownload.perform(
+                        action, on: work, in: context, queue: downloadQueue, allowsWork: {
+                            $0.modelContext != nil && !$0.isPendingDeletion && allowsAction()
+                        }
+                    )
+                }
             } label: {
                 Label(label.title, systemImage: label.systemImage)
             }
@@ -37,15 +46,17 @@ extension WorkDownload.Action {
 /// 1ah, 1ai and 1aj draw first ("Queue").
 struct SaveForLaterButton: View {
     let work: SavedWork
+    var allowsAction: () -> Bool = { true }
     @Environment(\.modelContext) private var context
     @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
 
     var body: some View {
         let label = WorkActionLabels.savedForLater(isQueued: work.isInSavedForLaterQueue)
         Button {
+            guard allowsAction() else { return }
             Haptics.selection()
-            let outcome = ReadingQueueService.toggleSavedForLater(work, in: context)
-            toastCenter?.show(outcome, in: context)
+            let outcome = ReadingQueueService.toggleSavedForLater(work, in: context, allowsWork: { _ in allowsAction() })
+            toastCenter?.show(outcome, in: context, allowsUndo: { work.modelContext != nil && allowsAction() })
         } label: {
             Label(label.title, systemImage: label.systemImage)
         }

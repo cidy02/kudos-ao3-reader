@@ -297,6 +297,7 @@ struct SearchUprightLocalResultsView: View {
     let onSearchFandom: (String) -> Void
 
     @Environment(AppRouter.self) private var router
+    private var privacy = WorkPresentationPrivacy()
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.accentFill) private var accentFill
     @State private var pendingDelete: PendingLibraryDelete?
@@ -377,7 +378,7 @@ struct SearchUprightLocalResultsView: View {
     }
 
     private func localWorkCell(_ work: SavedWork) -> some View {
-        let isSelected = selection.contains(work.id)
+        let isSelected = allowsSelection(work) && selection.contains(work.id)
         let queueRemoval: ScopedRemoval? = work.isQueueOnlyWork
             ? ScopedRemoval(title: "Remove from Queues") {
                 pendingRemoval = PendingLibraryRemoval(work: work, fromHistory: false)
@@ -385,7 +386,7 @@ struct SearchUprightLocalResultsView: View {
             : nil
         return SensitiveWorkRow(
             work: work,
-            onSelect: isSelecting ? nil : { isSelecting = true; selection = [work.id] },
+            onSelect: isSelecting ? nil : { select(work) },
             isSelecting: isSelecting,
             isSelected: isSelected,
             onToggleSelection: isSelecting ? { toggle(work) } : nil,
@@ -399,7 +400,18 @@ struct SearchUprightLocalResultsView: View {
         )
     }
 
+    private func allowsSelection(_ work: SavedWork) -> Bool {
+        privacy.allows(.work(CanonicalWork(local: work, remote: nil)))
+    }
+
+    private func select(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
+        isSelecting = true
+        selection = [work.id]
+    }
+
     private func toggle(_ work: SavedWork) {
+        guard allowsSelection(work) else { return }
         if selection.contains(work.id) {
             selection.remove(work.id)
         } else {
