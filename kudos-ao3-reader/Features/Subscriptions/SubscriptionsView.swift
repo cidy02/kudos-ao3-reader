@@ -56,6 +56,7 @@ struct SubscriptionsView: View {
     @State private var isScreenVisible = false
     @State private var hostTab: AppTab?
     @State private var tagCheckTask: Task<Void, Never>?
+    @State private var worksPagingTask: Task<Void, Never>?
 
     /// Home opens Following when it showed followed works rather than updates, and
     /// its Tags when followed tags were all it had.
@@ -63,7 +64,6 @@ struct SubscriptionsView: View {
         _selectedTab = State(initialValue: initialTab)
         _followingKind = State(initialValue: initialKind)
     }
-    @State private var works: [AO3WorkSummary] = []
     /// Session-only. Not stored: a new visit loads the AO3 page again.
     @State private var unfollowed = Set<Int>()
     @State private var followed = FollowedListPages()
@@ -73,6 +73,8 @@ struct SubscriptionsView: View {
     /// if this load fails, and so a failure is an error rather than an empty group.
     @State private var listsPhase = Phase.idle
     @State private var reloadToken = 0
+    @State private var worksLoadedFor: LoadKey?
+    @State private var worksRevision = 0
     /// The session whose series and author pages are loaded, so a pill switch keeps them.
     @State private var listsLoadedFor: String?
     /// `AO3SubscriptionWrites.revision` when the lists last loaded.
@@ -98,6 +100,8 @@ struct SubscriptionsView: View {
     private var followedListsKey: String { "\(followedListsSession)|\(wantsFollowedLists)" }
 
     private var wantsFollowedLists: Bool { selectedTab == .following && followingKind != .tags }
+
+    private var showsFollowedWorks: Bool { selectedTab == .following && followingKind == .works }
 
     private var isTagCheckActive: Bool {
         isScreenVisible && scenePhase == .active && (hostTab == nil || router.selection == hostTab)
@@ -144,11 +148,7 @@ struct SubscriptionsView: View {
     private func kindTitle(_ kind: FollowingKind) -> String {
         let count: String? = switch kind {
         case .works:
-            AO3AccountListCountsCache.shared.count(
-                for: .subscriptions,
-                authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
-            // After an Unfollow here the cached count is stale: show none until AO3 says.
-            ).flatMap { unfollowed.isEmpty ? $0.displayText : nil }
+            followedWorksCount
         case .series:
             listsPhase == .loaded
                 ? SubscriptionsBoardCopy.pagedCount(followed.series.count, more: followed.seriesPage < followed.seriesTotal)
@@ -161,6 +161,27 @@ struct SubscriptionsView: View {
             followedTags.isEmpty ? nil : followedTags.count.formatted()
         }
         return SubscriptionsBoardCopy.kindTitle(kind.rawValue, count: count)
+    }
+
+    private var followedWorksCount: String? {
+        // After an Unfollow here the cached count is stale.
+        guard unfollowed.isEmpty else { return nil }
+        if worksLoadedFor == loadKey, !followed.worksHasMore {
+            return followed.works.count.formatted()
+        }
+        return AO3AccountListCountsCache.shared.count(
+            for: .subscriptions,
+            authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
+        )?.displayText
+    }
+
+    static func managementURL(username: String?) -> URL? {
+        guard let username, let url = AO3Client.subscriptionsURL(username: username, page: 1),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return nil }
+        // Send the reader to the whole AO3 index, including series and authors.
+        components.query = nil
+        return components.url
     }
 
     private func pill(_ label: String, isSelected: Bool, select: @escaping () -> Void) -> some View {
@@ -266,6 +287,13 @@ struct SubscriptionsView: View {
                         } label: {
                             Label("All AO3 subscriptions", systemImage: "list.bullet")
                         }
+                        if auth.isLoggedIn, let url = Self.managementURL(username: auth.username) {
+                            Button {
+                                router.open(url)
+                            } label: {
+                                Label("Manage on AO3", systemImage: "safari")
+                            }
+                        }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
                     }
@@ -275,6 +303,7 @@ struct SubscriptionsView: View {
                 if hostTab == nil { hostTab = router.selection }
                 // Back from a page that subscribed or unsubscribed: the lists load again.
                 // Plain navigation and pill switches keep their loaded pages.
+                if worksLoadedFor != nil, worksRevision != AO3SubscriptionWrites.revision { reloadToken += 1 }
                 if listsRevision != AO3SubscriptionWrites.revision { listsLoadedFor = nil }
                 isScreenVisible = true
                 startTagCheckIfNeeded()
@@ -282,13 +311,19 @@ struct SubscriptionsView: View {
             .onDisappear {
                 isScreenVisible = false
                 cancelTagCheck()
+                worksPagingTask?.cancel()
             }
+            .onChange(of: showsFollowedWorks) { _, showsWorks in
+                if !showsWorks { worksPagingTask?.cancel() }
+            }
+            .onChange(of: followedListsSession) { _, _ in worksPagingTask?.cancel() }
             .onChange(of: router.selection) { _, _ in
                 if isTagCheckActive {
                     startTagCheckIfNeeded()
                 } else {
                     cancelTagCheck()
                 }
+                if router.selection != hostTab { worksPagingTask?.cancel() }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active, isTagCheckActive {
@@ -296,10 +331,14 @@ struct SubscriptionsView: View {
                 } else {
                     cancelTagCheck()
                 }
+                if newPhase != .active { worksPagingTask?.cancel() }
             }
             .task(id: loadKey) {
                 guard auth.isLoggedIn else {
-                    works = []
+                    worksPagingTask?.cancel()
+                    followed.replaceWorks(with: nil)
+                    worksLoadedFor = nil
+                    unfollowed = []
                     followed.series = []
                     followed.authors = []
                     listsLoadedFor = nil
@@ -307,12 +346,15 @@ struct SubscriptionsView: View {
                     listsPhase = .idle
                     return
                 }
+                guard worksLoadedFor != loadKey else { return }
+                worksPagingTask?.cancel()
                 await loadFollowing()
             }
             .task(id: followedListsKey) {
                 guard wantsFollowedLists, auth.isLoggedIn, listsLoadedFor != followedListsSession else { return }
                 await loadFollowedLists()
             }
+            .waitingTagUpdateNavigation { tagUpdates.markSeen(tagID: $0) }
             .sheet(isPresented: $showingLogin) { AO3LoginView() }
             .alert(
                 "AO3",
@@ -388,8 +430,7 @@ struct SubscriptionsView: View {
                 showsEmptyState: false,
                 mailSince: mailDriver.since,
                 unverifiedCount: mailDriver.unverifiedCount,
-                refreshError: mailDriver.errorMessage,
-                onOpenTagUpdate: { tagUpdates.markSeen(tagID: $0) }
+                refreshError: mailDriver.errorMessage
             )
             .task { await mailDriver.refreshIfNeeded() }
             .refreshable {
@@ -420,15 +461,13 @@ struct SubscriptionsView: View {
                 // Only when every row shown is this run's own: the note describes the
                 // alphabetical prefix a first look has reached, not older snapshots.
                 alphabeticalNote: showsAlphabeticalNote ? SubscriptionScanCopy.alphabeticalHonesty : nil,
-                onCheck: canStartScan ? { startScan() } : nil,
-                onOpenTagUpdate: { tagUpdates.markSeen(tagID: $0) }
+                onCheck: canStartScan ? { startScan() } : nil
             )
             .refreshable { await refreshFollowedTags() }
         } else if !localTagUpdates.isEmpty || !followedTags.isEmpty {
             WaitingListView(
                 updates: localTagUpdates,
-                showsEmptyState: true,
-                onOpenTagUpdate: { tagUpdates.markSeen(tagID: $0) }
+                showsEmptyState: true
             )
             .refreshable { await refreshFollowedTags() }
         } else {
@@ -525,7 +564,12 @@ struct SubscriptionsView: View {
                 subscriptionFailure(message)
             case .loaded:
                 switch scope {
-                case .works, .tidyUp: followedWorksList(scope: scope)
+                case .works, .tidyUp:
+                    if worksLoadedFor == loadKey {
+                        followedWorksList(scope: scope)
+                    } else {
+                        followingSkeleton(scope: scope)
+                    }
                 case .series, .authors: followedLists(scope: scope)
                 }
             }
@@ -538,12 +582,17 @@ struct SubscriptionsView: View {
 
     private func followedWorksList(scope: FollowingListView.Scope) -> some View {
         FollowingListView(
-            works: works.map { scan.applying($0) },
+            works: followed.works.map { scan.applying($0) },
             deletedIDs: scan.goneWorkIDs,
             snapshots: snapshotsByWork,
             scope: scope,
-            sourceNote: worksSourceNote,
-            unfollowed: $unfollowed
+            sourceNote: scope == .tidyUp && followed.worksHasMore
+                ? "Tidy up includes works loaded so far. Load more in Following to include more works."
+                : nil,
+            unfollowed: $unfollowed,
+            worksHasMore: followed.worksHasMore,
+            isLoadingMoreWorks: followed.loadingMoreWorks,
+            onLoadMoreWorks: startLoadingMoreWorks
         )
     }
 
@@ -601,11 +650,6 @@ struct SubscriptionsView: View {
         .skeletonLoadingContainer()
     }
 
-    private var worksSourceNote: String {
-        "Showing the first AO3 page here. Use More → All AO3 subscriptions "
-            + "to browse every page."
-    }
-
     private func subscriptionFailure(_ message: String) -> some View {
         ContentUnavailableView {
             Label("Couldn't load subscriptions", systemImage: "exclamationmark.triangle")
@@ -621,15 +665,16 @@ struct SubscriptionsView: View {
         // A response from an earlier login must not land here or expire a newer one.
         let expectedSessionGeneration = auth.sessionGeneration
         do {
-            // shortcut: load one AO3 page here, use the existing paged list when more pages are needed
-            let loaded = try await auth.accountSubscriptions()
+            let loaded = try await auth.accountSubscriptionIndex(type: .works, page: 1)
             guard !Task.isCancelled, auth.sessionGeneration == expectedSessionGeneration else {
                 // Not this session's answer. Still signed in (Verify Session moved the
                 // session on): nothing else would ask again, as on Home (audit A20-6).
                 if !Task.isCancelled, auth.isLoggedIn { await loadFollowing() }
                 return
             }
-            works = loaded
+            followed.replaceWorks(with: loaded)
+            worksLoadedFor = loadKey
+            worksRevision = AO3SubscriptionWrites.revision
             phase = .loaded
         } catch is CancellationError {
             return
@@ -638,7 +683,7 @@ struct SubscriptionsView: View {
                 if !Task.isCancelled, auth.isLoggedIn { await loadFollowing() }
                 return
             }
-            works = []
+            followed.replaceWorks(with: nil)
             phase = .idle
         } catch {
             phase = .failed(UserFacingError.message(for: error))
@@ -686,23 +731,33 @@ struct SubscriptionsView: View {
         }
     }
 
-    /// The button's task is unstructured, so it is not cancelled when the account
-    /// changes. The scope is taken before the request and the page is dropped
-    /// when it no longer matches.
+    private func startLoadingMoreWorks() {
+        guard showsFollowedWorks, isScreenVisible, scenePhase == .active,
+              auth.isLoggedIn, worksLoadedFor == loadKey, followed.worksHasMore,
+              worksPagingTask == nil else { return }
+        let scope = followedListsSession
+        worksPagingTask = Task {
+            defer { worksPagingTask = nil }
+            guard !Task.isCancelled, followedListsSession == scope else { return }
+            await loadMore(.works)
+        }
+    }
+
+    /// The page is dropped if its session or reload scope changed while in flight.
     private func loadMore(_ kind: AO3SubscriptionListType) async {
         let expectedSessionGeneration = auth.sessionGeneration
+        let expectedScope = followedListsSession
         do {
-            // The session-scoped key: a re-verified session must not take an older page.
-            try await followed.loadMore(kind, scope: {
-                AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
-            }) { page in
+            try await followed.loadMore(kind, scope: { followedListsSession }) { page in
                 try await auth.accountSubscriptionIndex(type: kind, page: page)
             }
         } catch is CancellationError {
             return
         } catch AO3Error.authenticationRequired {
+            guard !Task.isCancelled, followedListsSession == expectedScope else { return }
             await auth.sessionDidExpire(expectedGeneration: expectedSessionGeneration)
         } catch {
+            guard !Task.isCancelled, followedListsSession == expectedScope else { return }
             listsMoreError = UserFacingError.message(for: error)
         }
     }
