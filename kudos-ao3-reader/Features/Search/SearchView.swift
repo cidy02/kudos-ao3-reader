@@ -165,7 +165,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @State var isSelectingLocal = false
     @State var localSelection: Set<UUID> = []
     @State var isLibraryExpanded = false
-    @State var pendingDelete: SavedWork?
+    @State var pendingDelete: PendingLibraryDelete?
     @State var pendingRemoval: PendingLibraryRemoval?
 
     enum Phase: Equatable {

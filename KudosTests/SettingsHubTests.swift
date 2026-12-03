@@ -31,7 +31,7 @@ struct SettingsHubTests {
     }
 
     /// Every page is one hub row exactly once — except Privacy and local data
-    /// (1ac), the pre-hub deep link, which the Privacy and About pages push.
+    /// (1ac), the pre-hub deep link, which the Privacy page pushes.
     @Test func everyPageIsOneHubRowExceptThePreHubDeepLink() {
         let rows = SettingsRoute.hubGroups.flatMap(\.routes)
         #expect(Set(rows).count == rows.count)
@@ -61,7 +61,7 @@ struct SettingsHubTests {
             .importFiles: "SettingsImportPage", // EPUB / document import
             .account: "SettingsAccountPage", // signed-in row, log in / out
             .privacySettings: "SettingsPrivacyPage", // mature content, → Privacy and local data
-            .about: "SettingsAboutPage", // version, About Kudos, bug report, source
+            .about: "AboutView", // icon/version, What's New, Help & Feedback, bug report, licences
             .privacy: "PrivacyDataView" // 1ac, the pre-hub deep link
         ]
         #if os(iOS)
@@ -79,7 +79,9 @@ struct SettingsHubTests {
         while !queue.isEmpty {
             let value = queue.removeFirst()
             let name = String(describing: type(of: value))
-            if (name.hasPrefix("Settings") && name.hasSuffix("Page")) || name == "PrivacyDataView" {
+            if (name.hasPrefix("Settings") && name.hasSuffix("Page"))
+                || name == "PrivacyDataView"
+                || name == "AboutView" {
                 return name
             }
             queue += Mirror(reflecting: value).children.map(\.value)

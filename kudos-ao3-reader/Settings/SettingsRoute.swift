@@ -18,7 +18,7 @@ enum SettingsRoute: Hashable, CaseIterable {
     // About
     case about
     /// Privacy and local data (1ac). The one route that predates the hub; it is
-    /// pushed from the Privacy and About pages rather than from a hub row.
+    /// pushed from the Privacy page rather than from a hub row.
     case privacy
 
     /// The hub row's label (board `Settings`).

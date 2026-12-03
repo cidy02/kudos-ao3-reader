@@ -18,6 +18,7 @@ struct StudioPostChapterSheet: View {
     @Binding var content: String
     var openTKCount: Int = 0
     var openNoteCount: Int = 0
+    var onPersistLocalCopy: (() async -> Bool)?
     var onCompleted: (_ isDraft: Bool) -> Void = { _ in }
 
     @Environment(\.dismiss) var dismiss

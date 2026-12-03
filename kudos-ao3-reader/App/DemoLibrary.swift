@@ -819,7 +819,7 @@ enum DebugShots {
         ("pairing", DebugShot(route: "acct:settings:syncFolder", sheets: ["pairing"])),
         ("revokedevice", DebugShot(route: "acct:settings:syncFolder", sheets: ["revokedevice"])),
         ("backupimport", DebugShot(route: "acct:settings:backup", sheets: ["backupimport"])),
-        ("aboutkudos", DebugShot(route: "acct:settings:about", sheets: ["aboutkudos"])),
+        ("aboutkudos", DebugShot(route: "acct:settings:about")),
         ("libfilter", DebugShot(route: "library", sheets: ["libfilter"])),
         ("libselect", DebugShot(route: "section:readingNow", sheets: ["libselect"])),
         ("remoteselect", DebugShot(route: "tagsearch:Star Wars", sheets: ["remoteselect"])),
