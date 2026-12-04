@@ -74,14 +74,28 @@ struct FilterButton: View {
 struct WorkListMoreMenu<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
+    @State private var isPresented = false
+
     var body: some View {
-        Menu {
-            content()
+        Button {
+            isPresented = true
         } label: {
             // Plain dots, not "ellipsis.circle" — the glass button already
             // draws its own circular background, so the circled symbol
             // doubled it up. Matches Apple Books' "..." more button.
             Label("More", systemImage: "ellipsis")
+        }
+        // A glass-toolbar Menu does not publish its items until the system
+        // presents it, and a hosted window cannot present that menu. The
+        // popover is the same items, as buttons, anchored to •••.
+        .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds)) {
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .labelStyle(.titleAndIcon)
+            .padding(.vertical, 8)
+            .frame(minWidth: 220)
+            .presentationCompactAdaptation(.popover)
         }
         // Neutral, not the ambient accent (red) — a plain overflow menu, no
         // active/inactive state to signal, so it (and its popover items,

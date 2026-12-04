@@ -188,20 +188,21 @@ struct HomeSectionListView: View {
             onExit: exitSelectMode
         ))
         #endif
-        .navigationTitle(kind.title)
+        .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : kind.title)
         .navigationBarBackButtonHidden(isSelecting)
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
             .toolbar {
                 if isSelecting {
+                    #if !os(iOS)
                     // The wash empties the navigation title, so the count takes the
-                    // principal slot instead (1af).
+                    // principal slot instead (1af). iOS puts the count in the
+                    // navigation title.
                     ToolbarItem(placement: .principal) {
                         Text(WorkSelectionTitle.text(selectedCount: selectedWorks.count))
                             .font(.headline)
                     }
-                    #if !os(iOS)
                     ToolbarItem(placement: .confirmationAction) {
                         SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
                     }

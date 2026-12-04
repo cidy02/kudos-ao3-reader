@@ -116,7 +116,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     }
 
     private var selectedWorks: [SavedWork] {
-        selectableWorks.filter { selection.contains($0.id) }
+        // Reading Now and New Chapters can list the same work. The count and
+        // the bulk actions are works, not rows.
+        unique(selectableWorks.filter { selection.contains($0.id) })
     }
 
     private func allowsSelection(_ work: SavedWork) -> Bool {
@@ -319,9 +321,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             }
             .padding(.trailing, isShowingAccountInspector ? (accountInspectorGeometry?.foldHalfWidth ?? 0) : 0)
             .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
-            .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Home")
             #if os(iOS)
-                .toolbarTitleDisplayMode(isSelecting ? .inline : .inlineLarge)
+                // Inline titles are not drawn on this root, so the count stays
+                // the large title. Switching to inline left the bar blank.
+                .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Home")
+                .toolbarTitleDisplayMode(.inlineLarge)
+            #else
+                .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Home")
             #endif
                 .duoVerticalCompressionPrefersTabBar(duoLayout.hasVerticalBar)
                 .navigationDestination(for: SavedWork.self) { HomeWorkDestination(work: $0) }

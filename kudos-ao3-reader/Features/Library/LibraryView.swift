@@ -175,11 +175,13 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                 selection.formIntersection(ids)
             }
-            .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
             #if os(iOS)
-                // Large title while browsing. While selecting, the count is the inline title
-                // so it stays once the large title scrolls away.
-                .toolbarTitleDisplayMode(isSelecting ? .inline : .inlineLarge)
+                // Inline titles are not drawn on this root, so the count stays
+                // the large title. Switching to inline left the bar blank.
+                .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
+                .toolbarTitleDisplayMode(.inlineLarge)
+            #else
+                .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
             #endif
                 .duoVerticalCompressionPrefersTabBar(duoLayout.hasVerticalBar)
                 .navigationDestination(for: SavedWork.self) { WorkDetailView(work: $0) }

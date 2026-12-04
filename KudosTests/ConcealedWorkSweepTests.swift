@@ -410,13 +410,13 @@ struct ConcealedWorkSweepTests {
         fixture.reveal()
 
         let page: AnyView = switch screen {
-        case .library: AnyView(LibraryView(initiallySelecting: true))
-        case .home: AnyView(HomeView(initiallySelecting: true))
+        case .library: AnyView(LibraryView())
+        case .home: AnyView(HomeView())
         default: AnyView(NavigationStack(path: .constant([true])) {
             Text("Home Dashboard")
                 .navigationTitle("Home Dashboard")
                 .navigationDestination(for: Bool.self) { _ in
-                    HomeSectionListView(kind: .recentlyUpdated, initialSelecting: true)
+                    HomeSectionListView(kind: .recentlyUpdated)
                 }
         })
         }
@@ -425,6 +425,7 @@ struct ConcealedWorkSweepTests {
         let host = try SweepWindow(root: root)
         defer { host.close() }
 
+        try await host.performMenuItem("Select", in: "More")
         let selectAll = try await host.activate("Select All")
         try #require(selectAll)
         let selected = try await host.read(until: "2 Selected", alsoContaining: "Deselect All", attempts: 12)
@@ -445,7 +446,8 @@ struct ConcealedWorkSweepTests {
         let confirmation = try await host.read(until: "Delete 2 works?", attempts: 12)
         #expect(confirmation.contains("Delete 2 works?"))
         let cancelled = try await host.activate("Cancel")
-        try #require(cancelled)
+        let cancelDebug = try host.activationDebug("Cancel")
+        try #require(cancelled, "Cancel was not pressed. \(cancelDebug)")
         try await host.waitForSheetDepth(0)
 
         let export = try #require(selectedActions[.export])
@@ -823,6 +825,8 @@ private struct SweepSurface {
     var labels: Set<String> = []
     var paint: Set<String> = []
     var buttons: [String: [NSObject]] = [:]
+    var named: [String: [NSObject]] = [:]
+    var customActions: [UIAccessibilityCustomAction] = []
     var traits: [String: UIAccessibilityTraits] = [:]
     var values: [String: String] = [:]
     var sheetDepth = 0
@@ -919,14 +923,19 @@ private struct SweepSurface {
             $0.accessibilityTraitsBlock
         }?() ?? object.accessibilityTraits
         if let title = label ?? attributedLabel?.string {
+            named[title, default: []].append(object)
             self.traits[title, default: []].formUnion(traits)
             if let spokenValue = value ?? attributedValue?.string { values[title] = spokenValue }
             if !traits.intersection([.button, .toggleButton]).isEmpty, !traits.contains(.notEnabled) {
                 buttons[title, default: []].append(object)
             }
         }
-        for action in object.accessibilityCustomActions ?? [] {
+        let blockActions = object.axBlock(Selector(("accessibilityCustomActionsBlock"))) {
+            $0.accessibilityCustomActionsBlock
+        }?() ?? []
+        for action in blockActions.isEmpty ? (object.accessibilityCustomActions ?? []) : blockActions {
             accessibility.insert(action.name)
+            customActions.append(action)
         }
         if let provider = object as? AXCustomContentProvider {
             let content = (provider.accessibilityCustomContentBlock ?? nil)?()
@@ -937,6 +946,7 @@ private struct SweepSurface {
             }
         }
     }
+
 }
 
 /// Keeps a hosted window at the size a test asked for. A scene window otherwise
@@ -994,33 +1004,233 @@ private final class SweepWindow {
     func activate(_ title: String) async throws -> Bool {
         for attempt in 0..<9 {
             try await Task.sleep(for: .milliseconds(40))
-            guard let presentation = try frontPresentation() else { continue }
-            let view = presentation.view
-            var surface = SweepSurface()
-            collectAccessibility(in: presentation, into: &surface)
-            let matching = surface.buttons.filter { label, _ in
-                label.caseInsensitiveCompare(title) == .orderedSame
-            }
-            for button in matching.values.joined() {
-                let activate = button.axBlock(Selector(("accessibilityActivateBlock"))) {
-                    $0.accessibilityActivateBlock
-                }
-                if activate?() ?? button.accessibilityActivate() { return true }
-                if let toggle = button as? UISwitch, toggle.isEnabled {
-                    toggle.setOn(!toggle.isOn, animated: false)
-                    toggle.sendActions(for: .valueChanged)
-                    return true
-                }
-                if let control = button as? UIControl, control.isEnabled,
-                   control.allControlEvents.contains(.primaryActionTriggered) {
-                    control.sendActions(for: .primaryActionTriggered)
-                    return true
-                }
-            }
-            if attempt > 0 { scrollDown(in: view) }
+            if try press(title, includeOtherWindows: attempt > 2) { return true }
+            if attempt > 0, let presentation = try frontPresentation() { scrollDown(in: presentation.view) }
         }
         return false
     }
+
+    /// Opens the ••• popover and runs one of its items.
+    func performMenuItem(_ title: String, in menuTitle: String) async throws {
+        for _ in 0..<16 {
+            try await Task.sleep(for: .milliseconds(50))
+            _ = try press(menuTitle, includeOtherWindows: true)
+            if try press(title, includeOtherWindows: true) { return }
+        }
+        let debug = try activationDebug(title)
+        try #require(Bool(false), "\(menuTitle) did not offer \(title). \(debug)")
+    }
+
+
+    /// A touch on the alert action view. accessibilityActivate does not run it.
+    private func synthesizeTap(on view: UIView) -> String {
+        guard let window = view.window else { return "no window" }
+        let touch = UITouch()
+        func setInt(_ name: String, _ value: Int) -> String? {
+            let selector = Selector((name))
+            guard let method = class_getInstanceMethod(object_getClass(touch), selector),
+                  method_getNumberOfArguments(method) == 3 else { return "missing \(name)" }
+            typealias SetInt = @convention(c) (AnyObject, Selector, Int) -> Void
+            unsafeBitCast(method_getImplementation(method), to: SetInt.self)(touch, selector, value)
+            return nil
+        }
+        if let problem = setInt("setPhase:", UITouch.Phase.began.rawValue) { return problem }
+        if let problem = setInt("setTapCount:", 1) { return problem }
+        let timestamp = Selector(("setTimestamp:"))
+        if let method = class_getInstanceMethod(object_getClass(touch), timestamp),
+           method_getNumberOfArguments(method) == 3 {
+            typealias SetTime = @convention(c) (AnyObject, Selector, Double) -> Void
+            unsafeBitCast(method_getImplementation(method), to: SetTime.self)(
+                touch, timestamp, ProcessInfo.processInfo.systemUptime
+            )
+        }
+        for (name, object) in [("setWindow:", window), ("setView:", view)] {
+            let selector = Selector((name))
+            guard touch.responds(to: selector) else { return "missing \(name)" }
+            _ = touch.perform(selector, with: object)
+        }
+        let point = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let location = Selector(("_setLocationInWindow:resetPrevious:"))
+        guard let locationMethod = class_getInstanceMethod(object_getClass(touch), location),
+              method_getNumberOfArguments(locationMethod) == 4,
+              let locationEncoding = method_getTypeEncoding(locationMethod).map({ String(cString: $0) }),
+              locationEncoding.contains("CGPoint") else { return "missing location setter" }
+        typealias SetLocation = @convention(c) (AnyObject, Selector, CGPoint, Bool) -> Void
+        unsafeBitCast(method_getImplementation(locationMethod), to: SetLocation.self)(touch, location, point, true)
+
+        let eventSelector = Selector(("_touchesEvent"))
+        guard UIApplication.shared.responds(to: eventSelector),
+              let event = UIApplication.shared.perform(eventSelector)?.takeUnretainedValue() as? UIEvent else {
+            return "no touches event"
+        }
+        let add = Selector(("_addTouch:forDelayedDelivery:"))
+        guard let addMethod = class_getInstanceMethod(object_getClass(event), add),
+              method_getNumberOfArguments(addMethod) == 4 else { return "missing addTouch" }
+        typealias AddTouch = @convention(c) (AnyObject, Selector, AnyObject, Bool) -> Void
+        let addTouch = unsafeBitCast(method_getImplementation(addMethod), to: AddTouch.self)
+        addTouch(event, add, touch, false)
+        UIApplication.shared.sendEvent(event)
+        // Gesture recognizers see the touch on the run loop, not inside sendEvent.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        if let problem = setInt("setPhase:", UITouch.Phase.ended.rawValue) { return problem }
+        addTouch(event, add, touch, false)
+        UIApplication.shared.sendEvent(event)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let clear = Selector(("_clearTouches"))
+        if event.responds(to: clear) { _ = event.perform(clear) }
+        return "sent \(point)"
+    }
+
+
+    func activationDebug(_ title: String) throws -> String {
+        guard let presentation = try frontPresentation() else { return "no presentation" }
+        var surface = SweepSurface()
+        collectAccessibility(in: presentation, into: &surface)
+        let buttons = surface.buttons.keys.sorted().joined(separator: ", ")
+        let named = surface.named.keys.filter {
+            $0.localizedCaseInsensitiveContains(title) || $0.localizedCaseInsensitiveContains("delete")
+        }.sorted().joined(separator: ", ")
+        let actions = surface.customActions.map(\.name).sorted().joined(separator: ", ")
+        let controls = controlDescriptions(titled: title, in: presentation.view).joined(separator: ", ")
+        let types = surface.buttons[title]?.map { String(describing: type(of: $0)) }.joined(separator: ", ") ?? ""
+        let chain = labelAncestorChain(titled: title, in: presentation.view)
+        return "buttons [\(buttons)] named [\(named)] actions [\(actions)] controls [\(controls)] types [\(types)] chain [\(chain)]"
+    }
+
+    private func press(_ title: String, includeOtherWindows: Bool) throws -> Bool {
+        if try press(title, in: frontPresentation()) { return true }
+        guard includeOtherWindows, let scene = window.windowScene else { return false }
+        for host in scene.windows where !host.isHidden {
+            host.layoutIfNeeded()
+            if pressControls(titled: title, in: host) { return true }
+            var surface = SweepSurface()
+            var visited: Set<ObjectIdentifier> = []
+            surface.visitAccessibility(host, visited: &visited)
+            if pressAccessibility(title, in: surface) { return true }
+        }
+        return false
+    }
+
+    private func press(_ title: String, in presentation: Presentation?) -> Bool {
+        guard let presentation else { return false }
+        if pressControls(titled: title, in: presentation.view) { return true }
+        if pressLabelAncestor(titled: title, in: presentation.view) { return true }
+        var surface = SweepSurface()
+        collectAccessibility(in: presentation, into: &surface)
+        return pressAccessibility(title, in: surface)
+    }
+
+    private func pressAccessibility(_ title: String, in surface: SweepSurface) -> Bool {
+        let matching = surface.buttons.filter { label, _ in
+            label.caseInsensitiveCompare(title) == .orderedSame
+        }
+        for button in matching.values.joined() where invokeAccessibility(button) { return true }
+        for action in surface.customActions where action.name.caseInsensitiveCompare(title) == .orderedSame {
+            if let handler = action.actionHandler, handler(action) { return true }
+        }
+        let named = surface.named.filter { label, _ in label.caseInsensitiveCompare(title) == .orderedSame }
+        for object in named.values.joined() where invokeAccessibility(object) { return true }
+        return false
+    }
+
+    private func invokeAccessibility(_ object: NSObject) -> Bool {
+        let activate = object.axBlock(Selector(("accessibilityActivateBlock"))) {
+            $0.accessibilityActivateBlock
+        }
+        if activate?() ?? object.accessibilityActivate() { return true }
+        guard let control = object as? UIControl, control.isEnabled else { return false }
+        if let toggle = control as? UISwitch {
+            toggle.setOn(!toggle.isOn, animated: false)
+            toggle.sendActions(for: .valueChanged)
+            return true
+        }
+        guard !control.allTargets.isEmpty else { return false }
+        if control.allControlEvents.contains(.primaryActionTriggered) {
+            control.sendActions(for: .primaryActionTriggered)
+        }
+        control.sendActions(for: .touchUpInside)
+        return true
+    }
+
+    private func pressControls(titled title: String, in view: UIView) -> Bool {
+        guard !view.isHidden, view.alpha > 0 else { return false }
+        if let button = view as? UIButton, button.isEnabled, buttonTitle(button, equals: title) {
+            if invokeAccessibility(button) { return true }
+            if button.showsMenuAsPrimaryAction || button.menu != nil { return false }
+            button.performPrimaryAction()
+            return button.allControlEvents.contains(.primaryActionTriggered)
+        }
+        return view.subviews.contains { pressControls(titled: title, in: $0) }
+    }
+
+    private func buttonTitle(_ button: UIButton, equals title: String) -> Bool {
+        let spoken = button.axBlock(Selector(("accessibilityLabelBlock"))) {
+            $0.accessibilityLabelBlock
+        }?()
+        return [button.currentTitle, button.title(for: .normal), button.accessibilityLabel, spoken].contains {
+            $0?.caseInsensitiveCompare(title) == .orderedSame
+        }
+    }
+
+    /// A confirmation-dialog button is a label. Its parent owns the action, and
+    /// that parent is not the accessibility element the walk activates.
+    private func pressLabelAncestor(titled title: String, in view: UIView) -> Bool {
+        guard !view.isHidden, view.alpha > 0 else { return false }
+        if let label = view as? UILabel, label.text?.caseInsensitiveCompare(title) == .orderedSame {
+            var node = label.superview
+            var hops = 0
+            while let current = node, hops < 6 {
+                if current.accessibilityActivate() { return true }
+                if let control = current as? UIControl, !control.allTargets.isEmpty {
+                    control.sendActions(for: .touchUpInside)
+                    return true
+                }
+                // The alert action view ignores accessibilityActivate. A touch on
+                // that view is what runs the button.
+                if String(describing: type(of: current)).contains("AlertControllerActionView"),
+                   synthesizeTap(on: current).hasPrefix("sent") {
+                    return true
+                }
+                node = current.superview
+                hops += 1
+            }
+        }
+        return view.subviews.contains { pressLabelAncestor(titled: title, in: $0) }
+    }
+
+    private func labelAncestorChain(titled title: String, in view: UIView) -> String {
+        guard !view.isHidden, view.alpha > 0 else { return "" }
+        if let label = view as? UILabel, label.text?.caseInsensitiveCompare(title) == .orderedSame {
+            var names: [String] = []
+            var node: UIView? = label
+            var hops = 0
+            while let current = node, hops < 6 {
+                names.append(String(describing: type(of: current)))
+                node = current.superview
+                hops += 1
+            }
+            return names.joined(separator: " > ")
+        }
+        for child in view.subviews {
+            let chain = labelAncestorChain(titled: title, in: child)
+            if !chain.isEmpty { return chain }
+        }
+        return ""
+    }
+
+    private func controlDescriptions(titled title: String, in view: UIView) -> [String] {
+        guard !view.isHidden, view.alpha > 0 else { return [] }
+        var found: [String] = []
+        if let button = view as? UIButton, buttonTitle(button, equals: title) {
+            found.append(String(describing: type(of: button)))
+        }
+        if let label = view as? UILabel, label.text?.caseInsensitiveCompare(title) == .orderedSame {
+            found.append("UILabel")
+        }
+        for child in view.subviews { found += controlDescriptions(titled: title, in: child) }
+        return found
+    }
+
 
     func enterText(_ text: String, in label: String) async throws {
         var field: UITextField?
@@ -1276,6 +1486,7 @@ private final class SweepWindow {
         return sameLine || wrapped
     }
 }
+
 
 /// A hosted unit test has no UI-test automation client. Enable the simulator's
 /// accessibility bridge before mounting SwiftUI, then restore its old setting

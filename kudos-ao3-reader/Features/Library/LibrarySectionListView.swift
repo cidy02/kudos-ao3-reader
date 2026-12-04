@@ -214,7 +214,7 @@ struct LibrarySectionListView: View {
     var body: some View {
         content
             .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())
-            .navigationTitle(kind.title)
+            .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : kind.title)
             .onChange(of: selectableItems.map(\.id), initial: true) { _, ids in
                 selection.formIntersection(ids)
             }
@@ -235,8 +235,10 @@ struct LibrarySectionListView: View {
             .navigationBarBackButtonHidden(isSelecting)
             .toolbar {
                 if isSelecting {
+                    #if !os(iOS)
                     // The wash empties the navigation title, so the count takes the
-                    // principal slot instead (1af).
+                    // principal slot instead (1af). iOS puts the count in the
+                    // navigation title, including the size cap this item keeps.
                     ToolbarItem(placement: .principal) {
                         Text(WorkSelectionTitle.text(selectedCount: selectedWorks.count))
                             .font(.headline)
@@ -245,7 +247,6 @@ struct LibrarySectionListView: View {
                             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .contentTransition(.numericText())
                     }
-                    #if !os(iOS)
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
                             exitSelectMode()
