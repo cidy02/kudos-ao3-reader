@@ -512,12 +512,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// takes over.
     @ViewBuilder
     private var content: some View {
-        if phase == .idle {
-            if localQuery.isEmpty {
-                idleScreen
-            } else {
-                localResultsList
-            }
+        if Self.showsBrowse(phase: phase, query: localQuery) {
+            idleScreen
+        } else if phase == .idle {
+            localResultsList
         } else if phase == .loading, results.isEmpty, !hasLibrarySections {
             // First load of an AO3 search without library matches: show the shape of the incoming results.
             AO3WorkRowSkeletonList(count: 7)
@@ -1022,6 +1020,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             .listRowInsets(EdgeInsets())
     }
 
+    static func showsBrowse(phase: Phase, query: String) -> Bool {
+        phase == .idle && query.isEmpty
+    }
+
     var showsLocalResults: Bool { phase == .idle && !localQuery.isEmpty }
 
     var selectableLocalWorks: [SavedWork] {
@@ -1159,13 +1161,36 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     // MARK: Filter sidebar
 
     private var filterPanel: some View {
-        let panelFilters = isFiltersDocked ? dockedDraftFilters : filters
+        let isDocked = isFiltersDocked
+        let panelFilters = isDocked ? dockedDraftFilters : filters
+        let actions = SearchFilterPanelActions(
+            isDocked: isDocked,
+            filters: $filters,
+            draft: $dockedDraftFilters,
+            showsDockedFilters: $showsDockedFilters,
+            results: $results,
+            phase: $phase,
+            loadedFilters: $loadedFilters,
+            requestedFilters: $requestedFilters,
+            resetHistory: {
+                resetRankTop100()
+                filterHistory.removeAll()
+            },
+            dismissClearedSearch: {
+                if isDocked {
+                    loadToken += 1
+                    loadTask?.cancel()
+                }
+                router.panel = .none
+            },
+            runSearch: { runSearch() }
+        )
         return AO3FilterPanel(
-            filters: isFiltersDocked ? dockedDraftBinding : $filters,
+            filters: isDocked ? dockedDraftBinding : $filters,
             canReset: panelFilters.hasActiveFilters,
-            onApply: applyPanelFilters,
+            onApply: actions.apply,
             onSave: presentSaveDialog,
-            onReset: resetPanelFilters,
+            onReset: actions.reset,
             ranking: $ranking.settings,
             totalWorks: resultSummary?.total ?? (results.isEmpty ? nil : results.count),
             appliedFilters: loadedFilters,
@@ -1173,35 +1198,6 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             loadedWorks: results,
             previousKudos: ranking.previousKudos
         )
-    }
-
-    private func applyPanelFilters() {
-        if isFiltersDocked {
-            let committed = SearchDockedFilterDraft.committed(
-                draft: dockedDraftFilters, query: filters.query
-            )
-            filters = committed
-            dockedDraftFilters = committed
-            showsDockedFilters = false
-        }
-        runSearch()
-    }
-
-    private func resetPanelFilters() {
-        if isFiltersDocked {
-            dockedDraftFilters = SearchDockedFilterDraft.resetDraft(query: filters.query)
-            return
-        }
-        resetRankTop100()
-        filterHistory.removeAll()
-        filters = AO3SearchFilters(query: filters.query)
-        // Nothing left to search → return to the Media Browser.
-        if !filters.isSearchable {
-            results = []
-            phase = .idle
-            forgetSearch()
-            router.panel = .none
-        }
     }
 
     // MARK: Navigation
@@ -1576,6 +1572,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                         at: Date()
                     )
                 }
+                // The reader may have cleared the search while the cache was updated.
+                guard token == loadToken else { return }
                 phase = .loaded
                 refreshBulkSelectionOrigin(for: current)
                 if let savedSearchID,

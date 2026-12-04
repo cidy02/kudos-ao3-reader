@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kudos
 
@@ -144,6 +145,60 @@ struct SearchPanelRulesTests {
         let reset = SearchDockedFilterDraft.resetDraft(query: "sherlock")
         #expect(reset.query == "sherlock")
         #expect(!reset.hasActiveFilters)
+    }
+
+    @Test func confirmingAResetDockedDraftClearsTagResultsAndShowsBrowse() {
+        let oldWork = AO3WorkSummary.subscription(id: 1, title: "Old result", authors: [])
+        var tagOnlyFilters = AO3SearchFilters()
+        tagOnlyFilters.additionalTags = "Time Travel"
+        struct PanelState {
+            var filters: AO3SearchFilters
+            var draft: AO3SearchFilters
+            var showsDockedFilters = true
+            var results: [AO3WorkSummary]
+            var phase = SearchView.Phase.loaded
+            var loadedFilters: AO3SearchFilters?
+            var requestedFilters: AO3SearchFilters?
+        }
+        var state = PanelState(
+            filters: tagOnlyFilters, draft: tagOnlyFilters, results: [oldWork],
+            loadedFilters: tagOnlyFilters, requestedFilters: tagOnlyFilters
+        )
+        let bindings = Binding(get: { state }, set: { state = $0 })
+        var didResetHistory = false
+        var didDismissClearedSearch = false
+        var didRunSearch = false
+        let actions = SearchFilterPanelActions(
+            isDocked: true,
+            filters: bindings.filters,
+            draft: bindings.draft,
+            showsDockedFilters: bindings.showsDockedFilters,
+            results: bindings.results,
+            phase: bindings.phase,
+            loadedFilters: bindings.loadedFilters,
+            requestedFilters: bindings.requestedFilters,
+            resetHistory: { didResetHistory = true },
+            dismissClearedSearch: { didDismissClearedSearch = true },
+            runSearch: { didRunSearch = true }
+        )
+
+        actions.reset()
+        #expect(state.filters == tagOnlyFilters)
+        #expect(state.results == [oldWork])
+        #expect(state.phase == .loaded)
+        #expect(!SearchView.showsBrowse(phase: state.phase, query: state.filters.query))
+
+        actions.apply()
+        #expect(!state.filters.isSearchable)
+        #expect(!state.showsDockedFilters)
+        #expect(state.results.isEmpty)
+        #expect(state.phase == .idle)
+        #expect(state.loadedFilters == nil)
+        #expect(state.requestedFilters == nil)
+        #expect(SearchView.showsBrowse(phase: state.phase, query: state.filters.query))
+        #expect(didResetHistory)
+        #expect(didDismissClearedSearch)
+        #expect(!didRunSearch)
     }
 
     /// Tapping a result filter chip while Filters is docked never claims `.searchFilters`
