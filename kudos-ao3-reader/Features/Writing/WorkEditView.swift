@@ -228,87 +228,6 @@ struct WorkEditView: View {
         editorWithRoutes
     }
 
-    /// The preview destination, the tag-fix push and the debug routes were one
-    /// expression. The type checker gave up on it ("failed to produce diagnostic")
-    /// before it could name the real error.
-    private var editorWithRoutes: some View {
-        editorWithDebugRoutes
-            .navigationDestination(item: $postFixTagEditor) { field in
-                tagFixDestination(field)
-            }
-            .navigationDestination(isPresented: showsPreview) {
-                previewDestination
-            }
-            .workPrivacyBoundary(privacyTarget, onConceal: clearWorkConfirmations)
-    }
-
-    private var editorWithDebugRoutes: some View {
-        editorWithConfirmations
-        #if DEBUG
-        .task {
-            if editingGeneration == nil { editingGeneration = auth.sessionGeneration }
-            if DebugLaunchRoute.takeSheet("writingpreview") { openPreview() }
-            if DebugLaunchRoute.takeSheet("orphansheet") { showingOrphan = true }
-            if let id = DebugLaunchRoute.takeFirstPush([
-                "chapters", "chapterform", "edittags", "texteditor", "recovery",
-                "seriespicker", "collectionsgifts", "creatorspicker", "parentpicker"
-            ]) {
-                debugPresented = DebugPresented(id: id)
-            }
-        }
-        .navigationDestination(item: $debugPresented) { presented in
-            debugWorkChild(presented.id)
-        }
-        #endif
-    }
-
-    private var showsPreview: Binding<Bool> {
-        Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })
-    }
-
-    private var previewConfirmation: (title: String, message: String)? {
-        guard !form.isPosted else { return nil }
-        return (
-            title: "Post this work?",
-            message: Self.postConfirmationMessage(for: form, fallbackPseud: auth.username)
-        )
-    }
-
-    /// A posted work updates in place. Only a first post gets the refusal sheet.
-    /// An unapplied method reference in a `nil` ternary makes the type checker
-    /// give up ("failed to produce diagnostic") instead of naming the mismatch.
-    private var previewRefusalMaker: ((Error) -> WorkPostRefusal)? {
-        guard !form.isPosted else { return nil }
-        return { makePostRefusal(for: $0) }
-    }
-
-    private func dismissPreview(for destination: WorkPostRefusal.Field.Destination) {
-        postFixAfterPreview = destination
-        preview = nil
-    }
-
-    private func tagFixDestination(_ field: WorkPostRefusal.Field) -> some View {
-        requiredTagEditor(field, focusOnOpen: true)
-            .workPrivacyBoundary(privacyTarget)
-    }
-
-    @ViewBuilder
-    private var previewDestination: some View {
-        if let shownPreview = preview {
-            WritingPreviewView(
-                preview: shownPreview,
-                subtitle: Self.subtitle(for: form),
-                postTitle: form.isPosted ? "Update" : "Post Work",
-                confirmation: previewConfirmation,
-                isTextSavedOnDevice: { hasSavedTextCopyOnDevice() },
-                makePostRefusal: previewRefusalMaker,
-                fixPostRefusal: dismissPreview(for:),
-                post: { try await perform(submit: form.isPosted ? .update : Self.postSubmit) }
-            )
-            .workPrivacyBoundary(privacyTarget)
-        }
-    }
-
     private func clearWorkConfirmations() {
         showDeleteConfirmation = false
         showRemoveMeConfirmation = false
@@ -1695,6 +1614,91 @@ extension WorkEditView {
                 errorMessage = UserFacingError.message(for: error)
             }
             isCheckingDelete = false
+        }
+    }
+}
+
+// The preview push used to live in `body`. Kept on an extension so the struct
+// stays under type_body_length, and so each piece type-checks on its own.
+private extension WorkEditView {
+    /// The preview destination, the tag-fix push and the debug routes were one
+    /// expression. The type checker gave up on it ("failed to produce diagnostic")
+    /// before it could name the real error.
+    var editorWithRoutes: some View {
+        editorWithDebugRoutes
+            .navigationDestination(item: $postFixTagEditor) { field in
+                tagFixDestination(field)
+            }
+            .navigationDestination(isPresented: showsPreview) {
+                previewDestination
+            }
+            .workPrivacyBoundary(privacyTarget, onConceal: clearWorkConfirmations)
+    }
+
+    var editorWithDebugRoutes: some View {
+        editorWithConfirmations
+        #if DEBUG
+        .task {
+            if editingGeneration == nil { editingGeneration = auth.sessionGeneration }
+            if DebugLaunchRoute.takeSheet("writingpreview") { openPreview() }
+            if DebugLaunchRoute.takeSheet("orphansheet") { showingOrphan = true }
+            if let id = DebugLaunchRoute.takeFirstPush([
+                "chapters", "chapterform", "edittags", "texteditor", "recovery",
+                "seriespicker", "collectionsgifts", "creatorspicker", "parentpicker"
+            ]) {
+                debugPresented = DebugPresented(id: id)
+            }
+        }
+        .navigationDestination(item: $debugPresented) { presented in
+            debugWorkChild(presented.id)
+        }
+        #endif
+    }
+
+    var showsPreview: Binding<Bool> {
+        Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })
+    }
+
+    var previewConfirmation: (title: String, message: String)? {
+        guard !form.isPosted else { return nil }
+        return (
+            title: "Post this work?",
+            message: Self.postConfirmationMessage(for: form, fallbackPseud: auth.username)
+        )
+    }
+
+    /// A posted work updates in place. Only a first post gets the refusal sheet.
+    /// An unapplied method reference in a `nil` ternary makes the type checker
+    /// give up ("failed to produce diagnostic") instead of naming the mismatch.
+    var previewRefusalMaker: ((Error) -> WorkPostRefusal)? {
+        guard !form.isPosted else { return nil }
+        return { makePostRefusal(for: $0) }
+    }
+
+    func dismissPreview(for destination: WorkPostRefusal.Field.Destination) {
+        postFixAfterPreview = destination
+        preview = nil
+    }
+
+    func tagFixDestination(_ field: WorkPostRefusal.Field) -> some View {
+        requiredTagEditor(field, focusOnOpen: true)
+            .workPrivacyBoundary(privacyTarget)
+    }
+
+    @ViewBuilder
+    var previewDestination: some View {
+        if let shownPreview = preview {
+            WritingPreviewView(
+                preview: shownPreview,
+                subtitle: Self.subtitle(for: form),
+                postTitle: form.isPosted ? "Update" : "Post Work",
+                confirmation: previewConfirmation,
+                isTextSavedOnDevice: { hasSavedTextCopyOnDevice() },
+                makePostRefusal: previewRefusalMaker,
+                fixPostRefusal: dismissPreview(for:),
+                post: { try await perform(submit: form.isPosted ? .update : Self.postSubmit) }
+            )
+            .workPrivacyBoundary(privacyTarget)
         }
     }
 }
