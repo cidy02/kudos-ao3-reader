@@ -57,12 +57,6 @@ struct ReaderFanMenu: View {
     var hidesIDs: Set<String> = []
     var isAccessibilityHidden = false
 
-    #if DEBUG
-    // The peel host owns a separate hosting controller. Observe the visible phone menu
-    // here so a hosted test can press its items without opening the native popover.
-    static var observePhoneMenuItemsForTests: ((AnyView) -> Void)?
-    #endif
-
     /// Items the Duo action group shows itself (T-562a, Duo boards).
     static let groupItemIDs: Set<String> = ["contents", "settings", "bookmark", "readAloud"]
 
@@ -113,14 +107,76 @@ struct ReaderFanMenu: View {
     }
 
     var body: some View {
-        let items = menuItems
-        #if DEBUG
-        if groupButtonSize == nil, !isAccessibilityHidden {
-            Self.observePhoneMenuItemsForTests?(AnyView(items))
-        }
-        #endif
-        return Menu {
-            items
+        let resolved = self.resolved
+        Menu {
+            MenuTopRow {
+                if let find = resolved.find {
+                    Button(action: find.action) {
+                        Label("Find", systemImage: find.systemImage)
+                    }
+                    .disabled(!find.isEnabled)
+                    .accessibilityLabel("Find")
+                }
+
+                if let comments = resolved.comments {
+                    Button(action: comments.action) {
+                        Label(comments.title, systemImage: comments.systemImage)
+                    }
+                    .disabled(!comments.isEnabled)
+                }
+
+                if let readAloud = resolved.readAloud {
+                    Button(action: readAloud.action) {
+                        Label(
+                            readAloud.isEmphasized ? "Stop Read Aloud" : "Read Aloud",
+                            systemImage: MenuTopRowRules.readAloudSymbol(
+                                isActive: readAloud.isEmphasized
+                            )
+                        )
+                    }
+                    .disabled(!readAloud.isEnabled)
+                    .tint(readAloud.isEmphasized ? accentColor : Color.primary)
+                    .accessibilityLabel(readAloud.accessibilityLabel)
+                    .accessibilityAddTraits(readAloud.isEmphasized ? [.isSelected] : [])
+                }
+
+                if let shareURL {
+                    ShareLink(item: shareURL) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+
+            ForEach(resolved.pillRows) { pill in
+                Button(action: pill.action) {
+                    Label(pill.title, systemImage: pill.systemImage)
+                }
+                .disabled(!pill.isEnabled)
+            }
+
+            ForEach(resolved.roundActionRows) { action in
+                Button(action: action.action) {
+                    Label(rowTitle(for: action), systemImage: action.systemImage)
+                }
+                .disabled(!action.isEnabled)
+                .tint(action.isEmphasized ? accentColor : Color.primary)
+                .accessibilityLabel(action.accessibilityLabel)
+                .accessibilityAddTraits(action.isEmphasized ? [.isSelected] : [])
+            }
+
+            if let settings = resolved.readAloudSettings {
+                Button(action: settings) {
+                    Label("Read Aloud Settings", systemImage: "gearshape")
+                }
+            }
+
+            if let rebuild = resolved.rebuild {
+                Divider()
+                Button(action: rebuild.action) {
+                    Label(rebuild.title, systemImage: rebuild.systemImage)
+                }
+                .disabled(!rebuild.isEnabled)
+            }
         } label: {
             triggerGlyph
                 .foregroundStyle(Color.primary)
@@ -138,79 +194,6 @@ struct ReaderFanMenu: View {
         // The rail's menu opens upward from low on the screen; keep the board's
         // order (top row first) instead of the system's mirrored one.
         .menuOrder(groupButtonSize == nil ? .automatic : .fixed)
-    }
-
-    @ViewBuilder
-    private var menuItems: some View {
-        let resolved = self.resolved
-        MenuTopRow {
-            if let find = resolved.find {
-                Button(action: find.action) {
-                    Label("Find", systemImage: find.systemImage)
-                }
-                .disabled(!find.isEnabled)
-                .accessibilityLabel("Find")
-            }
-
-            if let comments = resolved.comments {
-                Button(action: comments.action) {
-                    Label(comments.title, systemImage: comments.systemImage)
-                }
-                .disabled(!comments.isEnabled)
-            }
-
-            if let readAloud = resolved.readAloud {
-                Button(action: readAloud.action) {
-                    Label(
-                        readAloud.isEmphasized ? "Stop Read Aloud" : "Read Aloud",
-                        systemImage: MenuTopRowRules.readAloudSymbol(
-                            isActive: readAloud.isEmphasized
-                        )
-                    )
-                }
-                .disabled(!readAloud.isEnabled)
-                .tint(readAloud.isEmphasized ? accentColor : Color.primary)
-                .accessibilityLabel(readAloud.accessibilityLabel)
-                .accessibilityAddTraits(readAloud.isEmphasized ? [.isSelected] : [])
-            }
-
-            if let shareURL {
-                ShareLink(item: shareURL) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                }
-            }
-        }
-
-        ForEach(resolved.pillRows) { pill in
-            Button(action: pill.action) {
-                Label(pill.title, systemImage: pill.systemImage)
-            }
-            .disabled(!pill.isEnabled)
-        }
-
-        ForEach(resolved.roundActionRows) { action in
-            Button(action: action.action) {
-                Label(rowTitle(for: action), systemImage: action.systemImage)
-            }
-            .disabled(!action.isEnabled)
-            .tint(action.isEmphasized ? accentColor : Color.primary)
-            .accessibilityLabel(action.accessibilityLabel)
-            .accessibilityAddTraits(action.isEmphasized ? [.isSelected] : [])
-        }
-
-        if let settings = resolved.readAloudSettings {
-            Button(action: settings) {
-                Label("Read Aloud Settings", systemImage: "gearshape")
-            }
-        }
-
-        if let rebuild = resolved.rebuild {
-            Divider()
-            Button(action: rebuild.action) {
-                Label(rebuild.title, systemImage: rebuild.systemImage)
-            }
-            .disabled(!rebuild.isEnabled)
-        }
     }
 
     var triggerGlyph: some View {

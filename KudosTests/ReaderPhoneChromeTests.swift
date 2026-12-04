@@ -250,38 +250,21 @@ extension ReaderPhoneChromeTests {
     }
 
     @Test func theHostedReadersMoreMenuOpensThemesAndSettings() async throws {
-        let menuItems = ReaderHostedMenuItems()
-        ReaderFanMenu.observePhoneMenuItemsForTests = { menuItems.observed = $0 }
-        defer { ReaderFanMenu.observePhoneMenuItemsForTests = nil }
-
-        try await Self.withHeldReader(screen: .linkedReader, decorate: { reader in
-            AnyView(reader.overlay {
-                if let items = menuItems.hosted {
-                    VStack(alignment: .leading, spacing: 8) { items }
-                        .controlGroupStyle(ReaderHostedMenuGroupStyle())
-                        .padding()
-                        .background(.background)
-                }
-            })
-        }) { host, book, _ in
+        try await Self.withHeldReader(screen: .linkedReader) { host, book, _ in
             book.goToFirstChapterEndForDebug()
             try #require(book.hasPresentedFirstPage && !book.isAtPublicationEnd)
             book.setChromeHidden(false)
 
-            // The native menu has no renderable frame in this host. Mount the actual
-            // menu items in the reader's window and press the same settings button there.
-            try await host.waitForSheetDepth(0) { menuItems.observed != nil }
-            let observed = try #require(menuItems.observed)
-            menuItems.hosted = observed
+            let opened = try await host.activate("More")
+            try #require(opened, "Could not open the reader's More menu")
             let settings = "Themes & Settings"
-            let menu = try await host.read(until: settings, alsoContaining: "Comments", attempts: 12)
-            #expect(menu.contains(settings))
+            let menu = try await host.read(until: settings, attempts: 12)
+            try #require(menu.accessibility.contains(settings))
             #expect(menu.contains("Comments"))
             #expect(menu.contains("Work Details"))
 
             let selected = try await host.activate(settings)
             try #require(selected)
-            menuItems.hosted = nil
             try await host.waitForSheetDepth(1)
             let sheet = try await host.read(
                 until: "Appearance", alsoContaining: settings, attempts: 12, minimumSheetDepth: 1
@@ -366,7 +349,6 @@ extension ReaderPhoneChromeTests {
     private static func withHeldReader(
         screen: ConcealedWorkSweepScreen = .reader,
         seed: (ConcealedWorkSweepFixture) throws -> Void = { _ in },
-        decorate: (AnyView) -> AnyView = { $0 },
         beforeMount: ((SweepWindow) async throws -> Void)? = nil,
         _ body: (SweepWindow, ReadiumBook, URL) async throws -> Void
     ) async throws {
@@ -385,7 +367,7 @@ extension ReaderPhoneChromeTests {
         let file = fixture.work.fileURL
         let hold = ReaderOpenHold(holding: file)
         defer { hold.release() }
-        let reader = decorate(fixture.root(for: screen))
+        let reader = fixture.root(for: screen)
         let host = try SweepWindow(root: beforeMount == nil ? reader : AnyView(Color.clear.statusBarHidden(false)))
         defer { host.close() }
         if let beforeMount {
@@ -393,19 +375,6 @@ extension ReaderPhoneChromeTests {
             host.window.rootViewController = UIHostingController(rootView: reader)
         }
         try await body(host, try await hold.heldBook(), file)
-    }
-}
-
-@Observable
-private final class ReaderHostedMenuItems {
-    @ObservationIgnored var observed: AnyView?
-    var hosted: AnyView?
-}
-
-/// Show the top row's controls inline when hosting the menu items on the page.
-private struct ReaderHostedMenuGroupStyle: ControlGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 8) { configuration.content }
     }
 }
 
