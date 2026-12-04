@@ -19,6 +19,7 @@ final class ConcealedWorkSweepFixture {
     static let chapter = "ZZQ Concealed Chapter 7737"
     static let character = "ZZQ Concealed Character 7738"
     static let relationship = "ZZQ Concealed Relationship 7739"
+    static let sharedFandom = "Public Fandom 7720"
     static let queueName = "Privacy sweep queue"
     static let myCopyQueue = "ZZQ Concealed Queue 7746"
     static let rating = "Explicit"
@@ -45,8 +46,9 @@ final class ConcealedWorkSweepFixture {
     private let hasLocal: Bool
     private let isLinked: Bool
     private let epubURL: URL?
+    private let previousBiometric = UserDefaults.standard.object(forKey: "requireBiometricToReveal")
 
-    init(screen: ConcealedWorkSweepScreen) throws {
+    init(screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode = .obscure) throws {
         let schema = Schema([
             SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
@@ -91,14 +93,23 @@ final class ConcealedWorkSweepFixture {
         auth = Self.makeAuth()
         inbox = try Self.makeInbox(screen: screen, summary: summary)
         defaults.set(true, forKey: "hideMatureContent")
-        defaults.set(MaturePrivacyMode.obscure.rawValue, forKey: "matureContentMode")
+        defaults.set(mode.rawValue, forKey: "matureContentMode")
         if screen == .library {
             let arrangement = LibraryPageArrangement.default.settingStyle(.favourites, to: .list)
             defaults.set(arrangement.rawValue, forKey: LibraryPageArrangement.storageKey)
         }
-        if screen == .libraryQueueCard {
-            let arrangement = LibraryPageArrangement(sections: [.init(id: .queues, style: .carousel)], buttons: [])
+        if screen == .sharedFacetCount {
+            let arrangement = LibraryPageArrangement(sections: [.init(id: .favourites, style: .list)], buttons: [])
             defaults.set(arrangement.rawValue, forKey: LibraryPageArrangement.storageKey)
+        }
+        if screen == .libraryQueueCard || screen == .libraryQueueLedger {
+            let arrangement = LibraryPageArrangement(
+                sections: [.init(id: .queues, style: screen == .libraryQueueLedger ? .list : .carousel)], buttons: []
+            )
+            defaults.set(arrangement.rawValue, forKey: LibraryPageArrangement.storageKey)
+        }
+        if let scope = screen.favoriteScope {
+            defaults.set(scope.rawValue, forKey: "library.favorites.scope")
         }
         if screen == .myCopy { queue.name = Self.myCopyQueue }
         configureSavedWork(for: screen)
@@ -113,7 +124,16 @@ final class ConcealedWorkSweepFixture {
                 queue: queue, work: work, state: screen == .queueSortNew ? .new : .inLine
             )
             context.insert(membership)
-            if screen == .addToQueueList {
+            if screen == .sharedFacetCount || screen == .localFandomChips {
+                work.workFandoms.append(Self.sharedFandom)
+                publicWork.workFandoms = [Self.sharedFandom]
+                publicWork.workTags = [Self.sharedFandom]
+                publicWork.isFavorite = true
+                publicWork.isSaved = true
+                publicWork.lastTagRefreshAttemptAt = .now
+                WorkSearchIndex.reindex(publicWork)
+            }
+            if screen == .addToQueueList || screen == .sharedFacetCount || screen == .localFandomChips {
                 publicWork.rating = "General Audiences"
                 context.insert(publicWork)
             }
@@ -159,6 +179,7 @@ final class ConcealedWorkSweepFixture {
             )
             try data.write(to: epubURL, options: .atomic)
         }
+        UserDefaults.standard.set(false, forKey: "requireBiometricToReveal")
     }
 
     private func configureSavedWork(for screen: ConcealedWorkSweepScreen) {
@@ -217,8 +238,8 @@ final class ConcealedWorkSweepFixture {
 
     func forbiddenReadingTimes(for screen: ConcealedWorkSweepScreen) -> [String] {
         switch screen {
-        case .library, .libraryQueueCard, .queue, .queueSortNew, .queueOrganizer, .addToQueue, .addToQueueList,
-             .editQueue, .queueSources:
+        case .library, .libraryQueueCard, .libraryQueueLedger, .queue, .queueSortNew, .queueOrganizer,
+             .addToQueue, .addToQueueList, .editQueue, .queueSources:
             return [readingTime(for: .libraryQueueCard), readingTime(for: .queue)].compactMap { $0 }
         default:
             return [readingTime(for: screen)].compactMap { $0 }
@@ -294,6 +315,7 @@ final class ConcealedWorkSweepFixture {
     }
 
     func cleanUp() {
+        UserDefaults.standard.set(previousBiometric, forKey: "requireBiometricToReveal")
         defaults.removePersistentDomain(forName: defaultsName)
         if let epubURL { try? FileManager.default.removeItem(at: epubURL) }
         try? FileManager.default.removeItem(at: directory)

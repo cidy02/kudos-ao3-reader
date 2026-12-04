@@ -138,7 +138,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             tagCount: allTags.count,
             collectionCount: collections.count,
             catalogRevision: FandomCatalog.shared.revision,
-            privacy: "\(hideMature)|\(matureMode.rawValue)|\(gate.revealAll)|\(gate.revealedIDs.count)"
+            privacy: "\(hideMature)|\(matureMode.rawValue)|\(gate.revealAll)"
+                + "|\(gate.revealedIDs.count)|\(gate.revealedRemoteIDs.count)"
         )
     }
 
@@ -849,16 +850,15 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         let terms = WorkSearchIndex.terms(from: query)
         let normalizedQuery = WorkSearchIndex.normalize(query)
 
-        // Hide mode leaves a mature work out of every list until it is revealed, and this is
-        // one of them: its title, its summary, and a fandom that only it carries (audit
-        // A19-3; the same predicate as Home's `passesPrivacy`).
+        // Hide leaves covered works out of the list. Blur can draw a placeholder,
+        // but a covered work cannot supply a named fandom suggestion.
         let shownWorks = savedWorks.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
         matches.works = Array(
             shownWorks.lazy.filter { WorkSearchIndex.matches($0, terms: terms) }.prefix(20)
         )
 
         var seenFandoms = Set<String>()
-        outer: for work in shownWorks {
+        outer: for work in gate.worksExposingMetadata(in: shownWorks, enabled: hideMature) {
             for fandom in work.workFandoms {
                 let key = WorkSearchIndex.normalize(fandom)
                 guard key.contains(normalizedQuery), seenFandoms.insert(key).inserted else { continue }
@@ -912,7 +912,6 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     }
 
     var localChips: [SearchLocalChip] {
-        let shownWorks = savedWorks.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
         let validTags = localMatches.tags
             .filter { $0.modelContext != nil }
             .map { tag in
@@ -925,11 +924,18 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 let count = col.works.filter { $0.modelContext != nil && !$0.isPendingDeletion }.count
                 return (id: col.id, name: col.name, workCount: count)
             }
-        let validFandoms = localMatches.libraryFandoms
-            .map { fandom in
-                let count = shownWorks.filter { $0.workFandoms.contains(fandom) }.count
-                return (name: fandom, workCount: count)
+        // Recheck against the live gate while the debounced search snapshot
+        // still holds the results from before a relock.
+        let validFandoms: [(name: String, workCount: Int)]
+        if localMatches.libraryFandoms.isEmpty {
+            validFandoms = []
+        } else {
+            let uncovered = gate.worksExposingMetadata(in: savedWorks, enabled: hideMature)
+            validFandoms = localMatches.libraryFandoms.compactMap { fandom in
+                let count = uncovered.count { $0.workFandoms.contains(fandom) }
+                return count > 0 ? (name: fandom, workCount: count) : nil
             }
+        }
         return SearchLocalChip.makeChips(
             tags: validTags,
             collections: validCollections,

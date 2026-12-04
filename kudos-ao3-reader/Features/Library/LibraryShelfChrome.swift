@@ -171,6 +171,9 @@ struct LibraryQueueLedgerRow: View {
     var precomputedSmartWorks: [SavedWork]?
 
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 17
     @ScaledMetric(relativeTo: .footnote) private var detailSize: CGFloat = 13
 
@@ -178,9 +181,13 @@ struct LibraryQueueLedgerRow: View {
         let works = queue.kind == .smart
             ? (precomputedSmartWorks ?? ReadingQueueService.orderedWorks(in: queue))
             : ReadingQueueService.orderedWorks(in: queue)
-        let states = works.map(\.readingState)
+        let population = ReadingQueueFacts.SummaryPopulation(
+            works, gate: gate, hideMature: hideMature, mode: matureMode
+        )
+        let states = population.uncovered.map(\.readingState)
+        let count = population.counted.count
         let progress = ReadingQueueFacts.progress(of: states)
-        let preserved = works.filter { $0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path) }
+        let preserved = population.uncovered.filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }
         let legend = ReadingQueueFacts.legend(progress, offlineCount: preserved.count)
         let tags = queue.tags.map(\.name).sorted()
         let note = queue.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -199,18 +206,20 @@ struct LibraryQueueLedgerRow: View {
                         .font(.system(size: titleSize, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Text(works.count.compactCount)
+                    Text(count.compactCount)
                         .font(.system(size: detailSize, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondaryInk)
                 }
-                Text(ReadingQueueFacts.cardFooter(states: states))
+                Text(ReadingQueueFacts.cardFooter(states: states, workCount: count))
                     .font(.system(size: detailSize))
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(legend)
-                    .font(.system(size: detailSize))
-                    .foregroundStyle(.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !states.isEmpty {
+                    Text(legend)
+                        .font(.system(size: detailSize))
+                        .foregroundStyle(.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !tags.isEmpty {
                     Text(tags.joined(separator: " · "))
                         .font(.system(size: detailSize))

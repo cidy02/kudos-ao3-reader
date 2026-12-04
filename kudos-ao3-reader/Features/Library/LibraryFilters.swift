@@ -34,14 +34,20 @@ struct LibraryFilters: Equatable {
     func keepingWorkFacets(from works: [SavedWork]) -> Self {
         var result = self
         if !fandoms.isEmpty {
-            let names = Set(works.flatMap(\.workFandoms))
+            let names = Set(works.flatMap { tagSet($0.workFandoms, fallback: $0.workTags) })
             result.fandoms.formIntersection(names.union(names.map(FandomDisplayName.bareTitle)))
         }
-        if !characters.isEmpty { result.characters.formIntersection(works.flatMap(\.workCharacters)) }
-        if !relationships.isEmpty { result.relationships.formIntersection(works.flatMap(\.workRelationships)) }
-        if !additionalTags.isEmpty { result.additionalTags.formIntersection(works.flatMap(\.workFreeforms)) }
+        if !characters.isEmpty {
+            result.characters.formIntersection(works.flatMap { tagSet($0.workCharacters, fallback: $0.workTags) })
+        }
+        if !relationships.isEmpty {
+            result.relationships.formIntersection(works.flatMap { tagSet($0.workRelationships, fallback: $0.workTags) })
+        }
+        if !additionalTags.isEmpty {
+            result.additionalTags.formIntersection(works.flatMap { tagSet($0.workFreeforms, fallback: $0.workTags) })
+        }
         if !excludeTags.isEmpty { result.excludeTags.formIntersection(works.flatMap(\.workTags)) }
-        if !language.isEmpty, !works.contains(where: { $0.language == language }) {
+        if !language.isEmpty, !works.contains(where: { $0.language.caseInsensitiveCompare(language) == .orderedSame }) {
             result.language = ""
         }
         return result
@@ -55,9 +61,13 @@ struct LibraryFilters: Equatable {
     /// Whether anything beyond the defaults is set — drives the filter button's
     /// "active" icon and the Reset action.
     var hasActiveFilters: Bool {
+        hasMatchCriteria || sort != .natural
+    }
+
+    private var hasMatchCriteria: Bool {
         !userTags.isEmpty || hasWorkFacets || rating != .any || !warnings.isEmpty || !excludedWarnings.isEmpty
             || !categories.isEmpty || !excludedCategories.isEmpty
-            || completion != .any || !wordsFrom.isLibraryBlank || !wordsTo.isLibraryBlank || sort != .natural
+            || completion != .any || !wordsFrom.isLibraryBlank || !wordsTo.isLibraryBlank
     }
 
     /// Every stored field, in a fixed order — the filter half of the Library
@@ -326,12 +336,15 @@ struct LibraryFilters: Equatable {
     /// narrow alongside the panel and the collision card can drop them like any
     /// other filter. 1ad's "Offline" pill is not built: Reading Now already
     /// requires the EPUB, so it would always equal All.
-    func completionPillCounts(in works: [SavedWork]) -> (all: Int, wip: Int) {
+    func completionPillCounts(in works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> (all: Int, wip: Int) {
         var all = self
         all.completion = .any
         var wip = self
         wip.completion = .inProgress
-        return (works.filter(all.matches).count, works.filter(wip.matches).count)
+        return (
+            all.matchingPopulation(in: works, gate: gate, hideMature: hideMature).count(where: all.matches),
+            wip.matchingPopulation(in: works, gate: gate, hideMature: hideMature).count(where: wip.matches)
+        )
     }
 
     // MARK: Collision drops
@@ -561,6 +574,34 @@ struct LibraryFilters: Equatable {
     /// list, or its flat tag list when the work hasn't been refreshed from AO3 yet.
     private func tagSet(_ categorized: [String], fallback: [String]) -> Set<String> {
         Set(categorized.isEmpty ? fallback : categorized)
+    }
+}
+
+extension LibraryFilters {
+    func keepingUncoveredWorkFacets(
+        in works: @autoclosure () -> [SavedWork], gate: PrivacyGate, hideMature: Bool
+    ) -> Self {
+        guard hideMature, hasWorkFacets else { return self }
+        return keepingWorkFacets(from: gate.worksExposingMetadata(in: works(), enabled: hideMature))
+    }
+
+    /// Unfiltered lists may count and draw Blur placeholders. Once a predicate
+    /// is set, membership in the result would answer a question about the work.
+    func matchingPopulation(in works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> [SavedWork] {
+        hasMatchCriteria ? gate.worksExposingMetadata(in: works, enabled: hideMature) : works
+    }
+
+    func apply(to works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> [SavedWork] {
+        if hasMatchCriteria {
+            return apply(to: matchingPopulation(in: works, gate: gate, hideMature: hideMature))
+        }
+        guard sort != .natural else { return works }
+        // Keep a placeholder in its original slot when only the sort changes.
+        var sorted = gate.worksExposingMetadata(in: works, enabled: hideMature)
+            .sorted(by: isOrderedBefore).makeIterator()
+        return works.map { work in
+            gate.isConcealed(work, enabled: hideMature) ? work : (sorted.next() ?? work)
+        }
     }
 }
 

@@ -258,7 +258,7 @@ final class PrivacyGate {
     /// When true, every sensitive work is shown until toggled back off.
     private(set) var revealAll = false
     private var signedInAccount: String?
-    private var revealGeneration = 0
+    private(set) var revealGeneration = 0
 
     var hasActiveReveals: Bool {
         revealAll || !revealedIDs.isEmpty || !revealedRemoteIDs.isEmpty || !revealedSerialWorkIDs.isEmpty
@@ -389,8 +389,20 @@ final class PrivacyGate {
     /// now: Hide keeps it out of lists, and Blur lets nothing name it until it is revealed.
     /// For anything that cannot draw the blurred card (a picker row, a tile's small cover).
     func isConcealed(_ work: SavedWork, enabled: Bool) -> Bool {
-        (enabled && work.isAdult && !isRevealed(work))
-            || isPrivacyUndetermined(work, enabled: enabled)
+        enabled && needsReveal(work) && !isRevealed(work)
+    }
+
+    /// Population for facets, suggestions and other metadata summaries. A
+    /// placeholder can still count as a listed work in Blur mode.
+    func worksExposingMetadata(
+        in works: [SavedWork], enabled: Bool, includingRevealed: Bool = true
+    ) -> [SavedWork] {
+        guard enabled else { return works }
+        return works.filter { !needsReveal($0) || (includingRevealed && isRevealed($0)) }
+    }
+
+    private func needsReveal(_ work: SavedWork) -> Bool {
+        work.isAdult || hasUndeterminedRating(work)
     }
 
     func isConcealed(_ work: AO3WorkSummary, enabled: Bool) -> Bool {
@@ -400,9 +412,12 @@ final class PrivacyGate {
     /// Locally imported files have no AO3 rating. An AO3-backed copy with an
     /// empty rating, however, is a sparse record and needs a reveal just like a blurb.
     private func isPrivacyUndetermined(_ work: SavedWork, enabled: Bool) -> Bool {
-        enabled && Self.isBlankRating(work.rating)
+        enabled && hasUndeterminedRating(work) && !isRevealed(work)
+    }
+
+    private func hasUndeterminedRating(_ work: SavedWork) -> Bool {
+        Self.isBlankRating(work.rating)
             && (work.ao3WorkID != nil || WorkTags.ao3WorkID(from: work.sourceURL) != nil)
-            && !isRevealed(work)
     }
 
     /// A sparse AO3 listing has not supplied the rating yet. Keep it anonymous

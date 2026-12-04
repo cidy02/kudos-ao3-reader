@@ -1,11 +1,17 @@
 import Foundation
 
-/// Series and author pages for Subscriptions › Following. Load more captures
+/// Work, series and author pages for Subscriptions › Following. Load more captures
 /// the account scope before the request and drops the page if that scope
 /// changed, so one account's unstructured task cannot append into another's list.
 @MainActor
 @Observable
 final class FollowedListPages {
+    private(set) var works: [AO3WorkSummary] = []
+    private(set) var worksPage = 1
+    private(set) var worksTotal = 1
+    private(set) var loadingMoreWorks = false
+    var worksHasMore: Bool { worksPage < worksTotal }
+
     var series: [AO3FollowedSeries] = []
     var authors: [AO3FollowedAuthor] = []
     var seriesPage = 1
@@ -15,6 +21,13 @@ final class FollowedListPages {
     var loadingMoreSeries = false
     var loadingMoreAuthors = false
 
+    func replaceWorks(with page: AO3SubscriptionIndexPage?) {
+        works = []
+        appendWorks(page?.works ?? [])
+        worksPage = page?.currentPage ?? 1
+        worksTotal = page?.totalPages ?? 1
+    }
+
     func loadMore(
         _ kind: AO3SubscriptionListType,
         scope: () -> String,
@@ -23,6 +36,10 @@ final class FollowedListPages {
         let page: Int
         let total: Int
         switch kind {
+        case .works:
+            page = worksPage
+            total = worksTotal
+            guard !loadingMoreWorks else { return }
         case .series:
             page = seriesPage
             total = seriesTotal
@@ -31,8 +48,6 @@ final class FollowedListPages {
             page = authorsPage
             total = authorsTotal
             guard !loadingMoreAuthors else { return }
-        case .works:
-            return
         }
         let next = page + 1
         guard next <= total else { return }
@@ -51,7 +66,9 @@ final class FollowedListPages {
             authorsPage = loaded.currentPage
             authorsTotal = max(authorsTotal, loaded.totalPages)
         case .works:
-            break
+            appendWorks(loaded.works)
+            worksPage = loaded.currentPage
+            worksTotal = loaded.totalPages
         }
     }
 
@@ -59,8 +76,14 @@ final class FollowedListPages {
         switch kind {
         case .series: loadingMoreSeries = loading
         case .users: loadingMoreAuthors = loading
-        case .works: break
+        case .works: loadingMoreWorks = loading
         }
+    }
+
+    private func appendWorks(_ incoming: [AO3WorkSummary]) {
+        var seen = Set(works.map(\.id))
+        let unique = incoming.filter { seen.insert($0.id).inserted }
+        works.append(contentsOf: unique)
     }
 
     private func appendSeries(_ incoming: [AO3FollowedSeries]) {

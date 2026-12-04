@@ -3,6 +3,59 @@ import Testing
 
 @MainActor
 struct FollowedListLoadTests {
+    @Test func worksAdvanceOnlyOnLoadMoreAndStopAtTheLastPage() async throws {
+        let pages = FollowedListPages()
+        pages.replaceWorks(with: worksPage([1, 2, 2], current: 1, total: 2))
+        #expect(pages.works.map(\.id) == [1, 2])
+        #expect(pages.worksHasMore)
+        #expect(!pages.loadingMoreWorks)
+
+        try await pages.loadMore(.works, scope: { "same session" }) { next in
+            #expect(next == 2)
+            #expect(pages.loadingMoreWorks)
+            try await pages.loadMore(.works, scope: { "same session" }) { _ in
+                Issue.record("A second tap started a duplicate request.")
+                return worksPage([], current: 2, total: 2)
+            }
+            return worksPage([2, 3, 3], current: 2, total: 2)
+        }
+
+        #expect(pages.works.map(\.id) == [1, 2, 3])
+        #expect(pages.worksPage == 2)
+        #expect(!pages.worksHasMore)
+        #expect(!pages.loadingMoreWorks)
+        try await pages.loadMore(.works, scope: { "same session" }) { _ in
+            Issue.record("Started a page beyond the last page.")
+            return worksPage([], current: 3, total: 3)
+        }
+    }
+
+    @Test func worksKeepTheirPageWhenAFetchFailsOrTheScopeChanges() async throws {
+        let pages = FollowedListPages()
+        pages.replaceWorks(with: worksPage([1], current: 1, total: 3))
+        var scope = "original session"
+
+        await #expect(throws: AO3Error.notFound) {
+            try await pages.loadMore(.works, scope: { scope }) { next in
+                #expect(next == 2)
+                throw AO3Error.notFound
+            }
+        }
+        #expect(!pages.loadingMoreWorks)
+        #expect(pages.worksHasMore)
+
+        try await pages.loadMore(.works, scope: { scope }) { next in
+            #expect(next == 2)
+            scope = "new session"
+            pages.replaceWorks(with: worksPage([9], current: 1, total: 1))
+            return worksPage([2], current: 2, total: 3)
+        }
+        #expect(pages.works.map(\.id) == [9])
+        #expect(pages.worksPage == 1)
+        #expect(!pages.worksHasMore)
+        #expect(!pages.loadingMoreWorks)
+    }
+
     @Test func loadMoreKeepsThePageWhenTheAccountIsUnchanged() async throws {
         let pages = FollowedListPages()
         pages.series = [series(1, "Already shown")]
@@ -72,5 +125,12 @@ struct FollowedListLoadTests {
 
     private func author(_ id: Int, _ name: String) -> AO3FollowedAuthor {
         AO3FollowedAuthor(subscriptionID: id, name: name, route: nil)
+    }
+
+    private func worksPage(_ ids: [Int], current: Int, total: Int) -> AO3SubscriptionIndexPage {
+        AO3SubscriptionIndexPage(
+            series: [], authors: [], currentPage: current, totalPages: total,
+            works: ids.map { .subscription(id: $0, title: "Work \($0)", authors: []) }
+        )
     }
 }

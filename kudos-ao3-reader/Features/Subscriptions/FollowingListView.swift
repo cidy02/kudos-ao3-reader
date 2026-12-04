@@ -25,10 +25,13 @@ struct FollowingListView: View {
     @Binding var unfollowed: Set<Int>
     var series: [AO3FollowedSeries] = []
     var authors: [AO3FollowedAuthor] = []
+    var worksHasMore = false
     var seriesHasMore = false
     var authorsHasMore = false
+    var isLoadingMoreWorks = false
     var isLoadingMoreSeries = false
     var isLoadingMoreAuthors = false
+    var onLoadMoreWorks: (() -> Void)?
     var onLoadMoreSeries: (() -> Void)?
     var onLoadMoreAuthors: (() -> Void)?
 
@@ -145,6 +148,12 @@ struct FollowingListView: View {
                     }
                 }
 
+                if scope == .works, worksHasMore {
+                    Section {
+                        loadMoreButton("Load more works", isLoading: isLoadingMoreWorks, action: onLoadMoreWorks)
+                    }
+                }
+
                 if scope == .series {
                     Section {
                         ForEach(series) { item in seriesRow(item) }
@@ -213,7 +222,7 @@ struct FollowingListView: View {
                             + "so no works can be identified for cleanup yet."
                 )
             )
-        case .works where visible.isEmpty:
+        case .works where visible.isEmpty && !worksHasMore:
             ContentUnavailableView(
                 "No works followed",
                 systemImage: "bell",
@@ -236,15 +245,55 @@ struct FollowingListView: View {
         }
     }
 
-    private func isConcealed(_ work: AO3WorkSummary) -> Bool {
-        privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)
+    private static func isConcealed(
+        _ work: AO3WorkSummary,
+        library: SubscriptionLibraryFacts?,
+        gate: PrivacyGate,
+        enabled: Bool,
+        mode: MaturePrivacyMode
+    ) -> Bool {
+        let rating = WaitingListView.adultRating(library) ?? work.rating
+        return gate.isBlurred(remoteID: work.id, rating: rating, enabled: enabled, mode: mode)
+            || gate.isHidden(remoteID: work.id, rating: rating, enabled: enabled, mode: mode)
+    }
+
+    static func workDestination(
+        for work: AO3WorkSummary,
+        library: SubscriptionLibraryFacts?,
+        isDeleted: Bool,
+        gate: PrivacyGate,
+        enabled: Bool,
+        mode: MaturePrivacyMode
+    ) -> AO3WorkSummary? {
+        guard work.id > 0, !isDeleted,
+              !isConcealed(work, library: library, gate: gate, enabled: enabled, mode: mode)
+        else { return nil }
+        return work
+    }
+
+    private func isConcealed(_ work: AO3WorkSummary, library: SubscriptionLibraryFacts?) -> Bool {
+        Self.isConcealed(work, library: library, gate: privacyGate, enabled: hideMature, mode: matureMode)
+    }
+
+    @ViewBuilder
+    private func workNavigation(
+        _ row: FollowedWorkRow, work: AO3WorkSummary, library: SubscriptionLibraryFacts?
+    ) -> some View {
+        if scope == .works, let destination = Self.workDestination(
+            for: work, library: library, isDeleted: isDeleted(work),
+            gate: privacyGate, enabled: hideMature, mode: matureMode
+        ) {
+            row.cardNavigation(to: destination, accessibilityLabel: work.title)
+        } else {
+            row
+        }
     }
 
     /// The confirmation names the work, so a row still under the privacy cover
     /// cannot ask for it.
-    private func askToUnfollow(_ work: AO3WorkSummary) {
+    private func askToUnfollow(_ work: AO3WorkSummary, library: SubscriptionLibraryFacts?) {
         // One Unfollow at a time, from any entry point (VoiceOver's action included).
-        guard !isConcealed(work), unfollowingID == nil else { return }
+        guard !isConcealed(work, library: library), unfollowingID == nil else { return }
         pendingUnfollow = work
         confirmingUnfollow = true
     }
@@ -252,22 +301,23 @@ struct FollowingListView: View {
     /// No Unfollow button here (the board keeps it to Finished): a swipe, as Mail
     /// and Messages do, or the context menu.
     private func stillGoingRow(_ work: AO3WorkSummary, library: SubscriptionLibraryFacts?) -> some View {
-        FollowedWorkRow(
+        let row = FollowedWorkRow(
             work: work,
             snapshot: snapshots[work.id],
             library: library,
             state: .stillGoing,
             isUnfollowing: unfollowingID == work.id
         )
-        // The index prints no rating, so a row stays blurred until revealed or rated.
-        .concealedForPrivacy(privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)) {
+        let concealed = isConcealed(work, library: library)
+        return workNavigation(row, work: work, library: library)
+        .concealedForPrivacy(concealed) {
             privacyGate.reveal(work)
         }
         // Only on a revealed row: the cover is the only thing a concealed row offers.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if !isConcealed(work) {
+            if !concealed {
                 Button(role: .destructive) {
-                    askToUnfollow(work)
+                    askToUnfollow(work, library: library)
                 } label: {
                     Label("Unfollow", systemImage: "bell.slash")
                 }
@@ -275,9 +325,9 @@ struct FollowingListView: View {
             }
         }
         .contextMenu {
-            if !isConcealed(work) {
+            if !concealed {
                 Button(role: .destructive) {
-                    askToUnfollow(work)
+                    askToUnfollow(work, library: library)
                 } label: {
                     Label("Unfollow", systemImage: "bell.slash")
                 }
@@ -285,15 +335,15 @@ struct FollowingListView: View {
             }
         }
         .accessibilityActions {
-            if !isConcealed(work), unfollowingID == nil {
-                Button("Unfollow") { askToUnfollow(work) }
+            if !concealed, unfollowingID == nil {
+                Button("Unfollow") { askToUnfollow(work, library: library) }
             }
         }
         .cardRow(chrome: .plain)
     }
 
     private func finishedRow(_ work: AO3WorkSummary, library: SubscriptionLibraryFacts?) -> some View {
-        FollowedWorkRow(
+        let row = FollowedWorkRow(
             work: work,
             snapshot: snapshots[work.id],
             library: library,
@@ -302,9 +352,10 @@ struct FollowingListView: View {
             // shortcut: a deleted work cannot be unfollowed here, because the unsubscribe
             // path is read from the work's own page and AO3 no longer serves it; add an
             // unsubscribe driven by the subscriptions page itself once one exists
-            onUnfollow: isDeleted(work) || unfollowingID != nil ? nil : { askToUnfollow(work) }
+            onUnfollow: isDeleted(work) || unfollowingID != nil ? nil : { askToUnfollow(work, library: library) }
         )
-        .concealedForPrivacy(privacyGate.isBlurred(work, enabled: hideMature, mode: matureMode)) {
+        return workNavigation(row, work: work, library: library)
+        .concealedForPrivacy(isConcealed(work, library: library)) {
             privacyGate.reveal(work)
         }
         .listRowInsets(EdgeInsets())
