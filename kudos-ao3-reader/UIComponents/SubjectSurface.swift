@@ -71,7 +71,7 @@ struct SubjectPalette {
     /// What every app control on this screen is tinted with — a toggle, a
     /// prominent button, a selected pill, or floating chrome. Subject colours
     /// remain visible in washes, artwork, labels and rules, but controls keep the
-    /// reader's accent (Sepia keeps its warm brown). This reads the stored accent
+    /// reader's accent. This reads the stored accent
     /// at call time; a view that must refresh when it changes uses
     /// `ThemeManager.effectiveTint`.
     var tint: Color { ThemeManager.appTint(for: theme) }
@@ -95,6 +95,19 @@ struct SubjectPalette {
         // than brighten to keep its contrast against the page.
         case .light: Color(hue: hue, saturation: 0.72, brightness: 0.52)
         case .sepia: Color(hue: hue, saturation: 0.60, brightness: 0.48)
+        }
+    }
+
+    /// Small identity labels use the Themes board's text tones at the subject's hue.
+    var kickerInk: Color {
+        switch theme {
+        case .light: accent
+        case .sepia:
+            CoverArt.hsl(hue: hue * 360, saturation: 0.43, lightness: 0.30)
+                .legible(on: theme.cardSurface)
+        case .dark, .oled:
+            CoverArt.hsl(hue: hue * 360, saturation: 0.60, lightness: 0.65)
+                .legible(on: theme.cardSurface)
         }
     }
 
@@ -130,7 +143,7 @@ struct SubjectPalette {
         // The boards draw one muted colour in every theme (Skin-Dark and friends
         // leave it alone), so this is not `accent`, which lightens on dark pages.
         let washColor = picked ?? Color(hue: hue, saturation: 0.72, brightness: 0.52)
-        return zip(SubjectWashGeometry.opacities, SubjectWashGeometry.locations).map {
+        return zip(SubjectWashGeometry.opacities(for: theme), SubjectWashGeometry.locations).map {
             .init(color: washColor.opacity($0.0), location: $0.1)
         }
     }
@@ -420,10 +433,11 @@ struct SubjectKicker: View {
         // Where it may wrap, a name of one word shrinks instead: it has nowhere to break but
         // the middle ("WINTER_EXCHANG / E").
         let shrinks = lineLimit > 1 && !text.contains(where: \.isWhitespace)
+        let ink = palette.kickerInk
         return VStack(alignment: .leading, spacing: ruleSpacing) {
             HStack(spacing: 4) {
                 Text(text.uppercased())
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(ink)
                 if trailingCount > 0 {
                     Text("+\(trailingCount)")
                         .foregroundStyle(.secondary)
@@ -437,7 +451,7 @@ struct SubjectKicker: View {
             .multilineTextAlignment(.leading)
 
             Capsule()
-                .fill(palette.accent)
+                .fill(ink)
                 .frame(width: ruleWidth, height: SubjectMetrics.kickerRuleHeight)
         }
         .combinedAccessibilityRow(
@@ -1286,8 +1300,16 @@ struct GlassCircleButton<Label: View>: View {
 /// The one wash geometry shared by every page entitled to an identity wash.
 enum SubjectWashGeometry {
     static let height: CGFloat = 380
-    static let opacities: [Double] = [0.20, 0.12, 0.05, 0]
     static let locations: [Double] = [0, 0.35, 0.65, 1]
+
+    static func opacities(for theme: ReaderTheme) -> [Double] {
+        switch theme {
+        case .light: [0.20, 0.12, 0.05, 0]
+        case .sepia: [0.14, 0.10, 0.05, 0]
+        case .dark: [0.36, 0.24, 0.12, 0]
+        case .oled: [0.40, 0.28, 0.14, 0]
+        }
+    }
 
     struct ScrollSample: Equatable {
         let offset: CGFloat

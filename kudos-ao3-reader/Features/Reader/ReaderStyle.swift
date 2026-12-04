@@ -137,14 +137,13 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
     }
 
     /// SwiftUI color matching `backgroundHex`, for the area around the web content.
-    /// The app shell's `appBaseBackground` reuses this exact token for Dark/OLED
+    /// The app shell's `appBaseBackground` reuses this token for Sepia, Dark and OLED
     /// rather than restating the RGB values, so the app and the reader can never
     /// drift apart into two different "dark backgrounds".
     var backgroundColor: Color {
         switch self {
         case .light: Color(white: 1.0)
-        case .sepia: Color(red: 0.984, green: 0.941, blue: 0.851)
-        case .dark: Color(red: 0.086, green: 0.086, blue: 0.105)
+        case .sepia, .dark: Color(hex: backgroundHex)!
         case .oled: .black
         }
     }
@@ -153,8 +152,16 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
     var textColor: Color {
         switch self {
         case .light: Color(red: 0.118, green: 0.118, blue: 0.118)
-        case .sepia: Color(red: 0.357, green: 0.275, blue: 0.212)
-        case .dark, .oled: Color(red: 0.812, green: 0.812, blue: 0.831)
+        case .sepia, .dark, .oled: Color(hex: textHex)!
+        }
+    }
+
+    /// Secondary labels in the reader's page chrome.
+    var secondaryTextColor: Color? {
+        switch self {
+        case .light: nil
+        case .sepia: Color(hex: "#7A6A58")
+        case .dark, .oled: Color(hex: "#9A9AA2")
         }
     }
 
@@ -184,9 +191,7 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
     var appBaseBackground: Color? {
         switch self {
         case .light: nil
-        case .sepia: Color(red: 0.925, green: 0.871, blue: 0.757)
-        case .dark: backgroundColor
-        case .oled: .black
+        case .sepia, .dark, .oled: backgroundColor
         }
     }
 
@@ -196,23 +201,35 @@ enum ReaderTheme: String, CaseIterable, Identifiable {
     var appElevatedBackground: Color? {
         switch self {
         case .light: nil
-        case .sepia: Color(red: 0.984, green: 0.941, blue: 0.851)
-        case .dark: Color(red: 0.133, green: 0.133, blue: 0.157)
-        case .oled: Color(red: 0.110, green: 0.110, blue: 0.118)
+        case .sepia: Color(hex: "#F1E3C5")
+        case .dark: Color(hex: "#222228")
+        case .oled: Color(hex: "#1C1C1E")
         }
     }
 
-    /// Hairline separators and borders that read on the warm surfaces.
+    /// Hairline separators on the app's themed surfaces.
     var appSeparator: Color? {
-        self == .sepia ? Color(red: 0.357, green: 0.275, blue: 0.212).opacity(0.18) : nil
+        switch self {
+        case .light: nil
+        case .sepia: Color(hex: "#3C280A")?.opacity(0.14)
+        case .dark, .oled: Color.white.opacity(0.10)
+        }
     }
 
-    /// Secondary text and muted ink on Sepia's warm paper surfaces (#6B594B).
-    /// Measured WCAG contrast: 5.00:1 on `appBaseBackground` (#ECDEC1) and
-    /// 5.88:1 on `appElevatedBackground` / `backgroundColor` (#FBF0D9).
-    /// Nil on Light, Dark, and OLED, which keep the system's `.secondary`.
+    var appPrimaryInk: Color? {
+        switch self {
+        case .light: nil
+        case .sepia: Color(hex: "#2E241B")
+        case .dark, .oled: Color(hex: "#F2F2F7")
+        }
+    }
+
     var appSecondaryInk: Color? {
-        self == .sepia ? Color(red: 0.420, green: 0.349, blue: 0.294) : nil
+        switch self {
+        case .light: nil
+        case .sepia: Color(hex: "#6B645A")
+        case .dark, .oled: Color(hex: "#AEAEB2")
+        }
     }
 }
 

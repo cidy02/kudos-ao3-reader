@@ -4,22 +4,18 @@ extension ReaderTheme {
     /// Mixes against `cardBackdrop` — the app's page, not the reader's ground.
     /// A named accent uses its one Dark/OLED step on both of those themes, and
     /// its `sepiaInkHex` step on Sepia (which keeps the fill itself where it
-    /// already clears 4.5:1 on Sepia's surfaces). A custom colour, and any legacy
-    /// hex that is not a named fill, still mixes toward white on Dark/OLED and
-    /// stays unchanged on Light and Sepia.
+    /// already clears 4.5:1 on Sepia's surfaces). Sepia's default also uses the
+    /// board's red ink on dark paper when the reader has an independent theme.
+    /// A custom colour still mixes toward white on Dark/OLED and stays unchanged
+    /// on Light and Sepia.
     ///
-    /// **Android parity is currently broken here.** Both platforms used to mix against
-    /// Dark #0B0B0D; `4ab92874` unified iOS's two dark page colours onto #16161B
-    /// (`appBaseBackground`) and Android's `WorkStats.kt` page was not moved with it.
-    /// The named accents' Dark steps are fixed hexes, so they are unaffected; only a
-    /// custom or legacy tint can now resolve to a different step on the two platforms.
-    /// `AccentInkTests.legacyRedMatchesAndroidsByteRoundedWhiteMix` still passes —
-    /// #C26666 clears 4.5:1 on both grounds — so the divergence is latent, not visible
-    /// today. Close it by moving Android's page, not by re-splitting iOS's.
+    /// Custom mixes use the iOS Dark canvas (#16161B); Android uses #0B0B0D.
     func accentInk(for tint: Color) -> Color {
         switch self {
         case .dark, .oled:
-            if let named = AppAccent.named(hex: tint.hexString),
+            let hex = tint.hexString
+            let accent = ThemeManager.isLegacyUnchosenAccent(hex) ? AppAccent.ao3Red : AppAccent.named(hex: hex)
+            if let named = accent,
                let step = Color(hex: named.darkInkHex) {
                 return step
             }
@@ -48,6 +44,10 @@ private struct SecondaryInkKey: EnvironmentKey {
     static let defaultValue: Color? = nil
 }
 
+private struct InkColorSchemeKey: EnvironmentKey {
+    static let defaultValue: ColorScheme = .light
+}
+
 extension EnvironmentValues {
     /// The original accent, independently of the readable tint used by text.
     var accentFill: Color {
@@ -64,6 +64,11 @@ extension EnvironmentValues {
     var secondaryInk: Color? {
         get { self[SecondaryInkKey.self] }
         set { self[SecondaryInkKey.self] = newValue }
+    }
+
+    fileprivate var inkColorScheme: ColorScheme {
+        get { self[InkColorSchemeKey.self] }
+        set { self[InkColorSchemeKey.self] = newValue }
     }
 }
 
@@ -83,12 +88,13 @@ extension ShapeStyle where Self == AccentFillStyle {
     static var accentFill: AccentFillStyle { AccentFillStyle() }
 }
 
-/// Secondary text ink routed through the theme: Sepia's warm brown-grey when
-/// installed via `accentTint(_:on:)`, or the untouched system `.secondary`
-/// everywhere else (Light, Dark, OLED).
+/// Secondary text ink routed through the theme, with native secondary ink in
+/// Light and on surfaces that override the scheme.
 struct SecondaryInkStyle: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
-        if let color = Self.themeInk(environment.secondaryInk, scheme: environment.colorScheme) {
+        if let color = Self.themeInk(
+            environment.secondaryInk, scheme: environment.colorScheme, inkScheme: environment.inkColorScheme
+        ) {
             return AnyShapeStyle(color)
         }
         return AnyShapeStyle(.secondary)
@@ -97,13 +103,23 @@ struct SecondaryInkStyle: ShapeStyle {
     /// Sepia's brown is measured against its cream page; a card that forces a dark
     /// scheme (the cover-wearing cards) keeps the system grey, which stays readable
     /// there (seen 2026-11-17: the brown byline measured 2.6:1 on the Resume card).
-    static func themeInk(_ ink: Color?, scheme: ColorScheme) -> Color? {
-        scheme == .light ? ink : nil
+    static func themeInk(_ ink: Color?, scheme: ColorScheme, inkScheme: ColorScheme) -> Color? {
+        scheme == inkScheme ? ink : nil
     }
 }
 
 extension ShapeStyle where Self == SecondaryInkStyle {
     static var secondaryInk: SecondaryInkStyle { SecondaryInkStyle() }
+}
+
+private struct ThemePrimaryInk: ShapeStyle {
+    let ink: Color?
+    let scheme: ColorScheme
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        guard environment.colorScheme == scheme, let ink else { return .primary }
+        return ink
+    }
 }
 
 private struct AccentFill: ViewModifier {
@@ -119,7 +135,22 @@ extension View {
         return self.tint(ink)
             .environment(\.accentInk, ink)
             .environment(\.accentFill, tint)
-            .environment(\.secondaryInk, theme.appSecondaryInk)
+            .themeInk(primary: theme.appPrimaryInk, secondary: theme.appSecondaryInk, scheme: theme.colorScheme)
+    }
+
+    /// Page chrome shares the EPUB's paper and its text tones.
+    func readerPaperInk(_ page: ReaderPageColors) -> some View {
+        themeInk(
+            primary: page.isCustom || page.appearanceTheme == .light ? nil : page.text,
+            secondary: page.isCustom ? nil : page.appearanceTheme.secondaryTextColor,
+            scheme: page.colorScheme
+        )
+    }
+
+    private func themeInk(primary: Color?, secondary: Color?, scheme: ColorScheme) -> some View {
+        foregroundStyle(ThemePrimaryInk(ink: primary, scheme: scheme))
+            .environment(\.secondaryInk, secondary)
+            .environment(\.inkColorScheme, scheme)
     }
 
     /// Opt a filled control back into the exact accent; text inherits readable tint.

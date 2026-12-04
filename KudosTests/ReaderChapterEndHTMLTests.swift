@@ -62,6 +62,12 @@ struct ReaderChapterEndHTMLTests {
 
     // MARK: - Core HTML transform on Fixtures
 
+    @Test func chapterEndCSSUsesTheThemesBoardRedOnDark() throws {
+        let fixture = try loadFixture("epub_chapter_with_endnotes")
+        let output = ReaderChapterEndHTML.inject(into: fixture, card: sampleCard())
+        #expect(output.contains("--kudos-ce-accent-dark-ink: #FF7A70;"))
+    }
+
     @Test func sectionIsAppendedOnceBeforeClosingBodyAndRemainsValidXHTML() throws {
         let fixture = try loadFixture("epub_chapter_with_endnotes")
         let card = sampleCard()
