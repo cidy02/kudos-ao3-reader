@@ -85,6 +85,27 @@ struct ConcealedWorkSweepTests {
         #expect(progress == .indeterminate)
         #expect(feedback.accessibilityLabel == "Downloading 1 of 2")
         #expect(progress.accessibilityValue.isEmpty)
+
+        // The checks above read the queue model. The accessory view is what
+        // draws the spinner and what VoiceOver speaks.
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+        _ = try await host.read(until: "Downloading 1 of 2", attempts: 16)
+        let shownBy = clock.now + .seconds(2)
+        var spoken: String?
+        var spinner: UIActivityIndicatorView?
+        while clock.now < shownBy {
+            spoken = try? host.accessibilityValue(labeled: "Downloading 1 of 2")
+            spinner = try? host.visibleActivityIndicator()
+            if spoken != nil, spinner != nil { break }
+            try await clock.sleep(for: .milliseconds(20))
+        }
+        let surface = try await host.read(until: "Downloading 1 of 2", attempts: 4)
+        #expect(surface.contains("Downloading"))
+        #expect(surface.accessibility.allSatisfy { !$0.contains("%") })
+        let value = try #require(spoken)
+        #expect(value.isEmpty)
+        try #require(spinner, "The downloads accessory did not show the indeterminate spinner")
     }
 
     @Test func readNowOpensAnUnratedLocalFileFromContentViewsImportSheet() async throws {
@@ -743,6 +764,47 @@ struct SweepSurface {
         channels.contains { _, strings in strings.contains { Self.matches(text, in: $0) } }
     }
 
+    func accessibilityValue(labeled text: String, in root: NSObject) -> String? {
+        var visited: Set<ObjectIdentifier> = []
+        return accessibilityValue(labeled: text, of: root, visited: &visited)
+    }
+
+    private func accessibilityValue(
+        labeled text: String, of object: NSObject, visited: inout Set<ObjectIdentifier>
+    ) -> String? {
+        guard visited.insert(ObjectIdentifier(object)).inserted else { return nil }
+        let hidesElements = object.axBlock(Selector(("accessibilityElementsHiddenBlock"))) {
+            $0.accessibilityElementsHiddenBlock
+        }?() ?? object.accessibilityElementsHidden
+        guard !hidesElements else { return nil }
+        if let view = object as? UIView, view.isHidden || view.alpha == 0 { return nil }
+
+        let label = object.axBlock(Selector(("accessibilityLabelBlock"))) {
+            $0.accessibilityLabelBlock
+        }?() ?? object.accessibilityLabel
+        let attributedLabel = object.axBlock(Selector(("accessibilityAttributedLabelBlock"))) {
+            $0.accessibilityAttributedLabelBlock
+        }?() ?? object.accessibilityAttributedLabel
+        let names = [label, attributedLabel?.string].compactMap { $0 }
+        if names.contains(where: { $0.caseInsensitiveCompare(text) == .orderedSame }) {
+            let value = object.axBlock(Selector(("accessibilityValueBlock"))) {
+                $0.accessibilityValueBlock
+            }?() ?? object.accessibilityValue
+            let attributedValue = object.axBlock(Selector(("accessibilityAttributedValueBlock"))) {
+                $0.accessibilityAttributedValueBlock
+            }?() ?? object.accessibilityAttributedValue
+            if let value, !value.isEmpty { return value }
+            return attributedValue?.string ?? ""
+        }
+        guard !object.isAccessibilityElement else { return nil }
+        for child in accessibilityChildren(of: object) {
+            if let value = accessibilityValue(labeled: text, of: child, visited: &visited) {
+                return value
+            }
+        }
+        return nil
+    }
+
     static func matches(_ text: String, in candidate: String) -> Bool {
         candidate.localizedCaseInsensitiveContains(text)
     }
@@ -869,6 +931,42 @@ final class SweepWindow {
         previousKeyWindow?.makeKey()
         UIView.setAnimationsEnabled(animationsWereEnabled)
         accessibilityAutomation.restore()
+    }
+
+    func accessibilityValue(labeled text: String) throws -> String? {
+        guard let presentation = try frontPresentation() else { return nil }
+        var surface = SweepSurface()
+        let root: NSObject = presentation.depth == 0 ? presentation.window : presentation.view
+        if let value = surface.accessibilityValue(labeled: text, in: root) { return value }
+        guard presentation.depth == 0 else { return nil }
+        return surface.accessibilityValue(labeled: text, in: presentation.view)
+    }
+
+    /// The indeterminate `ProgressView()` the downloads accessory shows when AO3
+    /// sends no file size. A circle ring does not install this control.
+    func visibleActivityIndicator() throws -> UIActivityIndicatorView? {
+        guard let view = try frontPresentation()?.view else { return nil }
+        return Self.activityIndicator(in: view, window: window)
+    }
+
+    private static func activityIndicator(in view: UIView, window: UIWindow) -> UIActivityIndicatorView? {
+        if let indicator = view as? UIActivityIndicatorView, indicator.isAnimating,
+           indicator.window === window, !indicator.bounds.isEmpty {
+            var shown = true
+            var current: UIView? = indicator
+            while let candidate = current {
+                if candidate.isHidden || candidate.alpha == 0 {
+                    shown = false
+                    break
+                }
+                current = candidate.superview
+            }
+            if shown { return indicator }
+        }
+        for child in view.subviews {
+            if let found = activityIndicator(in: child, window: window) { return found }
+        }
+        return nil
     }
 
     func activate(_ title: String) async throws -> Bool {
