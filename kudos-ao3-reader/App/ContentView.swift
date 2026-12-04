@@ -20,6 +20,9 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var router = AppRouter()
     @State private var externalImport = ExternalFileImport()
+    @State private var importConfirmationOnScreen = false
+    @State private var pendingImportedReader: ExternalImportReaderRequest?
+    @State private var importedReader: ExternalImportReaderRequest?
     @State private var privacyGate = PrivacyGate()
     @State private var theme = ThemeManager()
     @State private var auth = AO3AuthService()
@@ -85,7 +88,9 @@ struct ContentView: View {
             .overlay(alignment: .bottom) {
                 VStack(spacing: 8) {
                     SubscriptionScanBanner()
-                    DownloadQueueBanner()
+                    #if !os(iOS)
+                    DownloadQueueProgressView()
+                    #endif
                 }
             }
             // Account sheet presentation lives inside `duoLayoutProbe()` (in
@@ -220,9 +225,9 @@ struct ContentView: View {
                 }
             }
             .sheet(isPresented: Binding(
-                get: { externalImport.pendingImport != nil },
+                get: { !readerCoverIsUp && externalImport.pendingImport != nil },
                 set: { _ in }
-            )) {
+            ), onDismiss: { importConfirmationOnScreen = false }) {
                 if let pending = externalImport.pendingImport {
                     DownloadDateImportConfirmation(
                         imports: [pending],
@@ -232,30 +237,27 @@ struct ContentView: View {
                         Task { await externalImport.confirm(selection, in: modelContext) }
                     }
                     .interactiveDismissDisabled()
+                    .onAppear { importConfirmationOnScreen = true }
                 }
             }
-            .alert(
-                externalImport.notice?.title ?? "",
-                isPresented: Binding(
-                    get: { externalImport.notice != nil },
-                    set: { if !$0 { externalImport.notice = nil } }
-                ),
-                presenting: externalImport.notice
-            ) { notice in
-                // Switches tabs rather than deep-linking to the work: there is no
-                // by-id work route today, and every tab owns its own navigation
-                // stack, so inventing one here would be a much larger change than
-                // this alert deserves.
-                if notice.workID != nil {
-                    Button("Show in Library") {
-                        externalImport.notice = nil
-                        router.selection = .library
-                    }
+            .sheet(item: importResult, onDismiss: {
+                // Wait until UIKit has released the result sheet before opening the reader.
+                importedReader = pendingImportedReader
+                pendingImportedReader = nil
+            }) { notice in
+                ExternalImportResultView(notice: notice, onDone: { externalImport.notice = nil }) { request in
+                    pendingImportedReader = request
+                    externalImport.notice = nil
                 }
-                Button("OK", role: .cancel) { externalImport.notice = nil }
-            } message: { notice in
-                Text(notice.message)
             }
+            #if os(iOS)
+            .fullScreenCover(item: $importedReader, onDismiss: { readerCoverOnScreen = false }) { request in
+                importedReaderView(request)
+                    .onAppear { readerCoverOnScreen = true }
+            }
+            #else
+            .sheet(item: $importedReader) { request in importedReaderView(request) }
+            #endif
             // Shake the device to report a bug, from anywhere in the app (iOS).
             .onShake {
                 #if os(iOS)
@@ -378,10 +380,23 @@ struct ContentView: View {
 
     private var readerCoverIsUp: Bool {
         #if os(iOS)
-        speechReaderWork != nil || readerCoverOnScreen
+        speechReaderWork != nil || importedReader != nil || readerCoverOnScreen
         #else
         false
         #endif
+    }
+
+    private var importResult: Binding<ExternalFileImport.Notice?> {
+        Binding(
+            get: { readerCoverIsUp || importConfirmationOnScreen ? nil : externalImport.notice },
+            set: { if !readerCoverIsUp && !importConfirmationOnScreen { externalImport.notice = $0 } }
+        )
+    }
+
+    private func importedReaderView(_ request: ExternalImportReaderRequest) -> some View {
+        rootSheets(on: NavigationStack {
+            LocalWorkDestinationView(destination: request.destination).standaloneWorkDestinations()
+        }, isHost: true)
     }
 
     #if os(iOS)
@@ -533,15 +548,27 @@ struct ContentView: View {
         }
         // A tag or author link inside that reader navigates the tabs underneath: close the
         // reader so the user sees where they went. The tab may already be the selected one.
-        .onChange(of: router.selection) { speechReaderWork = nil }
+        .onChange(of: router.selection) {
+            speechReaderWork = nil
+            importedReader = nil
+        }
         .onChange(of: router.authorProfileNavigationEpoch) {
             // A linked work's own sheet pushes the author itself.
-            if !router.isPresentingLinkedWork { speechReaderWork = nil }
+            if !router.isPresentingLinkedWork {
+                speechReaderWork = nil
+                importedReader = nil
+            }
         }
         .onChange(of: opensUnderReaderCover) { _, opens in
-            if opens { speechReaderWork = nil }
+            if opens {
+                speechReaderWork = nil
+                importedReader = nil
+            }
         }
-        .onChange(of: newIdeaRequest.requestID) { speechReaderWork = nil }
+        .onChange(of: newIdeaRequest.requestID) {
+            speechReaderWork = nil
+            importedReader = nil
+        }
         .duoLayoutProbe()
         #else
         visionTabs
@@ -861,6 +888,23 @@ struct ContentView: View {
 }
 
 #if os(iOS)
+enum TabBottomAccessory {
+    case none, speech, downloads
+
+    static func active(
+        speechActive: Bool, readerOpen: Bool, readerCoverIsUp: Bool,
+        commentAccessoryTab: AppTab?, selectedTab: AppTab, downloadsActive: Bool
+    ) -> Self {
+        if ReaderSpeechSessionPolicy.showsMiniPlayer(
+            sessionActive: speechActive,
+            readerOpen: readerOpen && !readerCoverIsUp,
+            commentAccessoryTab: commentAccessoryTab,
+            selectedTab: selectedTab
+        ) { return .speech }
+        return downloadsActive ? .downloads : .none
+    }
+}
+
 /// Reference-backed handoff state so `.sheet`'s `Binding.set`, `onDismiss`, and
 /// `.onChange` always mutate the same live presenter state rather than stale copies.
 private final class DuoAccountPresentationBox {
@@ -879,6 +923,7 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
 
     @Environment(AppRouter.self) private var router
     @Environment(ReaderSpeechController.self) private var speech
+    @Environment(DownloadQueue.self) private var downloadQueue
     @Environment(\.duoLayout) private var duoLayout
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.displayScale) private var displayScale
@@ -962,6 +1007,14 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
 
     var body: some View {
         let accountSheetPresented = accountSheetBinding()
+        let accessory = TabBottomAccessory.active(
+            speechActive: speech.isSessionActive,
+            readerOpen: speech.isReaderOpen,
+            readerCoverIsUp: readerCoverIsUp,
+            commentAccessoryTab: router.commentAccessoryTab,
+            selectedTab: router.selection,
+            downloadsActive: downloadQueue.isActive
+        )
         TabView(selection: tabSelectionBinding()) {
             ForEach(router.mainTabs) { tab in
                 Tab(value: tab) {
@@ -1008,15 +1061,12 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
         // Owner, 2026-10-01: the tab bar shrinks while you scroll down. Owner, 2026-11-30:
         // only while something is playing, to make room for the player; otherwise it stays.
         .tabBarMinimizeBehavior(speech.isSessionActive ? .onScrollDown : .never)
-        .tabViewBottomAccessory(
-            isEnabled: ReaderSpeechSessionPolicy.showsMiniPlayer(
-                sessionActive: speech.isSessionActive,
-                readerOpen: speech.isReaderOpen && !readerCoverIsUp,
-                commentAccessoryTab: router.commentAccessoryTab,
-                selectedTab: router.selection
-            )
-        ) {
-            speechAccessory()
+        .tabViewBottomAccessory(isEnabled: accessory != .none) {
+            switch accessory {
+            case .speech: speechAccessory()
+            case .downloads: DownloadQueueProgressView()
+            case .none: EmptyView()
+            }
         }
         .onChange(of: duoLayout.separatesSearchTab, initial: true) { _, separates in
             if separates { latchedSeparatesSearchTab = true }

@@ -23,6 +23,11 @@ struct WorkEditView: View {
     @State private var isSaving = false
     @State private var isPosting = false
     @State private var errorMessage: String?
+    @State private var postRefusal: WorkPostRefusal?
+    @State private var postFixTagEditor: WorkPostRefusal.Field?
+    @State private var postFixRow: WorkPostRefusal.Field?
+    @State private var postFixAfterPreview: WorkPostRefusal.Field.Destination?
+    @FocusState private var titleFocused: Bool
     @State private var showDeleteConfirmation = false
     @State private var showRemoveMeConfirmation = false
     @State private var showingOrphan = false
@@ -78,80 +83,27 @@ struct WorkEditView: View {
         FloatingTabBarPolicy.hidesTabBar(isEditor: true)
     }
 
-    var body: some View {
-        List {
-            Section {
-                // The text editors checkpoint into the form and a device-local
-                // recovery copy after 1.5 seconds idle or 20 seconds of typing.
-                Text("Saved as you type · recovery copy on this device")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondaryInk)
-                    .pageBodyRow(top: 12, gutter: gutter)
-                if form.isDraft {
-                    footnote("This draft isn't public yet. Options that apply only after posting "
-                        + "will appear once you post it.")
-                }
-            }
-
-            Section { sectionHeader("Required Tags") }
-            Section { requiredRows }
-
-            Section {
-                sectionHeader("Tags")
-                if needsTagRefresh {
-                    Button("Reload Tags") { tagRetry += 1 }
-                        .pageBodyRow(top: 4, gutter: gutter)
-                }
-            }
-            Section {
-                tagsRows
-                footnote("Suggestions come from AO3 as you type.")
-            }
-
-            Section { sectionHeader("Preface") }
-            Section { prefaceRows }
-
-            Section { sectionHeader("Associations") }
-            Section { associationRows }
-
-            Section { sectionHeader("Chapters and Publishing") }
-            Section { chapterRows }
-            Section {
-                // Rows only, no links — converted so the screen keeps one card
-                // style rather than because this card could misfire.
-                Group { publicationRows }.disabled(needsPublicationRefresh)
-                if needsPublicationRefresh {
-                    Button("Reload Chapter Totals") { publicationRetry += 1 }
-                        .pageBodyRow(top: 8, gutter: gutter)
-                }
-                if form.isPosted {
-                    footnote("AO3 marks a work in progress when its total chapters are higher than the number "
-                        + "posted. Complete sets both numbers to the same value.")
-                }
-            }
-
-            // 1bs: an unposted work posts and deletes from its own group, and
-            // the toolbar keeps only Save, as the board draws it.
-            if !form.isPosted {
-                Section {
-                    postPanel.pageBodyRow(top: 14, gutter: gutter)
-                    if form.workID != nil {
-                        footnote("AO3 deletes an unposted draft 30 days after it is created.")
-                    }
-                }
-            } else if form.workID != nil {
-                Section {
-                    deletePanel.pageBodyRow(top: 14, gutter: gutter)
-                }
+    private var editorContent: some View {
+        ScrollViewReader { scroll in
+            formList.onChange(of: postFixRow) { _, field in
+                guard let field, privacy.allows(privacyTarget) else { return }
+                scroll.scrollTo(field, anchor: .center)
+                if field == .title { titleFocused = true }
+                postFixRow = nil
             }
         }
-        .cardList()
         // Form rows at their own 11–12pt padding; the List's minimum row
         // height was holding each at ~52pt (L3-FORM-1).
         .environment(\.defaultMinListRowHeight, 0)
         .environment(\.writingEditedWorkID, form.workID)
         .disabled(isSaving || isPosting || isRemovingCoCreator)
-        .onAppear { if editingGeneration == nil { editingGeneration = auth.sessionGeneration } }
+        .onAppear {
+            if editingGeneration == nil { editingGeneration = auth.sessionGeneration }
+            if let destination = postFixAfterPreview {
+                postFixAfterPreview = nil
+                jump(to: destination)
+            }
+        }
         .subjectScreenWash(title: screenTitle, palette: accountPalette)
         .wrappingInlineTitle(screenTitle, isActive: dynamicTypeSize.isAccessibilitySize)
         #if os(iOS)
@@ -159,6 +111,10 @@ struct WorkEditView: View {
         #endif
         .hidesFloatingTabBarInEditor()
         .richEditorPrewarm(backgroundColor: theme.appTheme.backgroundColor)
+    }
+
+    private var editorWithSaveFeedback: some View {
+        editorContent
         .task(id: "\(needsPublicationRefresh):\(publicationRetry)") {
             guard needsPublicationRefresh, let workID = form.workID else { return }
             let generation = auth.sessionGeneration
@@ -203,14 +159,20 @@ struct WorkEditView: View {
         )) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
+    }
+
+    private var editorWithConfirmations: some View {
+        editorWithSaveFeedback
+        .workPostRefusalAlert($postRefusal, edit: {}, fix: jump(to:))
         // 1bs's post confirmation. Posting is the one write here that cannot
-        // be taken back, so it is asked first; when AO3 would reject the post,
-        // the confirm button is replaced by the board's "Fill in what is missing".
+        // be taken back, so it is asked first. A missing field gets a shortcut
+        // to the existing control for fixing it.
         .alert("Post this work?", isPresented: $showPostConfirmation) {
-            if form.missingRequiredFields().isEmpty {
+            let missing = form.missingRequiredFields()
+            if let field = missing.compactMap({ WorkPostRefusal.Field(rawValue: $0) }).first {
+                Button(field.actionTitle) { jump(to: field.destination) }
+            } else if missing.isEmpty {
                 Button("Post Work") { save(submit: Self.postSubmit) }
-            } else {
-                Button("Fill in what is missing") {}
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -260,6 +222,10 @@ struct WorkEditView: View {
         .alert("Orphaned.", isPresented: $showOrphanedNotice) {
             Button("OK") { dismiss() }
         }
+    }
+
+    var body: some View {
+        editorWithConfirmations
         #if DEBUG
         .task {
             if editingGeneration == nil { editingGeneration = auth.sessionGeneration }
@@ -276,18 +242,26 @@ struct WorkEditView: View {
             debugWorkChild(presented.id)
         }
         #endif
+        .navigationDestination(item: $postFixTagEditor) { field in
+            requiredTagEditor(field, focusOnOpen: true).workPrivacyBoundary(privacyTarget)
+        }
         .navigationDestination(isPresented: Binding(
             get: { preview != nil }, set: { if !$0 { preview = nil } }
         )) {
-            if let preview {
+            if let shownPreview = preview {
                 WritingPreviewView(
-                    preview: preview,
+                    preview: shownPreview,
                     subtitle: Self.subtitle(for: form),
                     postTitle: form.isPosted ? "Update" : "Post Work",
                     confirmation: form.isPosted ? nil : (
                         "Post this work?", Self.postConfirmationMessage(for: form, fallbackPseud: auth.username)
                     ),
                     isTextSavedOnDevice: { hasSavedTextCopyOnDevice() },
+                    makePostRefusal: form.isPosted ? nil : makePostRefusal(for:),
+                    fixPostRefusal: { destination in
+                        postFixAfterPreview = destination
+                        preview = nil
+                    },
                     post: { try await perform(submit: form.isPosted ? .update : Self.postSubmit) }
                 )
                 .workPrivacyBoundary(privacyTarget)
@@ -300,6 +274,18 @@ struct WorkEditView: View {
         showDeleteConfirmation = false
         showRemoveMeConfirmation = false
         showPostConfirmation = false
+        postRefusal = nil
+        postFixRow = nil
+        postFixTagEditor = nil
+        postFixAfterPreview = nil
+    }
+
+    private func jump(to destination: WorkPostRefusal.Field.Destination) {
+        guard privacy.allows(privacyTarget) else { return }
+        switch destination {
+        case .row(let field): postFixRow = field
+        case .tagEditor(let field): postFixTagEditor = field
+        }
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -487,6 +473,7 @@ struct WorkEditView: View {
             symbol: WorkSymbolTile.rating(form.rating, dark: isDarkTheme)
         )
         .panelSegment(0, of: 4, gutter: gutter)
+        .id(WorkPostRefusal.Field.rating)
         symbolDisclosureRow(
             title: "Archive Warnings",
             value: form.warnings.isEmpty ? "None" : form.warnings.joined(separator: ", "),
@@ -494,12 +481,7 @@ struct WorkEditView: View {
             isRequired: true
         )
         .subjectRowNavigation(accessibilityLabel: "Archive warnings, required") {
-            WritingTagsEditor(
-                title: "Archive warnings",
-                values: $form.warnings,
-                options: form.warningOptions,
-                kind: nil
-            )
+            requiredTagEditor(.warnings)
         }
         .panelSegment(1, of: 4, gutter: gutter)
         symbolDisclosureRow(
@@ -518,11 +500,20 @@ struct WorkEditView: View {
         .panelSegment(2, of: 4, gutter: gutter)
         tagChipsRow(title: "Fandoms", values: $form.fandoms, isRequired: true)
             .subjectRowNavigation(accessibilityLabel: "Add Fandoms, required") {
-                WritingTagsEditor(
-                    title: "Fandoms", values: $form.fandoms, options: [], kind: .fandom
-                )
+                requiredTagEditor(.fandoms)
             }
             .panelSegment(3, of: 4, gutter: gutter)
+    }
+
+    private func requiredTagEditor(_ field: WorkPostRefusal.Field, focusOnOpen: Bool = false) -> WritingTagsEditor {
+        if field == .warnings {
+            WritingTagsEditor(
+                title: "Archive warnings", values: $form.warnings, options: form.warningOptions, kind: nil
+            )
+        } else {
+            WritingTagsEditor(title: "Fandoms", values: $form.fandoms, options: [], kind: .fandom,
+                              focusOnOpen: focusOnOpen)
+        }
     }
 
     /// See `requiredRows` — four links in one row pushed the wrong screen.
@@ -553,8 +544,10 @@ struct WorkEditView: View {
     private var prefaceRows: some View {
         SubjectFormRow(label: "Title", arrangement: .control, isRequired: true) {
             TextField("Title", text: $form.title).multilineTextAlignment(.trailing)
+                .focused($titleFocused)
         }
         .panelSegment(0, of: 6, gutter: gutter)
+        .id(WorkPostRefusal.Field.title)
         SubjectFormRow(label: "Co-creators", value: creatorsValue, showsDisclosure: true)
             .subjectRowNavigation(accessibilityLabel: "Co-creators") {
                 WorkCreatorsPickerView(creators: $form.creators, workTitle: form.title)
@@ -623,6 +616,7 @@ struct WorkEditView: View {
         .panelSegment(3, of: 5, gutter: gutter)
         choiceRow(title: "Language", value: $form.languageID, options: form.languageOptions)
             .panelSegment(4, of: 5, gutter: gutter)
+            .id(WorkPostRefusal.Field.language)
     }
 
     /// One screen behind two rows — 1bw draws collections and gifts together,
@@ -773,6 +767,7 @@ struct WorkEditView: View {
             ) {
                 chapter1RichEditorRow
                     .panelSegment(0, of: count, gutter: gutter)
+                    .id(WorkPostRefusal.Field.text)
             } else {
                 WritingTextEditorRow(title: "Chapter 1 text", text: Binding(
                     get: { form.chapter?.content ?? "" },
@@ -782,6 +777,7 @@ struct WorkEditView: View {
                     }
                 ), target: recoveryTarget, field: "content")
                 .panelSegment(0, of: count, gutter: gutter)
+                .id(WorkPostRefusal.Field.text)
             }
         }
         if let workID = postedWorkID {
@@ -935,13 +931,23 @@ struct WorkEditView: View {
             do {
                 try await perform(submit: submit)
             } catch {
-                errorMessage = Self.postRefusalMessage(
-                    UserFacingError.message(for: error),
-                    isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
-                    deviceName: ThisDevice.name
-                )
+                guard privacy.allows(privacyTarget) else { return }
+                if submit == .post || submit == .postWithoutPreview {
+                    postRefusal = makePostRefusal(for: error)
+                } else {
+                    errorMessage = Self.postRefusalMessage(
+                        UserFacingError.message(for: error),
+                        isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
+                        deviceName: ThisDevice.name
+                    )
+                }
             }
         }
+    }
+
+    private func makePostRefusal(for error: Error) -> WorkPostRefusal {
+        WorkPostRefusal(error: error, form: form, isTextSavedOnDevice: hasSavedTextCopyOnDevice(),
+                        deviceName: ThisDevice.name)
     }
 
     private var recoveryTargetsToCheck: [String] {
@@ -949,10 +955,11 @@ struct WorkEditView: View {
     }
 
     private func hasSavedTextCopyOnDevice() -> Bool {
-        guard let text = form.chapter?.content else { return false }
+        guard editingGeneration == auth.sessionGeneration,
+              let account = auth.username, let text = form.chapter?.content else { return false }
         return Self.hasExactRecoveryCopy(
             text: text,
-            account: auth.username ?? "",
+            account: account,
             targets: recoveryTargetsToCheck
         )
     }
@@ -997,6 +1004,80 @@ struct WorkEditView: View {
                 errorMessage = UserFacingError.message(for: error)
             }
         }
+    }
+}
+
+// MARK: - Form sections
+
+private extension WorkEditView {
+    var formList: some View {
+        List {
+            Section {
+                // The text editors checkpoint into the form and a device-local
+                // recovery copy after 1.5 seconds idle or 20 seconds of typing.
+                Text("Saved as you type · recovery copy on this device")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondaryInk)
+                    .pageBodyRow(top: 12, gutter: gutter)
+                if form.isDraft {
+                    footnote("This draft isn't public yet. Options that apply only after posting "
+                        + "will appear once you post it.")
+                }
+            }
+
+            Section { sectionHeader("Required Tags") }
+            Section { requiredRows }
+
+            Section {
+                sectionHeader("Tags")
+                if needsTagRefresh {
+                    Button("Reload Tags") { tagRetry += 1 }
+                        .pageBodyRow(top: 4, gutter: gutter)
+                }
+            }
+            Section {
+                tagsRows
+                footnote("Suggestions come from AO3 as you type.")
+            }
+
+            Section { sectionHeader("Preface") }
+            Section { prefaceRows }
+
+            Section { sectionHeader("Associations") }
+            Section { associationRows }
+
+            Section { sectionHeader("Chapters and Publishing") }
+            Section { chapterRows }
+            Section {
+                // Rows only, no links — converted so the screen keeps one card
+                // style rather than because this card could misfire.
+                Group { publicationRows }.disabled(needsPublicationRefresh)
+                if needsPublicationRefresh {
+                    Button("Reload Chapter Totals") { publicationRetry += 1 }
+                        .pageBodyRow(top: 8, gutter: gutter)
+                }
+                if form.isPosted {
+                    footnote("AO3 marks a work in progress when its total chapters are higher than the number "
+                        + "posted. Complete sets both numbers to the same value.")
+                }
+            }
+
+            // 1bs: an unposted work posts and deletes from its own group, and
+            // the toolbar keeps only Save, as the board draws it.
+            if !form.isPosted {
+                Section {
+                    postPanel.pageBodyRow(top: 14, gutter: gutter)
+                    if form.workID != nil {
+                        footnote("AO3 deletes an unposted draft 30 days after it is created.")
+                    }
+                }
+            } else if form.workID != nil {
+                Section {
+                    deletePanel.pageBodyRow(top: 14, gutter: gutter)
+                }
+            }
+        }
+        .cardList()
     }
 }
 

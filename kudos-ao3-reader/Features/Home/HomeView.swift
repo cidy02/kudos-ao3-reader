@@ -1425,6 +1425,7 @@ private struct HomeNewChapterRow: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(PrivacyGate.self) private var gate
+    @Environment(DownloadQueue.self) private var downloads
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var mode: MaturePrivacyMode = .obscure
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
@@ -1496,6 +1497,11 @@ private struct HomeNewChapterRow: View {
 
     private var rowTitle: String {
         work?.title ?? displayedRemote?.title ?? ""
+    }
+
+    private var downloadStatus: String? {
+        guard let work, !gate.isConcealed(work, enabled: hideMature) else { return nil }
+        return downloads.rowStatus(for: work)
     }
 
     private var rowRating: String? {
@@ -1596,7 +1602,7 @@ private struct HomeNewChapterRow: View {
                 Button { onToggleSelection?() } label: { rowContent }
                     .buttonStyle(.plain)
                     .localWorkContextMenu(work: work, onSelect: onSelect)
-                    .accessibilityLabel(work.title)
+                    .accessibilityLabel([work.title, downloadStatus].compactMap { $0 }.joined(separator: ", "))
                     .accessibilityValue(isSelected ? "Selected" : "Not selected")
                     .accessibilityHint("Double-tap to \(isSelected ? "deselect" : "select") this work.")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1684,6 +1690,9 @@ private struct HomeNewChapterRow: View {
                     .multilineTextAlignment(.leading)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
 
+                if let downloadStatus {
+                    Text(downloadStatus).font(.caption.weight(.medium)).foregroundStyle(.accentInk)
+                }
                 if let preservation = work?.preservationState.badgeLabel {
                     WorkStateBadge(text: preservation, symbol: work?.preservationState.badgeSymbol ?? "")
                         .font(.caption2)

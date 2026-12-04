@@ -85,6 +85,7 @@ struct WorkRow: View {
     /// False when a footnote under this row draws the separator for the whole block.
     var showsSeparator = true
     var metadataNotes: [String] = []
+    var downloadStatus: String?
 
     @Environment(AppRouter.self) private var router
     @Environment(ThemeManager.self) private var theme
@@ -263,6 +264,7 @@ struct WorkRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 WorkLedgerStatsLine(figures: ledgerFigures)
+                downloadStatusLine
                 WorkChapterBarLine(layout: chapterBarLayout, label: chapterProgressLabel)
                     .padding(.top, 2)
             }
@@ -456,11 +458,19 @@ struct WorkRow: View {
         if showsProgress, let standardProgress {
             WorkReadProgressBar(progress: standardProgress)
         }
+        downloadStatusLine
         ForEach(metadataNotes, id: \.self) { note in
             Text(note)
                 .font(.caption)
                 .foregroundStyle(.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var downloadStatusLine: some View {
+        if let downloadStatus {
+            Text(downloadStatus).font(.caption.weight(.medium)).foregroundStyle(.accentInk)
         }
     }
 

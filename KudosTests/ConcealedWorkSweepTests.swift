@@ -25,9 +25,75 @@ struct ConcealedWorkSweepTests {
         try await exerciseConcealment(screen, mode: .hide)
     }
 
-    private func exerciseConcealment(_ screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode) async throws {
+    @Test(arguments: [ConcealedWorkSweepScreen.downloadAccessory, .importResult])
+    func feedbackInHideMode(_ screen: ConcealedWorkSweepScreen) async throws {
+        try await exerciseConcealment(screen, mode: .hide)
+    }
+
+    @Test(arguments: [ConcealedWorkSweepScreen.downloadAccessory, .importResult])
+    func unratedFeedbackStaysCovered(_ screen: ConcealedWorkSweepScreen) async throws {
+        try await exerciseConcealment(screen, mode: .hide, unrated: true)
+    }
+
+    @Test func downloadingShowsItsFractionAndCurrentWorkOnlyWhileRevealed() async throws {
+        let screen = ConcealedWorkSweepScreen.downloadAccessory
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
+        defer { fixture.cleanUp() }
+        try await fixture.prepare(screen)
+
+        let context = fixture.container.mainContext
+        let queue = fixture.downloads
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(2)
+        while clock.now < deadline,
+              queue.feedback(gate: fixture.gate, privacyEnabled: true, in: context)?.fraction == 0 {
+            try await clock.sleep(for: .milliseconds(20))
+        }
+        let covered = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true, in: context))
+        #expect(covered.title == "Downloading 1 of 2")
+        #expect(covered.subtitle == nil)
+        #expect(covered.accessibilityLabel == covered.title)
+        #expect(covered.fraction == 0.25)
+        #expect(queue.rowStatus(for: fixture.work) == "Downloading")
+        let waiting = SavedWork(title: "Next work", author: "Next author")
+        waiting.ao3WorkID = fixture.remote.id + 1
+        #expect(queue.rowStatus(for: waiting) == "Waiting")
+
+        fixture.reveal()
+        let revealed = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true, in: context))
+        #expect(revealed.subtitle == "\(fixture.work.title) · paced for AO3")
+        #expect(revealed.accessibilityLabel.contains(fixture.work.title))
+        queue.cancel()
+        #expect(queue.rowStatus(for: waiting) == nil)
+    }
+
+    @Test func readNowOpensTheWorkFromTheImportNotice() async throws {
+        let screen = ConcealedWorkSweepScreen.importResult
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
+        defer { fixture.cleanUp() }
+        fixture.reveal()
+        var request: ExternalImportReaderRequest?
+        let result = fixture.importResult(onRead: { request = $0 })
+        let host = try SweepWindow(root: fixture.root(for: screen, content: AnyView(result)))
+        defer { host.close() }
+
+        let imported = try await host.read(until: fixture.work.title, alsoContaining: "Converted from HTML",
+                                           attempts: 8, minimumSheetDepth: 1)
+        #expect(imported.contains("Added to Your Library"))
+        #expect(imported.contains(fixture.work.title))
+        #expect(imported.contains("Converted from HTML"))
+        let activated = try await host.activate("Read Now")
+        try #require(activated)
+        let route = try #require(request)
+        #expect(route.destination == .reader(fixture.work))
+    }
+
+    private func exerciseConcealment(
+        _ screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode, unrated: Bool = false
+    ) async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
         defer { fixture.cleanUp() }
+        if unrated { fixture.work.rating = "" }
 
         try await fixture.prepare(screen)
         let host = try SweepWindow(root: fixture.root(for: screen))
@@ -36,7 +102,8 @@ struct ConcealedWorkSweepTests {
         let minimumDepth = screen.isSheet || screen == .readerContents ? 1 : 0
         let showsCover = screen.hasCoverPlaceholder && (mode == .obscure || screen != .queue)
         let emptyQueue = mode == .hide && screen == .queue ? "Nothing queued yet" : nil
-        let coveredAnchor = showsCover ? "Hidden mature work" : screen.queueSummaryAnchor ?? emptyQueue
+        let feedbackHeadline = screen == .downloadAccessory ? "Downloading 1 of 2" : nil
+        let coveredAnchor = showsCover ? "Hidden mature work" : feedbackHeadline ?? screen.queueSummaryAnchor ?? emptyQueue
         let hasQueueCount = screen.queueSummaryAnchor != nil || screen == .queue
         let queueCount: String? = if hasQueueCount, mode == .obscure {
             "1 work"
@@ -60,6 +127,7 @@ struct ConcealedWorkSweepTests {
         if let anchor = screen.queueSummaryAnchor {
             #expect(initiallyCovered.contains(anchor), "\(screen) did not show its queue summary while covered")
         }
+        if let feedbackHeadline { #expect(initiallyCovered.contains(feedbackHeadline)) }
         let readingTime = fixture.readingTime(for: screen)
         let searchNotes = screen == .localSearch ? ["Tag: \(ConcealedWorkSweepFixture.tag)", "Downloaded"] : []
         var forbiddenText = ConcealedWorkSweepFixture.markers + fixture.forbiddenReadingTimes(for: screen) + searchNotes
@@ -71,6 +139,8 @@ struct ConcealedWorkSweepTests {
         if screen == .libraryQueueLedger {
             forbiddenText += ["next up", "1 in progress", "all 1 kept offline"]
         }
+        if screen == .importResult { forbiddenText.append("Read Now") }
+        if screen == .downloadAccessory { forbiddenText.append("paced for AO3") }
         check(initiallyCovered, for: forbiddenText, screen: screen, phase: "initially concealed")
 
         fixture.reveal()
@@ -118,6 +188,7 @@ struct ConcealedWorkSweepTests {
             #expect(relocked.contains(queueCount), "\(screen) lost its queue count after relock")
         }
         if let emptyQueue { #expect(relocked.contains(emptyQueue)) }
+        if let feedbackHeadline { #expect(relocked.contains(feedbackHeadline)) }
         if let anchor = screen.queueSummaryAnchor {
             #expect(relocked.contains(anchor), "\(screen) lost its queue summary after relock")
             #expect([initiallyCovered, opened, relocked].allSatisfy { $0.sheetDepth >= minimumDepth })

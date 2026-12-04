@@ -563,6 +563,7 @@ struct SensitiveWorkRow: View {
     private var twin: AO3WorkSummary?
 
     @Environment(PrivacyGate.self) private var gate
+    @Environment(DownloadQueue.self) private var downloads
     @AppStorage("hideMatureContent") private var hideMature = true
     @AppStorage("matureContentMode") private var mode: MaturePrivacyMode = .obscure
     @AppStorage(WorkSymbolPlacement.storageKey) private var symbolPlacement: WorkSymbolPlacement = .defaultValue
@@ -840,6 +841,8 @@ struct SensitiveWorkRow: View {
         switch target {
         case .saved(let work):
             let notes = localSearchQuery.map { SearchLocalResultNotes.lines(for: work, query: $0) } ?? []
+            let downloadStatus = downloads.rowStatus(for: work)
+            let title = [work.title, downloadStatus].compactMap { $0 }.joined(separator: ", ")
             let row = WorkRow(
                 work: work,
                 expandAll: expandAll,
@@ -855,14 +858,15 @@ struct SensitiveWorkRow: View {
                 badgeCount: badgeCount,
                 wide: wide,
                 showsSeparator: showsSeparator,
-                metadataNotes: notes
+                metadataNotes: notes,
+                downloadStatus: downloadStatus
             )
             .padding(contentInsets)
             .contentShape(Rectangle())
             .localWorkContextMenu(
                 work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu, remote: twin
             )
-            selectingOrNavigating(for: row, title: ([work.title] + notes).joined(separator: ", ")) {
+            selectingOrNavigating(for: row, title: ([title] + notes).joined(separator: ", ")) {
                 if let onOpen {
                     Button(action: onOpen) { row }
                         .buttonStyle(.plain)
@@ -871,14 +875,14 @@ struct SensitiveWorkRow: View {
                     switch openMode {
                     case .detail:
                         if let twin {
-                            localNavigation(row, to: .detail(work, remote: twin), title: work.title)
+                            localNavigation(row, to: .detail(work, remote: twin), title: title)
                         } else if usesInlineNavigation {
                             NavigationLink(value: work) { row }.buttonStyle(.plain)
                         } else {
-                            row.cardNavigation(to: work, accessibilityLabel: work.title)
+                            row.cardNavigation(to: work, accessibilityLabel: title)
                         }
                     case .reader:
-                        localNavigation(row, to: .reader(work, remote: twin), title: work.title)
+                        localNavigation(row, to: .reader(work, remote: twin), title: title)
                     }
                 }
             }
