@@ -40,7 +40,10 @@ struct WorkBulkActionBar: View {
     }
 }
 
-private struct WorkBulkActionItems: View {
+/// The bulk commands of a selection menu. Select mode's Actions menu passes its
+/// presentation commands too, so the Menu is built from this one view.
+struct WorkBulkActionItems: View {
+    var presentations: [WorkBulkPresentationAction] = []
     let selectedWorks: [SavedWork]
 
     @Environment(\.modelContext) private var context
@@ -71,6 +74,7 @@ private struct WorkBulkActionItems: View {
     }
 
     var body: some View {
+        ForEach(presentations) { $0.button }
         Button {
             bulkToggleSavedForLater()
         } label: {
@@ -330,9 +334,7 @@ struct LocalSelectModeActions: ViewModifier {
     let onExit: () -> Void
 
     @State private var request: WorkBulkActionRequest?
-    @State private var showsActions = false
-    /// Captured while the actions popover is still the presented controller.
-    /// Assigned to `request` only after that popover is gone.
+    /// Chosen in the Actions menu; becomes `request` once the menu is gone.
     @State private var pendingRequest: WorkBulkActionRequest?
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
@@ -345,12 +347,14 @@ struct LocalSelectModeActions: ViewModifier {
             .modifier(WorkBulkActionPresenters(
                 request: $request, selectedWorks: isSelecting ? selectedWorks : [], onDeleted: onExit
             ))
-            // UIKit drops a sheet presented while this popover is still up.
             .background {
                 BulkSheetHandoff(pending: pendingRequest) { next in
                     pendingRequest = nil
-                    request = next
+                    if let next { request = next }
                 }
+            }
+            .onChange(of: isSelecting) { _, selecting in
+                if !selecting { pendingRequest = nil }
             }
             .toolbar {
                 if isSelecting {
@@ -379,30 +383,12 @@ struct LocalSelectModeActions: ViewModifier {
 
     private var actionsMenu: some View {
         let actions = WorkBulkPresentationAction.options(
-            for: selectedWorks, gate: gate, hideMature: hideMature, onRequest: { next in
-                // Dismiss first. Presenting the sheet in this turn is dropped.
-                pendingRequest = next
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { showsActions = false }
-            }
+            for: selectedWorks, gate: gate, hideMature: hideMature, onRequest: { pendingRequest = $0 }
         )
-        return Button {
-            showsActions = true
+        return Menu {
+            WorkBulkActionItems(presentations: actions, selectedWorks: selectedWorks)
         } label: {
             Label("Actions", systemImage: "ellipsis.circle")
-        }
-        // A glass-toolbar Menu does not publish its items in a hosted window.
-        // The popover is those same items, so removing one fails the select test.
-        .popover(isPresented: $showsActions, attachmentAnchor: .rect(.bounds)) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(actions) { $0.button }
-                WorkBulkActionItems(selectedWorks: selectedWorks)
-            }
-            .labelStyle(.titleAndIcon)
-            .padding(.vertical, 8)
-            .frame(minWidth: 220)
-            .presentationCompactAdaptation(.popover)
         }
         .disabled(selectedWorks.isEmpty)
         #if DEBUG
@@ -411,51 +397,63 @@ struct LocalSelectModeActions: ViewModifier {
     }
 }
 
-/// Delivers a bulk sheet once no controller in this window is presenting.
-/// The actions popover and the sheet cannot be on screen together.
+/// Hands a menu's request to the presenters on a later main-queue turn, once no
+/// controller in the window is presenting (UIKit drops a sheet presented over
+/// another). A presentation on its way out is waited for; anything else gets a
+/// few turns, then the request is dropped, never retried while it stays up.
 private struct BulkSheetHandoff: UIViewControllerRepresentable {
     var pending: WorkBulkActionRequest?
-    var deliver: (WorkBulkActionRequest) -> Void
+    /// Called once per request: with it to present, or nil when it is dropped.
+    var finish: (WorkBulkActionRequest?) -> Void
 
     func makeUIViewController(context: Context) -> HandoffController { HandoffController() }
 
     func updateUIViewController(_ controller: HandoffController, context: Context) {
-        controller.pending = pending
-        controller.deliver = deliver
-        controller.schedule()
+        controller.finish = finish
+        controller.offer(pending)
+    }
+
+    static func dismantleUIViewController(_ controller: HandoffController, coordinator: ()) {
+        controller.offer(nil)
     }
 
     final class HandoffController: UIViewController {
-        var pending: WorkBulkActionRequest?
-        var deliver: ((WorkBulkActionRequest) -> Void)?
-        private var scheduled = false
-        private var delivered: UUID?
+        static let turns = 4
+        var finish: ((WorkBulkActionRequest?) -> Void)?
+        private var pending: WorkBulkActionRequest?
 
-        func schedule() {
-            guard let pending, delivered != pending.id, !scheduled else { return }
-            scheduled = true
-            DispatchQueue.main.async { [weak self] in self?.fireIfClear() }
+        func offer(_ request: WorkBulkActionRequest?) {
+            guard request?.id != pending?.id else { return }
+            pending = request
+            if let request { retry(request.id, turnsLeft: Self.turns) }
         }
 
-        private func fireIfClear() {
-            scheduled = false
-            guard let pending, delivered != pending.id else { return }
-            guard let root = view.window?.rootViewController else {
-                schedule()
-                return
-            }
-            if Self.hasPresented(root) {
-                schedule()
-                return
-            }
-            delivered = pending.id
-            self.pending = nil
-            deliver?(pending)
+        private func retry(_ id: UUID, turnsLeft: Int) {
+            DispatchQueue.main.async { [weak self] in self?.attempt(id, turnsLeft: turnsLeft) }
         }
 
-        private static func hasPresented(_ controller: UIViewController) -> Bool {
-            if controller.presentedViewController != nil { return true }
-            return controller.children.contains(where: hasPresented)
+        private func attempt(_ id: UUID, turnsLeft: Int) {
+            // Cleared (host gone, selection left) or replaced since it was scheduled.
+            guard let request = pending, request.id == id else { return }
+            guard let root = view.window?.rootViewController else { return settle(nil) }
+            guard let presented = Self.presented(in: root) else { return settle(request) }
+            guard turnsLeft > 1 else { return settle(nil) }
+            if presented.isBeingDismissed, let coordinator = presented.transitionCoordinator {
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.retry(id, turnsLeft: turnsLeft - 1)
+                }
+            } else {
+                retry(id, turnsLeft: turnsLeft - 1)
+            }
+        }
+
+        private func settle(_ request: WorkBulkActionRequest?) {
+            pending = nil
+            finish?(request)
+        }
+
+        private static func presented(in controller: UIViewController) -> UIViewController? {
+            controller.presentedViewController ?? controller.children.lazy.compactMap(presented).first
         }
     }
 }
