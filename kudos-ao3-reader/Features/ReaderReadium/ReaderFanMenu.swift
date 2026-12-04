@@ -178,10 +178,7 @@ struct ReaderFanMenu: View {
                 .disabled(!rebuild.isEnabled)
             }
         } label: {
-            Image(systemName: "ellipsis")
-                // Match `ReaderDuoActionGroup`'s fixed 18 pt glyphs inside the Duo
-                // rail/bar slot so AX5 does not spill past the 48×44 capsule.
-                .font(groupButtonSize == nil ? .headline : .system(size: 18, weight: .regular))
+            triggerGlyph
                 .foregroundStyle(Color.primary)
                 .frame(width: groupButtonSize?.width ?? 44, height: groupButtonSize?.height ?? 44)
                 .contentShape(groupButtonSize == nil ? AnyShape(Circle()) : AnyShape(Capsule()))
@@ -197,6 +194,12 @@ struct ReaderFanMenu: View {
         // The rail's menu opens upward from low on the screen; keep the board's
         // order (top row first) instead of the system's mirrored one.
         .menuOrder(groupButtonSize == nil ? .automatic : .fixed)
+    }
+
+    var triggerGlyph: some View {
+        // Like Close, the icon is fixed inside its hit target and has a large content viewer.
+        Image(systemName: "ellipsis")
+            .font(.system(size: 18, weight: groupButtonSize == nil ? .semibold : .regular))
     }
 
     private func rowTitle(for action: ReaderFanRoundAction) -> String {

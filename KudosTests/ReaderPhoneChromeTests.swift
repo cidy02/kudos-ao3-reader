@@ -142,6 +142,23 @@ struct ReaderPhoneChromeTests {
         }
     }
 
+    @Test(arguments: DynamicTypeSize.allCases)
+    func theStandaloneMoreGlyphFitsItsGlassCircle(_ textSize: DynamicTypeSize) {
+        let menu = ReaderPhoneChrome.reading.more(
+            pills: [], shareURL: nil, roundActions: [], accentColor: .red,
+            endCardBookmarksPage: false, workDetail: .constant(false)
+        )
+        let fittingSpace = CGSize(width: 200, height: 200)
+        let glyph = UIHostingController(rootView: menu.triggerGlyph.dynamicTypeSize(textSize))
+        let size = glyph.sizeThatFits(in: fittingSpace)
+        #expect(size.width > 0 && size.height > 0)
+        #expect(hypot(size.width, size.height) < 44)
+
+        let button = UIHostingController(rootView: menu.dynamicTypeSize(textSize))
+        let target = button.sizeThatFits(in: fittingSpace)
+        #expect(target.width >= 44 && target.height >= 44)
+    }
+
     @Test func closeStaysUpWhileTheBookOpensSoASlowOpenCanBeLeft() {
         // Opening: chrome is not visible yet, Close is.
         #expect(ReaderChromeTopBar.showsClose(chromeVisible: false, isFailed: false, isOpening: true))
@@ -232,6 +249,31 @@ extension ReaderPhoneChromeTests {
         }
     }
 
+    @Test func theHostedReadersMoreMenuOpensThemesAndSettings() async throws {
+        try await Self.withHeldReader(screen: .linkedReader) { host, book, _ in
+            book.goToFirstChapterEndForDebug()
+            try #require(book.hasPresentedFirstPage && !book.isAtPublicationEnd)
+            book.setChromeHidden(false)
+
+            let opened = try await host.activate("More")
+            try #require(opened, "Could not open the reader's More menu")
+            let settings = "Themes & Settings"
+            let menu = try await host.read(until: settings, attempts: 12)
+            try #require(menu.accessibility.contains(settings))
+            #expect(menu.contains("Comments"))
+            #expect(menu.contains("Work Details"))
+
+            let selected = try await host.activate(settings)
+            try #require(selected)
+            try await host.waitForSheetDepth(1)
+            let sheet = try await host.read(
+                until: "Appearance", alsoContaining: settings, attempts: 12, minimumSheetDepth: 1
+            )
+            #expect(sheet.contains(settings))
+            #expect(sheet.contains("Appearance"))
+        }
+    }
+
     @Test func aHostedReloadWithChromeShownKeepsTheCapsuleWithoutExposingItsActions() async throws {
         try await Self.withHeldReader { host, book, file in
             guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
@@ -305,6 +347,7 @@ extension ReaderPhoneChromeTests {
 
     /// Mounts the reader for a shown (revealed) fixture work and holds it at the start of its open.
     private static func withHeldReader(
+        screen: ConcealedWorkSweepScreen = .reader,
         seed: (ConcealedWorkSweepFixture) throws -> Void = { _ in },
         beforeMount: ((SweepWindow) async throws -> Void)? = nil,
         _ body: (SweepWindow, ReadiumBook, URL) async throws -> Void
@@ -315,7 +358,7 @@ extension ReaderPhoneChromeTests {
         defaults.set(false, forKey: biometricKey)
         defer { defaults.set(previousBiometric, forKey: biometricKey) }
 
-        let fixture = try ConcealedWorkSweepFixture(screen: .reader)
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
         defer { fixture.cleanUp() }
         defer { ReadingLogService.endSession(for: fixture.work) }
         try seed(fixture)
@@ -324,7 +367,7 @@ extension ReaderPhoneChromeTests {
         let file = fixture.work.fileURL
         let hold = ReaderOpenHold(holding: file)
         defer { hold.release() }
-        let reader = fixture.root(for: .reader)
+        let reader = fixture.root(for: screen)
         let host = try SweepWindow(root: beforeMount == nil ? reader : AnyView(Color.clear.statusBarHidden(false)))
         defer { host.close() }
         if let beforeMount {
