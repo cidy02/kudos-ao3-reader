@@ -669,10 +669,6 @@ struct AO3WorkRow: View {
         )
     }
 
-    static func statusMarkerColor(for title: String, theme: ReaderTheme) -> Color? {
-        title == "Finished" ? theme.statusSuccessColor : nil
-    }
-
     private static func ledgerCount(
         _ value: Int?,
         singular: String,
@@ -897,10 +893,12 @@ extension AO3WorkRow {
 
     @ViewBuilder private var statusMarker: some View {
         if let badgeTitle {
-            UpdateMarker(text: badgeTitle, wraps: true, color: Self.statusMarkerColor(
-                for: badgeTitle, theme: themeManager.appTheme
-            ))
+            Self.makeStatusMarker(for: badgeTitle, theme: themeManager.appTheme)
         }
+    }
+
+    static func makeStatusMarker(for title: String, theme: ReaderTheme) -> UpdateMarker {
+        UpdateMarker(text: title, wraps: true, color: title == "Finished" ? theme.statusSuccessColor : nil)
     }
 
     private func searchLedgerIdentity(includesByline: Bool) -> some View {

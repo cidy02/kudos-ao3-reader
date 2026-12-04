@@ -49,7 +49,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @State private var saveName = ""
     @State var results: [AO3WorkSummary] = []
     @State var rankTop100 = RankTop100Controller()
-    @State private var rankTop100Pages: [Int: AO3SearchPage] = [:]
+    @State private(set) var rankTop100Pages: [Int: AO3SearchPage] = [:]
     @State private var showsRankedResults = false
     @State var libraryIndex = WorkIdentityIndex([])
     @State var currentPage = 1
@@ -64,7 +64,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// The filters of the last request sent, set before its answer. `loadedFilters` is only
     /// set by an answer, so during the very first search there was nothing to put back when
     /// the filter panel was closed without Apply (audit A30-8).
-    @State private var requestedFilters: AO3SearchFilters?
+    @State private(set) var requestedFilters: AO3SearchFilters?
     @State var totalPages = 1
     /// AO3's own result-count heading for the current results, when it sent one.
     @State private var resultSummary: AO3ResultSummary?
@@ -95,6 +95,19 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// pacer serializes the doomed request's start slot ahead of the one the
     /// user is waiting for.
     @State var loadTask: Task<Void, Never>?
+    typealias PageFetch = @MainActor (AO3SearchFilters, Int, URLRequest?) async throws -> AO3SearchPage
+    var fetchSearchPage: PageFetch = { filters, page, request in
+        try await AO3RequestCoordinator.shared.withSlot {
+            try await AO3Client.shared.search(filters: filters, page: page, request: request)
+        }
+    }
+    var rememberSearchPage: @MainActor (AO3SearchPage, RankTop100PageRequest) async -> Void = { result, request in
+        await RankTop100Store.shared.remember(result, for: request, at: Date())
+    }
+    #if DEBUG
+    // A hosted test uses the installed state and the panel's real button callbacks.
+    var didMountForTests: ((SearchView) -> Void)?
+    #endif
     /// One entry per tag-tap drill-down (tag A → tag B → …), so Back can restore the
     /// previous filter level instead of losing it to applyTagSearch's overwrite.
     /// Manual typed searches don't push here — only the tag-tap chain does.
@@ -181,7 +194,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     /// On the open/Book iPhone Duo, Search splits into results on the leading pane
     /// and a dockable Filters pane on the trailing pane (`Duo-Open-Search`).
-    private var isFiltersDocked: Bool {
+    var isFiltersDocked: Bool {
         duoInspectorSplit != nil && path.isEmpty && !bulkSelection.isSelecting && !isSelectingLocal
     }
 
@@ -498,6 +511,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     resetRankTop100()
                 }
                 .onDisappear { rankTop100.cancel() }
+                #if DEBUG
+                .onAppear { didMountForTests?(self) }
+                #endif
                 .task { await rankTop100.refreshAvailability() }
                 .onChange(of: savedWorks.map(\.id), initial: true) { _, _ in
                     libraryIndex = WorkIdentityIndex(savedWorks)
@@ -512,12 +528,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// takes over.
     @ViewBuilder
     private var content: some View {
-        if phase == .idle {
-            if localQuery.isEmpty {
-                idleScreen
-            } else {
-                localResultsList
-            }
+        if Self.showsBrowse(phase: phase, query: localQuery) {
+            idleScreen
+        } else if phase == .idle {
+            localResultsList
         } else if phase == .loading, results.isEmpty, !hasLibrarySections {
             // First load of an AO3 search without library matches: show the shape of the incoming results.
             AO3WorkRowSkeletonList(count: 7)
@@ -1022,6 +1036,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             .listRowInsets(EdgeInsets())
     }
 
+    static func showsBrowse(phase: Phase, query: String) -> Bool {
+        phase == .idle && query.isEmpty
+    }
+
     var showsLocalResults: Bool { phase == .idle && !localQuery.isEmpty }
 
     var selectableLocalWorks: [SavedWork] {
@@ -1158,14 +1176,23 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     // MARK: Filter sidebar
 
-    private var filterPanel: some View {
-        let panelFilters = isFiltersDocked ? dockedDraftFilters : filters
+    var filterPanel: AO3FilterPanel {
+        let isDocked = isFiltersDocked
+        let panelFilters = isDocked ? dockedDraftFilters : filters
+        let actions = SearchFilterPanelActions(
+            isDocked: isDocked,
+            filters: $filters,
+            draft: $dockedDraftFilters,
+            showsDockedFilters: $showsDockedFilters,
+            resetSearch: resetSearch,
+            runSearch: { runSearch() }
+        )
         return AO3FilterPanel(
-            filters: isFiltersDocked ? dockedDraftBinding : $filters,
+            filters: isDocked ? dockedDraftBinding : $filters,
             canReset: panelFilters.hasActiveFilters,
-            onApply: applyPanelFilters,
+            onApply: actions.apply,
             onSave: presentSaveDialog,
-            onReset: resetPanelFilters,
+            onReset: actions.reset,
             ranking: $ranking.settings,
             totalWorks: resultSummary?.total ?? (results.isEmpty ? nil : results.count),
             appliedFilters: loadedFilters,
@@ -1175,31 +1202,12 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         )
     }
 
-    private func applyPanelFilters() {
-        if isFiltersDocked {
-            let committed = SearchDockedFilterDraft.committed(
-                draft: dockedDraftFilters, query: filters.query
-            )
-            filters = committed
-            dockedDraftFilters = committed
-            showsDockedFilters = false
-        }
-        runSearch()
-    }
-
-    private func resetPanelFilters() {
-        if isFiltersDocked {
-            dockedDraftFilters = SearchDockedFilterDraft.resetDraft(query: filters.query)
-            return
-        }
-        resetRankTop100()
-        filterHistory.removeAll()
-        filters = AO3SearchFilters(query: filters.query)
-        // Nothing left to search → return to the Media Browser.
-        if !filters.isSearchable {
-            results = []
-            phase = .idle
-            forgetSearch()
+    private func resetSearch() {
+        if filters.isSearchable {
+            filterHistory.removeAll()
+            resetRankTop100()
+        } else {
+            returnToBrowse()
             router.panel = .none
         }
     }
@@ -1209,7 +1217,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// Back action for the focused Search tab. A tag-tap drill-down (tag A → tag B)
     /// pops one filter level at a time before falling through to the real history:
     /// results → Browse, then (already on Browse) → the previous tab.
-    private func goBack() {
+    func goBack() {
         if let previous = filterHistory.popLast() {
             // Restore the level's captured results instead of re-fetching — the
             // bump discards any load still in flight from the level we're leaving so
@@ -1237,12 +1245,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// came from (a typed query or a tapped fandom chip) so Browse shows fresh.
     private func returnToBrowse() {
         loadToken += 1 // discard any in-flight load so it can't re-show results
-        resetRankTop100()
+        loadTask?.cancel()
         filterHistory.removeAll()
         filters = AO3SearchFilters()
         dockedDraftFilters = AO3SearchFilters()
         results = []
         currentPage = 1
+        requestedPage = nil
         totalPages = 1
         resultSummary = nil
         expandAllCards = false
@@ -1540,11 +1549,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         loadTask?.cancel()
         loadTask = Task {
             do {
-                let result = try await AO3RequestCoordinator.shared.withSlot {
-                    try await AO3Client.shared.search(
-                        filters: current, page: page, request: authenticatedRequest
-                    )
-                }
+                let result = try await fetchSearchPage(current, page, authenticatedRequest)
                 // Backed out to Browse (or a newer search started) while this was in
                 // flight — drop the result so it can't yank the user back to results.
                 // Cancellation is cooperative, so this token check still matters as a
@@ -1562,20 +1567,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 requestedPage = nil
                 failedPage = nil
                 lastAppendError = nil
-                if let url = RankTop100URLSource.search(
-                    filters: current,
-                    additionalQueryClause: nil
-                ).url(page: result.currentPage) {
-                    await RankTop100Store.shared.remember(
-                        result,
-                        for: RankTop100PageRequest(
-                            page: result.currentPage,
-                            url: url,
-                            scope: cacheScope
-                        ),
-                        at: Date()
-                    )
+                if let url = RankTop100URLSource.search(filters: current, additionalQueryClause: nil)
+                    .url(page: result.currentPage) {
+                    let request = RankTop100PageRequest(page: result.currentPage, url: url, scope: cacheScope)
+                    await rememberSearchPage(result, request)
                 }
+                // The reader may have cleared the search while the cache was updated.
+                guard token == loadToken else { return }
                 phase = .loaded
                 refreshBulkSelectionOrigin(for: current)
                 if let savedSearchID,
