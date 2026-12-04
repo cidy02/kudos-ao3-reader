@@ -38,6 +38,7 @@ struct ReaderChromeTopBar: View {
     let settings: ReaderDuoGroupItem?
     /// `Aa` and More come and go with the chrome; Close also stays up while the book opens.
     var showsActions = true
+    let isOpening: Bool
     let onClose: () -> Void
     let more: ReaderFanMenu
 
@@ -55,11 +56,13 @@ struct ReaderChromeTopBar: View {
         HStack(spacing: 10) {
             ReaderChromeCloseButton(action: onClose)
             Spacer(minLength: 0)
-            actions
-                // Stays mounted and fades: a glass view removed outright snaps (T-562b).
-                .opacity(showsActions ? 1 : 0)
-                .allowsHitTesting(showsActions)
-                .accessibilityHidden(!showsActions)
+            if !isOpening {
+                actions
+                    // Stays mounted and fades while reading: removing glass outright snaps (T-562b).
+                    .opacity(showsActions ? 1 : 0)
+                    .allowsHitTesting(showsActions)
+                    .accessibilityHidden(!showsActions)
+            }
         }
         // The host layer adds no inset of its own.
         .padding(.horizontal, Self.edgeInset)

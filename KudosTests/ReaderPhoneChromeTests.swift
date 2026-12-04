@@ -156,14 +156,34 @@ extension ReaderPhoneChromeTests {
     /// The real reader, held while it opens: Close and the work's title over an empty track
     /// (`States-Loading`), not the Duo bars' skeleton (T-627 review 4).
     @Test func theHostedReaderOpensWithCloseAndItsTitlePill() async throws {
-        try await Self.withHeldReader { host, _ in
+        try await Self.withHeldReader { host, book in
+            // A font reload can start with the previous page's chrome still set to show.
+            book.setChromeHidden(false)
             let title = ConcealedWorkSweepFixture.title
             let opening = try await host.read(until: "Close reader", alsoContaining: title, attempts: 12)
             #expect(opening.accessibility.contains("Close reader"))
             // The pill is one element: the title, valued "Opening".
             #expect(opening.accessibility.contains(title))
             #expect(opening.accessibility.contains("Opening"))
+            #expect(!opening.accessibility.contains("More"))
+            #expect(!opening.accessibility.contains("Themes & Settings"))
         }
+    }
+
+    @Test func releasingAHeldOpenDoesNotLoadItsDeletedFixture() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).epub")
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let hold = ReaderOpenHold(holding: file)
+        defer { hold.release() }
+        let book = ReadiumBook()
+        let open = Task { await book.open(fileURL: file, initialLocator: nil, config: .init()) }
+        _ = try await hold.heldBook()
+        try FileManager.default.removeItem(at: file)
+        hold.release()
+        await open.value
+        #expect(book.phase == .loading)
+        #expect(book.navigator == nil)
     }
 
     /// The real reader at the end of a work read on two evenings: its end card says so, from the log the
@@ -172,21 +192,28 @@ extension ReaderPhoneChromeTests {
     @Test func theHostedReaderAtTheEndSaysOverTwoEvenings() async throws {
         try await Self.withHeldReader(seed: { fixture in
             let context = fixture.container.mainContext
-            // Today and two days ago (two reading days in any zone or across a clock change). The reader's own
-            // open sitting is today too, so however long the test takes it cannot add a third.
-            for daysAgo in [0.0, 2.0] {
-                let start = Date.now.addingTimeInterval(-daysAgo * 86_400)
+            let start = try #require(DateComponents(
+                calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 1, day: 3, hour: 20
+            ).date)
+            for offset in [0.0, -2 * 86_400.0] {
+                let sittingStart = start.addingTimeInterval(offset)
                 context.insert(ReadingSession(
-                    workID: fixture.work.id, startedAt: start, endedAt: start.addingTimeInterval(1800),
-                    durationSeconds: 1800
+                    workID: fixture.work.id, startedAt: sittingStart, endedAt: sittingStart.addingTimeInterval(1800),
+                    durationSeconds: 1800, tzOffsetSeconds: 0
                 ))
             }
             try context.save()
+            // The reader resumes this paused sitting on mount. Even if it qualifies after a stall,
+            // it belongs to the same fixed reading day as one persisted row.
+            ReadingLogService.startSession(for: fixture.work, now: start, timeZone: .gmt)
+            ReadingLogService.pauseSession(for: fixture.work, now: start)
         }) { host, book in
             book.goToPublicationEndForDebug()
             let evenings = "over 2 evenings"
             let end = try await host.read(until: evenings, attempts: 12)
             #expect(end.accessibility.contains { SweepSurface.matches(evenings, in: $0) })
+            #expect(end.accessibility.contains("More"))
+            #expect(end.accessibility.contains("Themes & Settings"))
         }
     }
 
@@ -203,6 +230,7 @@ extension ReaderPhoneChromeTests {
 
         let fixture = try ConcealedWorkSweepFixture(screen: .reader)
         defer { fixture.cleanUp() }
+        defer { ReadingLogService.endSession(for: fixture.work) }
         try seed(fixture)
         // Shown, not covered: this checks the chrome, the privacy sweep checks the cover.
         fixture.reveal()
@@ -223,9 +251,10 @@ private final class ReaderOpenHold {
 
     init(holding file: URL) {
         ReadiumBook.openHoldForTests = { [self] book, url in
-            guard url.standardizedFileURL == file.standardizedFileURL else { return }
+            guard url.standardizedFileURL == file.standardizedFileURL else { return false }
             self.book = book
             await withCheckedContinuation { self.continuation = $0 }
+            return true
         }
     }
 

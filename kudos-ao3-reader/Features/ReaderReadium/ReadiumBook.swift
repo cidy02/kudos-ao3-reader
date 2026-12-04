@@ -42,8 +42,9 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     #if DEBUG
     /// Test seam: awaited at the start of `open` with the book's file, after the opening state
     /// is set and before anything loads, so a hosted test can hold its own reader there and
-    /// drive its book without racing WebKit. Always nil in the app.
-    static var openHoldForTests: ((ReadiumBook, URL) async -> Void)?
+    /// drive its book without racing WebKit. Returns true for an intercepted open, which
+    /// must end without touching its fixture when the hold is released. Always nil in the app.
+    static var openHoldForTests: ((ReadiumBook, URL) async -> Bool)?
     #endif
 
     private(set) var phase: Phase = .loading
@@ -230,6 +231,8 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// or another scene's key window. Zero until the host is attached and laid out.
     private(set) var pageBoxGeometry = ReaderPageBoxGeometry()
     var pageBoxChromeSafeTop: CGFloat { pageBoxGeometry.safeInsets.top }
+    /// Readium's scrolling inset can scroll offscreen. Reserve the cutout outside its viewport.
+    var pageBoxCutoutTop: CGFloat { pageBoxGeometry.phoneCutoutTop }
     /// The host's bar edge, status block and fold, for the Duo chrome (T-562a).
     private(set) var hostRegions = ReaderHostRegions()
     @ObservationIgnored private var statusBottomBySize: [String: CGFloat] = [:]
@@ -643,7 +646,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         isDismissInteractionActive = false
         isDismissExitLatched = false
         #if DEBUG
-        if let hold = Self.openHoldForTests { await hold(self, fileURL) }
+        if let hold = Self.openHoldForTests, await hold(self, fileURL) { return }
         #endif
         do {
             let publication = try await ReadiumPublicationLoader.openEPUB(
@@ -1500,10 +1503,10 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// Geometry rules (C2 — corrected for Readium CSS):
     /// 1. **One system source** — hosting view safe area, frozen across chrome
     ///    show/hide so status-bar hide cannot grow the box mid-read.
-    /// 2. **Vertical clearance = full frozen safe area** — first/last ink sit at
-    ///    `contentInset` only. Readium `pageMargins` are **horizontal** only
-    ///    (`padding: 0 calc(gutter × margins)` with our 1px gutter); they must
-    ///    not be subtracted from safe top/bottom (that under-cleared the island).
+    /// 2. **Vertical clearance = full frozen safe area** — a standard iPhone's
+    ///    physical cutout is outside the navigator's viewport. `contentInset`
+    ///    supplies the remaining clearance. Readium `pageMargins` are **horizontal**
+    ///    only (`padding: 0 calc(gutter × margins)` with our 1px gutter).
     /// 3. **Customize padding** still matters: horizontal gutters via
     ///    `pageMargins` / `renderedPageMarginPoints`; changing margin re-submits
     ///    CSS and remeasures the swipe page bar.
@@ -1534,7 +1537,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         )
         // Paged Readium ignores horizontal contentInset. The full reader surface
         // is padded to the host's side safe areas before the navigator is laid out.
-        return UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        return UIEdgeInsets(top: insets.top - pageBoxCutoutTop, left: 0, bottom: insets.bottom, right: 0)
     }
 
     /// After typography / preference submit, Readium updates CSS but does not
@@ -1719,11 +1722,16 @@ extension ReadiumBook {
     ) {
         let reserveChanged = Self.topBarReserve(for: mergedRegions) != Self.topBarReserve(for: hostRegions)
         if mergedRegions != hostRegions { hostRegions = mergedRegions }
+        var safe = safeInsets
+        // The temporary status bar sample is only for hardware clearance. A flat iPhone
+        // still opens at its usual edge and must not retain the sampled bar's height.
+        if mergedRegions.phoneCutoutTop == 0, !hasPresentedFirstPage { safe.top = 0 }
         let next = pageBoxGeometry.updating(
-            size: size, safeInsets: safeInsets, verticalBar: mergedRegions.verticalBar,
+            size: size, safeInsets: safe, verticalBar: mergedRegions.verticalBar,
             isFoldTopBar: ReaderChromeLayout.resolve(mergedRegions) == .foldTopBar,
             // Showing chrome can lay out once before UIKit restores the status bar.
-            preserveStatusBarTop: chromeHidden || Date() < pageBoxChromeTransitionUntil
+            preserveStatusBarTop: chromeHidden || Date() < pageBoxChromeTransitionUntil,
+            phoneCutoutTop: mergedRegions.phoneCutoutTop ?? 0
         )
         let layoutChanged = next.hasLayoutChange(comparedTo: pageBoxGeometry) || reserveChanged
         if next != pageBoxGeometry {
@@ -1875,8 +1883,8 @@ extension ReadiumBook {
         }
     }
 
-    /// A scroll seek puts its target on the screen's top edge, under the status bar and
-    /// the island: the spoken line moves below them. Only when it is there: the quote may
+    /// A scroll seek puts its target on the viewport's top edge. Move the spoken line
+    /// below any remaining top inset. Only when it is there: the quote may
     /// not be found, the chapter may end before it gets there, and a newer seek or the
     /// reader's finger may have moved the page.
     private func clearTopOfScroll(of locator: Locator) async {
@@ -1884,7 +1892,8 @@ extension ReadiumBook {
               let quote = locator.text.highlight?.split(whereSeparator: \.isWhitespace).joined(separator: " "),
               !quote.isEmpty
         else { return }
-        let top = pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions) + Self.minimumBottomInset
+        let top = pageBoxChromeSafeTop - pageBoxCutoutTop + Self.topBarReserve(for: hostRegions)
+            + Self.minimumBottomInset
         let selector = locator.locations.cssSelector ?? "body"
         _ = await navigator.evaluateJavaScript(#"""
         (function () {
@@ -2005,7 +2014,8 @@ extension ReadiumBook {
 
     /// The text on the page, without the end-of-chapter card, which the voice doesn't read.
     func pageText() async -> ReaderPageText? {
-        let top = isPagedReadingMode ? 0 : pageBoxGeometry.safeInsets.top + Self.topBarReserve(for: hostRegions)
+        let top = isPagedReadingMode ? 0
+            : pageBoxChromeSafeTop - pageBoxCutoutTop + Self.topBarReserve(for: hostRegions)
         guard let navigator, case let .success(value) = await navigator.evaluateJavaScript("""
         (function () {
           const range = document.createRange();

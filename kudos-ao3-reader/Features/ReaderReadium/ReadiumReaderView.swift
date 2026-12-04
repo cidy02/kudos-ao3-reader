@@ -508,7 +508,7 @@ struct ReadiumReaderView: View {
             // Immersive reading: hide the tab bar; the status bar follows the chrome.
             .toolbar(.hidden, for: .tabBar)
             .statusBarHidden(hidesStatusBar)
-            .persistentSystemOverlays(chromeVisible ? .automatic : .hidden)
+            .persistentSystemOverlays(!chromeVisible && !waitsForPhoneWindowInsets ? .hidden : .automatic)
             // The status bar fades with the bars (T-562b), including Duo's initial
             // hide once the first page paints. Not dropped under Reduce Motion.
             .animation(ReaderChromeAutoHide.fade, value: hidesStatusBar)
@@ -768,6 +768,9 @@ struct ReadiumReaderView: View {
                         onFixPronunciation: { beginPronunciationCorrection() }
                     )
                     .ignoresSafeArea()
+                    // Keep the cutout outside the navigator's visible viewport, including
+                    // while a scrolling spread moves past its own content inset.
+                    .padding(.top, book.pageBoxCutoutTop)
                     // Scroll ends above Read Aloud's bar by being shorter: what Readium calls
                     // the end of the work is then on screen, not behind the bar.
                     .padding(.bottom, readingMode == .scroll ? book.speechBarHeight : 0)
@@ -1440,7 +1443,8 @@ struct ReadiumReaderView: View {
     private var topBarLayer: some View {
         ReaderChromeTopBar(
             settings: duoGroupItems.first { $0.id == ReaderChromeTopBar.settingsID },
-            showsActions: chromeVisible,
+            showsActions: !isFailed && !book.chromeHidden,
+            isOpening: phoneChrome == .opening,
             onClose: dismissReader,
             more: phoneChrome.more(
                 pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
@@ -2699,7 +2703,13 @@ extension ReadiumReaderView {
     /// inset and keeps it (`ReaderPageBoxGeometry`): the first tap then shows the bars
     /// without moving the text. Stays visible when opening failed.
     private var hidesStatusBar: Bool {
-        !isFailed && !chromeVisible && !(chromeLayout != .standard && !book.hasPresentedFirstPage)
+        !isFailed && !chromeVisible && !waitsForPhoneWindowInsets
+            && !(chromeLayout != .standard && !book.hasPresentedFirstPage)
+    }
+
+    /// The peel host must read its attached window once before immersive chrome can collapse its insets.
+    private var waitsForPhoneWindowInsets: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && book.pageBoxGeometry.size == .zero
     }
 
     private var duoTint: SwiftUI.Color {
