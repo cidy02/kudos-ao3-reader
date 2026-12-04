@@ -208,7 +208,7 @@ final class DraftSession {
     @ObservationIgnored var handoffToken = 0
     @ObservationIgnored var countedCheckpoint = 0
     @ObservationIgnored var wordCountTask: Task<Void, Never>?
-    @ObservationIgnored var pendingRecoveryWrite: (id: Int, task: Task<Void, Never>)?
+    @ObservationIgnored var pendingRecoveryWrite: (id: Int, task: Task<String, Never>)?
     @ObservationIgnored var recoveryWriteSequence = 0
 
     struct PendingRichHandoff {

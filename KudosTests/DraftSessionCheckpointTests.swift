@@ -348,6 +348,71 @@ struct DraftSessionCheckpointTests {
         #expect(try await document.savedBody() == sheetBody)
     }
 
+    @Test func doneSavesTypingAfterAnAmbiguousPostNewWorkCopyBack() async throws {
+        let document = try await LocalDocument.make()
+        defer { document.remove() }
+        var body = document.payload.bodyHTML
+        let source = FakeSourceEditor(text: body)
+        let session = DraftSession(
+            initialText: body, fieldVariant: .content, source: source, clock: TestWritingClock(),
+            onCheckpointText: { body = $0 }
+        )
+        defer { session.teardown() }
+        let editor = ChapterEditorScreen(
+            workTitle: document.payload.workTitle, chapterTitle: .constant(document.payload.chapterTitle),
+            summary: .constant(""), notesBefore: .constant(""), notesAfter: .constant(""),
+            content: Binding(get: { body }, set: { body = $0 }), account: "local", recoveryTarget: "test",
+            localDocumentTarget: .local(workID: document.workID, chapterID: document.chapterID),
+            documentStore: document.bridge.store, documentBridge: document.bridge
+        )
+
+        // The submit flow sets this binding for every outcome. The ambiguous outcome skips onPersistLocalCopy.
+        let sheet = editor.postNewWorkSheet(existingDraftWorkID: nil, session: { session })
+        let sheetBody = "Text edited in Post New Work"
+        sheet.content = sheetBody
+        #expect(source.text == sheetBody)
+        source.simulateUserEdit(source.text + " and more typing")
+        let latest = sheetBody + " and more typing"
+        #expect(editor.currentPayload().bodyHTML == sheetBody)
+
+        let done = await ChapterEditorScreen.enqueueCommitAndSave(
+            editor.currentPayload(), kind: .edit, chapterID: document.chapterID,
+            session: session, bridge: document.bridge
+        ).value
+        #expect(done.saved)
+        #expect(done.html == latest)
+        #expect(try await document.savedBody() == latest)
+    }
+
+    @Test(arguments: ["start and more typing", "<p>start</p>"])
+    func doneSavesTypingAfterAnUneditedRichRoundTrip(latest: String) async throws {
+        let document = try await LocalDocument.make()
+        defer { document.remove() }
+        var payload = document.payload
+        let source = FakeSourceEditor(text: payload.bodyHTML)
+        let transport = FakeRichTransport()
+        let session = DraftSession(
+            initialText: payload.bodyHTML, fieldVariant: .content, source: source, clock: TestWritingClock(),
+            richTransport: transport, onCheckpointText: { payload.bodyHTML = $0 }
+        )
+        defer { session.teardown() }
+        try #require(await session.switchToRich() == .switched)
+        let normalized = "<p>start</p>"
+        transport.storedHTML = normalized
+        _ = await session.commit()
+        try #require(await session.switchToSource() == .switched)
+        try #require(payload.bodyHTML == normalized)
+        try #require(session.text == document.payload.bodyHTML)
+        source.simulateUserEdit(latest)
+
+        let done = await ChapterEditorScreen.enqueueCommitAndSave(
+            payload, kind: .edit, chapterID: document.chapterID, session: session, bridge: document.bridge
+        ).value
+        #expect(done.saved)
+        #expect(done.html == latest)
+        #expect(try await document.savedBody() == latest)
+    }
+
     @Test func lockAndDoneKeepABodyThatIsNewerThanTheEditorSession() async throws {
         let document = try await LocalDocument.make()
         defer { document.remove() }
@@ -370,9 +435,9 @@ struct DraftSessionCheckpointTests {
         #expect(await flushed.value)
         #expect(try await document.savedBody() == posted.bodyHTML)
 
-        let done = await ChapterEditorScreen.commitAndSave(
+        let done = await ChapterEditorScreen.enqueueCommitAndSave(
             posted, kind: .edit, chapterID: document.chapterID, session: session, bridge: document.bridge
-        )
+        ).value
         #expect(done.saved)
         #expect(done.html == posted.bodyHTML)
         #expect(try await document.savedBody() == posted.bodyHTML)
@@ -427,6 +492,49 @@ struct DraftSessionCheckpointTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func sameTurnLockQueuesBehindDonesCompositionCheckpoint() async throws {
+        let document = try await LocalDocument.make()
+        defer { document.remove() }
+        let (recovery, key, writer) = makeRecoveryStore()
+        defer { try? FileManager.default.removeItem(at: recovery.directory) }
+        let transport = FakeRichTransport()
+        let session = DraftSession(
+            initialText: document.payload.bodyHTML, fieldVariant: .content,
+            source: FakeSourceEditor(text: document.payload.bodyHTML), recoveryWriter: writer,
+            clock: TestWritingClock(), richTransport: transport
+        )
+        defer { session.teardown() }
+        try #require(await session.switchToRich() == .switched)
+        let latest = "<p>Text with committed composition</p>"
+        transport.storedHTML = "<p>Text before composition</p>"
+        transport.storedRevision = 1
+        transport.emit(.edited(revision: 1))
+        transport.freezeHandler = {
+            transport.storedHTML = latest
+            transport.storedRevision = 2
+            return RichEditorFreezeResult(revision: 2)
+        }
+        defer { transport.freezeHandler = nil }
+
+        // Both actions register their work before the main actor can start either checkpoint.
+        let done = ChapterEditorScreen.enqueueCommitAndSave(
+            document.payload, kind: .edit, chapterID: document.chapterID, session: session, bridge: document.bridge
+        )
+        var pending: Task<Void, Never>?
+        let flush = ChapterEditorScreen.flushPendingLocalSave(
+            pending: &pending, payload: document.payload, chapterID: document.chapterID,
+            session: session, bridge: document.bridge, beginBackgroundSave: { {} }
+        )
+        let flushed = try #require(flush)
+        let committed = await done.value
+        #expect(committed.saved)
+        #expect(committed.html == latest)
+        #expect(await flushed.value)
+        #expect(try await document.savedBody() == latest)
+        #expect(try recovery.copies(for: key).first?.entry.text == latest)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func doneSnapshotInFlightCannotOverwriteTheLaterLockCheckpoint() async throws {
         let document = try await LocalDocument.make()
         defer { document.remove() }
@@ -452,11 +560,9 @@ struct DraftSessionCheckpointTests {
             }
             return RichEditorSnapshotResult(revision: 2, html: latest, caretOffset: nil, words: 6)
         }
-        let done = Task {
-            await ChapterEditorScreen.commitAndSave(
-                document.payload, kind: .edit, chapterID: document.chapterID, session: session, bridge: document.bridge
-            )
-        }
+        let done = ChapterEditorScreen.enqueueCommitAndSave(
+            document.payload, kind: .edit, chapterID: document.chapterID, session: session, bridge: document.bridge
+        )
         var iterator = started.makeAsyncIterator()
         let snapshotStarted: Void? = await iterator.next()
         try #require(snapshotStarted != nil)
