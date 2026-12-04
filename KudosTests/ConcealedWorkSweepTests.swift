@@ -892,9 +892,67 @@ final class SweepWindow {
                     return true
                 }
             }
+            // UIAlertController action views ignore both of those presses in-process
+            // (the same limit as a native menu). Run the action the alert holds.
+            if invokeAlertAction(titled: title) { return true }
             if attempt > 0 { scrollDown(in: view) }
         }
         return false
+    }
+
+    /// The alert presented in this window, and only that one. A handler stored on
+    /// `UIAlertAction` is the closure SwiftUI installed for the button.
+    private func invokeAlertAction(titled title: String) -> Bool {
+        guard let alert = frontAlertController(),
+              let action = alert.actions.first(where: {
+                  $0.isEnabled && $0.title?.caseInsensitiveCompare(title) == .orderedSame
+              }),
+              let handler = alertActionHandler(action) else { return false }
+        handler(action)
+        alert.dismiss(animated: false)
+        return true
+    }
+
+    private func frontAlertController() -> UIAlertController? {
+        guard var controller = window.rootViewController else { return nil }
+        while let presented = controller.presentedViewController, !presented.isBeingDismissed {
+            controller = presented
+        }
+        return alertController(from: controller)
+    }
+
+    private func alertController(from controller: UIViewController) -> UIAlertController? {
+        if let alert = controller as? UIAlertController,
+           alert.viewIfLoaded?.window?.windowScene === window.windowScene {
+            return alert
+        }
+        for child in controller.children {
+            if let found = alertController(from: child) { return found }
+        }
+        return nil
+    }
+
+    private func alertActionHandler(_ action: UIAlertAction) -> ((UIAlertAction) -> Void)? {
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        var current: AnyClass? = type(of: action)
+        while let type = current {
+            var count: UInt32 = 0
+            if let ivars = class_copyIvarList(type, &count) {
+                defer { free(UnsafeMutableRawPointer(ivars)) }
+                for ivar in UnsafeBufferPointer(start: ivars, count: Int(count)) {
+                    guard let rawName = ivar_getName(ivar) else { continue }
+                    let name = String(cString: rawName)
+                    guard name == "handler" || name == "_handler" else { continue }
+                    guard let encoding = ivar_getTypeEncoding(ivar),
+                          String(cString: encoding).contains("?") else { return nil }
+                    guard let stored = object_getIvar(action, ivar) else { return nil }
+                    let block = unsafeBitCast(stored as AnyObject, to: Handler.self)
+                    return { block($0) }
+                }
+            }
+            current = class_getSuperclass(type)
+        }
+        return nil
     }
 
     func enterText(_ text: String, in label: String) async throws {
