@@ -331,9 +331,6 @@ struct LocalSelectModeActions: ViewModifier {
     @State private var pendingRequest: WorkBulkActionRequest?
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
-    #if DEBUG
-    @Environment(\.observeToolbarMenu) private var observeMenu
-    #endif
 
     func body(content: Content) -> some View {
         content
@@ -375,21 +372,16 @@ struct LocalSelectModeActions: ViewModifier {
     }
 
     private var actionsMenu: some View {
-        let items = WorkBulkActionItems(
-            presentations: WorkBulkPresentationAction.options(
-                for: selectedWorks, gate: gate, hideMature: hideMature, onRequest: { pendingRequest = $0 }
+        ToolbarMenu(
+            items: WorkBulkActionItems(
+                presentations: WorkBulkPresentationAction.options(
+                    for: selectedWorks, gate: gate, hideMature: hideMature, onRequest: { pendingRequest = $0 }
+                ),
+                selectedWorks: selectedWorks
             ),
-            selectedWorks: selectedWorks
+            label: Label("Actions", systemImage: "ellipsis.circle")
         )
-        let menu = Menu {
-            items
-        } label: {
-            Label("Actions", systemImage: "ellipsis.circle")
-        }
-        #if DEBUG
-        observeMenu?(menu, items)
-        #endif
-        return menu.disabled(selectedWorks.isEmpty)
+        .disabled(selectedWorks.isEmpty)
     }
 }
 

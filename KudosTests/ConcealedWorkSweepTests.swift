@@ -423,13 +423,13 @@ struct ConcealedWorkSweepTests {
         }
         let menus = SweepMenuItems()
         let root = fixture.root(hosting: VStack(spacing: 0) {
-            page.environment(\.observeToolbarMenu) { menus.observe($0, $1) }
+            page.environment(\.observeToolbarMenu) { menus.observe($0) }
             SweepMenuShelf(menus: menus)
         })
         let host = try SweepWindow(root: root)
         defer { host.close() }
 
-        try await host.press("Select", amongItems: { try menus.items(of: "More") }, of: menus)
+        try await host.press("Select", amongItems: { menus.items(of: "More") }, of: menus)
         let selectAll = try await host.activate("Select All")
         try #require(selectAll)
         let selected = try await host.read(until: "2 Selected", alsoContaining: "Deselect All", attempts: 12)
@@ -443,7 +443,7 @@ struct ConcealedWorkSweepTests {
         // The items of the toolbar's native Actions Menu, as chosen with two works selected.
         let items = try #require(menus.items(of: "Actions") as? WorkBulkActionItems)
         #expect(items.presentations.map(\.id) == [.delete, .queue, .collection, .tag, .export])
-        let actions = { try menus.items(of: "Actions") }
+        let actions = { menus.items(of: "Actions") }
 
         try await verifyBulkSheets(in: host, actions: actions, menus: menus)
 
@@ -507,7 +507,7 @@ struct ConcealedWorkSweepTests {
     }
 
     private func verifyBulkSheets(
-        in host: SweepWindow, actions: () throws -> Any?, menus: SweepMenuItems
+        in host: SweepWindow, actions: () -> Any?, menus: SweepMenuItems
     ) async throws {
         // These strings are on the sheets, not on the menu items.
         let titles: [(String, String)] = [
@@ -1042,31 +1042,22 @@ struct SweepSurface {
 
 }
 
-/// Native toolbar menus cannot be opened in a hosted window. Screens hand each
-/// Menu they build to `observeToolbarMenu` with the items value it holds; the
-/// test checks one holds the other and hosts those items on the page to press.
+/// Native toolbar menus cannot be opened in a hosted window. `ToolbarMenu`
+/// hands the test the items value it builds each Menu from; the test hosts
+/// those items on the page to press.
 @Observable
 final class SweepMenuItems {
-    @ObservationIgnored private var built: [String: (menu: Any, items: Any)] = [:]
+    @ObservationIgnored private var built: [String: Any] = [:]
     @ObservationIgnored var frame: CGRect?
     var hosted: AnyView?
 
-    func observe(_ menu: Any, _ items: Any) {
-        built[items is WorkBulkActionItems ? "Actions" : "More"] = (menu, items)
+    func observe(_ items: Any) {
+        built[items is WorkBulkActionItems ? "Actions" : "More"] = items
     }
 
-    /// The items of the native Menu the screen last built under `title`, or nil
-    /// before the screen has built it.
-    func items(of title: String) throws -> Any? {
-        guard let menu = built[title] else { return nil }
-        let menuType = String(reflecting: type(of: menu.menu))
-        let itemsType = String(reflecting: type(of: menu.items))
-        try #require(
-            menuType.hasPrefix("SwiftUI.Menu<") && menuType.contains(itemsType),
-            "\(title) is \(menuType), not a native Menu of \(itemsType)"
-        )
-        return menu.items
-    }
+    /// The items of the Menu the screen last built under `title`, or nil before
+    /// the screen has built it.
+    func items(of title: String) -> Any? { built[title] }
 }
 
 /// Lays out the hosted menu items under the screen, in the same environment.
@@ -1145,14 +1136,14 @@ final class SweepWindow {
     /// Presses a toolbar menu's item, hosted on the page by `SweepMenuShelf`. Only
     /// that list counts: the page must be in front (no sheet or dialog up), and a
     /// control of the same name elsewhere, such as a card's action, is ignored.
-    func press(_ title: String, amongItems items: () throws -> Any?, of menus: SweepMenuItems) async throws {
+    func press(_ title: String, amongItems items: () -> Any?, of menus: SweepMenuItems) async throws {
         defer {
             menus.hosted = nil
             menus.frame = nil
         }
         for _ in 0..<16 {
             // Re-read each turn: a screen rebuilds its menu as its works load.
-            if let value = try items() { menus.hosted = try #require(AnyView(_fromValue: value)) }
+            if let value = items() { menus.hosted = try #require(AnyView(_fromValue: value)) }
             try await Task.sleep(for: .milliseconds(40))
             guard menus.hosted != nil, let list = menus.frame, let page = try frontPresentation(requireSettled: true),
                   page.depth == 0 else { continue }
