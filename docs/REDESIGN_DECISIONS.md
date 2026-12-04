@@ -220,7 +220,13 @@ i will tell you". Each row stands until overridden.
 
 | Question | Decision | Why |
 |---|---|---|
-| **The iPhone reader's top bar (T-627)** (the board draws `xmark` and no title; the chevron and the centred title/author pill came from T-148 / T-403, and the pill was the reader's only way to Work Detail) | **Follow the board (owner's call, 2026-12-03):** `xmark` (Close) on the leading side, `Aa` paired with `•••` in one trailing glass capsule, no centred title pill. **Work Details moves into the `•••` menu**, so the reader still reaches Work Detail. Contents, Bookmark and Read Aloud sit beside the slider in the bottom bar, under the work's title and `Ch X of Y`. | Owner, 2026-12-03. The title still shows in the bottom bar; the reader sits inside the privacy boundary, so a covered work's title appears in none of this chrome. |
+| **The iPhone reader's top bar (T-627)** (the board draws `xmark` and no title; the chevron and the centred title/author pill came from T-148 / T-403, and the pill was the reader's only way to Work Detail) | **Superseded 2026-12-04.** The 12-03 call was `xmark` (Close) on the leading side, `Aa` paired with `•••` in one trailing glass capsule, no centred title pill, Work Details in the `•••` menu, and Contents, Bookmark and Read Aloud beside the slider. | Owner, 2026-12-03. See the 2026-12-04 row. |
+
+## 2026-12-04 — owner decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| **The iPhone reader's top-right menu (T-642 part 2)** (supersedes the 2026-12-03 `Aa` + `•••` capsule) | **One glass `•••` at the top right opens the Apple Books-style reader menu.** No separate `Aa`: Themes & Settings is a row in the menu. Close stays leading. Work Details stays a row in the menu. Contents, Bookmark and Read Aloud stay beside the slider. The menu is the pre-T-627 control (the native menu: a top row of icon buttons, then the rows), back on its own button. Duo bars are unchanged. | Owner, 2026-12-04, with the Apple Books reader menu: restore the controls the redesign removed, at the top right. Boards `iPhone-Reader` and `Reader-Menu` updated the same day. The reader sits inside the privacy boundary, so a covered work's title appears in none of this chrome. |
 
 ## 2026-12-04 — best-effort decisions (Claude, for owner review)
 
