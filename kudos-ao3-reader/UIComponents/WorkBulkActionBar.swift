@@ -338,7 +338,7 @@ struct LocalSelectModeActions: ViewModifier {
                 request: $request, selectedWorks: isSelecting ? selectedWorks : [], onDeleted: onExit
             ))
             .background {
-                BulkSheetHandoff(pending: pendingRequest) { next in
+                BulkSheetHandoff(pending: isSelecting ? pendingRequest : nil) { next in
                     pendingRequest = nil
                     if let next { request = next }
                 }
@@ -387,11 +387,9 @@ struct LocalSelectModeActions: ViewModifier {
 
 /// Hands a menu's request to the presenters on a later main-queue turn, once no
 /// controller in the window is presenting (UIKit drops a sheet presented over
-/// another). A presentation on its way out is waited for: until the completion
-/// UIKit accepted, else until that completion or a one-second fallback.
-/// Anything still up gets a few turns, then the request is dropped. Leaving
-/// selection, a missing window, or a gone host clears it; a completion after
-/// settlement does nothing.
+/// another). A presentation on its way out gets a completion and a fallback.
+/// Anything still up when the wait ends gets dropped. Leaving selection or
+/// losing the host window cancels the request and invalidates any completion.
 struct BulkSheetHandoff: UIViewControllerRepresentable {
     var pending: WorkBulkActionRequest?
     /// Called once per request: with it to present, or nil when it is dropped.
@@ -414,6 +412,9 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         /// duration: an interactive dismissal outlasts it, and UIKit's completion
         /// can beat this anyway.
         static let fallbackDelay: TimeInterval = 1
+        /// If an accepted dismissal is still running, give it one more look.
+        /// The timers wait at most 1.25 seconds, followed by one main-queue turn.
+        private static let recoveryDelay: TimeInterval = 0.25
 
         var finish: ((WorkBulkActionRequest?) -> Void)?
         /// Runs a dismissing attempt's fallback after the delay. A test holds the
@@ -422,6 +423,7 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { work() }
         }
         private var pending: WorkBulkActionRequest?
+        private var detachedWhilePending = false
         /// The one continuation a dismissing attempt may take. The UIKit
         /// completion and the fallback both try to claim it; the loser
         /// enqueues nothing, so one request cannot fork into two budgets.
@@ -431,13 +433,32 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         /// Continuations taken. A dismissing attempt takes one.
         private(set) var claims = 0
 
+        override func loadView() {
+            let host = HostView()
+            host.onDetach = { [weak self] in self?.cancelForDetachment() }
+            view = host
+        }
+
         func offer(_ request: WorkBulkActionRequest?) {
             guard request?.id != pending?.id else { return }
             pending = request
+            detachedWhilePending = false
             continuation = nil
             attempts = 0
             claims = 0
             if let request { enqueue(request.id, turnsLeft: Self.turns) }
+        }
+
+        private func cancelForDetachment() {
+            guard let id = pending?.id, !detachedWhilePending else { return }
+            detachedWhilePending = true
+            continuation = nil
+            // Invalidate immediately, then notify SwiftUI outside its view update.
+            // Keep the ID until then so a representable update cannot re-offer it.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pending?.id == id else { return }
+                self.settle(nil)
+            }
         }
 
         /// The next look is queued only while this request is still current.
@@ -453,7 +474,7 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
             // Cleared (host gone, selection left), replaced, or already settled
             // (a late transition completion after the other path delivered).
             guard let request = pending, request.id == id else { return }
-            guard let root = view.window?.rootViewController else { return settle(nil) }
+            guard !detachedWhilePending, let root = view.window?.rootViewController else { return settle(nil) }
             guard let presented = Self.presented(in: root) else { return settle(request) }
             // A presentation on its way out is waited for, even on the last turn:
             // four immediate main-queue turns expire while the sheet is still linked.
@@ -464,10 +485,13 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
                 let proceed: () -> Void = { [weak self] in self?.claim(token, id: id) }
                 // Passed even when this returns false: the header may run the completion anyway.
                 let accepted = coordinator.animate(alongsideTransition: nil, completion: { _ in proceed() })
-                schedule(Self.fallbackDelay) { [weak presented] in
-                    // An accepted completion is owed; while its dismissal runs, the claim stays with it.
-                    if accepted, presented?.isBeingDismissed == true { return }
-                    proceed()
+                schedule(Self.fallbackDelay) { [weak self, weak presented] in
+                    if accepted, presented?.isBeingDismissed == true {
+                        guard let self, self.continuation == token else { return }
+                        self.schedule(Self.recoveryDelay, proceed)
+                    } else {
+                        proceed()
+                    }
                 }
                 return
             }
@@ -487,12 +511,22 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
 
         private func settle(_ request: WorkBulkActionRequest?) {
             pending = nil
+            detachedWhilePending = false
             continuation = nil
             finish?(request)
         }
 
         private static func presented(in controller: UIViewController) -> UIViewController? {
             controller.presentedViewController ?? controller.children.lazy.compactMap(presented).first
+        }
+
+        private final class HostView: UIView {
+            var onDetach: (() -> Void)?
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                if window == nil { onDetach?() }
+            }
         }
     }
 }

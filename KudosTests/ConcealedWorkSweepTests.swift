@@ -568,8 +568,8 @@ struct ConcealedWorkSweepTests {
     /// handoff's last turn) keeps waiting and is delivered once it comes.
     /// Refused: the request is dropped once, and releasing that completion
     /// afterwards does not settle it a second time.
-    /// Revert line (accepted): the fallback's `if accepted, presented?.isBeingDismissed == true { return }`
-    /// in `HandoffController.attempt`. Without it the fallback drops Tag.
+    /// Revert line (accepted): the fallback's `if accepted, presented?.isBeingDismissed == true`
+    /// branch in `HandoffController.attempt`. Without it the fallback drops Tag.
     @Test(arguments: zip([3, 0], [true, false]))
     func bulkSheetHandoffSettlesOnceAroundALeavingSheet(leavesAfterReads: Int, accepts: Bool) async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .library)
@@ -593,8 +593,7 @@ struct ConcealedWorkSweepTests {
     }
 
     /// Revert line: `presented?.isBeingDismissed == true` in that same fallback
-    /// guard (leaving `if accepted { return }`). A dismissal that ended without
-    /// its accepted completion would then hold the request for good.
+    /// condition. An accepted dismissal that already ended would miss the first look.
     @Test func bulkSheetHandoffFallbackDeliversWhenAnAcceptedDismissalEndsSilently() async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .library)
         defer { fixture.cleanUp() }
@@ -617,6 +616,66 @@ struct ConcealedWorkSweepTests {
         #expect(sheet.outcomes.values == [sheet.request.id])
         #expect(sheet.handoff.claims == 1)
         #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: `self.schedule(Self.recoveryDelay, proceed)`. An accepted
+    /// dismissal still active at the cap needs one last look even without its completion.
+    @Test(arguments: [true, false])
+    func bulkSheetHandoffSettlesAfterAnAcceptedDismissalOutlastsTheCap(endsSilently: Bool) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: true)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values.isEmpty)
+        try #require(sheet.timers.delays.count == 2)
+        #expect(sheet.timers.delays.reduce(0, +) <= 1.25)
+
+        if endsSilently { sheet.host.shown = nil }
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        let expected = [endsSilently ? sheet.request.id : nil]
+        #expect(sheet.outcomes.values == expected)
+        #expect(sheet.timers.delays.count == 2)
+
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == expected)
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: `if window == nil { onDetach?() }` in `HostView.didMoveToWindow`.
+    /// A brief detachment would then let the old completion open after reattachment.
+    @Test func bulkSheetHandoffDropsAnAcceptedCommandWhenTheHostDetaches() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: true)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        let completion = try #require(sheet.leaving.coordinator.completions.first)
+        let handoffView = try #require(sheet.handoff.viewIfLoaded)
+        try #require(handoffView.window === sheet.window)
+        handoffView.removeFromSuperview()
+        try #require(handoffView.window == nil)
+        sheet.host.view.addSubview(handoffView)
+        try #require(handoffView.window === sheet.window)
+        sheet.handoff.offer(sheet.request)
+
+        sheet.host.shown = nil
+        completion(sheet.leaving.coordinator)
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [nil])
+        #expect(sheet.handoff.claims == 0)
     }
 
     /// Revert line: `schedule(...)` in `HandoffController.attempt`. An immediate
