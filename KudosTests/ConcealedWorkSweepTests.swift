@@ -564,53 +564,33 @@ struct ConcealedWorkSweepTests {
     }
 
     /// Accepted: a dismissal that starts only on the handoff's last turn is still
-    /// waited for, then the request is delivered. Refused (the completion is held
-    /// past the wall-clock bound): the request is dropped once, and releasing
-    /// that completion afterwards does not settle it a second time.
+    /// waited for, then the request is delivered. Refused (its fallback fires
+    /// before the completion): the request is dropped once, and releasing that
+    /// completion afterwards does not settle it a second time.
     @Test(arguments: zip([3, 0], [true, false]))
     func bulkSheetHandoffSettlesOnceAroundALeavingSheet(leavesAfterReads: Int, accepts: Bool) async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .library)
         defer { fixture.cleanUp() }
         try addPublicLibraryWork(to: fixture)
-        let request = try #require(
-            WorkBulkActionRequest.capture(.tag, from: [fixture.publicWork], gate: fixture.gate, hideMature: true)
-        )
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        defer { window.isHidden = true }
-        let root = UIViewController()
-        let host = SheetHost()
-        window.rootViewController = root
-        window.isHidden = false
-        root.addChild(host)
-        root.view.addSubview(host.view)
-        host.didMove(toParent: root)
-        let handoff = BulkSheetHandoff.HandoffController()
-        root.view.addSubview(handoff.view)
-        var outcomes: [UUID?] = []
-        handoff.finish = { outcomes.append($0?.id) }
-        let leaving = LeavingController(leavesAfterReads: leavesAfterReads, accepts: accepts)
-        host.shown = leaving
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: leavesAfterReads, accepts: accepts)
+        defer { sheet.close() }
 
-        handoff.offer(request)
-        // The refused case drops when the wall-clock bound passes, not after four
-        // immediate turns. Patience asks the handoff for that bound.
-        let patience = BulkSheetHandoff.HandoffController.dismissalWait(after: leaving.coordinator) + 0.6
-        let deadline = Date().addingTimeInterval(patience)
-        while Date() < deadline && (accepts ? leaving.coordinator.completions.isEmpty : outcomes.isEmpty) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(outcomes == (accepts ? [] : [nil]))
-        host.shown = nil
-        leaving.coordinator.completions.forEach { $0(leaving.coordinator) }
-        for _ in 0..<50 where outcomes.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(outcomes == [accepts ? request.id : nil])
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        if !accepts { sheet.timers.fireAll() }
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == (accepts ? [] : [nil]))
+        sheet.host.shown = nil
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [accepts ? sheet.request.id : nil])
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [accepts ? sheet.request.id : nil])
     }
 
-    /// Revert line: `DispatchQueue.main.asyncAfter(deadline: .now() + wait)` in
-    /// `HandoffController.attempt`. Immediate retries in its place drop the request
-    /// before this dismissal finishes.
+    /// Revert line: `schedule(...)` in `HandoffController.attempt`. An immediate
+    /// main-queue retry in its place drops the request before this dismissal finishes.
     @Test func bulkSheetHandoffDeliversAfterImmediateRetriesWouldHaveDropped() async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .library)
         defer { fixture.cleanUp() }
@@ -620,8 +600,8 @@ struct ConcealedWorkSweepTests {
 
         sheet.handoff.offer(sheet.request)
         try await waitUntilDismissalArmed(sheet)
-        // More main-queue turns than the old budget of four. The wall-clock
-        // fallback has not fired, so the request is still waiting.
+        // More main-queue turns than the old budget of four. The fallback is
+        // held by the test, so the request is still waiting.
         await turnMainQueue(8)
         #expect(sheet.outcomes.values.isEmpty)
         #expect(sheet.handoff.attempts == 1)
@@ -629,8 +609,8 @@ struct ConcealedWorkSweepTests {
         sheet.host.shown = nil
         sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
         await turnMainQueue(2)
-        let wait = BulkSheetHandoff.HandoffController.dismissalWait(after: sheet.leaving.coordinator)
-        try await Task.sleep(for: .seconds(wait + 0.25))
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
         #expect(sheet.outcomes.values == [sheet.request.id])
         #expect(sheet.handoff.claims == 1)
         #expect(sheet.handoff.attempts == 2)
@@ -647,15 +627,13 @@ struct ConcealedWorkSweepTests {
 
         sheet.handoff.offer(sheet.request)
         try await waitUntilDismissalArmed(sheet)
-        let fallback = try #require(sheet.handoff.armedFallback)
         sheet.host.shown = nil
         // Both run before either follow-up look, while the request is still current.
         sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
-        fallback()
+        sheet.timers.fireAll()
         #expect(sheet.handoff.claims == 1)
 
-        let wait = BulkSheetHandoff.HandoffController.dismissalWait(after: sheet.leaving.coordinator)
-        try await Task.sleep(for: .seconds(wait + 0.25))
+        await turnMainQueue(2)
         #expect(sheet.outcomes.values == [sheet.request.id])
         #expect(sheet.handoff.claims == 1)
         #expect(sheet.handoff.attempts == 2)
@@ -683,8 +661,8 @@ struct ConcealedWorkSweepTests {
         #expect(sheet.outcomes.values == [sheet.request.id])
         #expect(sheet.handoff.claims == 1)
 
-        let wait = BulkSheetHandoff.HandoffController.dismissalWait(after: sheet.leaving.coordinator)
-        try await Task.sleep(for: .seconds(wait + 0.25))
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
         #expect(sheet.outcomes.values == [sheet.request.id])
         #expect(sheet.handoff.claims == 1)
         #expect(sheet.handoff.attempts == 2)
@@ -709,23 +687,27 @@ struct ConcealedWorkSweepTests {
         root.view.addSubview(handoff.view)
         let outcomes = HandoffIDs()
         handoff.finish = { outcomes.values.append($0?.id) }
+        let timers = HandoffTimers()
+        handoff.schedule = { delay, work in timers.hold(delay, work) }
         let leaving = LeavingController(leavesAfterReads: leavesAfterReads, accepts: accepts)
         host.shown = leaving
         return LeavingSheet(
-            window: window, host: host, handoff: handoff, leaving: leaving, request: request, outcomes: outcomes
+            window: window, host: host, handoff: handoff, leaving: leaving, request: request,
+            outcomes: outcomes, timers: timers
         )
     }
 
+    /// Counted in main-queue turns, not time: each look is one turn, so the
+    /// fallback is scheduled within the handoff's budget or never.
     private func waitUntilDismissalArmed(_ sheet: LeavingSheet) async throws {
-        let deadline = Date().addingTimeInterval(1)
-        while Date() < deadline && sheet.handoff.armedFallback == nil {
-            try await Task.sleep(for: .milliseconds(10))
+        for _ in 0...BulkSheetHandoff.HandoffController.turns where sheet.timers.delays.isEmpty {
+            await turnMainQueue(1)
         }
-        try #require(sheet.handoff.armedFallback != nil)
+        try #require(sheet.timers.delays.count == 1)
     }
 
     /// One main-queue turn each, so a handoff that retries immediately has run
-    /// and one that waits on the clock has not.
+    /// and one waiting on its held fallback has not.
     private func turnMainQueue(_ times: Int) async {
         for _ in 0..<times {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -1257,6 +1239,21 @@ private final class HandoffIDs {
     var values: [UUID?] = []
 }
 
+/// Fallbacks a handoff scheduled, held until the test fires them.
+private final class HandoffTimers {
+    private(set) var delays: [TimeInterval] = []
+    private var held: [() -> Void] = []
+    func hold(_ delay: TimeInterval, _ work: @escaping () -> Void) {
+        delays.append(delay)
+        held.append(work)
+    }
+    func fireAll() {
+        let work = held
+        held = []
+        work.forEach { $0() }
+    }
+}
+
 /// A handoff wired to a sheet that can report itself dismissing.
 private struct LeavingSheet {
     let window: UIWindow
@@ -1265,6 +1262,7 @@ private struct LeavingSheet {
     let leaving: LeavingController
     let request: WorkBulkActionRequest
     let outcomes: HandoffIDs
+    let timers: HandoffTimers
     func close() { window.isHidden = true }
 }
 

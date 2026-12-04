@@ -423,6 +423,11 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         }
 
         var finish: ((WorkBulkActionRequest?) -> Void)?
+        /// Runs a dismissing attempt's fallback after the delay. A test holds the
+        /// work and fires it itself, so a paused simulator cannot fire it early.
+        var schedule: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { work() }
+        }
         private var pending: WorkBulkActionRequest?
         /// The one continuation a dismissing attempt may take. The UIKit
         /// completion and the fallback both try to claim it; the loser
@@ -432,15 +437,11 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         private(set) var attempts = 0
         /// Continuations taken. A dismissing attempt takes one.
         private(set) var claims = 0
-        /// Fallback sharing the current attempt's claim. The wall-clock timer
-        /// calls this same closure. Nil when nothing is waiting.
-        private(set) var armedFallback: (() -> Void)?
 
         func offer(_ request: WorkBulkActionRequest?) {
             guard request?.id != pending?.id else { return }
             pending = request
             continuation = nil
-            armedFallback = nil
             attempts = 0
             claims = 0
             if let request { enqueue(request.id, turnsLeft: Self.turns) }
@@ -470,11 +471,9 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
                 let token = UUID()
                 continuation = token
                 let proceed: () -> Void = { [weak self] in self?.claim(token, id: id) }
-                armedFallback = proceed
                 // Passed even when this returns false: the header runs the completion anyway.
                 _ = coordinator.animate(alongsideTransition: nil, completion: { _ in proceed() })
-                let wait = Self.dismissalWait(after: coordinator)
-                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { proceed() }
+                schedule(Self.dismissalWait(after: coordinator)) { proceed() }
                 return
             }
             guard turnsLeft > 1 else { return settle(nil) }
@@ -494,7 +493,6 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         private func settle(_ request: WorkBulkActionRequest?) {
             pending = nil
             continuation = nil
-            armedFallback = nil
             finish?(request)
         }
 
