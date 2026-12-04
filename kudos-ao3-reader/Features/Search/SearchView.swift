@@ -417,10 +417,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             #endif
                 .onChange(of: isFiltersDocked, initial: true) { _, docked in
                     dockedDraftFilters = filters
-                    if docked, router.panel == .searchFilters {
-                        router.panel = .none
-                        router.panelDidDismiss()
-                    }
+                    guard docked else { return }
+                    if router.panel == .searchFilters { router.panel = .none }
+                    // A link queued while the sheet was still dismissing opens now (no-op if none).
+                    router.panelDidDismiss()
                 }
                 .onChange(of: filters.query) { _, newQuery in
                     dockedDraftFilters.query = newQuery
@@ -444,7 +444,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     isDocked: isFiltersDocked,
                     presentsUprightDuoAsForm: true,
                     detents: [.medium, .large],
-                    onDismiss: { if !isFiltersDocked { router.panelDidDismiss() } }
+                    onDismiss: { router.panelDidDismiss() }
                 ) {
                     // Width applies on iPad/macOS, where this is a real inspector;
                     // iPhone gets a sheet, and its grabber, from the modifier.
