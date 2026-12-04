@@ -440,10 +440,9 @@ struct ConcealedWorkSweepTests {
         let selectedActions = Dictionary(actions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         #expect(Set(selectedActions.keys) == [.delete, .queue, .collection, .tag, .export])
 
-        try await verifyBulkSheets(selectedActions, in: host)
-        let delete = try #require(selectedActions[.delete])
-        delete.perform()
-        let confirmation = try await host.read(until: "Delete 2 works?", attempts: 12)
+        try await verifyBulkSheets(in: host)
+        try await host.performMenuItem("Delete", in: "Actions")
+        let confirmation = try await host.read(until: "Delete 2 works?", attempts: 24)
         #expect(confirmation.contains("Delete 2 works?"))
         let cancelled = try await host.activate("Cancel")
         let cancelDebug = try host.activationDebug("Cancel")
@@ -451,8 +450,8 @@ struct ConcealedWorkSweepTests {
         try await host.waitForSheetDepth(0)
 
         let export = try #require(selectedActions[.export])
-        export.perform()
-        let exportForm = try await host.read(until: "Export 1 EPUB", attempts: 12, minimumSheetDepth: 1)
+        try await host.performMenuItem("Export EPUBs…", in: "Actions")
+        let exportForm = try await host.read(until: "Export 1 EPUB", attempts: 24, minimumSheetDepth: 1)
         try #require(exportForm.sheetDepth == 1 && exportForm.contains("Export 1 EPUB"))
         let prepared: URL?
         if screen == .library {
@@ -478,19 +477,25 @@ struct ConcealedWorkSweepTests {
         let refused = try await host.read(until: "Export Works", attempts: 4)
         #expect(refused.sheetDepth == 0 && !refused.contains("Export Works"))
         #expect(!fixture.work.isPendingDeletion)
+        // Want to Read is drawn by WorkBulkActionItems, not the presentation ForEach.
+        try await host.performMenuItem("Want to Read", in: "Actions")
     }
 
-    private func verifyBulkSheets(
-        _ actions: [WorkBulkActionRequest.Kind: WorkBulkPresentationAction], in host: SweepWindow
-    ) async throws {
-        let titles: [(WorkBulkActionRequest.Kind, String)] = [
-            (.queue, "Add to Queue"), (.collection, "Add to Collection"), (.tag, "New tag")
+    private func verifyBulkSheets(in host: SweepWindow) async throws {
+        // These strings are on the sheets, not on the Actions popover. The
+        // popover is itself a presentation, so its button title is not proof.
+        let titles: [(String, String)] = [
+            ("Add to Queue", "New Queue…"),
+            ("Add to Collection", "New Collection"),
+            ("Tag", "New tag")
         ]
-        for (kind, label) in titles {
-            let action = try #require(actions[kind])
-            action.perform()
-            let presentation = try await host.read(until: label, attempts: 12, minimumSheetDepth: 1)
-            try #require(presentation.sheetDepth == 1 && presentation.contains(label))
+        for (item, label) in titles {
+            try await host.performMenuItem(item, in: "Actions")
+            let presentation = try await host.read(until: label, attempts: 24, minimumSheetDepth: 1)
+            try #require(
+                presentation.sheetDepth == 1 && presentation.contains(label),
+                "\(item) did not present \(label). depth \(presentation.sheetDepth) contains \(presentation.contains(label))"
+            )
             let closed = try await host.activate("Done")
             try #require(closed)
             try await host.waitForSheetDepth(0)
@@ -1015,7 +1020,9 @@ private final class SweepWindow {
         for _ in 0..<16 {
             try await Task.sleep(for: .milliseconds(50))
             _ = try press(menuTitle, includeOtherWindows: true)
-            if try press(title, includeOtherWindows: true) { return }
+            // Card rows also expose "Add to Queue" as a custom action. The menu
+            // item is a button; pressing the row action would not open the sheet.
+            if try press(title, includeOtherWindows: true, buttonsOnly: true) { return }
         }
         let debug = try activationDebug(title)
         try #require(Bool(false), "\(menuTitle) did not offer \(title). \(debug)")
@@ -1097,8 +1104,8 @@ private final class SweepWindow {
         return "buttons [\(buttons)] named [\(named)] actions [\(actions)] controls [\(controls)] types [\(types)] chain [\(chain)]"
     }
 
-    private func press(_ title: String, includeOtherWindows: Bool) throws -> Bool {
-        if try press(title, in: frontPresentation()) { return true }
+    private func press(_ title: String, includeOtherWindows: Bool, buttonsOnly: Bool = false) throws -> Bool {
+        if try press(title, in: frontPresentation(), buttonsOnly: buttonsOnly) { return true }
         guard includeOtherWindows, let scene = window.windowScene else { return false }
         for host in scene.windows where !host.isHidden {
             host.layoutIfNeeded()
@@ -1106,25 +1113,26 @@ private final class SweepWindow {
             var surface = SweepSurface()
             var visited: Set<ObjectIdentifier> = []
             surface.visitAccessibility(host, visited: &visited)
-            if pressAccessibility(title, in: surface) { return true }
+            if pressAccessibility(title, in: surface, buttonsOnly: buttonsOnly) { return true }
         }
         return false
     }
 
-    private func press(_ title: String, in presentation: Presentation?) -> Bool {
+    private func press(_ title: String, in presentation: Presentation?, buttonsOnly: Bool = false) -> Bool {
         guard let presentation else { return false }
         if pressControls(titled: title, in: presentation.view) { return true }
-        if pressLabelAncestor(titled: title, in: presentation.view) { return true }
+        if !buttonsOnly, pressLabelAncestor(titled: title, in: presentation.view) { return true }
         var surface = SweepSurface()
         collectAccessibility(in: presentation, into: &surface)
-        return pressAccessibility(title, in: surface)
+        return pressAccessibility(title, in: surface, buttonsOnly: buttonsOnly)
     }
 
-    private func pressAccessibility(_ title: String, in surface: SweepSurface) -> Bool {
+    private func pressAccessibility(_ title: String, in surface: SweepSurface, buttonsOnly: Bool = false) -> Bool {
         let matching = surface.buttons.filter { label, _ in
             label.caseInsensitiveCompare(title) == .orderedSame
         }
         for button in matching.values.joined() where invokeAccessibility(button) { return true }
+        if buttonsOnly { return false }
         for action in surface.customActions where action.name.caseInsensitiveCompare(title) == .orderedSame {
             if let handler = action.actionHandler, handler(action) { return true }
         }
@@ -1180,13 +1188,8 @@ private final class SweepWindow {
             var node = label.superview
             var hops = 0
             while let current = node, hops < 6 {
-                if current.accessibilityActivate() { return true }
-                if let control = current as? UIControl, !control.allTargets.isEmpty {
-                    control.sendActions(for: .touchUpInside)
-                    return true
-                }
                 // The alert action view ignores accessibilityActivate. A touch on
-                // that view is what runs the button.
+                // that view is what runs Cancel. Other labels keep the normal path.
                 if String(describing: type(of: current)).contains("AlertControllerActionView"),
                    synthesizeTap(on: current).hasPrefix("sent") {
                     return true

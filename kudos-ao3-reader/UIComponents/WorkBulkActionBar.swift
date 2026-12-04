@@ -1,5 +1,8 @@
 import SwiftData
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// The toolbar variant used by catalogue and search lists and by macOS.
 struct WorkBulkActionBar: View {
@@ -327,6 +330,10 @@ struct LocalSelectModeActions: ViewModifier {
     let onExit: () -> Void
 
     @State private var request: WorkBulkActionRequest?
+    @State private var showsActions = false
+    /// Captured while the actions popover is still the presented controller.
+    /// Assigned to `request` only after that popover is gone.
+    @State private var pendingRequest: WorkBulkActionRequest?
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
     #if DEBUG
@@ -338,6 +345,13 @@ struct LocalSelectModeActions: ViewModifier {
             .modifier(WorkBulkActionPresenters(
                 request: $request, selectedWorks: isSelecting ? selectedWorks : [], onDeleted: onExit
             ))
+            // UIKit drops a sheet presented while this popover is still up.
+            .background {
+                BulkSheetHandoff(pending: pendingRequest) { next in
+                    pendingRequest = nil
+                    request = next
+                }
+            }
             .toolbar {
                 if isSelecting {
                     ToolbarItem(placement: .topBarLeading) {
@@ -365,18 +379,84 @@ struct LocalSelectModeActions: ViewModifier {
 
     private var actionsMenu: some View {
         let actions = WorkBulkPresentationAction.options(
-            for: selectedWorks, gate: gate, hideMature: hideMature, onRequest: { request = $0 }
+            for: selectedWorks, gate: gate, hideMature: hideMature, onRequest: { next in
+                // Dismiss first. Presenting the sheet in this turn is dropped.
+                pendingRequest = next
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { showsActions = false }
+            }
         )
-        return Menu {
-            ForEach(actions) { $0.button }
-            WorkBulkActionItems(selectedWorks: selectedWorks)
+        return Button {
+            showsActions = true
         } label: {
             Label("Actions", systemImage: "ellipsis.circle")
+        }
+        // A glass-toolbar Menu does not publish its items in a hosted window.
+        // The popover is those same items, so removing one fails the select test.
+        .popover(isPresented: $showsActions, attachmentAnchor: .rect(.bounds)) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(actions) { $0.button }
+                WorkBulkActionItems(selectedWorks: selectedWorks)
+            }
+            .labelStyle(.titleAndIcon)
+            .padding(.vertical, 8)
+            .frame(minWidth: 220)
+            .presentationCompactAdaptation(.popover)
         }
         .disabled(selectedWorks.isEmpty)
         #if DEBUG
         .onChange(of: selectedWorks.map(\.id), initial: true) { _, _ in observeActions?(actions) }
         #endif
+    }
+}
+
+/// Delivers a bulk sheet once no controller in this window is presenting.
+/// The actions popover and the sheet cannot be on screen together.
+private struct BulkSheetHandoff: UIViewControllerRepresentable {
+    var pending: WorkBulkActionRequest?
+    var deliver: (WorkBulkActionRequest) -> Void
+
+    func makeUIViewController(context: Context) -> HandoffController { HandoffController() }
+
+    func updateUIViewController(_ controller: HandoffController, context: Context) {
+        controller.pending = pending
+        controller.deliver = deliver
+        controller.schedule()
+    }
+
+    final class HandoffController: UIViewController {
+        var pending: WorkBulkActionRequest?
+        var deliver: ((WorkBulkActionRequest) -> Void)?
+        private var scheduled = false
+        private var delivered: UUID?
+
+        func schedule() {
+            guard let pending, delivered != pending.id, !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in self?.fireIfClear() }
+        }
+
+        private func fireIfClear() {
+            scheduled = false
+            guard let pending, delivered != pending.id else { return }
+            guard let root = view.window?.rootViewController else {
+                schedule()
+                return
+            }
+            if Self.hasPresented(root) {
+                schedule()
+                return
+            }
+            delivered = pending.id
+            self.pending = nil
+            deliver?(pending)
+        }
+
+        private static func hasPresented(_ controller: UIViewController) -> Bool {
+            if controller.presentedViewController != nil { return true }
+            return controller.children.contains(where: hasPresented)
+        }
     }
 }
 #endif
