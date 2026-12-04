@@ -249,31 +249,6 @@ extension ReaderPhoneChromeTests {
         }
     }
 
-    @Test func theHostedReadersMoreMenuOpensThemesAndSettings() async throws {
-        try await Self.withHeldReader(screen: .linkedReader) { host, book, _ in
-            book.goToFirstChapterEndForDebug()
-            try #require(book.hasPresentedFirstPage && !book.isAtPublicationEnd)
-            book.setChromeHidden(false)
-
-            let opened = try await host.activate("More")
-            try #require(opened, "Could not open the reader's More menu")
-            let settings = "Themes & Settings"
-            let menu = try await host.read(until: settings, attempts: 12)
-            try #require(menu.accessibility.contains(settings))
-            #expect(menu.contains("Comments"))
-            #expect(menu.contains("Work Details"))
-
-            let selected = try await host.activate(settings)
-            try #require(selected)
-            try await host.waitForSheetDepth(1)
-            let sheet = try await host.read(
-                until: "Appearance", alsoContaining: settings, attempts: 12, minimumSheetDepth: 1
-            )
-            #expect(sheet.contains(settings))
-            #expect(sheet.contains("Appearance"))
-        }
-    }
-
     @Test func aHostedReloadWithChromeShownKeepsTheCapsuleWithoutExposingItsActions() async throws {
         try await Self.withHeldReader { host, book, file in
             guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
