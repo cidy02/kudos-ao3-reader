@@ -72,6 +72,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
 
     @State private var sectionCache: [LibrarySectionKind: [SavedWork]] = [:]
     @State private var topFandomsCache: [String] = []
+    @State private var topFandomsCachePrivacyKey = ""
     @State private var hasSectionCache = false
 
     // Multi-select / bulk actions — a plain cross-platform Bool, the same pattern
@@ -136,13 +137,10 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     private var privacySafeFilters: LibraryFilters {
-        guard hideMature, filters.hasWorkFacets else { return filters }
-        return filters.keepingWorkFacets(from: works.filter { !gate.isConcealed($0, enabled: hideMature) })
+        filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature)
     }
 
-    private var filterPanelSelection: Binding<LibraryFilters> {
-        Binding(get: { privacySafeFilters }, set: { filters = $0 })
-    }
+    private var fandomPrivacyKey: String { "\(hideMature)|\(gate.revealGeneration)" }
 
     /// The user's own tag names, for the filter panel's "Your Tags" facet.
     private var userTagNames: [String] {
@@ -257,7 +255,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                     // offers named facets from uncovered results.
                     let inspectorWidth = duoLayout.inspectorWidth(rightToLeft: layoutDirection == .rightToLeft)
                     LibraryFilterPanel(
-                        filters: filterPanelSelection,
+                        filters: $filters,
                         works: works.filter(passesPrivacy),
                         userTagNames: userTagNames
                     )
@@ -266,12 +264,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                             max: max(380, inspectorWidth ?? 0)
                         )
                 }
-                .onChange(of: gate.hasActiveReveals) { _, revealed in
-                    if !revealed { filters = privacySafeFilters }
-                }
-                .onChange(of: hideMature) { _, enabled in
-                    if enabled { filters = privacySafeFilters }
-                }
+                .pruneCoveredLibraryFacets($filters) { works }
                 .task {
                     // ContentView already normalizes the full library at launch.
                     // Don't re-walk every SavedWork + fileExists when the Library
@@ -409,6 +402,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             filters.revisionKey,
             "\(hideMature)",
             "\(matureMode.rawValue)",
+            "\(gate.revealGeneration)",
             "\(gate.revealAll)",
             "\(gate.revealedIDs.count)",
             "\(gate.revealedRemoteIDs.count)",
@@ -422,13 +416,16 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             .readingNow, .savedForLater, .finished, .downloaded, .history, .favorites
         ]
         for kind in localKinds {
-            next[kind] = filters.apply(to: kind.works(from: works, visible: passesPrivacy))
+            next[kind] = filters.apply(
+                to: kind.works(from: works, visible: passesPrivacy), gate: gate, hideMature: hideMature
+            )
         }
         sectionCache = next
-        importedCache = filters.apply(to: works.filter { work in
+        let imported = works.filter { work in
             LibraryShelfID.isImported(origin: work.origin, isQueueOnly: work.isQueueOnlyWork)
                 && passesPrivacy(work)
-        })
+        }
+        importedCache = filters.apply(to: imported, gate: gate, hideMature: hideMature)
         let libraryWorks = Array(visibleLibraryWorks)
         let downloadedWorks = libraryWorks.filter(\.isDownloaded)
         libraryHeader = LibraryHeaderFacts(
@@ -439,14 +436,14 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         filteredDownloadedBytes = (next[.downloaded] ?? []).reduce(0) { $0 + queueWorkFileSize($1.fileURL) }
 
         // One chip per fandom family. Concealed rows don't supply named filters.
-        let counts: [String: Int] = libraryWorks
-            .filter { !gate.isConcealed($0, enabled: hideMature) }
+        let counts: [String: Int] = gate.worksExposingMetadata(in: libraryWorks, enabled: hideMature)
             .flatMap { Set($0.workFandoms.map(FandomDisplayName.bareTitle)) }
             .reduce(into: [:]) { $0[$1, default: 0] += 1 }
         topFandomsCache = counts
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(10)
             .map(\.key)
+        topFandomsCachePrivacyKey = fandomPrivacyKey
 
         hasSectionCache = true
     }
@@ -1102,21 +1099,22 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     /// rect on a results page states a filter that is already in force.
     @ViewBuilder
     private var fandomFilterBar: some View {
-        let fandoms = topFandomsCache
-        if !fandoms.isEmpty || filters.hasActiveFilters {
+        let fandoms = topFandomsCachePrivacyKey == fandomPrivacyKey ? topFandomsCache : []
+        let selection = privacySafeFilters
+        if !fandoms.isEmpty || selection.hasActiveFilters {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if !fandoms.isEmpty {
-                        filterChip("All", selected: filters.fandoms.isEmpty) {
+                        filterChip("All", selected: selection.fandoms.isEmpty) {
                             filters.fandoms = []
                         }
                         ForEach(fandoms, id: \.self) { fandom in
-                            filterChip(fandom, selected: filters.fandoms.contains(fandom)) {
+                            filterChip(fandom, selected: selection.fandoms.contains(fandom)) {
                                 filters.fandoms = filters.fandoms.contains(fandom) ? [] : [fandom]
                             }
                         }
                     }
-                    if filters.hasActiveFilters {
+                    if selection.hasActiveFilters {
                         Button {
                             withAnimationUnlessReduced(.snappy, reduceMotion: reduceMotion) { filters = LibraryFilters() }
                         } label: {
@@ -1366,7 +1364,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     }
 
     private var selectionRows: [SavedWork] {
-        filters.apply(to: Array(visibleLibraryWorks))
+        privacySafeFilters.apply(to: Array(visibleLibraryWorks), gate: gate, hideMature: hideMature)
     }
 
     private func allowsSelection(_ work: SavedWork) -> Bool {

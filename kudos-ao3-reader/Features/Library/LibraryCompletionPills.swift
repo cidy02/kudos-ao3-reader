@@ -4,12 +4,16 @@ import SwiftUI
 /// front of Reading Now's filter rail on Home and in Library. Neither is
 /// selected while the panel has set Complete.
 struct LibraryCompletionPills: View {
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+
     @Binding var filters: LibraryFilters
     let works: [SavedWork]
     let palette: SubjectPalette
 
     var body: some View {
-        let counts = filters.completionPillCounts(in: works)
+        let selection = filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature)
+        let counts = selection.completionPillCounts(in: works, gate: gate, hideMature: hideMature)
         pill("All \(counts.all)", .any)
         pill("WIP \(counts.wip)", .inProgress)
     }
