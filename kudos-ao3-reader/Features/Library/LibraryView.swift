@@ -86,6 +86,10 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     @State private var isSelecting = false
     @State private var selection = Set<UUID>()
     @State private var showingSelectionList = false
+    #if os(iOS)
+    /// Hosted outside the select-mode menu. A sheet from inside that menu does not present.
+    @State private var showingEPUBExport = false
+    #endif
     /// Only queried when `works.isEmpty`, so a user who deleted all works can
     /// still reach Reading Insights for remaining reading log history.
     @State private var hasReadingLogSessions = false
@@ -170,10 +174,15 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
             .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                 selection.formIntersection(ids)
+                #if os(iOS)
+                if selectedWorks.isEmpty { showingEPUBExport = false }
+                #endif
             }
             .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
             #if os(iOS)
-                .toolbarTitleDisplayMode(.inlineLarge)
+                // Large title while browsing. While selecting, the count is the inline title
+                // so it stays once the large title scrolls away.
+                .toolbarTitleDisplayMode(isSelecting ? .inline : .inlineLarge)
             #endif
                 .duoVerticalCompressionPrefersTabBar(duoLayout.hasVerticalBar)
                 .navigationDestination(for: SavedWork.self) { WorkDetailView(work: $0) }
@@ -218,12 +227,10 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: LibraryCatalogueDestination.self, destination: catalogueDestination)
                 .toolbar { toolbarContent }
             #if os(iOS)
-                // Select mode owns the bottom edge with its bulk-action bar; the
-                // floating tab/search glass hides meanwhile. Besides decluttering,
-                // this keeps the selection UI's red accents from refracting through
-                // the tab pill — Liquid Glass samples ambient color from surrounding
-                // content, and solid accent-red on screen bled visible red rings onto
-                // the (unrelated) tab icons whenever a selection was active.
+                // Select mode hides the floating tab/search glass. Bulk actions live in
+                // the top bar, but the filled Done control is still accent red, and
+                // Liquid Glass samples ambient color from surrounding content: solid
+                // accent-red on screen bled visible red rings onto the tab icons.
                 .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
             #endif
                 // 1bk draws a form — name, description, colour, and a Behaviour
@@ -240,6 +247,11 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                         allWorksCount: libraryHeader.workCount
                     )
                 }
+                #if os(iOS)
+                .sheet(isPresented: $showingEPUBExport) {
+                    WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
+                }
+                #endif
                 // The shelf layout lives in UserDefaults, which the folder-sync
                 // observer does not query. The notice it listens for marks the
                 // folder dirty so the layout reaches the reader's other devices.
@@ -1181,9 +1193,24 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if isSelecting {
+            #if os(iOS)
+            LocalSelectModeActions(
+                selectedWorks: selectedWorks,
+                allSelected: allSelectableSelected,
+                canSelect: !selectableWorks.isEmpty,
+                tint: themeManager.effectiveTint,
+                onSelectAll: toggleSelectAll,
+                onExit: exitSelectMode,
+                onExportEPUB: { showingEPUBExport = true }
+            )
+            #else
             ToolbarItem(placement: .confirmationAction) {
                 SelectAllButton(allSelected: allSelectableSelected, action: toggleSelectAll)
             }
+            ToolbarItemGroup(placement: .primaryAction) {
+                WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
+            }
+            #endif
             if hideMature {
                 ToolbarItem(placement: .primaryAction) {
                     MatureRevealToggle()
@@ -1200,15 +1227,6 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 }
                 .help(showingSelectionList ? "Show carousels" : "Show detailed list")
             }
-            #if os(iOS)
-            ToolbarItemGroup(placement: .bottomBar) {
-                WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-            }
-            #else
-            ToolbarItemGroup(placement: .primaryAction) {
-                WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-            }
-            #endif
         } else {
             let showsMature = hideMature
             // Keep Insights reachable in Hide mode, including for an empty Library.

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kudos
 
@@ -37,6 +38,31 @@ struct LibrarySelectModeChromeTests {
         #expect(reflected.contains("Menu"))
         #expect(reflected.contains("Button"))
     }
+
+    #if os(iOS)
+    @Test func localSelectModeMenuUsesTheSharedBulkBar() {
+        let work = SavedWork(title: "Visible", author: "Public author")
+        let bar = LocalSelectModeActions.bulkBar(
+            selectedWorks: [work],
+            onExit: {},
+            onExportEPUB: {}
+        )
+        #expect(bar.selectedWorks.map(\.id) == [work.id])
+
+        let actions = LocalSelectModeActions(
+            selectedWorks: [work],
+            allSelected: false,
+            canSelect: true,
+            tint: .red,
+            onSelectAll: {},
+            onExit: {},
+            onExportEPUB: {}
+        )
+        let reflected = String(reflecting: type(of: actions.body))
+        #expect(reflected.contains("WorkBulkActionBar"))
+        #expect(reflected.contains("Menu"))
+    }
+    #endif
 
     @Test func shelfSelectionCountsDropCoveredWorksFromTheSameSelection() {
         let general = SavedWork(title: "General", author: "Author")

@@ -48,9 +48,6 @@ struct FandomListView: View {
     /// 1al's switch. Off lists every raw tag on its own (`FandomFamily.ungrouped`).
     @AppStorage("browse.fandoms.groupsVariants") private var groupsVariants = true
     @State private var draftGroupsVariants = true
-    /// Whether `families` is the grouped build. Lags the switch while a rebuild
-    /// runs, so the tally describes the rows on screen.
-    @State private var familiesAreGrouped = true
     /// Bumped by each rebuild. A slower build that finishes after a later one
     /// started (grouping is the slow side) is dropped, so a later toggle wins.
     @State private var rebuildGeneration = 0
@@ -175,28 +172,6 @@ struct FandomListView: View {
         !query.trimmingCharacters(in: .whitespaces).isEmpty || filterOptions.hasActiveFilters
     }
 
-    private var totalCategoryWorks: Int {
-        families.reduce(0) { $0 + $1.displayedWorkCount }
-    }
-
-    private var totalCategoryDownloaded: Int {
-        var count = 0
-        for family in families {
-            for member in family.members {
-                count += libraryIndex.entry(for: member.originalName).downloadedWorkCount
-            }
-        }
-        return count
-    }
-
-    private var categorySubtitle: String? {
-        FandomSubtitle.text(
-            fandomsCount: families.count,
-            worksCount: totalCategoryWorks,
-            downloadedCount: totalCategoryDownloaded
-        )
-    }
-
     private var favouriteFamilies: [FandomFamily] {
         displayedFamilies.filter { family in
             family.members.contains { libraryIndex.isFavourited($0.originalName) }
@@ -212,10 +187,6 @@ struct FandomListView: View {
     private var loadedList: some View {
         ScrollViewReader { proxy in
             List {
-                Section {
-                    pageHeader
-                }
-
                 Section {
                     filterStateLine
                 }
@@ -390,30 +361,6 @@ struct FandomListView: View {
         proxy.scrollTo(letter, anchor: .top)
     }
 
-    /// While a search or filter narrows the list, how much of it is showing (1an);
-    /// otherwise board 14's category subtitle.
-    private var headerText: String? {
-        guard isFiltered else { return categorySubtitle }
-        return FandomListTally.text(
-            totalTags: FandomFamilyFilters.tagCount(in: families),
-            families: familiesAreGrouped ? families.count : nil,
-            shownTags: FandomFamilyFilters.tagCount(in: filtered),
-            isFiltered: true,
-            sort: sort
-        )
-    }
-
-    private var pageHeader: some View {
-        Group {
-            if let headerText {
-                SubjectPageFact(headerText)
-                    .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            }
-        }
-    }
-
     private var filterStateLine: some View {
         let stacks = dynamicTypeSize.isAccessibilitySize
         let layout = stacks
@@ -544,7 +491,6 @@ struct FandomListView: View {
         }.value
         guard generation == rebuildGeneration else { return }
         families = built
-        familiesAreGrouped = groups
         searchEntries = built.map {
             FamilySearchEntry(family: $0, haystack: $0.searchHaystack())
         }
@@ -1087,12 +1033,10 @@ private struct FandomListRow: View {
 
 }
 
-/// The tally under the fandom list's header (1al, 1an). Tags are AO3's raw
+/// Old header tally for the fandom index (1al, 1an). T-632 drops that header;
+/// `BrowseAndWorkDetailRulesTests` still calls `text`. Tags are AO3's raw
 /// fandom tags; fandoms are the families they collapse into on the parsed
-/// title, so "9,412 tags in 8,106 fandoms" says both how much AO3 lists and how
-/// many rows that makes. Filtered, it says how much of it is showing instead.
-/// `families` is nil while Group variants is off: every row is then one tag,
-/// and the list has not worked out which tags are one fandom, so it names none.
+/// title. `families` is nil while Group variants is off: every row is then one tag.
 nonisolated enum FandomListTally {
     static func text(
         totalTags: Int,

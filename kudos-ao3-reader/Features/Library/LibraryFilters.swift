@@ -14,8 +14,11 @@ struct LibraryFilters: Equatable {
     var relationships: Set<String> = []
     var additionalTags: Set<String> = []
     var excludeTags: Set<String> = []
+    /// AO3 bylines of uncovered works. Several names match a work that has every one of them.
+    var authors: Set<String> = []
     // Faceted filters (shared enums with Search).
-    var rating: AO3SearchFilters.Rating = .any
+    /// Empty means any rating. A work has one rating, so several selected ratings match any of them.
+    var ratings: Set<AO3SearchFilters.Rating> = []
     var warnings: Set<AO3SearchFilters.Warning> = []
     var excludedWarnings: Set<AO3SearchFilters.Warning> = []
     var categories: Set<AO3SearchFilters.Category> = []
@@ -47,6 +50,8 @@ struct LibraryFilters: Equatable {
             result.additionalTags.formIntersection(works.flatMap { tagSet($0.workFreeforms, fallback: $0.workTags) })
         }
         if !excludeTags.isEmpty { result.excludeTags.formIntersection(works.flatMap(\.workTags)) }
+        if !authors.isEmpty { result.authors.formIntersection(Self.authorNames(in: works)) }
+        if !ratings.isEmpty { result.ratings.formIntersection(Self.offeredRatings(in: works)) }
         if !language.isEmpty, !works.contains(where: { $0.language.caseInsensitiveCompare(language) == .orderedSame }) {
             result.language = ""
         }
@@ -56,6 +61,7 @@ struct LibraryFilters: Equatable {
     var hasWorkFacets: Bool {
         !fandoms.isEmpty || !characters.isEmpty || !relationships.isEmpty
             || !additionalTags.isEmpty || !excludeTags.isEmpty || !language.isEmpty
+            || !authors.isEmpty || !ratings.isEmpty
     }
 
     /// Whether anything beyond the defaults is set — drives the filter button's
@@ -65,7 +71,7 @@ struct LibraryFilters: Equatable {
     }
 
     private var hasMatchCriteria: Bool {
-        !userTags.isEmpty || hasWorkFacets || rating != .any || !warnings.isEmpty || !excludedWarnings.isEmpty
+        !userTags.isEmpty || hasWorkFacets || !warnings.isEmpty || !excludedWarnings.isEmpty
             || !categories.isEmpty || !excludedCategories.isEmpty
             || completion != .any || !wordsFrom.isLibraryBlank || !wordsTo.isLibraryBlank
     }
@@ -91,7 +97,8 @@ struct LibraryFilters: Equatable {
             joined(relationships),
             joined(additionalTags),
             joined(excludeTags),
-            rating.rawValue,
+            joined(authors),
+            joined(Set(ratings.map(\.rawValue))),
             joined(Set(warnings.map(\.rawValue))),
             joined(Set(excludedWarnings.map(\.rawValue))),
             joined(Set(categories.map(\.rawValue))),
@@ -156,12 +163,12 @@ struct LibraryFilters: Equatable {
             ))
         }
 
-        if rating != .any {
+        for rating in AO3SearchFilters.Rating.allCases.filter(ratings.contains) {
             add(
                 "rating:\(rating.rawValue)",
                 rating.title,
                 accessibilityLabel: "Remove \(rating.title) rating filter"
-            ) { $0.rating = .any }
+            ) { $0.ratings.remove(rating) }
         }
         for warning in AO3SearchFilters.Warning.allCases.filter(warnings.contains) {
             add(
@@ -255,6 +262,14 @@ struct LibraryFilters: Equatable {
             add("userTag:\(name)", name, "bookmark", accessibilityLabel: "Remove \(name) user tag") {
                 $0.userTags.remove(name)
             }
+        }
+        for name in authors.sorted() {
+            add(
+                "author:\(name)",
+                name,
+                "person",
+                accessibilityLabel: "Remove \(name) author filter"
+            ) { $0.authors.remove(name) }
         }
         for name in fandoms.sorted() {
             add(
@@ -427,7 +442,10 @@ struct LibraryFilters: Equatable {
         for name in relationships.sorted() { add("relationship", name, name) { $0.relationships.remove(name) } }
         for name in additionalTags.sorted() { add("tag", name, name) { $0.additionalTags.remove(name) } }
         for name in excludeTags.sorted() { add("excluded tag", name, "−\(name)") { $0.excludeTags.remove(name) } }
-        if rating != .any { add("rating", rating.rawValue, rating.title) { $0.rating = .any } }
+        for name in authors.sorted() { add("author", name, name) { $0.authors.remove(name) } }
+        for rating in AO3SearchFilters.Rating.allCases where ratings.contains(rating) {
+            add("rating", rating.rawValue, rating.title) { $0.ratings.remove(rating) }
+        }
         for warning in AO3SearchFilters.Warning.allCases where warnings.contains(warning) {
             add("warning", warning.rawValue, warning.title) { $0.warnings.remove(warning) }
         }
@@ -495,8 +513,9 @@ struct LibraryFilters: Equatable {
         if !additionalTags.isEmpty,
            !additionalTags.isSubset(of: tagSet(work.workFreeforms, fallback: work.workTags)) { return false }
         if !excludeTags.isEmpty, !excludeTags.isDisjoint(with: Set(work.workTags)) { return false }
+        if !authors.isEmpty, !authors.isSubset(of: Set(Self.authorNames(on: work))) { return false }
 
-        if rating != .any, !rating.matchesRatingText(work.rating) { return false }
+        if !ratings.isEmpty, !ratings.contains(where: { $0.matchesRatingText(work.rating) }) { return false }
 
         if !warnings.isEmpty {
             let tags = work.workWarnings.isEmpty ? work.workTags : work.workWarnings
@@ -574,6 +593,44 @@ struct LibraryFilters: Equatable {
     /// list, or its flat tag list when the work hasn't been refreshed from AO3 yet.
     private func tagSet(_ categorized: [String], fallback: [String]) -> Set<String> {
         Set(categorized.isEmpty ? fallback : categorized)
+    }
+
+    /// Verified bylines when AO3 has supplied them, otherwise the stored author
+    /// string split on commas the way a multi-creator byline is stored.
+    static func authorNames(on work: SavedWork) -> [String] {
+        let verified = work.verifiedAuthorIdentities.map(\.displayName).compactMap(trimmedName)
+        if !verified.isEmpty { return verified }
+        return work.author.split(separator: ",").compactMap { trimmedName(String($0)) }
+    }
+
+    /// Distinct author names, sorted. Callers pass uncovered works only.
+    static func authorNames(in works: [SavedWork]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for name in works.flatMap({ authorNames(on: $0) }) where seen.insert(name).inserted {
+            result.append(name)
+        }
+        return result.sorted()
+    }
+
+    /// Ratings an uncovered work actually carries, in AO3's ladder order. A blank
+    /// rating matches none of them: missing is undetermined, not Not Rated.
+    static func offeredRatings(in works: [SavedWork]) -> [AO3SearchFilters.Rating] {
+        AO3SearchFilters.Rating.allCases.filter { rating in
+            rating != .any && works.contains { rating.matchesRatingText($0.rating) }
+        }
+    }
+
+    /// Menu value for the rating row. Empty reads as Any; several keep ladder order.
+    static func ratingSummary(_ ratings: Set<AO3SearchFilters.Rating>) -> String {
+        let chosen = AO3SearchFilters.Rating.allCases.filter { $0 != .any && ratings.contains($0) }
+        if chosen.isEmpty { return "Any" }
+        return chosen.map(\.title).joined(separator: ", ")
+    }
+
+    private static func trimmedName(_ raw: String) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
     }
 }
 

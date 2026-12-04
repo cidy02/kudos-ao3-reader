@@ -33,6 +33,10 @@ struct HomeSectionListView: View {
     @State private var pendingDelete: PendingLibraryDelete?
     @State private var pendingRemoval: PendingLibraryRemoval?
     @State private var selection: Set<UUID>
+    #if os(iOS)
+    /// Hosted outside the select-mode menu. A sheet from inside that menu does not present.
+    @State private var showingEPUBExport = false
+    #endif
 
     /// Seeded from the dashboard's own selection so tapping a carousel's "see all"
     /// chevron mid-selection doesn't strand the works you'd already picked — without
@@ -176,7 +180,15 @@ struct HomeSectionListView: View {
         .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())
         .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
             selection.formIntersection(ids)
+            #if os(iOS)
+            if selectedWorks.isEmpty { showingEPUBExport = false }
+            #endif
         }
+        #if os(iOS)
+        .sheet(isPresented: $showingEPUBExport) {
+            WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
+        }
+        #endif
         .navigationTitle(kind.title)
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -189,14 +201,20 @@ struct HomeSectionListView: View {
                         Text(WorkSelectionTitle.text(selectedCount: selectedWorks.count))
                             .font(.headline)
                     }
+                    #if os(iOS)
+                    LocalSelectModeActions(
+                        selectedWorks: selectedWorks,
+                        allSelected: allVisibleSelected,
+                        canSelect: !selectableWorks.isEmpty,
+                        tint: themeManager.effectiveTint,
+                        onSelectAll: toggleSelectAll,
+                        onExit: exitSelectMode,
+                        onExportEPUB: { showingEPUBExport = true }
+                    )
+                    #else
                     ToolbarItem(placement: .confirmationAction) {
                         SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
                     }
-                    #if os(iOS)
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-                    }
-                    #else
                     ToolbarItemGroup(placement: .primaryAction) {
                         WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
                     }
@@ -241,10 +259,9 @@ struct HomeSectionListView: View {
                 }
             }
         #if os(iOS)
-            // Select mode owns the bottom edge with its bulk-action bar; the
-            // floating tab/search glass hides meanwhile, matching HomeView's
-            // dashboard — this page is reached by pushing past it, and previously
-            // kept showing the tab bar underneath/instead of the bulk-action bar.
+            // Select mode hides the floating tab bar, matching HomeView. This page
+            // is pushed past the dashboard, which used to keep the tab bar up
+            // underneath the old bulk bar.
             .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
         #endif
             .pruneCoveredLibraryFacets($filters) { items }

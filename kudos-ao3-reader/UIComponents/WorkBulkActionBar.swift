@@ -262,6 +262,61 @@ struct SelectAllButton: View {
     }
 }
 
+#if os(iOS)
+/// FID53 select chrome: Select All on the leading edge, the shared bulk bar inside
+/// the trailing ••• menu, and a filled Done. The EPUB sheet stays on the host —
+/// a sheet presented from inside this menu does not appear.
+struct LocalSelectModeActions: ToolbarContent {
+    let selectedWorks: [SavedWork]
+    let allSelected: Bool
+    let canSelect: Bool
+    let tint: Color
+    let onSelectAll: () -> Void
+    let onExit: () -> Void
+    let onExportEPUB: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            SelectAllButton(allSelected: allSelected, action: onSelectAll)
+                .disabled(!canSelect)
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Menu {
+                Self.bulkBar(
+                    selectedWorks: selectedWorks,
+                    onExit: onExit,
+                    onExportEPUB: onExportEPUB
+                )
+            } label: {
+                Label("Actions", systemImage: "ellipsis.circle")
+            }
+            .disabled(selectedWorks.isEmpty)
+
+            Button("Done", action: onExit)
+                .fontWeight(.semibold)
+                .buttonStyle(.borderedProminent)
+                .tint(tint)
+                .prominentLabel()
+        }
+    }
+
+    /// Menu content. Callers pass the selection the bar will mutate; the bar
+    /// drops concealed works again when the action runs.
+    static func bulkBar(
+        selectedWorks: [SavedWork],
+        onExit: @escaping () -> Void,
+        onExportEPUB: @escaping () -> Void
+    ) -> WorkBulkActionBar {
+        WorkBulkActionBar(
+            selectedWorks: selectedWorks,
+            onDeleted: onExit,
+            onDone: onExit,
+            onExportEPUB: onExportEPUB
+        )
+    }
+}
+#endif
+
 /// What the title bar says while works are being selected — spec 1af: "Select
 /// mode takes the title bar for a count". One function so Library's dashboard
 /// and the pushed section lists count the same way.

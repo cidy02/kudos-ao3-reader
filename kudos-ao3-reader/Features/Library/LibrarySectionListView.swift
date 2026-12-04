@@ -246,31 +246,15 @@ struct LibrarySectionListView: View {
                             .contentTransition(.numericText())
                     }
                     #if os(iOS)
-                    ToolbarItem(placement: .topBarLeading) {
-                        SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
-                            .disabled(selectableItems.isEmpty)
-                    }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Menu {
-                            WorkBulkActionBar(
-                                selectedWorks: selectedWorks,
-                                onDeleted: exitSelectMode,
-                                onDone: exitSelectMode,
-                                onExportEPUB: { showingEPUBExport = true }
-                            )
-                        } label: {
-                            Label("Actions", systemImage: "ellipsis.circle")
-                        }
-                        .disabled(selectedWorks.isEmpty)
-
-                        Button("Done") {
-                            exitSelectMode()
-                        }
-                        .fontWeight(.semibold)
-                        .buttonStyle(.borderedProminent)
-                        .tint(themeManager.effectiveTint)
-                        .prominentLabel()
-                    }
+                    LocalSelectModeActions(
+                        selectedWorks: selectedWorks,
+                        allSelected: allVisibleSelected,
+                        canSelect: !selectableItems.isEmpty,
+                        tint: themeManager.effectiveTint,
+                        onSelectAll: toggleSelectAll,
+                        onExit: exitSelectMode,
+                        onExportEPUB: { showingEPUBExport = true }
+                    )
                     #else
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {

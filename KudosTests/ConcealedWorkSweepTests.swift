@@ -187,7 +187,9 @@ struct ConcealedWorkSweepTests {
         #expect(!relocked.contains(sample))
     }
 
-    @Test(arguments: [LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags])
+    @Test(arguments: [
+        LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags, .authors
+    ])
     func libraryFiltersHideCoveredOptionsAndDropSelections(_ facet: LibraryFilterFacet) async throws {
         let screen = ConcealedWorkSweepScreen.libraryFilters
         let fixture = try ConcealedWorkSweepFixture(screen: screen)
@@ -225,6 +227,7 @@ struct ConcealedWorkSweepTests {
         case .characters: ConcealedWorkSweepFixture.character
         case .relationships: ConcealedWorkSweepFixture.relationship
         case .additionalTags, .excludeTags: ConcealedWorkSweepFixture.tag
+        case .authors: ConcealedWorkSweepFixture.author
         case .userTags: "Unused user tag"
         }
 

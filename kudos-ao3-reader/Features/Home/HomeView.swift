@@ -94,6 +94,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     // not wired for selection here.
     @State private var isSelecting = false
     @State private var selection = Set<UUID>()
+    #if os(iOS)
+    /// Hosted outside the select-mode menu. A sheet from inside that menu does not present.
+    @State private var showingEPUBExport = false
+    #endif
 
     // Section cache — same rationale as LibraryView: don't re-filter every
     // carousel on every body pass while Liquid Glass is mid-morph.
@@ -315,9 +319,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             }
             .padding(.trailing, isShowingAccountInspector ? (accountInspectorGeometry?.foldHalfWidth ?? 0) : 0)
             .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
-            .navigationTitle("Home")
+            .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Home")
             #if os(iOS)
-                .toolbarTitleDisplayMode(.inlineLarge)
+                .toolbarTitleDisplayMode(isSelecting ? .inline : .inlineLarge)
             #endif
                 .duoVerticalCompressionPrefersTabBar(duoLayout.hasVerticalBar)
                 .navigationDestination(for: SavedWork.self) { HomeWorkDestination(work: $0) }
@@ -406,7 +410,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                     selection.formIntersection(ids)
+                    #if os(iOS)
+                    if selectedWorks.isEmpty { showingEPUBExport = false }
+                    #endif
                 }
+                #if os(iOS)
+                .sheet(isPresented: $showingEPUBExport) {
+                    WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
+                }
+                #endif
                 .onChange(of: router.selection) { _, selection in
                     if selection == .home {
                         startHomeTagCheckIfNeeded()
@@ -442,29 +454,35 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     await WorkUpdateChecker.checkForUpdates(among: works, in: context)
                 }
             #if os(iOS)
-                // Select mode owns the bottom edge with its bulk-action bar; matches
-                // LibraryView's own rationale for hiding the floating tab bar meanwhile.
+                // Select mode hides the floating tab bar, matching LibraryView: the
+                // filled Done control is accent red and still tints the glass.
                 .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
             #endif
                 .toolbar {
                     if isSelecting {
+                        #if os(iOS)
+                        LocalSelectModeActions(
+                            selectedWorks: selectedWorks,
+                            allSelected: allLocalSelected,
+                            canSelect: !selectableWorks.isEmpty,
+                            tint: themeManager.effectiveTint,
+                            onSelectAll: toggleSelectAll,
+                            onExit: exitSelectMode,
+                            onExportEPUB: { showingEPUBExport = true }
+                        )
+                        #else
                         ToolbarItem(placement: .confirmationAction) {
                             SelectAllButton(allSelected: allLocalSelected, action: toggleSelectAll)
                         }
+                        ToolbarItemGroup(placement: .primaryAction) {
+                            WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
+                        }
+                        #endif
                         if hideMature {
                             ToolbarItem(placement: .primaryAction) {
                                 MatureRevealToggle()
                             }
                         }
-                        #if os(iOS)
-                        ToolbarItemGroup(placement: .bottomBar) {
-                            WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-                        }
-                        #else
-                        ToolbarItemGroup(placement: .primaryAction) {
-                            WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-                        }
-                        #endif
                     } else if duoLayout.hasVerticalBar {
                         // Duo rail (N4 / N5): only the profile button sits at the top of the rail
                         // (replaced by Close while Account's trailing inspector is open). Home has
