@@ -164,6 +164,7 @@ final class ReaderDismissPeelContainerController<Content: View>: UIViewControlle
     var reduceMotion: Bool
     var onGeometryChange: (CGSize, UIEdgeInsets, ReaderHostRegions) -> Void
     private var geometryReportPending = false
+    private var portraitCutoutTop: CGFloat = 0
     /// Raw `UIHinge.Status` stored as `Int?` so it does not require `@available` on the property.
     private var lastHingeStatusRaw: Int?
 
@@ -250,6 +251,23 @@ final class ReaderDismissPeelContainerController<Content: View>: UIViewControlle
         reportGeometryAfterLayout()
     }
 
+    private func phoneCutoutTop(in window: UIWindow, regions: ReaderHostRegions) -> CGFloat? {
+        guard window.traitCollection.userInterfaceIdiom == .phone,
+              ReaderChromeLayout.resolve(regions) == .standard else { return nil }
+        let insets = window.safeAreaInsets
+        if window.bounds.width > window.bounds.height {
+            // A reader first opened in landscape can learn the cutout from its side inset.
+            if portraitCutoutTop == 0 { portraitCutoutTop = max(insets.left, insets.right) }
+            return 0
+        }
+        // A home-button phone can have a status bar but has no home-indicator inset.
+        // Sample before hiding the bar, then retain the hardware clearance on hidden reports.
+        if insets.bottom > 0, insets.top > 20 { portraitCutoutTop = max(portraitCutoutTop, insets.top) }
+        guard portraitCutoutTop > 0 else { return 0 }
+        let cutoutBottom = CGPoint(x: window.bounds.midX, y: window.bounds.minY + portraitCutoutTop)
+        return max(0, view.convert(cutoutBottom, from: window).y - view.bounds.minY)
+    }
+
     private func reportGeometryAfterLayout() {
         guard !geometryReportPending else { return }
         geometryReportPending = true
@@ -268,7 +286,9 @@ final class ReaderDismissPeelContainerController<Content: View>: UIViewControlle
                 bottom: max(0, bounds.maxY - safeFrame.maxY),
                 right: max(0, bounds.maxX - safeFrame.maxX)
             )
-            self.onGeometryChange(bounds.size, safe, self.hostRegions)
+            var regions = self.hostRegions
+            regions.phoneCutoutTop = self.phoneCutoutTop(in: window, regions: regions)
+            self.onGeometryChange(bounds.size, safe, regions)
         }
     }
 

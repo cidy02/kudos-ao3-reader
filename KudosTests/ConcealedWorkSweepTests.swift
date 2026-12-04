@@ -845,7 +845,7 @@ struct SweepSurface {
 
 @MainActor
 final class SweepWindow {
-    private let window: UIWindow
+    let window: UIWindow
     private weak var previousKeyWindow: UIWindow?
     private let animationsWereEnabled: Bool
     private let accessibilityAutomation: SweepAccessibilityAutomation

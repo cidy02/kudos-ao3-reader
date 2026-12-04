@@ -10,7 +10,11 @@ extension DraftSession {
     @discardableResult
     func commit() async -> String {
         await checkpointNow(commitComposition: true)
-        return text
+    }
+
+    /// Reserves the explicit checkpoint before a later scene flush can queue its own.
+    func enqueueCommit() -> Task<String, Never> {
+        enqueueCheckpoint(commitComposition: true)
     }
 
     /// Synchronous commit when HTML owns the buffer (preserves E1's instant Done path).
@@ -21,24 +25,36 @@ extension DraftSession {
     }
 
     /// Runs an immediate checkpoint for the current owner.
-    func checkpointNow(commitComposition: Bool) async {
+    @discardableResult
+    func checkpointNow(commitComposition: Bool) async -> String {
+        await enqueueCheckpoint(commitComposition: commitComposition).value
+    }
+
+    private func enqueueCheckpoint(commitComposition: Bool) -> Task<String, Never> {
         switch state {
         case .sourceOwned:
             if commitComposition { source.commitComposition() }
             let sequence = scheduler?.consumeSequenceForManualCheckpoint() ?? 0
-            await checkpointSourceIfNeeded(source.text, revision: revision, sequence: sequence)
+            _ = publishSourceCheckpoint(sequence: sequence)
+            let body = text
+            let write = pendingRecoveryWrite?.task
+            return Task {
+                _ = await write?.value
+                return body
+            }
         case .richOwned:
             let sequence = scheduler?.consumeSequenceForManualCheckpoint() ?? 0
-            await enqueueRichCheckpoint(commitComposition: commitComposition, sequence: sequence).value
+            return enqueueRichCheckpoint(commitComposition: commitComposition, sequence: sequence)
         case .handingOffToRich, .handingOffToSource:
-            break
+            let body = text
+            return Task { body }
         }
     }
 
     /// Awaits any background recovery write queued by a synchronous source checkpoint.
     func waitForPendingRecoveryWrites() async {
         while let pending = pendingRecoveryWrite {
-            await pending.task.value
+            _ = await pending.task.value
             if pendingRecoveryWrite?.id == pending.id {
                 pendingRecoveryWrite = nil
             }
@@ -82,13 +98,16 @@ extension DraftSession {
     /// Gives the manuscript save the same body as recovery, even if a Rich Text snapshot is already in flight.
     func checkpointForInactiveSave() -> Task<String, Never> {
         handleSceneInactiveOrBackground()
+        if state == .richOwned, scheduler != nil, let checkpoint = pendingRecoveryWrite?.task {
+            return checkpoint
+        }
         return bodyAfterPendingCheckpoint()
     }
 
     func bodyAfterPendingCheckpoint() -> Task<String, Never> {
         let checkpoint = pendingRecoveryWrite?.task
         return Task {
-            await checkpoint?.value
+            _ = await checkpoint?.value
             return text
         }
     }
@@ -132,17 +151,9 @@ extension DraftSession {
         let sequence = scheduler?.checkpointCount ?? 0
         switch state {
         case .sourceOwned:
-            // Synchronous main-actor snapshot + off-main recovery write & word count.
-            guard revision != lastCheckpointedRevision else { return }
-            let value = source.text
-            lastCheckpointedRevision = revision
-            guard value != lastCheckpointedText else { return }
-            lastCheckpointedText = value
-            text = value
-            onCheckpointText?(value)
-            queueRecoveryWrite(value, sequence: sequence)
-            recountOffMain(value, checkpoint: sequence)
-            scheduleBackgroundPreloadIfEligible(html: value, revision: revision)
+            if let value = publishSourceCheckpoint(sequence: sequence) {
+                scheduleBackgroundPreloadIfEligible(html: value, revision: revision)
+            }
 
         case .richOwned:
             enqueueRichCheckpoint(commitComposition: false, sequence: sequence)
@@ -152,15 +163,32 @@ extension DraftSession {
         }
     }
 
+    /// Synchronous main-actor snapshot with an off-main recovery write and word count.
+    private func publishSourceCheckpoint(sequence: Int) -> String? {
+        guard revision != lastCheckpointedRevision else { return nil }
+        let value = source.text
+        lastCheckpointedRevision = revision
+        text = value
+        guard value != lastCheckpointedText else { return nil }
+        lastCheckpointedText = value
+        onCheckpointText?(value)
+        queueRecoveryWrite(value, sequence: sequence)
+        recountOffMain(value, checkpoint: sequence)
+        return value
+    }
+
     /// Serializes idle snapshots with explicit checkpoints, including the one at editor teardown.
     @discardableResult
-    private func enqueueRichCheckpoint(commitComposition: Bool, sequence: Int) -> Task<Void, Never> {
+    private func enqueueRichCheckpoint(commitComposition: Bool, sequence: Int) -> Task<String, Never> {
         recoveryWriteSequence += 1
         let id = recoveryWriteSequence
         let previous = pendingRecoveryWrite?.task
+        let fallback = text
         let task = Task { [weak self] in
-            await previous?.value
-            await self?.checkpointRich(commitComposition: commitComposition, sequence: sequence)
+            _ = await previous?.value
+            guard let self else { return fallback }
+            await checkpointRich(commitComposition: commitComposition, sequence: sequence)
+            return text
         }
         pendingRecoveryWrite = (id, task)
         return task
@@ -317,8 +345,9 @@ extension DraftSession {
         let id = recoveryWriteSequence
         let previous = pendingRecoveryWrite?.task
         let task = Task { [weak self] in
-            await previous?.value
+            _ = await previous?.value
             await self?.writeRecoveryAndWait(value, sequence: sequence)
+            return value
         }
         pendingRecoveryWrite = (id, task)
     }

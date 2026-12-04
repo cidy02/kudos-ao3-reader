@@ -53,6 +53,7 @@ struct ReaderFanMenu: View {
     /// The group items the bars beside this button show. The Duo bars hold all four; the
     /// iPhone's depend on its state (`ReaderPhoneChrome.shownOutsideMore`).
     var groupShows: Set<String> = ReaderFanMenu.groupItemIDs
+    var isAccessibilityHidden = false
 
     /// Items the Duo action group shows itself (T-562a, Duo boards).
     static let groupItemIDs: Set<String> = ["contents", "settings", "bookmark", "readAloud"]
@@ -187,6 +188,7 @@ struct ReaderFanMenu: View {
         .accessibilityShowsLargeContentViewer {
             Label("More", systemImage: "ellipsis")
         }
+        .accessibilityHidden(isAccessibilityHidden)
         .tint(Color.primary)
         // The rail's menu opens upward from low on the screen; keep the board's
         // order (top row first) instead of the system's mirrored one.

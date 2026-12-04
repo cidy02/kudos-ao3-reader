@@ -156,14 +156,108 @@ extension ReaderPhoneChromeTests {
     /// The real reader, held while it opens: Close and the work's title over an empty track
     /// (`States-Loading`), not the Duo bars' skeleton (T-627 review 4).
     @Test func theHostedReaderOpensWithCloseAndItsTitlePill() async throws {
-        try await Self.withHeldReader { host, _ in
+        try await Self.withHeldReader { host, book, _ in
+            // A first open still omits the capsule if the desired chrome state is shown.
+            book.setChromeHidden(false)
             let title = ConcealedWorkSweepFixture.title
             let opening = try await host.read(until: "Close reader", alsoContaining: title, attempts: 12)
             #expect(opening.accessibility.contains("Close reader"))
             // The pill is one element: the title, valued "Opening".
             #expect(opening.accessibility.contains(title))
             #expect(opening.accessibility.contains("Opening"))
+            #expect(!opening.accessibility.contains("More"))
+            #expect(!opening.accessibility.contains("Themes & Settings"))
+            #expect(!book.mountsPhoneTopActions)
         }
+    }
+
+    @Test func theHostedReaderSeedsTheCutoutAndRestoresChromeFromTheTopBand() async throws {
+        var visibleTop: CGFloat = 0
+        try await Self.withHeldReader(beforeMount: { host in
+            let window = host.window
+            guard window.traitCollection.userInterfaceIdiom == .phone,
+                  window.bounds.height > window.bounds.width else { return }
+            try await host.waitForSheetDepth(0) { window.windowScene?.statusBarManager?.isStatusBarHidden != true }
+            // Check the same policy the mounted reader uses. UIKit can complete its first
+            // layout before a premature hide takes effect, so geometry alone cannot pin the hold.
+            let unlaidBook = ReadiumBook()
+            #expect(!unlaidBook.hidesStatusBar(isFailed: false, chromeVisible: false, chromeLayout: .standard))
+            if window.safeAreaInsets.bottom > 0, window.safeAreaInsets.top > 20 {
+                visibleTop = window.safeAreaInsets.top
+            }
+        }) { host, book, _ in
+            guard visibleTop > 0 else { return }
+            try await host.waitForSheetDepth(0) {
+                book.pageBoxGeometry.size != .zero && book.chromeHidden
+            }
+            #expect(book.pageBoxCutoutTop >= visibleTop)
+            #expect(book.hidesStatusBar(isFailed: false, chromeVisible: false, chromeLayout: .standard))
+
+            book.goToFirstChapterEndForDebug()
+            let activated = try await host.activate("Show reader controls")
+            try #require(activated)
+            #expect(!book.chromeHidden)
+            let shown = try await host.read(until: "More", alsoContaining: "Themes & Settings", attempts: 12)
+            #expect(shown.accessibility.contains("More"))
+            #expect(shown.accessibility.contains("Themes & Settings"))
+            #expect(!shown.accessibility.contains("Show reader controls"))
+        }
+    }
+
+    @Test func theHostedReaderOnlyExposesTopActionsWithChromeShown() async throws {
+        try await Self.withHeldReader { host, book, _ in
+            book.goToFirstChapterEndForDebug()
+            try #require(book.hasPresentedFirstPage && !book.isAtPublicationEnd)
+            book.setChromeHidden(false)
+            let shown = try await host.read(until: "More", alsoContaining: "Themes & Settings", attempts: 12)
+            #expect(shown.accessibility.contains("More"))
+            #expect(shown.accessibility.contains("Themes & Settings"))
+
+            book.setChromeHidden(true)
+            let hidden = try await host.read()
+            #expect(!hidden.accessibility.contains("More"))
+            #expect(!hidden.accessibility.contains("Themes & Settings"))
+            #expect(!hidden.accessibility.contains("Close reader"))
+        }
+    }
+
+    @Test func aHostedReloadWithChromeShownKeepsTheCapsuleWithoutExposingItsActions() async throws {
+        try await Self.withHeldReader { host, book, file in
+            guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
+            book.goToFirstChapterEndForDebug()
+            book.setChromeHidden(false)
+            let shown = try await host.read(until: "More", alsoContaining: "Themes & Settings", attempts: 12)
+            try #require(shown.accessibility.contains("More") && shown.accessibility.contains("Themes & Settings"))
+
+            let reload = ReaderOpenHold(holding: file)
+            defer { reload.release() }
+            let open = Task { await book.open(fileURL: file, initialLocator: nil, config: .init()) }
+            let reloading = try await reload.heldBook()
+            try #require(reloading === book && !book.hasPresentedFirstPage && !book.chromeHidden)
+            #expect(book.mountsPhoneTopActions)
+            let opening = try await host.read(until: "Opening", attempts: 12)
+            #expect(opening.accessibility.contains("Opening"))
+            #expect(!opening.accessibility.contains("More"))
+            #expect(!opening.accessibility.contains("Themes & Settings"))
+            reload.release()
+            await open.value
+        }
+    }
+
+    @Test func releasingAHeldOpenDoesNotLoadItsDeletedFixture() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).epub")
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let hold = ReaderOpenHold(holding: file)
+        defer { hold.release() }
+        let book = ReadiumBook()
+        let open = Task { await book.open(fileURL: file, initialLocator: nil, config: .init()) }
+        _ = try await hold.heldBook()
+        try FileManager.default.removeItem(at: file)
+        hold.release()
+        await open.value
+        #expect(book.phase == .loading)
+        #expect(book.navigator == nil)
     }
 
     /// The real reader at the end of a work read on two evenings: its end card says so, from the log the
@@ -172,28 +266,36 @@ extension ReaderPhoneChromeTests {
     @Test func theHostedReaderAtTheEndSaysOverTwoEvenings() async throws {
         try await Self.withHeldReader(seed: { fixture in
             let context = fixture.container.mainContext
-            // Today and two days ago (two reading days in any zone or across a clock change). The reader's own
-            // open sitting is today too, so however long the test takes it cannot add a third.
-            for daysAgo in [0.0, 2.0] {
-                let start = Date.now.addingTimeInterval(-daysAgo * 86_400)
+            let start = try #require(DateComponents(
+                calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 1, day: 3, hour: 20
+            ).date)
+            for offset in [0.0, -2 * 86_400.0] {
+                let sittingStart = start.addingTimeInterval(offset)
                 context.insert(ReadingSession(
-                    workID: fixture.work.id, startedAt: start, endedAt: start.addingTimeInterval(1800),
-                    durationSeconds: 1800
+                    workID: fixture.work.id, startedAt: sittingStart, endedAt: sittingStart.addingTimeInterval(1800),
+                    durationSeconds: 1800, tzOffsetSeconds: 0
                 ))
             }
             try context.save()
-        }) { host, book in
+            // The reader resumes this paused sitting on mount. Even if it qualifies after a stall,
+            // it belongs to the same fixed reading day as one persisted row.
+            ReadingLogService.startSession(for: fixture.work, now: start, timeZone: .gmt)
+            ReadingLogService.pauseSession(for: fixture.work, now: start)
+        }) { host, book, _ in
             book.goToPublicationEndForDebug()
             let evenings = "over 2 evenings"
             let end = try await host.read(until: evenings, attempts: 12)
             #expect(end.accessibility.contains { SweepSurface.matches(evenings, in: $0) })
+            #expect(end.accessibility.contains("More"))
+            #expect(end.accessibility.contains("Themes & Settings"))
         }
     }
 
     /// Mounts the reader for a shown (revealed) fixture work and holds it at the start of its open.
     private static func withHeldReader(
         seed: (ConcealedWorkSweepFixture) throws -> Void = { _ in },
-        _ body: (SweepWindow, ReadiumBook) async throws -> Void
+        beforeMount: ((SweepWindow) async throws -> Void)? = nil,
+        _ body: (SweepWindow, ReadiumBook, URL) async throws -> Void
     ) async throws {
         let defaults = UserDefaults.standard
         let biometricKey = "requireBiometricToReveal"
@@ -203,14 +305,21 @@ extension ReaderPhoneChromeTests {
 
         let fixture = try ConcealedWorkSweepFixture(screen: .reader)
         defer { fixture.cleanUp() }
+        defer { ReadingLogService.endSession(for: fixture.work) }
         try seed(fixture)
         // Shown, not covered: this checks the chrome, the privacy sweep checks the cover.
         fixture.reveal()
-        let hold = ReaderOpenHold(holding: fixture.work.fileURL)
+        let file = fixture.work.fileURL
+        let hold = ReaderOpenHold(holding: file)
         defer { hold.release() }
-        let host = try SweepWindow(root: fixture.root(for: .reader))
+        let reader = fixture.root(for: .reader)
+        let host = try SweepWindow(root: beforeMount == nil ? reader : AnyView(Color.clear.statusBarHidden(false)))
         defer { host.close() }
-        try await body(host, try await hold.heldBook())
+        if let beforeMount {
+            try await beforeMount(host)
+            host.window.rootViewController = UIHostingController(rootView: reader)
+        }
+        try await body(host, try await hold.heldBook(), file)
     }
 }
 
@@ -223,9 +332,10 @@ private final class ReaderOpenHold {
 
     init(holding file: URL) {
         ReadiumBook.openHoldForTests = { [self] book, url in
-            guard url.standardizedFileURL == file.standardizedFileURL else { return }
+            guard url.standardizedFileURL == file.standardizedFileURL else { return false }
             self.book = book
             await withCheckedContinuation { self.continuation = $0 }
+            return true
         }
     }
 

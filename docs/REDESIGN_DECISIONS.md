@@ -223,3 +223,10 @@ i will tell you". Each row stands until overridden.
 | Question | Decision | Why |
 |---|---|---|
 | **The iPhone reader's top bar (T-627)** (the board draws `xmark` and no title; the chevron and the centred title/author pill came from T-148 / T-403, and the pill was the reader's only way to Work Detail) | **Follow the board (owner's call, 2026-12-03):** `xmark` (Close) on the leading side, `Aa` paired with `•••` in one trailing glass capsule, no centred title pill. **Work Details moves into the `•••` menu**, so the reader still reaches Work Detail. Contents, Bookmark and Read Aloud sit beside the slider in the bottom bar, under the work's title and `Ch X of Y`. | Owner, 2026-12-03. The title still shows in the bottom bar; the reader sits inside the privacy boundary, so a covered work's title appears in none of this chrome. |
+
+## 2026-12-04 — best-effort decisions (Claude, for owner review)
+
+| Question | Decision | Why, and how to undo it |
+|---|---|---|
+| **Gestures in the iPhone reader's cutout band (T-637)** (Claude's call, for owner review) | Tapping the band shows the reader controls. The band is left to the system's top-edge gesture for downward drags. | T-186 uses the native zoom dismissal and the old peel pan is disabled. Undo by moving `cutoutTapStrip` into a host that shares one dismissal recognizer with the page, while retaining the navigator's cutout padding. Check both dismissal and system gestures on device. |
+| **Reset in the Duo's docked Search Filters (T-636)** (Claude's call, for owner review) | If Reset leaves nothing searchable, it immediately clears the search and returns to Browse, as the sheet does. With a searchable query, Reset edits the docked draft until Apply. | The checkmark and Show Works are disabled when the draft has nothing searchable. Both presentations discard any load still in flight when Reset returns to Browse. Undo by making docked Reset always edit only the draft (`SearchFilterPanelActions.reset`), enabling confirmation for an empty docked draft over an applied search (`AO3FilterPanel.rootPanelContent`), and returning to Browse when that draft is applied (`SearchFilterPanelActions.apply`). |
