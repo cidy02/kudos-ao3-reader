@@ -608,6 +608,132 @@ struct ConcealedWorkSweepTests {
         #expect(outcomes == [accepts ? request.id : nil])
     }
 
+    /// Revert line: `DispatchQueue.main.asyncAfter(deadline: .now() + wait)` in
+    /// `HandoffController.attempt`. Immediate retries in its place drop the request
+    /// before this dismissal finishes.
+    @Test func bulkSheetHandoffDeliversAfterImmediateRetriesWouldHaveDropped() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: false)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        // More main-queue turns than the old budget of four. The wall-clock
+        // fallback has not fired, so the request is still waiting.
+        await turnMainQueue(8)
+        #expect(sheet.outcomes.values.isEmpty)
+        #expect(sheet.handoff.attempts == 1)
+
+        sheet.host.shown = nil
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        await turnMainQueue(2)
+        let wait = BulkSheetHandoff.HandoffController.dismissalWait(after: sheet.leaving.coordinator)
+        try await Task.sleep(for: .seconds(wait + 0.25))
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: `guard continuation == token` in `HandoffController.claim`.
+    /// Without it the completion and the fallback each enqueue a look.
+    @Test func bulkSheetHandoffTakesOneContinuationWhenCompletionAndFallbackBothFire() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: false)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        let fallback = try #require(sheet.handoff.armedFallback)
+        sheet.host.shown = nil
+        // Both run before either follow-up look, while the request is still current.
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        fallback()
+        #expect(sheet.handoff.claims == 1)
+
+        let wait = BulkSheetHandoff.HandoffController.dismissalWait(after: sheet.leaving.coordinator)
+        try await Task.sleep(for: .seconds(wait + 0.25))
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: the completion passed to `animate(alongsideTransition:completion:)`.
+    /// UIKit may return false and still call it. Passing nil delivers nothing here.
+    @Test func bulkSheetHandoffDeliversWhenRefusedRegistrationCompletesLater() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: false)
+        defer { sheet.close() }
+        try #require(!sheet.leaving.coordinator.accepts)
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        try #require(sheet.leaving.coordinator.completions.count == 1)
+        await turnMainQueue(8)
+        #expect(sheet.outcomes.values.isEmpty)
+
+        sheet.host.shown = nil
+        sheet.leaving.coordinator.completions[0](sheet.leaving.coordinator)
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+
+        let wait = BulkSheetHandoff.HandoffController.dismissalWait(after: sheet.leaving.coordinator)
+        try await Task.sleep(for: .seconds(wait + 0.25))
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    private func openLeavingSheet(
+        _ fixture: ConcealedWorkSweepFixture, leavesAfterReads: Int, accepts: Bool
+    ) throws -> LeavingSheet {
+        let request = try #require(
+            WorkBulkActionRequest.capture(.tag, from: [fixture.publicWork], gate: fixture.gate, hideMature: true)
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        let host = SheetHost()
+        window.rootViewController = root
+        window.isHidden = false
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        let handoff = BulkSheetHandoff.HandoffController()
+        root.view.addSubview(handoff.view)
+        let outcomes = HandoffIDs()
+        handoff.finish = { outcomes.values.append($0?.id) }
+        let leaving = LeavingController(leavesAfterReads: leavesAfterReads, accepts: accepts)
+        host.shown = leaving
+        return LeavingSheet(
+            window: window, host: host, handoff: handoff, leaving: leaving, request: request, outcomes: outcomes
+        )
+    }
+
+    private func waitUntilDismissalArmed(_ sheet: LeavingSheet) async throws {
+        let deadline = Date().addingTimeInterval(1)
+        while Date() < deadline && sheet.handoff.armedFallback == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(sheet.handoff.armedFallback != nil)
+    }
+
+    /// One main-queue turn each, so a handoff that retries immediately has run
+    /// and one that waits on the clock has not.
+    private func turnMainQueue(_ times: Int) async {
+        for _ in 0..<times {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+    }
+
     private func exerciseLibraryFilter(
         _ facet: LibraryFilterFacet, fixture: ConcealedWorkSweepFixture,
         picker: SweepLibraryFilterPicker, host: SweepWindow
@@ -1124,6 +1250,22 @@ struct SweepMenuShelf: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menus.frame = $0 }
         }
     }
+}
+
+/// Ids a handoff settled, in order. A class so the finish closure can record them.
+private final class HandoffIDs {
+    var values: [UUID?] = []
+}
+
+/// A handoff wired to a sheet that can report itself dismissing.
+private struct LeavingSheet {
+    let window: UIWindow
+    let host: SheetHost
+    let handoff: BulkSheetHandoff.HandoffController
+    let leaving: LeavingController
+    let request: WorkBulkActionRequest
+    let outcomes: HandoffIDs
+    func close() { window.isHidden = true }
 }
 
 /// Stands in for a sheet's container: reports `shown` as its presented sheet.

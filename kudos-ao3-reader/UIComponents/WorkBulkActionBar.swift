@@ -428,11 +428,21 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         /// completion and the fallback both try to claim it; the loser
         /// enqueues nothing, so one request cannot fork into two budgets.
         private var continuation: UUID?
+        /// Looks started for this request, including one that finds it already settled.
+        private(set) var attempts = 0
+        /// Continuations taken. A dismissing attempt takes one.
+        private(set) var claims = 0
+        /// Fallback sharing the current attempt's claim. The wall-clock timer
+        /// calls this same closure. Nil when nothing is waiting.
+        private(set) var armedFallback: (() -> Void)?
 
         func offer(_ request: WorkBulkActionRequest?) {
             guard request?.id != pending?.id else { return }
             pending = request
             continuation = nil
+            armedFallback = nil
+            attempts = 0
+            claims = 0
             if let request { enqueue(request.id, turnsLeft: Self.turns) }
         }
 
@@ -443,6 +453,9 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         }
 
         private func attempt(_ id: UUID, turnsLeft: Int) {
+            // Counted before the current-request check, so a second continuation
+            // still shows up after the first look has settled.
+            attempts += 1
             // Cleared (host gone, selection left), replaced, or already settled
             // (a late transition completion after the other path delivered).
             guard let request = pending, request.id == id else { return }
@@ -456,13 +469,12 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
             if turnsLeft > 0, presented.isBeingDismissed, let coordinator = presented.transitionCoordinator {
                 let token = UUID()
                 continuation = token
-                _ = coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
-                    self?.claim(token, id: id)
-                })
+                let proceed: () -> Void = { [weak self] in self?.claim(token, id: id) }
+                armedFallback = proceed
+                // Passed even when this returns false: the header runs the completion anyway.
+                _ = coordinator.animate(alongsideTransition: nil, completion: { _ in proceed() })
                 let wait = Self.dismissalWait(after: coordinator)
-                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                    self?.claim(token, id: id)
-                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { proceed() }
                 return
             }
             guard turnsLeft > 1 else { return settle(nil) }
@@ -475,12 +487,14 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         private func claim(_ token: UUID, id: UUID) {
             guard continuation == token, pending?.id == id else { return }
             continuation = nil
+            claims += 1
             enqueue(id, turnsLeft: 0)
         }
 
         private func settle(_ request: WorkBulkActionRequest?) {
             pending = nil
             continuation = nil
+            armedFallback = nil
             finish?(request)
         }
 
