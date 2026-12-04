@@ -215,6 +215,9 @@ final class ConcealedWorkSweepFixture {
         work.isSaved = true
         work.isFavorite = true
         work.isFinished = screen == .finished
+        // No file is written for this screen. `hasEPUB` defaults to true, and the
+        // queue then skips the work, so the concealed title never becomes current.
+        if screen == .downloadAccessory { work.hasEPUB = false }
         if screen == .newChapters {
             work.chapters = "2/3"
             work.knownChapterCount = 1
