@@ -563,10 +563,13 @@ struct ConcealedWorkSweepTests {
         #expect(export.targets(in: selected, gate: fixture.gate, hideMature: true) == nil)
     }
 
-    /// Accepted: a dismissal that starts only on the handoff's last turn is still
-    /// waited for, then the request is delivered. Refused (its fallback fires
-    /// before the completion): the request is dropped once, and releasing that
-    /// completion afterwards does not settle it a second time.
+    /// The fallback fires while the sheet is still dismissing. Accepted: UIKit
+    /// owes the completion, so the request (whose dismissal starts only on the
+    /// handoff's last turn) keeps waiting and is delivered once it comes.
+    /// Refused: the request is dropped once, and releasing that completion
+    /// afterwards does not settle it a second time.
+    /// Revert line (accepted): the fallback's `if accepted, presented?.isBeingDismissed == true { return }`
+    /// in `HandoffController.attempt`. Without it the fallback drops Tag.
     @Test(arguments: zip([3, 0], [true, false]))
     func bulkSheetHandoffSettlesOnceAroundALeavingSheet(leavesAfterReads: Int, accepts: Bool) async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .library)
@@ -577,7 +580,7 @@ struct ConcealedWorkSweepTests {
 
         sheet.handoff.offer(sheet.request)
         try await waitUntilDismissalArmed(sheet)
-        if !accepts { sheet.timers.fireAll() }
+        sheet.timers.fireAll()
         await turnMainQueue(2)
         #expect(sheet.outcomes.values == (accepts ? [] : [nil]))
         sheet.host.shown = nil
@@ -587,6 +590,33 @@ struct ConcealedWorkSweepTests {
         sheet.timers.fireAll()
         await turnMainQueue(2)
         #expect(sheet.outcomes.values == [accepts ? sheet.request.id : nil])
+    }
+
+    /// Revert line: `presented?.isBeingDismissed == true` in that same fallback
+    /// guard (leaving `if accepted { return }`). A dismissal that ended without
+    /// its accepted completion would then hold the request for good.
+    @Test func bulkSheetHandoffFallbackDeliversWhenAnAcceptedDismissalEndsSilently() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: true)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        sheet.leaving.ended = true
+        sheet.host.shown = nil
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+
+        // The completion UIKit still owes finds the request settled.
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
     }
 
     /// Revert line: `schedule(...)` in `HandoffController.attempt`. An immediate
@@ -1276,6 +1306,8 @@ private final class SheetHost: UIViewController {
 /// read `leavesAfterReads` times (one read per handoff turn).
 private final class LeavingController: UIViewController {
     let coordinator: StubTransitionCoordinator
+    /// The dismissal is over (UIKit reports false again), with or without its completion.
+    var ended = false
     private let leavesAfterReads: Int
     private var reads = 0
 
@@ -1289,7 +1321,7 @@ private final class LeavingController: UIViewController {
 
     override var isBeingDismissed: Bool {
         reads += 1
-        return reads > leavesAfterReads
+        return !ended && reads > leavesAfterReads
     }
 
     override var transitionCoordinator: (any UIViewControllerTransitionCoordinator)? { coordinator }

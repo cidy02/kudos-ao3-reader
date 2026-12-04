@@ -387,8 +387,8 @@ struct LocalSelectModeActions: ViewModifier {
 
 /// Hands a menu's request to the presenters on a later main-queue turn, once no
 /// controller in the window is presenting (UIKit drops a sheet presented over
-/// another). A presentation on its way out is waited for until its transition
-/// completion, or one short wall-clock bound if that completion does not come.
+/// another). A presentation on its way out is waited for: until the completion
+/// UIKit accepted, else until that completion or a one-second fallback.
 /// Anything still up gets a few turns, then the request is dropped. Leaving
 /// selection, a missing window, or a gone host clears it; a completion after
 /// settlement does nothing.
@@ -410,17 +410,10 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
 
     final class HandoffController: UIViewController {
         static let turns = 4
-        /// Added to the coordinator's own `transitionDuration`. A completion
-        /// that arrives just after the animation still beats the fallback.
-        static let dismissalSlack: TimeInterval = 0.25
-        /// A stuck transition cannot hold the request longer than this.
-        static let dismissalWaitCap: TimeInterval = 1
-
-        /// How long the one fallback waits. Asks the coordinator, so a test
-        /// does not hard-code a duration the handoff may change.
-        static func dismissalWait(after coordinator: UIViewControllerTransitionCoordinator) -> TimeInterval {
-            min(coordinator.transitionDuration + dismissalSlack, dismissalWaitCap)
-        }
+        /// When a dismissing attempt's fallback looks. Not the transition's own
+        /// duration: an interactive dismissal outlasts it, and UIKit's completion
+        /// can beat this anyway.
+        static let fallbackDelay: TimeInterval = 1
 
         var finish: ((WorkBulkActionRequest?) -> Void)?
         /// Runs a dismissing attempt's fallback after the delay. A test holds the
@@ -462,18 +455,20 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
             guard let request = pending, request.id == id else { return }
             guard let root = view.window?.rootViewController else { return settle(nil) }
             guard let presented = Self.presented(in: root) else { return settle(request) }
-            // A presentation on its way out is waited for, even on the last turn.
-            // The wait is the transition's own duration, not another immediate
-            // main-queue turn: four of those expire while the sheet is still linked.
-            // UIKit may call the completion after returning false. That call and
-            // the fallback share one claim, and the winner looks once more.
+            // A presentation on its way out is waited for, even on the last turn:
+            // four immediate main-queue turns expire while the sheet is still linked.
+            // The completion and the fallback share one claim, and the winner looks once more.
             if turnsLeft > 0, presented.isBeingDismissed, let coordinator = presented.transitionCoordinator {
                 let token = UUID()
                 continuation = token
                 let proceed: () -> Void = { [weak self] in self?.claim(token, id: id) }
-                // Passed even when this returns false: the header runs the completion anyway.
-                _ = coordinator.animate(alongsideTransition: nil, completion: { _ in proceed() })
-                schedule(Self.dismissalWait(after: coordinator)) { proceed() }
+                // Passed even when this returns false: the header may run the completion anyway.
+                let accepted = coordinator.animate(alongsideTransition: nil, completion: { _ in proceed() })
+                schedule(Self.fallbackDelay) { [weak presented] in
+                    // An accepted completion is owed; while its dismissal runs, the claim stays with it.
+                    if accepted, presented?.isBeingDismissed == true { return }
+                    proceed()
+                }
                 return
             }
             guard turnsLeft > 1 else { return settle(nil) }
