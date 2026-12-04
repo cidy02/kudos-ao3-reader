@@ -409,37 +409,57 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         static let turns = 4
         var finish: ((WorkBulkActionRequest?) -> Void)?
         private var pending: WorkBulkActionRequest?
+        /// The one continuation a dismissing attempt may take. The UIKit
+        /// completion and the fallback both try to claim it; the loser
+        /// enqueues nothing, so one request cannot fork into two budgets.
+        private var continuation: UUID?
 
         func offer(_ request: WorkBulkActionRequest?) {
             guard request?.id != pending?.id else { return }
             pending = request
-            if let request { retry(request.id, turnsLeft: Self.turns) }
+            continuation = nil
+            if let request { enqueue(request.id, turnsLeft: Self.turns) }
         }
 
-        private func retry(_ id: UUID, turnsLeft: Int) {
+        /// The next look is queued only while this request is still current.
+        private func enqueue(_ id: UUID, turnsLeft: Int) {
+            guard pending?.id == id else { return }
             DispatchQueue.main.async { [weak self] in self?.attempt(id, turnsLeft: turnsLeft) }
         }
 
         private func attempt(_ id: UUID, turnsLeft: Int) {
             // Cleared (host gone, selection left), replaced, or already settled
-            // (a late transition completion after the retry below delivered).
+            // (a late transition completion after the other path delivered).
             guard let request = pending, request.id == id else { return }
             guard let root = view.window?.rootViewController else { return settle(nil) }
             guard let presented = Self.presented(in: root) else { return settle(request) }
             // A presentation on its way out is waited for, even on the last turn.
-            // UIKit may refuse the completion; then the bounded retry runs instead.
-            if turnsLeft > 0, presented.isBeingDismissed, let coordinator = presented.transitionCoordinator,
-               coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
-                   self?.retry(id, turnsLeft: turnsLeft - 1)
-               }) {
+            // UIKit may call the completion after returning false (the header
+            // allows it). That call and the fallback share one claim.
+            if turnsLeft > 0, presented.isBeingDismissed, let coordinator = presented.transitionCoordinator {
+                let token = UUID()
+                continuation = token
+                let accepted = coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                    self?.claim(token, id: id, turnsLeft: turnsLeft - 1)
+                })
+                if !accepted { claim(token, id: id, turnsLeft: turnsLeft - 1) }
                 return
             }
             guard turnsLeft > 1 else { return settle(nil) }
-            retry(id, turnsLeft: turnsLeft - 1)
+            enqueue(id, turnsLeft: turnsLeft - 1)
+        }
+
+        /// Continues this attempt once. A second caller, or a request that is
+        /// no longer current, does not schedule another look.
+        private func claim(_ token: UUID, id: UUID, turnsLeft: Int) {
+            guard continuation == token, pending?.id == id else { return }
+            continuation = nil
+            enqueue(id, turnsLeft: turnsLeft)
         }
 
         private func settle(_ request: WorkBulkActionRequest?) {
             pending = nil
+            continuation = nil
             finish?(request)
         }
 
