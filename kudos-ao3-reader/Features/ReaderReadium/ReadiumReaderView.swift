@@ -508,7 +508,7 @@ struct ReadiumReaderView: View {
             // Immersive reading: hide the tab bar; the status bar follows the chrome.
             .toolbar(.hidden, for: .tabBar)
             .statusBarHidden(hidesStatusBar)
-            .persistentSystemOverlays(!chromeVisible && !waitsForPhoneWindowInsets ? .hidden : .automatic)
+            .persistentSystemOverlays(!chromeVisible && !book.waitsForPhoneWindowInsets ? .hidden : .automatic)
             // The status bar fades with the bars (T-562b), including Duo's initial
             // hide once the first page paints. Not dropped under Reduce Motion.
             .animation(ReaderChromeAutoHide.fade, value: hidesStatusBar)
@@ -1389,6 +1389,7 @@ struct ReadiumReaderView: View {
         ) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) { cutoutTapStrip }
                 // Each chrome layer sizes to its own content (no infinite-frame
                 // hit-test area), so taps between controls still reach the page.
                 .overlay(alignment: .top) { if chromeLayout == .standard { topBarLayer } }
@@ -1440,17 +1441,34 @@ struct ReadiumReaderView: View {
         }
     }
 
+    @ViewBuilder
+    private var cutoutTapStrip: some View {
+        if chromeLayout == .standard, book.hasPresentedFirstPage, !isFailed,
+           book.chromeHidden, book.pageBoxCutoutTop > 0 {
+            Button(action: book.toggleChrome) {
+                SwiftUI.Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: book.pageBoxCutoutTop)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show reader controls")
+        }
+    }
+
     private var topBarLayer: some View {
         ReaderChromeTopBar(
             settings: duoGroupItems.first { $0.id == ReaderChromeTopBar.settingsID },
-            showsActions: !isFailed && !book.chromeHidden,
-            isOpening: phoneChrome == .opening,
+            closeVisible: showsCloseChrome,
+            showsActions: chromeVisible,
+            mountsActions: book.mountsPhoneTopActions,
             onClose: dismissReader,
             more: phoneChrome.more(
                 pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
                 accentColor: themeManager.effectiveTint,
                 // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endOfWorkCard`).
-                endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail
+                endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail,
+                accessibilityHidden: !chromeVisible
             )
         )
         // Peel host zeroes SwiftUI safe regions — pad from the same frozen
@@ -1460,7 +1478,6 @@ struct ReadiumReaderView: View {
         .padding(.bottom, 2)
         .background(readerPageColors.background.ignoresSafeArea(edges: .top))
         .allowsHitTesting(showsCloseChrome)
-        .accessibilityHidden(!showsCloseChrome)
         .opacity(showsCloseChrome ? 1 : 0)
         .animation(ReaderChromeAutoHide.fade, value: showsCloseChrome)
         .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
@@ -2703,13 +2720,7 @@ extension ReadiumReaderView {
     /// inset and keeps it (`ReaderPageBoxGeometry`): the first tap then shows the bars
     /// without moving the text. Stays visible when opening failed.
     private var hidesStatusBar: Bool {
-        !isFailed && !chromeVisible && !waitsForPhoneWindowInsets
-            && !(chromeLayout != .standard && !book.hasPresentedFirstPage)
-    }
-
-    /// The peel host must read its attached window once before immersive chrome can collapse its insets.
-    private var waitsForPhoneWindowInsets: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && book.pageBoxGeometry.size == .zero
+        book.hidesStatusBar(isFailed: isFailed, chromeVisible: chromeVisible, chromeLayout: chromeLayout)
     }
 
     private var duoTint: SwiftUI.Color {

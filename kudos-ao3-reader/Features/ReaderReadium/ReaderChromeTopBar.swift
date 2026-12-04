@@ -37,8 +37,9 @@ struct ReaderChromeTopBar: View {
     /// Themes & Settings, the reader's existing item ("Aa").
     let settings: ReaderDuoGroupItem?
     /// `Aa` and More come and go with the chrome; Close also stays up while the book opens.
-    var showsActions = true
-    let isOpening: Bool
+    let closeVisible: Bool
+    let showsActions: Bool
+    let mountsActions: Bool
     let onClose: () -> Void
     let more: ReaderFanMenu
 
@@ -55,13 +56,13 @@ struct ReaderChromeTopBar: View {
         // Leading before trailing, so VoiceOver reads Close, then Aa, then More.
         HStack(spacing: 10) {
             ReaderChromeCloseButton(action: onClose)
+                .accessibilityHidden(!closeVisible)
             Spacer(minLength: 0)
-            if !isOpening {
+            if mountsActions {
                 actions
-                    // Stays mounted and fades while reading: removing glass outright snaps (T-562b).
+                    // Stays mounted and fades while reading or reloading: removing glass snaps (T-562b).
                     .opacity(showsActions ? 1 : 0)
                     .allowsHitTesting(showsActions)
-                    .accessibilityHidden(!showsActions)
             }
         }
         // The host layer adds no inset of its own.
@@ -82,6 +83,7 @@ struct ReaderChromeTopBar: View {
                 .disabled(!settings.isEnabled)
                 .accessibilityLabel(settings.accessibilityLabel)
                 .accessibilityShowsLargeContentViewer()
+                .accessibilityHidden(!showsActions)
             }
             more
         }
@@ -132,13 +134,14 @@ enum ReaderPhoneChrome: Equatable {
     /// reader's Work Details sheet presents from.
     func more(
         pills: [ReaderFanMenuPill], shareURL: URL?, roundActions: [ReaderFanRoundAction], accentColor: Color,
-        endCardBookmarksPage: Bool, workDetail: Binding<Bool>
+        endCardBookmarksPage: Bool, workDetail: Binding<Bool>, accessibilityHidden: Bool = false
     ) -> ReaderFanMenu {
         let workDetails = ReaderChromeTopBar.workDetailsPill { workDetail.wrappedValue = true }
         return ReaderFanMenu(
             pills: pills + [workDetails], shareURL: shareURL, roundActions: roundActions,
             accentColor: accentColor, groupButtonSize: ReaderChromeTopBar.actionButtonSize,
-            groupShows: shownOutsideMore(endCardBookmarksPage: endCardBookmarksPage)
+            groupShows: shownOutsideMore(endCardBookmarksPage: endCardBookmarksPage),
+            isAccessibilityHidden: accessibilityHidden
         )
     }
 

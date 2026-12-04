@@ -52,6 +52,14 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// page skeleton over the navigator so Readium's built-in activity spinner
     /// never shows between "opening" and readable text.
     private(set) var hasPresentedFirstPage = false
+    private var hasPresentedReadablePage = false
+    @ObservationIgnored private var openingFileURL: URL?
+
+    /// Keep the glass available to fade through a font reload with the bars up.
+    var mountsPhoneTopActions: Bool {
+        hasPresentedFirstPage || (UIDevice.current.userInterfaceIdiom == .phone && hasPresentedReadablePage && !chromeHidden)
+    }
+
     /// Bumped on every `open` so a stale first-page safety timeout from a prior
     /// open (font reload / re-open) cannot lift the skeleton early.
     private var firstPagePresentationGeneration = 0
@@ -233,6 +241,16 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     var pageBoxChromeSafeTop: CGFloat { pageBoxGeometry.safeInsets.top }
     /// Readium's scrolling inset can scroll offscreen. Reserve the cutout outside its viewport.
     var pageBoxCutoutTop: CGFloat { pageBoxGeometry.phoneCutoutTop }
+    /// The attached peel host must sample the window before immersive chrome collapses its insets.
+    var waitsForPhoneWindowInsets: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && pageBoxGeometry.size == .zero
+    }
+
+    func hidesStatusBar(isFailed: Bool, chromeVisible: Bool, chromeLayout: ReaderChromeLayout) -> Bool {
+        !isFailed && !chromeVisible && !waitsForPhoneWindowInsets
+            && (chromeLayout == .standard || hasPresentedFirstPage)
+    }
+
     /// The host's bar edge, status block and fold, for the Duo chrome (T-562a).
     private(set) var hostRegions = ReaderHostRegions()
     @ObservationIgnored private var statusBottomBySize: [String: CGFloat] = [:]
@@ -625,6 +643,10 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     func open(fileURL: URL, initialLocator: Locator?, fallbackSpineIndex: Int? = nil,
               config: EPUBNavigatorViewController.Configuration,
               chapterEnd: ReaderChapterEndWorkContext? = nil) async {
+        if openingFileURL != fileURL {
+            openingFileURL = fileURL
+            hasPresentedReadablePage = false
+        }
         cancelPageBoxRemeasure()
         ReaderWebIsolation.installReadiumStoreIsolation()
         ReaderWebIsolation.onReadiumOpenExternalURL = { [weak self] url in
@@ -727,14 +749,14 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard let self else { return }
             guard self.firstPagePresentationGeneration == generation else { return }
-            guard !self.hasPresentedFirstPage else { return }
-            self.hasPresentedFirstPage = true
+            self.markFirstPagePresentedIfNeeded()
         }
     }
 
     private func markFirstPagePresentedIfNeeded() {
         guard !hasPresentedFirstPage else { return }
         hasPresentedFirstPage = true
+        hasPresentedReadablePage = true
     }
 
     @discardableResult
@@ -2107,15 +2129,16 @@ extension ReadiumBook {
         withAnimation(ReaderChromeAutoHide.fade) { chromeHidden = hidden }
     }
 
+    func toggleChrome() {
+        setChromeHidden(!chromeHidden)
+    }
+
     /// Binds Readium's directional adapter (edge taps, keyboard) and centre-tap chrome
     /// toggle to `navigator`. Shared by `open(...)` and wiring regression tests.
     func bindPageTurns(to navigator: any VisualNavigator) {
         pageTurns.bind(
             to: navigator,
-            toggleChrome: { [weak self] in
-                guard let self else { return }
-                self.setChromeHidden(!self.chromeHidden)
-            },
+            toggleChrome: { [weak self] in self?.toggleChrome() },
             onBeginUserTurn: { [weak self] in
                 self?.beginExplicitUserTurn() ?? 0
             },
