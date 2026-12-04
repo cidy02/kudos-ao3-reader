@@ -81,9 +81,7 @@ extension View {
                         perform(value)
                         item.wrappedValue = nil
                     }
-                    // role: .cancel is left out of this action sheet, so the ask
-                    // cannot be declined.
-                    Button("Cancel") { item.wrappedValue = nil }
+                    Button("Cancel", role: .cancel) { item.wrappedValue = nil }
                 } message: { value in
                     Text(message(value))
                 }
@@ -115,9 +113,7 @@ extension View {
             case .dialog:
                 self.confirmationDialog(title, isPresented: isPresented, titleVisibility: .visible) {
                     Button(confirmLabel, role: .destructive, action: perform)
-                    // role: .cancel is left out of this action sheet, so the ask
-                    // cannot be declined.
-                    Button("Cancel") {}
+                    Button("Cancel", role: .cancel) {}
                 } message: {
                     Text(message)
                 }
