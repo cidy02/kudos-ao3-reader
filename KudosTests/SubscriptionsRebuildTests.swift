@@ -99,6 +99,81 @@ struct SubscriptionsRebuildTests {
         #expect(WaitingRow.privacyRating(scan, library: general) == nil)
     }
 
+    @Test func waitingOpensTheSubscriptionSource() throws {
+        let gate = PrivacyGate()
+        func destination(_ source: SubscriptionUpdate.Source) -> WaitingRow.Destination? {
+            WaitingRow.destination(for: update(source, 701), library: nil, gate: gate, enabled: false, mode: .obscure)
+        }
+
+        guard case let .work(work) = try #require(destination(.work)),
+              case let .series(series) = try #require(destination(.series("Series #84"))),
+              case let .author(author) = try #require(destination(.author("source_account")))
+        else {
+            Issue.record("Waiting should open the subscribed work, series, or author.")
+            return
+        }
+        #expect(work.workURL.path == "/works/701")
+        #expect(series.url.path == "/series/84")
+        #expect(author.username == "source_account")
+        #expect(author.pseud == nil)
+        #expect(destination(.unknown) == nil)
+        #expect(destination(.series("Unverified series name")) == nil)
+    }
+
+    @Test func waitingDestinationsRespectPrivacyForEverySource() {
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "requireBiometricToReveal")
+        defaults.set(false, forKey: "requireBiometricToReveal")
+        defer { defaults.set(previous, forKey: "requireBiometricToReveal") }
+
+        let gate = PrivacyGate()
+        let tag = SubscriptionUpdate.FollowedTagUpdateSource(
+            tagID: 19, name: "Persuasion", category: "Fandom", tagURLString: nil,
+            count: 1, isBusy: false, showOnHome: true
+        )
+        let sources: [SubscriptionUpdate.Source] = [.work, .series("Series #84"), .author("source_account"), .tag(tag)]
+        let ratings: [String?] = [nil, "Explicit", "General Audiences"]
+        for source in sources {
+            for rating in ratings {
+                let row = SubscriptionUpdate(
+                    uid: 1, workID: 701, chapterID: nil, chapterNumber: nil, isNewWork: true,
+                    isContested: false, isAnchoredToWork: source == .work, workTitle: "A work",
+                    author: "Pseud", at: now, source: source, rating: rating
+                )
+                for mode in MaturePrivacyMode.allCases {
+                    let target = WaitingRow.destination(for: row, library: nil, gate: gate, enabled: true, mode: mode)
+                    #expect((target != nil) == (rating == "General Audiences"))
+                }
+                gate.reveal(remoteID: 701)
+                #expect(WaitingRow.destination(for: row, library: nil, gate: gate, enabled: true, mode: .obscure) != nil)
+                gate.clearReveals()
+            }
+        }
+    }
+
+    @Test func followingOnlyOpensWorksThatAreVisibleAndStillOnAO3() {
+        let gate = PrivacyGate()
+        let sparse = AO3WorkSummary.subscription(id: 701, title: "A work", authors: ["Pseud"])
+        var rated = sparse
+        rated.rating = "Teen And Up Audiences"
+        var adultCopy = facts(read: 0.3)
+        adultCopy.rating = "Explicit"
+
+        for mode in MaturePrivacyMode.allCases {
+            func destination(
+                _ work: AO3WorkSummary, library: SubscriptionLibraryFacts? = nil, deleted: Bool = false
+            ) -> AO3WorkSummary? {
+                FollowingListView.workDestination(
+                    for: work, library: library, isDeleted: deleted, gate: gate, enabled: true, mode: mode
+                )
+            }
+            #expect(destination(rated) == rated)
+            #expect(destination(sparse) == nil)
+            #expect(destination(rated, library: adultCopy) == nil)
+            #expect(destination(rated, deleted: true) == nil)
+        }
+    }
+
     // MARK: - Following's wording
 
     @Test func aFollowGoesQuietOnlyAfterAYearOfAO3sOwnDate() {

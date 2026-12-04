@@ -43,7 +43,6 @@ struct WaitingListView: View {
     var baselines: [SubscriptionScanSnapshot] = []
     var alphabeticalNote: String?
     var onCheck: (() -> Void)?
-    var onOpenTagUpdate: ((Int) -> Void)?
 
     @Environment(PrivacyGate.self) private var privacyGate
     @AppStorage("hideMatureContent") private var hideMature = true
@@ -224,45 +223,14 @@ struct WaitingListView: View {
 
     private func rows(_ updates: [SubscriptionUpdate], library: [Int: SubscriptionLibraryFacts]) -> some View {
         ForEach(Array(updates.enumerated()), id: \.element.id) { index, update in
-            waitingRowView(
+            WaitingRow(
                 update: update,
                 position: index + 1,
+                showsPosition: showsPosition,
                 library: Self.libraryID(update).flatMap { library[$0] }
             )
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowSeparator(.hidden)
-        }
-    }
-
-    @ViewBuilder
-    private func waitingRowView(
-        update: SubscriptionUpdate,
-        position: Int,
-        library: SubscriptionLibraryFacts?
-    ) -> some View {
-        let isBlurred = privacyGate.isBlurred(
-            remoteID: Int(clamping: update.workID),
-            rating: WaitingRow.privacyRating(update, library: library),
-            enabled: hideMature,
-            mode: matureMode
-        )
-        let row = WaitingRow(
-            update: update,
-            position: position,
-            showsPosition: showsPosition,
-            library: library
-        )
-        if let tagRequest = update.source.tagWorksRequest, !isBlurred {
-            NavigationLink(value: tagRequest) {
-                row
-            }
-            .simultaneousGesture(TapGesture().onEnded {
-                if case let .tag(source) = update.source {
-                    onOpenTagUpdate?(source.tagID)
-                }
-            })
-        } else {
-            row
         }
     }
 }
@@ -376,11 +344,24 @@ struct WaitingGutterClock: Equatable {
 /// Also Home's Subscriptions rows (T-506), so it gates itself for privacy; the list
 /// that holds it omits what Hide mode hides.
 struct WaitingRow: View {
+    enum Destination: Equatable {
+        case work(AO3WorkSummary)
+        case series(AO3SeriesSummary)
+        case author(AO3AuthorRoute)
+        case tag(TagDestination)
+    }
+
+    struct TagDestination: Hashable {
+        let request: AO3TagWorksRequest
+        let id: Int
+    }
+
     let update: SubscriptionUpdate
     let position: Int
     let showsPosition: Bool
     /// The reader's own copy of this work, when there is one.
     var library: SubscriptionLibraryFacts?
+    var opensSubscriptionsForUnroutableUpdates = false
 
     @Environment(PrivacyGate.self) private var privacyGate
     @Environment(ThemeManager.self) private var theme
@@ -402,6 +383,45 @@ struct WaitingRow: View {
         let ratings: [String] = [update.rating, WaitingListView.adultRating(library), library?.rating].compactMap { $0 }
         let adult = ratings.first { MatureContentRating.isAdult($0) }
         return adult ?? update.rating
+    }
+
+    static func destination(
+        for update: SubscriptionUpdate,
+        library: SubscriptionLibraryFacts?,
+        gate: PrivacyGate,
+        enabled: Bool,
+        mode: MaturePrivacyMode
+    ) -> Destination? {
+        let remoteID = Int(clamping: update.workID)
+        let rating = privacyRating(update, library: library)
+        guard !gate.isBlurred(remoteID: remoteID, rating: rating, enabled: enabled, mode: mode),
+              !gate.isHidden(remoteID: remoteID, rating: rating, enabled: enabled, mode: mode)
+        else { return nil }
+
+        // Series and author mail pins the subscription source. The work id
+        // claimed in the body is only safe to open for a work subscription.
+        switch update.source {
+        case .work:
+            guard let id = Int(exactly: update.workID), id > 0 else { return nil }
+            var work = AO3WorkSummary.subscription(
+                id: id,
+                title: update.workTitle.isEmpty ? "Work #\(id)" : update.workTitle,
+                authors: update.author.isEmpty ? [] : [update.author]
+            )
+            work.rating = update.rating ?? ""
+            return .work(work)
+        case .series:
+            guard let id = update.source.seriesID, id > 0,
+                  let series = AO3SeriesSummary.navigationStub(title: "Series \(id)", urlString: "", seriesID: id)
+            else { return nil }
+            return .series(series)
+        case let .author(username):
+            return AO3AuthorRoute(username: username).map(Destination.author)
+        case let .tag(source):
+            return update.source.tagWorksRequest.map { .tag(TagDestination(request: $0, id: source.tagID)) }
+        case .unknown:
+            return nil
+        }
     }
 
     private var kind: SubscriptionKind { SubscriptionKind(update.source) }
@@ -571,7 +591,6 @@ struct WaitingRow: View {
         Text(isAccessibilitySize ? AccessibilitySoftBreak.opportunities(in: headline) : headline)
             .font(.headline)
             .multilineTextAlignment(.leading)
-            // Wraps in full: these rows open no detail that would show the rest.
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -624,13 +643,42 @@ struct WaitingRow: View {
     }
 
     var body: some View {
-        rowContent
-            .concealedForPrivacy(privacyGate.isBlurred(
-                remoteID: Int(clamping: update.workID), rating: Self.privacyRating(update, library: library),
-                enabled: hideMature, mode: matureMode
-            )) {
-                privacyGate.reveal(remoteID: Int(clamping: update.workID))
+        let remoteID = Int(clamping: update.workID)
+        let rating = Self.privacyRating(update, library: library)
+        Group {
+            if privacyGate.isHidden(remoteID: remoteID, rating: rating, enabled: hideMature, mode: matureMode) {
+                EmptyView()
+            } else if privacyGate.isBlurred(remoteID: remoteID, rating: rating, enabled: hideMature, mode: matureMode) {
+                rowContent.concealedForPrivacy(true) { privacyGate.reveal(remoteID: remoteID) }
+            } else if let destination = Self.destination(
+                for: update, library: library, gate: privacyGate, enabled: hideMature, mode: matureMode
+            ) {
+                switch destination {
+                case let .work(work): rowLink(to: work)
+                case let .series(series): rowLink(to: series)
+                case let .author(author): rowLink(to: author)
+                case let .tag(tag): rowLink(to: tag)
+                }
+            } else if opensSubscriptionsForUnroutableUpdates {
+                NavigationLink {
+                    SubscriptionsView()
+                } label: {
+                    rowContent.contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(.isButton)
+            } else {
+                rowContent
             }
+        }
+        .buttonStyle(.plain)
+        .navigationLinkIndicatorVisibility(.hidden)
+    }
+
+    private func rowLink(to destination: some Hashable) -> some View {
+        NavigationLink(value: destination) {
+            rowContent.contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(.isButton)
     }
 
     private var rowContent: some View {
@@ -690,6 +738,16 @@ struct WaitingRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    func waitingTagUpdateNavigation(onOpen: @escaping (Int) -> Void) -> some View {
+        navigationDestination(for: WaitingRow.TagDestination.self) { tag in
+            // The pushed value survives removal of the update from Waiting.
+            TagWorksView(request: tag.request)
+                .onAppear { onOpen(tag.id) }
+        }
     }
 }
 

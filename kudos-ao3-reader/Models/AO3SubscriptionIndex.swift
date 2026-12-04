@@ -61,4 +61,5 @@ nonisolated struct AO3SubscriptionIndexPage: Sendable {
     var authors: [AO3FollowedAuthor]
     var currentPage: Int
     var totalPages: Int
+    var works: [AO3WorkSummary] = []
 }
