@@ -172,8 +172,9 @@ extension ReaderPhoneChromeTests {
     @Test func theHostedReaderAtTheEndSaysOverTwoEvenings() async throws {
         try await Self.withHeldReader(seed: { fixture in
             let context = fixture.container.mainContext
-            // Two days apart: two reading days whatever the zone or a daylight-saving change.
-            for daysAgo in [4.0, 2.0] {
+            // Today and two days ago (two reading days in any zone or across a clock change). The reader's own
+            // open sitting is today too, so however long the test takes it cannot add a third.
+            for daysAgo in [0.0, 2.0] {
                 let start = Date.now.addingTimeInterval(-daysAgo * 86_400)
                 context.insert(ReadingSession(
                     workID: fixture.work.id, startedAt: start, endedAt: start.addingTimeInterval(1800),
@@ -183,9 +184,9 @@ extension ReaderPhoneChromeTests {
             try context.save()
         }) { host, book in
             book.goToPublicationEndForDebug()
-            let subtitle = "Read in 1 h over 2 evenings"
-            let end = try await host.read(until: subtitle, attempts: 12)
-            #expect(end.accessibility.contains(subtitle))
+            let evenings = "over 2 evenings"
+            let end = try await host.read(until: evenings, attempts: 12)
+            #expect(end.accessibility.contains { SweepSurface.matches(evenings, in: $0) })
         }
     }
 
@@ -205,7 +206,7 @@ extension ReaderPhoneChromeTests {
         try seed(fixture)
         // Shown, not covered: this checks the chrome, the privacy sweep checks the cover.
         fixture.reveal()
-        let hold = ReaderOpenHold()
+        let hold = ReaderOpenHold(holding: fixture.work.fileURL)
         defer { hold.release() }
         let host = try SweepWindow(root: fixture.root(for: .reader))
         defer { host.close() }
@@ -213,14 +214,16 @@ extension ReaderPhoneChromeTests {
     }
 }
 
-/// Holds every reader that opens a book until released (`ReadiumBook.openHoldForTests`).
+/// Holds the reader that opens `file` until released (`ReadiumBook.openHoldForTests`). Readers other
+/// suites open (the privacy sweep's) go through untouched.
 @MainActor
 private final class ReaderOpenHold {
     private var book: ReadiumBook?
     private var continuation: CheckedContinuation<Void, Never>?
 
-    init() {
-        ReadiumBook.openHoldForTests = { [self] book in
+    init(holding file: URL) {
+        ReadiumBook.openHoldForTests = { [self] book, url in
+            guard url.standardizedFileURL == file.standardizedFileURL else { return }
             self.book = book
             await withCheckedContinuation { self.continuation = $0 }
         }
