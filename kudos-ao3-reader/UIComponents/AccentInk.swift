@@ -40,6 +40,10 @@ private struct AccentInkKey: EnvironmentKey {
     static let defaultValue: Color = .accentColor
 }
 
+private struct PrimaryInkKey: EnvironmentKey {
+    static let defaultValue: Color? = nil
+}
+
 private struct SecondaryInkKey: EnvironmentKey {
     static let defaultValue: Color? = nil
 }
@@ -58,6 +62,11 @@ extension EnvironmentValues {
     var accentInk: Color {
         get { self[AccentInkKey.self] }
         set { self[AccentInkKey.self] = newValue }
+    }
+
+    fileprivate var primaryInk: Color? {
+        get { self[PrimaryInkKey.self] }
+        set { self[PrimaryInkKey.self] = newValue }
     }
 
     /// Theme-routed secondary ink (`nil` keeps the system's `.secondary`).
@@ -91,13 +100,15 @@ extension ShapeStyle where Self == AccentFillStyle {
 /// Secondary text ink routed through the theme, with native secondary ink in
 /// Light and on surfaces that override the scheme.
 struct SecondaryInkStyle: ShapeStyle {
+    var fallback = AnyShapeStyle(.secondary)
+
     func resolve(in environment: EnvironmentValues) -> some ShapeStyle {
         if let color = Self.themeInk(
             environment.secondaryInk, scheme: environment.colorScheme, inkScheme: environment.inkColorScheme
         ) {
             return AnyShapeStyle(color)
         }
-        return AnyShapeStyle(.secondary)
+        return fallback
     }
 
     /// Sepia's brown is measured against its cream page; a card that forces a dark
@@ -112,14 +123,17 @@ extension ShapeStyle where Self == SecondaryInkStyle {
     static var secondaryInk: SecondaryInkStyle { SecondaryInkStyle() }
 }
 
-private struct ThemePrimaryInk: ShapeStyle {
-    let ink: Color?
-    let scheme: ColorScheme
-
+/// Like `Color.primary`, this can override a List's section header style.
+/// The app and reader supply their primary ink through the same environment.
+struct PrimaryInkStyle: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color {
-        guard environment.colorScheme == scheme, let ink else { return .primary }
-        return ink
+        guard environment.colorScheme == environment.inkColorScheme else { return .primary }
+        return environment.primaryInk ?? .primary
     }
+}
+
+extension ShapeStyle where Self == PrimaryInkStyle {
+    static var primaryInk: PrimaryInkStyle { PrimaryInkStyle() }
 }
 
 private struct AccentFill: ViewModifier {
@@ -148,7 +162,13 @@ extension View {
     }
 
     private func themeInk(primary: Color?, secondary: Color?, scheme: ColorScheme) -> some View {
-        foregroundStyle(ThemePrimaryInk(ink: primary, scheme: scheme))
+        // Tertiary captions also use ink2: the board has two text tones, and
+        // SwiftUI's automatic opacity would make those captions too faint.
+        foregroundStyle(
+            .primaryInk, SecondaryInkStyle(fallback: AnyShapeStyle(Color.secondary)),
+            SecondaryInkStyle(fallback: AnyShapeStyle(Color.primary.tertiary))
+        )
+            .environment(\.primaryInk, primary)
             .environment(\.secondaryInk, secondary)
             .environment(\.inkColorScheme, scheme)
     }

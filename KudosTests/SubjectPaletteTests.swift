@@ -64,6 +64,13 @@ struct SubjectPaletteTests {
         }
     }
 
+    @Test func sepiaSubjectAccentTextClearsContrastForYellowHues() {
+        for hue in [60.0, 65, 75] {
+            let accent = SubjectPalette(hue: hue / 360, theme: .sepia).accent
+            #expect(accent.contrastRatio(on: ReaderTheme.sepia.cardSurface) >= 4.5)
+        }
+    }
+
     /// The final transparent stop lets a wash resolve into whichever page ground
     /// the owning screen selected.
     @Test func theWashEndsTransparentOnBothPaths() {

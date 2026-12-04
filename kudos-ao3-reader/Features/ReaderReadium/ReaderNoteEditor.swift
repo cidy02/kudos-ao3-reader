@@ -158,15 +158,8 @@ struct ReaderNoteEditor: View {
     /// to the plain unwashed card.
     static func canCarryReadableText(tint: Color, on theme: ReaderTheme) -> Bool {
         let alpha = theme.isDarkFamily ? 0.30 : 0.18
-        let baseSurfaceColor: Color = {
-            switch theme {
-            case .light: Color(red: 1.0, green: 1.0, blue: 1.0)
-            case .sepia: Color(red: 0.984, green: 0.941, blue: 0.851)
-            case .dark: Color(red: 0.133, green: 0.133, blue: 0.157)
-            case .oled: Color(red: 0.110, green: 0.110, blue: 0.118)
-            }
-        }()
-        let platformSurface = UIColor(baseSurfaceColor)
+        let platformSurface = UIColor(theme.cardSurface)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: theme.isDarkFamily ? .dark : .light))
         let platformTint = UIColor(tint)
         var surfaceRed: CGFloat = 0, surfaceGreen: CGFloat = 0, surfaceBlue: CGFloat = 0, surfaceAlpha: CGFloat = 0
         var tintRed: CGFloat = 0, tintGreen: CGFloat = 0, tintBlue: CGFloat = 0, tintAlpha: CGFloat = 0
@@ -178,7 +171,7 @@ struct ReaderNoteEditor: View {
         let blendedGreen = surfaceGreen * (1 - alpha) + tintGreen * alpha
         let blendedBlue = surfaceBlue * (1 - alpha) + tintBlue * alpha
         let blended = Color(red: Double(blendedRed), green: Double(blendedGreen), blue: Double(blendedBlue))
-        let textColor: Color = theme.isDarkFamily ? .white : .black
+        let textColor = theme.appPrimaryInk ?? .black
         return textColor.contrastRatio(on: blended) >= 4.5
     }
 }

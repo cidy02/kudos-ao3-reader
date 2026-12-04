@@ -86,15 +86,16 @@ struct SubjectPalette {
         color
     }
 
-    /// The subject's identity colour: kicker text, the short rule under it, the
-    /// filled confirm button, a selected chip's text. Spec `#D9B26A` at hue 38°.
+    /// The subject's identity colour, including labels drawn on its card.
     var accent: Color {
         switch theme {
         case .dark, .oled: Color(hue: hue, saturation: 0.48, brightness: 0.86)
         // Light and Sepia put this on a pale surface, so it has to darken rather
         // than brighten to keep its contrast against the page.
         case .light: Color(hue: hue, saturation: 0.72, brightness: 0.52)
-        case .sepia: Color(hue: hue, saturation: 0.60, brightness: 0.48)
+        case .sepia:
+            Color(hue: hue, saturation: 0.60, brightness: 0.48)
+                .legible(on: theme.cardSurface)
         }
     }
 
@@ -711,12 +712,12 @@ struct SectionRuleHeader: View {
         // line is the writing editor's text viewport. A title wider than the
         // proposal still wraps — "Reading Queues" does not widen Home.
         let wraps = SectionHeaderLayout.titleWraps(dynamicTypeSize)
+        let detailInk = SecondaryInkStyle(fallback: AnyShapeStyle(Color.secondary))
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(wraps ? AccessibilitySoftBreak.opportunities(in: title) : title)
                 .font(.title3.weight(.bold))
-                // Color.primary, not `.primary`: the hierarchical style resolves against the inherited
-                // foreground, which a List section header sets to grey (Writing's headers rendered grey).
-                .foregroundStyle(Color.primary)
+                // A List section header can supply its own grey foreground.
+                .foregroundStyle(.primaryInk)
                 .lineLimit(wraps ? nil : 1)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -725,19 +726,19 @@ struct SectionRuleHeader: View {
             if let countText {
                 Text(countText)
                     .font(.subheadline)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(detailInk)
                     .lineLimit(1)
             } else if let count {
                 Text(count.formatted())
                     .font(.subheadline)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(detailInk)
                     .lineLimit(1)
             }
 
             if let trailingSymbol {
                 Image(systemName: trailingSymbol)
                     .font(.footnote)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(detailInk)
                     .accessibilityLabel(trailingSymbolLabel ?? "")
                     .accessibilityHidden(trailingSymbolLabel == nil)
             }
@@ -745,7 +746,7 @@ struct SectionRuleHeader: View {
             if let note {
                 Text("· " + note)
                     .font(.subheadline)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(detailInk)
                     .lineLimit(1)
             }
         }

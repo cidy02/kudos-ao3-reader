@@ -456,6 +456,7 @@ struct WorkResumeCard: View {
         .background(cardBackground)
         .contentShape(RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
         .environment(\.colorScheme, .dark)
+        .environment(\.secondaryInk, nil)
         .task(id: ChapterLengthCache.taskKey(for: localWork)) {
             guard let localWork else { chapterLengths = nil; return }
             chapterLengths = await ChapterLengthCache.lengths(for: localWork)

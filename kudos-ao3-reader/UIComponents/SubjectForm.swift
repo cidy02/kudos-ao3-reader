@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension ReaderTheme {
+    var subjectPanelFill: Color { appElevatedBackground ?? glassFill(0.09) }
+
+    /// The large-text picker's selected tile sits on the card token.
+    func accessibleSegmentFill(accentInk: Color) -> Color? {
+        appElevatedBackground.map { accentInk.legible(on: $0, minimum: 3) }
+    }
+}
+
 // The form-and-settings family — the parts every filter, picker, editor and
 // settings screen in the spec is built from. Roughly fifty artboards
 // (1ao–1au, 1av–1ax, 1bk–1bm, 1bn–1bs, 1bt–1by, 1bz–1ch) draw almost nothing
@@ -36,7 +45,7 @@ struct SubjectPanelBackground: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let theme = themeManager.appTheme
-        let fill = theme.appElevatedBackground ?? theme.glassFill(0.09)
+        let fill = theme.subjectPanelFill
         return content
             .background(shape.fill(isFilled ? fill : Color.clear))
             .overlay(shape.strokeBorder(showsHairline ? theme.glassStroke(0.13) : Color.clear, lineWidth: 0.5))
@@ -87,7 +96,7 @@ struct SubjectPanelSegmentRow: ViewModifier {
         // With padded content the trailing inset is wider than the card's own
         // edge so the system's drag handle sits inside the card, not on its rim.
         let trailing: CGFloat = padsContent ? gutter + 8 : gutter
-        let rowFill = fill ?? (screenRole == .grouped ? theme.cardSurface : theme.glassFill(0.09))
+        let rowFill = Self.resolvedFill(fill, theme: theme, role: screenRole)
         return content
             .padding(.leading, contentInset)
             .padding(.vertical, verticalInset)
@@ -112,6 +121,10 @@ struct SubjectPanelSegmentRow: ViewModifier {
                 .padding(.horizontal, gutter)
             }
             .listRowSeparator(.hidden)
+    }
+
+    static func resolvedFill(_ fill: Color?, theme: ReaderTheme, role: SubjectScreenRole) -> Color {
+        fill ?? (role == .grouped ? theme.cardSurface : theme.subjectPanelFill)
     }
 }
 
