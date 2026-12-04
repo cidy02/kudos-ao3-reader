@@ -61,15 +61,17 @@ struct ReaderPhoneChromeTests {
         #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: true, isAtPublicationEnd: true) == .end)
     }
 
-    /// Reading on the iPhone: Contents and Bookmark before the slider, Read Aloud after it, Aa on top;
-    /// More leaves all four out.
-    @Test func whileReadingTheBarsHoldTheGroupAndMoreHoldsTheRest() {
+    /// Reading on the iPhone: Contents and Bookmark before the slider, Read Aloud after it.
+    /// The top-right menu is the standalone one, so it also holds Themes & Settings and those
+    /// three. Deleting `ReaderPhoneChrome.more`'s menu (or putting Themes back on a separate
+    /// `Aa` by hiding `settings`) fails this.
+    @Test func whileReadingTheBarsHoldTheGroupAndTheMenuHoldsThemes() {
         let card = ReaderPhoneChrome.reading.cardActions(layout: .standard, items: Self.groupItems)
         #expect(card.leading.map(\.id) == ["contents", "bookmark"])
         #expect(card.trailing.map(\.id) == ["readAloud"])
-        #expect(Set([ReaderChromeTopBar.settingsID] + Self.ids(card))
-                == ReaderPhoneChrome.reading.shownOutsideMore(endCardBookmarksPage: false))
-        #expect(Self.ids(Self.more(.reading)).isDisjoint(with: ReaderFanMenu.groupItemIDs))
+        let menu = Self.more(.reading)
+        #expect(menu.pillRows.map(\.id).contains(ReaderChromeTopBar.settingsID))
+        #expect(Self.ids(menu).isSuperset(of: ReaderFanMenu.groupItemIDs))
     }
 
     /// The bar has buttons only on the iPhone while reading: not on the opening pill, not under the
@@ -83,38 +85,45 @@ struct ReaderPhoneChromeTests {
         }
     }
 
-    /// The end card replaces the position bar, so Contents, Bookmark and Read Aloud come back to More;
-    /// Aa stays in the capsule (T-627 review 1). An AO3 work's end card bookmarks on AO3, so More keeps
-    /// the page bookmark.
-    @Test func atTheEndMoreTakesBackWhatThePositionBarHeld() {
+    /// The end card replaces the position bar. The menu still holds Contents, the page
+    /// bookmark, Read Aloud and Themes & Settings. An AO3 work's end card bookmarks on
+    /// AO3, so the menu keeps the page bookmark too.
+    @Test func atTheEndTheMenuKeepsTheReaderActions() {
         let more = Self.more(.end)
-        #expect(more.pillRows.map(\.id) == ["contents", "bookmarks", "details"])
+        #expect(more.pillRows.map(\.id) == ["contents", "bookmarks", "settings", "details"])
         #expect(more.roundActionRows.map(\.id) == ["kudos", "rotationLock", "bookmark"])
         #expect(more.readAloud?.id == "readAloud")
-        #expect(!Self.ids(more).contains(ReaderChromeTopBar.settingsID))
+        #expect(Self.ids(more).contains(ReaderChromeTopBar.settingsID))
     }
 
-    /// A work with no AO3 page: its end card's Bookmark is the page bookmark, so More does not offer it
-    /// a second time (T-627 review round 2).
+    /// A work with no AO3 page: its end card's Bookmark is the page bookmark, so the menu
+    /// does not offer it a second time (T-627 review round 2). Deleting the `hidesIDs`
+    /// argument in `ReaderPhoneChrome.more` fails this. While reading, the menu keeps it.
     @Test func anImportWithoutAnAO3PageGetsOnePageBookmarkAtTheEnd() {
         let more = Self.more(.end, endCardBookmarksPage: true)
         #expect(!Self.ids(more).contains("bookmark"))
         #expect(more.roundActionRows.map(\.id) == ["kudos", "rotationLock"])
-        // While reading the bar holds it either way.
-        #expect(ReaderPhoneChrome.reading.shownOutsideMore(endCardBookmarksPage: true)
-                == ReaderPhoneChrome.reading.shownOutsideMore(endCardBookmarksPage: false))
+        #expect(Self.ids(Self.more(.reading, endCardBookmarksPage: true)).contains("bookmark"))
     }
 
-    /// In every state with bars, each of the reader's actions is outside More or in it, never both.
-    @Test func noStateLosesOrRepeatsAnAction() {
+    /// Themes & Settings is only in the menu. The position bar's three stay on the bar
+    /// while reading, and the menu lists them too. At the end the bar is empty, and the
+    /// page bookmark leaves the menu only when the end card is its toggle.
+    @Test func noStateLosesAnAction() {
         let everything = Set(Self.pills.map(\.id) + Self.roundActions.map(\.id) + ["details"])
-        for state in [ReaderPhoneChrome.reading, .end] {
-            for endCardBookmarksPage in [false, true] {
-                let outside = state.shownOutsideMore(endCardBookmarksPage: endCardBookmarksPage)
-                let inMore = Self.ids(Self.more(state, endCardBookmarksPage: endCardBookmarksPage))
-                #expect(outside.isDisjoint(with: inMore), "\(state) \(endCardBookmarksPage)")
-                #expect(outside.union(inMore) == everything, "\(state) \(endCardBookmarksPage)")
-            }
+        for endCardBookmarksPage in [false, true] {
+            let readingBar = Set(Self.ids(
+                ReaderPhoneChrome.reading.cardActions(layout: .standard, items: Self.groupItems)
+            ))
+            let readingMenu = Self.ids(Self.more(.reading, endCardBookmarksPage: endCardBookmarksPage))
+            #expect(readingBar == Set(["contents", "bookmark", "readAloud"]))
+            #expect(!readingBar.contains(ReaderChromeTopBar.settingsID))
+            #expect(readingMenu == everything, "reading \(endCardBookmarksPage)")
+
+            let endMenu = Self.ids(Self.more(.end, endCardBookmarksPage: endCardBookmarksPage))
+            var expected = everything
+            if endCardBookmarksPage { expected.remove("bookmark") }
+            #expect(endMenu == expected, "end \(endCardBookmarksPage)")
         }
     }
 
@@ -197,9 +206,11 @@ extension ReaderPhoneChromeTests {
             let activated = try await host.activate("Show reader controls")
             try #require(activated)
             #expect(!book.chromeHidden)
-            let shown = try await host.read(until: "More", alsoContaining: "Themes & Settings", attempts: 12)
+            let shown = try await host.read(until: "More", attempts: 12)
             #expect(shown.accessibility.contains("More"))
-            #expect(shown.accessibility.contains("Themes & Settings"))
+            // Themes & Settings is a menu row, not a top-bar button. Putting `Aa` back
+            // on `ReaderChromeTopBar` makes this fail.
+            #expect(!shown.accessibility.contains("Themes & Settings"))
             #expect(!shown.accessibility.contains("Show reader controls"))
         }
     }
@@ -209,9 +220,9 @@ extension ReaderPhoneChromeTests {
             book.goToFirstChapterEndForDebug()
             try #require(book.hasPresentedFirstPage && !book.isAtPublicationEnd)
             book.setChromeHidden(false)
-            let shown = try await host.read(until: "More", alsoContaining: "Themes & Settings", attempts: 12)
+            let shown = try await host.read(until: "More", attempts: 12)
             #expect(shown.accessibility.contains("More"))
-            #expect(shown.accessibility.contains("Themes & Settings"))
+            #expect(!shown.accessibility.contains("Themes & Settings"))
 
             book.setChromeHidden(true)
             let hidden = try await host.read()
@@ -226,8 +237,9 @@ extension ReaderPhoneChromeTests {
             guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
             book.goToFirstChapterEndForDebug()
             book.setChromeHidden(false)
-            let shown = try await host.read(until: "More", alsoContaining: "Themes & Settings", attempts: 12)
-            try #require(shown.accessibility.contains("More") && shown.accessibility.contains("Themes & Settings"))
+            let shown = try await host.read(until: "More", attempts: 12)
+            try #require(shown.accessibility.contains("More"))
+            #expect(!shown.accessibility.contains("Themes & Settings"))
 
             let reload = ReaderOpenHold(holding: file)
             defer { reload.release() }
@@ -287,7 +299,7 @@ extension ReaderPhoneChromeTests {
             let end = try await host.read(until: evenings, attempts: 12)
             #expect(end.accessibility.contains { SweepSurface.matches(evenings, in: $0) })
             #expect(end.accessibility.contains("More"))
-            #expect(end.accessibility.contains("Themes & Settings"))
+            #expect(!end.accessibility.contains("Themes & Settings"))
         }
     }
 
