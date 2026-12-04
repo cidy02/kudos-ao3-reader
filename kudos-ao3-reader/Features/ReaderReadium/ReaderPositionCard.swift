@@ -16,22 +16,6 @@ struct ReaderPositionCardCompact: Equatable {
     let chapter: String
 }
 
-/// The iPhone board's buttons beside the compact bar's slider (T-627): Contents and Bookmark
-/// before it, Read Aloud after. Each is the reader's existing item, as in the Duo group; the
-/// Duo bars hold these themselves, so their card has none.
-struct ReaderPositionCardActions {
-    static let leadingIDs = ["contents", "bookmark"]
-    static let trailingIDs = ["readAloud"]
-
-    let leading: [ReaderDuoGroupItem]
-    let trailing: [ReaderDuoGroupItem]
-
-    init(_ items: [ReaderDuoGroupItem]) {
-        leading = Self.leadingIDs.compactMap { id in items.first { $0.id == id } }
-        trailing = Self.trailingIDs.compactMap { id in items.first { $0.id == id } }
-    }
-}
-
 struct ReaderPositionCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accentInk) private var ink
@@ -54,8 +38,7 @@ struct ReaderPositionCard: View {
     let onEditingChanged: (Bool) -> Void
     /// Non-nil draws the compact bar instead of the three-line card.
     let compact: ReaderPositionCardCompact?
-    /// The compact bar's buttons beside the slider (iPhone only). No default, so the reader
-    /// cannot drop them by leaving the argument out.
+    /// The compact bar's buttons beside the slider (iPhone only); nil when there are none.
     let actions: ReaderPositionCardActions?
     /// Disabled on a committed turn that will hide the controls, so the page digit
     /// and remaining time update in lockstep with the slider before the fade.
@@ -72,7 +55,7 @@ struct ReaderPositionCard: View {
         scrubOrigin: Double? = nil,
         scrubValuesEmphasized: Bool = false,
         compact: ReaderPositionCardCompact? = nil,
-        actions: ReaderPositionCardActions?,
+        actions: ReaderPositionCardActions,
         animatesNumericChanges: Bool = true,
         onEditingChanged: @escaping (Bool) -> Void
     ) {
@@ -87,7 +70,7 @@ struct ReaderPositionCard: View {
         self.scrubValuesEmphasized = scrubValuesEmphasized
         self.onEditingChanged = onEditingChanged
         self.compact = compact
-        self.actions = actions
+        self.actions = actions.isEmpty ? nil : actions
         self.animatesNumericChanges = animatesNumericChanges
     }
 

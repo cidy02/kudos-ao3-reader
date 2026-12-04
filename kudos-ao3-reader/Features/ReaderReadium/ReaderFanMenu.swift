@@ -51,7 +51,7 @@ struct ReaderFanMenu: View {
     /// button takes the group's glass.
     var groupButtonSize: CGSize?
     /// The group items the bars beside this button show. The Duo bars hold all four; the
-    /// iPhone's depend on its state (`ReaderPhoneChrome.barItemIDs`).
+    /// iPhone's depend on its state (`ReaderPhoneChrome.shownOutsideMore`).
     var groupShows: Set<String> = ReaderFanMenu.groupItemIDs
 
     /// Items the Duo action group shows itself (T-562a, Duo boards).

@@ -39,6 +39,13 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         case failed(String)
     }
 
+    #if DEBUG
+    /// Test seam: awaited at the start of `open`, after the opening state is set and before
+    /// anything loads, so a hosted test can hold a reader there and drive its book without
+    /// racing WebKit. Always nil in the app.
+    static var openHoldForTests: ((ReadiumBook) async -> Void)?
+    #endif
+
     private(set) var phase: Phase = .loading
     /// True once the first spread has delivered a location — used to keep the
     /// page skeleton over the navigator so Readium's built-in activity spinner
@@ -635,6 +642,9 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         clearVisualPageMetrics()
         isDismissInteractionActive = false
         isDismissExitLatched = false
+        #if DEBUG
+        if let hold = Self.openHoldForTests { await hold(self) }
+        #endif
         do {
             let publication = try await ReadiumPublicationLoader.openEPUB(
                 at: fileURL, chapterEnd: chapterEnd

@@ -1444,7 +1444,9 @@ struct ReadiumReaderView: View {
             onClose: dismissReader,
             more: phoneChrome.more(
                 pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
-                accentColor: themeManager.effectiveTint, openWorkDetails: { showingWorkDetail = true }
+                accentColor: themeManager.effectiveTint,
+                // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endOfWorkCard`).
+                endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail
             )
         )
         // Peel host zeroes SwiftUI safe regions — pad from the same frozen
@@ -1788,7 +1790,7 @@ struct ReadiumReaderView: View {
             scrubOrigin: sliderScrubOrigin,
             scrubValuesEmphasized: scrubValuesEmphasized,
             compact: compactPositionBar(summary),
-            actions: chromeLayout == .standard ? phoneChrome.cardActions(duoGroupItems) : nil,
+            actions: phoneChrome.cardActions(layout: chromeLayout, items: duoGroupItems),
             animatesNumericChanges: !suppressCardNumericAnimation,
             onEditingChanged: handleSliderEditingChanged
         )

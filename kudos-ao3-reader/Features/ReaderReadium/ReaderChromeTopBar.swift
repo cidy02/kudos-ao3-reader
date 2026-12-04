@@ -115,28 +115,59 @@ enum ReaderPhoneChrome: Equatable {
         return isAtPublicationEnd ? .end : .reading
     }
 
-    /// The reader's group items (`ReaderFanMenu.groupItemIDs`) the bars show in this state.
-    var barItemIDs: Set<String> {
-        let card = self == .reading ? ReaderPositionCardActions.leadingIDs + ReaderPositionCardActions.trailingIDs : []
-        return Set([ReaderChromeTopBar.settingsID] + card)
+    /// The position bar's buttons, from the reader's own group items: the only way to make them.
+    /// The Duo bars hold these buttons themselves; the iPhone's bar has them only while reading.
+    /// `items` is read only then (building them reads the work's files).
+    func cardActions(
+        layout: ReaderChromeLayout, items: @autoclosure () -> [ReaderDuoGroupItem]
+    ) -> ReaderPositionCardActions {
+        ReaderPositionCardActions(layout == .standard && self == .reading ? items() : [])
     }
 
-    /// The position bar's buttons: none on the opening pill, and no bar under the end card.
-    func cardActions(_ items: [ReaderDuoGroupItem]) -> ReaderPositionCardActions? {
-        self == .reading ? ReaderPositionCardActions(items) : nil
-    }
-
-    /// More in the top bar's capsule: the reader's menu plus Work Details (the removed title
-    /// pill's), less what the bars show.
+    /// More in the iPhone's top bar: the reader's menu plus Work Details (the removed title pill's),
+    /// less what this state shows outside More. Work Details sets `workDetail`, the binding the
+    /// reader's Work Details sheet presents from.
     func more(
-        pills: [ReaderFanMenuPill], shareURL: URL?, roundActions: [ReaderFanRoundAction],
-        accentColor: Color, openWorkDetails: @escaping () -> Void
+        pills: [ReaderFanMenuPill], shareURL: URL?, roundActions: [ReaderFanRoundAction], accentColor: Color,
+        endCardBookmarksPage: Bool, workDetail: Binding<Bool>
     ) -> ReaderFanMenu {
-        ReaderFanMenu(
-            pills: pills + [ReaderChromeTopBar.workDetailsPill(open: openWorkDetails)],
-            shareURL: shareURL, roundActions: roundActions, accentColor: accentColor,
-            groupButtonSize: ReaderChromeTopBar.actionButtonSize, groupShows: barItemIDs
+        let workDetails = ReaderChromeTopBar.workDetailsPill { workDetail.wrappedValue = true }
+        return ReaderFanMenu(
+            pills: pills + [workDetails], shareURL: shareURL, roundActions: roundActions,
+            accentColor: accentColor, groupButtonSize: ReaderChromeTopBar.actionButtonSize,
+            groupShows: shownOutsideMore(endCardBookmarksPage: endCardBookmarksPage)
         )
+    }
+
+    /// The reader's group items (`ReaderFanMenu.groupItemIDs`) this state shows outside More: Aa
+    /// always, the position bar's three while reading, and at the end the page bookmark when the
+    /// end card toggles it (a work with no AO3 page, whose end card has no AO3 Bookmark).
+    func shownOutsideMore(endCardBookmarksPage: Bool) -> Set<String> {
+        let settings = ReaderChromeTopBar.settingsID
+        switch self {
+        case .reading:
+            return Set([settings] + ReaderPositionCardActions.leadingIDs + ReaderPositionCardActions.trailingIDs)
+        case .end: return endCardBookmarksPage ? [settings, "bookmark"] : [settings]
+        case .opening: return [settings]
+        }
+    }
+}
+
+/// The iPhone board's buttons beside the compact bar's slider (T-627): Contents and Bookmark
+/// before it, Read Aloud after. Each is the reader's existing item, as in the Duo group; the
+/// Duo bars hold these themselves, so their card has none. Made only by
+/// `ReaderPhoneChrome.cardActions`, so the reader cannot hand the bar a blank set by mistake.
+struct ReaderPositionCardActions {
+    static let leadingIDs = ["contents", "bookmark"]
+    static let trailingIDs = ["readAloud"]
+
+    let leading: [ReaderDuoGroupItem]
+    let trailing: [ReaderDuoGroupItem]
+    var isEmpty: Bool { leading.isEmpty && trailing.isEmpty }
+
+    fileprivate init(_ items: [ReaderDuoGroupItem]) {
+        leading = Self.leadingIDs.compactMap { id in items.first { $0.id == id } }
+        trailing = Self.trailingIDs.compactMap { id in items.first { $0.id == id } }
     }
 }
 #endif
