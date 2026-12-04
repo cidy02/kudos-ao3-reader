@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Kudos
 
@@ -48,6 +49,102 @@ struct ReaderEndOfWorkTests {
         #expect(ReaderEndOfWorkFacts.subtitle(durationSeconds: 4800, isFinished: false) == "Read in 1 h 20 min")
         #expect(ReaderEndOfWorkFacts.subtitle(durationSeconds: 0, isFinished: true) == "Moved to Finished")
         #expect(ReaderEndOfWorkFacts.subtitle(durationSeconds: 0, isFinished: false) == nil)
+    }
+
+    /// Reader-End: "Read in 1 h 20 min over 3 evenings · moved to Finished" (T-627).
+    @Test func subtitleSaysOverHowManyEveningsOnceTheReadingSpansTwoDays() {
+        #expect(
+            ReaderEndOfWorkFacts.subtitle(durationSeconds: 4800, isFinished: true, readingDays: 3)
+            == "Read in 1 h 20 min over 3 evenings · moved to Finished"
+        )
+        #expect(
+            ReaderEndOfWorkFacts.subtitle(durationSeconds: 4800, isFinished: false, readingDays: 2)
+            == "Read in 1 h 20 min over 2 evenings"
+        )
+        // One day is not "over 1 evening".
+        #expect(
+            ReaderEndOfWorkFacts.subtitle(durationSeconds: 4800, isFinished: false, readingDays: 1)
+            == "Read in 1 h 20 min"
+        )
+        // No logged time: no count of evenings either.
+        #expect(ReaderEndOfWorkFacts.subtitle(durationSeconds: 0, isFinished: true, readingDays: 3) == "Moved to Finished")
+    }
+
+    private static let hour = 3600.0
+    private static let day = 86_400.0
+    /// 2025-12-01 00:00 UTC, a Monday.
+    private static let monday = Date(timeIntervalSince1970: 1_764_547_200)
+
+    private static func utc() throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        return calendar
+    }
+
+    /// Half-hour sittings of one work, each `start` seconds after Monday 00:00 UTC, recorded in
+    /// `tz` (seconds east of UTC; nil = not recorded).
+    private static func log(_ sittings: [(start: Double, tz: Int?)], workID: UUID) throws -> ModelContext {
+        let schema = Schema([ReadingSession.self])
+        let context = ModelContext(try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        ))
+        for sitting in sittings {
+            let start = monday.addingTimeInterval(sitting.start)
+            context.insert(ReadingSession(
+                workID: workID, startedAt: start, endedAt: start.addingTimeInterval(1800),
+                durationSeconds: 1800, tzOffsetSeconds: sitting.tz
+            ))
+        }
+        try context.save()
+        return context
+    }
+
+    private static func evenings(_ sittings: [(start: Double, tz: Int?)]) throws -> Int {
+        let workID = UUID()
+        let context = try log(sittings, workID: workID)
+        return ReaderEndOfWorkFacts.readingDayCount(
+            of: workID, in: context, now: monday.addingTimeInterval(7 * day), calendar: try utc()
+        )
+    }
+
+    /// Evenings are Habits' reading days: 4:00 to 4:00, in the zone each sitting was read in
+    /// (T-627 review 2).
+    @Test func eveningsAreHabitsReadingDays() throws {
+        // Monday 23:30 and 01:00 that night: one evening.
+        #expect(try Self.evenings([(23.5 * Self.hour, nil), (Self.day + Self.hour, nil)]) == 1)
+        // 03:59 still belongs to the evening before; 04:01 is a new day.
+        #expect(try Self.evenings([(20 * Self.hour, nil), (Self.day + 3 * Self.hour + 59 * 60, nil)]) == 1)
+        #expect(try Self.evenings([(20 * Self.hour, nil), (Self.day + 4 * Self.hour + 60, nil)]) == 2)
+        // Tuesday 06:00 UTC read at UTC-8 was Monday 22:00 there: the same evening as Monday 20:00.
+        #expect(try Self.evenings([(20 * Self.hour, nil), (Self.day + 6 * Self.hour, -8 * 3600)]) == 1)
+    }
+
+    /// A quick reopen at the end adds no evening; the open sitting counts once the reading log
+    /// would keep it (T-627 review 6).
+    @Test func theOpenSittingCountsOnceTheReadingLogWouldKeepIt() throws {
+        let calendar = try Self.utc()
+        let work = SavedWork(title: "Reopened", author: "a")
+        let context = try Self.log([(20 * Self.hour, nil)], workID: work.id)
+        let opened = Self.monday.addingTimeInterval(2 * Self.day + 20 * Self.hour)
+        ReadingLogService.startSession(for: work, now: opened, timeZone: calendar.timeZone)
+        defer { ReadingLogService.endSession(for: work, now: opened) }
+
+        let brief = opened.addingTimeInterval(ReadingLogService.minimumPersistableDuration - 1)
+        #expect(ReaderEndOfWorkFacts.readingDayCount(of: work.id, in: context, now: brief, calendar: calendar) == 1)
+        let kept = opened.addingTimeInterval(ReadingLogService.minimumPersistableDuration)
+        #expect(ReaderEndOfWorkFacts.readingDayCount(of: work.id, in: context, now: kept, calendar: calendar) == 2)
+    }
+
+    /// The card the reader builds from the log it reads on arrival (T-627 review 5).
+    @Test func theEndCardSaysOverTwoEveningsFromTheReadingLog() throws {
+        let workID = UUID()
+        let context = try Self.log([(20 * Self.hour, nil), (Self.day + 21 * Self.hour, nil)], workID: workID)
+        let log = ReaderEndOfWorkFacts.readingLog(
+            of: workID, in: context, now: Self.monday.addingTimeInterval(7 * Self.day), calendar: try Self.utc()
+        )
+        #expect(log == .init(durationSeconds: 3600, readingDays: 2))
+        let card = ReaderEndCard(title: "Two evenings", log: log, isFinished: true)
+        #expect(card.subtitle == "Read in 1 h over 2 evenings · moved to Finished")
     }
 
     @Test func readingTimeEstimateCalculatesEstimatedTime() {

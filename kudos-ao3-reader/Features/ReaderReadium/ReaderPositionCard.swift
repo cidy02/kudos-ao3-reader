@@ -9,8 +9,8 @@ import SwiftUI
 /// can return to that point to cancel. The thumb magnets to the origin when
 /// nearby; the page digit and chapter duration ("8 min") use `tint` when the
 /// preview page differs from the scrub origin.
-/// The compact position bar of the Duo boards: the work's title and "Ch 7 of 20"
-/// in one row, the slider, then "Page 4 of 18 · 21 min left" (T-562a).
+/// The compact position bar of the Duo boards and, since T-627, the iPhone's: the work's
+/// title and "Ch 7 of 20" in one row, the slider, then "Page 4 of 18 · 21 min left" (T-562a).
 struct ReaderPositionCardCompact: Equatable {
     let title: String
     let chapter: String
@@ -38,6 +38,8 @@ struct ReaderPositionCard: View {
     let onEditingChanged: (Bool) -> Void
     /// Non-nil draws the compact bar instead of the three-line card.
     let compact: ReaderPositionCardCompact?
+    /// The compact bar's buttons beside the slider (iPhone only); nil when there are none.
+    let actions: ReaderPositionCardActions?
     /// Disabled on a committed turn that will hide the controls, so the page digit
     /// and remaining time update in lockstep with the slider before the fade.
     let animatesNumericChanges: Bool
@@ -53,6 +55,7 @@ struct ReaderPositionCard: View {
         scrubOrigin: Double? = nil,
         scrubValuesEmphasized: Bool = false,
         compact: ReaderPositionCardCompact? = nil,
+        actions: ReaderPositionCardActions,
         animatesNumericChanges: Bool = true,
         onEditingChanged: @escaping (Bool) -> Void
     ) {
@@ -67,6 +70,7 @@ struct ReaderPositionCard: View {
         self.scrubValuesEmphasized = scrubValuesEmphasized
         self.onEditingChanged = onEditingChanged
         self.compact = compact
+        self.actions = actions.isEmpty ? nil : actions
         self.animatesNumericChanges = animatesNumericChanges
     }
 
@@ -171,45 +175,99 @@ struct ReaderPositionCard: View {
     }
 
     private func compactBody(_ compact: ReaderPositionCardCompact) -> some View {
-        VStack(spacing: 8) {
-            if dynamicTypeSize.isAccessibilitySize {
-                // Same reason as the card: at AX sizes a one-line row cuts the title to a word.
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(compact.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(3)
-                    Text(compact.chapter)
-                        .font(.footnote)
-                        .foregroundStyle(.secondaryInk)
+        VStack(spacing: actions == nil ? 8 : 2) {
+            compactTitleRow(compact)
+                // With buttons the card's own inset is the buttons'; the text keeps the Duo bar's.
+                .padding(.horizontal, actions == nil ? 0 : 10)
+
+            if let actions, !dynamicTypeSize.isAccessibilitySize {
+                HStack(spacing: 4) {
+                    ForEach(actions.leading) { actionButton($0) }
+                    VStack(spacing: 6) {
+                        compactSliderAndLine
+                    }
+                    .padding(.horizontal, 6)
+                    ForEach(actions.trailing) { actionButton($0) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(compact.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 0)
-                    Text(compact.chapter)
-                        .font(.footnote)
-                        .foregroundStyle(.secondaryInk)
-                        .lineLimit(1)
-                        .layoutPriority(1)
+                VStack(spacing: actions == nil ? 8 : 6) {
+                    compactSliderAndLine
+                }
+                if let actions {
+                    // At the accessibility sizes three 44 pt buttons left the slider a sliver
+                    // and wrapped its page line word by word: the buttons get their own row.
+                    HStack(spacing: 0) {
+                        ForEach(actions.leading + actions.trailing) { item in
+                            actionButton(item).frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.top, 6)
                 }
             }
-
-            scrubSlider
-                .disabled(!sliderEnabled)
-                .animation(nil, value: sliderValue)
-                .accessibilityLabel("Seek within chapter")
-                .accessibilityValue(pageAccessibilityLabel)
-
-            compactPositionLine
-                .animation(nil, value: page)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, actions == nil ? 18 : 8)
         .padding(.top, 10)
-        .padding(.bottom, 10)
+        .padding(.bottom, actions == nil ? 10 : 6)
+    }
+
+    @ViewBuilder
+    private var compactSliderAndLine: some View {
+        scrubSlider
+            .disabled(!sliderEnabled)
+            .animation(nil, value: sliderValue)
+            .accessibilityLabel("Seek within chapter")
+            .accessibilityValue(pageAccessibilityLabel)
+
+        compactPositionLine
+            .animation(nil, value: page)
+    }
+
+    /// One of the reader's own buttons, drawn as the Duo group draws it but without its glass:
+    /// the card is the glass here.
+    private func actionButton(_ item: ReaderDuoGroupItem) -> some View {
+        Button(action: item.action) {
+            Image(systemName: item.systemImage)
+                .font(.system(size: 20, weight: .regular))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(item.isOn ? ink : Color.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!item.isEnabled)
+        .accessibilityLabel(item.accessibilityLabel)
+        .accessibilityAddTraits(item.isOn ? [.isSelected] : [])
+        // Fixed-size glyphs, as in the Duo group: the large content viewer stands in for Dynamic Type.
+        .accessibilityShowsLargeContentViewer()
+    }
+
+    @ViewBuilder
+    private func compactTitleRow(_ compact: ReaderPositionCardCompact) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            // Same reason as the card: at AX sizes a one-line row cuts the title to a word.
+            VStack(alignment: .leading, spacing: 2) {
+                Text(compact.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(3)
+                Text(compact.chapter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondaryInk)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(compact.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                Text(compact.chapter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondaryInk)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+        }
     }
 
     /// "Page 4 of 18 · 21 min left": the digit and duration tint while scrubbing,
@@ -317,6 +375,37 @@ struct ReaderPositionCard: View {
                     }
                 }
             }
+    }
+}
+
+/// The bottom pill while the book opens (`States-Loading`): the work's title over an empty
+/// track in the compact bar's glass, so the chrome is real from the first frame. The reader
+/// sits inside the privacy boundary, so a covered work never gets this far.
+struct ReaderPositionCardOpening: View {
+    let title: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            Capsule()
+                .fill(Color.primary.opacity(0.10))
+                .frame(height: 4)
+                .padding(.horizontal, 36)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
+        .glassEffect(
+            .regular,
+            in: RoundedRectangle(cornerRadius: ReaderPositionCard.compactCornerRadius, style: .continuous)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("Opening")
     }
 }
 
