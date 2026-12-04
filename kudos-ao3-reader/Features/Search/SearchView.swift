@@ -847,15 +847,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         let terms = WorkSearchIndex.terms(from: query)
         let normalizedQuery = WorkSearchIndex.normalize(query)
 
-        // Hide leaves covered works out of the list. Blur can draw a placeholder,
-        // but a covered work cannot supply a named fandom suggestion.
-        let shownWorks = savedWorks.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
-        matches.works = Array(
-            shownWorks.lazy.filter { WorkSearchIndex.matches($0, terms: terms) }.prefix(20)
-        )
+        let eligibleWorks = savedWorks.lazy.filter(canExposeLocalMatch)
+        matches.works = Array(eligibleWorks.filter { WorkSearchIndex.matches($0, terms: terms) }.prefix(20))
 
         var seenFandoms = Set<String>()
-        outer: for work in gate.worksExposingMetadata(in: shownWorks, enabled: hideMature) {
+        outer: for work in gate.worksExposingMetadata(in: savedWorks, enabled: hideMature) {
             for fandom in work.workFandoms {
                 let key = WorkSearchIndex.normalize(fandom)
                 guard key.contains(normalizedQuery), seenFandoms.insert(key).inserted else { continue }
@@ -903,9 +899,14 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         }
     }
 
-    /// The live library matches, minus any a deletion has invalidated.
+    /// Recheck the snapshot for deletions and relock before the debounce catches up.
     var localWorks: [SavedWork] {
-        localMatches.works.filter { $0.modelContext != nil }
+        localMatches.works.filter(canExposeLocalMatch)
+    }
+
+    /// A search hit would reveal that covered text matched, even through a blurred row.
+    private func canExposeLocalMatch(_ work: SavedWork) -> Bool {
+        work.modelContext != nil && !gate.isConcealed(work, enabled: hideMature)
     }
 
     var localChips: [SearchLocalChip] {
