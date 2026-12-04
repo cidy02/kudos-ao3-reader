@@ -74,6 +74,11 @@ enum ReadingLogService {
         var peekedAtEnding = false
         var sawChapterSignal = false
 
+        /// Time read so far, the running stretch included.
+        func seconds(at now: Date) -> Double {
+            accumulatedSeconds + (isPaused ? 0 : max(0, now.timeIntervalSince(lastResumedAt)))
+        }
+
         /// Credits `seconds` to the chapter the reader has been in, then moves to `chapter`.
         /// The first report only establishes where the reader is (the stored start spine can be
         /// stale), so no move is counted before it and the seconds before it wait for it.
@@ -769,10 +774,18 @@ extension ReadingLogService {
             .filter { $0.id != open?.recordID }
             .reduce(0) { $0 + $1.durationSeconds }
         if let open {
-            let currentStretch = open.isPaused ? 0 : max(0, now.timeIntervalSince(open.lastResumedAt))
-            duration += open.accumulatedSeconds + currentStretch
+            duration += open.seconds(at: now)
         }
         return duration
+    }
+
+    /// The open sitting's 4:00-to-4:00 reading day, in the zone it is read in, once it has run
+    /// long enough to be logged (`minimumPersistableDuration`): before that it never gets a row.
+    static func openSittingReadingDay(of workID: UUID, now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        guard let open = openSessions[workID], open.seconds(at: now) >= minimumPersistableDuration else { return nil }
+        return ReadingInsights.sittingTime(
+            startedAt: open.startedAt, tzOffsetSeconds: open.tzOffsetSeconds, calendar: calendar
+        ).day
     }
 
     /// Reread count: finishing sessions for this work UUID, not the title.

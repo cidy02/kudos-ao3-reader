@@ -29,7 +29,7 @@ extension DraftSession {
             await checkpointSourceIfNeeded(source.text, revision: revision, sequence: sequence)
         case .richOwned:
             let sequence = scheduler?.consumeSequenceForManualCheckpoint() ?? 0
-            await checkpointRich(commitComposition: commitComposition, sequence: sequence)
+            await enqueueRichCheckpoint(commitComposition: commitComposition, sequence: sequence).value
         case .handingOffToRich, .handingOffToSource:
             break
         }
@@ -77,6 +77,20 @@ extension DraftSession {
         isAppInForeground = false
         scheduler?.fireNow()
         disposeIdlePreloadIfNeeded()
+    }
+
+    /// Gives the manuscript save the same body as recovery, even if a Rich Text snapshot is already in flight.
+    func checkpointForInactiveSave() -> Task<String, Never> {
+        handleSceneInactiveOrBackground()
+        return bodyAfterPendingCheckpoint()
+    }
+
+    func bodyAfterPendingCheckpoint() -> Task<String, Never> {
+        let checkpoint = pendingRecoveryWrite?.task
+        return Task {
+            await checkpoint?.value
+            return text
+        }
     }
 
     /// Memory warning (§8.1, §9.3 W4): checkpoints without committing composition,
@@ -131,20 +145,25 @@ extension DraftSession {
             scheduleBackgroundPreloadIfEligible(html: value, revision: revision)
 
         case .richOwned:
-            // Tracked like a source write, so rich and source checkpoints reach disk in order and
-            // `waitForPendingRecoveryWrites()` covers this one too.
-            recoveryWriteSequence += 1
-            let id = recoveryWriteSequence
-            let previous = pendingRecoveryWrite?.task
-            let task = Task { [weak self] in
-                await previous?.value
-                await self?.checkpointRich(commitComposition: false, sequence: sequence)
-            }
-            pendingRecoveryWrite = (id, task)
+            enqueueRichCheckpoint(commitComposition: false, sequence: sequence)
 
         case .handingOffToRich, .handingOffToSource:
             break
         }
+    }
+
+    /// Serializes idle snapshots with explicit checkpoints, including the one at editor teardown.
+    @discardableResult
+    private func enqueueRichCheckpoint(commitComposition: Bool, sequence: Int) -> Task<Void, Never> {
+        recoveryWriteSequence += 1
+        let id = recoveryWriteSequence
+        let previous = pendingRecoveryWrite?.task
+        let task = Task { [weak self] in
+            await previous?.value
+            await self?.checkpointRich(commitComposition: commitComposition, sequence: sequence)
+        }
+        pendingRecoveryWrite = (id, task)
+        return task
     }
 
     func checkpointSourceIfNeeded(

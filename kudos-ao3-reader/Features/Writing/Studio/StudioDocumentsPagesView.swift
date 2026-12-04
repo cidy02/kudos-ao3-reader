@@ -253,42 +253,19 @@ struct StudioDocumentsPagesView: View {
         let spoken = [item.badgeText, item.title, item.metaLine]
             .compactMap(\.self)
             .joined(separator: ", ")
-        let workRating = snapshot.allWorks.first { $0.id == item.workItemID }?.ao3Rating
-
         switch item.target {
-        case let .localChapter(workID, chapterID, workTitle):
-            NavigationLink {
-                LocalChapterEditorScreen(
-                    workID: workID,
-                    chapterID: chapterID,
-                    initialWorkTitle: workTitle,
-                    workRating: workRating,
-                    store: store
-                )
-            } label: {
-                cardLabel
+        case .localChapter, .localWork:
+            if let editor = localRecentEditor(for: item) {
+                NavigationLink {
+                    editor
+                } label: {
+                    cardLabel
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
+                .accessibilityAddTraits(.isButton)
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken)
-            .accessibilityAddTraits(.isButton)
-
-        case let .localWork(workID, workTitle):
-            NavigationLink {
-                LocalChapterEditorScreen(
-                    workID: workID,
-                    chapterID: nil,
-                    initialWorkTitle: workTitle,
-                    workRating: workRating,
-                    store: store
-                )
-            } label: {
-                cardLabel
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken)
-            .accessibilityAddTraits(.isButton)
 
         case let .ao3Draft(workID):
             if auth.isLoggedIn {
@@ -327,6 +304,25 @@ struct StudioDocumentsPagesView: View {
                 cardLabel
             }
         }
+    }
+
+    func localRecentEditor(for item: StudioRecentDocumentItem) -> LocalChapterEditorScreen? {
+        let workID: UUID
+        let chapterID: UUID?
+        let workTitle: String
+        switch item.target {
+        case let .localChapter(id, chapter, title): (workID, chapterID, workTitle) = (id, chapter, title)
+        case let .localWork(id, title): (workID, chapterID, workTitle) = (id, nil, title)
+        case .ao3Draft, .ao3PostedWork: return nil
+        }
+        let workRating = snapshot.allWorks.first { $0.id == item.workItemID }?.ao3Rating
+        return LocalChapterEditorScreen(
+            workID: workID,
+            chapterID: chapterID,
+            initialWorkTitle: workTitle,
+            workRating: workRating,
+            store: store
+        )
     }
 
     // MARK: - Manuscripts & Loose Drafts

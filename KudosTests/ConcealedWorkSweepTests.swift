@@ -2,6 +2,7 @@
 
 import Accessibility
 import Darwin
+import SwiftData
 import SwiftUI
 import Testing
 import UIKit
@@ -764,6 +765,68 @@ struct ConcealedWorkSweepTests {
         #expect(relocked.contains(noMatch) && !relocked.contains(queue))
     }
 
+    @Test(arguments: [MaturePrivacyMode.obscure, .hide], ["Concealed Title", "Concealed Tag"])
+    func localSearchIgnoresCoveredWork(_ mode: MaturePrivacyMode, query: String) async throws {
+        let screen = ConcealedWorkSweepScreen.localSearchQueries
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
+
+        // A collection's own name can match independently of its member. The
+        // chip confirms that the debounced results have reached the screen.
+        fixture.collection.name = "Search probe \(query)"
+        try fixture.container.mainContext.save()
+        let chip = "Collection: \(fixture.collection.name)"
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+
+        try await host.enterText(query, in: "Library and AO3")
+        let forbidden = ConcealedWorkSweepFixture.markers + ["In your library", "Hidden mature work", "Tap to Reveal"]
+        let covered = try await host.read(until: chip, attempts: 20)
+        try #require(covered.contains(chip))
+        check(covered, for: forbidden, screen: screen, phase: "query while covered")
+
+        fixture.reveal()
+        let title = ConcealedWorkSweepFixture.title
+        let revealed = try await host.read(until: title, attempts: 20)
+        try #require(revealed.contains(title))
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: chip, attempts: 20)
+        try #require(relocked.contains(chip))
+        check(relocked, for: forbidden, screen: screen, phase: "query after relock")
+    }
+
+    @Test(arguments: [MaturePrivacyMode.obscure, .hide])
+    func sparseCoveredWorksDoNotTakeLocalSearchSlots(_ mode: MaturePrivacyMode) async throws {
+        let screen = ConcealedWorkSweepScreen.localSearchQueries
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
+
+        let query = "Search Lantern"
+        let context = fixture.container.mainContext
+        let visible = SavedWork(title: "Open \(query) Shelf", author: "Public author")
+        visible.dateAdded = .distantPast
+        visible.rating = "General Audiences"
+        context.insert(visible)
+        WorkSearchIndex.reindex(visible)
+        // Newer matching copies with undetermined ratings would fill the 20
+        // result slots if Search dropped covered rows only after matching.
+        for offset in 0..<20 {
+            let covered = SavedWork(title: "\(query) \(offset)", author: "Covered author")
+            covered.ao3WorkID = fixture.remote.id + 1 + offset
+            context.insert(covered)
+            WorkSearchIndex.reindex(covered)
+        }
+        try context.save()
+
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+        try await host.enterText(query, in: "Library and AO3")
+        let results = try await host.read(until: visible.title, attempts: 20)
+        #expect(results.contains(visible.title))
+        #expect(!results.contains("Hidden mature work"))
+    }
+
     // Positive controls for the scanner. The drawn Text is absent from accessibility,
     // and the VoiceOver data is absent from the painted text.
     @Test
@@ -825,7 +888,7 @@ private struct UILabelProbe: UIViewRepresentable {
     func updateUIView(_ label: UILabel, context: Context) {}
 }
 
-private struct SweepSurface {
+struct SweepSurface {
     var accessibility: Set<String> = []
     var labels: Set<String> = []
     var paint: Set<String> = []
@@ -972,7 +1035,7 @@ private final class SweepHostWindow: UIWindow {
 }
 
 @MainActor
-private final class SweepWindow {
+final class SweepWindow {
     private let window: SweepHostWindow
     private weak var previousKeyWindow: UIWindow?
     private let animationsWereEnabled: Bool

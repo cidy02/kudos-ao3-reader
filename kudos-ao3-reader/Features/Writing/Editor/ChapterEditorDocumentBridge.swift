@@ -44,6 +44,7 @@ final class ChapterEditorDocumentBridge {
     @ObservationIgnored let store: WritingDocumentStore
 
     private(set) var workID: UUID?
+    private(set) var ao3WorkID: Int?
     private(set) var chapterID: UUID?
     private(set) var activeChapter: WritingChapter?
     private(set) var chapters: [WritingChapter] = []
@@ -57,7 +58,7 @@ final class ChapterEditorDocumentBridge {
     private(set) var syncState: EditorSyncState = .saved
     private(set) var lastError: String?
 
-    @ObservationIgnored private var pendingSaveTask: Task<Bool, Never>?
+    @ObservationIgnored private(set) var pendingSave: (id: UUID, task: Task<Bool, Never>)?
     @ObservationIgnored private var opening: (
         target: ChapterEditorDocumentTarget, task: Task<ChapterEditorDocumentSnapshot?, Never>
     )?
@@ -136,24 +137,46 @@ final class ChapterEditorDocumentBridge {
         kind: WritingChapterSaveKind = .edit,
         chapterID ownChapterID: UUID? = nil
     ) async -> Bool {
+        await enqueueSave(payload, kind: kind, chapterID: ownChapterID)?.value ?? false
+    }
+
+    /// Reserves the save's place while the screen still owns these fields and this chapter.
+    func enqueueSave(
+        _ payload: ChapterEditorChapterPayload,
+        kind: WritingChapterSaveKind,
+        chapterID ownChapterID: UUID?,
+        bodyCheckpoint: Task<String, Never>? = nil
+    ) -> Task<Bool, Never>? {
         // The chapter this text came from (the screen's own, when it has one): a switch may finish before the
         // save's turn comes.
-        guard let workID, let chapterID = ownChapterID ?? chapterID else { return false }
-        let previous = pendingSaveTask
-        let task = Task { @MainActor [weak self] in
+        guard let workID, let chapterID = ownChapterID ?? chapterID else { return nil }
+        let id = UUID()
+        let previous = pendingSave?.task
+        let task = Task { @MainActor in
+            defer { if pendingSave?.id == id { pendingSave = nil } }
             _ = await previous?.value
-            return await self?.performSave(payload, kind: kind, workID: workID, chapterID: chapterID) ?? false
+            var payload = payload
+            if let bodyCheckpoint { payload.bodyHTML = await bodyCheckpoint.value }
+            return await performSave(payload, kind: kind, workID: workID, chapterID: chapterID)
         }
-        pendingSaveTask = task
-        return await task.value
+        pendingSave = (id, task)
+        return task
+    }
+
+    /// A lock can queue another save while Done or the chapter switch is waiting on Rich Text.
+    private func finishSaving() async {
+        while let pendingSave {
+            _ = await pendingSave.task.value
+        }
     }
 
     /// Saves the active chapter and loads `nextChapterID` in local multi-chapter mode.
     func switchChapter(
         to nextChapterID: UUID,
-        savingCurrent payload: ChapterEditorChapterPayload
+        savingCurrent payload: ChapterEditorChapterPayload? = nil
     ) async -> WritingChapterDocument? {
-        await save(payload, kind: .edit)
+        if let payload { await save(payload, kind: .edit) }
+        await finishSaving()
         guard let workID else { return nil }
         lastError = nil
         do {
@@ -174,10 +197,11 @@ final class ChapterEditorDocumentBridge {
 
     /// Saves the active chapter, creates a new local chapter, and makes it active.
     func addChapter(
-        savingCurrent payload: ChapterEditorChapterPayload,
+        savingCurrent payload: ChapterEditorChapterPayload? = nil,
         title: String = ""
     ) async -> WritingChapterDocument? {
-        await save(payload, kind: .edit)
+        if let payload { await save(payload, kind: .edit) }
+        await finishSaving()
         guard let workID else { return nil }
         lastError = nil
         do {
@@ -390,6 +414,7 @@ final class ChapterEditorDocumentBridge {
         )
         let counts = ChapterEditorAnnotationCounts.count(loadedAnnotations)
 
+        ao3WorkID = work.ao3WorkID
         chapters = listedChapters
         storyNotes = notes
         storyNoteNames = names
