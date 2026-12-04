@@ -450,9 +450,16 @@ struct ConcealedWorkSweepTests {
         // A command that lands while another sheet is up is dropped after a few
         // turns. It is not polled for and shown once that sheet closes.
         try await host.press("Add to Queue", amongItems: actions, of: menus)
-        _ = try await host.read(until: "New Queue…", attempts: 24, minimumSheetDepth: 1)
+        let queueOpen = try await host.read(until: "New Queue…", attempts: 24, minimumSheetDepth: 1)
+        try #require(queueOpen.sheetDepth == 1 && queueOpen.contains("New Queue…"))
         try #require(items.presentations.first { $0.id == .tag }).perform()
         try await Task.sleep(for: .milliseconds(200))
+        // Done must close Add to Queue itself, not a Tag sheet that replaced it.
+        let stillQueue = try await host.read(until: "New Queue…", attempts: 4, minimumSheetDepth: 1)
+        try #require(
+            stillQueue.sheetDepth == 1 && stillQueue.contains("New Queue…") && !stillQueue.contains("New tag"),
+            "Add to Queue is no longer the only sheet in front after the Tag request"
+        )
         let queueClosed = try await host.activate("Done")
         try #require(queueClosed)
         try await host.waitForSheetDepth(0)
