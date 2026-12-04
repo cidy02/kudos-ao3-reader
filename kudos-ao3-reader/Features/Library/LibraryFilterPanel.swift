@@ -33,6 +33,52 @@ extension EnvironmentValues {
     @Entry var libraryFilterPicker: LibraryFilterPickerPresentation?
 }
 
+private struct PruneCoveredLibraryFacets: ViewModifier {
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @Binding var filters: LibraryFilters
+    let works: () -> [SavedWork]
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: gate.revealGeneration) { _, _ in prune(includingRevealed: false) }
+            .onChange(of: hideMature) { _, enabled in
+                if enabled { prune(includingRevealed: true) }
+            }
+    }
+
+    private func prune(includingRevealed: Bool) {
+        guard hideMature, filters.hasWorkFacets else { return }
+        // A page may observe a relock after another screen has already
+        // revealed a work. Prune against what was public at the lock.
+        let uncovered = gate.worksExposingMetadata(
+            in: works(), enabled: hideMature, includingRevealed: includingRevealed
+        )
+        filters = filters.keepingWorkFacets(from: uncovered)
+    }
+}
+
+extension View {
+    /// Mounted on the presenting page so a relock also clears selections
+    /// while its Filters panel is closed.
+    func pruneCoveredLibraryFacets(
+        _ filters: Binding<LibraryFilters>, works: @escaping () -> [SavedWork]
+    ) -> some View {
+        modifier(PruneCoveredLibraryFacets(filters: filters, works: works))
+    }
+}
+
+extension Binding where Value == LibraryFilters {
+    func keepingUncoveredWorkFacets(in works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> Self {
+        // A presentation can outlive the host's last body pass. Always read
+        // current privacy when reusing a binding in its nested picker.
+        Binding(
+            get: { wrappedValue.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature) },
+            set: { wrappedValue = $0.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature) }
+        )
+    }
+}
+
 /// The Library's filter panel — parity with the Search filters, but the options
 /// are drawn from the user's own saved works and filtering is applied live to the
 /// local collection. Presented as a sheet on iPhone and as an inspector sidebar
@@ -47,7 +93,7 @@ struct LibraryFilterPanel: View {
     @Environment(\.libraryFilterPicker) private var hostedPicker
     @AppStorage("hideMatureContent") private var hideMature = true
     @Binding var filters: LibraryFilters
-    /// The population used for the results count, including Blur placeholders.
+    /// The page population before filtering, including any Blur placeholders.
     let works: [SavedWork]
     /// The user's own tag names, for the "Your Tags" facet.
     let userTagNames: [String]
@@ -59,20 +105,19 @@ struct LibraryFilterPanel: View {
         theme.appTheme == .dark || theme.appTheme == .oled
     }
 
-    private var matchingCount: Int {
-        works.filter(filters.matches).count
-    }
-
     private var facetWorks: [SavedWork] {
-        works.filter { !gate.isConcealed($0, enabled: hideMature) }
+        gate.worksExposingMetadata(in: works, enabled: hideMature)
     }
 
     var body: some View {
+        let selection = filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature)
+        let matchingCount = selection.matchingPopulation(in: works, gate: gate, hideMature: hideMature)
+            .count(where: selection.matches)
         let bookLeadingInset: CGFloat = (inInspector && duoLayout.isVerticalFoldActive)
             ? DuoLayoutSignal.bookFoldInset
             : 0
         NavigationStack {
-            form
+            form(selection: selection)
                 .padding(.leading, bookLeadingInset)
                 .filterPanelChrome(title: "Filters")
                 .safeAreaInset(edge: .bottom) {
@@ -164,11 +209,12 @@ struct LibraryFilterPanel: View {
         LibrarySortPicker(sort: $filters.sort)
     }
 
-    private var form: some View {
-        Form {
-            if !activeFilterItems.isEmpty {
+    private func form(selection: LibraryFilters) -> some View {
+        let items = activeFilterItems(for: selection)
+        return Form {
+            if !items.isEmpty {
                 Section {
-                    ActiveFiltersBlock(items: activeFilterItems) {
+                    ActiveFiltersBlock(items: items) {
                         filters = LibraryFilters()
                     }
                 }
@@ -247,69 +293,81 @@ struct LibraryFilterPanel: View {
                 // MARK: Tags and creators
                 Section {
                     if !userTagNames.isEmpty {
-                        facetField(.userTags)
+                        facetField(.userTags, filters: selection)
                     }
-                    facetField(.fandoms)
-                    facetField(.characters)
-                    facetField(.relationships)
-                    facetField(.additionalTags)
-                    facetField(.excludeTags)
+                    facetField(.fandoms, filters: selection)
+                    facetField(.characters, filters: selection)
+                    facetField(.relationships, filters: selection)
+                    facetField(.additionalTags, filters: selection)
+                    facetField(.excludeTags, filters: selection)
                 } header: {
                     groupLabel("Tags and creators")
                 }
 
-                // MARK: Length and status
-                Section {
-                    HStack(spacing: 12) {
-                        SettingsIconTile(
-                            color: Color(red: 0x2F / 255.0, green: 0x8F / 255.0, blue: 0x3A / 255.0),
-                            systemImage: "checkmark.circle"
-                        )
-                        Picker("Completion", selection: $filters.completion) {
-                            ForEach(AO3SearchFilters.Completion.allCases) { Text($0.title).tag($0) }
-                        }
-                    }
-                    if !languageOptions.isEmpty {
-                        HStack(spacing: 12) {
-                            SettingsIconTile(
-                                color: Color(red: 0x1E / 255.0, green: 0x63 / 255.0, blue: 0xC8 / 255.0),
-                                systemImage: "globe"
-                            )
-                            Picker("Language", selection: $filters.language) {
-                                Text("Any").tag("")
-                                ForEach(languageOptions, id: \.self) { Text($0).tag($0) }
-                            }
-                        }
-                    }
+                lengthAndStatusSection(selection: selection)
 
-                    FilterLengthSection(wordsFrom: $filters.wordsFrom, wordsTo: $filters.wordsTo)
-                } header: {
-                    groupLabel("Length and status")
-                }
-
-                // MARK: Reset row
-                Section {
-                    Button(role: .destructive) {
-                        filters = LibraryFilters()
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text("Reset All Filters")
-                                .foregroundStyle(
-                                    filters.hasActiveFilters
-                                        ? AnyShapeStyle(theme.appTheme.errorColor)
-                                        : AnyShapeStyle(.secondaryInk)
-                                )
-                            Spacer()
-                        }
-                    }
-                    .disabled(!filters.hasActiveFilters)
-                }
+                resetSection(isActive: selection.hasActiveFilters)
             }
             .appThemedRows()
         }
         .formStyle(.grouped)
         .appThemedScroll()
+    }
+
+    private func resetSection(isActive: Bool) -> some View {
+        Section {
+            Button(role: .destructive) {
+                filters = LibraryFilters()
+            } label: {
+                HStack {
+                    Spacer()
+                    Text("Reset All Filters")
+                        .foregroundStyle(
+                            isActive
+                                ? AnyShapeStyle(theme.appTheme.errorColor)
+                                : AnyShapeStyle(.secondaryInk)
+                        )
+                    Spacer()
+                }
+            }
+            .disabled(!isActive)
+        }
+    }
+
+    private func lengthAndStatusSection(selection: LibraryFilters) -> some View {
+        let languages = languageOptions
+        return Section {
+            HStack(spacing: 12) {
+                SettingsIconTile(
+                    color: Color(red: 0x2F / 255.0, green: 0x8F / 255.0, blue: 0x3A / 255.0),
+                    systemImage: "checkmark.circle"
+                )
+                Picker("Completion", selection: $filters.completion) {
+                    ForEach(AO3SearchFilters.Completion.allCases) { Text($0.title).tag($0) }
+                }
+            }
+            if !languages.isEmpty {
+                HStack(spacing: 12) {
+                    SettingsIconTile(
+                        color: Color(red: 0x1E / 255.0, green: 0x63 / 255.0, blue: 0xC8 / 255.0),
+                        systemImage: "globe"
+                    )
+                    Picker("Language", selection: Binding(
+                        get: { selection.language },
+                        set: { language in
+                            if language.isEmpty || languageOptions.contains(language) { filters.language = language }
+                        }
+                    )) {
+                        Text("Any").tag("")
+                        ForEach(languages, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+            }
+
+            FilterLengthSection(wordsFrom: $filters.wordsFrom, wordsTo: $filters.wordsTo)
+        } header: {
+            groupLabel("Length and status")
+        }
     }
 
     // MARK: - Symbol card helper
@@ -345,7 +403,7 @@ struct LibraryFilterPanel: View {
 
     // MARK: - Facet option lists
 
-    private func facetField(_ facet: LibraryFilterFacet) -> some View {
+    private func facetField(_ facet: LibraryFilterFacet, filters: LibraryFilters) -> some View {
         LibraryMultiSelectField(
             title: facet.rawValue,
             selection: filters[keyPath: facet.selection],
@@ -430,36 +488,36 @@ struct LibraryFilterPanel: View {
 
     // MARK: - Active Filter Items
 
-    private var activeFilterItems: [ActiveFilterItem] {
+    private func activeFilterItems(for selection: LibraryFilters) -> [ActiveFilterItem] {
         var items: [ActiveFilterItem] = []
 
-        if filters.sort != .natural {
+        if selection.sort != .natural {
             items.append(ActiveFilterItem(
                 id: "sort",
-                label: "Sort: \(filters.sort.title)",
+                label: "Sort: \(selection.sort.title)",
                 kind: .facetValue,
                 onRemove: { filters.sort = .natural }
             ))
         }
 
-        if filters.rating != .any {
+        if selection.rating != .any {
             items.append(ActiveFilterItem(
                 id: "rating",
-                label: filters.rating.title,
+                label: selection.rating.title,
                 kind: .facetValue,
                 onRemove: { filters.rating = .any }
             ))
         }
 
         for cat in AO3SearchFilters.Category.allCases {
-            if filters.categories.contains(cat) {
+            if selection.categories.contains(cat) {
                 items.append(ActiveFilterItem(
                     id: "cat-\(cat.rawValue)",
                     label: cat.title,
                     kind: .included,
                     onRemove: { filters.categories.remove(cat) }
                 ))
-            } else if filters.excludedCategories.contains(cat) {
+            } else if selection.excludedCategories.contains(cat) {
                 items.append(ActiveFilterItem(
                     id: "cat-ex-\(cat.rawValue)",
                     label: cat.title,
@@ -470,14 +528,14 @@ struct LibraryFilterPanel: View {
         }
 
         for warning in AO3SearchFilters.Warning.allCases {
-            if filters.warnings.contains(warning) {
+            if selection.warnings.contains(warning) {
                 items.append(ActiveFilterItem(
                     id: "warn-\(warning.rawValue)",
                     label: warning.title,
                     kind: .included,
                     onRemove: { filters.warnings.remove(warning) }
                 ))
-            } else if filters.excludedWarnings.contains(warning) {
+            } else if selection.excludedWarnings.contains(warning) {
                 items.append(ActiveFilterItem(
                     id: "warn-ex-\(warning.rawValue)",
                     label: warning.title,
@@ -487,74 +545,40 @@ struct LibraryFilterPanel: View {
             }
         }
 
-        for tag in filters.userTags.sorted() {
-            items.append(ActiveFilterItem(
-                id: "user-\(tag)",
-                label: tag,
-                kind: .included,
-                onRemove: { filters.userTags.remove(tag) }
-            ))
-        }
-        for tag in filters.fandoms.sorted() {
-            items.append(ActiveFilterItem(
-                id: "fandom-\(tag)",
-                label: tag,
-                kind: .included,
-                onRemove: { filters.fandoms.remove(tag) }
-            ))
-        }
-        for tag in filters.characters.sorted() {
-            items.append(ActiveFilterItem(
-                id: "char-\(tag)",
-                label: tag,
-                kind: .included,
-                onRemove: { filters.characters.remove(tag) }
-            ))
-        }
-        for tag in filters.relationships.sorted() {
-            items.append(ActiveFilterItem(
-                id: "rel-\(tag)",
-                label: tag,
-                kind: .included,
-                onRemove: { filters.relationships.remove(tag) }
-            ))
-        }
-        for tag in filters.additionalTags.sorted() {
-            items.append(ActiveFilterItem(
-                id: "add-\(tag)",
-                label: tag,
-                kind: .included,
-                onRemove: { filters.additionalTags.remove(tag) }
-            ))
-        }
-        for tag in filters.excludeTags.sorted() {
-            items.append(ActiveFilterItem(
-                id: "ex-\(tag)",
-                label: tag,
-                kind: .excluded,
-                onRemove: { filters.excludeTags.remove(tag) }
-            ))
+        let tagFacets: [(LibraryFilterFacet, String)] = [
+            (.userTags, "user"), (.fandoms, "fandom"), (.characters, "char"),
+            (.relationships, "rel"), (.additionalTags, "add"), (.excludeTags, "ex")
+        ]
+        for (facet, prefix) in tagFacets {
+            for tag in selection[keyPath: facet.selection].sorted() {
+                items.append(ActiveFilterItem(
+                    id: "\(prefix)-\(tag)",
+                    label: tag,
+                    kind: facet == .excludeTags ? .excluded : .included,
+                    onRemove: { filters[keyPath: facet.selection].remove(tag) }
+                ))
+            }
         }
 
-        if filters.completion != .any {
+        if selection.completion != .any {
             items.append(ActiveFilterItem(
                 id: "completion",
-                label: filters.completion.title,
+                label: selection.completion.title,
                 kind: .facetValue,
                 onRemove: { filters.completion = .any }
             ))
         }
 
-        if !filters.language.isEmpty {
+        if !selection.language.isEmpty {
             items.append(ActiveFilterItem(
                 id: "language",
-                label: filters.language,
+                label: selection.language,
                 kind: .facetValue,
                 onRemove: { filters.language = "" }
             ))
         }
 
-        if let label = Self.wordRangeActiveLabel(from: filters.wordsFrom, to: filters.wordsTo) {
+        if let label = Self.wordRangeActiveLabel(from: selection.wordsFrom, to: selection.wordsTo) {
             items.append(ActiveFilterItem(
                 id: "words",
                 label: label,
@@ -690,6 +714,7 @@ private struct LibraryOptionPicker: View {
 
     var body: some View {
         let options = availableOptions()
+        let selected = selection
         NavigationStack {
             List {
                 let matches = filtered(options)
@@ -702,6 +727,7 @@ private struct LibraryOptionPicker: View {
                 } else {
                     ForEach(matches, id: \.self) { value in
                         Button {
+                            guard availableOptions().contains(value) else { return }
                             if selection.contains(value) {
                                 selection.remove(value)
                             } else {
@@ -711,7 +737,7 @@ private struct LibraryOptionPicker: View {
                             HStack {
                                 Text(value).foregroundStyle(.primary)
                                 Spacer()
-                                if selection.contains(value) {
+                                if selected.contains(value) {
                                     Image(systemName: "checkmark")
                                         .font(.body.weight(.semibold))
                                         .foregroundStyle(.tint)

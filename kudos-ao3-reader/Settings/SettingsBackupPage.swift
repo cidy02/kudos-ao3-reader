@@ -226,6 +226,8 @@ struct SettingsBackupPage: View {
                 fandomReadWatermarks: fandomReadWatermarks,
                 followedTags: followedTags,
                 tagAliases: tagAliases,
+                chapterUpdateEvents: InsightsEventStore.snapshot(ChapterUpdateEvent.self, in: context),
+                ownAO3ActionEvents: InsightsEventStore.snapshot(OwnAO3ActionEvent.self, in: context),
                 tombstones: syncTombstones
             )
         } catch {
@@ -437,6 +439,8 @@ struct SettingsBackupPage: View {
                     fandomReadWatermarks: fandomReadWatermarks,
                     followedTags: followedTags,
                     tagAliases: tagAliases,
+                    chapterUpdateEvents: InsightsEventStore.snapshot(ChapterUpdateEvent.self, in: context),
+                    ownAO3ActionEvents: InsightsEventStore.snapshot(OwnAO3ActionEvent.self, in: context),
                     tombstones: syncTombstones
                 )
                 let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

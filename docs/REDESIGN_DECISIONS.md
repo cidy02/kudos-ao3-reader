@@ -210,6 +210,12 @@ i will tell you". Each row stands until overridden.
 | **T-611's covers-undetermined opt-in (T-611 review P1)** (Claude's call, for owner review) | Removed: T-600's rule decides in every view (an AO3-backed work with no rating is covered; a local file with no AO3 id is not). | Undo: restore `coversUndeterminedRating` from `claude/rd-t611` before this merge. |
 | **A collection's or queue's reading-time estimate while a member is covered (T-616)** (the T-616 sweep proved a one-work collection's header gave away the covered work's reading time; AGENTS.md counts lost metadata as a regression unless approved) (Claude's call, for owner review) | **The header leaves out the estimate while any member is covered**, mixed collections included: an estimate of only the visible works would let the covered one's time be worked out by subtraction. The count stays. Undo: show the estimate of the visible members when two or more are covered, if the owner prefers density. |
 
+## 2026-12-03 — best-effort decisions (Claude, for owner review)
+
+| Question | Decision | Why, and how to undo it |
+|---|---|---|
+| **A subscription row with no rating, opened after Reveal, when a saved General/Teen copy exists (T-628, Grok review P1)** (the Subscriptions list keeps such a row covered, because only the update's own rating may clear it; Work Detail decides from the saved copy's rating, so after a relock it stays uncovered) (Claude's call, for owner review) | **Landed as is; filed as a P2 in T-635.** What stays on screen is the saved copy's title, summary and tags, which Library already shows uncovered by the same rule, so nothing appears that wasn't already visible. | Whether Work Detail should inherit the list's stricter rule on this route is T-635 item 5. Undo: make it block landings by raising it back to P1 and fixing it in T-635 first. |
+
 ## 2026-12-03 — owner decisions
 
 | Question | Decision | Why |

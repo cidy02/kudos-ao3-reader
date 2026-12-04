@@ -46,8 +46,7 @@ private struct FilterPanelPresentation<Panel: View>: ViewModifier {
     #endif
 
     @Binding var isPresented: Bool
-    /// When true, the panel stays open as a persistent trailing pane (e.g. Search on
-    /// the open/Book iPhone Duo) and hides its Close button.
+    /// Forces a trailing pane even when the Duo's size classes are compact.
     var isDocked: Bool = false
     var presentsUprightDuoAsForm = false
     /// The compact layout's sheet detents; nil keeps the sheet's own full height.
@@ -63,11 +62,7 @@ private struct FilterPanelPresentation<Panel: View>: ViewModifier {
     /// (Library and Search read "Filters" with a stray ✕, T-562c N1). Build it only
     /// while presented.
     @ViewBuilder private var inspectorPanel: some View {
-        if isDocked || isPresented { panel() }
-    }
-
-    private var inspectorPresented: Binding<Bool> {
-        isDocked ? Binding(get: { true }, set: { _ in }) : $isPresented
+        if isPresented { panel() }
     }
 
     func body(content: Content) -> some View {
@@ -81,19 +76,13 @@ private struct FilterPanelPresentation<Panel: View>: ViewModifier {
         let usesInspector = placement == .inspector
         return Group {
             if usesInspector {
-                content.inspector(isPresented: inspectorPresented) {
+                content.inspector(isPresented: $isPresented) {
                     inspectorPanel
                         .environment(\.filterPanelInInspector, true)
                         .environment(\.filterPanelIsDocked, isDocked)
                 }
                     .onChange(of: isPresented) { _, presented in
                         if !presented { onDismiss?() }
-                    }
-                    .onChange(of: isDocked) { _, docked in
-                        if docked {
-                            if isPresented { isPresented = false }
-                            onDismiss?()
-                        }
                     }
             } else {
                 content.sheet(isPresented: $isPresented, onDismiss: onDismiss) {
@@ -150,7 +139,7 @@ extension View {
 extension EnvironmentValues {
     /// True inside the filter panel's inspector (wide layouts, macOS), false in the sheet.
     @Entry var filterPanelInInspector = false
-    /// True when the inspector is persistently docked beside its host (Duo Search).
+    /// True when the inspector is docked beside its host (Duo Search).
     @Entry var filterPanelIsDocked = false
 }
 
@@ -163,21 +152,35 @@ struct FilterPanelChrome: ViewModifier {
     @Environment(\.filterPanelIsDocked) private var isDocked
     @Environment(\.dismiss) private var dismiss
     let title: String
+    var dockedActions: DockedActions?
+
+    struct DockedActions {
+        var canReset: Bool
+        var canApply: Bool
+        let reset: () -> Void
+        let apply: () -> Void
+    }
 
     func body(content: Content) -> some View {
         if inInspector {
             content.safeAreaInset(edge: .top, spacing: 0) {
-                HStack {
-                    if !isDocked {
-                        Button { dismiss() } label: { Image(systemName: "xmark") }
-                            .accessibilityLabel("Close")
-                    }
-                    Spacer(minLength: 0)
-                    Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                    if !isDocked {
-                        // Balances the Close button so the title stays centred.
-                        Image(systemName: "xmark").hidden().accessibilityHidden(true)
+                Group {
+                    if isDocked, let dockedActions {
+                        dockedHeader(actions: dockedActions)
+                    } else {
+                        HStack {
+                            if !isDocked {
+                                Button { dismiss() } label: { Image(systemName: "xmark") }
+                                    .accessibilityLabel("Close")
+                            }
+                            Spacer(minLength: 0)
+                            heading
+                            Spacer(minLength: 0)
+                            if !isDocked {
+                                // Balances the Close button so the title stays centred.
+                                Image(systemName: "xmark").hidden().accessibilityHidden(true)
+                            }
+                        }
                     }
                 }
                 .frame(minHeight: isDocked ? 44 : 0)
@@ -198,8 +201,52 @@ struct FilterPanelChrome: ViewModifier {
                 }
         }
     }
+
+    private var heading: some View {
+        Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+    }
+
+    private func dockedHeader(actions: DockedActions) -> some View {
+        let reset = Button(action: actions.reset) {
+            Text("Reset")
+                .foregroundStyle(.accentInk)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .disabled(!actions.canReset)
+        let apply = Button(action: actions.apply) {
+            Image(systemName: "checkmark")
+                .font(.body.weight(.semibold))
+                .prominentLabel()
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("Apply Filters")
+        .disabled(!actions.canApply)
+        return ViewThatFits(in: .horizontal) {
+            HStack {
+                reset
+                Spacer(minLength: 0)
+                heading.fixedSize()
+                Spacer(minLength: 0)
+                apply
+            }
+            VStack {
+                heading
+                HStack {
+                    reset
+                    Spacer(minLength: 0)
+                    apply
+                }
+            }
+        }
+    }
 }
 
 extension View {
-    func filterPanelChrome(title: String) -> some View { modifier(FilterPanelChrome(title: title)) }
+    func filterPanelChrome(title: String, dockedActions: FilterPanelChrome.DockedActions? = nil) -> some View {
+        modifier(FilterPanelChrome(title: title, dockedActions: dockedActions))
+    }
 }

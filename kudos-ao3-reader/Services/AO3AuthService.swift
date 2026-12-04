@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import OSLog
 import SwiftSoup
 import WebKit
@@ -376,6 +377,19 @@ final class AO3AuthService {
     /// The last series write AO3 was sent, for the screens that show that series: they read it
     /// again. Set by `AO3WorkActions` and `AO3WritingRequestActions`; nothing else writes it.
     var lastSeriesWrite: AO3SeriesWrite?
+    /// The window provides its library; standalone auth clients still work without one.
+    @ObservationIgnored var insightsModelContainer: ModelContainer?
+
+    func recordInsightsAction(
+        _ kind: OwnAO3ActionKind, workID: Int, account: String?, bookmarkIsPrivate: Bool? = nil,
+        at: Date = Date(), observed: Bool = false
+    ) {
+        guard let insightsModelContainer else { return }
+        InsightsEventStore.recordAction(
+            kind, ao3WorkID: workID, username: account, bookmarkIsPrivate: bookmarkIsPrivate,
+            at: at, observed: observed, in: ModelContext(insightsModelContainer)
+        )
+    }
 
     /// Distinguishes two auth services that happen to be at the same generation.
     private let writeSessionID = UUID()
@@ -879,40 +893,37 @@ final class AO3AuthService {
     /// `subscriptionsPage`. Returns `[]` only when signed out; throws on any
     /// fetch/parse failure (see `accountWorks`).
     func accountSubscriptions(page: Int = 1) async throws -> [AO3WorkSummary] {
-        guard isLoggedIn, let username,
-              let url = AO3Client.subscriptionsURL(username: username, page: page) else { return [] }
-        let request = try authenticatedRequest(for: url)
-        let generation = sessionGeneration
-        let result = try await AO3Client.shared.subscriptionsPage(for: request, page: page)
-        // Signed out, or someone else, since the request left: the page is nobody's now,
-        // and its count must not be filed under the session that replaced it.
-        guard isLoggedIn, sessionGeneration == generation else { return [] }
-        AO3AccountListCountsCache.shared.record(
-            page: result,
-            kind: .subscriptions,
-            authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: self)
-        )
-        return result.works
+        try await accountSubscriptionIndex(type: .works, page: page).works
     }
 
-    /// One page of the signed-in user's series or user subscriptions. Same auth
-    /// and client as `accountSubscriptions`. Returns an empty page only when
-    /// signed out; a parse or transport failure throws, so the caller can show
-    /// an error instead of "you follow nothing". Does not write the account
-    /// counts cache — that cache is the work-subscription list.
+    /// One page of the signed-in user's subscriptions. Works use their existing
+    /// parser and count cache. A parse or transport failure throws.
     func accountSubscriptionIndex(
         type: AO3SubscriptionListType,
         page: Int = 1
     ) async throws -> AO3SubscriptionIndexPage {
-        guard type == .series || type == .users else { throw AO3Error.parse }
+        let empty = AO3SubscriptionIndexPage(series: [], authors: [], currentPage: page, totalPages: page)
         guard isLoggedIn, let username,
               let url = AO3Client.subscriptionsURL(username: username, page: page, type: type)
-        else {
+        else { return empty }
+        let request = try authenticatedRequest(for: url)
+        if type == .works {
+            let generation = sessionGeneration
+            let result = try await AO3Client.shared.subscriptionsPage(for: request, page: page)
+            // A stale page must not be filed under the session that replaced it.
+            guard isLoggedIn, sessionGeneration == generation else { return empty }
+            if page == 1 {
+                AO3AccountListCountsCache.shared.record(
+                    page: result,
+                    kind: .subscriptions,
+                    authenticationScope: AO3AuthorProfileFetcher.sessionScopedCacheScope(for: self)
+                )
+            }
             return AO3SubscriptionIndexPage(
-                series: [], authors: [], currentPage: page, totalPages: page
+                series: [], authors: [], currentPage: result.currentPage,
+                totalPages: result.totalPages, works: result.works
             )
         }
-        let request = try authenticatedRequest(for: url)
         return try await AO3Client.shared.subscriptionIndex(for: request, page: page, type: type)
     }
 

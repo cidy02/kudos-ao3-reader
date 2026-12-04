@@ -12,29 +12,45 @@ import WebKit
 @MainActor
 @Suite(.serialized)
 struct ConcealedWorkSweepTests {
-    @Test(arguments: ConcealedWorkSweepScreen.allCases.filter { $0 != .libraryFilters })
+    @Test(arguments: ConcealedWorkSweepScreen.allCases.filter {
+        !ConcealedWorkSweepScreen.independentlyDrivenScreens.contains($0)
+    })
     func concealedAndRelocked(_ screen: ConcealedWorkSweepScreen) async throws {
-        let fixture = try ConcealedWorkSweepFixture(screen: screen)
-        defer { fixture.cleanUp() }
+        try await exerciseConcealment(screen, mode: .obscure)
+    }
 
-        let defaults = UserDefaults.standard
-        let biometricKey = "requireBiometricToReveal"
-        let previousBiometric = defaults.object(forKey: biometricKey)
-        defaults.set(false, forKey: biometricKey)
-        defer { defaults.set(previousBiometric, forKey: biometricKey) }
+    @Test(arguments: ConcealedWorkSweepScreen.queueScreens)
+    func queuesInHideMode(_ screen: ConcealedWorkSweepScreen) async throws {
+        try await exerciseConcealment(screen, mode: .hide)
+    }
+
+    private func exerciseConcealment(_ screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
 
         try await fixture.prepare(screen)
         let host = try SweepWindow(root: fixture.root(for: screen))
         defer { host.close() }
 
         let minimumDepth = screen.isSheet || screen == .readerContents ? 1 : 0
-        let coveredAnchor = screen.hasCoverPlaceholder ? "Hidden mature work" : screen.queueSummaryAnchor
-        let queueCount = screen.queueSummaryAnchor == nil && screen != .queue ? nil : "1 work"
+        let showsCover = screen.hasCoverPlaceholder && (mode == .obscure || screen != .queue)
+        let emptyQueue = mode == .hide && screen == .queue ? "Nothing queued yet" : nil
+        let coveredAnchor = showsCover ? "Hidden mature work" : screen.queueSummaryAnchor ?? emptyQueue
+        let hasQueueCount = screen.queueSummaryAnchor != nil || screen == .queue
+        let queueCount: String? = if hasQueueCount, mode == .obscure {
+            "1 work"
+        } else if screen == .libraryQueueLedger {
+            "0 works"
+        } else if hasQueueCount, screen != .queue {
+            "No works yet"
+        } else {
+            nil
+        }
         let initiallyCovered = try await host.read(
             until: coveredAnchor, alsoContaining: queueCount, attempts: 4,
             minimumSheetDepth: minimumDepth
         )
-        if screen.hasCoverPlaceholder {
+        if showsCover {
             #expect(initiallyCovered.contains("Hidden mature work"), "\(screen) never showed the privacy cover")
         }
         if let queueCount {
@@ -44,7 +60,16 @@ struct ConcealedWorkSweepTests {
             #expect(initiallyCovered.contains(anchor), "\(screen) did not show its queue summary while covered")
         }
         let readingTime = fixture.readingTime(for: screen)
-        let forbiddenText = ConcealedWorkSweepFixture.markers + fixture.forbiddenReadingTimes(for: screen)
+        let searchNotes = screen == .localSearch ? ["Tag: \(ConcealedWorkSweepFixture.tag)", "Downloaded"] : []
+        var forbiddenText = ConcealedWorkSweepFixture.markers + fixture.forbiddenReadingTimes(for: screen) + searchNotes
+        if hasQueueCount, mode == .hide { forbiddenText.append("1 work") }
+        if let emptyQueue {
+            #expect(initiallyCovered.contains(emptyQueue))
+            forbiddenText.append("Hidden mature work")
+        }
+        if screen == .libraryQueueLedger {
+            forbiddenText += ["next up", "1 in progress", "all 1 kept offline"]
+        }
         check(initiallyCovered, for: forbiddenText, screen: screen, phase: "initially concealed")
 
         fixture.reveal()
@@ -53,11 +78,16 @@ struct ConcealedWorkSweepTests {
             let activated = try await host.activate(control)
             #expect(activated, "\(screen) could not reach the \(control) control")
         }
-        let opened = try await host.read(
-            until: screen.revealedText, alsoContaining: screen.additionalRevealedText ?? readingTime,
-            attempts: screen.openingAttempts,
-            minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
-        )
+        let opened: SweepSurface
+        if screen.opensReaderChapter {
+            opened = try await host.readRevealedReaderChapter(screen.revealedText)
+        } else {
+            opened = try await host.read(
+                until: screen.revealedText, alsoContaining: screen.additionalRevealedText ?? readingTime,
+                attempts: screen.openingAttempts,
+                minimumSheetDepth: screen.opensNestedSheet ? initiallyCovered.sheetDepth + 1 : minimumDepth
+            )
+        }
         if screen.opensNestedSheet {
             #expect(opened.sheetDepth > initiallyCovered.sheetDepth, "\(screen) did not present its nested sheet")
         }
@@ -68,6 +98,9 @@ struct ConcealedWorkSweepTests {
         if let readingTime {
             #expect(opened.contains(readingTime), "\(screen) never restored the reading-time subtitle")
         }
+        for note in searchNotes {
+            #expect(opened.accessibility.contains { SweepSurface.matches(note, in: $0) })
+        }
 
         // MatureContentSnapshotCover invokes this on iOS when the app backgrounds.
         // Keep the same window and presentation alive while SwiftUI observes the lock.
@@ -77,12 +110,13 @@ struct ConcealedWorkSweepTests {
             until: coveredAnchor, alsoContaining: queueCount, attempts: 4,
             minimumSheetDepth: minimumDepth
         )
-        if screen.hasCoverPlaceholder {
+        if showsCover {
             #expect(relocked.contains("Hidden mature work"), "\(screen) never showed the cover after lock")
         }
         if let queueCount {
             #expect(relocked.contains(queueCount), "\(screen) lost its queue count after relock")
         }
+        if let emptyQueue { #expect(relocked.contains(emptyQueue)) }
         if let anchor = screen.queueSummaryAnchor {
             #expect(relocked.contains(anchor), "\(screen) lost its queue summary after relock")
             #expect([initiallyCovered, opened, relocked].allSatisfy { $0.sheetDepth >= minimumDepth })
@@ -94,17 +128,70 @@ struct ConcealedWorkSweepTests {
         check(relocked, for: forbiddenText, screen: screen, phase: "relocked")
     }
 
+    @Test func dockedFilterHeaderCallsThePanelsResetAndApplyActions() async throws {
+        var draft = AO3SearchFilters(query: "lighthouse")
+        draft.completion = .complete
+        var applied: AO3SearchFilters?
+        let panel = AO3FilterPanel(
+            filters: Binding(get: { draft }, set: { draft = $0 }),
+            canReset: true,
+            onApply: { applied = draft },
+            onReset: { draft = SearchDockedFilterDraft.resetDraft(query: draft.query) }
+        )
+        .environment(ThemeManager())
+        .environment(\.filterPanelInInspector, true)
+        .environment(\.filterPanelIsDocked, true)
+        let host = try SweepWindow(root: AnyView(panel))
+        defer { host.close() }
+
+        let didReset = try await host.activate("Reset")
+        #expect(didReset)
+        #expect(!draft.hasActiveFilters)
+        #expect(draft.query == "lighthouse")
+        #expect(applied == nil)
+
+        let didApply = try await host.activate("Apply Filters")
+        #expect(didApply)
+        #expect(applied == draft)
+    }
+
+    @Test func newChaptersHidesTheTrackedReadBeforeRevealAndAfterRelock() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .insights)
+        defer { fixture.cleanUp() }
+        let defaults = UserDefaults.standard
+        let key = "requireBiometricToReveal"
+        let previous = defaults.object(forKey: key)
+        defaults.set(false, forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+
+        let host = try SweepWindow(root: fixture.root(for: .insights))
+        defer { host.close() }
+        let habits = try await host.activate("Habits")
+        try #require(habits)
+        let empty = "No first reads of tracked chapter updates in this period."
+        let sample = "median of 1"
+        let covered = try await host.read(until: empty, attempts: 12, scrolling: true)
+        #expect(covered.contains(empty))
+        #expect(!covered.contains(sample))
+
+        fixture.gate.toggleRevealAll()
+        fixture.setHideMature(false)
+        let visible = try await host.read(until: sample, attempts: 12, scrolling: true)
+        try #require(visible.contains(sample))
+
+        fixture.setHideMature(true)
+        fixture.gate.handleScenePhase(.background)
+        #expect(!fixture.gate.revealAll)
+        let relocked = try await host.read(until: empty, attempts: 12, scrolling: true)
+        #expect(relocked.contains(empty))
+        #expect(!relocked.contains(sample))
+    }
+
     @Test(arguments: [LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags])
     func libraryFiltersHideCoveredOptionsAndDropSelections(_ facet: LibraryFilterFacet) async throws {
         let screen = ConcealedWorkSweepScreen.libraryFilters
         let fixture = try ConcealedWorkSweepFixture(screen: screen)
         defer { fixture.cleanUp() }
-
-        let defaults = UserDefaults.standard
-        let biometricKey = "requireBiometricToReveal"
-        let previousBiometric = defaults.object(forKey: biometricKey)
-        defaults.set(false, forKey: biometricKey)
-        defer { defaults.set(previousBiometric, forKey: biometricKey) }
 
         // Drive the facet row's presentation state directly. The form's lazy
         // rows are unreliable activation targets in a hosted test window.
@@ -208,6 +295,159 @@ struct ConcealedWorkSweepTests {
         fixture.router.panel = .none
         fixture.gate.clearReveals()
         try await host.waitForSheetDepth(0)
+    }
+
+    @Test(arguments: [
+        ConcealedWorkSweepScreen.readingNow, .homeReadingNow, .collection, .queue
+    ])
+    func sectionFiltersDropTheSelectionAfterRelock(_ screen: ConcealedWorkSweepScreen) async throws {
+        try await exerciseSectionFilter(screen, mode: .obscure)
+    }
+
+    @Test
+    func queueFiltersDropTheSelectionInHideMode() async throws {
+        try await exerciseSectionFilter(.queue, mode: .hide)
+    }
+
+    private func exerciseSectionFilter(_ screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
+        @Bindable var picker = SweepLibraryFilterPicker()
+        let presentation = LibraryFilterPickerPresentation(facet: $picker.facet, onDismiss: picker.didDismiss)
+        let host = try SweepWindow(root: AnyView(fixture.root(for: screen).environment(\.libraryFilterPicker, presentation)))
+        defer { host.close() }
+
+        let value = ConcealedWorkSweepFixture.fandom
+        fixture.reveal()
+        try await activateFilterControl("Filter", in: host, reaching: 1)
+        try await selectFandom(value, picker: picker, in: host)
+        let selected = try await host.read(until: value, alsoContaining: "Show 1 Work", attempts: 12, minimumSheetDepth: 1)
+        try #require(selected.sheetDepth == 1 && selected.contains(value) && selected.contains("Show 1 Work"))
+        try await activateFilterControl("Show 1 Work", in: host, reaching: 0)
+        if screen != .collection {
+            let rail = try await host.read(until: value, attempts: 10)
+            try #require(rail.contains(value), "\(screen) did not draw the selected facet chip")
+        }
+
+        fixture.gate.handleScenePhase(.background)
+        let anchor = mode == .obscure ? "Hidden mature work" : nil
+        let locked = try await host.read(until: anchor, attempts: 10)
+        if let anchor { #expect(locked.contains(anchor)) }
+        check(locked, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "page relocked")
+
+        // A second reveal makes the option available again. It must not make
+        // the previous selection reappear on the opened panel.
+        fixture.reveal()
+        try await activateFilterControl("Filter", in: host, reaching: 1)
+        let restored = try await host.read(until: "Show 1 Work", attempts: 10, minimumSheetDepth: 1)
+        try #require(restored.sheetDepth == 1 && restored.contains("Show 1 Work"))
+        check(restored, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "panel after second reveal")
+        try await activateFilterControl("Show 1 Work", in: host, reaching: 0)
+    }
+
+    @Test
+    func blurCountsOnlyUncoveredMatchesForASharedFacet() async throws {
+        let screen = ConcealedWorkSweepScreen.sharedFacetCount
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
+        defer { fixture.cleanUp() }
+        @Bindable var picker = SweepLibraryFilterPicker()
+        let presentation = LibraryFilterPickerPresentation(facet: $picker.facet, onDismiss: picker.didDismiss)
+        let host = try SweepWindow(root: AnyView(fixture.root(for: screen).environment(\.libraryFilterPicker, presentation)))
+        defer { host.close() }
+
+        fixture.router.panel = .libraryFilters
+        try await host.waitForSheetDepth(1)
+        let unfiltered = try await host.read(until: "Show 2 Works", attempts: 10, minimumSheetDepth: 1)
+        try #require(unfiltered.contains("Show 2 Works"))
+
+        let value = ConcealedWorkSweepFixture.sharedFandom
+        try await selectFandom(value, picker: picker, in: host)
+        let covered = try await host.read(until: value, alsoContaining: "Show 1 Work", attempts: 10, minimumSheetDepth: 1)
+        #expect(covered.contains("Show 1 Work") && covered.contains(value))
+
+        fixture.reveal()
+        let revealed = try await host.read(until: "Show 2 Works", attempts: 10, minimumSheetDepth: 1)
+        try #require(revealed.contains("Show 2 Works"))
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: value, alsoContaining: "Show 1 Work", attempts: 10, minimumSheetDepth: 1)
+        #expect(relocked.contains("Show 1 Work") && relocked.contains(value))
+        check(relocked, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "shared facet relocked")
+        fixture.router.panel = .none
+        try await host.waitForSheetDepth(0)
+        let results = try await host.read(until: fixture.publicWork.title, attempts: 10)
+        try #require(results.contains(fixture.publicWork.title))
+        #expect(!results.contains("Hidden mature work"), "A covered work answered the named filter")
+    }
+
+    private func selectFandom(
+        _ value: String, picker: SweepLibraryFilterPicker, in host: SweepWindow
+    ) async throws {
+        picker.facet = .fandoms
+        try await host.waitForSheetDepth(2)
+        let options = try await host.read(until: value, attempts: 10, minimumSheetDepth: 2)
+        try #require(options.contains(value))
+        let selected = try await host.activate(value)
+        try #require(selected, "Could not select the visible fandom")
+        try await dismissLibraryPicker(picker, in: host)
+    }
+
+    private func activateFilterControl(_ label: String, in host: SweepWindow, reaching depth: Int) async throws {
+        let activated = try await host.activate(label)
+        try #require(activated, "Could not activate \(label)")
+        try await host.waitForSheetDepth(depth)
+    }
+
+    @Test
+    func localFandomChipsUseOnlyUncoveredWorks() async throws {
+        let screen = ConcealedWorkSweepScreen.localFandomChips
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
+        defer { fixture.cleanUp() }
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+
+        try await host.enterText("Fandom 77", in: "Library and AO3")
+        let shared = ConcealedWorkSweepFixture.sharedFandom
+        let oneWork = "Fandom: \(shared), 1 work"
+        let twoWorks = "Fandom: \(shared), 2 works"
+        let covered = try await host.read(until: oneWork, attempts: 20)
+        #expect(covered.contains(oneWork))
+        check(covered, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "chips while covered")
+
+        fixture.reveal()
+        let fandomChip = "Fandom: \(ConcealedWorkSweepFixture.fandom), 1 work"
+        let revealed = try await host.read(until: fandomChip, alsoContaining: twoWorks, attempts: 20)
+        try #require(revealed.contains(fandomChip) && revealed.contains(twoWorks))
+
+        fixture.gate.handleScenePhase(.background)
+        let locked = try await host.read(until: oneWork, attempts: 20)
+        #expect(locked.contains(oneWork))
+        check(locked, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "chips after relock")
+    }
+
+    @Test(arguments: [MaturePrivacyMode.obscure, .hide], ["Concealed Title", "Concealed Author"])
+    func queueSearchIgnoresCoveredMembers(_ mode: MaturePrivacyMode, query: String) async throws {
+        let screen = ConcealedWorkSweepScreen.queueOrganizerSearch
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+
+        let queue = ConcealedWorkSweepFixture.queueName
+        let initial = try await host.read(until: queue, attempts: 10)
+        try #require(initial.contains(queue))
+        try await host.enterText(query, in: "Search queues")
+        let noMatch = "No matching queues"
+        let covered = try await host.read(until: noMatch, attempts: 12)
+        #expect(covered.contains(noMatch) && !covered.contains(queue))
+
+        fixture.reveal()
+        let revealed = try await host.read(until: queue, attempts: 12)
+        try #require(revealed.contains(queue) && !revealed.contains(noMatch))
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: noMatch, attempts: 12)
+        #expect(relocked.contains(noMatch) && !relocked.contains(queue))
     }
 
     // Positive controls for the scanner. The drawn Text is absent from accessibility,
@@ -435,13 +675,33 @@ final class SweepWindow {
                     return true
                 }
             }
-            if attempt > 0, let scroll = verticalScrollView(in: view) {
-                let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-                let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
-                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
-            }
+            if attempt > 0 { scrollDown(in: view) }
         }
         return false
+    }
+
+    func enterText(_ text: String, in label: String) async throws {
+        var field: UITextField?
+        for _ in 0..<12 {
+            try await Task.sleep(for: .milliseconds(40))
+            guard let presentation = try frontPresentation() else { continue }
+            field = textField(in: presentation.view, labeled: label)
+            if field != nil { break }
+        }
+        let input = try #require(field, "Could not find the \(label) text field")
+        try #require(input.becomeFirstResponder(), "Could not focus \(label)")
+        input.insertText(text)
+        input.resignFirstResponder()
+        try #require(input.text == text, "The \(label) field did not accept the query")
+    }
+
+    private func textField(in view: UIView, labeled label: String) -> UITextField? {
+        guard !view.isHidden, view.alpha > 0 else { return nil }
+        if let field = view as? UITextField,
+           [field.placeholder, field.accessibilityLabel].contains(label) {
+            return field
+        }
+        return view.subviews.lazy.compactMap { self.textField(in: $0, labeled: label) }.first
     }
 
     private func verticalScrollView(in view: UIView) -> UIScrollView? {
@@ -450,6 +710,13 @@ final class SweepWindow {
             return scroll
         }
         return view.subviews.lazy.compactMap { self.verticalScrollView(in: $0) }.first
+    }
+
+    private func scrollDown(in view: UIView) {
+        guard let scroll = verticalScrollView(in: view) else { return }
+        let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
     }
 
     private struct Presentation {
@@ -504,9 +771,25 @@ final class SweepWindow {
         }
     }
 
+    func readRevealedReaderChapter(_ chapter: String) async throws -> SweepSurface {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(10)
+        // Readium opens the EPUB before WebKit renders its first page. Probe the
+        // attached page while it loads and leave OCR for the full snapshot.
+        while clock.now < deadline {
+            try await clock.sleep(for: .milliseconds(100))
+            guard let presentation = try frontPresentation(requireSettled: true) else { continue }
+            var surface = SweepSurface(sheetDepth: presentation.depth)
+            collectAccessibility(in: presentation, into: &surface)
+            surface.labels.formUnion(await renderedWebText(in: presentation))
+            if surface.contains(chapter) { break }
+        }
+        return try await read(until: chapter, attempts: 2)
+    }
+
     func read(
         until expected: String? = nil, alsoContaining receipt: String? = nil,
-        attempts: Int = 1, minimumSheetDepth: Int = 0
+        attempts: Int = 1, minimumSheetDepth: Int = 0, scrolling: Bool = false
     ) async throws -> SweepSurface {
         let expectedText = [expected, receipt].compactMap { $0 }
         var captured: SweepSurface?
@@ -534,6 +817,7 @@ final class SweepWindow {
 
             captured = surface
             if depth >= minimumSheetDepth, expectedText.allSatisfy(surface.contains) { break }
+            if scrolling { scrollDown(in: view) }
         }
         return try #require(captured, "The presentation did not attach to a window in the test scene")
     }

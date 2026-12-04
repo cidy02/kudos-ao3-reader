@@ -125,19 +125,8 @@ struct LibrarySectionListView: View {
     /// filter is set, the section's own ordering (e.g. most-recently-read first) is kept
     /// rather than re-sorted by the filter's default sort.
     private var visibleItems: [SavedWork] {
-        let filtered = filters.hasActiveFilters ? filters.apply(to: items) : items
+        let filtered = privacySafeFilters.apply(to: items, gate: gate, hideMature: hideMature)
         return applyFavoriteChips(to: filtered)
-    }
-
-    /// 1aj's Rereads and Offline chips, applied after the filter panel so the two
-    /// narrow together rather than one replacing the other. A named method because
-    /// branching inside `visibleItems` is the shape that makes this view's type
-    /// checker stop terminating.
-    private func applyFavoriteChips(to works: [SavedWork]) -> [SavedWork] {
-        // `.all` short-circuits so `finishCounts` — a walk of every finishing
-        // session — is not built on the default selection.
-        guard showsFavoriteWorks, favoriteQuickFilter != .all else { return works }
-        return favoriteQuickFilter.apply(to: works, finishCounts: finishCounts)
     }
 
     /// How many times each work has been *finished* — what 1aj's Rereads chip
@@ -324,8 +313,11 @@ struct LibrarySectionListView: View {
                 }
             }
             #endif
+            .pruneCoveredLibraryFacets($filters) { items }
             .filterPanelPresentation(isPresented: $showingFilters) {
-                LibraryFilterPanel(filters: $filters, works: items, userTagNames: allTags.map(\.name))
+                LibraryFilterPanel(
+                    filters: $filters, works: items, userTagNames: allTags.map(\.name)
+                )
                     #if os(iOS)
                     .modifier(ScopeSurfaceAccent())
                     #endif
@@ -495,8 +487,8 @@ struct LibrarySectionListView: View {
         LibraryFilterCollisionCard(
             sectionTitle: kind.title,
             hiddenCount: items.count,
-            filters: $filters,
-            works: items,
+            filters: filterPanelSelection,
+            works: gate.worksExposingMetadata(in: items, enabled: hideMature),
             palette: scopePalette,
             onEdit: { showingFilters = true }
         )
@@ -508,11 +500,11 @@ struct LibrarySectionListView: View {
 
     private var sectionFilterButton: some View {
         FilterButton(
-            filtersActive: filters.hasActiveFilters,
+            filtersActive: privacySafeFilters.hasActiveFilters,
             showingFilters: $showingFilters,
             filterHelp: "Filter the works in this section",
             onClearFilters: { filters = LibraryFilters() },
-            badgeCount: filters.summaryLabels(includesSort: false).count,
+            badgeCount: privacySafeFilters.summaryLabels(includesSort: false).count,
             inactiveTint: showsListActionsInHeader ? accentInk : .primary
         )
     }
@@ -577,7 +569,7 @@ struct LibrarySectionListView: View {
     /// The Reading Now pills, or an active filter's chips. With neither the
     /// rail would be an empty row: the Filter button is the way in.
     private var hasFilterRailContent: Bool {
-        kind == .readingNow || !filters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
+        kind == .readingNow || !privacySafeFilters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
     }
 
     private var filterChipRail: some View {
@@ -586,7 +578,7 @@ struct LibrarySectionListView: View {
                 LibraryCompletionPills(filters: $filters, works: items, palette: scopePalette)
             }
             // A selected WIP pill already says "In Progress"; no second chip.
-            ForEach(filters.removableFilterChips(includesInProgress: kind != .readingNow)) { chip in
+            ForEach(privacySafeFilters.removableFilterChips(includesInProgress: kind != .readingNow)) { chip in
                 Button {
                     withAnimationUnlessReduced(.snappy, reduceMotion: reduceMotion) {
                         filters = chip.removingThisFilter
@@ -695,11 +687,9 @@ struct LibrarySectionListView: View {
     /// "6 works read", which is a fact about everything read, and an Authors list
     /// restricted to starred works would mostly be empty.
     ///
-    /// **Filtered through `passesPrivacy`.** A work the mature gate is hiding must
-    /// not have its author, fandom or tags named on this page — the row would put
-    /// back exactly what the gate took away, one screen over.
+    /// Covered works contribute no names or activity to these aggregates.
     private var affinitySourceWorks: [SavedWork] {
-        works.filter { !$0.isQueueOnlyWork && passesPrivacy($0) }
+        gate.worksExposingMetadata(in: works, enabled: hideMature).filter { !$0.isQueueOnlyWork }
     }
 
     private var affinityRows: [ReadingAffinities.Row] {
@@ -1244,6 +1234,28 @@ private extension LibrarySectionListView {
             isSelected ? accentFill.opacity(0.08) : Color.clear,
             in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
         )
+    }
+}
+
+private extension LibrarySectionListView {
+    var privacySafeFilters: LibraryFilters {
+        filters.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature)
+    }
+
+    var filterPanelSelection: Binding<LibraryFilters> {
+        $filters.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature)
+    }
+
+    /// 1aj's Rereads and Offline chips, applied after the filter panel so the two
+    /// narrow together rather than one replacing the other. A named method because
+    /// branching inside `visibleItems` is the shape that makes this view's type
+    /// checker stop terminating.
+    func applyFavoriteChips(to works: [SavedWork]) -> [SavedWork] {
+        // `.all` short-circuits so `finishCounts` — a walk of every finishing
+        // session — is not built on the default selection.
+        guard showsFavoriteWorks, favoriteQuickFilter != .all else { return works }
+        let uncovered = gate.worksExposingMetadata(in: works, enabled: hideMature)
+        return favoriteQuickFilter.apply(to: uncovered, finishCounts: finishCounts)
     }
 }
 

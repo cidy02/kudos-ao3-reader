@@ -409,6 +409,11 @@ enum ReadingLogService {
     ) {
         guard session.sawChapterSignal else { return }
         row.chapterSeconds = session.chapterSeconds
+        let reached = session.chapterSeconds.keys.compactMap { session.storyChapterBySpine[$0] }
+        if !reached.isEmpty {
+            let chapters = Set(ChapterTiming.decodeList(row.reachedStoryChaptersJSON)).union(reached)
+            row.reachedStoryChaptersJSON = ChapterTiming.encode(list: chapters.sorted())
+        }
         row.peekedAtEnding = (row.peekedAtEnding ?? false) || session.peekedAtEnding
         row.endedAtChapterEnd = ChapterTiming.endedAtChapterEnd(chapterFraction: finalChapterFraction(of: work))
         guard session.mode == .read, work.wordUnit == .words else { return }
@@ -1217,6 +1222,7 @@ extension ReadingLogService {
         var aliases: TagAliasResolver?
         var seriesSnapshots: [SavedSeriesSnapshot]? = nil
         var now: Date
+        var activity: InsightsActivityFigures.ActivityScope?
     }
 
     /// Gathers one `InsightsScope` (main, Hidden section, or combined).
@@ -1236,7 +1242,8 @@ extension ReadingLogService {
         rawSessions: [ReadingSession]? = nil,
         seriesSnapshots: [SavedSeriesSnapshot]? = nil,
         softDeleted: InsightsSoftDeletedWorks? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        activity: InsightsActivityFigures.ActivityScope? = nil
     ) -> InsightsGatherResult {
         let rawHistory = rawSessions ?? ((try? context.fetch(FetchDescriptor<ReadingSession>())) ?? [])
         let deleted = softDeleted ?? HomeReadingStats.softDeletedWorkIDs(in: context)
@@ -1260,7 +1267,8 @@ extension ReadingLogService {
             options: options,
             aliases: aliases,
             seriesSnapshots: seriesSnapshots,
-            now: now
+            now: now,
+            activity: activity
         ))
     }
 
@@ -1389,7 +1397,8 @@ extension ReadingLogService {
             aliases: resolvedAliases,
             askAboutUntouched: req.options.askAboutUntouched,
             untouchedDays: req.options.clampedUntouchedDays,
-            now: req.now
+            now: req.now,
+            activity: req.activity
         )
         let libraryStats = ReadingStatistics(
             works: libraryWorks,

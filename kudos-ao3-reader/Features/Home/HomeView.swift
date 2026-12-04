@@ -341,6 +341,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: SubscriptionsRoute.self) { route in
                     SubscriptionsView(initialTab: route.tab, initialKind: route.kind)
                 }
+                .waitingTagUpdateNavigation { followedTagUpdates.markSeen(tagID: $0) }
                 .navigationDestination(for: AllReadingQueuesDestination.self) { destination in
                     // Chevron passes nil → stack grid (owns its own New Queue sheet).
                     // A specific queue id opens the Safari-style browser.
@@ -1109,23 +1110,15 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             if !updateRows.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(updateRows.enumerated()), id: \.element.id) { index, update in
-                        // A tap gesture, not a Button: a concealed row's own reveal
-                        // button must win the tap.
                         WaitingRow(
                             update: update,
                             position: index + 1,
                             showsPosition: false,
                             // The saved copy speaks only for a work AO3 pinned.
-                            library: update.pinsTheWork ? Int(exactly: update.workID).flatMap { libraryFacts[$0] } : nil
+                            library: update.pinsTheWork ? Int(exactly: update.workID).flatMap { libraryFacts[$0] } : nil,
+                            opensSubscriptionsForUnroutableUpdates: true
                         )
                         .padding(.horizontal, 16)
-                        .contentShape(Rectangle())
-                        .onTapGesture { openHomeSubscriptionUpdate(update) }
-                        .accessibilityAction(
-                            named: update.source.tagWorksRequest != nil ? "Open Tag" : "Open Subscriptions"
-                        ) {
-                            openHomeSubscriptionUpdate(update)
-                        }
                     }
 
                     if updates.count > limit {
@@ -1281,17 +1274,6 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         followedTagCheckTask?.cancel()
         followedTagCheckTask = nil
         followedTagUpdates.cancelCheck()
-    }
-
-    private func openHomeSubscriptionUpdate(_ update: SubscriptionUpdate) {
-        if let tagRequest = update.source.tagWorksRequest {
-            if case let .tag(source) = update.source {
-                followedTagUpdates.markSeen(tagID: source.tagID)
-            }
-            path.append(tagRequest)
-        } else {
-            path.append(SubscriptionsRoute())
-        }
     }
 
     private func refreshHome() async {

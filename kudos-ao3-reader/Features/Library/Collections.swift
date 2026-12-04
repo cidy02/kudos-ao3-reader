@@ -175,10 +175,14 @@ struct CollectionDetailView: View {
         collection.inReadingOrder(collection.works.filter { !$0.isPendingDeletion })
     }
 
+    private var privacySafeFilters: LibraryFilters {
+        filters.keepingUncoveredWorkFacets(in: listedWorks, gate: gate, hideMature: hideMature)
+    }
+
     /// The collection's works after the active filters. With no filter set, the default
     /// newest-first order is kept rather than re-sorted by the filter's default sort.
     private var visibleWorks: [SavedWork] {
-        filters.hasActiveFilters ? filters.apply(to: listedWorks) : listedWorks
+        privacySafeFilters.apply(to: listedWorks, gate: gate, hideMature: hideMature)
     }
 
     /// Hide mode drops Mature/Explicit works here, as every other works list does — the
@@ -555,8 +559,11 @@ struct CollectionDetailView: View {
                 forKey: WorkListKeys.collectionArrangement(collection.id)
             )
         }
+            .pruneCoveredLibraryFacets($filters) { listedWorks }
             .filterPanelPresentation(isPresented: $showingFilters) {
-                LibraryFilterPanel(filters: $filters, works: listedWorks, userTagNames: allTags.map(\.name))
+                LibraryFilterPanel(
+                    filters: $filters, works: listedWorks, userTagNames: allTags.map(\.name)
+                )
                     .inspectorColumnWidth(min: 280, ideal: 320, max: 380)
             }
             .toolbar {

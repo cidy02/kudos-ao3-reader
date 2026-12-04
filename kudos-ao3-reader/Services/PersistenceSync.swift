@@ -629,6 +629,16 @@ enum SyncTombstones {
         )
     }
 
+    static func recordInsightsDeletion(id: UUID, type: SyncTombstoneRecordType, in context: ModelContext) {
+        insertSigned(
+            SyncTombstone(
+                recordID: id, recordType: type, createdAt: TombstoneSigning.now(),
+                deletedOnDeviceID: PersistenceDevice.currentID(), deletionReason: "insightsEventDeleted"
+            ),
+            in: context
+        )
+    }
+
     private static func insertSigned(_ tombstone: SyncTombstone, in context: ModelContext) {
         context.insert(tombstone)
         TombstoneSigning.sign(tombstone)

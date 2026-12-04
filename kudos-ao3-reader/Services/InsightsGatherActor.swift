@@ -15,6 +15,7 @@ nonisolated struct InsightsGatherRequest: Sendable {
     var options: InsightsOptions = InsightsOptions()
     var scope: InsightsScope = .main
     var hideMature: Bool = false
+    var ao3Account: String?
     var revealed: Bool = false
     /// Also gathers the Hidden section (the screen asks only while `hideMature && revealed`).
     var includesHiddenSection: Bool = false
@@ -53,6 +54,8 @@ nonisolated struct InsightsGatherFigures: Equatable, Sendable {
     var habits: ReadingHabitsInsights
     var chapterTiming: InsightsProvenance.ChapterTimingFigure
     var library: ReadingLibraryInsights
+    var newChapters: InsightsActivityFigures.NewChapters?
+    var ao3Feedback: InsightsActivityFigures.Feedback?
     var libraryStats: ReadingStatistics
     var finishedWorkIDs: [UUID]
     var finishedCompletions: [ReadingInsights.FinishedCompletion]
@@ -157,28 +160,30 @@ actor InsightsGatherActor {
             afterBatch: afterBatch
         )
 
+        let chapters = try await activitySnapshots(FetchDescriptor<ChapterUpdateEvent>(), batchSize: batchSize)
+        let account = InsightsEventIdentity.account(request.ao3Account)
+        let observedActions: [OwnAO3ActionObservation]
+        if let account {
+            let kudos = OwnAO3ActionKind.kudos.rawValue
+            let descriptor = FetchDescriptor<OwnAO3ActionEvent>(
+                predicate: #Predicate { $0.account == account || $0.kindRaw == kudos }
+            )
+            observedActions = try await activitySnapshots(descriptor, batchSize: batchSize).filter(\.isValid)
+        } else {
+            observedActions = []
+        }
         try Task.checkCancellation()
-        let main = figures(
-            for: request.scope,
-            works: works,
-            sessions: sessions,
-            aliases: aliases,
-            seriesSnapshots: seriesSnapshots,
-            softDeleted: softDeleted,
-            request: request
+        let inputs = Inputs(
+            works: works, sessions: sessions, aliases: aliases, seriesSnapshots: seriesSnapshots,
+            softDeleted: softDeleted, chapters: chapters, actions: observedActions.filter { $0.account == account },
+            attributedKudosAO3IDs: Set(observedActions.lazy
+                .filter { $0.kindRaw == OwnAO3ActionKind.kudos.rawValue }.map(\.ao3WorkID))
         )
+        let main = figures(for: request.scope, from: inputs, request: request)
         var hidden: InsightsGatherFigures?
         if request.includesHiddenSection {
             try Task.checkCancellation()
-            hidden = figures(
-                for: .hidden,
-                works: works,
-                sessions: sessions,
-                aliases: aliases,
-                seriesSnapshots: seriesSnapshots,
-                softDeleted: softDeleted,
-                request: request
-            )
+            hidden = figures(for: .hidden, from: inputs, request: request)
         }
         let digest: InsightsReloadDigest.Snapshot?
         if let digestBuilder {
@@ -229,21 +234,42 @@ actor InsightsGatherActor {
         return (optionalBuilder ?? builder).build()
     }
 
+    private struct Inputs {
+        var works: [SavedWork]
+        var sessions: [ReadingSession]
+        var aliases: TagAliasResolver
+        var seriesSnapshots: [SavedSeriesSnapshot]
+        var softDeleted: InsightsSoftDeletedWorks
+        var chapters: [ChapterUpdateObservation]
+        var actions: [OwnAO3ActionObservation]
+        var attributedKudosAO3IDs: Set<Int>
+    }
+
     private func figures(
-        for scope: InsightsScope,
-        works: [SavedWork],
-        sessions: [ReadingSession],
-        aliases: TagAliasResolver,
-        seriesSnapshots: [SavedSeriesSnapshot],
-        softDeleted: InsightsSoftDeletedWorks,
-        request: InsightsGatherRequest
+        for scope: InsightsScope, from inputs: Inputs, request: InsightsGatherRequest
     ) -> InsightsGatherFigures {
         let selection = HomeReadingStats.insightsScope(
             scope,
-            from: works,
+            from: inputs.works,
             hideMature: request.hideMature,
             revealed: request.revealed
         )
+        // A duplicate library row must not let a covered work's events through
+        // under the same AO3 ID. For these AO3 figures, a missing rating is covered.
+        let includesRevealed = request.revealed && scope != .main
+        let coveredIDs = Set(inputs.works.compactMap { work -> Int? in
+            guard request.hideMature, !includesRevealed,
+                  work.isAdult || work.rating.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return nil }
+            return InsightsEventIdentity.ao3ID(for: work)
+        })
+        let activity = InsightsActivityFigures.ActivityScope(
+            kudosAO3IDs: Set(inputs.actions.lazy
+                .filter { $0.kindRaw == OwnAO3ActionKind.kudos.rawValue }.map(\.ao3WorkID)),
+            attributedKudosAO3IDs: inputs.attributedKudosAO3IDs,
+            coveredAO3IDs: coveredIDs
+        )
+        let signedIn = InsightsEventIdentity.account(request.ao3Account) != nil
         let result = ReadingLogService.gatherInsights(
             for: request.period,
             previousPeriod: request.previousPeriod,
@@ -252,13 +278,45 @@ actor InsightsGatherActor {
             calendar: request.calendar,
             context: modelContext,
             options: request.options,
-            aliases: aliases,
-            rawSessions: sessions,
-            seriesSnapshots: seriesSnapshots,
-            softDeleted: softDeleted,
-            now: request.now
+            aliases: inputs.aliases,
+            rawSessions: inputs.sessions,
+            seriesSnapshots: inputs.seriesSnapshots,
+            softDeleted: inputs.softDeleted,
+            now: request.now,
+            activity: signedIn ? activity : nil
         )
-        return InsightsGatherFigures(result)
+        let visibleWorks = result.filteredWorks.filter(activity.includes)
+        var figures = InsightsGatherFigures(result)
+        figures.newChapters = InsightsActivityFigures.newChapters(
+            observations: inputs.chapters, sessions: result.filteredSessions, works: visibleWorks,
+            period: request.period, calendar: request.calendar
+        )
+        if signedIn {
+            let libraryIDs = Set(selection.libraryWorks.map(\.id))
+            figures.ao3Feedback = InsightsActivityFigures.feedback(
+                works: visibleWorks.filter { libraryIDs.contains($0.id) }, observations: inputs.actions,
+                kudosLeftPercent: result.library.kudosLeftPercent
+            )
+        }
+        return figures
+    }
+
+    private func activitySnapshots<Record: InsightsEventRecord>(
+        _ descriptor: FetchDescriptor<Record>, batchSize: Int
+    ) async throws -> [Record.Snapshot] {
+        guard modelContext.container.schema.entitiesByName[Schema.entityName(for: Record.self)] != nil
+        else { return [] }
+        var fetch = descriptor
+        fetch.fetchLimit = batchSize
+        var result: [Record.Snapshot] = []
+        while true {
+            try Task.checkCancellation()
+            fetch.fetchOffset = result.count
+            let batch = try modelContext.fetch(fetch)
+            result.append(contentsOf: batch.map(\.snapshot))
+            if batch.count < batchSize { return result }
+            await Task.yield()
+        }
     }
 
     /// Every live (not in Recently Deleted) work, newest saved first like the screen's own query.

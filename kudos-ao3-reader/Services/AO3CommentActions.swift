@@ -18,15 +18,17 @@ extension AO3AuthService {
         parentCommentID: Int,
         content: String,
         expectedGeneration: Int,
+        workID: Int? = nil,
+        using client: AO3Client = .shared,
         onFormPrepared: (Bool) -> Void = { _ in }
     ) async throws -> String {
         try requireSessionGeneration(expectedGeneration)
-        guard isLoggedIn else { throw AO3WriteError.notSignedIn }
+        guard let account = username else { throw AO3WriteError.notSignedIn }
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw AO3WriteError.emptyComment }
 
         let formURL = Self.commentReplyFormURL(parentCommentID: parentCommentID)
-        let (html, token) = try await fetchCSRFPage(at: formURL)
+        let (html, token) = try await fetchCSRFPage(at: formURL, using: client)
         try requireSessionGeneration(expectedGeneration)
 
         let pseud = try requiredCommentPseudID(from: html)
@@ -42,12 +44,14 @@ extension AO3AuthService {
             to: Self.commentReplyEndpoint(parentCommentID: parentCommentID),
             body: Self.formEncoded(params), csrf: token, referer: formURL, ajax: false
         )
-        let (status, responseBody) = try await submitWrite(request)
-        return try commentWriteResult(
+        let (status, responseBody) = try await submitWrite(request, using: client)
+        let message = try commentWriteResult(
             status: status, body: responseBody,
             onSuccess: "Reply posted.",
             rejectionFallback: "AO3 couldn't post the reply."
         )
+        if let workID { recordInsightsAction(.comment, workID: workID, account: account) }
+        return message
     }
 
     /// Deletes one of the session's own comments. Only callable when AO3 itself
@@ -221,7 +225,7 @@ extension AO3AuthService {
                 return .unknown
             }
         }
-        return Self.commentVerification(
+        let verification = Self.commentVerification(
             in: page,
             username: username,
             submittedBody: body,
@@ -229,6 +233,10 @@ extension AO3AuthService {
             postedAfter: submittedAt,
             commentMayBeHidden: commentMayBeHidden
         )
+        if verification == .found {
+            recordInsightsAction(.comment, workID: context.workID, account: username, at: submittedAt ?? Date())
+        }
+        return verification
     }
 
     /// Generous clock-skew/rounding allowance for the `postedAfter` timing

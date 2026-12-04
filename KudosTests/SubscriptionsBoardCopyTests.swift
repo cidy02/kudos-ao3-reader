@@ -18,6 +18,17 @@ struct SubscriptionsBoardCopyTests {
         #expect(SubscriptionsBoardCopy.pagedCount(20, more: true) == "20+")
     }
 
+    @Test func managementOpensTheWholeAccountSubscriptionsPage() throws {
+        let url = try #require(SubscriptionsView.managementURL(username: "source_account"))
+        #expect(url.absoluteString == "https://archiveofourown.org/users/source_account/subscriptions")
+        #expect(SubscriptionsView.managementURL(username: nil) == nil)
+        #expect(SubscriptionsView.managementURL(username: " ") == nil)
+        let router = AppRouter()
+        router.open(url)
+        #expect(router.isPresentingWebBrowser)
+        #expect(router.pendingURL == url)
+    }
+
     // MARK: - Waiting / Updates rows
 
     @Test func waitingSourceLineMatchesBoardBySourceKind() {

@@ -556,6 +556,8 @@ enum FolderSyncService {
             fandomReadWatermarks: (try? context.fetch(FetchDescriptor<FandomReadWatermark>())) ?? [],
             followedTags: (try? context.fetch(FetchDescriptor<FollowedTag>())) ?? [],
             tagAliases: (try? context.fetch(FetchDescriptor<TagAlias>())) ?? [],
+            chapterUpdateEvents: InsightsEventStore.snapshot(ChapterUpdateEvent.self, in: context),
+            ownAO3ActionEvents: InsightsEventStore.snapshot(OwnAO3ActionEvent.self, in: context),
             tombstones: context.fetch(FetchDescriptor<SyncTombstone>()),
             excludingOriginalIDs: heldBackIDs,
             additionalWorkRecords: retainedRecords,
