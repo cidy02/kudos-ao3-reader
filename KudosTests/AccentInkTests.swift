@@ -713,6 +713,61 @@ struct AccentInkTests {
         }
     }
 
+    @MainActor @Test func homeStatsWordsDrawBoardInk() throws {
+        let stats = HomeReadingStats(durationSeconds: 15_000, finishedCount: 2, streakDays: 9)
+        let scale = 3
+        // At the default text size, these columns sit inside "this week" for 4 h 10 m.
+        let wordColumns = (75 * scale) ..< (100 * scale)
+        let themes: [(ReaderTheme, [Int])] = [
+            (.sepia, [107, 100, 90]), (.dark, [174, 174, 178]), (.oled, [174, 174, 178])
+        ]
+        for (theme, expected) in themes {
+            let pixels = try homeStatsPixels(HomeView.statsText(stats), theme: theme, scale: CGFloat(scale))
+            try #require(pixels.width >= wordColumns.upperBound)
+            let ink = try #require((0 ..< pixels.height).flatMap { y in
+                wordColumns.map { pixels.pixel(x: $0, y: y) }
+            }.max { first, second in
+                // The most opaque stroke is darkest on Sepia and lightest on dark paper.
+                theme == .sepia ? first[0] > second[0] : first[0] < second[0]
+            })
+            let channelErrors = zip(ink, expected).map { abs(Int($0) - $1) }
+            #expect(channelErrors.allSatisfy { $0 <= 3 }, "\(theme) drew \(ink), expected \(expected)")
+        }
+    }
+
+    @MainActor @Test func homeStatsWordsKeepNativeLightInk() throws {
+        let stats = HomeReadingStats(durationSeconds: 15_000, finishedCount: 2, streakDays: 9)
+        let native = (
+            Text(stats.formattedDuration).fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" this week · ").foregroundStyle(.secondary)
+            + Text("\(stats.finishedCount)").fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" finished · ").foregroundStyle(.secondary)
+            + Text(stats.formattedStreak).fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" streak").foregroundStyle(.secondary)
+        )
+        .font(.subheadline)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+
+        let actual = try homeStatsPixels(HomeView.statsText(stats), theme: .light, scale: 3)
+        let expected = try homeStatsPixels(native, theme: .light, scale: 3)
+        #expect(actual.bytes.elementsEqual(expected.bytes))
+    }
+
+    @MainActor private func homeStatsPixels(
+        _ label: some View, theme: ReaderTheme, scale: CGFloat
+    ) throws -> AccentRenderedPixels {
+        try renderedPixels(
+            label
+                .accentTint(ThemeManager.appTint(for: theme), on: theme)
+                .background(theme.contentBackdrop)
+                .environment(\.colorScheme, theme.colorScheme)
+                .environment(\.dynamicTypeSize, .large)
+                .environment(\.locale, Locale(identifier: "en_US")),
+            scale: scale
+        )
+    }
+
     @MainActor @Test func sectionHeaderUsesThemeInkEvenWithAnInheritedForeground() throws {
         for theme in ReaderTheme.allCases {
             let header = SectionRuleHeader(title: "MMMM", countText: "8888")
@@ -858,11 +913,11 @@ private struct AccentRenderedPixels {
 }
 
 @MainActor
-private func renderedPixels(_ content: some View) throws -> AccentRenderedPixels {
+private func renderedPixels(_ content: some View, scale: CGFloat = 1) throws -> AccentRenderedPixels {
     // ImageRenderer's first pass can be blank. Warm it before taking the image.
     _ = ImageRenderer(content: Color.clear.frame(width: 1, height: 1)).cgImage
     let renderer = ImageRenderer(content: content)
-    renderer.scale = 1
+    renderer.scale = scale
     _ = renderer.cgImage
     let image = try #require(renderer.cgImage)
     let width = image.width
