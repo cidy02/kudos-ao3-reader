@@ -6,6 +6,8 @@ nonisolated struct StudioLocalDocumentTarget: Identifiable, Hashable, Sendable {
     let workID: UUID
     let chapterID: UUID
     let title: String
+    var ao3WorkID: Int?
+    var workRating: String?
 
     var id: String { "\(workID.uuidString):\(chapterID.uuidString)" }
 }

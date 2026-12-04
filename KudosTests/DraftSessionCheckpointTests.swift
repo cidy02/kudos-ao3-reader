@@ -1,4 +1,6 @@
 import Foundation
+import SwiftUI
+import Synchronization
 import Testing
 @testable import Kudos
 
@@ -219,5 +221,290 @@ struct DraftSessionCheckpointTests {
         #expect(transport.recordedCalls.contains("freeze"))
         #expect(transport.activateCalls.count == activatesBefore + 1)
         #expect(transport.activateCalls.last == RichEditorActivateArgs(caret: nil, focus: false))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inactiveFlushWaitsForTheCapturedChaptersCheckpoint() async throws {
+        let (recovery, key, writer) = makeRecoveryStore()
+        defer { try? FileManager.default.removeItem(at: recovery.directory) }
+        let saves = Mutex(0)
+        let root = recovery.directory.appendingPathComponent("documents")
+        let store = WritingDocumentStore(root: root, deviceID: "test") {
+            saves.withLock { $0 += 1 }
+            return Date()
+        }
+        let work = try await store.createWork(title: "Manuscript")
+        let first = try await store.addChapter(workID: work.id, title: "First")
+        let second = try await store.addChapter(workID: work.id, title: "Second")
+        let original = "start"
+        let latest = "<p>Latest body</p>"
+        _ = try await store.saveChapter(workID: work.id, chapter: first, bodyHTML: original)
+        let fields = ChapterEditorChapterPayload(
+            workTitle: work.title, chapterTitle: "Revised first", summary: "New summary",
+            notesBefore: "Opening note", notesAfter: "End note", bodyHTML: original,
+            ao3ChapterID: nil, status: .local
+        )
+        let bridge = ChapterEditorDocumentBridge(store: store)
+        _ = try #require(await bridge.open(
+            target: .local(workID: work.id, chapterID: first.id), initialPayload: fields
+        ))
+        var activeChapterID: UUID? = first.id
+        var displayedBody = original
+        let firstBody = LocalChapterEditorScreen.chapterContent(
+            for: first.id,
+            activeChapterID: Binding(get: { activeChapterID }, set: { activeChapterID = $0 }),
+            content: Binding(get: { displayedBody }, set: { displayedBody = $0 })
+        )
+
+        let transport = FakeRichTransport()
+        let session = DraftSession(
+            initialText: original, fieldVariant: .content, source: FakeSourceEditor(text: original),
+            recoveryWriter: writer, clock: TestWritingClock(), richTransport: transport,
+            onCheckpointText: { firstBody.wrappedValue = $0 }
+        )
+        try #require(await session.switchToRich() == .switched)
+        defer { session.teardown() }
+        let initialSnapshots = transport.recordedCalls.filter { $0 == "snapshot" }.count
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let (release, releaseSnapshot) = AsyncStream<Void>.makeStream()
+        defer { releaseSnapshot.finish() }
+        transport.snapshotHandler = { _ in
+            markStarted.yield(())
+            for await _ in release {}
+            return RichEditorSnapshotResult(revision: 1, html: latest, caretOffset: nil, words: 2)
+        }
+        transport.emit(.edited(revision: 1))
+        session.handleSceneInactiveOrBackground()
+        var iterator = started.makeAsyncIterator()
+        let snapshotStarted: Void? = await iterator.next()
+        try #require(snapshotStarted != nil)
+        #expect(session.text == original)
+
+        let secondBeforeFlush = try await store.loadChapter(workID: work.id, chapterID: second.id)
+        let beforeFlush = saves.withLock { $0 }
+        let (debounceWait, cancelDebounceWait) = AsyncStream<Void>.makeStream()
+        defer { cancelDebounceWait.finish() }
+        let debounce = Task { for await _ in debounceWait {} }
+        var pending: Task<Void, Never>? = debounce
+        var backgroundSaveEvents: [String] = []
+        let flush = ChapterEditorScreen.flushPendingLocalSave(
+            pending: &pending, payload: fields, chapterID: first.id, session: session, bridge: bridge,
+            beginBackgroundSave: {
+                backgroundSaveEvents.append("begin")
+                return { backgroundSaveEvents.append("end") }
+            }
+        )
+        let flushed = try #require(flush)
+        #expect(pending == nil)
+        #expect(debounce.isCancelled)
+        #expect(backgroundSaveEvents == ["begin"])
+
+        // The shared bridge can be on another chapter by the time the body is ready to save.
+        _ = try #require(await bridge.open(
+            target: .local(workID: work.id, chapterID: second.id), initialPayload: fields
+        ))
+        activeChapterID = second.id
+        displayedBody = secondBeforeFlush.bodyHTML
+        #expect(backgroundSaveEvents == ["begin"])
+        releaseSnapshot.finish()
+        #expect(await flushed.value)
+
+        let savedFirst = try await store.loadChapter(workID: work.id, chapterID: first.id)
+        let savedSecond = try await store.loadChapter(workID: work.id, chapterID: second.id)
+        #expect(savedFirst.bodyHTML == latest)
+        #expect(savedFirst.chapter.title == fields.chapterTitle)
+        #expect(savedFirst.chapter.summary == fields.summary)
+        #expect(savedFirst.chapter.notesBefore == fields.notesBefore)
+        #expect(savedFirst.chapter.notesAfter == fields.notesAfter)
+        #expect(savedSecond == secondBeforeFlush)
+        #expect(displayedBody == secondBeforeFlush.bodyHTML)
+        #expect(backgroundSaveEvents == ["begin", "end"])
+        #expect(bridge.pendingSave == nil)
+        #expect(try recovery.copies(for: key).first?.entry.text == latest)
+        #expect(saves.withLock { $0 } == beforeFlush + 1)
+        #expect(transport.recordedCalls.filter { $0 == "snapshot" }.count == initialSnapshots + 1)
+    }
+
+    @Test func failedPostSheetCopyUpdatesTheEditorSessionBeforeSaving() async throws {
+        let document = try await LocalDocument.make()
+        defer { document.remove() }
+        let sheetBody = "<p>Text edited in Post New Work</p>"
+        let session = DraftSession(
+            initialText: document.payload.bodyHTML, fieldVariant: .content,
+            source: FakeSourceEditor(text: document.payload.bodyHTML), clock: TestWritingClock()
+        )
+        defer { session.teardown() }
+        let editor = ChapterEditorScreen(
+            workTitle: document.payload.workTitle, chapterTitle: .constant(document.payload.chapterTitle),
+            summary: .constant(""), notesBefore: .constant(""), notesAfter: .constant(""),
+            content: .constant(sheetBody), account: "local", recoveryTarget: "test",
+            localDocumentTarget: .local(workID: document.workID, chapterID: document.chapterID),
+            documentStore: document.bridge.store, documentBridge: document.bridge
+        )
+
+        let saved = await editor.persistPostSheetCopy(session: session)
+        #expect(saved)
+        #expect(session.text == sheetBody)
+        #expect(try await document.savedBody() == sheetBody)
+    }
+
+    @Test func lockAndDoneKeepABodyThatIsNewerThanTheEditorSession() async throws {
+        let document = try await LocalDocument.make()
+        defer { document.remove() }
+        var posted = document.payload
+        posted.bodyHTML = "<p>Text restored to the manuscript by the sheet</p>"
+        let saved = await document.bridge.save(posted)
+        try #require(saved)
+        let session = DraftSession(
+            initialText: document.payload.bodyHTML, fieldVariant: .content,
+            source: FakeSourceEditor(text: document.payload.bodyHTML), clock: TestWritingClock()
+        )
+        defer { session.teardown() }
+
+        var pending: Task<Void, Never>?
+        let flush = ChapterEditorScreen.flushPendingLocalSave(
+            pending: &pending, payload: posted, chapterID: document.chapterID,
+            session: session, bridge: document.bridge, beginBackgroundSave: { {} }
+        )
+        let flushed = try #require(flush)
+        #expect(await flushed.value)
+        #expect(try await document.savedBody() == posted.bodyHTML)
+
+        let done = await ChapterEditorScreen.commitAndSave(
+            posted, kind: .edit, chapterID: document.chapterID, session: session, bridge: document.bridge
+        )
+        #expect(done.saved)
+        #expect(done.html == posted.bodyHTML)
+        #expect(try await document.savedBody() == posted.bodyHTML)
+    }
+
+    @Test func returningToActiveSavesACheckpointThatLandedAfterTheFlush() async throws {
+        let document = try await LocalDocument.make()
+        defer { document.remove() }
+        var payload = document.payload
+        let source = FakeSourceEditor(text: payload.bodyHTML)
+        let session = DraftSession(
+            initialText: payload.bodyHTML, fieldVariant: .content, source: source, clock: TestWritingClock(),
+            onCheckpointText: { payload.bodyHTML = $0 }
+        )
+        defer { session.teardown() }
+        var pending: Task<Void, Never>?
+        var flushed: Task<Bool, Never>?
+        var resumedSave: Task<Void, Never>?
+        func flush() {
+            flushed = ChapterEditorScreen.flushPendingLocalSave(
+                pending: &pending, payload: payload, chapterID: document.chapterID,
+                session: session, bridge: document.bridge, beginBackgroundSave: { {} }
+            )
+        }
+        func schedule() {
+            resumedSave = Task {
+                await ChapterEditorScreen.saveCheckpointedCopy(
+                    payload, chapterID: document.chapterID, session: session, bridge: document.bridge
+                )
+            }
+        }
+        ChapterEditorScreen.handleLocalSaveScenePhaseChange(
+            from: .active, to: .inactive, flush: flush, schedule: schedule
+        )
+        let firstSave = try #require(flushed)
+        #expect(await firstSave.value)
+        #expect(resumedSave == nil)
+
+        source.simulateUserEdit("Body delivered by the inactive checkpoint")
+        session.handleSceneInactiveOrBackground()
+        #expect(try await document.savedBody() == document.payload.bodyHTML)
+        ChapterEditorScreen.handleLocalSaveScenePhaseChange(
+            from: .inactive, to: .background, flush: flush, schedule: schedule
+        )
+        #expect(flushed == firstSave)
+        ChapterEditorScreen.handleLocalSaveScenePhaseChange(
+            from: .background, to: .active, flush: flush, schedule: schedule
+        )
+        let lastSave = try #require(resumedSave)
+        await lastSave.value
+        #expect(try await document.savedBody() == "Body delivered by the inactive checkpoint")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func doneSnapshotInFlightCannotOverwriteTheLaterLockCheckpoint() async throws {
+        let document = try await LocalDocument.make()
+        defer { document.remove() }
+        let transport = FakeRichTransport()
+        let session = DraftSession(
+            initialText: document.payload.bodyHTML, fieldVariant: .content,
+            source: FakeSourceEditor(text: document.payload.bodyHTML), clock: TestWritingClock(), richTransport: transport
+        )
+        try #require(await session.switchToRich() == .switched)
+        defer { session.teardown() }
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let (release, releaseSnapshot) = AsyncStream<Void>.makeStream()
+        defer { releaseSnapshot.finish() }
+        let older = "<p>Earlier Done snapshot</p>"
+        let latest = "<p>Final edit as the app locks</p>"
+        var snapshots = 0
+        transport.snapshotHandler = { _ in
+            snapshots += 1
+            if snapshots == 1 {
+                markStarted.yield(())
+                for await _ in release {}
+                return RichEditorSnapshotResult(revision: 1, html: older, caretOffset: nil, words: 3)
+            }
+            return RichEditorSnapshotResult(revision: 2, html: latest, caretOffset: nil, words: 6)
+        }
+        let done = Task {
+            await ChapterEditorScreen.commitAndSave(
+                document.payload, kind: .edit, chapterID: document.chapterID, session: session, bridge: document.bridge
+            )
+        }
+        var iterator = started.makeAsyncIterator()
+        let snapshotStarted: Void? = await iterator.next()
+        try #require(snapshotStarted != nil)
+        // Done must hold the first queue slot even while its body is unavailable.
+        try #require(document.bridge.pendingSave != nil)
+        transport.emit(.edited(revision: 2))
+        var pending: Task<Void, Never>?
+        let flush = ChapterEditorScreen.flushPendingLocalSave(
+            pending: &pending, payload: document.payload, chapterID: document.chapterID,
+            session: session, bridge: document.bridge, beginBackgroundSave: { {} }
+        )
+        let flushed = try #require(flush)
+
+        releaseSnapshot.finish()
+        #expect(await done.value.saved)
+        #expect(await flushed.value)
+        #expect(snapshots == 2)
+        #expect(try await document.savedBody() == latest)
+    }
+
+    private struct LocalDocument {
+        let bridge: ChapterEditorDocumentBridge
+        let workID: UUID
+        let chapterID: UUID
+        let payload: ChapterEditorChapterPayload
+
+        static func make() async throws -> LocalDocument {
+            let root = URL.temporaryDirectory.appendingPathComponent("chapter-save-\(UUID().uuidString)")
+            let store = WritingDocumentStore(root: root, deviceID: "test")
+            let bridge = ChapterEditorDocumentBridge(store: store)
+            let payload = ChapterEditorChapterPayload(
+                workTitle: "Manuscript", chapterTitle: "Chapter", summary: "", notesBefore: "", notesAfter: "",
+                bodyHTML: "start", ao3ChapterID: nil, status: .local
+            )
+            let snapshot = try #require(await bridge.open(
+                target: .local(workID: nil, chapterID: nil), initialPayload: payload
+            ))
+            return LocalDocument(
+                bridge: bridge, workID: snapshot.work.id, chapterID: snapshot.activeChapter.id, payload: payload
+            )
+        }
+
+        func savedBody() async throws -> String {
+            try await bridge.store.loadChapter(workID: workID, chapterID: chapterID).bodyHTML
+        }
+
+        func remove() {
+            try? FileManager.default.removeItem(at: bridge.store.root)
+        }
     }
 }
