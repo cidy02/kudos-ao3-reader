@@ -773,6 +773,8 @@ private struct LibraryMultiSelectField: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
+        // children: .ignore replaces the button, so Activate would do nothing.
+        .accessibilityAction { onOpen() }
         .accessibilityLabel(
             sortedSelection.isEmpty
                 ? "\(title), Add"

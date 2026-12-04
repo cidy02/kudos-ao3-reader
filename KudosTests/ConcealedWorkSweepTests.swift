@@ -188,7 +188,7 @@ struct ConcealedWorkSweepTests {
     }
 
     @Test(arguments: [
-        LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags
+        LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags, .authors
     ])
     func libraryFiltersHideCoveredOptionsAndDropSelections(_ facet: LibraryFilterFacet) async throws {
         let screen = ConcealedWorkSweepScreen.libraryFilters
