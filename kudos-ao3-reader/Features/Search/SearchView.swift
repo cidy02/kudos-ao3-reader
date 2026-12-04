@@ -49,7 +49,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @State private var saveName = ""
     @State var results: [AO3WorkSummary] = []
     @State var rankTop100 = RankTop100Controller()
-    @State private var rankTop100Pages: [Int: AO3SearchPage] = [:]
+    @State private(set) var rankTop100Pages: [Int: AO3SearchPage] = [:]
     @State private var showsRankedResults = false
     @State var libraryIndex = WorkIdentityIndex([])
     @State var currentPage = 1
@@ -1217,7 +1217,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// Back action for the focused Search tab. A tag-tap drill-down (tag A → tag B)
     /// pops one filter level at a time before falling through to the real history:
     /// results → Browse, then (already on Browse) → the previous tab.
-    private func goBack() {
+    func goBack() {
         if let previous = filterHistory.popLast() {
             // Restore the level's captured results instead of re-fetching — the
             // bump discards any load still in flight from the level we're leaving so

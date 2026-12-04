@@ -205,6 +205,55 @@ struct SearchPanelResetTests {
     }
 
     @Test(arguments: [true, false])
+    func resetWithTypedQueryKeepsResultsAndRespectsPanelMode(docked: Bool) async throws {
+        try await withSearch(docked: docked, fetch: { _, _, _ in response }) { search, router, task in
+            await task.value
+            let previous = try #require(search.filterPanel.appliedFilters)
+
+            // Drill into a second tag to put the first search in Back's history.
+            let tag = "Slow Burn"
+            router.searchAO3(.freeform, tag)
+            for _ in 0..<150 where search.requestedFilters?.additionalTags != tag {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(search.requestedFilters?.additionalTags == tag)
+            await search.loadTask?.value
+
+            search.filters.query = "lighthouse"
+            search.runSearch()
+            await search.loadTask?.value
+            if !docked { router.panel = .searchFilters }
+            let panel = search.filterPanel
+            let applied = search.filters
+            let results = search.results
+            try #require(panel.canReset && panel.appliedFilters == applied)
+            try #require(applied.query == "lighthouse" && applied.additionalTags == tag)
+            try #require(search.phase == .loaded && !results.isEmpty)
+            try #require(search.rankTop100Pages[response.currentPage]?.works == results)
+
+            panel.onReset()
+
+            let queryOnly = AO3SearchFilters(query: "lighthouse")
+            #expect(search.filterPanel.filters == queryOnly)
+            #expect(!search.filterPanel.canReset)
+            #expect(search.phase == .loaded && search.results == results)
+            #expect(search.filterPanel.appliedFilters == applied && search.requestedFilters == applied)
+            if docked {
+                #expect(search.filters == applied)
+                #expect(search.rankTop100Pages[response.currentPage]?.works == results)
+                search.goBack()
+                #expect(search.phase == .loaded && search.filterPanel.appliedFilters == previous)
+            } else {
+                #expect(search.filters == queryOnly && router.panel == .searchFilters)
+                #expect(search.rankTop100Pages.isEmpty)
+                router.panel = .none
+                search.goBack()
+                expectBrowseAfterReset(search)
+            }
+        }
+    }
+
+    @Test(arguments: [true, false])
     func resetDuringFetchStaysInBrowseAfterThePageArrives(docked: Bool) async throws {
         let fetch = SearchLoadGate()
         defer { fetch.release() }
