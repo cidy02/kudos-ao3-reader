@@ -78,6 +78,15 @@ struct WorkListMoreMenu<Content: View>: View {
     #endif
 
     var body: some View {
+        // Neutral, not the ambient accent (red) — a plain overflow menu, no
+        // active/inactive state to signal, so it (and its popover items,
+        // which inherit tint from here — .tint() propagates into presented
+        // menu content, unlike .foregroundStyle()) should read as ordinary
+        // controls, not something already "on."
+        menu.tint(Color.primary)
+    }
+
+    private var menu: some View {
         let items = content()
         let menu = Menu {
             items
@@ -88,14 +97,9 @@ struct WorkListMoreMenu<Content: View>: View {
             Label("More", systemImage: "ellipsis")
         }
         #if DEBUG
-        let _ = observeMenu?(menu, items)
+        observeMenu?(menu, items)
         #endif
-        // Neutral, not the ambient accent (red) — a plain overflow menu, no
-        // active/inactive state to signal, so it (and its popover items,
-        // which inherit tint from here — .tint() propagates into presented
-        // menu content, unlike .foregroundStyle()) should read as ordinary
-        // controls, not something already "on."
-        menu.tint(Color.primary)
+        return menu
     }
 }
 
