@@ -271,6 +271,7 @@ struct DraftSessionCheckpointTests {
         try #require(snapshotStarted != nil)
         #expect(session.text == original)
 
+        let secondBeforeFlush = try await store.loadChapter(workID: work.id, chapterID: second.id)
         let beforeFlush = saves.withLock { $0 }
         let debounce = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
         var pending: Task<Void, Never>? = debounce
@@ -295,7 +296,7 @@ struct DraftSessionCheckpointTests {
         #expect(savedFirst.chapter.summary == fields.summary)
         #expect(savedFirst.chapter.notesBefore == fields.notesBefore)
         #expect(savedFirst.chapter.notesAfter == fields.notesAfter)
-        #expect(savedSecond.chapter == second && savedSecond.bodyHTML.isEmpty)
+        #expect(savedSecond == secondBeforeFlush)
         #expect(try recovery.copies(for: key).first?.entry.text == latest)
         #expect(saves.withLock { $0 } == beforeFlush + 1)
         #expect(transport.recordedCalls.filter { $0 == "snapshot" }.count == initialSnapshots + 1)
