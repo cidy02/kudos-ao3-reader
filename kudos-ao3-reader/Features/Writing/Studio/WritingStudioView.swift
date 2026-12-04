@@ -268,7 +268,7 @@ struct WritingStudioView: View {
                 statsHistory: statsHistory,
                 isLoadingStats: isLoadingStats,
                 statsError: statsError,
-                recentPostedWorks: Array((profileModel?.works ?? []).prefix(5)),
+                postedWorks: profileModel?.works ?? [],
                 cachedCount: cachedCount,
                 now: now,
                 onTapGoal: { showingGoalSheet = true },
@@ -460,12 +460,8 @@ private extension WritingStudioView {
         case .newAO3Work:
             WritingWorkDestination(workID: nil) { draftsReload += 1 }
         case let .localDocument(target):
-            LocalChapterEditorScreen(
-                workID: target.workID,
-                chapterID: target.chapterID,
-                initialWorkTitle: target.title
-            )
-            .onDisappear { localReload += 1 }
+            LocalChapterEditorScreen(target: target)
+                .onDisappear { localReload += 1 }
         }
     }
 

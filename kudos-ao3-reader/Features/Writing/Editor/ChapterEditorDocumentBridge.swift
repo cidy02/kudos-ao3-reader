@@ -44,6 +44,7 @@ final class ChapterEditorDocumentBridge {
     @ObservationIgnored let store: WritingDocumentStore
 
     private(set) var workID: UUID?
+    private(set) var ao3WorkID: Int?
     private(set) var chapterID: UUID?
     private(set) var activeChapter: WritingChapter?
     private(set) var chapters: [WritingChapter] = []
@@ -136,16 +137,28 @@ final class ChapterEditorDocumentBridge {
         kind: WritingChapterSaveKind = .edit,
         chapterID ownChapterID: UUID? = nil
     ) async -> Bool {
+        await enqueueSave(payload, kind: kind, chapterID: ownChapterID)?.value ?? false
+    }
+
+    /// Reserves the save's place while the screen still owns these fields and this chapter.
+    func enqueueSave(
+        _ payload: ChapterEditorChapterPayload,
+        kind: WritingChapterSaveKind,
+        chapterID ownChapterID: UUID?,
+        bodyCheckpoint: Task<String, Never>? = nil
+    ) -> Task<Bool, Never>? {
         // The chapter this text came from (the screen's own, when it has one): a switch may finish before the
         // save's turn comes.
-        guard let workID, let chapterID = ownChapterID ?? chapterID else { return false }
+        guard let workID, let chapterID = ownChapterID ?? chapterID else { return nil }
         let previous = pendingSaveTask
-        let task = Task { @MainActor [weak self] in
+        let task = Task { @MainActor in
             _ = await previous?.value
-            return await self?.performSave(payload, kind: kind, workID: workID, chapterID: chapterID) ?? false
+            var payload = payload
+            if let bodyCheckpoint { payload.bodyHTML = await bodyCheckpoint.value }
+            return await performSave(payload, kind: kind, workID: workID, chapterID: chapterID)
         }
         pendingSaveTask = task
-        return await task.value
+        return task
     }
 
     /// Saves the active chapter and loads `nextChapterID` in local multi-chapter mode.
@@ -390,6 +403,7 @@ final class ChapterEditorDocumentBridge {
         )
         let counts = ChapterEditorAnnotationCounts.count(loadedAnnotations)
 
+        ao3WorkID = work.ao3WorkID
         chapters = listedChapters
         storyNotes = notes
         storyNoteNames = names

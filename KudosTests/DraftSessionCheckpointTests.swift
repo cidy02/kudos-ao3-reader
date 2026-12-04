@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Kudos
 
@@ -219,5 +220,84 @@ struct DraftSessionCheckpointTests {
         #expect(transport.recordedCalls.contains("freeze"))
         #expect(transport.activateCalls.count == activatesBefore + 1)
         #expect(transport.activateCalls.last == RichEditorActivateArgs(caret: nil, focus: false))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func inactiveFlushWaitsForTheCapturedChaptersCheckpoint() async throws {
+        let (recovery, key, writer) = makeRecoveryStore()
+        defer { try? FileManager.default.removeItem(at: recovery.directory) }
+        let saves = Mutex(0)
+        let root = recovery.directory.appendingPathComponent("documents")
+        let store = WritingDocumentStore(root: root, deviceID: "test") {
+            saves.withLock { $0 += 1 }
+            return Date()
+        }
+        let work = try await store.createWork(title: "Manuscript")
+        let first = try await store.addChapter(workID: work.id, title: "First")
+        let second = try await store.addChapter(workID: work.id, title: "Second")
+        let original = "start"
+        let latest = "<p>Latest body</p>"
+        _ = try await store.saveChapter(workID: work.id, chapter: first, bodyHTML: original)
+        let fields = ChapterEditorChapterPayload(
+            workTitle: work.title, chapterTitle: "Revised first", summary: "New summary",
+            notesBefore: "Opening note", notesAfter: "End note", bodyHTML: original,
+            ao3ChapterID: nil, status: .local
+        )
+        let bridge = ChapterEditorDocumentBridge(store: store)
+        _ = try #require(await bridge.open(
+            target: .local(workID: work.id, chapterID: first.id), initialPayload: fields
+        ))
+
+        let transport = FakeRichTransport()
+        let session = DraftSession(
+            initialText: original, fieldVariant: .content, source: FakeSourceEditor(text: original),
+            recoveryWriter: writer, clock: TestWritingClock(), richTransport: transport
+        )
+        try #require(await session.switchToRich() == .switched)
+        defer { session.teardown() }
+        let initialSnapshots = transport.recordedCalls.filter { $0 == "snapshot" }.count
+        let (started, markStarted) = AsyncStream<Void>.makeStream()
+        let (release, releaseSnapshot) = AsyncStream<Void>.makeStream()
+        defer { releaseSnapshot.finish() }
+        transport.snapshotHandler = { _ in
+            markStarted.yield(())
+            for await _ in release {}
+            return RichEditorSnapshotResult(revision: 1, html: latest, caretOffset: nil, words: 2)
+        }
+        transport.emit(.edited(revision: 1))
+        session.handleSceneInactiveOrBackground()
+        var iterator = started.makeAsyncIterator()
+        let snapshotStarted: Void? = await iterator.next()
+        try #require(snapshotStarted != nil)
+        #expect(session.text == original)
+
+        let beforeFlush = saves.withLock { $0 }
+        let debounce = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
+        var pending: Task<Void, Never>? = debounce
+        let flush = ChapterEditorScreen.flushPendingLocalSave(
+            pending: &pending, payload: fields, chapterID: first.id, session: session, bridge: bridge
+        )
+        let flushed = try #require(flush)
+        #expect(pending == nil)
+        #expect(debounce.isCancelled)
+
+        // The shared bridge can be on another chapter by the time the body is ready to save.
+        _ = try #require(await bridge.open(
+            target: .local(workID: work.id, chapterID: second.id), initialPayload: fields
+        ))
+        releaseSnapshot.finish()
+        #expect(await flushed.value)
+
+        let savedFirst = try await store.loadChapter(workID: work.id, chapterID: first.id)
+        let savedSecond = try await store.loadChapter(workID: work.id, chapterID: second.id)
+        #expect(savedFirst.bodyHTML == latest)
+        #expect(savedFirst.chapter.title == fields.chapterTitle)
+        #expect(savedFirst.chapter.summary == fields.summary)
+        #expect(savedFirst.chapter.notesBefore == fields.notesBefore)
+        #expect(savedFirst.chapter.notesAfter == fields.notesAfter)
+        #expect(savedSecond.chapter == second && savedSecond.bodyHTML.isEmpty)
+        #expect(try recovery.copies(for: key).first?.entry.text == latest)
+        #expect(saves.withLock { $0 } == beforeFlush + 1)
+        #expect(transport.recordedCalls.filter { $0 == "snapshot" }.count == initialSnapshots + 1)
     }
 }

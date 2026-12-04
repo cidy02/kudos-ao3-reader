@@ -328,10 +328,6 @@ extension ChapterEditorScreen {
            documentBridge.workID == workID,
            documentBridge.chapterID == chapterID,
            let active = documentBridge.activeChapter {
-            if let existingWorkID = workID,
-               let loadedWork = try? await documentBridge.store.openWork(existingWorkID) {
-                localWorkAO3ID = loadedWork.ao3WorkID
-            }
             fallbackWordCount = active.wordCount
             if initialWordCount == nil { initialWordCount = active.wordCount }
             if session?.owner == .rich {
@@ -345,7 +341,6 @@ extension ChapterEditorScreen {
             initialPayload: currentPayload()
         )
         if let snapshot {
-            localWorkAO3ID = snapshot.work.ao3WorkID
             fallbackWordCount = snapshot.activeChapter.wordCount
             if initialWordCount == nil {
                 initialWordCount = snapshot.activeChapter.wordCount
@@ -358,6 +353,7 @@ extension ChapterEditorScreen {
     }
 
     func scheduleLocalSave() {
+        guard scenePhase == .active else { return }
         metadataSaveTask?.cancel()
         metadataSaveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
@@ -367,17 +363,30 @@ extension ChapterEditorScreen {
         }
     }
 
-    /// Saves now an edit still waiting out its debounce. Called as the app goes inactive, before a lock's
-    /// privacy cover can take this screen away, which would cancel the wait (T-600 review 4): the body
-    /// is in the session's recovery copy by then, but the title, summary and notes are only saved here.
+    /// Captures fields before the privacy cover or a chapter switch can replace this editor.
     func flushPendingLocalSave() {
-        guard let pending = metadataSaveTask, !pending.isCancelled else { return }
-        pending.cancel()
-        metadataSaveTask = nil
-        // Read the fields and the chapter together, now: a chapter switch finishing before the task runs must not
-        // pair this chapter's id with the next chapter's fields (T-600 review 5).
-        let payload = currentPayload(), chapterID = ownChapterID
-        Task { _ = await documentBridge.save(payload, kind: .edit, chapterID: chapterID) }
+        var pending = metadataSaveTask
+        Self.flushPendingLocalSave(
+            pending: &pending, payload: currentPayload(), chapterID: ownChapterID,
+            session: session, bridge: documentBridge
+        )
+        metadataSaveTask = pending
+    }
+
+    @discardableResult
+    static func flushPendingLocalSave(
+        pending: inout Task<Void, Never>?,
+        payload: ChapterEditorChapterPayload,
+        chapterID: UUID?,
+        session: DraftSession?,
+        bridge: ChapterEditorDocumentBridge
+    ) -> Task<Bool, Never>? {
+        guard pending?.isCancelled == false || session != nil else { return nil }
+        pending?.cancel()
+        pending = nil
+        return bridge.enqueueSave(
+            payload, kind: .edit, chapterID: chapterID, bodyCheckpoint: session?.checkpointForInactiveSave()
+        )
     }
 
     @discardableResult

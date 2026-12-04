@@ -7,6 +7,7 @@ struct LocalChapterEditorScreen: View {
     let initialWorkID: UUID?
     let initialChapterID: UUID?
     let initialWorkTitle: String
+    private let ratedAO3WorkID: Int?
     /// The linked AO3 work's rating when the opening screen has it; nil is "not known here".
     let workRating: String?
     let store: WritingDocumentStore
@@ -26,47 +27,39 @@ struct LocalChapterEditorScreen: View {
         workID: UUID? = nil,
         chapterID: UUID? = nil,
         initialWorkTitle: String = "",
+        ratedAO3WorkID: Int? = nil,
         workRating: String? = nil,
         store: WritingDocumentStore = WritingDocumentStore(root: WritingDocumentStore.defaultRoot)
     ) {
         self.initialWorkID = workID
         self.initialChapterID = chapterID
         self.initialWorkTitle = initialWorkTitle
+        self.ratedAO3WorkID = ratedAO3WorkID
         self.workRating = workRating
         self.store = store
         _bridge = State(initialValue: ChapterEditorDocumentBridge(store: store))
         _workTitle = State(initialValue: initialWorkTitle)
     }
 
+    init(
+        target: StudioLocalDocumentTarget,
+        store: WritingDocumentStore = WritingDocumentStore(root: WritingDocumentStore.defaultRoot)
+    ) {
+        self.init(
+            workID: target.workID,
+            chapterID: target.chapterID,
+            initialWorkTitle: target.title,
+            ratedAO3WorkID: target.ao3WorkID,
+            workRating: target.workRating,
+            store: store
+        )
+    }
+
     var body: some View {
         Group {
             if isLoaded, let workID = bridge.workID, let chapterID = activeChapterID {
-                ChapterEditorScreen(
-                    workTitle: workTitle,
-                    chapterNumber: chapterNumber,
-                    chapterTitle: $chapterTitle,
-                    summary: $summary,
-                    notesBefore: $notesBefore,
-                    notesAfter: $notesAfter,
-                    content: $content,
-                    account: "local",
-                    recoveryTarget: "local:\(workID.uuidString):chapter:\(chapterID.uuidString)",
-                    ao3Actions: nil,
-                    manuscriptRating: workRating,
-                    localDocumentTarget: .local(workID: workID, chapterID: chapterID),
-                    documentStore: store,
-                    documentBridge: bridge,
-                    onSwitchLocalChapter: { nextID in
-                        Task { await switchToChapter(nextID) }
-                    },
-                    onNewLocalChapter: {
-                        Task { await createNewChapter() }
-                    },
-                    onDeleteLocalChapter: {
-                        Task { await deleteCurrentChapter() }
-                    }
-                )
-                .id(chapterID)
+                loadedEditor(using: bridge, workID: workID, chapterID: chapterID)
+                    .id(chapterID)
             } else if let error = bridge.lastError {
                 ContentUnavailableView(
                     "Couldn't Open Document",
@@ -81,20 +74,7 @@ struct LocalChapterEditorScreen: View {
         }
         .task {
             guard !isLoaded else { return }
-            let payload = ChapterEditorChapterPayload(
-                workTitle: initialWorkTitle,
-                chapterTitle: "",
-                summary: "",
-                notesBefore: "",
-                notesAfter: "",
-                bodyHTML: "",
-                ao3ChapterID: nil,
-                status: .local
-            )
-            if let snapshot = await bridge.open(
-                target: .local(workID: initialWorkID, chapterID: initialChapterID),
-                initialPayload: payload
-            ) {
+            if let snapshot = await openDocument(using: bridge) {
                 workTitle = snapshot.work.title
                 applyLoadedDocument(
                     WritingChapterDocument(
@@ -105,6 +85,60 @@ struct LocalChapterEditorScreen: View {
                 isLoaded = true
             }
         }
+    }
+
+    func openDocument(using bridge: ChapterEditorDocumentBridge) async -> ChapterEditorDocumentSnapshot? {
+        let payload = ChapterEditorChapterPayload(
+            workTitle: initialWorkTitle,
+            chapterTitle: "",
+            summary: "",
+            notesBefore: "",
+            notesAfter: "",
+            bodyHTML: "",
+            ao3ChapterID: nil,
+            status: .local
+        )
+        return await bridge.open(
+            target: .local(workID: initialWorkID, chapterID: initialChapterID),
+            initialPayload: payload
+        )
+    }
+
+    func loadedEditor(using bridge: ChapterEditorDocumentBridge, workID: UUID, chapterID: UUID) -> ChapterEditorScreen {
+        // A rating carried by Overview is valid only for the linked work it matched.
+        let rating = ratedAO3WorkID == nil || ratedAO3WorkID == bridge.ao3WorkID ? workRating : nil
+        let chapterContent = Binding(
+            get: { content },
+            set: { value in
+                // Recovery can finish after the former chapter's editor has been replaced.
+                guard activeChapterID == chapterID else { return }
+                content = value
+            }
+        )
+        return ChapterEditorScreen(
+            workTitle: workTitle,
+            chapterNumber: chapterNumber,
+            chapterTitle: $chapterTitle,
+            summary: $summary,
+            notesBefore: $notesBefore,
+            notesAfter: $notesAfter,
+            content: chapterContent,
+            account: "local",
+            recoveryTarget: "local:\(workID.uuidString):chapter:\(chapterID.uuidString)",
+            manuscriptRating: rating,
+            localDocumentTarget: .local(workID: workID, chapterID: chapterID),
+            documentStore: store,
+            documentBridge: bridge,
+            onSwitchLocalChapter: { nextID in
+                Task { await switchToChapter(nextID) }
+            },
+            onNewLocalChapter: {
+                Task { await createNewChapter() }
+            },
+            onDeleteLocalChapter: {
+                Task { await deleteCurrentChapter() }
+            }
+        )
     }
 
     private func currentPayload() -> ChapterEditorChapterPayload {
