@@ -59,16 +59,36 @@ enum ReaderEndOfWorkFacts {
         }
     }
 
-    /// Calendar days this work was read on, from its `ReadingSession` rows. Today counts: the
-    /// reader is at the end now, and the open session may not be saved yet.
-    static func readingDayCount(sessionStarts: [Date], now: Date, calendar: Calendar) -> Int {
-        Set((sessionStarts + [now]).map { calendar.startOfDay(for: $0) }).count
+    /// What the end card says about the reading, read once on arrival at the end (never while
+    /// the card renders): logged time, and the reading days it spans ("over 3 evenings").
+    struct ReadingLog: Equatable {
+        var durationSeconds: Double = 0
+        var readingDays = 0
     }
 
-    static func readingDayCount(of workID: UUID, in context: ModelContext, now: Date = Date()) -> Int {
+    static func readingLog(
+        of workID: UUID, in context: ModelContext, now: Date = Date(), calendar: Calendar = .current
+    ) -> ReadingLog {
+        ReadingLog(
+            durationSeconds: ReadingLogService.currentTotalDuration(of: workID, in: context, now: now),
+            readingDays: readingDayCount(of: workID, in: context, now: now, calendar: calendar)
+        )
+    }
+
+    /// Reading days as Habits counts them: each sitting's 4:00-to-4:00 day in the zone it was
+    /// read in (`ReadingInsights.readingDay`). The open sitting has no row yet; its day counts
+    /// once the reading log would keep it, so a quick reopen at the end adds no evening.
+    static func readingDayCount(
+        of workID: UUID, in context: ModelContext, now: Date = Date(), calendar: Calendar = .current
+    ) -> Int {
         let descriptor = FetchDescriptor<ReadingSession>(predicate: #Predicate { $0.workID == workID })
-        let starts = ((try? context.fetch(descriptor)) ?? []).map(\.startedAt)
-        return readingDayCount(sessionStarts: starts, now: now, calendar: .current)
+        var days = Set(((try? context.fetch(descriptor)) ?? []).map {
+            ReadingInsights.readingDay(for: $0, calendar: calendar)
+        })
+        if let open = ReadingLogService.openSittingReadingDay(of: workID, now: now, calendar: calendar) {
+            days.insert(open)
+        }
+        return days.count
     }
 
     /// Reading time estimate for a work: "about 50 min" or "about 1 h 20 min".

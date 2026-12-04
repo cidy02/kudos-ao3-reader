@@ -9,10 +9,9 @@ import SwiftUI
 struct ReaderEndCard: View {
     let title: String
     var isComplete: Bool = true
-    /// Logged reading time, computed once by the reader on arrival (never fetched in `body`).
-    var durationSeconds: Double = 0
-    /// Days the work was read on ("over 3 evenings"), counted with the duration.
-    var readingDays: Int = 0
+    /// Logged reading time and the days it spans, read once by the reader on arrival (never
+    /// fetched in `body`). No default: a reader that forgot it would silently lose the subtitle.
+    let log: ReaderEndOfWorkFacts.ReadingLog
     var isFinished: Bool = false
     /// Kudos and Comment exist only for a work that has an AO3 page.
     var showsAO3Actions: Bool = true
@@ -84,6 +83,13 @@ struct ReaderEndCard: View {
 
     // MARK: - Header
 
+    /// "Read in 1 h 20 min over 3 evenings · moved to Finished", or nil when there is nothing to say.
+    var subtitle: String? {
+        ReaderEndOfWorkFacts.subtitle(
+            durationSeconds: log.durationSeconds, isFinished: isFinished, readingDays: log.readingDays
+        )
+    }
+
     private var headerBlock: some View {
         VStack(alignment: .center, spacing: 4) {
             Text(ReaderEndOfWorkFacts.heading(isComplete: isComplete, copyBehind: copyBehind))
@@ -105,11 +111,7 @@ struct ReaderEndCard: View {
                     .multilineTextAlignment(.center)
             }
 
-            if let subtitle = ReaderEndOfWorkFacts.subtitle(
-                durationSeconds: durationSeconds,
-                isFinished: isFinished,
-                readingDays: readingDays
-            ) {
+            if let subtitle {
                 Text(subtitle)
                     .font(.footnote)
                     .foregroundStyle(.secondaryInk)

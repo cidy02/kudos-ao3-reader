@@ -242,10 +242,9 @@ struct ReadiumReaderView: View {
     }
     /// UIKit peel surface — interactive samples never touch SwiftUI state.
     @State private var dismissSurface = ReaderDismissDragSurface()
-    /// Logged reading time for the end card, read once on arrival at the end
+    /// Logged reading time and reading days for the end card, read once on arrival at the end
     /// (never fetched while the card renders).
-    @State private var endCardDuration: Double = 0
-    @State private var endCardReadingDays = 0
+    @State private var endCardLog = ReaderEndOfWorkFacts.ReadingLog()
     /// Chapter whose number the Comments sheet should open on (the in-chapter end card's link),
     /// instead of the leading resource's chapter.
     @State private var commentsChapterOverride: Int?
@@ -424,8 +423,7 @@ struct ReadiumReaderView: View {
             }
             .onChange(of: book.isAtPublicationEnd) { _, atEnd in
                 if atEnd {
-                    endCardDuration = ReadingLogService.currentTotalDuration(of: work.id, in: modelContext)
-                    endCardReadingDays = ReaderEndOfWorkFacts.readingDayCount(of: work.id, in: modelContext)
+                    endCardLog = ReaderEndOfWorkFacts.readingLog(of: work.id, in: modelContext)
                 }
             }
             .onChange(of: showingComments) { _, showing in
@@ -1585,8 +1583,7 @@ struct ReadiumReaderView: View {
         return ReaderEndCard(
             title: work.title,
             isComplete: work.isComplete,
-            durationSeconds: endCardDuration,
-            readingDays: endCardReadingDays,
+            log: endCardLog,
             isFinished: work.isFinished,
             showsAO3Actions: ao3WorkID != nil,
             kudosGiven: work.hasGivenKudos,
