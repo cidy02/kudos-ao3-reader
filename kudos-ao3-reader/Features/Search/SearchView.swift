@@ -187,13 +187,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     private var filterPanelPresented: Binding<Bool> {
         guard isFiltersDocked else { return router.isShowing(.searchFilters) }
-        return Binding(
-            get: { showsDockedFilters },
-            set: { showing in
-                if showing && !showsDockedFilters { dockedDraftFilters = filters }
-                showsDockedFilters = showing
-            }
-        )
+        return Binding(get: { showsDockedFilters }, set: { showing in
+            if showing && !showsDockedFilters { dockedDraftFilters = filters }
+            showsDockedFilters = showing
+        })
     }
 
     /// Trailing inset keeping Search's leading pane clear of the fold both while Filters
