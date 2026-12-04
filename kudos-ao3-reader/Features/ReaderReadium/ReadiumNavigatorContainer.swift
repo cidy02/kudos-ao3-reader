@@ -59,6 +59,10 @@ struct ReadiumNavigatorContainer: UIViewControllerRepresentable {
         return host
     }
 
+    static func dismantleUIViewController(_ host: ReaderHighlightHostController, coordinator: Coordinator) {
+        host.releaseNavigator()
+    }
+
     func updateUIViewController(_ host: ReaderHighlightHostController, context: Context) {
         host.onHighlight = onHighlight
         host.onAddNote = onAddNote

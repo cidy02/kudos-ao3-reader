@@ -272,6 +272,15 @@ final class ReaderDismissPeelContainerController<Content: View>: UIViewControlle
         }
     }
 
+    /// SwiftUI has dismantled the reader: take the SwiftUI child out of the window now, not when
+    /// the container's view leaves it a frame later. Left in, its graph went on laying out after a
+    /// privacy relock, rebuilt the navigator's host twice and drew a stale one back in (T-627).
+    func detachHost() {
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+    }
+
     func update(content: Content) {
         // During an interactive peel / fly-off, skip rootView churn so chrome
         // doesn't rebuild mid-gesture (transform still lives on `view`).
@@ -313,6 +322,12 @@ struct ReaderDismissPeelHost<Content: View>: UIViewControllerRepresentable {
             reduceMotion: reduceMotion,
             onGeometryChange: onGeometryChange
         )
+    }
+
+    static func dismantleUIViewController(
+        _ container: ReaderDismissPeelContainerController<Content>, coordinator: Void
+    ) {
+        container.detachHost()
     }
 
     func updateUIViewController(
