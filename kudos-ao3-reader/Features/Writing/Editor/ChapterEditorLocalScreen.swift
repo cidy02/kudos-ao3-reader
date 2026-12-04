@@ -107,14 +107,6 @@ struct LocalChapterEditorScreen: View {
     func loadedEditor(using bridge: ChapterEditorDocumentBridge, workID: UUID, chapterID: UUID) -> ChapterEditorScreen {
         // A rating carried by Overview is valid only for the linked work it matched.
         let rating = ratedAO3WorkID == nil || ratedAO3WorkID == bridge.ao3WorkID ? workRating : nil
-        let chapterContent = Binding(
-            get: { content },
-            set: { value in
-                // Recovery can finish after the former chapter's editor has been replaced.
-                guard activeChapterID == chapterID else { return }
-                content = value
-            }
-        )
         return ChapterEditorScreen(
             workTitle: workTitle,
             chapterNumber: chapterNumber,
@@ -122,7 +114,7 @@ struct LocalChapterEditorScreen: View {
             summary: $summary,
             notesBefore: $notesBefore,
             notesAfter: $notesAfter,
-            content: chapterContent,
+            content: Self.chapterContent(for: chapterID, activeChapterID: $activeChapterID, content: $content),
             account: "local",
             recoveryTarget: "local:\(workID.uuidString):chapter:\(chapterID.uuidString)",
             manuscriptRating: rating,
@@ -141,27 +133,27 @@ struct LocalChapterEditorScreen: View {
         )
     }
 
-    private func currentPayload() -> ChapterEditorChapterPayload {
-        ChapterEditorChapterPayload(
-            workTitle: workTitle,
-            chapterTitle: chapterTitle,
-            summary: summary,
-            notesBefore: notesBefore,
-            notesAfter: notesAfter,
-            bodyHTML: content,
-            ao3ChapterID: nil,
-            status: .local
+    static func chapterContent(
+        for chapterID: UUID, activeChapterID: Binding<UUID?>, content: Binding<String>
+    ) -> Binding<String> {
+        Binding(
+            get: { content.wrappedValue },
+            set: { value in
+                // Recovery can finish after the former chapter's editor has been replaced.
+                guard activeChapterID.wrappedValue == chapterID else { return }
+                content.wrappedValue = value
+            }
         )
     }
 
     private func switchToChapter(_ nextID: UUID) async {
-        if let loaded = await bridge.switchChapter(to: nextID, savingCurrent: currentPayload()) {
+        if let loaded = await bridge.switchChapter(to: nextID) {
             applyLoadedDocument(loaded)
         }
     }
 
     private func createNewChapter() async {
-        if let loaded = await bridge.addChapter(savingCurrent: currentPayload()) {
+        if let loaded = await bridge.addChapter() {
             applyLoadedDocument(loaded)
         }
     }

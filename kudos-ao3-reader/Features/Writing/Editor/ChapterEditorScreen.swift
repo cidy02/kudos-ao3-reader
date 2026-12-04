@@ -52,8 +52,10 @@ struct ChapterEditorScreen: View {
     private var privacyTarget: WorkPrivacyTarget { privacyTarget(in: privacyContext) }
 
     func privacyTarget(in context: ModelContext) -> WorkPrivacyTarget {
-        // A linked editor uses the same undetermined-rating cover as other AO3 presentations.
-        .ao3Work(id: resolvedAO3WorkID, rating: ao3Actions?.workRating ?? manuscriptRating ?? "", in: context)
+        if let ao3Actions {
+            return .ao3Work(id: resolvedAO3WorkID, rating: ao3Actions.workRating, in: context)
+        }
+        return .ownManuscript(ao3ID: resolvedAO3WorkID, rating: manuscriptRating, in: context)
     }
     var mayActOnWork: Bool { privacy.allows(privacyTarget) }
 
@@ -252,7 +254,9 @@ struct ChapterEditorScreen: View {
         .onChange(of: notesBefore) { _, _ in scheduleLocalSave() }
         .onChange(of: notesAfter) { _, _ in scheduleLocalSave() }
         .onChange(of: scenePhase) { previous, phase in
-            if previous == .active, phase != .active { flushPendingLocalSave() }
+            Self.handleLocalSaveScenePhaseChange(
+                from: previous, to: phase, flush: flushPendingLocalSave, schedule: scheduleLocalSave
+            )
         }
         .sprintHost(sprintController, words: currentWordCount, workID: documentBridge.workID, isClosing: isClosing)
         .writingDayLogHost(words: currentWordCount, isReady: initialWordCount != nil, sessionKey: recoveryTarget)

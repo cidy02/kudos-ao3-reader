@@ -82,6 +82,10 @@ extension DraftSession {
     /// Gives the manuscript save the same body as recovery, even if a Rich Text snapshot is already in flight.
     func checkpointForInactiveSave() -> Task<String, Never> {
         handleSceneInactiveOrBackground()
+        return bodyAfterPendingCheckpoint()
+    }
+
+    func bodyAfterPendingCheckpoint() -> Task<String, Never> {
         let checkpoint = pendingRecoveryWrite?.task
         return Task {
             await checkpoint?.value

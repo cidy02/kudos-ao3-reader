@@ -258,33 +258,11 @@ struct WritingStudioView: View {
     private var sectionBody: some View {
         switch selectedSection {
         case .overview:
-            StudioOverviewView(
-                daySnapshot: daySnapshot,
-                localDocuments: localDocuments,
+            overviewSection(
+                profileWorks: profileModel?.works ?? [],
+                documents: localDocuments,
                 drafts: drafts,
-                isLoadingDrafts: isLoadingDrafts,
-                draftsError: draftsError,
-                stats: stats,
-                statsHistory: statsHistory,
-                isLoadingStats: isLoadingStats,
-                statsError: statsError,
-                postedWorks: profileModel?.works ?? [],
-                cachedCount: cachedCount,
-                now: now,
-                onTapGoal: { showingGoalSheet = true },
-                onStartNewDocument: startNewLocalDocument,
-                onOpenLocalDocument: { path.append(ShellDestination.localDocument($0)) },
-                onOpenAO3Draft: { editingWorkID = $0 },
-                onOpenAO3Work: { path.append($0) },
-                onSelectSection: { selectedSectionRaw = $0.rawValue },
-                onOpenRequests: { path.append(ShellDestination.requests) },
-                onOpenSeries: { path.append(WritingRoute.series) },
-                onOpenCollections: { path.append(WritingRoute.collectionsAndChallenges) },
-                onOpenGifts: { path.append(ShellDestination.gifts) },
-                onRetryDrafts: { draftsReload += 1 },
-                onRetryStats: { statsReload += 1 },
-                onSignIn: { showingLogin = true },
-                onRefresh: refreshAll
+                onOpenLocalDocument: { path.append(ShellDestination.localDocument($0)) }
             )
 
         case .documents:
@@ -312,6 +290,42 @@ struct WritingStudioView: View {
                 )
             }
         }
+    }
+
+    func overviewSection(
+        profileWorks: [AO3WorkSummary],
+        documents: [StudioLocalDocumentSummary],
+        drafts: AO3DraftsPage?,
+        onOpenLocalDocument: @escaping (StudioLocalDocumentTarget) -> Void
+    ) -> StudioOverviewView {
+        StudioOverviewView(
+            daySnapshot: daySnapshot,
+            localDocuments: documents,
+            drafts: drafts,
+            isLoadingDrafts: isLoadingDrafts,
+            draftsError: draftsError,
+            stats: stats,
+            statsHistory: statsHistory,
+            isLoadingStats: isLoadingStats,
+            statsError: statsError,
+            postedWorks: profileWorks,
+            cachedCount: cachedCount,
+            now: now,
+            onTapGoal: { showingGoalSheet = true },
+            onStartNewDocument: startNewLocalDocument,
+            onOpenLocalDocument: onOpenLocalDocument,
+            onOpenAO3Draft: { editingWorkID = $0 },
+            onOpenAO3Work: { path.append($0) },
+            onSelectSection: { selectedSectionRaw = $0.rawValue },
+            onOpenRequests: { path.append(ShellDestination.requests) },
+            onOpenSeries: { path.append(WritingRoute.series) },
+            onOpenCollections: { path.append(WritingRoute.collectionsAndChallenges) },
+            onOpenGifts: { path.append(ShellDestination.gifts) },
+            onRetryDrafts: { draftsReload += 1 },
+            onRetryStats: { statsReload += 1 },
+            onSignIn: { showingLogin = true },
+            onRefresh: refreshAll
+        )
     }
 
     // MARK: - Toolbar
