@@ -19,6 +19,8 @@ nonisolated struct ReaderHostRegions: Equatable, Sendable {
     var barStatusBottom: CGFloat = 0
     /// The screen's fold, active or not: a flat-open Duo still has one.
     var fold: CGRect?
+    /// Hardware top clearance on a standard iPhone. Nil on iPad and Duo.
+    var phoneCutoutTop: CGFloat?
 
     /// Keeps the last status-block bottom while the status bar is hidden, so the
     /// rail does not jump as it fades. A new size or bar edge starts afresh.
@@ -73,6 +75,7 @@ struct ReaderPageBoxGeometry: Equatable {
     var verticalBarExtent: CGFloat = 0
     /// The widest top status-bar inset observed in `.foldTopBar` (Duo upright).
     var foldTopBarTopExtent: CGFloat = 0
+    var phoneCutoutTop: CGFloat = 0
 
     /// What the page keeps clear on the vertical bar's edge: the Duo's 84 pt
     /// vertical-bar column (`8 + 64 + 12`, `Duo-Open-Reader`). The system's own
@@ -88,6 +91,7 @@ struct ReaderPageBoxGeometry: Equatable {
     /// when only an extent cache learned a value that already matched `safeInsets`.
     func hasLayoutChange(comparedTo other: Self) -> Bool {
         size != other.size || safeInsets != other.safeInsets || verticalBar != other.verticalBar
+            || phoneCutoutTop != other.phoneCutoutTop
     }
 
     func horizontalInsets(in direction: LayoutDirection) -> EdgeInsets {
@@ -99,7 +103,7 @@ struct ReaderPageBoxGeometry: Equatable {
 
     func updating(
         size: CGSize, safeInsets: UIEdgeInsets, verticalBar: ReaderVerticalBar = .none,
-        isFoldTopBar: Bool = false, preserveStatusBarTop: Bool
+        isFoldTopBar: Bool = false, preserveStatusBarTop: Bool, phoneCutoutTop: CGFloat = 0
     ) -> Self {
         guard size.width.isFinite, size.height.isFinite,
               size.width > 1, size.height > 1 else { return self }
@@ -107,7 +111,7 @@ struct ReaderPageBoxGeometry: Equatable {
             || abs(size.height - self.size.height) > 1
             || verticalBar != self.verticalBar
         var safe = UIEdgeInsets(
-            top: max(0, safeInsets.top), left: max(0, safeInsets.left),
+            top: max(0, safeInsets.top, phoneCutoutTop), left: max(0, safeInsets.left),
             bottom: max(0, safeInsets.bottom), right: max(0, safeInsets.right)
         )
         // The vertical bar's edge: at least the bar column and the widest bar seen so far
@@ -141,11 +145,12 @@ struct ReaderPageBoxGeometry: Equatable {
             safe.top = self.safeInsets.top
         }
         let insetsChanged = otherInsetsChanged || abs(safe.top - self.safeInsets.top) > 1
-        guard sizeChanged || insetsChanged || extent != verticalBarExtent || topExtent != foldTopBarTopExtent
+        guard sizeChanged || insetsChanged || self.phoneCutoutTop != phoneCutoutTop
+            || extent != verticalBarExtent || topExtent != foldTopBarTopExtent
         else { return self }
         return Self(
             size: size, safeInsets: safe, verticalBar: verticalBar,
-            verticalBarExtent: extent, foldTopBarTopExtent: topExtent
+            verticalBarExtent: extent, foldTopBarTopExtent: topExtent, phoneCutoutTop: phoneCutoutTop
         )
     }
 }

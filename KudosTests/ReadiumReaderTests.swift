@@ -712,6 +712,43 @@ struct ReadiumReaderTests {
         #expect(book.pageBoxRemeasureTask == nil)
     }
 
+    @Test func aHiddenStatusBarStillLeavesTheCutoutOutsideTheReaderViewport() {
+        let book = ReadiumBook()
+        defer { book.cancelPageBoxRemeasure() }
+        let portrait = CGSize(width: 402, height: 874)
+        let cutout: CGFloat = 62
+        let hiddenStatus = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 0)
+        #expect(book.chromeHidden)
+        book.updatePageBoxGeometry(size: portrait, safeInsets: hiddenStatus, regions: .init(phoneCutoutTop: cutout))
+        #expect(book.pageBoxChromeSafeTop == cutout)
+        #expect(book.pageBoxCutoutTop == cutout)
+
+        book.updatePageBoxGeometry(
+            size: CGSize(width: portrait.height, height: portrait.width),
+            safeInsets: UIEdgeInsets(top: 0, left: cutout, bottom: 21, right: cutout),
+            regions: .init(phoneCutoutTop: 0)
+        )
+        #expect(book.pageBoxChromeSafeTop == 0)
+        #expect(book.pageBoxCutoutTop == 0)
+        #expect(book.pageBoxGeometry.safeInsets.left == cutout)
+
+        book.updatePageBoxGeometry(size: portrait, safeInsets: hiddenStatus, regions: .init(phoneCutoutTop: cutout))
+        #expect(book.pageBoxChromeSafeTop == cutout)
+    }
+
+    @Test func theTemporaryOpeningStatusBarDoesNotInsetAnIPhoneWithoutACutout() {
+        let book = ReadiumBook()
+        defer { book.cancelPageBoxRemeasure() }
+        let size = CGSize(width: 375, height: 667)
+        book.updatePageBoxGeometry(
+            size: size, safeInsets: UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0),
+            regions: .init(phoneCutoutTop: 0)
+        )
+        book.updatePageBoxGeometry(size: size, safeInsets: .zero, regions: .init(phoneCutoutTop: 0))
+        #expect(book.pageBoxGeometry.safeInsets == .zero)
+        #expect(book.pageBoxCutoutTop == 0)
+    }
+
     @Test func startupInsetSettlingDoesNotSwallowOrdinaryPageTurns() async throws {
         let book = ReadiumBook()
         let source = GeometryTestNavigator()
