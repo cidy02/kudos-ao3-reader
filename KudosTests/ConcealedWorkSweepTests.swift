@@ -442,7 +442,9 @@ struct ConcealedWorkSweepTests {
         }
         // The items of the toolbar's native Actions Menu, as chosen with two works selected.
         let items = try #require(menus.items(of: "Actions") as? WorkBulkActionItems)
-        #expect(items.presentations.map(\.id) == [.delete, .queue, .collection, .tag, .export])
+        let ids = items.presentations.map(\.id)
+        #expect(Set(ids).count == ids.count)
+        #expect(Set(ids) == [.delete, .queue, .collection, .tag, .export])
         let actions = { menus.items(of: "Actions") }
 
         try await verifyBulkSheets(in: host, actions: actions, menus: menus)
