@@ -1442,7 +1442,10 @@ struct ReadiumReaderView: View {
             settings: duoGroupItems.first { $0.id == ReaderChromeTopBar.settingsID },
             showsActions: chromeVisible,
             onClose: dismissReader,
-            more: duoMoreMenu(buttonSize: ReaderChromeTopBar.actionButtonSize)
+            more: phoneChrome.more(
+                pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
+                accentColor: themeManager.effectiveTint, openWorkDetails: { showingWorkDetail = true }
+            )
         )
         // Peel host zeroes SwiftUI safe regions — pad from the same frozen
         // window safe area the page box uses. Nothing more: a navigation bar's
@@ -1505,7 +1508,7 @@ struct ReadiumReaderView: View {
     /// `left` / `right` are physical insets from the host's edges.
     @ViewBuilder
     private func bottomChromeLayer(left: CGFloat, right: CGFloat) -> some View {
-        let atEnd = book.isAtPublicationEnd
+        let atEnd = chromeLayout == .standard ? phoneChrome == .end : book.isAtPublicationEnd
         VStack(spacing: 10) {
             highlightColorBar
             // Every glass/material chrome surface stays mounted while its mode
@@ -1785,7 +1788,7 @@ struct ReadiumReaderView: View {
             scrubOrigin: sliderScrubOrigin,
             scrubValuesEmphasized: scrubValuesEmphasized,
             compact: compactPositionBar(summary),
-            actions: chromeLayout == .standard ? ReaderPositionCardActions(duoGroupItems) : nil,
+            actions: chromeLayout == .standard ? phoneChrome.cardActions(duoGroupItems) : nil,
             animatesNumericChanges: !suppressCardNumericAnimation,
             onEditingChanged: handleSliderEditingChanged
         )
@@ -2614,10 +2617,6 @@ extension ReadiumReaderView {
                 router.panel = .readerFind
             }
         ]
-        // The iPhone's top bar has no title pill since T-627: Work Details is a row here.
-        if chromeLayout == .standard {
-            pills.append(ReaderChromeTopBar.workDetailsPill { showingWorkDetail = true })
-        }
         if ao3WorkID != nil {
             pills.append(ReaderFanMenuPill(
                 id: "comments", title: "Comments", systemImage: "bubble.left.and.bubble.right"
@@ -2747,6 +2746,11 @@ extension ReadiumReaderView {
     /// The compact bar's title row, on every layout since T-627 (`iPhone-Reader`).
     private func compactPositionBar(_ summary: ReaderPositionSummary) -> ReaderPositionCardCompact {
         ReaderPositionCardCompact(title: work.title, chapter: summary.chapterShortLabel)
+    }
+
+    /// The iPhone chrome's state (T-627): opening pill, position bar or end card, and what More holds.
+    private var phoneChrome: ReaderPhoneChrome {
+        .resolve(hasPresentedFirstPage: book.hasPresentedFirstPage, isAtPublicationEnd: book.isAtPublicationEnd)
     }
 
     /// Close and the bottom pill, which on the iPhone also stay up while the book opens.

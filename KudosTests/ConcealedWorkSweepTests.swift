@@ -271,7 +271,7 @@ private struct UILabelProbe: UIViewRepresentable {
     func updateUIView(_ label: UILabel, context: Context) {}
 }
 
-private struct SweepSurface {
+struct SweepSurface {
     var accessibility: Set<String> = []
     var labels: Set<String> = []
     var paint: Set<String> = []
@@ -387,7 +387,7 @@ private struct SweepSurface {
 }
 
 @MainActor
-private final class SweepWindow {
+final class SweepWindow {
     private let window: UIWindow
     private weak var previousKeyWindow: UIWindow?
     private let animationsWereEnabled: Bool

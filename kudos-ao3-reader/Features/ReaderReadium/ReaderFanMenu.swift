@@ -46,10 +46,13 @@ struct ReaderFanMenu: View {
     /// The app control colour (`ThemeManager.effectiveTint`), kept independent
     /// of the work, fandom, queue, and reader paper colours.
     let accentColor: Color
-    /// Set when the button sits in the Duo action group (rail or top bar) at this
-    /// size: the group already holds Contents, Themes & Settings, Bookmark and Read
-    /// Aloud, so the menu drops them, and the button takes the group's glass.
+    /// Set when the button sits in an action group (the Duo rail or top bar, the iPhone's
+    /// capsule) at this size: the menu drops what the bars show (`groupShows`), and the
+    /// button takes the group's glass.
     var groupButtonSize: CGSize?
+    /// The group items the bars beside this button show. The Duo bars hold all four; the
+    /// iPhone's depend on its state (`ReaderPhoneChrome.barItemIDs`).
+    var groupShows: Set<String> = ReaderFanMenu.groupItemIDs
 
     /// Items the Duo action group shows itself (T-562a, Duo boards).
     static let groupItemIDs: Set<String> = ["contents", "settings", "bookmark", "readAloud"]
@@ -69,9 +72,10 @@ struct ReaderFanMenu: View {
     static func resolvedItems(
         pills: [ReaderFanMenuPill],
         roundActions: [ReaderFanRoundAction],
-        inGroup: Bool
+        inGroup: Bool,
+        groupShows: Set<String> = groupItemIDs
     ) -> ResolvedItems {
-        let shown: (String) -> Bool = { !inGroup || !Self.groupItemIDs.contains($0) }
+        let shown: (String) -> Bool = { !inGroup || !groupShows.contains($0) }
         let readAloudEntry = roundActions.first { $0.id == "readAloud" }
         return ResolvedItems(
             find: pills.first { $0.id == "find" },
@@ -90,10 +94,15 @@ struct ReaderFanMenu: View {
         )
     }
 
-    var body: some View {
-        let resolved = Self.resolvedItems(
-            pills: pills, roundActions: roundActions, inGroup: groupButtonSize != nil
+    /// What `body` shows.
+    var resolved: ResolvedItems {
+        Self.resolvedItems(
+            pills: pills, roundActions: roundActions, inGroup: groupButtonSize != nil, groupShows: groupShows
         )
+    }
+
+    var body: some View {
+        let resolved = self.resolved
         Menu {
             MenuTopRow {
                 if let find = resolved.find {

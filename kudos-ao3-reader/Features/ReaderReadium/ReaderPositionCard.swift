@@ -54,7 +54,8 @@ struct ReaderPositionCard: View {
     let onEditingChanged: (Bool) -> Void
     /// Non-nil draws the compact bar instead of the three-line card.
     let compact: ReaderPositionCardCompact?
-    /// The compact bar's buttons beside the slider (iPhone only).
+    /// The compact bar's buttons beside the slider (iPhone only). No default, so the reader
+    /// cannot drop them by leaving the argument out.
     let actions: ReaderPositionCardActions?
     /// Disabled on a committed turn that will hide the controls, so the page digit
     /// and remaining time update in lockstep with the slider before the fade.
@@ -71,7 +72,7 @@ struct ReaderPositionCard: View {
         scrubOrigin: Double? = nil,
         scrubValuesEmphasized: Bool = false,
         compact: ReaderPositionCardCompact? = nil,
-        actions: ReaderPositionCardActions? = nil,
+        actions: ReaderPositionCardActions?,
         animatesNumericChanges: Bool = true,
         onEditingChanged: @escaping (Bool) -> Void
     ) {

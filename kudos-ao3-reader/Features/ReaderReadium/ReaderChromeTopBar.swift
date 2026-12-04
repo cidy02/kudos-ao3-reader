@@ -96,4 +96,47 @@ struct ReaderChromeTopBar: View {
         chromeVisible || (isOpening && !isFailed)
     }
 }
+
+/// The iPhone reader's chrome in each state (T-627). The reader builds its bottom pill, the
+/// position bar's buttons and More from this, so whatever the bars leave out is in More.
+enum ReaderPhoneChrome: Equatable {
+    /// Close and the work's title over an empty track (`States-Loading`).
+    case opening
+    /// Aa and More above; Contents, Bookmark and Read Aloud beside the slider.
+    case reading
+    /// Aa and More above; the end card in place of the position bar, so More takes back
+    /// Contents, Bookmark and Read Aloud.
+    case end
+
+    /// The opening pill (with Close) wins until the first page shows: a reload (a new font)
+    /// keeps the last end flag until Readium reports a viewport.
+    static func resolve(hasPresentedFirstPage: Bool, isAtPublicationEnd: Bool) -> Self {
+        guard hasPresentedFirstPage else { return .opening }
+        return isAtPublicationEnd ? .end : .reading
+    }
+
+    /// The reader's group items (`ReaderFanMenu.groupItemIDs`) the bars show in this state.
+    var barItemIDs: Set<String> {
+        let card = self == .reading ? ReaderPositionCardActions.leadingIDs + ReaderPositionCardActions.trailingIDs : []
+        return Set([ReaderChromeTopBar.settingsID] + card)
+    }
+
+    /// The position bar's buttons: none on the opening pill, and no bar under the end card.
+    func cardActions(_ items: [ReaderDuoGroupItem]) -> ReaderPositionCardActions? {
+        self == .reading ? ReaderPositionCardActions(items) : nil
+    }
+
+    /// More in the top bar's capsule: the reader's menu plus Work Details (the removed title
+    /// pill's), less what the bars show.
+    func more(
+        pills: [ReaderFanMenuPill], shareURL: URL?, roundActions: [ReaderFanRoundAction],
+        accentColor: Color, openWorkDetails: @escaping () -> Void
+    ) -> ReaderFanMenu {
+        ReaderFanMenu(
+            pills: pills + [ReaderChromeTopBar.workDetailsPill(open: openWorkDetails)],
+            shareURL: shareURL, roundActions: roundActions, accentColor: accentColor,
+            groupButtonSize: ReaderChromeTopBar.actionButtonSize, groupShows: barItemIDs
+        )
+    }
+}
 #endif
