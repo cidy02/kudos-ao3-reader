@@ -177,20 +177,33 @@ extension ChapterEditorScreen {
                 .environment(authService)
 
             case let .postNewWork(existingDraftWorkID):
-                StudioPostNewWorkSheet(
-                    existingDraftWorkID: existingDraftWorkID,
-                    workTitle: resolvedWorkTitle,
-                    chapterTitle: $chapterTitle,
-                    summary: $summary,
-                    notesBefore: $notesBefore,
-                    notesAfter: $notesAfter,
-                    content: $content,
-                    onPersistLocalCopy: { await persistPostSheetCopy(session: session) }
-                ) { isDraft in
-                    handlePostSheetCompleted(isDraft: isDraft)
-                }
-                .environment(authService)
+                postNewWorkSheet(existingDraftWorkID: existingDraftWorkID, session: { session })
+                    .environment(authService)
             }
+        }
+    }
+
+    func postNewWorkSheet(
+        existingDraftWorkID: Int?, session: @escaping () -> DraftSession?
+    ) -> StudioPostNewWorkSheet {
+        StudioPostNewWorkSheet(
+            existingDraftWorkID: existingDraftWorkID,
+            workTitle: resolvedWorkTitle,
+            chapterTitle: $chapterTitle,
+            summary: $summary,
+            notesBefore: $notesBefore,
+            notesAfter: $notesAfter,
+            content: Binding(
+                get: { content },
+                set: { body in
+                    content = body
+                    // An ambiguous submission still copies back the sheet's text.
+                    syncSessionFromPostSheet(session())
+                }
+            ),
+            onPersistLocalCopy: { await persistPostSheetCopy(session: session()) }
+        ) { isDraft in
+            handlePostSheetCompleted(isDraft: isDraft)
         }
     }
 
@@ -389,7 +402,7 @@ extension ChapterEditorScreen {
         _ payload: ChapterEditorChapterPayload, chapterID: UUID?, session: DraftSession?,
         bridge: ChapterEditorDocumentBridge
     ) async {
-        let checkpoint = session?.text == payload.bodyHTML ? session?.bodyAfterPendingCheckpoint() : nil
+        let checkpoint = sessionOwningBody(payload.bodyHTML, session: session)?.bodyAfterPendingCheckpoint()
         _ = await bridge.enqueueSave(payload, kind: .edit, chapterID: chapterID, bodyCheckpoint: checkpoint)?.value
     }
 
@@ -421,7 +434,7 @@ extension ChapterEditorScreen {
         } else {
             holdBackgroundSaveAssertion()
         }
-        let checkpoint = session?.text == payload.bodyHTML ? session?.checkpointForInactiveSave() : nil
+        let checkpoint = sessionOwningBody(payload.bodyHTML, session: session)?.checkpointForInactiveSave()
         guard let save = bridge.enqueueSave(payload, kind: .edit, chapterID: chapterID, bodyCheckpoint: checkpoint)
         else {
             endBackgroundSave()
@@ -455,25 +468,28 @@ extension ChapterEditorScreen {
 
     private func commitAndSave(kind: WritingChapterSaveKind) async -> (html: String, saved: Bool) {
         metadataSaveTask?.cancel()
-        return await Self.commitAndSave(
+        return await Self.enqueueCommitAndSave(
             currentPayload(), kind: kind, chapterID: ownChapterID, session: session, bridge: documentBridge
-        )
+        ).value
     }
 
-    static func commitAndSave(
+    static func enqueueCommitAndSave(
         _ payload: ChapterEditorChapterPayload, kind: WritingChapterSaveKind, chapterID: UUID?,
         session: DraftSession?, bridge: ChapterEditorDocumentBridge
-    ) async -> (html: String, saved: Bool) {
-        let checkpoint: Task<String, Never>?
-        if let session, session.text == payload.bodyHTML {
-            checkpoint = Task { await session.commit() }
-        } else {
-            checkpoint = nil
-        }
+    ) -> Task<(html: String, saved: Bool), Never> {
+        let checkpoint = sessionOwningBody(payload.bodyHTML, session: session)?.enqueueCommit()
         // Reserve the write before awaiting the snapshot. An overlapping lock queues behind it.
         let save = bridge.enqueueSave(payload, kind: kind, chapterID: chapterID, bodyCheckpoint: checkpoint)
-        let html = await checkpoint?.value ?? payload.bodyHTML
-        return (html, await save?.value ?? false)
+        return Task {
+            let html = await checkpoint?.value ?? payload.bodyHTML
+            return (html, await save?.value ?? false)
+        }
+    }
+
+    private static func sessionOwningBody(_ body: String, session: DraftSession?) -> DraftSession? {
+        // An unedited Rich → HTML switch can restore source bytes while the binding still holds the last checkpoint.
+        guard let session, session.text == body || session.lastCheckpointedText == body else { return nil }
+        return session
     }
 
     /// A local chapter's screen saves only to its own chapter, even while the bridge is moving to another.
