@@ -105,6 +105,7 @@ final class ConcealedWorkSweepFixture {
         let context = container.mainContext
         if hasLocal {
             context.insert(work)
+            if screen == .localSearch { WorkSearchIndex.reindex(work) }
             context.insert(collection)
             collection.works = [work]
             context.insert(queue)

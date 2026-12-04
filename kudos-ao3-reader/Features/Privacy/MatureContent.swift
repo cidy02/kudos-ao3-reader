@@ -540,6 +540,7 @@ struct SensitiveWorkRow: View {
     var queueMenu: QueueItemMenuActions?
     /// Spoken position (e.g. "Part 2") folded into Select mode's accessibility value for visible rows.
     var accessibilityPosition: String?
+    private var localSearchQuery: String?
     /// Grows with the text, so a 53 pt AX5 title is as unreadable as a body-size one (6 pt at the default size).
     @ScaledMetric(relativeTo: .body) private var blurRadius: CGFloat = 6
     /// The canonical remote twin of a saved work: if it is Mature/Explicit the row is
@@ -575,6 +576,7 @@ struct SensitiveWorkRow: View {
         scopedRemoval: ScopedRemoval? = nil,
         queueMenu: QueueItemMenuActions? = nil,
         accessibilityPosition: String? = nil,
+        localSearchQuery: String? = nil,
         twin: AO3WorkSummary? = nil,
         onOpen: (() -> Void)? = nil
     ) {
@@ -602,6 +604,7 @@ struct SensitiveWorkRow: View {
         self.scopedRemoval = scopedRemoval
         self.queueMenu = queueMenu
         self.accessibilityPosition = accessibilityPosition
+        self.localSearchQuery = localSearchQuery
     }
 
     init(
@@ -821,6 +824,7 @@ struct SensitiveWorkRow: View {
     private var visibleBody: some View {
         switch target {
         case .saved(let work):
+            let notes = localSearchQuery.map { SearchLocalResultNotes.lines(for: work, query: $0) } ?? []
             let row = WorkRow(
                 work: work,
                 expandAll: expandAll,
@@ -835,14 +839,15 @@ struct SensitiveWorkRow: View {
                 leadingSelection: leadingSelection,
                 badgeCount: badgeCount,
                 wide: wide,
-                showsSeparator: showsSeparator
+                showsSeparator: showsSeparator,
+                metadataNotes: notes
             )
             .padding(contentInsets)
             .contentShape(Rectangle())
             .localWorkContextMenu(
                 work: work, onSelect: onSelect, scopedRemoval: scopedRemoval, queueMenu: queueMenu, remote: twin
             )
-            selectingOrNavigating(for: row, title: work.title) {
+            selectingOrNavigating(for: row, title: ([work.title] + notes).joined(separator: ", ")) {
                 if let onOpen {
                     Button(action: onOpen) { row }
                         .buttonStyle(.plain)

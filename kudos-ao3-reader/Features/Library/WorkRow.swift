@@ -84,6 +84,7 @@ struct WorkRow: View {
     var wide = false
     /// False when a footnote under this row draws the separator for the whole block.
     var showsSeparator = true
+    var metadataNotes: [String] = []
 
     @Environment(AppRouter.self) private var router
     @Environment(ThemeManager.self) private var theme
@@ -454,6 +455,12 @@ struct WorkRow: View {
         )
         if showsProgress, let standardProgress {
             WorkReadProgressBar(progress: standardProgress)
+        }
+        ForEach(metadataNotes, id: \.self) { note in
+            Text(note)
+                .font(.caption)
+                .foregroundStyle(.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

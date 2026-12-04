@@ -44,7 +44,8 @@ struct ConcealedWorkSweepTests {
             #expect(initiallyCovered.contains(anchor), "\(screen) did not show its queue summary while covered")
         }
         let readingTime = fixture.readingTime(for: screen)
-        let forbiddenText = ConcealedWorkSweepFixture.markers + fixture.forbiddenReadingTimes(for: screen)
+        let searchNotes = screen == .localSearch ? ["Tag: \(ConcealedWorkSweepFixture.tag)", "Downloaded"] : []
+        let forbiddenText = ConcealedWorkSweepFixture.markers + fixture.forbiddenReadingTimes(for: screen) + searchNotes
         check(initiallyCovered, for: forbiddenText, screen: screen, phase: "initially concealed")
 
         fixture.reveal()
@@ -73,6 +74,9 @@ struct ConcealedWorkSweepTests {
         if let readingTime {
             #expect(opened.contains(readingTime), "\(screen) never restored the reading-time subtitle")
         }
+        for note in searchNotes {
+            #expect(opened.accessibility.contains { SweepSurface.matches(note, in: $0) })
+        }
 
         // MatureContentSnapshotCover invokes this on iOS when the app backgrounds.
         // Keep the same window and presentation alive while SwiftUI observes the lock.
@@ -97,6 +101,33 @@ struct ConcealedWorkSweepTests {
             #expect(depths.allSatisfy { $0 >= minimumDepth }, "\(screen) must stay presented through the lock cycle")
         }
         check(relocked, for: forbiddenText, screen: screen, phase: "relocked")
+    }
+
+    @Test func dockedFilterHeaderCallsThePanelsResetAndApplyActions() async throws {
+        var draft = AO3SearchFilters(query: "lighthouse")
+        draft.completion = .complete
+        var applied: AO3SearchFilters?
+        let panel = AO3FilterPanel(
+            filters: Binding(get: { draft }, set: { draft = $0 }),
+            canReset: true,
+            onApply: { applied = draft },
+            onReset: { draft = SearchDockedFilterDraft.resetDraft(query: draft.query) }
+        )
+        .environment(ThemeManager())
+        .environment(\.filterPanelInInspector, true)
+        .environment(\.filterPanelIsDocked, true)
+        let host = try SweepWindow(root: AnyView(panel))
+        defer { host.close() }
+
+        let didReset = try await host.activate("Reset")
+        #expect(didReset)
+        #expect(!draft.hasActiveFilters)
+        #expect(draft.query == "lighthouse")
+        #expect(applied == nil)
+
+        let didApply = try await host.activate("Apply Filters")
+        #expect(didApply)
+        #expect(applied == draft)
     }
 
     @Test func newChaptersHidesTheTrackedReadBeforeRevealAndAfterRelock() async throws {

@@ -1,16 +1,32 @@
 import SwiftData
 import SwiftUI
 
-/// Pure layout decision for Search's upright Duo two-column results (`Duo-Portrait-Search`).
+/// Search's two-column layouts on the Duo's inner screen.
 nonisolated enum SearchUprightDuoLayout {
     static let minimumTwoColumnWidth: CGFloat = 560
 
     static func usesTwoColumnResults(duoLayout: DuoLayoutSignal, accessibilitySize: Bool) -> Bool {
         duoLayout.isUprightFold && !accessibilitySize && duoLayout.width >= minimumTwoColumnWidth
     }
+
+    static func usesTwoColumnLibraryResults(
+        duoLayout: DuoLayoutSignal, accessibilitySize: Bool, rightToLeft: Bool
+    ) -> Bool {
+        guard !accessibilitySize else { return false }
+        return duoLayout.isFoldSplitLandscape(rightToLeft: rightToLeft)
+            || usesTwoColumnResults(duoLayout: duoLayout, accessibilitySize: false)
+    }
 }
 
 extension SearchView {
+    var usesTwoColumnLibraryResults: Bool {
+        SearchUprightDuoLayout.usesTwoColumnLibraryResults(
+            duoLayout: duoLayout,
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize,
+            rightToLeft: isRightToLeft
+        )
+    }
+
     var usesUprightTwoColumnResults: Bool {
         SearchUprightDuoLayout.usesTwoColumnResults(
             duoLayout: duoLayout,
@@ -18,8 +34,8 @@ extension SearchView {
         )
     }
 
-    var uprightLocalResultsView: some View {
-        SearchUprightLocalResultsView(
+    var duoLocalResultsView: some View {
+        SearchDuoLocalResultsView(
             query: localQuery,
             matches: localMatches,
             works: localWorks,
@@ -46,7 +62,7 @@ extension SearchView {
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if hasLibrarySections {
-                    uprightLibrarySections(columns: twoColumns)
+                    uprightLibrarySections
                 }
 
                 if let heroSummary {
@@ -88,7 +104,7 @@ extension SearchView {
     }
 
     @ViewBuilder
-    private func uprightLibrarySections(columns: [GridItem]) -> some View {
+    private var uprightLibrarySections: some View {
         if !localWorks.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 SectionRuleHeader(title: "In your library", count: localWorks.count)
@@ -96,20 +112,7 @@ extension SearchView {
                     total: localWorks.count,
                     isExpanded: isLibraryExpanded
                 )
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
-                    ForEach(localWorks.prefix(displayCount)) { work in
-                        let queueRemoval: ScopedRemoval? = work.isQueueOnlyWork
-                            ? ScopedRemoval(title: "Remove from Queues") {
-                                pendingRemoval = PendingLibraryRemoval(work: work, fromHistory: false)
-                            }
-                            : nil
-                        SensitiveWorkRow(
-                            work: work,
-                            usesInlineNavigation: true,
-                            scopedRemoval: queueRemoval
-                        )
-                    }
-                }
+                libraryResultsGrid(displayCount: displayCount)
                 if SearchCombinedResultsLogic.showsSeeAllRow(total: localWorks.count, isExpanded: isLibraryExpanded) {
                     Button {
                         withAnimationUnlessReduced(reduceMotion: reduceMotion) { isLibraryExpanded = true }
@@ -158,6 +161,27 @@ extension SearchView {
                         }
                     )
                 }
+            }
+        }
+    }
+
+    func libraryResultsGrid(displayCount: Int) -> some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: 2),
+            alignment: .leading, spacing: 0
+        ) {
+            ForEach(localWorks.prefix(displayCount)) { work in
+                let queueRemoval: ScopedRemoval? = work.isQueueOnlyWork
+                    ? ScopedRemoval(title: "Remove from Queues") {
+                        pendingRemoval = PendingLibraryRemoval(work: work, fromHistory: false)
+                    }
+                    : nil
+                SensitiveWorkRow(
+                    work: work,
+                    usesInlineNavigation: true,
+                    scopedRemoval: queueRemoval,
+                    localSearchQuery: localQuery
+                )
             }
         }
     }
@@ -283,10 +307,10 @@ private struct SearchUprightAO3Row: View {
     }
 }
 
-/// Upright Duo (`Duo-Portrait-Search`) live on-device matches while typing:
+/// Duo live on-device matches while typing:
 /// "In your library" in a two-column `LazyVGrid` of existing `SensitiveWorkRow`s,
 /// keeping selection and context menu actions intact.
-struct SearchUprightLocalResultsView: View {
+struct SearchDuoLocalResultsView: View {
     let query: String
     let matches: SearchView.LocalMatches
     let works: [SavedWork]
@@ -392,7 +416,8 @@ struct SearchUprightLocalResultsView: View {
             onToggleSelection: isSelecting ? { toggle(work) } : nil,
             leadingSelection: isSelecting,
             usesInlineNavigation: !isSelecting,
-            scopedRemoval: queueRemoval
+            scopedRemoval: queueRemoval,
+            localSearchQuery: query
         )
         .background(
             isSelecting && isSelected ? accentFill.opacity(0.08) : Color.clear,
