@@ -48,7 +48,8 @@ struct SearchLocalResultsList: View {
                             isSelecting: isSelecting,
                             isSelected: isSelected,
                             onToggleSelection: { toggle(work) },
-                            leadingSelection: isSelecting
+                            leadingSelection: isSelecting,
+                            localSearchQuery: query
                         )
                         .cardRow(isSelected: isSelecting && isSelected, chrome: .plain)
                         // Any kind but History takes the swipes' default branch.
@@ -123,7 +124,53 @@ struct SearchLocalResultsList: View {
     }
 }
 
+enum SearchLocalResultNotes {
+    static func lines(for work: SavedWork, query: String) -> [String] {
+        var lines = [String]()
+        let terms = WorkSearchIndex.terms(from: query)
+        if !terms.isEmpty, WorkSearchIndex.matches(work, terms: terms), let tag = matchedTag(for: work, terms: terms) {
+            lines.append("Tag: \(tag)")
+        }
+        if work.isDownloaded { lines.append("Downloaded") }
+        return lines
+    }
+
+    private static func matchedTag(for work: SavedWork, terms: [String]) -> String? {
+        let title = WorkSearchIndex.normalize(work.title)
+        let author = WorkSearchIndex.normalize(work.author)
+        // A multi-word search can match across fields. Explain the term the byline can't account for.
+        let termsOutsideByline = terms.filter { !title.contains($0) && !author.contains($0) }
+        guard !termsOutsideByline.isEmpty else { return nil }
+        let tags = work.tags.map(\.name) + work.workFandoms + work.workRelationships + work.workCharacters
+            + work.workFreeforms + work.workWarnings + work.workCategories + work.workTags
+        return tags.first { tag in
+            let normalized = WorkSearchIndex.normalize(tag)
+            return termsOutsideByline.contains { normalized.contains($0) }
+        }
+    }
+}
+
 extension SearchView {
+    @ViewBuilder
+    func combinedLocalWorkRows(displayCount: Int) -> some View {
+        if usesTwoColumnLibraryResults {
+            libraryResultsGrid(displayCount: displayCount)
+                .cardRow(chrome: .plain)
+        } else {
+            ForEach(localWorks.prefix(displayCount)) { work in
+                SensitiveWorkRow(work: work, localSearchQuery: localQuery)
+                    .cardRow(chrome: .plain)
+                    .libraryWorkSwipeActions(
+                        work,
+                        kind: .readingNow,
+                        isFavoritesList: false,
+                        pendingDelete: $pendingDelete,
+                        pendingRemoval: $pendingRemoval
+                    )
+            }
+        }
+    }
+
     var allLocalWorksSelected: Bool {
         let ids = Set(selectableLocalWorks.map(\.id))
         return !ids.isEmpty && ids.isSubset(of: localSelection)

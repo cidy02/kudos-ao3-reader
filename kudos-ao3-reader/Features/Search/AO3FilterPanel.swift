@@ -245,17 +245,21 @@ struct AO3FilterPanel: View {
     }
 
     private func rootPanelContent(bookLeadingInset: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        let isConfirmDisabled = mode == .search && !filters.isSearchable
+        return VStack(spacing: 0) {
             refineMatchLine
             form
         }
+        .filterPanelChrome(
+            title: worksSort == nil ? (mode == .refine ? "Refine" : "Filters") : "Sort and Filter",
+            dockedActions: .init(canReset: canReset, canApply: !isConfirmDisabled, reset: onReset, apply: confirm)
+        )
         .padding(.leading, bookLeadingInset)
-        .filterPanelChrome(title: worksSort == nil ? (mode == .refine ? "Refine" : "Filters") : "Sort and Filter")
         .modifier(WorksFilterSheetGround())
         .safeAreaInset(edge: .bottom) {
             FilterResultsBar(
                 buttonTitle: resultsButtonTitle,
-                isConfirmDisabled: mode == .search && !filters.isSearchable,
+                isConfirmDisabled: isConfirmDisabled,
                 onSave: onSave,
                 isSaveDisabled: !filters.isSearchable,
                 onConfirm: confirm

@@ -3,6 +3,14 @@ import Testing
 @testable import Kudos
 
 struct WorkStatLabelTests {
+    @Test func finishedResultMarkerUsesTheThemeSuccessColor() {
+        for theme in ReaderTheme.allCases {
+            #expect(AO3WorkRow.statusMarkerColor(for: "Finished", theme: theme) == theme.statusSuccessColor)
+            #expect(AO3WorkRow.statusMarkerColor(for: "Reading · Ch 4", theme: theme) == nil)
+            #expect(AO3WorkRow.statusMarkerColor(for: "In Library", theme: theme) == nil)
+        }
+    }
+
     /// AO3's own hexes (T-479), not the system colours.
     @Test func ratingColorMatchesAO3sOwnCoding() {
         #expect(WorkStat.ratingColor("General Audiences")?.hexString == "#2F8F3A")

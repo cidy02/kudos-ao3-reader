@@ -62,6 +62,43 @@ struct WorkSearchIndexTests {
         #expect(WorkSearchIndex.matches(work, terms: []))
     }
 
+    @Test func searchReasonNamesATagOnlyWhenItContributesAMatchOutsideTheByline() throws {
+        let context = try makeContext()
+        let work = SavedWork(title: "The Long Watch", author: "Ada Writer", summary: "A storm breaks.")
+        work.hasEPUB = false
+        work.workFreeforms = ["Watch", "Writer", "Líghthouses"]
+        let userTag = Tag(name: "Comfort Reads")
+        context.insert(work)
+        context.insert(userTag)
+        work.tags.append(userTag)
+        WorkSearchIndex.reindex(work)
+
+        #expect(SearchLocalResultNotes.lines(for: work, query: "  WATCH LIGHTHOUSE ") == ["Tag: Líghthouses"])
+        #expect(SearchLocalResultNotes.lines(for: work, query: "comfort reads") == ["Tag: Comfort Reads"])
+        #expect(SearchLocalResultNotes.lines(for: work, query: "watch writer").isEmpty)
+        #expect(SearchLocalResultNotes.lines(for: work, query: "storm").isEmpty)
+        #expect(SearchLocalResultNotes.lines(for: work, query: "lighthouse missing").isEmpty)
+    }
+
+    @Test func searchDownloadStateRequiresARetainedOfflineCopy() throws {
+        let context = try makeContext()
+        let work = SavedWork(title: "The Long Watch", author: "Writer")
+        work.ao3WorkID = 8104
+        work.workFreeforms = ["Lighthouses"]
+        context.insert(work)
+        WorkSearchIndex.reindex(work)
+
+        work.isSaved = true
+        work.hasEPUB = false
+        #expect(SearchLocalResultNotes.lines(for: work, query: "watch").isEmpty)
+        work.isSaved = false
+        work.hasEPUB = true
+        #expect(SearchLocalResultNotes.lines(for: work, query: "watch").isEmpty)
+        work.isSaved = true
+        #expect(SearchLocalResultNotes.lines(for: work, query: "watch") == ["Downloaded"])
+        #expect(SearchLocalResultNotes.lines(for: work, query: "lighthouse") == ["Tag: Lighthouses", "Downloaded"])
+    }
+
     @Test func applyRemoteMetadataReindexes() throws {
         let context = try makeContext()
         let work = SavedWork(title: "Old Title", author: "", sourceURL: "https://archiveofourown.org/works/8102")

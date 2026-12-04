@@ -669,6 +669,10 @@ struct AO3WorkRow: View {
         )
     }
 
+    static func statusMarkerColor(for title: String, theme: ReaderTheme) -> Color? {
+        title == "Finished" ? theme.statusSuccessColor : nil
+    }
+
     private static func ledgerCount(
         _ value: Int?,
         singular: String,
@@ -853,7 +857,7 @@ extension AO3WorkRow {
                         }
                         if isExpandable || badgeTitle != nil {
                             HStack(spacing: 5) {
-                                if let badgeTitle { UpdateMarker(text: badgeTitle, wraps: true) }
+                                statusMarker
                                 if isExpandable && showsExpandButton {
                                     Spacer(minLength: 0)
                                     expandButton
@@ -866,7 +870,7 @@ extension AO3WorkRow {
                         fandomLabel
                         crossoverMark
                         Spacer(minLength: 0)
-                        if let badgeTitle { UpdateMarker(text: badgeTitle, wraps: true) }
+                        statusMarker
                         if isExpandable && showsExpandButton {
                             expandButton
                         }
@@ -889,6 +893,14 @@ extension AO3WorkRow {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .layoutPriority(1)
+    }
+
+    @ViewBuilder private var statusMarker: some View {
+        if let badgeTitle {
+            UpdateMarker(text: badgeTitle, wraps: true, color: Self.statusMarkerColor(
+                for: badgeTitle, theme: themeManager.appTheme
+            ))
+        }
     }
 
     private func searchLedgerIdentity(includesByline: Bool) -> some View {

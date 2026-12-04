@@ -158,6 +158,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         // The parent also shows the fandom. Only the pushed editor has this count.
         case .editTagValues: "1 chosen"
         case .myCopy: ConcealedWorkSweepFixture.myCopyQueue
+        case .localSearch: "Tag: \(ConcealedWorkSweepFixture.tag)"
         default: nil
         }
     }
@@ -223,7 +224,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             AnyView(CollectionReorderSheet(collection: fixture.collection, works: [fixture.work]))
         case .localSearch:
             push(SearchLocalResultsList(
-                query: "privacy fixture", matches: .init(works: [fixture.work]), works: [fixture.work],
+                query: "cealed tag", matches: .init(works: [fixture.work]), works: [fixture.work],
                 isSelecting: .constant(false), selection: .constant([]), onSearchAO3: {}, onSearchFandom: { _ in }
             ))
         case .localFandomChips:
