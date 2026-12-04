@@ -90,6 +90,8 @@ struct WorkListMoreMenu<Content: View>: View {
 
 /// A toolbar Menu of one items value. In DEBUG that same value goes to
 /// `observeToolbarMenu`, so a hosted test presses exactly what the Menu holds.
+/// `body` is that Menu's own type: a menu built from any other items or label
+/// does not compile, so the test cannot be shown a list the toolbar does not render.
 struct ToolbarMenu<Items: View, MenuLabel: View>: View {
     let items: Items
     let label: MenuLabel
@@ -97,7 +99,7 @@ struct ToolbarMenu<Items: View, MenuLabel: View>: View {
     @Environment(\.observeToolbarMenu) private var observeMenu
     #endif
 
-    var body: some View {
+    var body: Menu<MenuLabel, Items> {
         #if DEBUG
         observeMenu?(items)
         #endif
