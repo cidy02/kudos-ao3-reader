@@ -64,7 +64,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// The filters of the last request sent, set before its answer. `loadedFilters` is only
     /// set by an answer, so during the very first search there was nothing to put back when
     /// the filter panel was closed without Apply (audit A30-8).
-    @State private var requestedFilters: AO3SearchFilters?
+    @State private(set) var requestedFilters: AO3SearchFilters?
     @State var totalPages = 1
     /// AO3's own result-count heading for the current results, when it sent one.
     @State private var resultSummary: AO3ResultSummary?
@@ -95,6 +95,19 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// pacer serializes the doomed request's start slot ahead of the one the
     /// user is waiting for.
     @State var loadTask: Task<Void, Never>?
+    typealias PageFetch = @MainActor (AO3SearchFilters, Int, URLRequest?) async throws -> AO3SearchPage
+    var fetchSearchPage: PageFetch = { filters, page, request in
+        try await AO3RequestCoordinator.shared.withSlot {
+            try await AO3Client.shared.search(filters: filters, page: page, request: request)
+        }
+    }
+    var rememberSearchPage: @MainActor (AO3SearchPage, RankTop100PageRequest) async -> Void = { result, request in
+        await RankTop100Store.shared.remember(result, for: request, at: Date())
+    }
+    #if DEBUG
+    // A hosted test uses the installed state and the panel's real button callbacks.
+    var didMountForTests: ((SearchView) -> Void)?
+    #endif
     /// One entry per tag-tap drill-down (tag A → tag B → …), so Back can restore the
     /// previous filter level instead of losing it to applyTagSearch's overwrite.
     /// Manual typed searches don't push here — only the tag-tap chain does.
@@ -181,7 +194,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     /// On the open/Book iPhone Duo, Search splits into results on the leading pane
     /// and a dockable Filters pane on the trailing pane (`Duo-Open-Search`).
-    private var isFiltersDocked: Bool {
+    var isFiltersDocked: Bool {
         duoInspectorSplit != nil && path.isEmpty && !bulkSelection.isSelecting && !isSelectingLocal
     }
 
@@ -498,6 +511,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     resetRankTop100()
                 }
                 .onDisappear { rankTop100.cancel() }
+                #if DEBUG
+                .onAppear { didMountForTests?(self) }
+                #endif
                 .task { await rankTop100.refreshAvailability() }
                 .onChange(of: savedWorks.map(\.id), initial: true) { _, _ in
                     libraryIndex = WorkIdentityIndex(savedWorks)
@@ -1160,7 +1176,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
 
     // MARK: Filter sidebar
 
-    private var filterPanel: some View {
+    var filterPanel: AO3FilterPanel {
         let isDocked = isFiltersDocked
         let panelFilters = isDocked ? dockedDraftFilters : filters
         let actions = SearchFilterPanelActions(
@@ -1168,21 +1184,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             filters: $filters,
             draft: $dockedDraftFilters,
             showsDockedFilters: $showsDockedFilters,
-            results: $results,
-            phase: $phase,
-            loadedFilters: $loadedFilters,
-            requestedFilters: $requestedFilters,
-            resetHistory: {
-                resetRankTop100()
-                filterHistory.removeAll()
-            },
-            dismissClearedSearch: {
-                if isDocked {
-                    loadToken += 1
-                    loadTask?.cancel()
-                }
-                router.panel = .none
-            },
+            resetSearch: resetSearch,
             runSearch: { runSearch() }
         )
         return AO3FilterPanel(
@@ -1198,6 +1200,16 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             loadedWorks: results,
             previousKudos: ranking.previousKudos
         )
+    }
+
+    private func resetSearch() {
+        if filters.isSearchable {
+            filterHistory.removeAll()
+            resetRankTop100()
+        } else {
+            returnToBrowse()
+            router.panel = .none
+        }
     }
 
     // MARK: Navigation
@@ -1233,12 +1245,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// came from (a typed query or a tapped fandom chip) so Browse shows fresh.
     private func returnToBrowse() {
         loadToken += 1 // discard any in-flight load so it can't re-show results
-        resetRankTop100()
+        loadTask?.cancel()
         filterHistory.removeAll()
         filters = AO3SearchFilters()
         dockedDraftFilters = AO3SearchFilters()
         results = []
         currentPage = 1
+        requestedPage = nil
         totalPages = 1
         resultSummary = nil
         expandAllCards = false
@@ -1536,11 +1549,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         loadTask?.cancel()
         loadTask = Task {
             do {
-                let result = try await AO3RequestCoordinator.shared.withSlot {
-                    try await AO3Client.shared.search(
-                        filters: current, page: page, request: authenticatedRequest
-                    )
-                }
+                let result = try await fetchSearchPage(current, page, authenticatedRequest)
                 // Backed out to Browse (or a newer search started) while this was in
                 // flight — drop the result so it can't yank the user back to results.
                 // Cancellation is cooperative, so this token check still matters as a
@@ -1558,19 +1567,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                 requestedPage = nil
                 failedPage = nil
                 lastAppendError = nil
-                if let url = RankTop100URLSource.search(
-                    filters: current,
-                    additionalQueryClause: nil
-                ).url(page: result.currentPage) {
-                    await RankTop100Store.shared.remember(
-                        result,
-                        for: RankTop100PageRequest(
-                            page: result.currentPage,
-                            url: url,
-                            scope: cacheScope
-                        ),
-                        at: Date()
-                    )
+                if let url = RankTop100URLSource.search(filters: current, additionalQueryClause: nil)
+                    .url(page: result.currentPage) {
+                    let request = RankTop100PageRequest(page: result.currentPage, url: url, scope: cacheScope)
+                    await rememberSearchPage(result, request)
                 }
                 // The reader may have cleared the search while the cache was updated.
                 guard token == loadToken else { return }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import SwiftUI
 import Testing
 @testable import Kudos
@@ -147,60 +148,6 @@ struct SearchPanelRulesTests {
         #expect(!reset.hasActiveFilters)
     }
 
-    @Test func confirmingAResetDockedDraftClearsTagResultsAndShowsBrowse() {
-        let oldWork = AO3WorkSummary.subscription(id: 1, title: "Old result", authors: [])
-        var tagOnlyFilters = AO3SearchFilters()
-        tagOnlyFilters.additionalTags = "Time Travel"
-        struct PanelState {
-            var filters: AO3SearchFilters
-            var draft: AO3SearchFilters
-            var showsDockedFilters = true
-            var results: [AO3WorkSummary]
-            var phase = SearchView.Phase.loaded
-            var loadedFilters: AO3SearchFilters?
-            var requestedFilters: AO3SearchFilters?
-        }
-        var state = PanelState(
-            filters: tagOnlyFilters, draft: tagOnlyFilters, results: [oldWork],
-            loadedFilters: tagOnlyFilters, requestedFilters: tagOnlyFilters
-        )
-        let bindings = Binding(get: { state }, set: { state = $0 })
-        var didResetHistory = false
-        var didDismissClearedSearch = false
-        var didRunSearch = false
-        let actions = SearchFilterPanelActions(
-            isDocked: true,
-            filters: bindings.filters,
-            draft: bindings.draft,
-            showsDockedFilters: bindings.showsDockedFilters,
-            results: bindings.results,
-            phase: bindings.phase,
-            loadedFilters: bindings.loadedFilters,
-            requestedFilters: bindings.requestedFilters,
-            resetHistory: { didResetHistory = true },
-            dismissClearedSearch: { didDismissClearedSearch = true },
-            runSearch: { didRunSearch = true }
-        )
-
-        actions.reset()
-        #expect(state.filters == tagOnlyFilters)
-        #expect(state.results == [oldWork])
-        #expect(state.phase == .loaded)
-        #expect(!SearchView.showsBrowse(phase: state.phase, query: state.filters.query))
-
-        actions.apply()
-        #expect(!state.filters.isSearchable)
-        #expect(!state.showsDockedFilters)
-        #expect(state.results.isEmpty)
-        #expect(state.phase == .idle)
-        #expect(state.loadedFilters == nil)
-        #expect(state.requestedFilters == nil)
-        #expect(SearchView.showsBrowse(phase: state.phase, query: state.filters.query))
-        #expect(didResetHistory)
-        #expect(didDismissClearedSearch)
-        #expect(!didRunSearch)
-    }
-
     /// Tapping a result filter chip while Filters is docked never claims `.searchFilters`
     /// on the router, so an AO3 link submitted right after opens immediately rather than
     /// waiting for a dismissal callback that never comes.
@@ -231,3 +178,152 @@ struct SearchPanelRulesTests {
         #expect(staleRouter.pendingWorkLink?.id == 12345)
     }
 }
+
+#if os(iOS) && DEBUG
+@MainActor
+@Suite(.serialized)
+struct SearchPanelResetTests {
+    private let response = AO3SearchPage(
+        works: [.subscription(id: 1, title: "Time travel result", authors: [])],
+        currentPage: 1, totalPages: 1, summary: .init(total: 1, scope: nil, range: nil)
+    )
+
+    @Test func dockedResetClearsTagResultsAndReturnsToBrowse() async throws {
+        try await withSearch(docked: true, fetch: { _, _, _ in response }) { search, _, task in
+            await task.value
+            let panel = search.filterPanel
+            try #require(panel.canReset)
+            try #require(search.phase == .loaded && !search.results.isEmpty)
+            try #require(panel.appliedFilters?.additionalTags == "Time Travel")
+            try #require(search.requestedFilters?.additionalTags == "Time Travel")
+
+            panel.onReset()
+
+            expectBrowseAfterReset(search)
+            #expect(!search.filterPanel.canReset)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func resetDuringFetchStaysInBrowseAfterThePageArrives(docked: Bool) async throws {
+        let fetch = SearchLoadGate()
+        defer { fetch.release() }
+        try await withSearch(docked: docked, fetch: { _, _, _ in
+            // A response can still arrive after cancellation.
+            await fetch.pause()
+            return response
+        }) { search, router, task in
+            try await fetch.waitUntilPaused()
+            if !docked { router.panel = .searchFilters }
+            let panel = search.filterPanel
+            try #require(panel.canReset && search.phase == .loading)
+            try #require(search.requestedFilters?.additionalTags == "Time Travel")
+
+            panel.onReset()
+
+            #expect(task.isCancelled)
+            #expect(router.panel == .none)
+            expectBrowseAfterReset(search)
+            fetch.release()
+            await task.value
+            expectBrowseAfterReset(search)
+        }
+    }
+
+    @Test func resetWhileRememberingThePageCannotRestoreLoadedPhase() async throws {
+        let cache = SearchLoadGate()
+        defer { cache.release() }
+        try await withSearch(docked: true, fetch: { _, _, _ in response }, remember: { _, _ in
+            await cache.pause()
+        }) { search, _, task in
+            try await cache.waitUntilPaused()
+            let panel = search.filterPanel
+            try #require(panel.canReset && search.phase == .loading)
+            try #require(panel.appliedFilters != nil && !search.results.isEmpty)
+
+            panel.onReset()
+
+            expectBrowseAfterReset(search)
+            cache.release()
+            await task.value
+            expectBrowseAfterReset(search)
+        }
+    }
+
+    private func expectBrowseAfterReset(_ search: SearchView) {
+        #expect(!search.filters.isSearchable)
+        #expect(search.results.isEmpty)
+        #expect(search.filterPanel.appliedFilters == nil)
+        #expect(search.requestedFilters == nil)
+        #expect(search.requestedPage == nil)
+        #expect(SearchView.showsBrowse(phase: search.phase, query: search.localQuery))
+    }
+
+    private func withSearch(
+        docked: Bool,
+        fetch: @escaping SearchView.PageFetch,
+        remember: @escaping @MainActor (AO3SearchPage, RankTop100PageRequest) async -> Void = { _, _ in },
+        _ test: (SearchView, AppRouter, Task<Void, Never>) async throws -> Void
+    ) async throws {
+        let schema = Schema([SavedWork.self, Tag.self, WorkCollection.self, SavedSearch.self])
+        let container = try ModelContainer(
+            for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]
+        )
+        let router = AppRouter()
+        router.searchAO3(.freeform, "Time Travel")
+        var regions = ReaderHostRegions(verticalBar: .right)
+        regions.fold = CGRect(x: 455, y: 0, width: 40, height: 669)
+        let layout = docked ? DuoLayoutSignal(regions: regions, width: 951) : DuoLayoutSignal()
+        var mounted: SearchView?
+        var search = SearchView()
+        search.fetchSearchPage = fetch
+        search.rememberSearchPage = remember
+        search.didMountForTests = { mounted = $0 }
+        let root = search
+            .environment(router)
+            .environment(AO3AuthService())
+            .environment(ThemeManager())
+            .environment(PrivacyGate())
+            .environment(DownloadQueue())
+            .environment(ActionToastCenter())
+            .environment(\.duoLayout, layout)
+            .modelContainer(container)
+        let host = try SweepWindow(root: AnyView(root))
+        defer {
+            host.close()
+            mounted = nil
+        }
+        for _ in 0..<150 where mounted?.loadTask == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let screen = try #require(mounted, "Search did not mount")
+        try #require(screen.isFiltersDocked == docked)
+        let task = try #require(screen.loadTask, "Search did not start the tag request")
+        try await test(screen, router, task)
+    }
+}
+
+@MainActor
+private final class SearchLoadGate {
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var isOpen = false
+
+    func pause() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func waitUntilPaused() async throws {
+        for _ in 0..<150 where waiter == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(waiter != nil, "The Search load did not reach the expected suspension point")
+    }
+
+    func release() {
+        isOpen = true
+        waiter?.resume()
+        waiter = nil
+    }
+}
+#endif

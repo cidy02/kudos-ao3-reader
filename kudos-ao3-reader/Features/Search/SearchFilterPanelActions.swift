@@ -6,12 +6,7 @@ struct SearchFilterPanelActions {
     @Binding var filters: AO3SearchFilters
     @Binding var draft: AO3SearchFilters
     @Binding var showsDockedFilters: Bool
-    @Binding var results: [AO3WorkSummary]
-    @Binding var phase: SearchView.Phase
-    @Binding var loadedFilters: AO3SearchFilters?
-    @Binding var requestedFilters: AO3SearchFilters?
-    let resetHistory: () -> Void
-    let dismissClearedSearch: () -> Void
+    let resetSearch: () -> Void
     let runSearch: () -> Void
 
     func apply() {
@@ -20,10 +15,6 @@ struct SearchFilterPanelActions {
             filters = committed
             draft = committed
             showsDockedFilters = false
-            if !committed.isSearchable {
-                resetSearch()
-                return
-            }
         }
         runSearch()
     }
@@ -32,19 +23,11 @@ struct SearchFilterPanelActions {
         let reset = SearchDockedFilterDraft.resetDraft(query: filters.query)
         if isDocked {
             draft = reset
-        } else {
-            filters = reset
-            resetSearch()
+            // Apply is disabled once there's nothing to search. Clear here so
+            // a tag-only search can return to Browse on Reset alone.
+            guard !reset.isSearchable else { return }
         }
-    }
-
-    private func resetSearch() {
-        resetHistory()
-        guard !filters.isSearchable else { return }
-        results = []
-        phase = .idle
-        loadedFilters = nil
-        requestedFilters = nil
-        dismissClearedSearch()
+        filters = reset
+        resetSearch()
     }
 }
