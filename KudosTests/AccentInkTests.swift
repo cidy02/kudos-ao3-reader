@@ -561,6 +561,44 @@ struct AccentInkTests {
         }
     }
 
+    @MainActor @Test func subjectPanelsRenderThemeCardsOverTheWashAndKeepLightGlass() throws {
+        let defaults = UserDefaults.standard
+        let previousTheme = defaults.object(forKey: "appTheme")
+        let previousPaper = defaults.object(forKey: ThemeManager.paperKey)
+        defer {
+            defaults.set(previousTheme, forKey: "appTheme")
+            defaults.set(previousPaper, forKey: ThemeManager.paperKey)
+        }
+        let manager = ThemeManager()
+        let wash = Color(red: 0.25, green: 0.5, blue: 0.75)
+        let probe = Color.clear.frame(width: 40, height: 40)
+        let expected: [(theme: ReaderTheme, fill: Color)] = [
+            (.light, Color.black.opacity(0.0495)),
+            (.sepia, try #require(Color(hex: "#F1E3C5"))),
+            (.dark, try #require(Color(hex: "#222228"))),
+            (.oled, try #require(Color(hex: "#1C1C1E"))),
+        ]
+        let washPixel = try renderedPixels(wash.frame(width: 1, height: 1)).pixel(x: 0, y: 0)
+        for (theme, fill) in expected {
+            manager.appTheme = theme
+            let ground = try renderedPixels(fill.frame(width: 1, height: 1).background(wash))
+            let filled = try renderedPixels(probe.subjectPanel().background(wash).environment(manager))
+            let outlined = try renderedPixels(probe.subjectPanel(isFilled: false).background(wash).environment(manager))
+            #expect(filled.pixel(x: 20, y: 20) == ground.pixel(x: 0, y: 0), "\(theme) ground")
+            #expect(outlined.pixel(x: 20, y: 20) == washPixel, "\(theme) outline")
+            #expect(outlined.pixel(x: 0, y: 20) != washPixel, "\(theme) hairline")
+
+            let statsCard = WorkDetailStatsCard(cells: [.init(label: "Words", value: "2", accessibilityText: "2 words")])
+                .frame(width: 80)
+                .background(wash)
+                .environment(manager)
+                .environment(\.dynamicTypeSize, .large)
+            let stats = try renderedPixels(statsCard)
+            let edge = theme == .light ? filled.pixel(x: 0, y: 20) : ground.pixel(x: 0, y: 0)
+            #expect(stats.pixel(x: 0, y: stats.height / 2) == edge, "\(theme) stats edge")
+        }
+    }
+
     @MainActor @Test func bugReportLabelDimsBothRolesOnlyWhenDisabled() throws {
         for theme in ReaderTheme.allCases {
             for enabled in [true, false] {

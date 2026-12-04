@@ -19,7 +19,7 @@ import SwiftUI
 // gaps (10 against 12) for that reason: a trailing value wants air between it
 // and the chevron, a stretched control wants air between it and the label.
 
-/// The glass panel a group of rows sits on — shape #13, 35 artboards, and the
+/// The panel a group of rows sits on — shape #13, 35 artboards, and the
 /// same ground `SubjectStatStrip` already draws on. One definition so a form
 /// card and a figure strip on the same screen cannot end up half a point apart.
 ///
@@ -29,23 +29,26 @@ import SwiftUI
 struct SubjectPanelBackground: ViewModifier {
     var cornerRadius: CGFloat = SubjectMetrics.cornerRadius
     var isFilled: Bool = true
+    var showsHairline: Bool = true
 
     @Environment(ThemeManager.self) private var themeManager
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let theme = themeManager.appTheme
+        let fill = theme.appElevatedBackground ?? theme.glassFill(0.09)
         return content
-            .background(shape.fill(isFilled ? theme.glassFill(0.09) : Color.clear))
-            .overlay(shape.strokeBorder(theme.glassStroke(0.13), lineWidth: 0.5))
+            .background(shape.fill(isFilled ? fill : Color.clear))
+            .overlay(shape.strokeBorder(showsHairline ? theme.glassStroke(0.13) : Color.clear, lineWidth: 0.5))
     }
 }
 
 extension View {
-    /// Rounded glass ground with a hairline, for a group of form rows or a
-    /// figure strip.
-    func subjectPanel(cornerRadius: CGFloat = SubjectMetrics.cornerRadius, isFilled: Bool = true) -> some View {
-        modifier(SubjectPanelBackground(cornerRadius: cornerRadius, isFilled: isFilled))
+    /// Rounded panel for a group of form rows or a figure strip.
+    func subjectPanel(
+        cornerRadius: CGFloat = SubjectMetrics.cornerRadius, isFilled: Bool = true, showsHairline: Bool = true
+    ) -> some View {
+        modifier(SubjectPanelBackground(cornerRadius: cornerRadius, isFilled: isFilled, showsHairline: showsHairline))
     }
 }
 
