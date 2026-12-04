@@ -1546,6 +1546,7 @@ struct ReadiumReaderView: View {
                         .accessibilityHidden(!chromeVisible)
                 } else {
                     positionCard
+                        .readerPaperInk(readerPageColors)
                         .opacity(showsCloseChrome ? 1 : 0)
                         .allowsHitTesting(chromeVisible)
                         .accessibilityHidden(!showsCloseChrome)
@@ -2373,8 +2374,7 @@ extension ReadiumReaderView {
             themeManager.appTheme.cardBackdrop
                 .ignoresSafeArea()
         }
-        // Annotation rows and the segmented control tint from the theme, not the
-        // raw accent, so Sepia keeps its warm brown.
+        // Annotation rows and the segmented control use the reader theme's ink.
         .accentTint(themeManager.effectiveTint, on: themeManager.readerChromeTheme)
         .preferredColorScheme(readerPageColors.colorScheme)
     }

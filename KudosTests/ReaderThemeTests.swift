@@ -40,21 +40,62 @@ struct ReaderThemeTests {
     @Test func lightHasNoCustomAppSurfaces() {
         #expect(ReaderTheme.light.appBaseBackground == nil)
         #expect(ReaderTheme.light.appElevatedBackground == nil)
+        #expect(ReaderTheme.light.appPrimaryInk == nil)
+        #expect(ReaderTheme.light.appSecondaryInk == nil)
+        #expect(ReaderTheme.light.appSeparator == nil)
     }
 
-    @Test func sepiaSecondaryInkClearsFourPointFiveToOneOnSepiaSurfaces() throws {
-        let ink = try #require(ReaderTheme.sepia.appSecondaryInk)
-        let base = try #require(ReaderTheme.sepia.appBaseBackground)
-        let elevated = try #require(ReaderTheme.sepia.appElevatedBackground)
+    @Test func appCanvasCardsAndInkMatchTheThemesBoard() throws {
+        let expected: [(theme: ReaderTheme, canvas: String, card: String, ink: String, muted: String)] = [
+            (.sepia, "#FBF0D9", "#F1E3C5", "#2E241B", "#6B645A"),
+            (.dark, "#16161B", "#222228", "#F2F2F7", "#AEAEB2"),
+            (.oled, "#000000", "#1C1C1E", "#F2F2F7", "#AEAEB2"),
+        ]
+        let sepiaSeparator = try #require(Color(hex: "#3C280A"))
+        for row in expected {
+            let theme = row.theme
+            #expect(theme.contentBackdrop.hexString == row.canvas)
+            #expect(theme.cardBackdrop.hexString == row.canvas)
+            #expect(theme.appBaseBackground?.hexString == row.canvas)
+            #expect(theme.cardSurface.hexString == row.card)
+            #expect(theme.appElevatedBackground?.hexString == row.card)
+            #expect(theme.appPrimaryInk?.hexString == row.ink)
+            #expect(theme.appSecondaryInk?.hexString == row.muted)
+            let separator = theme == .sepia ? sepiaSeparator.opacity(0.14) : Color.white.opacity(0.10)
+            #expect(theme.appSeparator == separator)
+        }
+    }
 
-        #expect(ink.contrastRatio(on: base) >= 4.5)
-        #expect(ink.contrastRatio(on: elevated) >= 4.5)
-        #expect(ink.contrastRatio(on: ReaderTheme.sepia.backgroundColor) >= 4.5)
-        #expect(ink.contrastRatio(on: ReaderTheme.sepia.cardBackdrop) >= 4.5)
-        #expect(ink.contrastRatio(on: ReaderTheme.sepia.cardSurface) >= 4.5)
+    @Test func appTextClearsFourPointFiveToOneOnCanvasAndCards() throws {
+        for theme in [ReaderTheme.sepia, .dark, .oled] {
+            let primary = try #require(theme.appPrimaryInk)
+            let secondary = try #require(theme.appSecondaryInk)
+            let fill = try #require(Color(hex: ThemeManager.defaultAccentHex(for: theme)))
+            let accentInk = theme.accentInk(for: fill)
+            for surface in [theme.contentBackdrop, theme.cardSurface] {
+                #expect(primary.contrastRatio(on: surface) >= 4.5, "\(theme) primary")
+                #expect(secondary.contrastRatio(on: surface) >= 4.5, "\(theme) secondary")
+                #expect(accentInk.contrastRatio(on: surface) >= 4.5, "\(theme) accent")
+            }
+        }
+    }
 
-        for theme in [ReaderTheme.light, .dark, .oled] {
-            #expect(theme.appSecondaryInk == nil)
+    @Test func readerPageAndInkMatchTheThemesBoardAndClearContrast() throws {
+        let expected: [(theme: ReaderTheme, page: String, ink: String, muted: String)] = [
+            (.sepia, "#FBF0D9", "#5B4636", "#7A6A58"),
+            (.dark, "#16161B", "#CFCFD4", "#9A9AA2"),
+            (.oled, "#000000", "#CFCFD4", "#9A9AA2"),
+        ]
+        for row in expected {
+            let page = ReaderPageColors.resolve(theme: row.theme, paperHex: nil)
+            let muted = try #require(page.appearanceTheme.secondaryTextColor)
+            #expect(page.backgroundHex == row.page)
+            #expect(page.background.hexString == row.page)
+            #expect(page.textHex == row.ink)
+            #expect(page.text.hexString == row.ink)
+            #expect(muted.hexString == row.muted)
+            #expect(page.text.contrastRatio(on: page.background) >= 4.5)
+            #expect(muted.contrastRatio(on: page.background) >= 4.5)
         }
     }
 

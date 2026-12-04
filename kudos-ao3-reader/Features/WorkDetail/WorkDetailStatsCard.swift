@@ -113,7 +113,8 @@ struct WorkDetailStatsCard: View {
                 gridLayout
             }
         }
-        .subjectPanel()
+        // The Themes board leaves the outer edge of its stats card unruled.
+        .subjectPanel(showsHairline: themeManager.appTheme == .light)
     }
 
     private var gridLayout: some View {

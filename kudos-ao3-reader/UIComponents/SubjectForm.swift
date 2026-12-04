@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension ReaderTheme {
+    var subjectPanelFill: Color { appElevatedBackground ?? glassFill(0.09) }
+
+    /// The large-text picker's selected tile sits on the card token.
+    func accessibleSegmentFill(accentInk: Color) -> Color? {
+        appElevatedBackground.map { accentInk.legible(on: $0, minimum: 3) }
+    }
+}
+
 // The form-and-settings family — the parts every filter, picker, editor and
 // settings screen in the spec is built from. Roughly fifty artboards
 // (1ao–1au, 1av–1ax, 1bk–1bm, 1bn–1bs, 1bt–1by, 1bz–1ch) draw almost nothing
@@ -19,7 +28,7 @@ import SwiftUI
 // gaps (10 against 12) for that reason: a trailing value wants air between it
 // and the chevron, a stretched control wants air between it and the label.
 
-/// The glass panel a group of rows sits on — shape #13, 35 artboards, and the
+/// The panel a group of rows sits on — shape #13, 35 artboards, and the
 /// same ground `SubjectStatStrip` already draws on. One definition so a form
 /// card and a figure strip on the same screen cannot end up half a point apart.
 ///
@@ -29,23 +38,26 @@ import SwiftUI
 struct SubjectPanelBackground: ViewModifier {
     var cornerRadius: CGFloat = SubjectMetrics.cornerRadius
     var isFilled: Bool = true
+    var showsHairline: Bool = true
 
     @Environment(ThemeManager.self) private var themeManager
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let theme = themeManager.appTheme
+        let fill = theme.subjectPanelFill
         return content
-            .background(shape.fill(isFilled ? theme.glassFill(0.09) : Color.clear))
-            .overlay(shape.strokeBorder(theme.glassStroke(0.13), lineWidth: 0.5))
+            .background(shape.fill(isFilled ? fill : Color.clear))
+            .overlay(shape.strokeBorder(showsHairline ? theme.glassStroke(0.13) : Color.clear, lineWidth: 0.5))
     }
 }
 
 extension View {
-    /// Rounded glass ground with a hairline, for a group of form rows or a
-    /// figure strip.
-    func subjectPanel(cornerRadius: CGFloat = SubjectMetrics.cornerRadius, isFilled: Bool = true) -> some View {
-        modifier(SubjectPanelBackground(cornerRadius: cornerRadius, isFilled: isFilled))
+    /// Rounded panel for a group of form rows or a figure strip.
+    func subjectPanel(
+        cornerRadius: CGFloat = SubjectMetrics.cornerRadius, isFilled: Bool = true, showsHairline: Bool = true
+    ) -> some View {
+        modifier(SubjectPanelBackground(cornerRadius: cornerRadius, isFilled: isFilled, showsHairline: showsHairline))
     }
 }
 
@@ -84,7 +96,7 @@ struct SubjectPanelSegmentRow: ViewModifier {
         // With padded content the trailing inset is wider than the card's own
         // edge so the system's drag handle sits inside the card, not on its rim.
         let trailing: CGFloat = padsContent ? gutter + 8 : gutter
-        let rowFill = fill ?? (screenRole == .grouped ? theme.cardSurface : theme.glassFill(0.09))
+        let rowFill = Self.resolvedFill(fill, theme: theme, role: screenRole)
         return content
             .padding(.leading, contentInset)
             .padding(.vertical, verticalInset)
@@ -109,6 +121,10 @@ struct SubjectPanelSegmentRow: ViewModifier {
                 .padding(.horizontal, gutter)
             }
             .listRowSeparator(.hidden)
+    }
+
+    static func resolvedFill(_ fill: Color?, theme: ReaderTheme, role: SubjectScreenRole) -> Color {
+        fill ?? (role == .grouped ? theme.cardSurface : theme.subjectPanelFill)
     }
 }
 

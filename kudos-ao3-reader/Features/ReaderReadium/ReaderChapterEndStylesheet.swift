@@ -12,7 +12,7 @@ nonisolated enum ReaderChapterEndStylesheet {
         let label = safeCSSColor(style.accentLabelHex, fallback: "#FFFFFF")
         let lightInk = safeCSSColor(style.lightAccentInkHex, fallback: accent)
         let sepiaInk = safeCSSColor(style.sepiaAccentInkHex, fallback: accent)
-        let darkInk = safeCSSColor(style.darkAccentInkHex, fallback: "#EE8A93")
+        let darkInk = safeCSSColor(style.darkAccentInkHex, fallback: ReaderChapterEndStyle.default.darkAccentInkHex)
 
         var rules = ""
         if let noteMatch {

@@ -11,8 +11,7 @@ import AppKit
 // (`ReaderOptionsForm`), so the two can never drift apart.
 
 /// App-wide theme, accent colour, and text size. The reader's own theme picker
-/// stays in the reader's sheet. Sepia defaults to Sepia Brown until another
-/// accent is chosen.
+/// stays in the reader's sheet.
 struct SettingsAppearancePage: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(ThemeManager.self) private var themeManager
@@ -82,7 +81,7 @@ struct SettingsAppearancePage: View {
                 Text("Accent colour")
             } footer: {
                 Text("Delete and other destructive actions stay system red with every colour. "
-                    + "Sepia follows the chosen colour, defaulting to Sepia Brown.")
+                    + "Sepia uses its default red until you choose a colour.")
             }
 
             Section {
@@ -371,35 +370,48 @@ struct SettingsListeningPage: View {
 /// The seven named swatches plus a custom well. Each swatch is its own button,
 /// with the colour's name and a selected trait, the way `SubjectChip` marks a
 /// chosen pill. The custom well says "Custom colour" and never a raw hex.
-private struct AccentColourPicker: View {
+struct AccentColourPicker: View {
     @Environment(ThemeManager.self) private var themeManager
     let accentHex: String
     let onSelectNamed: (String) -> Void
     let onCustom: () -> Void
 
-    /// A stored string that is not a colour falls back to the theme's default
-    /// here. The stored string is left unchanged.
-    private var shownHex: String {
-        AppAccent.pickerHex(for: accentHex, on: themeManager.appTheme)
-    }
+    struct Selection {
+        struct Swatch {
+            let hex: String
+            let label: String
+            let isSelected: Bool
+        }
 
-    private var selectedFill: String? {
-        AppAccent.named(hex: shownHex)?.fillHex
-    }
+        let namedFill: String?
+        let customHex: String?
+        let title: String
+        let showsDefaultCaption: Bool
+        let defaultSwatch: Swatch?
 
-    private var customHex: String? {
-        AppAccent.named(hex: shownHex) == nil ? shownHex : nil
+        init(accentHex: String, theme: ReaderTheme) {
+            let shownHex = AppAccent.pickerHex(for: accentHex, on: theme)
+            let defaultHex = ThemeManager.defaultAccentHex(for: theme)
+            let named = AppAccent.named(hex: shownHex)
+            let isDefault = shownHex.caseInsensitiveCompare(defaultHex) == .orderedSame
+            namedFill = named?.fillHex
+            customHex = named == nil && !isDefault ? shownHex : nil
+            title = named?.name ?? (isDefault ? "Default" : "Custom")
+            showsDefaultCaption = isDefault && named != nil
+            // Sepia has a default of its own; keep the named AO3 Red choice too.
+            defaultSwatch = AppAccent.named(hex: defaultHex) == nil
+                ? Swatch(hex: defaultHex, label: "Default accent colour", isSelected: isDefault) : nil
+        }
     }
 
     var body: some View {
+        let selection = Selection(accentHex: accentHex, theme: themeManager.appTheme)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(AppAccent.named(hex: shownHex)?.name ?? "Custom")
+                Text(selection.title)
                     .font(.body)
                 Spacer()
-                if shownHex.caseInsensitiveCompare(
-                    ThemeManager.defaultAccentHex(for: themeManager.appTheme)
-                ) == .orderedSame {
+                if selection.showsDefaultCaption {
                     Text("Default")
                         .font(.subheadline)
                         .foregroundStyle(.secondaryInk)
@@ -409,41 +421,47 @@ private struct AccentColourPicker: View {
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) {
-                    swatchButtons
+                    swatchButtons(selection)
                 }
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
                     spacing: 10
                 ) {
-                    swatchButtons
+                    swatchButtons(selection)
                 }
             }
         }
     }
 
     @ViewBuilder
-    private var swatchButtons: some View {
+    private func swatchButtons(_ selection: Selection) -> some View {
+        if let defaultSwatch = selection.defaultSwatch {
+            swatch(defaultSwatch.hex, titled: defaultSwatch.label, selected: defaultSwatch.isSelected)
+        }
         ForEach(AppAccent.all) { accent in
-            let selected = selectedFill == accent.fillHex
-            Button {
-                onSelectNamed(accent.fillHex)
-            } label: {
-                AccentSwatch(fillHex: accent.fillHex, selected: selected)
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
-            .accessibilityLabel(accent.name)
-            .accessibilityAddTraits(selected ? .isSelected : [])
+            swatch(accent.fillHex, titled: accent.name, selected: selection.namedFill == accent.fillHex)
         }
         Button(action: onCustom) {
-            AccentCustomWell(selectedHex: customHex)
+            AccentCustomWell(selectedHex: selection.customHex)
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity, minHeight: 44)
         .contentShape(Rectangle())
         .accessibilityLabel("Custom colour")
-        .accessibilityAddTraits(customHex == nil ? [] : .isSelected)
+        .accessibilityAddTraits(selection.customHex == nil ? [] : .isSelected)
+    }
+
+    private func swatch(_ hex: String, titled name: String, selected: Bool) -> some View {
+        Button {
+            onSelectNamed(hex)
+        } label: {
+            AccentSwatch(fillHex: hex, selected: selected)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
