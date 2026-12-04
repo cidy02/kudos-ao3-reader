@@ -225,6 +225,24 @@ struct WorkEditView: View {
     }
 
     var body: some View {
+        editorWithRoutes
+    }
+
+    /// The preview destination, the tag-fix push and the debug routes were one
+    /// expression. The type checker gave up on it ("failed to produce diagnostic")
+    /// before it could name the real error.
+    private var editorWithRoutes: some View {
+        editorWithDebugRoutes
+            .navigationDestination(item: $postFixTagEditor) { field in
+                tagFixDestination(field)
+            }
+            .navigationDestination(isPresented: showsPreview) {
+                previewDestination
+            }
+            .workPrivacyBoundary(privacyTarget, onConceal: clearWorkConfirmations)
+    }
+
+    private var editorWithDebugRoutes: some View {
         editorWithConfirmations
         #if DEBUG
         .task {
@@ -242,32 +260,53 @@ struct WorkEditView: View {
             debugWorkChild(presented.id)
         }
         #endif
-        .navigationDestination(item: $postFixTagEditor) { field in
-            requiredTagEditor(field, focusOnOpen: true).workPrivacyBoundary(privacyTarget)
+    }
+
+    private var showsPreview: Binding<Bool> {
+        Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })
+    }
+
+    private var previewConfirmation: (title: String, message: String)? {
+        guard !form.isPosted else { return nil }
+        return (
+            title: "Post this work?",
+            message: Self.postConfirmationMessage(for: form, fallbackPseud: auth.username)
+        )
+    }
+
+    /// A posted work updates in place. Only a first post gets the refusal sheet.
+    /// An unapplied method reference in a `nil` ternary makes the type checker
+    /// give up ("failed to produce diagnostic") instead of naming the mismatch.
+    private var previewRefusalMaker: ((Error) -> WorkPostRefusal)? {
+        guard !form.isPosted else { return nil }
+        return { makePostRefusal(for: $0) }
+    }
+
+    private func dismissPreview(for destination: WorkPostRefusal.Field.Destination) {
+        postFixAfterPreview = destination
+        preview = nil
+    }
+
+    private func tagFixDestination(_ field: WorkPostRefusal.Field) -> some View {
+        requiredTagEditor(field, focusOnOpen: true)
+            .workPrivacyBoundary(privacyTarget)
+    }
+
+    @ViewBuilder
+    private var previewDestination: some View {
+        if let shownPreview = preview {
+            WritingPreviewView(
+                preview: shownPreview,
+                subtitle: Self.subtitle(for: form),
+                postTitle: form.isPosted ? "Update" : "Post Work",
+                confirmation: previewConfirmation,
+                isTextSavedOnDevice: { hasSavedTextCopyOnDevice() },
+                makePostRefusal: previewRefusalMaker,
+                fixPostRefusal: dismissPreview(for:),
+                post: { try await perform(submit: form.isPosted ? .update : Self.postSubmit) }
+            )
+            .workPrivacyBoundary(privacyTarget)
         }
-        .navigationDestination(isPresented: Binding(
-            get: { preview != nil }, set: { if !$0 { preview = nil } }
-        )) {
-            if let shownPreview = preview {
-                WritingPreviewView(
-                    preview: shownPreview,
-                    subtitle: Self.subtitle(for: form),
-                    postTitle: form.isPosted ? "Update" : "Post Work",
-                    confirmation: form.isPosted ? nil : (
-                        "Post this work?", Self.postConfirmationMessage(for: form, fallbackPseud: auth.username)
-                    ),
-                    isTextSavedOnDevice: { hasSavedTextCopyOnDevice() },
-                    makePostRefusal: form.isPosted ? nil : makePostRefusal(for:),
-                    fixPostRefusal: { destination in
-                        postFixAfterPreview = destination
-                        preview = nil
-                    },
-                    post: { try await perform(submit: form.isPosted ? .update : Self.postSubmit) }
-                )
-                .workPrivacyBoundary(privacyTarget)
-            }
-        }
-        .workPrivacyBoundary(privacyTarget, onConceal: clearWorkConfirmations)
     }
 
     private func clearWorkConfirmations() {
