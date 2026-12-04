@@ -389,7 +389,7 @@ struct LocalSelectModeActions: ViewModifier {
 /// controller in the window is presenting (UIKit drops a sheet presented over
 /// another). A presentation on its way out is waited for; anything else gets a
 /// few turns, then the request is dropped, never retried while it stays up.
-private struct BulkSheetHandoff: UIViewControllerRepresentable {
+struct BulkSheetHandoff: UIViewControllerRepresentable {
     var pending: WorkBulkActionRequest?
     /// Called once per request: with it to present, or nil when it is dropped.
     var finish: (WorkBulkActionRequest?) -> Void
@@ -421,18 +421,21 @@ private struct BulkSheetHandoff: UIViewControllerRepresentable {
         }
 
         private func attempt(_ id: UUID, turnsLeft: Int) {
-            // Cleared (host gone, selection left) or replaced since it was scheduled.
+            // Cleared (host gone, selection left), replaced, or already settled
+            // (a late transition completion after the retry below delivered).
             guard let request = pending, request.id == id else { return }
             guard let root = view.window?.rootViewController else { return settle(nil) }
             guard let presented = Self.presented(in: root) else { return settle(request) }
-            guard turnsLeft > 1 else { return settle(nil) }
-            if presented.isBeingDismissed, let coordinator = presented.transitionCoordinator {
-                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-                    self?.retry(id, turnsLeft: turnsLeft - 1)
-                }
-            } else {
-                retry(id, turnsLeft: turnsLeft - 1)
+            // A presentation on its way out is waited for, even on the last turn.
+            // UIKit may refuse the completion; then the bounded retry runs instead.
+            if turnsLeft > 0, presented.isBeingDismissed, let coordinator = presented.transitionCoordinator,
+               coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                   self?.retry(id, turnsLeft: turnsLeft - 1)
+               }) {
+                return
             }
+            guard turnsLeft > 1 else { return settle(nil) }
+            retry(id, turnsLeft: turnsLeft - 1)
         }
 
         private func settle(_ request: WorkBulkActionRequest?) {

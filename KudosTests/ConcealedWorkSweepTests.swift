@@ -554,6 +554,47 @@ struct ConcealedWorkSweepTests {
         #expect(export.targets(in: selected, gate: fixture.gate, hideMature: true) == nil)
     }
 
+    /// Accepted: a dismissal that starts only on the handoff's last turn is still
+    /// waited for, then the request is delivered. Refused (UIKit may decline the
+    /// completion): the bounded retry drops it, and a late completion anyway does
+    /// not settle it a second time.
+    @Test(arguments: zip([3, 0], [true, false]))
+    func bulkSheetHandoffSettlesOnceAroundALeavingSheet(leavesAfterReads: Int, accepts: Bool) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let request = try #require(
+            WorkBulkActionRequest.capture(.tag, from: [fixture.publicWork], gate: fixture.gate, hideMature: true)
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let root = UIViewController()
+        let host = SheetHost()
+        window.rootViewController = root
+        window.isHidden = false
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        let handoff = BulkSheetHandoff.HandoffController()
+        root.view.addSubview(handoff.view)
+        var outcomes: [UUID?] = []
+        handoff.finish = { outcomes.append($0?.id) }
+        let leaving = LeavingController(leavesAfterReads: leavesAfterReads, accepts: accepts)
+        host.shown = leaving
+
+        handoff.offer(request)
+        for _ in 0..<50 where accepts ? leaving.coordinator.completions.isEmpty : outcomes.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(outcomes == (accepts ? [] : [nil]))
+        host.shown = nil
+        leaving.coordinator.completions.forEach { $0(leaving.coordinator) }
+        for _ in 0..<50 where outcomes.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(outcomes == [accepts ? request.id : nil])
+    }
+
     private func exerciseLibraryFilter(
         _ facet: LibraryFilterFacet, fixture: ConcealedWorkSweepFixture,
         picker: SweepLibraryFilterPicker, host: SweepWindow
@@ -1070,6 +1111,74 @@ struct SweepMenuShelf: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menus.frame = $0 }
         }
     }
+}
+
+/// Stands in for a sheet's container: reports `shown` as its presented sheet.
+private final class SheetHost: UIViewController {
+    var shown: UIViewController?
+    override var presentedViewController: UIViewController? { shown }
+}
+
+/// A sheet that reports it is being dismissed once `isBeingDismissed` has been
+/// read `leavesAfterReads` times (one read per handoff turn).
+private final class LeavingController: UIViewController {
+    let coordinator: StubTransitionCoordinator
+    private let leavesAfterReads: Int
+    private var reads = 0
+
+    init(leavesAfterReads: Int, accepts: Bool) {
+        self.leavesAfterReads = leavesAfterReads
+        coordinator = StubTransitionCoordinator(accepts: accepts)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override var isBeingDismissed: Bool {
+        reads += 1
+        return reads > leavesAfterReads
+    }
+
+    override var transitionCoordinator: (any UIViewControllerTransitionCoordinator)? { coordinator }
+}
+
+/// Keeps every completion it is given and accepts or refuses registration as told.
+private final class StubTransitionCoordinator: NSObject, UIViewControllerTransitionCoordinator {
+    let accepts: Bool
+    var completions: [(any UIViewControllerTransitionCoordinatorContext) -> Void] = []
+
+    init(accepts: Bool) { self.accepts = accepts }
+
+    func animate(
+        alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?
+    ) -> Bool {
+        if let completion { completions.append(completion) }
+        return accepts
+    }
+
+    func animateAlongsideTransition(
+        in view: UIView?,
+        animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?
+    ) -> Bool { false }
+
+    func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    var isAnimated: Bool { true }
+    var presentationStyle: UIModalPresentationStyle { .pageSheet }
+    var initiallyInteractive: Bool { false }
+    var isInterruptible: Bool { false }
+    var isInteractive: Bool { false }
+    var isCancelled: Bool { false }
+    var transitionDuration: TimeInterval { 0.3 }
+    var percentComplete: CGFloat { 0 }
+    var completionVelocity: CGFloat { 1 }
+    var completionCurve: UIView.AnimationCurve { .easeInOut }
+    var containerView: UIView { UIView() }
+    var targetTransform: CGAffineTransform { .identity }
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
 }
 
 /// Keeps a hosted window at the size a test asked for. A scene window otherwise
