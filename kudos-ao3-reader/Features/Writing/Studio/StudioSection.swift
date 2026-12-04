@@ -179,11 +179,13 @@ nonisolated struct StudioLocalDocumentSummary: Identifiable, Equatable, Sendable
         return trimmed.isEmpty ? "Untitled" : trimmed
     }
 
-    var target: StudioLocalDocumentTarget {
+    func target(workRating: String?) -> StudioLocalDocumentTarget {
         StudioLocalDocumentTarget(
             workID: workID,
             chapterID: chapterID,
-            title: workTitle
+            title: workTitle,
+            ao3WorkID: ao3WorkID,
+            workRating: workRating
         )
     }
 }

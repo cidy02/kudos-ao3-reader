@@ -177,31 +177,53 @@ extension ChapterEditorScreen {
                 .environment(authService)
 
             case let .postNewWork(existingDraftWorkID):
-                StudioPostNewWorkSheet(
-                    existingDraftWorkID: existingDraftWorkID,
-                    workTitle: resolvedWorkTitle,
-                    chapterTitle: $chapterTitle,
-                    summary: $summary,
-                    notesBefore: $notesBefore,
-                    notesAfter: $notesAfter,
-                    content: $content,
-                    onPersistLocalCopy: { await persistLocalCopy(kind: .edit) }
-                ) { isDraft in
-                    handlePostSheetCompleted(isDraft: isDraft)
-                }
-                .environment(authService)
+                postNewWorkSheet(existingDraftWorkID: existingDraftWorkID, session: { session })
+                    .environment(authService)
             }
         }
     }
 
-    func handlePostSheetCompleted(isDraft: Bool) {
+    func postNewWorkSheet(
+        existingDraftWorkID: Int?, session: @escaping () -> DraftSession?
+    ) -> StudioPostNewWorkSheet {
+        StudioPostNewWorkSheet(
+            existingDraftWorkID: existingDraftWorkID,
+            workTitle: resolvedWorkTitle,
+            chapterTitle: $chapterTitle,
+            summary: $summary,
+            notesBefore: $notesBefore,
+            notesAfter: $notesAfter,
+            content: Binding(
+                get: { content },
+                set: { body in
+                    content = body
+                    // An ambiguous submission still copies back the sheet's text.
+                    syncSessionFromPostSheet(session())
+                }
+            ),
+            onPersistLocalCopy: { await persistPostSheetCopy(session: session()) }
+        ) { isDraft in
+            handlePostSheetCompleted(isDraft: isDraft)
+        }
+    }
+
+    private func syncSessionFromPostSheet(_ session: DraftSession?) {
         if let session, session.text != content {
-            let wasRich = isRichMode
+            let wasRich = session.owner == .rich
             session.restoreRecoveryCopy(content)
             if wasRich, session.isRichAvailable {
                 Task { _ = await session.switchToRich() }
             }
         }
+    }
+
+    func persistPostSheetCopy(session: DraftSession?) async -> Bool {
+        syncSessionFromPostSheet(session)
+        return await persistLocalCopy(kind: .edit)
+    }
+
+    func handlePostSheetCompleted(isDraft: Bool) {
+        syncSessionFromPostSheet(session)
         initialSnapshot = InitialSnapshot(
             title: chapterTitle,
             summary: summary,
@@ -307,14 +329,14 @@ extension ChapterEditorScreen {
         }
     }
 
-    func currentPayload(bodyOverride: String? = nil) -> ChapterEditorChapterPayload {
+    func currentPayload() -> ChapterEditorChapterPayload {
         ChapterEditorChapterPayload(
             workTitle: workTitle,
             chapterTitle: chapterTitle,
             summary: summary,
             notesBefore: notesBefore,
             notesAfter: notesAfter,
-            bodyHTML: bodyOverride ?? content,
+            bodyHTML: content,
             ao3ChapterID: ao3Actions?.ao3ChapterID,
             status: currentChapterStatus
         )
@@ -328,10 +350,6 @@ extension ChapterEditorScreen {
            documentBridge.workID == workID,
            documentBridge.chapterID == chapterID,
            let active = documentBridge.activeChapter {
-            if let existingWorkID = workID,
-               let loadedWork = try? await documentBridge.store.openWork(existingWorkID) {
-                localWorkAO3ID = loadedWork.ao3WorkID
-            }
             fallbackWordCount = active.wordCount
             if initialWordCount == nil { initialWordCount = active.wordCount }
             if session?.owner == .rich {
@@ -345,7 +363,6 @@ extension ChapterEditorScreen {
             initialPayload: currentPayload()
         )
         if let snapshot {
-            localWorkAO3ID = snapshot.work.ao3WorkID
             fallbackWordCount = snapshot.activeChapter.wordCount
             if initialWordCount == nil {
                 initialWordCount = snapshot.activeChapter.wordCount
@@ -358,26 +375,90 @@ extension ChapterEditorScreen {
     }
 
     func scheduleLocalSave() {
+        guard scenePhase == .active else { return }
         metadataSaveTask?.cancel()
         metadataSaveTask = Task {
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
             metadataSaveTask = nil
-            await persistLocalCopy(kind: .edit)
+            await Self.saveCheckpointedCopy(
+                currentPayload(), chapterID: ownChapterID, session: session, bridge: documentBridge
+            )
         }
     }
 
-    /// Saves now an edit still waiting out its debounce. Called as the app goes inactive, before a lock's
-    /// privacy cover can take this screen away, which would cancel the wait (T-600 review 4): the body
-    /// is in the session's recovery copy by then, but the title, summary and notes are only saved here.
+    static func handleLocalSaveScenePhaseChange(
+        from previous: ScenePhase, to phase: ScenePhase, flush: () -> Void, schedule: () -> Void
+    ) {
+        if previous == .active, phase != .active {
+            flush()
+        } else if previous != .active, phase == .active {
+            // A checkpoint can update the binding after the inactive flush captured its body.
+            schedule()
+        }
+    }
+
+    static func saveCheckpointedCopy(
+        _ payload: ChapterEditorChapterPayload, chapterID: UUID?, session: DraftSession?,
+        bridge: ChapterEditorDocumentBridge
+    ) async {
+        let checkpoint = sessionOwningBody(payload.bodyHTML, session: session)?.bodyAfterPendingCheckpoint()
+        _ = await bridge.enqueueSave(payload, kind: .edit, chapterID: chapterID, bodyCheckpoint: checkpoint)?.value
+    }
+
+    /// Captures fields before the privacy cover or a chapter switch can replace this editor.
     func flushPendingLocalSave() {
-        guard let pending = metadataSaveTask, !pending.isCancelled else { return }
-        pending.cancel()
-        metadataSaveTask = nil
-        // Read the fields and the chapter together, now: a chapter switch finishing before the task runs must not
-        // pair this chapter's id with the next chapter's fields (T-600 review 5).
-        let payload = currentPayload(), chapterID = ownChapterID
-        Task { _ = await documentBridge.save(payload, kind: .edit, chapterID: chapterID) }
+        var pending = metadataSaveTask
+        Self.flushPendingLocalSave(
+            pending: &pending, payload: currentPayload(), chapterID: ownChapterID,
+            session: session, bridge: documentBridge
+        )
+        metadataSaveTask = pending
+    }
+
+    @discardableResult
+    static func flushPendingLocalSave(
+        pending: inout Task<Void, Never>?,
+        payload: ChapterEditorChapterPayload,
+        chapterID: UUID?,
+        session: DraftSession?,
+        bridge: ChapterEditorDocumentBridge,
+        beginBackgroundSave: (() -> (@MainActor () -> Void))? = nil
+    ) -> Task<Bool, Never>? {
+        guard pending?.isCancelled == false || session != nil else { return nil }
+        pending?.cancel()
+        pending = nil
+        // Start before WebKit or the disk can suspend the save: the chapter fields have no recovery copy.
+        let endBackgroundSave = if let beginBackgroundSave {
+            beginBackgroundSave()
+        } else {
+            holdBackgroundSaveAssertion()
+        }
+        let checkpoint = sessionOwningBody(payload.bodyHTML, session: session)?.checkpointForInactiveSave()
+        guard let save = bridge.enqueueSave(payload, kind: .edit, chapterID: chapterID, bodyCheckpoint: checkpoint)
+        else {
+            endBackgroundSave()
+            return nil
+        }
+        return Task {
+            defer { endBackgroundSave() }
+            return await save.value
+        }
+    }
+
+    private static func holdBackgroundSaveAssertion() -> @MainActor () -> Void {
+        #if os(iOS)
+        var assertion = UIBackgroundTaskIdentifier.invalid
+        let end: @MainActor () -> Void = {
+            guard assertion != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(assertion)
+            assertion = .invalid
+        }
+        assertion = UIApplication.shared.beginBackgroundTask(withName: "Saving manuscript", expirationHandler: end)
+        return end
+        #else
+        return {}
+        #endif
     }
 
     @discardableResult
@@ -387,19 +468,28 @@ extension ChapterEditorScreen {
 
     private func commitAndSave(kind: WritingChapterSaveKind) async -> (html: String, saved: Bool) {
         metadataSaveTask?.cancel()
-        let committedHTML: String
-        if let session {
-            committedHTML = await session.commit()
-            if content != committedHTML {
-                content = committedHTML
-            }
-        } else {
-            committedHTML = content
+        return await Self.enqueueCommitAndSave(
+            currentPayload(), kind: kind, chapterID: ownChapterID, session: session, bridge: documentBridge
+        ).value
+    }
+
+    static func enqueueCommitAndSave(
+        _ payload: ChapterEditorChapterPayload, kind: WritingChapterSaveKind, chapterID: UUID?,
+        session: DraftSession?, bridge: ChapterEditorDocumentBridge
+    ) -> Task<(html: String, saved: Bool), Never> {
+        let checkpoint = sessionOwningBody(payload.bodyHTML, session: session)?.enqueueCommit()
+        // Reserve the write before awaiting the snapshot. An overlapping lock queues behind it.
+        let save = bridge.enqueueSave(payload, kind: kind, chapterID: chapterID, bodyCheckpoint: checkpoint)
+        return Task {
+            let html = await checkpoint?.value ?? payload.bodyHTML
+            return (html, await save?.value ?? false)
         }
-        let saved = await documentBridge.save(
-            currentPayload(bodyOverride: committedHTML), kind: kind, chapterID: ownChapterID
-        )
-        return (committedHTML, saved)
+    }
+
+    private static func sessionOwningBody(_ body: String, session: DraftSession?) -> DraftSession? {
+        // An unedited Rich → HTML switch can restore source bytes while the binding still holds the last checkpoint.
+        guard let session, session.text == body || session.lastCheckpointedText == body else { return nil }
+        return session
     }
 
     /// A local chapter's screen saves only to its own chapter, even while the bridge is moving to another.

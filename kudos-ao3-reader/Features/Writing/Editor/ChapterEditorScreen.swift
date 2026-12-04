@@ -49,11 +49,13 @@ struct ChapterEditorScreen: View {
 
     @Environment(\.modelContext) private var privacyContext
     private var privacy = WorkPresentationPrivacy()
-    private var privacyTarget: WorkPrivacyTarget {
-        guard let ao3Actions else {
-            return .ownManuscript(ao3ID: localWorkAO3ID, rating: manuscriptRating, in: privacyContext)
+    private var privacyTarget: WorkPrivacyTarget { privacyTarget(in: privacyContext) }
+
+    func privacyTarget(in context: ModelContext) -> WorkPrivacyTarget {
+        if let ao3Actions {
+            return .ao3Work(id: resolvedAO3WorkID, rating: ao3Actions.workRating, in: context)
         }
-        return .ao3Work(id: resolvedAO3WorkID, rating: ao3Actions.workRating, in: privacyContext)
+        return .ownManuscript(ao3ID: resolvedAO3WorkID, rating: manuscriptRating, in: context)
     }
     var mayActOnWork: Bool { privacy.allows(privacyTarget) }
 
@@ -62,7 +64,7 @@ struct ChapterEditorScreen: View {
     @Environment(AO3AuthService.self) var auth: AO3AuthService?
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.scenePhase) var scenePhase
     @AppStorage(StudioWritingGoal.storageKey) var storedDailyGoal: Int = StudioWritingGoal.defaultGoal
 
     @State var documentBridge: ChapterEditorDocumentBridge
@@ -99,7 +101,6 @@ struct ChapterEditorScreen: View {
     @State var leaveAfterFailedSave: (() -> Void)?
     @State var sprintController = SprintController(outside: .system)
     @State var phoneWriting = ChapterEditorPhoneWriting()
-    @State var localWorkAO3ID: Int?
     @State var isComparingPostedChanges = false
     @State var showingDiscardChangesConfirmation = false
     @State var activePostSheet: StudioEditorPostSheet?
@@ -252,7 +253,11 @@ struct ChapterEditorScreen: View {
         .onChange(of: summary) { _, _ in scheduleLocalSave() }
         .onChange(of: notesBefore) { _, _ in scheduleLocalSave() }
         .onChange(of: notesAfter) { _, _ in scheduleLocalSave() }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { flushPendingLocalSave() } }
+        .onChange(of: scenePhase) { previous, phase in
+            Self.handleLocalSaveScenePhaseChange(
+                from: previous, to: phase, flush: flushPendingLocalSave, schedule: scheduleLocalSave
+            )
+        }
         .sprintHost(sprintController, words: currentWordCount, workID: documentBridge.workID, isClosing: isClosing)
         .writingDayLogHost(words: currentWordCount, isReady: initialWordCount != nil, sessionKey: recoveryTarget)
         // the Lock Screen widget's "what you're writing" (T-576e)
@@ -429,6 +434,7 @@ extension ChapterEditorScreen {
     }
 
     var isSignedInToAO3: Bool { auth?.isLoggedIn == true }
+    var localWorkAO3ID: Int? { documentBridge.ao3WorkID }
     var resolvedAO3WorkID: Int? { ao3Actions?.ao3WorkID ?? localWorkAO3ID }
 
     var isUnpostedWorkDraft: Bool {

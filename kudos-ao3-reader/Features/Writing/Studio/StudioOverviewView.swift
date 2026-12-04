@@ -91,7 +91,7 @@ struct StudioOverviewView: View {
     let statsHistory: [StudioStatsSnapshot]
     let isLoadingStats: Bool
     let statsError: String?
-    let recentPostedWorks: [AO3WorkSummary]
+    let postedWorks: [AO3WorkSummary]
     let cachedCount: (AO3AccountListKind) -> String?
     let now: Date
     let onTapGoal: () -> Void
@@ -161,12 +161,12 @@ struct StudioOverviewView: View {
 
     // MARK: - Continue writing card
 
-    private var continueTarget: StudioContinueItem? {
+    func continueTarget(isSignedIn: Bool) -> StudioContinueItem? {
         var candidates: [StudioContinueItem] = []
         if let latestLocal = localDocuments.first {
             candidates.append(.local(latestLocal))
         }
-        if auth.isLoggedIn, let latestDraft = drafts?.page.works.first {
+        if isSignedIn, let latestDraft = drafts?.page.works.first {
             candidates.append(.ao3Draft(
                 work: latestDraft,
                 deletion: drafts?.deletionDates[latestDraft.id]
@@ -175,17 +175,31 @@ struct StudioOverviewView: View {
         return candidates.max { $0.sortDate < $1.sortDate }
     }
 
+    func openContinue(_ item: StudioContinueItem, isSignedIn: Bool) {
+        switch item {
+        case let .local(document): onOpenLocalDocument(localTarget(for: document, isSignedIn: isSignedIn))
+        case let .ao3Draft(work, _): onOpenAO3Draft(work.id)
+        }
+    }
+
+    private func localTarget(for document: StudioLocalDocumentSummary, isSignedIn: Bool) -> StudioLocalDocumentTarget {
+        guard isSignedIn, let ao3ID = document.ao3WorkID else { return document.target(workRating: nil) }
+        let posted = postedWorks.first { $0.id == ao3ID }
+        let draft = drafts?.page.works.first { $0.id == ao3ID }
+        if let posted, !PrivacyGate.isBlankRating(posted.rating) {
+            return document.target(workRating: posted.rating)
+        }
+        return document.target(workRating: draft?.rating)
+    }
+
     @ViewBuilder
     private var continueCard: some View {
-        if let target = continueTarget {
+        if let target = continueTarget(isSignedIn: auth.isLoggedIn) {
             StudioContinueCard(
                 item: target,
                 now: now,
                 onContinue: {
-                    switch target {
-                    case let .local(doc): onOpenLocalDocument(doc.target)
-                    case let .ao3Draft(work, _): onOpenAO3Draft(work.id)
-                    }
+                    openContinue(target, isSignedIn: auth.isLoggedIn)
                 }
             )
         } else if auth.isLoggedIn && isLoadingDrafts {
@@ -427,7 +441,7 @@ struct StudioOverviewView: View {
 private extension StudioOverviewView {
     // MARK: - Recent documents strip
 
-    var recentEntries: [StudioRecentEntry] {
+    internal func recentEntries(isSignedIn: Bool) -> [StudioRecentEntry] {
         var entries: [StudioRecentEntry] = []
         var seenAO3IDs = Set<Int>()
 
@@ -444,11 +458,11 @@ private extension StudioOverviewView {
                 editedAt: doc.updatedAt,
                 editedFallback: nil,
                 lineWidths: StudioRecentEntry.lineWidths(forWordCount: doc.totalWordCount),
-                action: .local(doc.target)
+                action: .local(localTarget(for: doc, isSignedIn: isSignedIn))
             ))
         }
 
-        if auth.isLoggedIn {
+        if isSignedIn {
             for draft in drafts?.page.works.prefix(5) ?? [] where !seenAO3IDs.contains(draft.id) {
                 seenAO3IDs.insert(draft.id)
                 let draftDate = draft.dateUpdated.isEmpty
@@ -465,7 +479,7 @@ private extension StudioOverviewView {
                     action: .ao3Draft(draft.id)
                 ))
             }
-            for work in recentPostedWorks.prefix(5) where !seenAO3IDs.contains(work.id) {
+            for work in postedWorks.prefix(5) where !seenAO3IDs.contains(work.id) {
                 seenAO3IDs.insert(work.id)
                 let workDate = work.dateUpdated.isEmpty
                     ? nil
@@ -490,8 +504,8 @@ private extension StudioOverviewView {
         )
     }
 
-    var recentDocumentsSection: some View {
-        let entries = recentEntries
+    private var recentDocumentsSection: some View {
+        let entries = recentEntries(isSignedIn: auth.isLoggedIn)
         let title = auth.isLoggedIn ? "Recent" : "Documents"
         let subtitle = auth.isLoggedIn ? nil : (entries.isEmpty ? nil : "\(entries.count)")
         let actionTitle = auth.isLoggedIn ? "All Documents" : "All"
