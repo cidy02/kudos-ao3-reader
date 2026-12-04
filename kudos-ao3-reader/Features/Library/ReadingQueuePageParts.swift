@@ -37,7 +37,7 @@ enum ReadingQueueFacts {
 
         init(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode) {
             counted = works.filter { !gate.isHidden($0, enabled: hideMature, mode: mode) }
-            uncovered = LibraryWorkSwipePrivacy.actionableWorks(counted, gate: gate, hideMature: hideMature)
+            uncovered = gate.worksExposingMetadata(in: counted, enabled: hideMature)
         }
 
         func planDetail(offlineCount: Int) -> String {
@@ -212,8 +212,9 @@ enum ReadingQueueFacts {
     }
 
     /// Compact queue footer used outside the redesigned row: "7 works · next up 3".
-    static func cardFooter(states: [SavedWork.ReadingState]) -> String {
-        let count = "\(states.count) work\(states.count == 1 ? "" : "s")"
+    static func cardFooter(states: [SavedWork.ReadingState], workCount: Int? = nil) -> String {
+        let total = workCount ?? states.count
+        let count = "\(total) work\(total == 1 ? "" : "s")"
         guard let position = nextUpPosition(states: states) else { return count }
         return "\(count) · next up \(position)"
     }

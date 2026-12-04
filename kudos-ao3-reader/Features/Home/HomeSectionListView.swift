@@ -48,6 +48,14 @@ struct HomeSectionListView: View {
         _selection = State(initialValue: initialSelection)
     }
 
+    private var privacySafeFilters: LibraryFilters {
+        filters.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature)
+    }
+
+    private var filterPanelSelection: Binding<LibraryFilters> {
+        $filters.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature)
+    }
+
     private func passesPrivacy(_ work: SavedWork) -> Bool {
         !gate.isHidden(work, enabled: hideMature, mode: matureMode)
     }
@@ -77,8 +85,8 @@ struct HomeSectionListView: View {
         LibraryFilterCollisionCard(
             sectionTitle: kind.title,
             hiddenCount: items.count,
-            filters: $filters,
-            works: items,
+            filters: filterPanelSelection,
+            works: gate.worksExposingMetadata(in: items, enabled: hideMature),
             palette: scopePalette,
             onEdit: { showingFilters = true }
         )
@@ -87,12 +95,14 @@ struct HomeSectionListView: View {
     /// This section's works after the active filters. With no filter set, the section's
     /// own ordering is kept rather than re-sorted by the filter's default sort.
     private var filteredItems: [SavedWork] {
-        filters.hasActiveFilters ? filters.apply(to: items) : items
+        privacySafeFilters.apply(to: items, gate: gate, hideMature: hideMature)
     }
 
     /// `filteredItems` narrowed by the quick pill.
     private var visibleItems: [SavedWork] {
-        updatePill.apply(to: filteredItems)
+        let base = filteredItems
+        let eligible = updatePill == .all ? base : gate.worksExposingMetadata(in: base, enabled: hideMature)
+        return updatePill.apply(to: eligible)
     }
 
     private var selectableWorks: [SavedWork] {
@@ -205,11 +215,13 @@ struct HomeSectionListView: View {
                     if !items.isEmpty || hasMature {
                         ActionToolbar(items: [
                             !items.isEmpty
-                                ? AnyView(FilterButton(filtersActive: filters.hasActiveFilters,
-                                                        showingFilters: $showingFilters,
-                                                        filterHelp: "Filter the works in this section",
-                                                        onClearFilters: { filters = LibraryFilters() },
-                                                        badgeCount: filters.summaryLabels(includesSort: false).count))
+                                ? AnyView(FilterButton(
+                                    filtersActive: privacySafeFilters.hasActiveFilters,
+                                    showingFilters: $showingFilters,
+                                    filterHelp: "Filter the works in this section",
+                                    onClearFilters: { filters = LibraryFilters() },
+                                    badgeCount: privacySafeFilters.summaryLabels(includesSort: false).count
+                                ))
                                 : nil,
                             AnyView(WorkListMoreMenu {
                                 if hasMature {
@@ -235,8 +247,11 @@ struct HomeSectionListView: View {
             // kept showing the tab bar underneath/instead of the bulk-action bar.
             .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
         #endif
+            .pruneCoveredLibraryFacets($filters) { items }
             .filterPanelPresentation(isPresented: $showingFilters) {
-                LibraryFilterPanel(filters: $filters, works: items, userTagNames: allTags.map(\.name))
+                LibraryFilterPanel(
+                    filters: $filters, works: items, userTagNames: allTags.map(\.name)
+                )
                     #if os(iOS)
                     .modifier(ScopeSurfaceAccent())
                     #endif
@@ -337,13 +352,15 @@ struct HomeSectionListView: View {
     @ViewBuilder
     private var updatePills: some View {
         let base = filteredItems
+        let uncovered = gate.worksExposingMetadata(in: base, enabled: hideMature)
         ForEach(HomeUpdatePill.allCases) { pill in
             let isSelected = updatePill == pill
+            let count = pill.apply(to: pill == .all ? base : uncovered).count
             Button {
                 updatePill = pill
             } label: {
                 SubjectChip(
-                    text: "\(pill.title) \(pill.apply(to: base).count.compactCount)",
+                    text: "\(pill.title) \(count.compactCount)",
                     style: .pill(isSelected: isSelected),
                     palette: scopePalette
                 )
@@ -357,7 +374,7 @@ struct HomeSectionListView: View {
     /// would be an empty row: the toolbar Filter is the way in.
     private var hasFilterRailContent: Bool {
         kind == .readingNow || kind == .recentlyUpdated
-            || !filters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
+            || !privacySafeFilters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
     }
 
     private var filterChipRail: some View {
@@ -368,7 +385,7 @@ struct HomeSectionListView: View {
                 updatePills
             }
             // A selected WIP pill already says "In Progress"; no second chip.
-            ForEach(filters.summaryLabels(includesInProgress: kind != .readingNow), id: \.self) { label in
+            ForEach(privacySafeFilters.summaryLabels(includesInProgress: kind != .readingNow), id: \.self) { label in
                 SubjectChip(
                     text: label.text,
                     style: .tinted,

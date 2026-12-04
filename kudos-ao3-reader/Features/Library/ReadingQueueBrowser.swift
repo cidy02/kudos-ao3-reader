@@ -163,6 +163,7 @@ struct ReadingQueueBrowserView: View {
     }
 
     private func resolvedSmartVisible(unfilteredVisible: [SavedWork]) -> [SavedWork] {
+        let filters = filters.keepingUncoveredWorkFacets(in: unfilteredVisible, gate: gate, hideMature: hideMature)
         guard quickFilter != .all || filters.hasActiveFilters else { return unfilteredVisible }
         // From the visible list: a downloaded visible work that hidden matches
         // pushed past the unfiltered limit is still offline.
@@ -180,6 +181,9 @@ struct ReadingQueueBrowserView: View {
     /// does — the row wrappers only blur, they never remove.
     private var visibleMemberships: [ReadingQueueMembership] {
         let shown = privacyVisibleMemberships
+        let filters = filters.keepingUncoveredWorkFacets(
+            in: shown.compactMap(\.work), gate: gate, hideMature: hideMature
+        )
         guard quickFilter != .all || filters.hasActiveFilters else { return shown }
         let shownWorks = actionable(shown.compactMap(\.work))
         let quick = quickFilter.apply(to: shownWorks, preservedIDs: Set(preservedWorks.map(\.id)))
@@ -192,10 +196,11 @@ struct ReadingQueueBrowserView: View {
 
     private var visibleWorks: [SavedWork] {
         if selectedQueue?.kind == .smart {
-            let shown = works.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
-            guard quickFilter != .all || filters.hasActiveFilters else { return shown }
-            let quick = quickFilter.apply(to: actionable(shown), preservedIDs: Set(preservedWorks.map(\.id)))
-            return filters.hasActiveFilters ? filters.apply(to: quick) : quick
+            let snapshot = makeSmartSnapshot()
+            let shown = resolvedSmartUnfilteredVisible(
+                allMatched: resolvedWorks(snapshot: snapshot), snapshot: snapshot
+            )
+            return resolvedSmartVisible(unfilteredVisible: shown)
         }
         return visibleMemberships.compactMap(\.work)
     }
@@ -297,8 +302,9 @@ struct ReadingQueueBrowserView: View {
     /// The Library's active-filter labels, drawn only while `LibraryFilters` is
     /// narrowing the queue — 1h's own quick filters (`QueueQuickFilter`) are
     /// the everyday rail, and the toolbar's Filter button opens the panel.
-    private var filterChipRail: some View {
-        SubjectFilterRail {
+    private func filterChipRail(works: [SavedWork]) -> some View {
+        let safeFilters = filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature)
+        return SubjectFilterRail {
             if quickFilter != .all {
                 Button {
                     quickFilter = .all
@@ -313,7 +319,7 @@ struct ReadingQueueBrowserView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove \(quickFilter.title) filter")
             }
-            ForEach(filters.summaryLabels(), id: \.self) { label in
+            ForEach(safeFilters.summaryLabels(), id: \.self) { label in
                 SubjectChip(
                     text: label.text,
                     style: .tinted,
@@ -759,6 +765,7 @@ struct ReadingQueueBrowserView: View {
                     )
                 }
             }
+            .pruneCoveredLibraryFacets($filters) { pageWorks }
             .filterPanelPresentation(isPresented: $showingFilters) {
                 LibraryFilterPanel(
                     filters: $filters,
@@ -894,7 +901,7 @@ extension ReadingQueueBrowserView {
                 onAddTag: { showingQueueTags = true },
                 filterRail: {
                     if filters.hasActiveFilters || quickFilter != .all {
-                        filterChipRail
+                        filterChipRail(works: smartHeader)
                     }
                 }
             )
@@ -1121,7 +1128,7 @@ extension ReadingQueueBrowserView {
                         },
                         filterRail: {
                             if filters.hasActiveFilters || quickFilter != .all {
-                                filterChipRail
+                                filterChipRail(works: header.population.counted)
                             }
                         }
                     )
@@ -1396,7 +1403,7 @@ extension ReadingQueueBrowserView {
                             },
                             filterRail: {
                                 if filters.hasActiveFilters || quickFilter != .all {
-                                    filterChipRail
+                                    filterChipRail(works: header.population.counted)
                                 }
                             }
                         )
