@@ -344,8 +344,14 @@ struct ConcealedWorkSweepTests {
         defer { fixture.cleanUp() }
         let panel = LibraryFilterPanel(filters: .constant(.init()), works: [fixture.work], userTagNames: [])
             .dynamicTypeSize(size)
-        let host = try SweepWindow(root: fixture.root(hosting: panel))
+        // iPhone 17 Pro's form is narrower than three dense cards, so the panel correctly
+        // wraps to two. A wide window is the width where categoryColumnCount asks for three.
+        let host = try SweepWindow(
+            root: fixture.root(hosting: panel),
+            size: CGSize(width: 1100, height: 1500)
+        )
         defer { host.close() }
+        try #require(host.bounds.width >= 1100, "The hosted window stayed \(host.bounds.width) pt wide")
 
         let titles = ["F/F, not set", "F/M, not set", "Gen, not set"]
         let frames = try await host.frames(of: titles)
@@ -933,14 +939,33 @@ private struct SweepSurface {
     }
 }
 
+/// Keeps a hosted window at the size a test asked for. A scene window otherwise
+/// snaps back to the simulator's screen, which hides a wide layout.
+private final class SweepHostWindow: UIWindow {
+    var lockedSize: CGSize?
+
+    override var frame: CGRect {
+        get { super.frame }
+        set {
+            guard let lockedSize else {
+                super.frame = newValue
+                return
+            }
+            super.frame = CGRect(origin: newValue.origin, size: lockedSize)
+        }
+    }
+}
+
 @MainActor
 private final class SweepWindow {
-    private let window: UIWindow
+    private let window: SweepHostWindow
     private weak var previousKeyWindow: UIWindow?
     private let animationsWereEnabled: Bool
     private let accessibilityAutomation: SweepAccessibilityAutomation
 
-    init(root: AnyView) throws {
+    var bounds: CGRect { window.bounds }
+
+    init(root: AnyView, size: CGSize? = nil) throws {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let foreground = scenes.first { $0.windows.contains(where: \.isKeyWindow) }
         let scene = try #require(foreground ?? scenes.first)
@@ -948,9 +973,14 @@ private final class SweepWindow {
         accessibilityAutomation = try SweepAccessibilityAutomation()
         animationsWereEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
-        window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: root)
+        window = SweepHostWindow(windowScene: scene)
+        window.lockedSize = size
+        if let size { window.frame = CGRect(origin: .zero, size: size) }
+        let controller = UIHostingController(rootView: root)
+        window.rootViewController = controller
+        if let size { controller.view.frame = CGRect(origin: .zero, size: size) }
         window.makeKeyAndVisible()
+        window.layoutIfNeeded()
     }
 
     func close() {
@@ -1041,7 +1071,11 @@ private final class SweepWindow {
             let scroll = scrolling ? verticalScrollView(in: presentation.view) : nil
             for label in labels where frames[label] == nil {
                 guard let element = surface.buttons[label]?.first else { continue }
-                let frame = element.accessibilityFrameBlock?() ?? element.accessibilityFrame
+                // SwiftUI.AccessibilityNode does not implement accessibilityFrameBlock. Asking
+                // anyway raises an uncaught NSException and kills the test process (T-632 r2).
+                let frame = element.axBlock(Selector(("accessibilityFrameBlock"))) {
+                    $0.accessibilityFrameBlock
+                }.flatMap { $0() } ?? element.accessibilityFrame
                 guard !frame.isEmpty, frame.intersects(presentation.window.frame) else { continue }
                 frames[label] = frame.offsetBy(dx: 0, dy: scroll?.contentOffset.y ?? 0)
             }
