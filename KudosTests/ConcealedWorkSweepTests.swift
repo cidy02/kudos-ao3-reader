@@ -564,9 +564,9 @@ struct ConcealedWorkSweepTests {
     }
 
     /// Accepted: a dismissal that starts only on the handoff's last turn is still
-    /// waited for, then the request is delivered. Refused (UIKit may decline the
-    /// completion): the bounded retry drops it, and a late completion anyway does
-    /// not settle it a second time.
+    /// waited for, then the request is delivered. Refused (the completion is held
+    /// past the wall-clock bound): the request is dropped once, and releasing
+    /// that completion afterwards does not settle it a second time.
     @Test(arguments: zip([3, 0], [true, false]))
     func bulkSheetHandoffSettlesOnceAroundALeavingSheet(leavesAfterReads: Int, accepts: Bool) async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: .library)
@@ -593,7 +593,11 @@ struct ConcealedWorkSweepTests {
         host.shown = leaving
 
         handoff.offer(request)
-        for _ in 0..<50 where accepts ? leaving.coordinator.completions.isEmpty : outcomes.isEmpty {
+        // The refused case drops when the wall-clock bound passes, not after four
+        // immediate turns. Patience asks the handoff for that bound.
+        let patience = BulkSheetHandoff.HandoffController.dismissalWait(after: leaving.coordinator) + 0.6
+        let deadline = Date().addingTimeInterval(patience)
+        while Date() < deadline && (accepts ? leaving.coordinator.completions.isEmpty : outcomes.isEmpty) {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(outcomes == (accepts ? [] : [nil]))

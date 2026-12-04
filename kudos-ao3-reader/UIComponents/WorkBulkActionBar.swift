@@ -387,8 +387,11 @@ struct LocalSelectModeActions: ViewModifier {
 
 /// Hands a menu's request to the presenters on a later main-queue turn, once no
 /// controller in the window is presenting (UIKit drops a sheet presented over
-/// another). A presentation on its way out is waited for; anything else gets a
-/// few turns, then the request is dropped, never retried while it stays up.
+/// another). A presentation on its way out is waited for until its transition
+/// completion, or one short wall-clock bound if that completion does not come.
+/// Anything still up gets a few turns, then the request is dropped. Leaving
+/// selection, a missing window, or a gone host clears it; a completion after
+/// settlement does nothing.
 struct BulkSheetHandoff: UIViewControllerRepresentable {
     var pending: WorkBulkActionRequest?
     /// Called once per request: with it to present, or nil when it is dropped.
@@ -407,6 +410,18 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
 
     final class HandoffController: UIViewController {
         static let turns = 4
+        /// Added to the coordinator's own `transitionDuration`. A completion
+        /// that arrives just after the animation still beats the fallback.
+        static let dismissalSlack: TimeInterval = 0.25
+        /// A stuck transition cannot hold the request longer than this.
+        static let dismissalWaitCap: TimeInterval = 1
+
+        /// How long the one fallback waits. Asks the coordinator, so a test
+        /// does not hard-code a duration the handoff may change.
+        static func dismissalWait(after coordinator: UIViewControllerTransitionCoordinator) -> TimeInterval {
+            min(coordinator.transitionDuration + dismissalSlack, dismissalWaitCap)
+        }
+
         var finish: ((WorkBulkActionRequest?) -> Void)?
         private var pending: WorkBulkActionRequest?
         /// The one continuation a dismissing attempt may take. The UIKit
@@ -434,15 +449,20 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
             guard let root = view.window?.rootViewController else { return settle(nil) }
             guard let presented = Self.presented(in: root) else { return settle(request) }
             // A presentation on its way out is waited for, even on the last turn.
-            // UIKit may call the completion after returning false (the header
-            // allows it). That call and the fallback share one claim.
+            // The wait is the transition's own duration, not another immediate
+            // main-queue turn: four of those expire while the sheet is still linked.
+            // UIKit may call the completion after returning false. That call and
+            // the fallback share one claim, and the winner looks once more.
             if turnsLeft > 0, presented.isBeingDismissed, let coordinator = presented.transitionCoordinator {
                 let token = UUID()
                 continuation = token
-                let accepted = coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
-                    self?.claim(token, id: id, turnsLeft: turnsLeft - 1)
+                _ = coordinator.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                    self?.claim(token, id: id)
                 })
-                if !accepted { claim(token, id: id, turnsLeft: turnsLeft - 1) }
+                let wait = Self.dismissalWait(after: coordinator)
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                    self?.claim(token, id: id)
+                }
                 return
             }
             guard turnsLeft > 1 else { return settle(nil) }
@@ -450,11 +470,12 @@ struct BulkSheetHandoff: UIViewControllerRepresentable {
         }
 
         /// Continues this attempt once. A second caller, or a request that is
-        /// no longer current, does not schedule another look.
-        private func claim(_ token: UUID, id: UUID, turnsLeft: Int) {
+        /// no longer current, does not schedule another look. The look after a
+        /// dismissal wait delivers if the sheet has cleared and drops if it has not.
+        private func claim(_ token: UUID, id: UUID) {
             guard continuation == token, pending?.id == id else { return }
             continuation = nil
-            enqueue(id, turnsLeft: turnsLeft)
+            enqueue(id, turnsLeft: 0)
         }
 
         private func settle(_ request: WorkBulkActionRequest?) {
