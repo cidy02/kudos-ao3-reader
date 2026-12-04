@@ -11,7 +11,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     case queueOrganizer, queueOrganizerSearch, addToQueueList, editQueue, queueSources
     case history, favorites, favoriteAuthors, favoriteFandoms, favoriteTags, recentlyDeleted
     case queue, queueSortNew, collection, collectionReorder, insights
-    case localSearch, localFandomChips, tagWorks, remoteResultsRow, remoteCover, waiting, following, newToYou
+    case localSearch, localSearchQueries, localFandomChips, tagWorks, remoteResultsRow, remoteCover
+    case waiting, following, newToYou
     case localDetails, pairedDetails, remoteDetails, linkedWork, myCopy
     case reader, linkedReader, restoreReader, remoteReader
     case readerContents, readerDisplay, readerFind
@@ -31,7 +32,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     ]
 
     static let independentlyDrivenScreens: [Self] = [
-        .libraryFilters, .sharedFacetCount, .localFandomChips, .queueOrganizerSearch
+        .libraryFilters, .sharedFacetCount, .localFandomChips, .localSearchQueries, .queueOrganizerSearch
     ]
 
     var favoriteScope: LibrarySectionListView.FavoriteScope? {
@@ -95,7 +96,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
              .libraryFilters, .sharedFacetCount, .libraryQueueCard, .libraryQueueLedger,
              .queueOrganizer, .queueOrganizerSearch, .addToQueueList, .editQueue, .queueSources,
              .history, .favorites, .recentlyDeleted, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
-             .favoriteAuthors, .favoriteFandoms, .favoriteTags, .localFandomChips,
+             .favoriteAuthors, .favoriteFandoms, .favoriteTags, .localFandomChips, .localSearchQueries,
              .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights,
              // T-612: the reorder sheet lists only works that can be acted on; a covered one keeps its slot unlisted.
              .collectionReorder: false
@@ -158,6 +159,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         // The parent also shows the fandom. Only the pushed editor has this count.
         case .editTagValues: "1 chosen"
         case .myCopy: ConcealedWorkSweepFixture.myCopyQueue
+        case .localSearch: "Tag: \(ConcealedWorkSweepFixture.tag)"
         default: nil
         }
     }
@@ -223,10 +225,10 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             AnyView(CollectionReorderSheet(collection: fixture.collection, works: [fixture.work]))
         case .localSearch:
             push(SearchLocalResultsList(
-                query: "privacy fixture", matches: .init(works: [fixture.work]), works: [fixture.work],
+                query: "cealed tag", matches: .init(works: [fixture.work]), works: [fixture.work],
                 isSelecting: .constant(false), selection: .constant([]), onSearchAO3: {}, onSearchFandom: { _ in }
             ))
-        case .localFandomChips:
+        case .localSearchQueries, .localFandomChips:
             AnyView(SearchView())
         case .tagWorks:
             push(TagWorksView(

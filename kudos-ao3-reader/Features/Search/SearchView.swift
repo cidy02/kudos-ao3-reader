@@ -34,9 +34,9 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     @Query(sort: \SavedSearch.dateAdded, order: .reverse) private var savedSearches: [SavedSearch]
 
     @State var filters = AO3SearchFilters()
-    /// Unapplied draft edits while the Filters pane is persistently docked on the Duo;
-    /// committed to `filters` only when the reader taps Show Works.
+    /// Unapplied draft edits in the Duo's Filters pane.
     @State private var dockedDraftFilters = AO3SearchFilters()
+    @State private var showsDockedFilters = true
     /// Bumped when a result filter chip is tapped while docked, returning a docked
     /// Sort By / Language subpage to the root Filters pane without claiming `router.panel`.
     @State private var dockedFiltersRevealToken = 0
@@ -173,16 +173,24 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         case idle, loading, loaded, failed(String)
     }
 
-    private var isRightToLeft: Bool { layoutDirection == .rightToLeft }
+    var isRightToLeft: Bool { layoutDirection == .rightToLeft }
 
     private var duoInspectorSplit: DuoInspectorSplitGeometry? {
         duoLayout.inspectorSplit(rightToLeft: isRightToLeft)
     }
 
     /// On the open/Book iPhone Duo, Search splits into results on the leading pane
-    /// and a persistently docked Filters pane on the trailing pane (`Duo-Open-Search`).
+    /// and a dockable Filters pane on the trailing pane (`Duo-Open-Search`).
     private var isFiltersDocked: Bool {
         duoInspectorSplit != nil && path.isEmpty && !bulkSelection.isSelecting && !isSelectingLocal
+    }
+
+    private var filterPanelPresented: Binding<Bool> {
+        guard isFiltersDocked else { return router.isShowing(.searchFilters) }
+        return Binding(get: { showsDockedFilters }, set: { showing in
+            if showing && !showsDockedFilters { dockedDraftFilters = filters }
+            showsDockedFilters = showing
+        })
     }
 
     /// Trailing inset keeping Search's leading pane clear of the fold both while Filters
@@ -191,7 +199,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         guard path.isEmpty else { return 0 }
         return duoLayout.searchLeadingFoldClearance(
             rightToLeft: isRightToLeft,
-            inspectorVisible: isFiltersDocked
+            inspectorVisible: isFiltersDocked && showsDockedFilters
         )
     }
 
@@ -357,11 +365,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                                 ))
                                 : nil,
                             // The toolbar owns the one filter control and its active count;
-                            // hidden while the Filters pane is persistently docked on the Duo.
-                            isFiltersDocked
+                            // hidden while the Duo's Filters pane is already open.
+                            isFiltersDocked && showsDockedFilters
                                 ? nil
                                 : AnyView(FilterButton(filtersActive: filters.hasActiveFilters,
-                                                       showingFilters: router.isShowing(.searchFilters),
+                                                       showingFilters: filterPanelPresented,
                                                        onClearFilters: clearAllFilters,
                                                        badgeCount: SearchFilterBadge.count(for: filters))),
                             (!results.isEmpty && (phase == .loaded || phase == .loading))
@@ -409,10 +417,10 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             #endif
                 .onChange(of: isFiltersDocked, initial: true) { _, docked in
                     dockedDraftFilters = filters
-                    if docked, router.panel == .searchFilters {
-                        router.panel = .none
-                        router.panelDidDismiss()
-                    }
+                    guard docked else { return }
+                    if router.panel == .searchFilters { router.panel = .none }
+                    // A link queued while the sheet was still dismissing opens now (no-op if none).
+                    router.panelDidDismiss()
                 }
                 .onChange(of: filters.query) { _, newQuery in
                     dockedDraftFilters.query = newQuery
@@ -432,7 +440,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     if filters != restored { filters = restored }
                 }
                 .filterPanelPresentation(
-                    isPresented: router.isShowing(.searchFilters),
+                    isPresented: filterPanelPresented,
                     isDocked: isFiltersDocked,
                     presentsUprightDuoAsForm: true,
                     detents: [.medium, .large],
@@ -839,15 +847,11 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         let terms = WorkSearchIndex.terms(from: query)
         let normalizedQuery = WorkSearchIndex.normalize(query)
 
-        // Hide leaves covered works out of the list. Blur can draw a placeholder,
-        // but a covered work cannot supply a named fandom suggestion.
-        let shownWorks = savedWorks.filter { !gate.isHidden($0, enabled: hideMature, mode: matureMode) }
-        matches.works = Array(
-            shownWorks.lazy.filter { WorkSearchIndex.matches($0, terms: terms) }.prefix(20)
-        )
+        let eligibleWorks = savedWorks.lazy.filter(canExposeLocalMatch)
+        matches.works = Array(eligibleWorks.filter { WorkSearchIndex.matches($0, terms: terms) }.prefix(20))
 
         var seenFandoms = Set<String>()
-        outer: for work in gate.worksExposingMetadata(in: shownWorks, enabled: hideMature) {
+        outer: for work in gate.worksExposingMetadata(in: savedWorks, enabled: hideMature) {
             for fandom in work.workFandoms {
                 let key = WorkSearchIndex.normalize(fandom)
                 guard key.contains(normalizedQuery), seenFandoms.insert(key).inserted else { continue }
@@ -874,8 +878,8 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
     /// On-device matches shown live as the user types (`SearchLocalResultsList`).
     @ViewBuilder
     private var localResultsList: some View {
-        if usesUprightTwoColumnResults {
-            uprightLocalResultsView
+        if usesTwoColumnLibraryResults {
+            duoLocalResultsView
         } else {
             SearchLocalResultsList(
                 query: localQuery,
@@ -895,9 +899,14 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
         }
     }
 
-    /// The live library matches, minus any a deletion has invalidated.
+    /// Recheck the snapshot for deletions and relock before the debounce catches up.
     var localWorks: [SavedWork] {
-        localMatches.works.filter { $0.modelContext != nil }
+        localMatches.works.filter(canExposeLocalMatch)
+    }
+
+    /// A search hit would reveal that covered text matched, even through a blurred row.
+    private func canExposeLocalMatch(_ work: SavedWork) -> Bool {
+        work.modelContext != nil && !gate.isConcealed(work, enabled: hideMature)
     }
 
     var localChips: [SearchLocalChip] {
@@ -948,17 +957,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
                     total: localWorks.count,
                     isExpanded: isLibraryExpanded
                 )
-                ForEach(localWorks.prefix(displayCount)) { work in
-                    SensitiveWorkRow(work: work)
-                        .cardRow(chrome: .plain)
-                        .libraryWorkSwipeActions(
-                            work,
-                            kind: .readingNow,
-                            isFavoritesList: false,
-                            pendingDelete: $pendingDelete,
-                            pendingRemoval: $pendingRemoval
-                        )
-                }
+                combinedLocalWorkRows(displayCount: displayCount)
                 if SearchCombinedResultsLogic.showsSeeAllRow(total: localWorks.count, isExpanded: isLibraryExpanded) {
                     Button {
                         withAnimationUnlessReduced(reduceMotion: reduceMotion) { isLibraryExpanded = true }
@@ -1104,13 +1103,13 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             // The field the user actually searched, when there is one — exact, where matching
             // the subject back against the results is a guess a free-text query would get wrong.
             subjectField: filters.searchSubject.field ?? heroSummary.subjectField(inAnyOf: results),
-            // Search's panel is router-owned when presented on demand; while persistently docked
-            // on the Duo, reveal the pane's root without setting `.searchFilters` (which would
+            // On the Duo, open the pane's root without setting `.searchFilters` (which would
             // leave `AppRouter.openAO3Link` waiting for a dismissal).
             onEditFilters: {
                 if SearchDockedFilterDraft.shouldOpenRouterPanel(isFiltersDocked: isFiltersDocked) {
                     router.panel = .searchFilters
                 } else {
+                    filterPanelPresented.wrappedValue = true
                     dockedFiltersRevealToken &+= 1
                 }
             },
@@ -1183,6 +1182,7 @@ struct SearchView: View { // swiftlint:disable:this type_body_length
             )
             filters = committed
             dockedDraftFilters = committed
+            showsDockedFilters = false
         }
         runSearch()
     }
@@ -1772,7 +1772,7 @@ enum SearchDockedFilterDraft {
     }
 
     /// Result filter chips open `.searchFilters` when Filters is presented on demand,
-    /// but never claim router panel ownership while persistently docked on the Duo
+    /// but never claim router panel ownership in the Duo's docked layout
     /// (which would leave `AppRouter.openAO3Link` waiting for a dismissal).
     static func shouldOpenRouterPanel(isFiltersDocked: Bool) -> Bool {
         !isFiltersDocked

@@ -242,9 +242,9 @@ struct ReadiumReaderView: View {
     }
     /// UIKit peel surface — interactive samples never touch SwiftUI state.
     @State private var dismissSurface = ReaderDismissDragSurface()
-    /// Logged reading time for the end card, read once on arrival at the end
+    /// Logged reading time and reading days for the end card, read once on arrival at the end
     /// (never fetched while the card renders).
-    @State private var endCardDuration: Double = 0
+    @State private var endCardLog = ReaderEndOfWorkFacts.ReadingLog()
     /// Chapter whose number the Comments sheet should open on (the in-chapter end card's link),
     /// instead of the leading resource's chapter.
     @State private var commentsChapterOverride: Int?
@@ -423,7 +423,7 @@ struct ReadiumReaderView: View {
             }
             .onChange(of: book.isAtPublicationEnd) { _, atEnd in
                 if atEnd {
-                    endCardDuration = ReadingLogService.currentTotalDuration(of: work.id, in: modelContext)
+                    endCardLog = ReaderEndOfWorkFacts.readingLog(of: work.id, in: modelContext)
                 }
             }
             .onChange(of: showingComments) { _, showing in
@@ -1439,10 +1439,15 @@ struct ReadiumReaderView: View {
 
     private var topBarLayer: some View {
         ReaderChromeTopBar(
-            title: work.title, author: work.author,
-            titleHidden: false,
+            settings: duoGroupItems.first { $0.id == ReaderChromeTopBar.settingsID },
+            showsActions: chromeVisible,
             onClose: dismissReader,
-            onOpenDetails: { showingWorkDetail = true }
+            more: phoneChrome.more(
+                pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
+                accentColor: themeManager.effectiveTint,
+                // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endOfWorkCard`).
+                endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail
+            )
         )
         // Peel host zeroes SwiftUI safe regions — pad from the same frozen
         // window safe area the page box uses. Nothing more: a navigation bar's
@@ -1450,33 +1455,17 @@ struct ReadiumReaderView: View {
         .padding(.top, book.pageBoxChromeSafeTop)
         .padding(.bottom, 2)
         .background(readerPageColors.background.ignoresSafeArea(edges: .top))
-        .allowsHitTesting(chromeVisible)
-        .accessibilityHidden(!chromeVisible)
-        .opacity(chromeVisible ? 1 : 0)
+        .allowsHitTesting(showsCloseChrome)
+        .accessibilityHidden(!showsCloseChrome)
+        .opacity(showsCloseChrome ? 1 : 0)
+        .animation(ReaderChromeAutoHide.fade, value: showsCloseChrome)
         .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
     }
 
-    /// Also hosts the Quick Look preview and the rebuild alert, which every
-    /// layout needs; the floating menu button itself is the standard layout's.
+    /// Hosts the Quick Look preview and the rebuild alert, which every layout
+    /// needs. More itself sits in the top bar's capsule (iPhone) or the Duo group.
     private var fanMenuLayer: some View {
-        Group {
-            if chromeLayout == .standard {
-                ReaderFanMenu(
-                    pills: fanPills,
-                    shareURL: shareURL,
-                    roundActions: fanRoundActions,
-                    accentColor: themeManager.effectiveTint
-                )
-            } else {
-                Color.clear.frame(width: 1, height: 1)
-            }
-        }
-            .padding(.trailing, ReaderChromeTopBar.edgeInset)
-            .padding(.top, book.pageBoxChromeSafeTop)
-            .allowsHitTesting(chromeVisible)
-            .accessibilityHidden(!chromeVisible)
-            .opacity(chromeVisible ? 1 : 0)
-            .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
+        Color.clear.frame(width: 1, height: 1)
             // QuickLook renders the archived original in place — a PDF stays a PDF, so
             // the reader can compare the conversion against the source, including the
             // images conversion drops.
@@ -1521,7 +1510,7 @@ struct ReadiumReaderView: View {
     /// `left` / `right` are physical insets from the host's edges.
     @ViewBuilder
     private func bottomChromeLayer(left: CGFloat, right: CGFloat) -> some View {
-        let atEnd = book.isAtPublicationEnd
+        let atEnd = chromeLayout == .standard ? phoneChrome == .end : book.isAtPublicationEnd
         VStack(spacing: 10) {
             highlightColorBar
             // Every glass/material chrome surface stays mounted while its mode
@@ -1536,9 +1525,9 @@ struct ReadiumReaderView: View {
                         .accessibilityHidden(!chromeVisible)
                 } else {
                     positionCard
-                        .opacity(chromeVisible ? 1 : 0)
+                        .opacity(showsCloseChrome ? 1 : 0)
                         .allowsHitTesting(chromeVisible)
-                        .accessibilityHidden(!chromeVisible)
+                        .accessibilityHidden(!showsCloseChrome)
                 }
             }
         }
@@ -1558,6 +1547,7 @@ struct ReadiumReaderView: View {
         // not reach in here, which is why the bars used to snap (T-562b). Keep
         // below `.background` so the end-of-work backdrop fades with the card.
         .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
+        .animation(ReaderChromeAutoHide.fade, value: showsCloseChrome)
         .allowsHitTesting(chromeVisible || colorBarAnnotationID != nil)
     }
 
@@ -1598,7 +1588,7 @@ struct ReadiumReaderView: View {
         return ReaderEndCard(
             title: work.title,
             isComplete: work.isComplete,
-            durationSeconds: endCardDuration,
+            log: endCardLog,
             isFinished: work.isFinished,
             showsAO3Actions: ao3WorkID != nil,
             kudosGiven: work.hasGivenKudos,
@@ -1726,12 +1716,15 @@ struct ReadiumReaderView: View {
     }
 
     /// Position card. While the EPUB is still opening (or before the first locator),
-    /// show a glass skeleton so the bottom chrome occupies its final layout immediately.
+    /// the iPhone shows the title over an empty track (`States-Loading`) and the Duo
+    /// bars a glass skeleton, so the bottom chrome occupies its final layout immediately.
     @ViewBuilder
     private var positionCard: some View {
         Group {
-            if let summary = positionSummary {
+            if let summary = positionSummary, book.hasPresentedFirstPage {
                 positionCardContent(summary: summary)
+            } else if chromeLayout == .standard {
+                ReaderPositionCardOpening(title: work.title)
             } else {
                 ReaderPositionCardSkeleton()
             }
@@ -1797,6 +1790,7 @@ struct ReadiumReaderView: View {
             scrubOrigin: sliderScrubOrigin,
             scrubValuesEmphasized: scrubValuesEmphasized,
             compact: compactPositionBar(summary),
+            actions: phoneChrome.cardActions(layout: chromeLayout, items: duoGroupItems),
             animatesNumericChanges: !suppressCardNumericAnimation,
             onEditingChanged: handleSliderEditingChanged
         )
@@ -2751,10 +2745,22 @@ extension ReadiumReaderView {
         )
     }
 
-    /// The compact bar's title row, for the Duo layouts only.
-    private func compactPositionBar(_ summary: ReaderPositionSummary) -> ReaderPositionCardCompact? {
-        guard chromeLayout != .standard else { return nil }
-        return ReaderPositionCardCompact(title: work.title, chapter: summary.chapterShortLabel)
+    /// The compact bar's title row, on every layout since T-627 (`iPhone-Reader`).
+    private func compactPositionBar(_ summary: ReaderPositionSummary) -> ReaderPositionCardCompact {
+        ReaderPositionCardCompact(title: work.title, chapter: summary.chapterShortLabel)
+    }
+
+    /// The iPhone chrome's state (T-627): opening pill, position bar or end card, and what More holds.
+    private var phoneChrome: ReaderPhoneChrome {
+        .resolve(hasPresentedFirstPage: book.hasPresentedFirstPage, isAtPublicationEnd: book.isAtPublicationEnd)
+    }
+
+    /// Close and the bottom pill, which on the iPhone also stay up while the book opens.
+    private var showsCloseChrome: Bool {
+        ReaderChromeTopBar.showsClose(
+            chromeVisible: chromeVisible, isFailed: isFailed,
+            isOpening: chromeLayout == .standard && !book.hasPresentedFirstPage
+        )
     }
 
     /// Physical left/right as leading/trailing in this layout direction.

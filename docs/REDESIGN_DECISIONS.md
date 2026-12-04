@@ -216,3 +216,8 @@ i will tell you". Each row stands until overridden.
 |---|---|---|
 | **A subscription row with no rating, opened after Reveal, when a saved General/Teen copy exists (T-628, Grok review P1)** (the Subscriptions list keeps such a row covered, because only the update's own rating may clear it; Work Detail decides from the saved copy's rating, so after a relock it stays uncovered) (Claude's call, for owner review) | **Landed as is; filed as a P2 in T-635.** What stays on screen is the saved copy's title, summary and tags, which Library already shows uncovered by the same rule, so nothing appears that wasn't already visible. | Whether Work Detail should inherit the list's stricter rule on this route is T-635 item 5. Undo: make it block landings by raising it back to P1 and fixing it in T-635 first. |
 
+## 2026-12-03 — owner decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| **The iPhone reader's top bar (T-627)** (the board draws `xmark` and no title; the chevron and the centred title/author pill came from T-148 / T-403, and the pill was the reader's only way to Work Detail) | **Follow the board (owner's call, 2026-12-03):** `xmark` (Close) on the leading side, `Aa` paired with `•••` in one trailing glass capsule, no centred title pill. **Work Details moves into the `•••` menu**, so the reader still reaches Work Detail. Contents, Bookmark and Read Aloud sit beside the slider in the bottom bar, under the work's title and `Ch X of Y`. | Owner, 2026-12-03. The title still shows in the bottom bar; the reader sits inside the privacy boundary, so a covered work's title appears in none of this chrome. |

@@ -97,6 +97,28 @@ struct DuoUprightLayoutTests {
         }
     }
 
+    @Test func searchLibraryHitsAlsoUseTwoColumnsOnTheFoldSplit() {
+        var regions = ReaderHostRegions(verticalBar: .right)
+        regions.fold = CGRect(x: 455, y: 0, width: 40, height: 669)
+        let open = DuoLayoutSignal(regions: regions, width: 951)
+        let book = DuoLayoutSignal(regions: regions, width: 951, isVerticalFoldActive: true)
+        let cover = DuoLayoutSignal(regions: ReaderHostRegions(verticalBar: .right), width: 466)
+
+        for rightToLeft in [false, true] {
+            for signal in [Self.uprightSignal(), open, book] {
+                #expect(SearchUprightDuoLayout.usesTwoColumnLibraryResults(
+                    duoLayout: signal, accessibilitySize: false, rightToLeft: rightToLeft
+                ))
+                #expect(!SearchUprightDuoLayout.usesTwoColumnLibraryResults(
+                    duoLayout: signal, accessibilitySize: true, rightToLeft: rightToLeft
+                ))
+            }
+            #expect(!SearchUprightDuoLayout.usesTwoColumnLibraryResults(
+                duoLayout: cover, accessibilitySize: false, rightToLeft: rightToLeft
+            ))
+        }
+    }
+
     @Test func workDetailUsesSideBySideHeroOnlyOnUprightDuoWhenWidthAndTextAllow() {
         let upright = Self.uprightSignal()
         let portraitRegions = AdaptiveContentRegions(bounds: CGRect(x: 0, y: 0, width: 669, height: 951))

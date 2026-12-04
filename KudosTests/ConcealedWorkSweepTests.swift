@@ -2,6 +2,7 @@
 
 import Accessibility
 import Darwin
+import SwiftData
 import SwiftUI
 import Testing
 import UIKit
@@ -60,7 +61,8 @@ struct ConcealedWorkSweepTests {
             #expect(initiallyCovered.contains(anchor), "\(screen) did not show its queue summary while covered")
         }
         let readingTime = fixture.readingTime(for: screen)
-        var forbiddenText = ConcealedWorkSweepFixture.markers + fixture.forbiddenReadingTimes(for: screen)
+        let searchNotes = screen == .localSearch ? ["Tag: \(ConcealedWorkSweepFixture.tag)", "Downloaded"] : []
+        var forbiddenText = ConcealedWorkSweepFixture.markers + fixture.forbiddenReadingTimes(for: screen) + searchNotes
         if hasQueueCount, mode == .hide { forbiddenText.append("1 work") }
         if let emptyQueue {
             #expect(initiallyCovered.contains(emptyQueue))
@@ -97,6 +99,9 @@ struct ConcealedWorkSweepTests {
         if let readingTime {
             #expect(opened.contains(readingTime), "\(screen) never restored the reading-time subtitle")
         }
+        for note in searchNotes {
+            #expect(opened.accessibility.contains { SweepSurface.matches(note, in: $0) })
+        }
 
         // MatureContentSnapshotCover invokes this on iOS when the app backgrounds.
         // Keep the same window and presentation alive while SwiftUI observes the lock.
@@ -122,6 +127,33 @@ struct ConcealedWorkSweepTests {
             #expect(depths.allSatisfy { $0 >= minimumDepth }, "\(screen) must stay presented through the lock cycle")
         }
         check(relocked, for: forbiddenText, screen: screen, phase: "relocked")
+    }
+
+    @Test func dockedFilterHeaderCallsThePanelsResetAndApplyActions() async throws {
+        var draft = AO3SearchFilters(query: "lighthouse")
+        draft.completion = .complete
+        var applied: AO3SearchFilters?
+        let panel = AO3FilterPanel(
+            filters: Binding(get: { draft }, set: { draft = $0 }),
+            canReset: true,
+            onApply: { applied = draft },
+            onReset: { draft = SearchDockedFilterDraft.resetDraft(query: draft.query) }
+        )
+        .environment(ThemeManager())
+        .environment(\.filterPanelInInspector, true)
+        .environment(\.filterPanelIsDocked, true)
+        let host = try SweepWindow(root: AnyView(panel))
+        defer { host.close() }
+
+        let didReset = try await host.activate("Reset")
+        #expect(didReset)
+        #expect(!draft.hasActiveFilters)
+        #expect(draft.query == "lighthouse")
+        #expect(applied == nil)
+
+        let didApply = try await host.activate("Apply Filters")
+        #expect(didApply)
+        #expect(applied == draft)
     }
 
     @Test func newChaptersHidesTheTrackedReadBeforeRevealAndAfterRelock() async throws {
@@ -419,6 +451,68 @@ struct ConcealedWorkSweepTests {
         #expect(relocked.contains(noMatch) && !relocked.contains(queue))
     }
 
+    @Test(arguments: [MaturePrivacyMode.obscure, .hide], ["Concealed Title", "Concealed Tag"])
+    func localSearchIgnoresCoveredWork(_ mode: MaturePrivacyMode, query: String) async throws {
+        let screen = ConcealedWorkSweepScreen.localSearchQueries
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
+
+        // A collection's own name can match independently of its member. The
+        // chip confirms that the debounced results have reached the screen.
+        fixture.collection.name = "Search probe \(query)"
+        try fixture.container.mainContext.save()
+        let chip = "Collection: \(fixture.collection.name)"
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+
+        try await host.enterText(query, in: "Library and AO3")
+        let forbidden = ConcealedWorkSweepFixture.markers + ["In your library", "Hidden mature work", "Tap to Reveal"]
+        let covered = try await host.read(until: chip, attempts: 20)
+        try #require(covered.contains(chip))
+        check(covered, for: forbidden, screen: screen, phase: "query while covered")
+
+        fixture.reveal()
+        let title = ConcealedWorkSweepFixture.title
+        let revealed = try await host.read(until: title, attempts: 20)
+        try #require(revealed.contains(title))
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: chip, attempts: 20)
+        try #require(relocked.contains(chip))
+        check(relocked, for: forbidden, screen: screen, phase: "query after relock")
+    }
+
+    @Test(arguments: [MaturePrivacyMode.obscure, .hide])
+    func sparseCoveredWorksDoNotTakeLocalSearchSlots(_ mode: MaturePrivacyMode) async throws {
+        let screen = ConcealedWorkSweepScreen.localSearchQueries
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
+
+        let query = "Search Lantern"
+        let context = fixture.container.mainContext
+        let visible = SavedWork(title: "Open \(query) Shelf", author: "Public author")
+        visible.dateAdded = .distantPast
+        visible.rating = "General Audiences"
+        context.insert(visible)
+        WorkSearchIndex.reindex(visible)
+        // Newer matching copies with undetermined ratings would fill the 20
+        // result slots if Search dropped covered rows only after matching.
+        for offset in 0..<20 {
+            let covered = SavedWork(title: "\(query) \(offset)", author: "Covered author")
+            covered.ao3WorkID = fixture.remote.id + 1 + offset
+            context.insert(covered)
+            WorkSearchIndex.reindex(covered)
+        }
+        try context.save()
+
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+        try await host.enterText(query, in: "Library and AO3")
+        let results = try await host.read(until: visible.title, attempts: 20)
+        #expect(results.contains(visible.title))
+        #expect(!results.contains("Hidden mature work"))
+    }
+
     // Positive controls for the scanner. The drawn Text is absent from accessibility,
     // and the VoiceOver data is absent from the painted text.
     @Test
@@ -480,7 +574,7 @@ private struct UILabelProbe: UIViewRepresentable {
     func updateUIView(_ label: UILabel, context: Context) {}
 }
 
-private struct SweepSurface {
+struct SweepSurface {
     var accessibility: Set<String> = []
     var labels: Set<String> = []
     var paint: Set<String> = []
@@ -596,7 +690,7 @@ private struct SweepSurface {
 }
 
 @MainActor
-private final class SweepWindow {
+final class SweepWindow {
     private let window: UIWindow
     private weak var previousKeyWindow: UIWindow?
     private let animationsWereEnabled: Bool

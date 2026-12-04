@@ -389,7 +389,7 @@ struct ReaderView: View {
         return ReaderEndCard(
             title: work.title,
             isComplete: work.isComplete,
-            durationSeconds: endCardDuration,
+            log: .init(durationSeconds: endCardDuration),
             isFinished: work.isFinished,
             showsAO3Actions: ao3ID != nil,
             kudosGiven: work.hasGivenKudos,

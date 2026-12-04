@@ -35,6 +35,9 @@ final class ReaderHighlightHostController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // SwiftUI can build a newer host before it dismantles the old one: take the navigator
+        // out of the old host first, or UIKit throws when that host's view next enters a window.
+        if navigator.parent != nil { detachNavigator() }
         addChild(navigator)
         navigator.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(navigator.view)
@@ -45,6 +48,17 @@ final class ReaderHighlightHostController: UIViewController {
             navigator.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
         navigator.didMove(toParent: self)
+    }
+
+    /// SwiftUI dismantled this host: let the navigator go if it is still this host's.
+    func releaseNavigator() {
+        if navigator.parent === self { detachNavigator() }
+    }
+
+    private func detachNavigator() {
+        navigator.willMove(toParent: nil)
+        navigator.view.removeFromSuperview()
+        navigator.removeFromParent()
     }
 
     // MARK: Selection actions
