@@ -907,9 +907,23 @@ final class SweepWindow {
               let action = alert.actions.first(where: {
                   $0.isEnabled && $0.title?.caseInsensitiveCompare(title) == .orderedSame
               }),
-              let handler = alertActionHandler(action) else { return false }
+              let handler = alertActionHandler(action),
+              alertIsVisible(alert) else { return false }
         handler(action)
         alert.dismiss(animated: false)
+        return true
+    }
+
+    /// The confirmation is on screen only when its view and every ancestor are
+    /// showing. A presented-but-hidden alert still has a handler; running it
+    /// would record a post the writer could not press.
+    private func alertIsVisible(_ alert: UIAlertController) -> Bool {
+        var view = alert.viewIfLoaded
+        guard view != nil else { return false }
+        while let current = view {
+            if current.isHidden || current.alpha == 0 { return false }
+            view = current.superview
+        }
         return true
     }
 
