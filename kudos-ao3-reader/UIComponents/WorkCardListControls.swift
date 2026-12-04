@@ -73,24 +73,39 @@ struct FilterButton: View {
 /// items (Reading Insights, Rename, Delete…) actually apply, via `content`.
 struct WorkListMoreMenu<Content: View>: View {
     @ViewBuilder var content: () -> Content
+    #if DEBUG
+    @Environment(\.observeToolbarMenu) private var observeMenu
+    #endif
 
     var body: some View {
-        Menu {
-            content()
+        let items = content()
+        let menu = Menu {
+            items
         } label: {
             // Plain dots, not "ellipsis.circle" — the glass button already
             // draws its own circular background, so the circled symbol
             // doubled it up. Matches Apple Books' "..." more button.
             Label("More", systemImage: "ellipsis")
         }
+        #if DEBUG
+        let _ = observeMenu?(menu, items)
+        #endif
         // Neutral, not the ambient accent (red) — a plain overflow menu, no
         // active/inactive state to signal, so it (and its popover items,
         // which inherit tint from here — .tint() propagates into presented
         // menu content, unlike .foregroundStyle()) should read as ordinary
         // controls, not something already "on."
-        .tint(Color.primary)
+        menu.tint(Color.primary)
     }
 }
+
+#if DEBUG
+extension EnvironmentValues {
+    /// A hosted test cannot open a native toolbar menu. It gets the Menu and the
+    /// items value inside it, checks one holds the other, and presses the items.
+    @Entry var observeToolbarMenu: ((_ menu: Any, _ items: Any) -> Void)?
+}
+#endif
 
 /// Expand/collapse-all — a `WorkListMoreMenu` item present on nearly every work-list
 /// page.

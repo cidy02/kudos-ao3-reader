@@ -316,13 +316,6 @@ struct SelectAllButton: View {
 }
 
 #if os(iOS)
-#if DEBUG
-extension EnvironmentValues {
-    /// Hosted tests can invoke the same actions supplied to the UIKit-backed menu.
-    @Entry var observeLocalSelectActions: (([WorkBulkPresentationAction]) -> Void)?
-}
-#endif
-
 /// FID53 select chrome and its stable presentation host.
 struct LocalSelectModeActions: ViewModifier {
     let isSelecting: Bool
@@ -339,7 +332,7 @@ struct LocalSelectModeActions: ViewModifier {
     @Environment(PrivacyGate.self) private var gate
     @AppStorage("hideMatureContent") private var hideMature = true
     #if DEBUG
-    @Environment(\.observeLocalSelectActions) private var observeActions
+    @Environment(\.observeToolbarMenu) private var observeMenu
     #endif
 
     func body(content: Content) -> some View {
@@ -382,18 +375,21 @@ struct LocalSelectModeActions: ViewModifier {
     }
 
     private var actionsMenu: some View {
-        let actions = WorkBulkPresentationAction.options(
-            for: selectedWorks, gate: gate, hideMature: hideMature, onRequest: { pendingRequest = $0 }
+        let items = WorkBulkActionItems(
+            presentations: WorkBulkPresentationAction.options(
+                for: selectedWorks, gate: gate, hideMature: hideMature, onRequest: { pendingRequest = $0 }
+            ),
+            selectedWorks: selectedWorks
         )
-        return Menu {
-            WorkBulkActionItems(presentations: actions, selectedWorks: selectedWorks)
+        let menu = Menu {
+            items
         } label: {
             Label("Actions", systemImage: "ellipsis.circle")
         }
-        .disabled(selectedWorks.isEmpty)
         #if DEBUG
-        .onChange(of: selectedWorks.map(\.id), initial: true) { _, _ in observeActions?(actions) }
+        observeMenu?(menu, items)
         #endif
+        return menu.disabled(selectedWorks.isEmpty)
     }
 }
 

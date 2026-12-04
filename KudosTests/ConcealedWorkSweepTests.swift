@@ -421,12 +421,15 @@ struct ConcealedWorkSweepTests {
                 }
         })
         }
-        var actions: [WorkBulkPresentationAction] = []
-        let root = fixture.root(hosting: page.environment(\.observeLocalSelectActions) { actions = $0 })
+        let menus = SweepMenuItems()
+        let root = fixture.root(hosting: VStack(spacing: 0) {
+            page.environment(\.observeToolbarMenu) { menus.observe($0, $1) }
+            SweepMenuShelf(menus: menus)
+        })
         let host = try SweepWindow(root: root)
         defer { host.close() }
 
-        try await host.performMenuItem("Select", in: "More")
+        try await host.press("Select", amongItems: { try menus.items(of: "More") }, of: menus)
         let selectAll = try await host.activate("Select All")
         try #require(selectAll)
         let selected = try await host.read(until: "2 Selected", alsoContaining: "Deselect All", attempts: 12)
@@ -437,21 +440,34 @@ struct ConcealedWorkSweepTests {
         if screen == .newChapters {
             #expect(selected.buttons["Home Dashboard"] == nil && selected.buttons["Back"] == nil)
         }
-        #expect(Set(actions.map(\.id)).count == actions.count)
-        let selectedActions = Dictionary(actions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        #expect(Set(selectedActions.keys) == [.delete, .queue, .collection, .tag, .export])
+        // The items of the toolbar's native Actions Menu, as chosen with two works selected.
+        let items = try #require(menus.items(of: "Actions") as? WorkBulkActionItems)
+        #expect(items.presentations.map(\.id) == [.delete, .queue, .collection, .tag, .export])
+        let actions = { try menus.items(of: "Actions") }
 
-        try await verifyBulkSheets(in: host)
-        try await host.performMenuItem("Delete", in: "Actions")
+        try await verifyBulkSheets(in: host, actions: actions, menus: menus)
+
+        // A command that lands while another sheet is up is dropped after a few
+        // turns. It is not polled for and shown once that sheet closes.
+        try await host.press("Add to Queue", amongItems: actions, of: menus)
+        _ = try await host.read(until: "New Queue…", attempts: 24, minimumSheetDepth: 1)
+        try #require(items.presentations.first { $0.id == .tag }).perform()
+        try await Task.sleep(for: .milliseconds(200))
+        let queueClosed = try await host.activate("Done")
+        try #require(queueClosed)
+        try await host.waitForSheetDepth(0)
+        let afterQueue = try await host.read(until: "New tag", attempts: 8)
+        #expect(afterQueue.sheetDepth == 0 && !afterQueue.contains("New tag"))
+
+        try await host.press("Delete", amongItems: actions, of: menus)
         let confirmation = try await host.read(until: "Delete 2 works?", attempts: 24)
         #expect(confirmation.contains("Delete 2 works?"))
-        let cancelled = try await host.activate("Cancel")
-        let cancelDebug = try host.activationDebug("Cancel")
-        try #require(cancelled, "Cancel was not pressed. \(cancelDebug)")
+        try await host.escape()
         try await host.waitForSheetDepth(0)
+        #expect(!fixture.work.isPendingDeletion && !fixture.publicWork.isPendingDeletion)
 
-        let export = try #require(selectedActions[.export])
-        try await host.performMenuItem("Export EPUBs…", in: "Actions")
+        let export = try #require(items.presentations.first { $0.id == .export })
+        try await host.press("Export EPUBs…", amongItems: actions, of: menus)
         let exportForm = try await host.read(until: "Export 1 EPUB", attempts: 24, minimumSheetDepth: 1)
         try #require(exportForm.sheetDepth == 1 && exportForm.contains("Export 1 EPUB"))
         let prepared: URL?
@@ -478,20 +494,29 @@ struct ConcealedWorkSweepTests {
         let refused = try await host.read(until: "Export Works", attempts: 4)
         #expect(refused.sheetDepth == 0 && !refused.contains("Export Works"))
         #expect(!fixture.work.isPendingDeletion)
-        // Want to Read is drawn by WorkBulkActionItems, not the presentation ForEach.
-        try await host.performMenuItem("Want to Read", in: "Actions")
+
+        // Want to Read from the same pre-relock items: the public work joins,
+        // the relocked one stays out.
+        try #require(!fixture.publicWork.isInSavedForLaterQueue && !fixture.work.isInSavedForLaterQueue)
+        try await host.press("Want to Read", amongItems: { items }, of: menus)
+        for _ in 0..<50 where !fixture.publicWork.isInSavedForLaterQueue {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(fixture.publicWork.isInSavedForLaterQueue)
+        #expect(!fixture.work.isInSavedForLaterQueue)
     }
 
-    private func verifyBulkSheets(in host: SweepWindow) async throws {
-        // These strings are on the sheets, not on the Actions popover. The
-        // popover is itself a presentation, so its button title is not proof.
+    private func verifyBulkSheets(
+        in host: SweepWindow, actions: () throws -> Any?, menus: SweepMenuItems
+    ) async throws {
+        // These strings are on the sheets, not on the menu items.
         let titles: [(String, String)] = [
             ("Add to Queue", "New Queue…"),
             ("Add to Collection", "New Collection"),
             ("Tag", "New tag")
         ]
         for (item, label) in titles {
-            try await host.performMenuItem(item, in: "Actions")
+            try await host.press(item, amongItems: actions, of: menus)
             let presentation = try await host.read(until: label, attempts: 24, minimumSheetDepth: 1)
             try #require(
                 presentation.sheetDepth == 1 && presentation.contains(label),
@@ -1017,6 +1042,45 @@ struct SweepSurface {
 
 }
 
+/// Native toolbar menus cannot be opened in a hosted window. Screens hand each
+/// Menu they build to `observeToolbarMenu` with the items value it holds; the
+/// test checks one holds the other and hosts those items on the page to press.
+@Observable
+final class SweepMenuItems {
+    @ObservationIgnored private var built: [String: (menu: Any, items: Any)] = [:]
+    @ObservationIgnored var frame: CGRect?
+    var hosted: AnyView?
+
+    func observe(_ menu: Any, _ items: Any) {
+        built[items is WorkBulkActionItems ? "Actions" : "More"] = (menu, items)
+    }
+
+    /// The items of the native Menu the screen last built under `title`, or nil
+    /// before the screen has built it.
+    func items(of title: String) throws -> Any? {
+        guard let menu = built[title] else { return nil }
+        let menuType = String(reflecting: type(of: menu.menu))
+        let itemsType = String(reflecting: type(of: menu.items))
+        try #require(
+            menuType.hasPrefix("SwiftUI.Menu<") && menuType.contains(itemsType),
+            "\(title) is \(menuType), not a native Menu of \(itemsType)"
+        )
+        return menu.items
+    }
+}
+
+/// Lays out the hosted menu items under the screen, in the same environment.
+struct SweepMenuShelf: View {
+    let menus: SweepMenuItems
+
+    var body: some View {
+        if let hosted = menus.hosted {
+            VStack(alignment: .leading, spacing: 0) { hosted }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menus.frame = $0 }
+        }
+    }
+}
+
 /// Keeps a hosted window at the size a test asked for. A scene window otherwise
 /// snaps back to the simulator's screen, which hides a wide layout.
 private final class SweepHostWindow: UIWindow {
@@ -1078,17 +1142,44 @@ final class SweepWindow {
         return false
     }
 
-    /// Opens the ••• popover and runs one of its items.
-    func performMenuItem(_ title: String, in menuTitle: String) async throws {
-        for _ in 0..<16 {
-            try await Task.sleep(for: .milliseconds(50))
-            _ = try press(menuTitle, includeOtherWindows: true)
-            // Card rows also expose "Add to Queue" as a custom action. The menu
-            // item is a button; pressing the row action would not open the sheet.
-            if try press(title, includeOtherWindows: true, buttonsOnly: true) { return }
+    /// Presses a toolbar menu's item, hosted on the page by `SweepMenuShelf`. Only
+    /// that list counts: the page must be in front (no sheet or dialog up), and a
+    /// control of the same name elsewhere, such as a card's action, is ignored.
+    func press(_ title: String, amongItems items: () throws -> Any?, of menus: SweepMenuItems) async throws {
+        defer {
+            menus.hosted = nil
+            menus.frame = nil
         }
-        let debug = try activationDebug(title)
-        try #require(Bool(false), "\(menuTitle) did not offer \(title). \(debug)")
+        for _ in 0..<16 {
+            // Re-read each turn: a screen rebuilds its menu as its works load.
+            if let value = try items() { menus.hosted = try #require(AnyView(_fromValue: value)) }
+            try await Task.sleep(for: .milliseconds(40))
+            guard menus.hosted != nil, let list = menus.frame, let page = try frontPresentation(requireSettled: true),
+                  page.depth == 0 else { continue }
+            var surface = SweepSurface()
+            collectAccessibility(in: page, into: &surface)
+            let listed = (surface.buttons[title] ?? []).filter {
+                list.contains(CGPoint(x: $0.accessibilityFrame.midX, y: $0.accessibilityFrame.midY))
+            }
+            if listed.contains(where: invokeAccessibility) { return }
+        }
+        try #require(Bool(false), "The hosted menu items had no enabled \(title) button (hosted: \(menus.hosted != nil))")
+    }
+
+    /// Declines the front dialog with VoiceOver's escape gesture. UIKit answers it
+    /// by running the dialog's `.cancel` action.
+    func escape() async throws {
+        for _ in 0..<12 {
+            try await Task.sleep(for: .milliseconds(40))
+            guard let front = try frontPresentation(requireSettled: true), front.depth > 0 else { continue }
+            if (front.view.next as? UIViewController)?.accessibilityPerformEscape() == true
+                || Self.performEscape(in: front.view) { return }
+        }
+        try #require(Bool(false), "No dialog in front accepted the escape gesture")
+    }
+
+    private static func performEscape(in view: UIView) -> Bool {
+        view.accessibilityPerformEscape() || view.subviews.contains(where: performEscape)
     }
 
 
@@ -1152,23 +1243,8 @@ final class SweepWindow {
     }
 
 
-    func activationDebug(_ title: String) throws -> String {
-        guard let presentation = try frontPresentation() else { return "no presentation" }
-        var surface = SweepSurface()
-        collectAccessibility(in: presentation, into: &surface)
-        let buttons = surface.buttons.keys.sorted().joined(separator: ", ")
-        let named = surface.named.keys.filter {
-            $0.localizedCaseInsensitiveContains(title) || $0.localizedCaseInsensitiveContains("delete")
-        }.sorted().joined(separator: ", ")
-        let actions = surface.customActions.map(\.name).sorted().joined(separator: ", ")
-        let controls = controlDescriptions(titled: title, in: presentation.view).joined(separator: ", ")
-        let types = surface.buttons[title]?.map { String(describing: type(of: $0)) }.joined(separator: ", ") ?? ""
-        let chain = labelAncestorChain(titled: title, in: presentation.view)
-        return "buttons [\(buttons)] named [\(named)] actions [\(actions)] controls [\(controls)] types [\(types)] chain [\(chain)]"
-    }
-
-    private func press(_ title: String, includeOtherWindows: Bool, buttonsOnly: Bool = false) throws -> Bool {
-        if try press(title, in: frontPresentation(), buttonsOnly: buttonsOnly) { return true }
+    private func press(_ title: String, includeOtherWindows: Bool) throws -> Bool {
+        if try press(title, in: frontPresentation()) { return true }
         guard includeOtherWindows, let scene = window.windowScene else { return false }
         for host in scene.windows where !host.isHidden {
             host.layoutIfNeeded()
@@ -1176,26 +1252,25 @@ final class SweepWindow {
             var surface = SweepSurface()
             var visited: Set<ObjectIdentifier> = []
             surface.visitAccessibility(host, visited: &visited)
-            if pressAccessibility(title, in: surface, buttonsOnly: buttonsOnly) { return true }
+            if pressAccessibility(title, in: surface) { return true }
         }
         return false
     }
 
-    private func press(_ title: String, in presentation: Presentation?, buttonsOnly: Bool = false) -> Bool {
+    private func press(_ title: String, in presentation: Presentation?) -> Bool {
         guard let presentation else { return false }
         if pressControls(titled: title, in: presentation.view) { return true }
-        if !buttonsOnly, pressLabelAncestor(titled: title, in: presentation.view) { return true }
+        if pressLabelAncestor(titled: title, in: presentation.view) { return true }
         var surface = SweepSurface()
         collectAccessibility(in: presentation, into: &surface)
-        return pressAccessibility(title, in: surface, buttonsOnly: buttonsOnly)
+        return pressAccessibility(title, in: surface)
     }
 
-    private func pressAccessibility(_ title: String, in surface: SweepSurface, buttonsOnly: Bool = false) -> Bool {
+    private func pressAccessibility(_ title: String, in surface: SweepSurface) -> Bool {
         let matching = surface.buttons.filter { label, _ in
             label.caseInsensitiveCompare(title) == .orderedSame
         }
         for button in matching.values.joined() where invokeAccessibility(button) { return true }
-        if buttonsOnly { return false }
         for action in surface.customActions where action.name.caseInsensitiveCompare(title) == .orderedSame {
             if let handler = action.actionHandler, handler(action) { return true }
         }
@@ -1263,40 +1338,6 @@ final class SweepWindow {
         }
         return view.subviews.contains { pressLabelAncestor(titled: title, in: $0) }
     }
-
-    private func labelAncestorChain(titled title: String, in view: UIView) -> String {
-        guard !view.isHidden, view.alpha > 0 else { return "" }
-        if let label = view as? UILabel, label.text?.caseInsensitiveCompare(title) == .orderedSame {
-            var names: [String] = []
-            var node: UIView? = label
-            var hops = 0
-            while let current = node, hops < 6 {
-                names.append(String(describing: type(of: current)))
-                node = current.superview
-                hops += 1
-            }
-            return names.joined(separator: " > ")
-        }
-        for child in view.subviews {
-            let chain = labelAncestorChain(titled: title, in: child)
-            if !chain.isEmpty { return chain }
-        }
-        return ""
-    }
-
-    private func controlDescriptions(titled title: String, in view: UIView) -> [String] {
-        guard !view.isHidden, view.alpha > 0 else { return [] }
-        var found: [String] = []
-        if let button = view as? UIButton, buttonTitle(button, equals: title) {
-            found.append(String(describing: type(of: button)))
-        }
-        if let label = view as? UILabel, label.text?.caseInsensitiveCompare(title) == .orderedSame {
-            found.append("UILabel")
-        }
-        for child in view.subviews { found += controlDescriptions(titled: title, in: child) }
-        return found
-    }
-
 
     func enterText(_ text: String, in label: String) async throws {
         var field: UITextField?
