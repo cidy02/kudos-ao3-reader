@@ -698,8 +698,30 @@ struct ConcealedWorkSweepTests {
         #expect(sheet.handoff.attempts == 2)
     }
 
+    /// Revert line: `static let fallbackDelay: TimeInterval = 1`. A longer delay,
+    /// or one taken from the transition's duration again, fails here: a refused
+    /// dismissal that reports 5 s still gets its fallback at one second, and it drops.
+    @Test(arguments: [0.3, 5.0])
+    func bulkSheetHandoffFallbackFiresAtTheCap(transitionDuration: TimeInterval) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(
+            fixture, leavesAfterReads: 0, accepts: false, transitionDuration: transitionDuration
+        )
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        #expect(sheet.timers.delays == [1])
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [nil])
+    }
+
     private func openLeavingSheet(
-        _ fixture: ConcealedWorkSweepFixture, leavesAfterReads: Int, accepts: Bool
+        _ fixture: ConcealedWorkSweepFixture, leavesAfterReads: Int, accepts: Bool,
+        transitionDuration: TimeInterval = 0.3
     ) throws -> LeavingSheet {
         let request = try #require(
             WorkBulkActionRequest.capture(.tag, from: [fixture.publicWork], gate: fixture.gate, hideMature: true)
@@ -719,7 +741,9 @@ struct ConcealedWorkSweepTests {
         handoff.finish = { outcomes.values.append($0?.id) }
         let timers = HandoffTimers()
         handoff.schedule = { delay, work in timers.hold(delay, work) }
-        let leaving = LeavingController(leavesAfterReads: leavesAfterReads, accepts: accepts)
+        let leaving = LeavingController(
+            leavesAfterReads: leavesAfterReads, accepts: accepts, transitionDuration: transitionDuration
+        )
         host.shown = leaving
         return LeavingSheet(
             window: window, host: host, handoff: handoff, leaving: leaving, request: request,
@@ -1311,9 +1335,9 @@ private final class LeavingController: UIViewController {
     private let leavesAfterReads: Int
     private var reads = 0
 
-    init(leavesAfterReads: Int, accepts: Bool) {
+    init(leavesAfterReads: Int, accepts: Bool, transitionDuration: TimeInterval) {
         self.leavesAfterReads = leavesAfterReads
-        coordinator = StubTransitionCoordinator(accepts: accepts)
+        coordinator = StubTransitionCoordinator(accepts: accepts, transitionDuration: transitionDuration)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1330,9 +1354,13 @@ private final class LeavingController: UIViewController {
 /// Keeps every completion it is given and accepts or refuses registration as told.
 private final class StubTransitionCoordinator: NSObject, UIViewControllerTransitionCoordinator {
     let accepts: Bool
+    let transitionDuration: TimeInterval
     var completions: [(any UIViewControllerTransitionCoordinatorContext) -> Void] = []
 
-    init(accepts: Bool) { self.accepts = accepts }
+    init(accepts: Bool, transitionDuration: TimeInterval) {
+        self.accepts = accepts
+        self.transitionDuration = transitionDuration
+    }
 
     func animate(
         alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
@@ -1356,7 +1384,6 @@ private final class StubTransitionCoordinator: NSObject, UIViewControllerTransit
     var isInterruptible: Bool { false }
     var isInteractive: Bool { false }
     var isCancelled: Bool { false }
-    var transitionDuration: TimeInterval { 0.3 }
     var percentComplete: CGFloat { 0 }
     var completionVelocity: CGFloat { 1 }
     var completionCurve: UIView.AnimationCurve { .easeInOut }
