@@ -957,8 +957,10 @@ final class SweepWindow {
                     guard let rawName = ivar_getName(ivar) else { continue }
                     let name = String(cString: rawName)
                     guard name == "handler" || name == "_handler" else { continue }
-                    guard let encoding = ivar_getTypeEncoding(ivar),
-                          String(cString: encoding).contains("?") else { return nil }
+                    guard let encoding = ivar_getTypeEncoding(ivar) else { return nil }
+                    // `@?` is an Objective-C block. A C function pointer (`^?`)
+                    // contains `?` too; reading it as an object can crash the host.
+                    guard String(cString: encoding).hasPrefix("@?") else { return nil }
                     guard let stored = object_getIvar(action, ivar) else { return nil }
                     let block = unsafeBitCast(stored as AnyObject, to: Handler.self)
                     return { block($0) }
