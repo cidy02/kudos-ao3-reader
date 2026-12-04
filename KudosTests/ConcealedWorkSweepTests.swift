@@ -923,7 +923,7 @@ final class SweepWindow {
 
     private func alertController(from controller: UIViewController) -> UIAlertController? {
         if let alert = controller as? UIAlertController,
-           alert.viewIfLoaded?.window?.windowScene === window.windowScene {
+           alert.viewIfLoaded?.window === window {
             return alert
         }
         for child in controller.children {
