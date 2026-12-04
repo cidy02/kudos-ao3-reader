@@ -41,51 +41,134 @@ struct ConcealedWorkSweepTests {
         defer { fixture.cleanUp() }
         try await fixture.prepare(screen)
 
-        let context = fixture.container.mainContext
         let queue = fixture.downloads
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(2)
-        while clock.now < deadline,
-              queue.feedback(gate: fixture.gate, privacyEnabled: true, in: context)?.fraction == 0 {
+        while clock.now < deadline {
+            if let feedback = queue.feedback(gate: fixture.gate, privacyEnabled: true),
+               queue.accessoryProgress(for: feedback) == .fraction(0.25) { break }
             try await clock.sleep(for: .milliseconds(20))
         }
-        let covered = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true, in: context))
+        let covered = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true))
         #expect(covered.title == "Downloading 1 of 2")
         #expect(covered.subtitle == nil)
         #expect(covered.accessibilityLabel == covered.title)
-        #expect(covered.fraction == 0.25)
+        #expect(queue.accessoryProgress(for: covered) == .fraction(0.25))
         #expect(queue.rowStatus(for: fixture.work) == "Downloading")
         let waiting = SavedWork(title: "Next work", author: "Next author")
         waiting.ao3WorkID = fixture.remote.id + 1
         #expect(queue.rowStatus(for: waiting) == "Waiting")
 
         fixture.reveal()
-        let revealed = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true, in: context))
+        let revealed = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true))
         #expect(revealed.subtitle == "\(fixture.work.title) · paced for AO3")
         #expect(revealed.accessibilityLabel.contains(fixture.work.title))
         queue.cancel()
         #expect(queue.rowStatus(for: waiting) == nil)
     }
 
-    @Test func readNowOpensTheWorkFromTheImportNotice() async throws {
-        let screen = ConcealedWorkSweepScreen.importResult
-        let fixture = try ConcealedWorkSweepFixture(screen: screen)
+    @Test func downloadingWithoutASizeHasIndeterminateProgress() async throws {
+        let screen = ConcealedWorkSweepScreen.downloadAccessory
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, reportedDownloadFraction: 0)
         defer { fixture.cleanUp() }
-        fixture.reveal()
-        var request: ExternalImportReaderRequest?
-        let result = fixture.importResult(onRead: { request = $0 })
-        let host = try SweepWindow(root: fixture.root(for: screen, content: AnyView(result)))
+        try await fixture.prepare(screen)
+
+        let queue = fixture.downloads
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(2)
+        while clock.now < deadline, queue.rowStatus(for: fixture.work) != "Downloading" {
+            try await clock.sleep(for: .milliseconds(20))
+        }
+        try #require(queue.rowStatus(for: fixture.work) == "Downloading")
+        let feedback = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true))
+        let progress = queue.accessoryProgress(for: feedback)
+        #expect(progress == .indeterminate)
+        #expect(feedback.accessibilityLabel == "Downloading 1 of 2")
+        #expect(progress.accessibilityValue.isEmpty)
+    }
+
+    @Test func readNowOpensAnUnratedLocalFileFromContentViewsImportSheet() async throws {
+        let screen = ConcealedWorkSweepScreen.importResult
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: .hide)
+        defer { fixture.cleanUp() }
+        fixture.work.ao3WorkID = nil
+        fixture.work.sourceURL = ""
+        fixture.work.rating = ""
+        try fixture.container.mainContext.save()
+        let changelogKey = "lastSeenChangelogVersion"
+        let previousChangelog = UserDefaults.standard.object(forKey: changelogKey)
+        Changelog.markSeen()
+        defer { UserDefaults.standard.set(previousChangelog, forKey: changelogKey) }
+        let externalImport = ExternalFileImport()
+        let host = try SweepWindow(root: AnyView(fixture.appRoot(externalImport: externalImport)))
         defer { host.close() }
+        try await host.waitForSheetDepth(0)
+        externalImport.notice = ExternalFileImport.successNotice(for: (.imported(fixture.work), .html))
 
         let imported = try await host.read(until: fixture.work.title, alsoContaining: "Converted from HTML",
-                                           attempts: 8, minimumSheetDepth: 1)
+                                           attempts: 16, minimumSheetDepth: 1)
+        #expect(imported.sheetDepth == 1)
         #expect(imported.contains("Added to Your Library"))
         #expect(imported.contains(fixture.work.title))
         #expect(imported.contains("Converted from HTML"))
         let activated = try await host.activate("Read Now")
         try #require(activated)
-        let route = try #require(request)
-        #expect(route.destination == .reader(fixture.work))
+        let reader = try await host.readRevealedReaderChapter(ConcealedWorkSweepFixture.chapter)
+        #expect(reader.sheetDepth == 1)
+        #expect(reader.contains(ConcealedWorkSweepFixture.chapter))
+        #expect(!reader.contains("Added to Your Library"))
+    }
+
+    @Test func postRefusedWhileRelockedOffersTheFocusedFandomEditorAfterReveal() async throws {
+        let screen = ConcealedWorkSweepScreen.workEdit
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
+        defer { fixture.cleanUp() }
+        fixture.reveal()
+
+        var form = fixture.workForm
+        form.isPosted = false
+        form.isDraft = true
+        form.warnings = ["No Archive Warnings Apply"]
+        form.languageID = "en"
+        try #require(form.missingRequiredFields().isEmpty)
+        let response = AsyncStream<Void>.makeStream()
+        defer { response.continuation.finish() }
+        var submission: AO3WorkSubmitAction?
+        let reason = "Fandom tags can't be blank."
+        let editor = WorkEditView(form: form, submitWork: { _, action in
+            submission = action
+            for await _ in response.stream {}
+            throw AO3WorkWriteError.rejected(reason)
+        })
+        let host = try SweepWindow(root: fixture.root(for: screen, content: AnyView(NavigationStack { editor })))
+        defer { host.close() }
+
+        let openedConfirmation = try await host.activate("Post Work")
+        try #require(openedConfirmation)
+        try await host.waitForSheetDepth(1)
+        let confirmedPost = try await host.activate("Post Work")
+        try #require(confirmedPost)
+        try await host.waitForSheetDepth(0, after: { submission != nil })
+        #expect(submission == .post)
+        fixture.gate.handleScenePhase(.background)
+        let cover = try await host.read(until: "Hidden mature work", attempts: 10)
+        try #require(cover.contains("Hidden mature work"))
+
+        response.continuation.finish()
+        let locked = try await host.read(until: "Hidden mature work", attempts: 10)
+        #expect(locked.sheetDepth == 0)
+        #expect(locked.contains("Hidden mature work"))
+        #expect(!locked.contains(reason))
+        let revealed = try await host.activate("Reveal")
+        try #require(revealed)
+        try await host.waitForSheetDepth(1)
+        let refusal = try await host.read(until: reason, attempts: 10, minimumSheetDepth: 1)
+        #expect(refusal.contains("AO3 requires a fandom."))
+        #expect(refusal.contains(reason))
+        let openedFandomEditor = try await host.activate("Add Fandom")
+        try #require(openedFandomEditor)
+        try await host.waitForSheetDepth(0)
+        try await host.requireFocusedTextField("Add a tag")
     }
 
     private func exerciseConcealment(
@@ -827,6 +910,15 @@ final class SweepWindow {
         input.insertText(text)
         input.resignFirstResponder()
         try #require(input.text == text, "The \(label) field did not accept the query")
+    }
+
+    func requireFocusedTextField(_ label: String) async throws {
+        for _ in 0..<24 {
+            try await Task.sleep(for: .milliseconds(40))
+            guard let presentation = try frontPresentation(requireSettled: true) else { continue }
+            if textField(in: presentation.view, labeled: label)?.isFirstResponder == true { return }
+        }
+        Issue.record("The \(label) text field was not focused")
     }
 
     private func textField(in view: UIView, labeled label: String) -> UITextField? {

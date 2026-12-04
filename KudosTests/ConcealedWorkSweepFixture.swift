@@ -47,17 +47,21 @@ final class ConcealedWorkSweepFixture {
     private let isLinked: Bool
     private let epubURL: URL?
     private let previousBiometric = UserDefaults.standard.object(forKey: "requireBiometricToReveal")
+    private let reportedDownloadFraction: Double
     private let finishDownload = AsyncStream<Void>.makeStream()
     lazy var downloads: DownloadQueue = {
         let release = finishDownload.stream
+        let fraction = reportedDownloadFraction
         return DownloadQueue(downloadEPUB: { _, reportProgress in
-            reportProgress(0.5)
+            reportProgress(fraction)
             for await _ in release {}
             throw CancellationError()
         })
     }()
 
-    init(screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode = .obscure) throws {
+    init(screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode = .obscure,
+         reportedDownloadFraction: Double = 0.5) throws {
+        self.reportedDownloadFraction = reportedDownloadFraction
         let schema = Schema([
             SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
@@ -370,9 +374,17 @@ final class ConcealedWorkSweepFixture {
             .preferredColorScheme(.light))
     }
 
-    func importResult(onRead: @escaping (ExternalImportReaderRequest) -> Void = { _ in }) -> some View {
+    func importResult() -> some View {
         let notice = ExternalFileImport.successNotice(for: (.imported(work), .html))
-        return ExternalImportResultView(notice: notice, onDone: {}, onRead: onRead)
+        return ExternalImportResultView(notice: notice, onDone: {}, onRead: { _ in })
+    }
+
+    func appRoot(externalImport: ExternalFileImport) -> some View {
+        defaults.set(true, forKey: "hasCompletedOnboarding")
+        defaults.set(true, forKey: FolderSyncOnboardingState.permanentlyDismissedKey)
+        return ContentView(externalImport: externalImport, auth: auth)
+            .modelContainer(container)
+            .defaultAppStorage(defaults)
     }
 
     var tagListingURL: URL {

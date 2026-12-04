@@ -53,7 +53,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
              .bookmarkComposer, .studioComment:
             .remote
         case .newChapters, .insights, .pairedDetails, .linkedWork, .linkedReader, .remoteReader, .workEdit, .chapterList,
-             .downloadAccessory,
+             .downloadAccessory, .importResult,
              .chapterEdit, .editTags, .editTagValues, .orphan, .seriesReorder, .seriesRemove, .studioDetails,
              .studioFiles, .studioStoryNote, .studioEditor, .studioNotes, .studioPostChapter, .studioPostDraft,
              .studioChapterPreview, .studioDraftPreview:

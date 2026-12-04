@@ -468,13 +468,6 @@ struct WorkRow: View {
     }
 
     @ViewBuilder
-    private var downloadStatusLine: some View {
-        if let downloadStatus {
-            Text(downloadStatus).font(.caption.weight(.medium)).foregroundStyle(.accentInk)
-        }
-    }
-
-    @ViewBuilder
     private var selectionCheck: some View {
         if Self.selectionEdge(isSelecting: isSelecting) == .leading {
             if showsSelectionIndicator {
@@ -584,6 +577,15 @@ struct WorkRow: View {
                 }
             }
             .padding(.top, 2)
+        }
+    }
+}
+
+private extension WorkRow {
+    @ViewBuilder
+    var downloadStatusLine: some View {
+        if let downloadStatus {
+            Text(downloadStatus).font(.caption.weight(.medium)).foregroundStyle(.accentInk)
         }
     }
 }

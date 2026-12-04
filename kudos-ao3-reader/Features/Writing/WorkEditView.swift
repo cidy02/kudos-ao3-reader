@@ -63,9 +63,15 @@ struct WorkEditView: View {
     /// it was opened from showed the old title, or a work that no longer exists, until pulled.
     let onChanged: () -> Void
     private let originalRating: String
+    private let submitWork: (@MainActor (AO3WorkForm, AO3WorkSubmitAction) async throws -> Void)?
 
-    init(form: AO3WorkForm, onChanged: @escaping () -> Void = {}) {
+    init(
+        form: AO3WorkForm,
+        submitWork: (@MainActor (AO3WorkForm, AO3WorkSubmitAction) async throws -> Void)? = nil,
+        onChanged: @escaping () -> Void = {}
+    ) {
         self.onChanged = onChanged
+        self.submitWork = submitWork
         self.originalRating = form.ratingOptions.first { $0.value == form.rating }?.title ?? form.rating
         self._form = State(initialValue: form)
         self._loadedChapter = State(initialValue: form.chapter)
@@ -154,16 +160,14 @@ struct WorkEditView: View {
             }
         }
         .toolbar { headerToolbar }
-        .alert("AO3 could not save the change", isPresented: Binding(
-            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
-        )) {
+        .alert("AO3 could not save the change", isPresented: saveErrorPresented) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
     }
 
     private var editorWithConfirmations: some View {
         editorWithSaveFeedback
-        .workPostRefusalAlert($postRefusal, edit: {}, fix: jump(to:))
+        .workPostRefusalAlert(visibleSaveFeedback($postRefusal), edit: {}, fix: jump(to:))
         // 1bs's post confirmation. Posting is the one write here that cannot
         // be taken back, so it is asked first. A missing field gets a shortcut
         // to the existing control for fixing it.
@@ -232,7 +236,6 @@ struct WorkEditView: View {
         showDeleteConfirmation = false
         showRemoveMeConfirmation = false
         showPostConfirmation = false
-        postRefusal = nil
         postFixRow = nil
         postFixTagEditor = nil
         postFixAfterPreview = nil
@@ -889,7 +892,6 @@ struct WorkEditView: View {
             do {
                 try await perform(submit: submit)
             } catch {
-                guard privacy.allows(privacyTarget) else { return }
                 if submit == .post || submit == .postWithoutPreview {
                     postRefusal = makePostRefusal(for: error)
                 } else {
@@ -1054,7 +1056,11 @@ extension WorkEditView {
         let isPost = submit == .post || submit == .postWithoutPreview
         if isPost { isPosting = true } else { isSaving = true }
         do {
-            try await auth.saveWork(form, submit: submit)
+            if let submitWork {
+                try await submitWork(form, submit)
+            } else {
+                try await auth.saveWork(form, submit: submit)
+            }
             preview = nil
             onChanged()
             dismiss()
@@ -1621,6 +1627,22 @@ extension WorkEditView {
 // The preview push used to live in `body`. Kept on an extension so the struct
 // stays under type_body_length, and so each piece type-checks on its own.
 private extension WorkEditView {
+    var saveErrorPresented: Binding<Bool> {
+        let feedback = visibleSaveFeedback($errorMessage)
+        return Binding(
+            get: { feedback.wrappedValue != nil },
+            set: { if !$0 { feedback.wrappedValue = nil } }
+        )
+    }
+
+    /// The editor owns the failure. A presenter torn down at relock may only clear it while visible.
+    func visibleSaveFeedback<Value>(_ feedback: Binding<Value?>) -> Binding<Value?> {
+        Binding(
+            get: { privacy.allows(privacyTarget) ? feedback.wrappedValue : nil },
+            set: { if privacy.allows(privacyTarget) { feedback.wrappedValue = $0 } }
+        )
+    }
+
     /// The preview destination, the tag-fix push and the debug routes were one
     /// expression. The type checker gave up on it ("failed to produce diagnostic")
     /// before it could name the real error.

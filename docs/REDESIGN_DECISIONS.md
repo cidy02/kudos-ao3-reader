@@ -215,6 +215,8 @@ i will tell you". Each row stands until overridden.
 | Question | Decision | Why, and how to undo it |
 |---|---|---|
 | **A subscription row with no rating, opened after Reveal, when a saved General/Teen copy exists (T-628, Grok review P1)** (the Subscriptions list keeps such a row covered, because only the update's own rating may clear it; Work Detail decides from the saved copy's rating, so after a relock it stays uncovered) (Claude's call, for owner review) | **Landed as is; filed as a P2 in T-635.** What stays on screen is the saved copy's title, summary and tags, which Library already shows uncovered by the same rule, so nothing appears that wasn't already visible. | Whether Work Detail should inherit the list's stricter rule on this route is T-635 item 5. Undo: make it block landings by raising it back to P1 and fixing it in T-635 first. |
+| **The Comments tab's bottom accessory (T-639, round 2)** (Claude's call, for owner review) | Comments keeps its compose bar on the selected tab. Download progress is available on the other tabs while the queue runs. | “Commenting is a core flow.” |
+| **Unrated local files in the import result (T-639, round 2)** (Claude's call, for owner review) | Use the Library's privacy gate. An unrated local file without an AO3 ID stays uncovered. An unrated AO3-backed work stays covered. | “One rule.” |
 
 ## 2026-12-03 — owner decisions
 

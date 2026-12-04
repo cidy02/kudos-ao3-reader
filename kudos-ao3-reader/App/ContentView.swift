@@ -19,13 +19,13 @@ struct ContentView: View {
     #endif
     @Environment(\.scenePhase) private var scenePhase
     @State private var router = AppRouter()
-    @State private var externalImport = ExternalFileImport()
+    @State private var externalImport: ExternalFileImport
     @State private var importConfirmationOnScreen = false
     @State private var pendingImportedReader: ExternalImportReaderRequest?
     @State private var importedReader: ExternalImportReaderRequest?
     @State private var privacyGate = PrivacyGate()
     @State private var theme = ThemeManager()
-    @State private var auth = AO3AuthService()
+    @State private var auth: AO3AuthService
     @State private var inboxModel = AO3InboxModel()
     @State private var downloadQueue = DownloadQueue()
     @State private var actionToast = ActionToastCenter()
@@ -74,9 +74,14 @@ struct ContentView: View {
     @State private var bugReportScreenshot: UIImage?
     #endif
 
+    init(externalImport: ExternalFileImport? = nil, auth: AO3AuthService? = nil) {
+        _externalImport = State(initialValue: externalImport ?? ExternalFileImport())
+        _auth = State(initialValue: auth ?? AO3AuthService())
+    }
+
     var body: some View {
         @Bindable var router = router
-        rootSheets(on: content, isHost: !readerCoverIsUp)
+        rootSheets(on: contentWithImportFeedback, isHost: !readerCoverIsUp)
             // Readers under the link-landing sheet must not present or clear the
             // shared panel. The sheet itself opts back in.
             .environment(\.readerPanelSuppressed, router.isPresentingLinkedWork)
@@ -240,24 +245,6 @@ struct ContentView: View {
                     .onAppear { importConfirmationOnScreen = true }
                 }
             }
-            .sheet(item: importResult, onDismiss: {
-                // Wait until UIKit has released the result sheet before opening the reader.
-                importedReader = pendingImportedReader
-                pendingImportedReader = nil
-            }) { notice in
-                ExternalImportResultView(notice: notice, onDone: { externalImport.notice = nil }) { request in
-                    pendingImportedReader = request
-                    externalImport.notice = nil
-                }
-            }
-            #if os(iOS)
-            .fullScreenCover(item: $importedReader, onDismiss: { readerCoverOnScreen = false }) { request in
-                importedReaderView(request)
-                    .onAppear { readerCoverOnScreen = true }
-            }
-            #else
-            .sheet(item: $importedReader) { request in importedReaderView(request) }
-            #endif
             // Shake the device to report a bug, from anywhere in the app (iOS).
             .onShake {
                 #if os(iOS)
@@ -382,8 +369,30 @@ struct ContentView: View {
         #if os(iOS)
         speechReaderWork != nil || importedReader != nil || readerCoverOnScreen
         #else
-        false
+        importedReader != nil
         #endif
+    }
+
+    private var contentWithImportFeedback: some View {
+        content
+            .sheet(item: importResult, onDismiss: {
+                // Wait until the result sheet has closed before opening the reader.
+                importedReader = pendingImportedReader
+                pendingImportedReader = nil
+            }) { notice in
+                ExternalImportResultView(notice: notice, onDone: { externalImport.notice = nil }) { request in
+                    pendingImportedReader = request
+                    externalImport.notice = nil
+                }
+            }
+            #if os(iOS)
+            .fullScreenCover(item: $importedReader, onDismiss: { readerCoverOnScreen = false }) { request in
+                importedReaderView(request)
+                    .onAppear { readerCoverOnScreen = true }
+            }
+            #else
+            .sheet(item: $importedReader) { request in importedReaderView(request) }
+            #endif
     }
 
     private var importResult: Binding<ExternalFileImport.Notice?> {
@@ -892,12 +901,13 @@ enum TabBottomAccessory {
     case none, speech, downloads
 
     static func active(
-        speechActive: Bool, readerOpen: Bool, readerCoverIsUp: Bool,
+        speechActive: Bool, readerOpen: Bool,
         commentAccessoryTab: AppTab?, selectedTab: AppTab, downloadsActive: Bool
     ) -> Self {
+        if commentAccessoryTab == selectedTab { return .none }
         if ReaderSpeechSessionPolicy.showsMiniPlayer(
             sessionActive: speechActive,
-            readerOpen: readerOpen && !readerCoverIsUp,
+            readerOpen: readerOpen,
             commentAccessoryTab: commentAccessoryTab,
             selectedTab: selectedTab
         ) { return .speech }
@@ -1009,11 +1019,10 @@ private struct IOSTabShell<Destination: View, SpeechAccessory: View>: View {
         let accountSheetPresented = accountSheetBinding()
         let accessory = TabBottomAccessory.active(
             speechActive: speech.isSessionActive,
-            readerOpen: speech.isReaderOpen,
-            readerCoverIsUp: readerCoverIsUp,
+            readerOpen: speech.isReaderOpen && !readerCoverIsUp,
             commentAccessoryTab: router.commentAccessoryTab,
             selectedTab: router.selection,
-            downloadsActive: downloadQueue.isActive
+            downloadsActive: downloadQueue.isRunning
         )
         TabView(selection: tabSelectionBinding()) {
             ForEach(router.mainTabs) { tab in

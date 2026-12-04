@@ -21,11 +21,7 @@ struct ExternalImportResultView: View {
     }
 
     private func concealed(_ work: SavedWork) -> Bool {
-        gate.isConcealed(work, enabled: hideMature) || needsUnratedFileCover(work)
-    }
-
-    private func needsUnratedFileCover(_ work: SavedWork) -> Bool {
-        hideMature && PrivacyGate.isBlankRating(work.rating) && !gate.isRevealed(work)
+        gate.isConcealed(work, enabled: hideMature)
     }
 
     var body: some View {
@@ -67,7 +63,7 @@ struct ExternalImportResultView: View {
 
     private func importedRow(_ work: SavedWork) -> some View {
         Group {
-            if needsUnratedFileCover(work) || gate.isHidden(work, enabled: hideMature, mode: mode) {
+            if gate.isHidden(work, enabled: hideMature, mode: mode) {
                 ConcealedMatureWorkView(reveal: { gate.reveal(work) }, isRow: true)
                     .padding(12)
             } else {
