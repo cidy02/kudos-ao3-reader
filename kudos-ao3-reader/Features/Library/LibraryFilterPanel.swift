@@ -231,37 +231,22 @@ struct LibraryFilterPanel: View {
         LibrarySortPicker(sort: $filters.sort)
     }
 
-    /// Ratings offered by uncovered works only. The value is `LibraryFilters.ratingSummary`.
-    private var ratingRow: some View {
-        let offered = LibraryFilters.offeredRatings(in: facetWorks)
-        let summary = LibraryFilters.ratingSummary(filters.ratings)
+    private var ratingOptions: [AO3SearchFilters.Rating] {
+        LibraryFilters.offeredRatings(in: facetWorks)
+    }
+
+    private func ratingRow(selection: LibraryFilters) -> some View {
+        let summary = LibraryFilters.ratingSummary(selection.ratings)
         return HStack(spacing: 12) {
             SettingsIconTile(
                 color: Color(red: 0xE0 / 255.0, green: 0xA1 / 255.0, blue: 0x00 / 255.0),
                 systemImage: "shield.fill"
             )
-            Menu {
-                if offered.isEmpty {
-                    Text("No ratings in your Library")
-                } else {
-                    ForEach(offered) { rating in
-                        Button {
-                            guard LibraryFilters.offeredRatings(in: facetWorks).contains(rating) else { return }
-                            if filters.ratings.contains(rating) {
-                                filters.ratings.remove(rating)
-                            } else {
-                                filters.ratings.insert(rating)
-                            }
-                        } label: {
-                            if filters.ratings.contains(rating) {
-                                Label(rating.title, systemImage: "checkmark")
-                            } else {
-                                Text(rating.title)
-                            }
-                        }
-                        .accessibilityAddTraits(filters.ratings.contains(rating) ? .isSelected : [])
-                    }
-                }
+            NavigationLink {
+                LibraryRatingOptions(
+                    availableRatings: { ratingOptions },
+                    selection: $filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature).ratings
+                )
             } label: {
                 HStack {
                     Text("Rating")
@@ -273,7 +258,7 @@ struct LibraryFilterPanel: View {
                 }
             }
             .accessibilityLabel("Rating, \(summary)")
-            .accessibilityHint("Includes or removes a rating")
+            .accessibilityHint("Opens rating filter options")
         }
     }
 
@@ -313,7 +298,7 @@ struct LibraryFilterPanel: View {
                 // MARK: Sort & Rating
                 Section {
                     sortRow
-                    ratingRow
+                    ratingRow(selection: selection)
                 }
 
                 Section {
@@ -787,6 +772,7 @@ private struct LibraryMultiSelectField: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(
             sortedSelection.isEmpty
                 ? "\(title), Add"
@@ -853,11 +839,13 @@ private struct LibraryOptionPicker: View {
                                     Image(systemName: "checkmark")
                                         .font(.body.weight(.semibold))
                                         .foregroundStyle(.tint)
+                                        .accessibilityHidden(true)
                                 }
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected.contains(value) ? .isSelected : [])
                     }
                     .appThemedRows()
                 }
@@ -882,5 +870,52 @@ private struct LibraryOptionPicker: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         #endif
+    }
+}
+
+private struct LibraryRatingOptions: View {
+    let availableRatings: () -> [AO3SearchFilters.Rating]
+    @Binding var selection: Set<AO3SearchFilters.Rating>
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let options = availableRatings()
+        List {
+            Section {
+                if options.isEmpty {
+                    Text("No ratings in your Library")
+                        .foregroundStyle(.secondaryInk)
+                }
+                ForEach(options) { rating in
+                    Toggle(rating.title, isOn: isSelected(rating))
+                        .accentFill()
+                }
+            }
+            .appThemedRows()
+        }
+        .appThemedScroll()
+        .navigationTitle("Rating")
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+    }
+
+    private func isSelected(_ rating: AO3SearchFilters.Rating) -> Binding<Bool> {
+        Binding(
+            get: { availableRatings().contains(rating) && selection.contains(rating) },
+            set: { isOn in
+                guard availableRatings().contains(rating) else { return }
+                if isOn {
+                    selection.insert(rating)
+                } else {
+                    selection.remove(rating)
+                }
+            }
+        )
     }
 }

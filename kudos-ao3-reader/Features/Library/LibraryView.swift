@@ -83,19 +83,19 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     // nothing but an accidental macOS gap): the dashboard's own select-mode list,
     // card-selection bubbles, and toolbar "Select" entry were all `#if os(iOS)`
     // besides, so macOS had no way to enter bulk-select at all (HIG audit UI-7).
-    @State private var isSelecting = false
+    @State private var isSelecting: Bool
     @State private var selection = Set<UUID>()
     @State private var showingSelectionList = false
-    #if os(iOS)
-    /// Hosted outside the select-mode menu. A sheet from inside that menu does not present.
-    @State private var showingEPUBExport = false
-    #endif
     /// Only queried when `works.isEmpty`, so a user who deleted all works can
     /// still reach Reading Insights for remaining reading log history.
     @State private var hasReadingLogSessions = false
     /// Tracks the select-mode list's in-flight refresh so it can be cancelled if the
     /// user switches tabs (see `cancelRefreshOnTabChange`) — this can be the whole Library.
     @State private var refreshTask: Task<Void, Never>?
+
+    init(initiallySelecting: Bool = false) {
+        _isSelecting = State(initialValue: initiallySelecting)
+    }
 
     /// Selection acts on what is on screen, as the queue browser and the section
     /// lists already do (L3 B2 #1). A fandom chip or the privacy toggle used during
@@ -174,9 +174,6 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
             .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                 selection.formIntersection(ids)
-                #if os(iOS)
-                if selectedWorks.isEmpty { showingEPUBExport = false }
-                #endif
             }
             .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
             #if os(iOS)
@@ -226,6 +223,17 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: AllReadingQueuesDestination.self, destination: queuesDestination)
                 .navigationDestination(for: LibraryCatalogueDestination.self, destination: catalogueDestination)
                 .toolbar { toolbarContent }
+                #if os(iOS)
+                .modifier(LocalSelectModeActions(
+                    isSelecting: isSelecting,
+                    selectedWorks: selectedWorks,
+                    allSelected: allSelectableSelected,
+                    canSelect: !selectableWorks.isEmpty,
+                    tint: themeManager.effectiveTint,
+                    onSelectAll: toggleSelectAll,
+                    onExit: exitSelectMode
+                ))
+                #endif
             #if os(iOS)
                 // Select mode hides the floating tab/search glass. Bulk actions live in
                 // the top bar, but the filled Done control is still accent red, and
@@ -247,11 +255,6 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                         allWorksCount: libraryHeader.workCount
                     )
                 }
-                #if os(iOS)
-                .sheet(isPresented: $showingEPUBExport) {
-                    WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
-                }
-                #endif
                 // The shelf layout lives in UserDefaults, which the folder-sync
                 // observer does not query. The notice it listens for marks the
                 // folder dirty so the layout reaches the reader's other devices.
@@ -1193,17 +1196,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if isSelecting {
-            #if os(iOS)
-            LocalSelectModeActions(
-                selectedWorks: selectedWorks,
-                allSelected: allSelectableSelected,
-                canSelect: !selectableWorks.isEmpty,
-                tint: themeManager.effectiveTint,
-                onSelectAll: toggleSelectAll,
-                onExit: exitSelectMode,
-                onExportEPUB: { showingEPUBExport = true }
-            )
-            #else
+            #if !os(iOS)
             ToolbarItem(placement: .confirmationAction) {
                 SelectAllButton(allSelected: allSelectableSelected, action: toggleSelectAll)
             }

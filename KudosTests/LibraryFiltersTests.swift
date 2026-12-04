@@ -461,6 +461,7 @@ struct LibraryFiltersTests {
         #expect(LibraryFilters.authorNames(on: verified) == ["Verified Name"])
 
         let pair = SavedWork(title: "Pair", author: "Ada Lovelace, Bob")
+        pair.ao3WorkID = 1234
         pair.rating = "Teen And Up Audiences"
         let general = SavedWork(title: "General", author: "Ada Lovelace")
         general.rating = "General Audiences"
@@ -478,7 +479,7 @@ struct LibraryFiltersTests {
         #expect(filters.matches(pair))
         #expect(!filters.matches(general))
         #expect(LibraryFilters.ratingSummary([]) == "Any")
-        #expect(LibraryFilters.ratingSummary([.teen, .general]) == "General Audiences, Teen And Up")
+        #expect(LibraryFilters.ratingSummary([.teen, .general]) == "General, Teen")
 
         let base = LibraryFilters().revisionKey
         filters.authors = ["Ada Lovelace"]
@@ -488,6 +489,36 @@ struct LibraryFiltersTests {
         }?.removingThisFilter
         #expect(withoutTeen?.ratings == [.explicit])
         #expect(withoutTeen?.authors == ["Ada Lovelace"])
+    }
+
+    @Test func importedCreatorWithACommaMatchesOneAuthor() {
+        let work = SavedWork(title: "Imported", author: " Le Guin, Ursula K. ")
+        #expect(LibraryFilters.authorNames(on: work) == ["Le Guin, Ursula K."])
+        var filters = LibraryFilters()
+        filters.authors = ["Le Guin, Ursula K."]
+        #expect(filters.matches(work))
+    }
+
+    @Test func ratingsActAsOneAlternativeGroupInCollisionAndDropSuggestions() {
+        let general = SavedWork(title: "General WIP", author: "Author")
+        general.rating = "General Audiences"
+        general.isComplete = false
+        let teen = SavedWork(title: "Teen WIP", author: "Author")
+        teen.rating = "Teen And Up Audiences"
+        teen.isComplete = false
+        let explicit = SavedWork(title: "Complete", author: "Author")
+        explicit.rating = "Explicit"
+        explicit.isComplete = true
+        let works = [general, teen, explicit]
+        var filters = LibraryFilters()
+        filters.ratings = [.general, .teen]
+        filters.completion = .complete
+        #expect(filters.apply(to: works).isEmpty)
+        #expect(Set(filters.collidingFilterLabels(in: works)) == ["General, Teen", "Complete"])
+        let drops = filters.droppingEachActiveFilter(from: works)
+        let ratingsDrop = drops.first { $0.remainingFilters.ratings.isEmpty }
+        #expect(ratingsDrop?.remainingCount == 1)
+        #expect(ratingsDrop?.remainingFilters.completion == .complete)
     }
 
     // MARK: - Helpers

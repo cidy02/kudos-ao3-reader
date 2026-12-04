@@ -188,7 +188,7 @@ struct ConcealedWorkSweepTests {
     }
 
     @Test(arguments: [
-        LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags, .authors
+        LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags
     ])
     func libraryFiltersHideCoveredOptionsAndDropSelections(_ facet: LibraryFilterFacet) async throws {
         let screen = ConcealedWorkSweepScreen.libraryFilters
@@ -215,6 +215,304 @@ struct ConcealedWorkSweepTests {
             throw failure
         }
         try await resetLibraryFilterHost(fixture: fixture, picker: picker, host: host)
+    }
+
+    @Test func authorsRowOpensOnlyUncoveredAuthorsAcrossRelockAndReveal() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryFilters)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        fixture.router.panel = .libraryFilters
+        let host = try SweepWindow(root: fixture.root(for: .libraryFilters))
+        defer { host.close() }
+
+        try await host.waitForSheetDepth(1)
+        let opened = try await host.activate("Authors, Add")
+        try #require(opened)
+        try await host.waitForSheetDepth(2)
+        let author = ConcealedWorkSweepFixture.author
+        let publicAuthor = fixture.publicWork.author
+        let covered = try await host.read(until: publicAuthor, attempts: 8, minimumSheetDepth: 2)
+        #expect(covered.contains(publicAuthor))
+        #expect(!covered.contains(author))
+
+        fixture.reveal()
+        let choseAuthor = try await host.activate(author)
+        try #require(choseAuthor)
+        let selected = try await host.read(until: author, attempts: 8, minimumSheetDepth: 2)
+        #expect(selected.traits[author]?.contains(.selected) == true)
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: publicAuthor, attempts: 8, minimumSheetDepth: 2)
+        #expect(!relocked.contains(author))
+        let closed = try await host.activate("Done")
+        try #require(closed)
+        try await host.waitForSheetDepth(1)
+        let cleared = try await host.read(until: "Authors, Add", attempts: 8)
+        #expect(cleared.accessibility.contains("Authors, Add"))
+        #expect(!cleared.contains(author))
+
+        fixture.reveal()
+        let reopened = try await host.activate("Authors, Add")
+        try #require(reopened)
+        let restored = try await host.read(until: author, attempts: 12, minimumSheetDepth: 2)
+        #expect(restored.contains(author))
+        #expect(restored.traits[author]?.contains(.selected) == false)
+    }
+
+    @Test func ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryFilters)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        fixture.router.panel = .libraryFilters
+        let host = try SweepWindow(root: fixture.root(for: .libraryFilters))
+        defer { host.close() }
+
+        try await host.waitForSheetDepth(1)
+        let opened = try await host.activate("Rating, Any")
+        try #require(opened)
+        let general = AO3SearchFilters.Rating.general.title
+        let explicit = AO3SearchFilters.Rating.explicit.title
+        let covered = try await host.read(until: general, attempts: 8)
+        try #require(covered.values[general] != nil)
+        #expect(!covered.contains(explicit))
+
+        fixture.reveal()
+        let revealed = try await host.read(until: explicit, attempts: 8)
+        let off = try #require(revealed.values[explicit])
+        let choseGeneral = try await host.activate(general)
+        let choseExplicit = try await host.activate(explicit)
+        try #require(choseGeneral && choseExplicit)
+        let chosen = try await host.read(until: explicit, attempts: 4)
+        #expect(chosen.values[explicit] != nil && chosen.values[explicit] != off)
+        let closed = try await host.activate("Done")
+        try #require(closed)
+        let selected = try await host.read(until: "Rating, General, Explicit", alsoContaining: "Clear All", attempts: 12)
+        #expect(selected.accessibility.contains("Rating, General, Explicit"))
+        #expect(selected.buttons[explicit] != nil)
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: "Rating, General", attempts: 8)
+        #expect(relocked.accessibility.contains("Rating, General"))
+        #expect(relocked.buttons[general] != nil)
+        #expect(!relocked.contains(explicit))
+        let reopened = try await host.activate("Rating, General")
+        try #require(reopened)
+        let lockedOptions = try await host.read(until: general, attempts: 8)
+        #expect(!lockedOptions.contains(explicit))
+
+        fixture.reveal()
+        let revealedAgain = try await host.read(until: explicit, attempts: 8)
+        #expect(revealedAgain.values[explicit] == off)
+        let returned = try await host.activate("Done")
+        try #require(returned)
+        let stillPruned = try await host.read(until: "Rating, General", attempts: 8)
+        #expect(stillPruned.accessibility.contains("Rating, General"))
+        #expect(stillPruned.buttons[explicit] == nil)
+    }
+
+    @Test func ratingRowUsesSafeSelectionEvenBeforeTheHostPrunes() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryFilters)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        var draft = LibraryFilters()
+        draft.ratings = [.general, .explicit]
+        fixture.reveal()
+        let panel = LibraryFilterPanel(
+            filters: .constant(draft), works: [fixture.work, fixture.publicWork], userTagNames: []
+        )
+        let host = try SweepWindow(root: fixture.root(hosting: panel))
+        defer { host.close() }
+        let open = try await host.read(until: "Rating, General, Explicit", attempts: 8)
+        try #require(open.accessibility.contains("Rating, General, Explicit"))
+        fixture.gate.handleScenePhase(.background)
+        let locked = try await host.read(until: "Show 1 Work", alsoContaining: "Rating, General", attempts: 8)
+        #expect(locked.accessibility.contains("Rating, General"))
+        #expect(!locked.contains("Explicit"))
+    }
+
+    private func addPublicLibraryWork(to fixture: ConcealedWorkSweepFixture) throws {
+        fixture.publicWork.rating = "General Audiences"
+        fixture.publicWork.isSaved = true
+        fixture.publicWork.hasEPUB = false
+        fixture.container.mainContext.insert(fixture.publicWork)
+        try fixture.container.mainContext.save()
+    }
+
+    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+    func libraryPanelLaysOutActualCategoryCards(_ size: DynamicTypeSize) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryFilters)
+        defer { fixture.cleanUp() }
+        let panel = LibraryFilterPanel(filters: .constant(.init()), works: [fixture.work], userTagNames: [])
+            .dynamicTypeSize(size)
+        let host = try SweepWindow(root: fixture.root(hosting: panel))
+        defer { host.close() }
+
+        let titles = ["F/F, not set", "F/M, not set", "Gen, not set"]
+        let frames = try await host.frames(of: titles)
+        let first = try #require(frames[titles[0]])
+        let second = try #require(frames[titles[1]])
+        let third = try #require(frames[titles[2]])
+        if size.isAccessibilitySize {
+            #expect(abs(first.midX - second.midX) < 2)
+            #expect(abs(second.midX - third.midX) < 2)
+            #expect(first.midY < second.midY && second.midY < third.midY)
+        } else {
+            #expect(abs(first.midY - second.midY) < 2)
+            #expect(abs(second.midY - third.midY) < 2)
+            #expect(first.midX < second.midX && second.midX < third.midX)
+        }
+    }
+
+    @Test func fandomIndexKeepsCategoryTotalsInFiltersAndAllCountOnFamily() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        let fandoms = [
+            AO3Fandom(name: "Doctor Who (1963)", workCount: 4_000),
+            AO3Fandom(name: "Doctor Who (2005)", workCount: 12_000),
+            AO3Fandom(name: "Star Trek", workCount: 30_000)
+        ]
+        let index = NavigationStack {
+            FandomListView(category: .init(name: "TV Shows", fandoms: []), preloadedFandoms: fandoms) { _, _ in }
+        }
+        let host = try SweepWindow(root: fixture.root(hosting: index))
+        defer { host.close() }
+        let loaded = try await host.read(until: "All 2", alsoContaining: "Doctor Who", attempts: 16)
+        try #require(loaded.contains("All 2") && loaded.contains("Doctor Who"))
+        let families = FandomFamily.grouped(fandoms: fandoms)
+        let category = try #require(FandomSubtitle.text(
+            fandomsCount: families.count, worksCount: families.reduce(0) { $0 + $1.displayedWorkCount }
+        ))
+        #expect(!loaded.contains(category))
+        let opened = try await host.activate("Filter")
+        try #require(opened)
+        let filters = try await host.read(until: category, attempts: 10, minimumSheetDepth: 1)
+        #expect(filters.sheetDepth == 1 && filters.contains(category))
+    }
+
+    #if DEBUG
+    @Test(arguments: [ConcealedWorkSweepScreen.library, .home, .newChapters])
+    func localSelectToolbarPresentsEveryActionAndClosesExportOnRelock(
+        _ screen: ConcealedWorkSweepScreen
+    ) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        fixture.work.chapters = "2/3"
+        fixture.work.knownChapterCount = 1
+        fixture.publicWork.chapters = "2/3"
+        fixture.publicWork.knownChapterCount = 1
+        try addPublicLibraryWork(to: fixture)
+        fixture.reveal()
+
+        let page: AnyView = switch screen {
+        case .library: AnyView(LibraryView(initiallySelecting: true))
+        case .home: AnyView(HomeView(initiallySelecting: true))
+        default: AnyView(NavigationStack(path: .constant([true])) {
+            Text("Home Dashboard")
+                .navigationTitle("Home Dashboard")
+                .navigationDestination(for: Bool.self) { _ in
+                    HomeSectionListView(kind: .recentlyUpdated, initialSelecting: true)
+                }
+        })
+        }
+        var actions: [WorkBulkPresentationAction] = []
+        let root = fixture.root(hosting: page.environment(\.observeLocalSelectActions) { actions = $0 })
+        let host = try SweepWindow(root: root)
+        defer { host.close() }
+
+        let selectAll = try await host.activate("Select All")
+        try #require(selectAll)
+        let selected = try await host.read(until: "2 Selected", alsoContaining: "Deselect All", attempts: 12)
+        try #require(selected.contains("2 Selected"))
+        let frames = try await host.frames(of: ["Deselect All", "Actions", "Done"], scrolling: false)
+        #expect(host.allInTopBar(frames, expectedCount: 3))
+        #expect(selected.buttons["Done"]?.count == 1)
+        if screen == .newChapters {
+            #expect(selected.buttons["Home Dashboard"] == nil && selected.buttons["Back"] == nil)
+        }
+        #expect(Set(actions.map(\.id)).count == actions.count)
+        let selectedActions = Dictionary(actions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        #expect(Set(selectedActions.keys) == [.delete, .queue, .collection, .tag, .export])
+
+        try await verifyBulkSheets(selectedActions, in: host)
+        let delete = try #require(selectedActions[.delete])
+        delete.perform()
+        let confirmation = try await host.read(until: "Delete 2 works?", attempts: 12)
+        #expect(confirmation.contains("Delete 2 works?"))
+        let cancelled = try await host.activate("Cancel")
+        try #require(cancelled)
+        try await host.waitForSheetDepth(0)
+
+        let export = try #require(selectedActions[.export])
+        export.perform()
+        let exportForm = try await host.read(until: "Export 1 EPUB", attempts: 12, minimumSheetDepth: 1)
+        try #require(exportForm.sheetDepth == 1 && exportForm.contains("Export 1 EPUB"))
+        let prepared: URL?
+        if screen == .library {
+            let started = try await host.activate("Export")
+            try #require(started)
+            let share = try await host.read(until: fixture.work.title, attempts: 24, minimumSheetDepth: 2)
+            try #require(share.sheetDepth >= 2)
+            let file = try preparedExport(for: fixture.work)
+            prepared = try #require(file)
+        } else {
+            prepared = nil
+        }
+
+        fixture.gate.handleScenePhase(.background)
+        try await host.waitForSheetDepth(0)
+        let relocked = try await host.read(until: "1 Selected", attempts: 12)
+        #expect(relocked.contains("1 Selected"))
+        if let prepared { #expect(!FileManager.default.fileExists(atPath: prepared.path)) }
+
+        // Invoke the previously offered menu action after relock, as if it
+        // was already queued on the main thread when the app lost focus.
+        export.perform()
+        let refused = try await host.read(until: "Export Works", attempts: 4)
+        #expect(refused.sheetDepth == 0 && !refused.contains("Export Works"))
+        #expect(!fixture.work.isPendingDeletion)
+    }
+
+    private func verifyBulkSheets(
+        _ actions: [WorkBulkActionRequest.Kind: WorkBulkPresentationAction], in host: SweepWindow
+    ) async throws {
+        let titles: [(WorkBulkActionRequest.Kind, String)] = [
+            (.queue, "Add to Queue"), (.collection, "Add to Collection"), (.tag, "New tag")
+        ]
+        for (kind, label) in titles {
+            let action = try #require(actions[kind])
+            action.perform()
+            let presentation = try await host.read(until: label, attempts: 12, minimumSheetDepth: 1)
+            try #require(presentation.sheetDepth == 1 && presentation.contains(label))
+            let closed = try await host.activate("Done")
+            try #require(closed)
+            try await host.waitForSheetDepth(0)
+        }
+    }
+
+    private func preparedExport(for work: SavedWork) throws -> URL? {
+        let manager = FileManager.default
+        let folders = try manager.contentsOfDirectory(at: manager.temporaryDirectory, includingPropertiesForKeys: nil)
+        let filename = WorkEPUBExportSheet.safeFilename(title: work.title, id: work.id)
+        return folders.filter { $0.lastPathComponent.hasPrefix("KudosWorkExport-") }
+            .map { $0.appendingPathComponent(filename) }
+            .first { manager.fileExists(atPath: $0.path) }
+    }
+    #endif
+
+    @Test func capturedBulkTargetsRequireEveryWorkToRemainActionable() throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        fixture.reveal()
+        let selected = [fixture.publicWork, fixture.work]
+        let delete = try #require(WorkBulkActionRequest.capture(.delete, from: selected, gate: fixture.gate, hideMature: true))
+        let export = try #require(WorkBulkActionRequest.capture(.export, from: selected, gate: fixture.gate, hideMature: true))
+        #expect(delete.targets(in: selected, gate: fixture.gate, hideMature: true)?.count == 2)
+        #expect(export.works.map(\.id) == [fixture.work.id])
+        #expect(export.targets(in: [fixture.publicWork], gate: fixture.gate, hideMature: true) == nil)
+        fixture.gate.handleScenePhase(.background)
+        #expect(delete.targets(in: selected, gate: fixture.gate, hideMature: true) == nil)
+        #expect(export.targets(in: selected, gate: fixture.gate, hideMature: true) == nil)
     }
 
     private func exerciseLibraryFilter(
@@ -519,6 +817,8 @@ private struct SweepSurface {
     var labels: Set<String> = []
     var paint: Set<String> = []
     var buttons: [String: [NSObject]] = [:]
+    var traits: [String: UIAccessibilityTraits] = [:]
+    var values: [String: String] = [:]
     var sheetDepth = 0
 
     var channels: [(String, Set<String>)] {
@@ -612,8 +912,12 @@ private struct SweepSurface {
         let traits = object.axBlock(Selector(("accessibilityTraitsBlock"))) {
             $0.accessibilityTraitsBlock
         }?() ?? object.accessibilityTraits
-        if traits.contains(.button), let title = label ?? attributedLabel?.string, !traits.contains(.notEnabled) {
-            buttons[title, default: []].append(object)
+        if let title = label ?? attributedLabel?.string {
+            self.traits[title, default: []].formUnion(traits)
+            if let spokenValue = value ?? attributedValue?.string { values[title] = spokenValue }
+            if !traits.intersection([.button, .toggleButton]).isEmpty, !traits.contains(.notEnabled) {
+                buttons[title, default: []].append(object)
+            }
         }
         for action in object.accessibilityCustomActions ?? [] {
             accessibility.insert(action.name)
@@ -672,6 +976,11 @@ private final class SweepWindow {
                     $0.accessibilityActivateBlock
                 }
                 if activate?() ?? button.accessibilityActivate() { return true }
+                if let toggle = button as? UISwitch, toggle.isEnabled {
+                    toggle.setOn(!toggle.isOn, animated: false)
+                    toggle.sendActions(for: .valueChanged)
+                    return true
+                }
                 if let control = button as? UIControl, control.isEnabled,
                    control.allControlEvents.contains(.primaryActionTriggered) {
                     control.sendActions(for: .primaryActionTriggered)
@@ -720,6 +1029,36 @@ private final class SweepWindow {
         let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
         let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
+    }
+
+    func frames(of labels: [String], scrolling: Bool = true) async throws -> [String: CGRect] {
+        var frames: [String: CGRect] = [:]
+        for attempt in 0..<12 {
+            try await Task.sleep(for: .milliseconds(40))
+            guard let presentation = try frontPresentation(requireSettled: true) else { continue }
+            var surface = SweepSurface()
+            collectAccessibility(in: presentation, into: &surface)
+            let scroll = scrolling ? verticalScrollView(in: presentation.view) : nil
+            for label in labels where frames[label] == nil {
+                guard let element = surface.buttons[label]?.first else { continue }
+                let frame = element.accessibilityFrameBlock?() ?? element.accessibilityFrame
+                guard !frame.isEmpty, frame.intersects(presentation.window.frame) else { continue }
+                frames[label] = frame.offsetBy(dx: 0, dy: scroll?.contentOffset.y ?? 0)
+            }
+            if frames.count == labels.count { break }
+            if attempt >= 2, let scroll {
+                let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+                let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.4)
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
+            }
+        }
+        return frames
+    }
+
+    func allInTopBar(_ frames: [String: CGRect], expectedCount: Int) -> Bool {
+        frames.count == expectedCount && frames.values.allSatisfy {
+            $0.midY < window.frame.minY + window.safeAreaInsets.top + 76
+        }
     }
 
     private struct Presentation {

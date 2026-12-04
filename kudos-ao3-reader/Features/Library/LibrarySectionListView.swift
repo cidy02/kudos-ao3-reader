@@ -51,9 +51,6 @@ struct LibrarySectionListView: View {
     @State private var isSelecting: Bool
     @State private var selection: Set<UUID>
     @State private var previewedWorkID: UUID?
-    #if os(iOS)
-    @State private var showingEPUBExport = false
-    #endif
     /// Spec 1aj/1ak/1bc/1bd's Works / Authors / Fandoms / Tags strip, and the order
     /// its three aggregate scopes are ranked by. Favorites only.
     @AppStorage("library.favorites.scope") private var favoriteScope: FavoriteScope = .works
@@ -220,18 +217,21 @@ struct LibrarySectionListView: View {
             .navigationTitle(kind.title)
             .onChange(of: selectableItems.map(\.id), initial: true) { _, ids in
                 selection.formIntersection(ids)
-                #if os(iOS)
-                if selectedWorks.isEmpty { showingEPUBExport = false }
-                #endif
             }
-        #if os(iOS)
-            .sheet(isPresented: $showingEPUBExport) {
-                WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
-            }
-        #endif
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
+            #if os(iOS)
+            .modifier(LocalSelectModeActions(
+                isSelecting: isSelecting,
+                selectedWorks: selectedWorks,
+                allSelected: allVisibleSelected,
+                canSelect: !selectableItems.isEmpty,
+                tint: themeManager.effectiveTint,
+                onSelectAll: toggleSelectAll,
+                onExit: exitSelectMode
+            ))
+            #endif
             .navigationBarBackButtonHidden(isSelecting)
             .toolbar {
                 if isSelecting {
@@ -245,17 +245,7 @@ struct LibrarySectionListView: View {
                             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .contentTransition(.numericText())
                     }
-                    #if os(iOS)
-                    LocalSelectModeActions(
-                        selectedWorks: selectedWorks,
-                        allSelected: allVisibleSelected,
-                        canSelect: !selectableItems.isEmpty,
-                        tint: themeManager.effectiveTint,
-                        onSelectAll: toggleSelectAll,
-                        onExit: exitSelectMode,
-                        onExportEPUB: { showingEPUBExport = true }
-                    )
-                    #else
+                    #if !os(iOS)
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
                             exitSelectMode()

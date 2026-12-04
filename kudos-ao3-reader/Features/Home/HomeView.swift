@@ -92,12 +92,8 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     // Scoped to local works (Resume, Reading Now and New Chapters) — Subscriptions
     // merges in remote entries via CanonicalWorkCoverCard, a different card type
     // not wired for selection here.
-    @State private var isSelecting = false
+    @State private var isSelecting: Bool
     @State private var selection = Set<UUID>()
-    #if os(iOS)
-    /// Hosted outside the select-mode menu. A sheet from inside that menu does not present.
-    @State private var showingEPUBExport = false
-    #endif
 
     // Section cache — same rationale as LibraryView: don't re-filter every
     // carousel on every body pass while Liquid Glass is mid-morph.
@@ -109,6 +105,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         /// The tab the rows on Home were showing: updates → Waiting, followed works → Following.
         var tab: SubscriptionsView.Tab = .waiting
         var kind: SubscriptionsView.FollowingKind = .works
+    }
+
+    init(initiallySelecting: Bool = false) {
+        _isSelecting = State(initialValue: initiallySelecting)
     }
 
     private var selectableWorks: [SavedWork] {
@@ -410,14 +410,17 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 }
                 .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                     selection.formIntersection(ids)
-                    #if os(iOS)
-                    if selectedWorks.isEmpty { showingEPUBExport = false }
-                    #endif
                 }
                 #if os(iOS)
-                .sheet(isPresented: $showingEPUBExport) {
-                    WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
-                }
+                .modifier(LocalSelectModeActions(
+                    isSelecting: isSelecting,
+                    selectedWorks: selectedWorks,
+                    allSelected: allLocalSelected,
+                    canSelect: !selectableWorks.isEmpty,
+                    tint: themeManager.effectiveTint,
+                    onSelectAll: toggleSelectAll,
+                    onExit: exitSelectMode
+                ))
                 #endif
                 .onChange(of: router.selection) { _, selection in
                     if selection == .home {
@@ -460,17 +463,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             #endif
                 .toolbar {
                     if isSelecting {
-                        #if os(iOS)
-                        LocalSelectModeActions(
-                            selectedWorks: selectedWorks,
-                            allSelected: allLocalSelected,
-                            canSelect: !selectableWorks.isEmpty,
-                            tint: themeManager.effectiveTint,
-                            onSelectAll: toggleSelectAll,
-                            onExit: exitSelectMode,
-                            onExportEPUB: { showingEPUBExport = true }
-                        )
-                        #else
+                        #if !os(iOS)
                         ToolbarItem(placement: .confirmationAction) {
                             SelectAllButton(allSelected: allLocalSelected, action: toggleSelectAll)
                         }

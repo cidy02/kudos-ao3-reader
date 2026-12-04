@@ -8,6 +8,7 @@ import SwiftUI
 /// included fandom filter, never the parsed title.
 struct FandomListView: View {
     let category: AO3MediaCategory
+    var preloadedFandoms: [AO3Fandom]? = nil
     /// `originalNames` are the raw AO3 tags to include. `title` is the works
     /// screen's navigation title (the original tag for a single fandom, the
     /// parsed title for a family) and is never sent as a filter.
@@ -68,9 +69,13 @@ struct FandomListView: View {
     }
 
     private var libraryIndex: FandomLibraryIndex {
+        libraryIndex(for: library)
+    }
+
+    private func libraryIndex(for works: [SavedWork]) -> FandomLibraryIndex {
         var favourites = Set<String>()
         var downloadCounts: [String: Int] = [:]
-        for work in library {
+        for work in works {
             let names = Set(work.workFandoms.map { $0.lowercased() })
             if work.isFavorite { favourites.formUnion(names) }
             // 1an.2: "I have downloads from" — kept copies, not ones fetched only
@@ -83,6 +88,25 @@ struct FandomListView: View {
             favouriteNamesLowercased: favourites,
             downloadCountsByNameLowercased: downloadCounts
         )
+    }
+
+    private var categoryFacts: [String] {
+        guard !fandoms.isEmpty else { return [] }
+        let safeIndex = libraryIndex(for: gate.worksExposingMetadata(in: allLibrary, enabled: hideMature))
+        let downloads = families.reduce(0) { count, family in
+            count + family.members.reduce(0) { $0 + safeIndex.entry(for: $1.originalName).downloadedWorkCount }
+        }
+        let totals = FandomSubtitle.text(
+            fandomsCount: families.count,
+            worksCount: families.reduce(0) { $0 + $1.displayedWorkCount },
+            downloadedCount: downloads
+        )
+        guard isFiltered else { return [totals].compactMap { $0 } }
+        let matching = FandomFamilyFilters.apply(searchMatches, options: filterOptions, library: safeIndex)
+        let shown = FandomFamilyFilters.tagCount(in: matching)
+        let total = FandomFamilyFilters.tagCount(in: families)
+        let tally = "\(shown.formatted()) of \(total.formatted()) \(total == 1 ? "tag" : "tags")"
+        return [totals, tally].compactMap { $0 }
     }
 
     /// Signature of everything `applyFilter` depends on besides the query debounce.
@@ -140,6 +164,7 @@ struct FandomListView: View {
                     groupsVariants: $draftGroupsVariants,
                     families: families,
                     library: libraryIndex,
+                    categoryFacts: { categoryFacts },
                     palette: palette,
                     onApply: {
                         filterOptions = draftFilterOptions
@@ -463,19 +488,26 @@ struct FandomListView: View {
         if !trimmed.isEmpty {
             guard (try? await Task.sleep(for: .milliseconds(120))) != nil else { return }
         }
-        let index = libraryIndex
-        let haystackQuery = WorkSearchIndex.normalize(trimmed)
-        var result = families
-        if !haystackQuery.isEmpty {
-            result = searchEntries.filter { $0.haystack.contains(haystackQuery) }.map(\.family)
-        }
-        result = FandomFamilyFilters.apply(result, options: filterOptions, library: index)
+        let result = FandomFamilyFilters.apply(searchMatches, options: filterOptions, library: libraryIndex)
         filtered = FandomFamily.sorted(result, by: sort)
+    }
+
+    private var searchMatches: [FandomFamily] {
+        let normalized = WorkSearchIndex.normalize(query.trimmingCharacters(in: .whitespaces))
+        return normalized.isEmpty
+            ? families
+            : searchEntries.filter { $0.haystack.contains(normalized) }.map(\.family)
     }
 
     private func load() async {
         phase = .loading
-        await refresh()
+        if let preloadedFandoms {
+            fandoms = preloadedFandoms
+            await rebuildFamilies()
+            phase = .loaded
+        } else {
+            await refresh()
+        }
     }
 
     /// Families from the loaded tags, grouped or not per the switch.
@@ -1031,30 +1063,4 @@ private struct FandomListRow: View {
         return FandomScript.hasItalicForm(alias) ? name.italic() : name
     }
 
-}
-
-/// Old header tally for the fandom index (1al, 1an). T-632 drops that header;
-/// `BrowseAndWorkDetailRulesTests` still calls `text`. Tags are AO3's raw
-/// fandom tags; fandoms are the families they collapse into on the parsed
-/// title. `families` is nil while Group variants is off: every row is then one tag.
-nonisolated enum FandomListTally {
-    static func text(
-        totalTags: Int,
-        families: Int?,
-        shownTags: Int,
-        isFiltered: Bool,
-        sort: FandomFamilySort
-    ) -> String {
-        let order = switch sort {
-        case .alphabetical: "A–Z"
-        case .familyTotal: "most works"
-        }
-        let tags = totalTags == 1 ? "tag" : "tags"
-        if isFiltered {
-            return "\(shownTags.formatted()) of \(totalTags.formatted()) \(tags) · \(order)"
-        }
-        guard let families else { return "\(totalTags.formatted()) \(tags) · \(order)" }
-        let fandoms = families == 1 ? "fandom" : "fandoms"
-        return "\(totalTags.formatted()) \(tags) in \(families.formatted()) \(fandoms) · \(order)"
-    }
 }

@@ -443,8 +443,13 @@ struct LibraryFilters: Equatable {
         for name in additionalTags.sorted() { add("tag", name, name) { $0.additionalTags.remove(name) } }
         for name in excludeTags.sorted() { add("excluded tag", name, "−\(name)") { $0.excludeTags.remove(name) } }
         for name in authors.sorted() { add("author", name, name) { $0.authors.remove(name) } }
-        for rating in AO3SearchFilters.Rating.allCases where ratings.contains(rating) {
-            add("rating", rating.rawValue, rating.title) { $0.ratings.remove(rating) }
+        // Selected ratings form one OR predicate. Removing a single option
+        // would narrow that predicate, so it cannot resolve a collision.
+        let selectedRatings = AO3SearchFilters.Rating.allCases.filter { $0 != .any && ratings.contains($0) }
+        if let first = selectedRatings.first {
+            let label = selectedRatings.count == 1 ? first.title : Self.ratingSummary(ratings)
+            let key = selectedRatings.map(\.rawValue).joined(separator: ",")
+            add("rating", key, label) { $0.ratings = [] }
         }
         for warning in AO3SearchFilters.Warning.allCases where warnings.contains(warning) {
             add("warning", warning.rawValue, warning.title) { $0.warnings.remove(warning) }
@@ -595,11 +600,14 @@ struct LibraryFilters: Equatable {
         Set(categorized.isEmpty ? fallback : categorized)
     }
 
-    /// Verified bylines when AO3 has supplied them, otherwise the stored author
-    /// string split on commas the way a multi-creator byline is stored.
+    /// Verified AO3 identities win. Legacy AO3 bylines are comma-separated,
+    /// while an imported creator can have a comma in their name.
     static func authorNames(on work: SavedWork) -> [String] {
         let verified = work.verifiedAuthorIdentities.map(\.displayName).compactMap(trimmedName)
         if !verified.isEmpty { return verified }
+        if work.ao3WorkID == nil, WorkTags.ao3WorkID(from: work.sourceURL) == nil {
+            return trimmedName(work.author).map { [$0] } ?? []
+        }
         return work.author.split(separator: ",").compactMap { trimmedName(String($0)) }
     }
 
@@ -625,7 +633,13 @@ struct LibraryFilters: Equatable {
     static func ratingSummary(_ ratings: Set<AO3SearchFilters.Rating>) -> String {
         let chosen = AO3SearchFilters.Rating.allCases.filter { $0 != .any && ratings.contains($0) }
         if chosen.isEmpty { return "Any" }
-        return chosen.map(\.title).joined(separator: ", ")
+        return chosen.map { rating in
+            switch rating {
+            case .general: "General"
+            case .teen: "Teen"
+            default: rating.title
+            }
+        }.joined(separator: ", ")
     }
 
     private static func trimmedName(_ raw: String) -> String? {
