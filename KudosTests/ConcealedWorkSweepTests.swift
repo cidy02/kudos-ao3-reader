@@ -1454,7 +1454,7 @@ private final class StubTransitionCoordinator: NSObject, UIViewControllerTransit
 
 /// Keeps a hosted window at the size a test asked for. A scene window otherwise
 /// snaps back to the simulator's screen, which hides a wide layout.
-private final class SweepHostWindow: UIWindow {
+final class SweepHostWindow: UIWindow {
     var lockedSize: CGSize?
 
     override var frame: CGRect {
