@@ -46,13 +46,16 @@ struct ReaderFanMenu: View {
     /// The app control colour (`ThemeManager.effectiveTint`), kept independent
     /// of the work, fandom, queue, and reader paper colours.
     let accentColor: Color
-    /// Set when the button sits in an action group (the Duo rail or top bar, the iPhone's
-    /// capsule) at this size: the menu drops what the bars show (`groupShows`), and the
-    /// button takes the group's glass.
+    /// Set when the button sits in an action group (the Duo rail or top bar) at this
+    /// size: the menu drops what the bars show (`groupShows`), and the button takes
+    /// the group's glass. The iPhone's button is on its own, so this stays nil there.
     var groupButtonSize: CGSize?
-    /// The group items the bars beside this button show. The Duo bars hold all four; the
-    /// iPhone's depend on its state (`ReaderPhoneChrome.shownOutsideMore`).
+    /// The group items the bars beside this button show. The Duo bars hold all four.
     var groupShows: Set<String> = ReaderFanMenu.groupItemIDs
+    /// Rows the caller hides on top of the group filter. The iPhone end card hides
+    /// the page bookmark when that card is the one toggle for it.
+    var hidesIDs: Set<String> = []
+    var isAccessibilityHidden = false
 
     /// Items the Duo action group shows itself (T-562a, Duo boards).
     static let groupItemIDs: Set<String> = ["contents", "settings", "bookmark", "readAloud"]
@@ -73,9 +76,10 @@ struct ReaderFanMenu: View {
         pills: [ReaderFanMenuPill],
         roundActions: [ReaderFanRoundAction],
         inGroup: Bool,
-        groupShows: Set<String> = groupItemIDs
+        groupShows: Set<String> = groupItemIDs,
+        hidesIDs: Set<String> = []
     ) -> ResolvedItems {
-        let shown: (String) -> Bool = { !inGroup || !groupShows.contains($0) }
+        let shown: (String) -> Bool = { !hidesIDs.contains($0) && (!inGroup || !groupShows.contains($0)) }
         let readAloudEntry = roundActions.first { $0.id == "readAloud" }
         return ResolvedItems(
             find: pills.first { $0.id == "find" },
@@ -97,7 +101,8 @@ struct ReaderFanMenu: View {
     /// What `body` shows.
     var resolved: ResolvedItems {
         Self.resolvedItems(
-            pills: pills, roundActions: roundActions, inGroup: groupButtonSize != nil, groupShows: groupShows
+            pills: pills, roundActions: roundActions, inGroup: groupButtonSize != nil,
+            groupShows: groupShows, hidesIDs: hidesIDs
         )
     }
 
@@ -173,10 +178,7 @@ struct ReaderFanMenu: View {
                 .disabled(!rebuild.isEnabled)
             }
         } label: {
-            Image(systemName: "ellipsis")
-                // Match `ReaderDuoActionGroup`'s fixed 18 pt glyphs inside the Duo
-                // rail/bar slot so AX5 does not spill past the 48×44 capsule.
-                .font(groupButtonSize == nil ? .headline : .system(size: 18, weight: .regular))
+            triggerGlyph
                 .foregroundStyle(Color.primary)
                 .frame(width: groupButtonSize?.width ?? 44, height: groupButtonSize?.height ?? 44)
                 .contentShape(groupButtonSize == nil ? AnyShape(Circle()) : AnyShape(Capsule()))
@@ -187,10 +189,17 @@ struct ReaderFanMenu: View {
         .accessibilityShowsLargeContentViewer {
             Label("More", systemImage: "ellipsis")
         }
+        .accessibilityHidden(isAccessibilityHidden)
         .tint(Color.primary)
         // The rail's menu opens upward from low on the screen; keep the board's
         // order (top row first) instead of the system's mirrored one.
         .menuOrder(groupButtonSize == nil ? .automatic : .fixed)
+    }
+
+    var triggerGlyph: some View {
+        // Like Close, the icon is fixed inside its hit target and has a large content viewer.
+        Image(systemName: "ellipsis")
+            .font(.system(size: 18, weight: groupButtonSize == nil ? .semibold : .regular))
     }
 
     private func rowTitle(for action: ReaderFanRoundAction) -> String {

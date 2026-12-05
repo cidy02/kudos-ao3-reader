@@ -61,15 +61,17 @@ struct ReaderPhoneChromeTests {
         #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: true, isAtPublicationEnd: true) == .end)
     }
 
-    /// Reading on the iPhone: Contents and Bookmark before the slider, Read Aloud after it, Aa on top;
-    /// More leaves all four out.
-    @Test func whileReadingTheBarsHoldTheGroupAndMoreHoldsTheRest() {
+    /// Reading on the iPhone: Contents and Bookmark before the slider, Read Aloud after it.
+    /// The top-right menu is the standalone one, so it also holds Themes & Settings and those
+    /// three. Deleting `ReaderPhoneChrome.more`'s menu (or putting Themes back on a separate
+    /// `Aa` by hiding `settings`) fails this.
+    @Test func whileReadingTheBarsHoldTheGroupAndTheMenuHoldsThemes() {
         let card = ReaderPhoneChrome.reading.cardActions(layout: .standard, items: Self.groupItems)
         #expect(card.leading.map(\.id) == ["contents", "bookmark"])
         #expect(card.trailing.map(\.id) == ["readAloud"])
-        #expect(Set([ReaderChromeTopBar.settingsID] + Self.ids(card))
-                == ReaderPhoneChrome.reading.shownOutsideMore(endCardBookmarksPage: false))
-        #expect(Self.ids(Self.more(.reading)).isDisjoint(with: ReaderFanMenu.groupItemIDs))
+        let menu = Self.more(.reading)
+        #expect(menu.pillRows.map(\.id).contains(ReaderChromeTopBar.settingsID))
+        #expect(Self.ids(menu).isSuperset(of: ReaderFanMenu.groupItemIDs))
     }
 
     /// The bar has buttons only on the iPhone while reading: not on the opening pill, not under the
@@ -83,38 +85,45 @@ struct ReaderPhoneChromeTests {
         }
     }
 
-    /// The end card replaces the position bar, so Contents, Bookmark and Read Aloud come back to More;
-    /// Aa stays in the capsule (T-627 review 1). An AO3 work's end card bookmarks on AO3, so More keeps
-    /// the page bookmark.
-    @Test func atTheEndMoreTakesBackWhatThePositionBarHeld() {
+    /// The end card replaces the position bar. The menu still holds Contents, the page
+    /// bookmark, Read Aloud and Themes & Settings. An AO3 work's end card bookmarks on
+    /// AO3, so the menu keeps the page bookmark too.
+    @Test func atTheEndTheMenuKeepsTheReaderActions() {
         let more = Self.more(.end)
-        #expect(more.pillRows.map(\.id) == ["contents", "bookmarks", "details"])
+        #expect(more.pillRows.map(\.id) == ["contents", "bookmarks", "settings", "details"])
         #expect(more.roundActionRows.map(\.id) == ["kudos", "rotationLock", "bookmark"])
         #expect(more.readAloud?.id == "readAloud")
-        #expect(!Self.ids(more).contains(ReaderChromeTopBar.settingsID))
+        #expect(Self.ids(more).contains(ReaderChromeTopBar.settingsID))
     }
 
-    /// A work with no AO3 page: its end card's Bookmark is the page bookmark, so More does not offer it
-    /// a second time (T-627 review round 2).
+    /// A work with no AO3 page: its end card's Bookmark is the page bookmark, so the menu
+    /// does not offer it a second time (T-627 review round 2). Deleting the `hidesIDs`
+    /// argument in `ReaderPhoneChrome.more` fails this. While reading, the menu keeps it.
     @Test func anImportWithoutAnAO3PageGetsOnePageBookmarkAtTheEnd() {
         let more = Self.more(.end, endCardBookmarksPage: true)
         #expect(!Self.ids(more).contains("bookmark"))
         #expect(more.roundActionRows.map(\.id) == ["kudos", "rotationLock"])
-        // While reading the bar holds it either way.
-        #expect(ReaderPhoneChrome.reading.shownOutsideMore(endCardBookmarksPage: true)
-                == ReaderPhoneChrome.reading.shownOutsideMore(endCardBookmarksPage: false))
+        #expect(Self.ids(Self.more(.reading, endCardBookmarksPage: true)).contains("bookmark"))
     }
 
-    /// In every state with bars, each of the reader's actions is outside More or in it, never both.
-    @Test func noStateLosesOrRepeatsAnAction() {
+    /// Themes & Settings is only in the menu. The position bar's three stay on the bar
+    /// while reading, and the menu lists them too. At the end the bar is empty, and the
+    /// page bookmark leaves the menu only when the end card is its toggle.
+    @Test func noStateLosesAnAction() {
         let everything = Set(Self.pills.map(\.id) + Self.roundActions.map(\.id) + ["details"])
-        for state in [ReaderPhoneChrome.reading, .end] {
-            for endCardBookmarksPage in [false, true] {
-                let outside = state.shownOutsideMore(endCardBookmarksPage: endCardBookmarksPage)
-                let inMore = Self.ids(Self.more(state, endCardBookmarksPage: endCardBookmarksPage))
-                #expect(outside.isDisjoint(with: inMore), "\(state) \(endCardBookmarksPage)")
-                #expect(outside.union(inMore) == everything, "\(state) \(endCardBookmarksPage)")
-            }
+        for endCardBookmarksPage in [false, true] {
+            let readingBar = Set(Self.ids(
+                ReaderPhoneChrome.reading.cardActions(layout: .standard, items: Self.groupItems)
+            ))
+            let readingMenu = Self.ids(Self.more(.reading, endCardBookmarksPage: endCardBookmarksPage))
+            #expect(readingBar == Set(["contents", "bookmark", "readAloud"]))
+            #expect(!readingBar.contains(ReaderChromeTopBar.settingsID))
+            #expect(readingMenu == everything, "reading \(endCardBookmarksPage)")
+
+            let endMenu = Self.ids(Self.more(.end, endCardBookmarksPage: endCardBookmarksPage))
+            var expected = everything
+            if endCardBookmarksPage { expected.remove("bookmark") }
+            #expect(endMenu == expected, "end \(endCardBookmarksPage)")
         }
     }
 
@@ -131,6 +140,23 @@ struct ReaderPhoneChromeTests {
             details.action()
             #expect(sheet.isPresented, "\(state)")
         }
+    }
+
+    @Test(arguments: DynamicTypeSize.allCases)
+    func theStandaloneMoreGlyphFitsItsGlassCircle(_ textSize: DynamicTypeSize) {
+        let menu = ReaderPhoneChrome.reading.more(
+            pills: [], shareURL: nil, roundActions: [], accentColor: .red,
+            endCardBookmarksPage: false, workDetail: .constant(false)
+        )
+        let fittingSpace = CGSize(width: 200, height: 200)
+        let glyph = UIHostingController(rootView: menu.triggerGlyph.dynamicTypeSize(textSize))
+        let size = glyph.sizeThatFits(in: fittingSpace)
+        #expect(size.width > 0 && size.height > 0)
+        #expect(hypot(size.width, size.height) < 44)
+
+        let button = UIHostingController(rootView: menu.dynamicTypeSize(textSize))
+        let target = button.sizeThatFits(in: fittingSpace)
+        #expect(target.width >= 44 && target.height >= 44)
     }
 
     @Test func closeStaysUpWhileTheBookOpensSoASlowOpenCanBeLeft() {
@@ -156,14 +182,111 @@ extension ReaderPhoneChromeTests {
     /// The real reader, held while it opens: Close and the work's title over an empty track
     /// (`States-Loading`), not the Duo bars' skeleton (T-627 review 4).
     @Test func theHostedReaderOpensWithCloseAndItsTitlePill() async throws {
-        try await Self.withHeldReader { host, _ in
+        try await Self.withHeldReader { host, book, _ in
+            // A first open still omits the capsule if the desired chrome state is shown.
+            book.setChromeHidden(false)
             let title = ConcealedWorkSweepFixture.title
             let opening = try await host.read(until: "Close reader", alsoContaining: title, attempts: 12)
             #expect(opening.accessibility.contains("Close reader"))
             // The pill is one element: the title, valued "Opening".
             #expect(opening.accessibility.contains(title))
             #expect(opening.accessibility.contains("Opening"))
+            #expect(!opening.accessibility.contains("More"))
+            #expect(!opening.accessibility.contains("Themes & Settings"))
+            #expect(!book.mountsPhoneTopActions)
         }
+    }
+
+    @Test func theHostedReaderSeedsTheCutoutAndRestoresChromeFromTheTopBand() async throws {
+        var visibleTop: CGFloat = 0
+        try await Self.withHeldReader(beforeMount: { host in
+            let window = host.window
+            guard window.traitCollection.userInterfaceIdiom == .phone,
+                  window.bounds.height > window.bounds.width else { return }
+            try await host.waitForSheetDepth(0) { window.windowScene?.statusBarManager?.isStatusBarHidden != true }
+            // Check the same policy the mounted reader uses. UIKit can complete its first
+            // layout before a premature hide takes effect, so geometry alone cannot pin the hold.
+            let unlaidBook = ReadiumBook()
+            #expect(!unlaidBook.hidesStatusBar(isFailed: false, chromeVisible: false, chromeLayout: .standard))
+            if window.safeAreaInsets.bottom > 0, window.safeAreaInsets.top > 20 {
+                visibleTop = window.safeAreaInsets.top
+            }
+        }) { host, book, _ in
+            guard visibleTop > 0 else { return }
+            try await host.waitForSheetDepth(0) {
+                book.pageBoxGeometry.size != .zero && book.chromeHidden
+            }
+            #expect(book.pageBoxCutoutTop >= visibleTop)
+            #expect(book.hidesStatusBar(isFailed: false, chromeVisible: false, chromeLayout: .standard))
+
+            book.goToFirstChapterEndForDebug()
+            let activated = try await host.activate("Show reader controls")
+            try #require(activated)
+            #expect(!book.chromeHidden)
+            let shown = try await host.read(until: "More", attempts: 12)
+            #expect(shown.accessibility.contains("More"))
+            // Themes & Settings is a menu row, not a top-bar button. Putting `Aa` back
+            // on `ReaderChromeTopBar` makes this fail.
+            #expect(!shown.accessibility.contains("Themes & Settings"))
+            #expect(!shown.accessibility.contains("Show reader controls"))
+        }
+    }
+
+    @Test func theHostedReaderOnlyExposesTopActionsWithChromeShown() async throws {
+        try await Self.withHeldReader { host, book, _ in
+            book.goToFirstChapterEndForDebug()
+            try #require(book.hasPresentedFirstPage && !book.isAtPublicationEnd)
+            book.setChromeHidden(false)
+            let shown = try await host.read(until: "More", attempts: 12)
+            #expect(shown.accessibility.contains("More"))
+            #expect(!shown.accessibility.contains("Themes & Settings"))
+
+            book.setChromeHidden(true)
+            let hidden = try await host.read()
+            #expect(!hidden.accessibility.contains("More"))
+            #expect(!hidden.accessibility.contains("Themes & Settings"))
+            #expect(!hidden.accessibility.contains("Close reader"))
+        }
+    }
+
+    @Test func aHostedReloadWithChromeShownKeepsTheCapsuleWithoutExposingItsActions() async throws {
+        try await Self.withHeldReader { host, book, file in
+            guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
+            book.goToFirstChapterEndForDebug()
+            book.setChromeHidden(false)
+            let shown = try await host.read(until: "More", attempts: 12)
+            try #require(shown.accessibility.contains("More"))
+            #expect(!shown.accessibility.contains("Themes & Settings"))
+
+            let reload = ReaderOpenHold(holding: file)
+            defer { reload.release() }
+            let open = Task { await book.open(fileURL: file, initialLocator: nil, config: .init()) }
+            let reloading = try await reload.heldBook()
+            try #require(reloading === book && !book.hasPresentedFirstPage && !book.chromeHidden)
+            #expect(book.mountsPhoneTopActions)
+            let opening = try await host.read(until: "Opening", attempts: 12)
+            #expect(opening.accessibility.contains("Opening"))
+            #expect(!opening.accessibility.contains("More"))
+            #expect(!opening.accessibility.contains("Themes & Settings"))
+            reload.release()
+            await open.value
+        }
+    }
+
+    @Test func releasingAHeldOpenDoesNotLoadItsDeletedFixture() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).epub")
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let hold = ReaderOpenHold(holding: file)
+        defer { hold.release() }
+        let book = ReadiumBook()
+        let open = Task { await book.open(fileURL: file, initialLocator: nil, config: .init()) }
+        _ = try await hold.heldBook()
+        try FileManager.default.removeItem(at: file)
+        hold.release()
+        await open.value
+        #expect(book.phase == .loading)
+        #expect(book.navigator == nil)
     }
 
     /// The real reader at the end of a work read on two evenings: its end card says so, from the log the
@@ -172,28 +295,37 @@ extension ReaderPhoneChromeTests {
     @Test func theHostedReaderAtTheEndSaysOverTwoEvenings() async throws {
         try await Self.withHeldReader(seed: { fixture in
             let context = fixture.container.mainContext
-            // Today and two days ago (two reading days in any zone or across a clock change). The reader's own
-            // open sitting is today too, so however long the test takes it cannot add a third.
-            for daysAgo in [0.0, 2.0] {
-                let start = Date.now.addingTimeInterval(-daysAgo * 86_400)
+            let start = try #require(DateComponents(
+                calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 1, day: 3, hour: 20
+            ).date)
+            for offset in [0.0, -2 * 86_400.0] {
+                let sittingStart = start.addingTimeInterval(offset)
                 context.insert(ReadingSession(
-                    workID: fixture.work.id, startedAt: start, endedAt: start.addingTimeInterval(1800),
-                    durationSeconds: 1800
+                    workID: fixture.work.id, startedAt: sittingStart, endedAt: sittingStart.addingTimeInterval(1800),
+                    durationSeconds: 1800, tzOffsetSeconds: 0
                 ))
             }
             try context.save()
-        }) { host, book in
+            // The reader resumes this paused sitting on mount. Even if it qualifies after a stall,
+            // it belongs to the same fixed reading day as one persisted row.
+            ReadingLogService.startSession(for: fixture.work, now: start, timeZone: .gmt)
+            ReadingLogService.pauseSession(for: fixture.work, now: start)
+        }) { host, book, _ in
             book.goToPublicationEndForDebug()
             let evenings = "over 2 evenings"
             let end = try await host.read(until: evenings, attempts: 12)
             #expect(end.accessibility.contains { SweepSurface.matches(evenings, in: $0) })
+            #expect(end.accessibility.contains("More"))
+            #expect(!end.accessibility.contains("Themes & Settings"))
         }
     }
 
     /// Mounts the reader for a shown (revealed) fixture work and holds it at the start of its open.
     private static func withHeldReader(
+        screen: ConcealedWorkSweepScreen = .reader,
         seed: (ConcealedWorkSweepFixture) throws -> Void = { _ in },
-        _ body: (SweepWindow, ReadiumBook) async throws -> Void
+        beforeMount: ((SweepWindow) async throws -> Void)? = nil,
+        _ body: (SweepWindow, ReadiumBook, URL) async throws -> Void
     ) async throws {
         let defaults = UserDefaults.standard
         let biometricKey = "requireBiometricToReveal"
@@ -201,16 +333,23 @@ extension ReaderPhoneChromeTests {
         defaults.set(false, forKey: biometricKey)
         defer { defaults.set(previousBiometric, forKey: biometricKey) }
 
-        let fixture = try ConcealedWorkSweepFixture(screen: .reader)
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
         defer { fixture.cleanUp() }
+        defer { ReadingLogService.endSession(for: fixture.work) }
         try seed(fixture)
         // Shown, not covered: this checks the chrome, the privacy sweep checks the cover.
         fixture.reveal()
-        let hold = ReaderOpenHold(holding: fixture.work.fileURL)
+        let file = fixture.work.fileURL
+        let hold = ReaderOpenHold(holding: file)
         defer { hold.release() }
-        let host = try SweepWindow(root: fixture.root(for: .reader))
+        let reader = fixture.root(for: screen)
+        let host = try SweepWindow(root: beforeMount == nil ? reader : AnyView(Color.clear.statusBarHidden(false)))
         defer { host.close() }
-        try await body(host, try await hold.heldBook())
+        if let beforeMount {
+            try await beforeMount(host)
+            host.window.rootViewController = UIHostingController(rootView: reader)
+        }
+        try await body(host, try await hold.heldBook(), file)
     }
 }
 
@@ -223,9 +362,10 @@ private final class ReaderOpenHold {
 
     init(holding file: URL) {
         ReadiumBook.openHoldForTests = { [self] book, url in
-            guard url.standardizedFileURL == file.standardizedFileURL else { return }
+            guard url.standardizedFileURL == file.standardizedFileURL else { return false }
             self.book = book
             await withCheckedContinuation { self.continuation = $0 }
+            return true
         }
     }
 

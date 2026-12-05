@@ -21,12 +21,54 @@ struct SubjectPaletteTests {
     /// And what reaches the wash is the colour itself at reduced alpha, rather
     /// than a saturation/brightness pair sharing its hue. Alpha subtracts how
     /// much of a colour is present; substitution changes which colour it is.
-    @Test func aPickedColourReachesTheWashAsItself() {
-        let picked = Color(hue: 0.58, saturation: 0.40, brightness: 0.80)
-        let stops = SubjectPalette(color: picked, theme: .dark).washStops
+    @Test func pickedAndDerivedWashesReachTheBoardStops() throws {
+        let picked = try #require(Color(hex: "#257784"))
+        let hue = 188.0 / 360
+        let derived = Color(hue: hue, saturation: 0.72, brightness: 0.52)
+        let expected: [(ReaderTheme, [Double])] = [
+            (.light, [0.20, 0.12, 0.05, 0]),
+            (.sepia, [0.14, 0.10, 0.05, 0]),
+            (.dark, [0.36, 0.24, 0.12, 0]),
+            (.oled, [0.40, 0.28, 0.14, 0]),
+        ]
+        for (theme, opacities) in expected {
+            let pickedStops = SubjectPalette(color: picked, theme: theme).washStops
+            let derivedStops = SubjectPalette(hue: hue, theme: theme).washStops
+            #expect(pickedStops.map(\.color) == opacities.map { picked.opacity($0) }, "\(theme)")
+            #expect(derivedStops.map(\.color) == opacities.map { derived.opacity($0) }, "\(theme)")
+            #expect(pickedStops.map(\.location) == [0, 0.35, 0.65, 1])
+        }
+    }
 
-        #expect(stops.map(\.color)
-            == SubjectWashGeometry.opacities.map { picked.opacity($0) })
+    @Test func boardKickerTonesKeepTheSubjectHue() {
+        let hue = 188.0 / 360
+        let light = SubjectPalette(hue: hue, theme: .light)
+        #expect(light.kickerInk == light.accent)
+
+        let expected: [(ReaderTheme, String)] = [
+            (.sepia, "#2C656D"), (.dark, "#70CDDB"), (.oled, "#70CDDB"),
+        ]
+        for (theme, hex) in expected {
+            let ink = SubjectPalette(hue: hue, theme: theme).kickerInk
+            #expect(ink.hexString == hex)
+            #expect(ink.contrastRatio(on: theme.contentBackdrop) >= 4.5)
+            #expect(ink.contrastRatio(on: theme.cardSurface) >= 4.5)
+        }
+    }
+
+    @Test func yellowOnSepiaAndBlueOnDarkKeepSmallLabelsLegible() {
+        let examples: [(ReaderTheme, Double)] = [(.sepia, 60), (.dark, 240), (.oled, 240)]
+        for (theme, hue) in examples {
+            let ink = SubjectPalette(hue: hue / 360, theme: theme).kickerInk
+            #expect(ink.contrastRatio(on: theme.cardSurface) >= 4.5)
+        }
+    }
+
+    @Test func sepiaSubjectAccentTextClearsContrastForYellowHues() {
+        for hue in [60.0, 65, 75] {
+            let accent = SubjectPalette(hue: hue / 360, theme: .sepia).accent
+            #expect(accent.contrastRatio(on: ReaderTheme.sepia.cardSurface) >= 4.5)
+        }
     }
 
     /// The final transparent stop lets a wash resolve into whichever page ground

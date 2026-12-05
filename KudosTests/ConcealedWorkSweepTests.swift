@@ -1471,7 +1471,7 @@ private final class SweepHostWindow: UIWindow {
 
 @MainActor
 final class SweepWindow {
-    private let window: SweepHostWindow
+    let window: SweepHostWindow
     private weak var previousKeyWindow: UIWindow?
     private let animationsWereEnabled: Bool
     private let accessibilityAutomation: SweepAccessibilityAutomation

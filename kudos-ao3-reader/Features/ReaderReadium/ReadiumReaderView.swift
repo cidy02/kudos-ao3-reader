@@ -508,7 +508,7 @@ struct ReadiumReaderView: View {
             // Immersive reading: hide the tab bar; the status bar follows the chrome.
             .toolbar(.hidden, for: .tabBar)
             .statusBarHidden(hidesStatusBar)
-            .persistentSystemOverlays(chromeVisible ? .automatic : .hidden)
+            .persistentSystemOverlays(!chromeVisible && !book.waitsForPhoneWindowInsets ? .hidden : .automatic)
             // The status bar fades with the bars (T-562b), including Duo's initial
             // hide once the first page paints. Not dropped under Reduce Motion.
             .animation(ReaderChromeAutoHide.fade, value: hidesStatusBar)
@@ -768,6 +768,9 @@ struct ReadiumReaderView: View {
                         onFixPronunciation: { beginPronunciationCorrection() }
                     )
                     .ignoresSafeArea()
+                    // Keep the cutout outside the navigator's visible viewport, including
+                    // while a scrolling spread moves past its own content inset.
+                    .padding(.top, book.pageBoxCutoutTop)
                     // Scroll ends above Read Aloud's bar by being shorter: what Readium calls
                     // the end of the work is then on screen, not behind the bar.
                     .padding(.bottom, readingMode == .scroll ? book.speechBarHeight : 0)
@@ -1386,6 +1389,7 @@ struct ReadiumReaderView: View {
         ) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) { cutoutTapStrip }
                 // Each chrome layer sizes to its own content (no infinite-frame
                 // hit-test area), so taps between controls still reach the page.
                 .overlay(alignment: .top) { if chromeLayout == .standard { topBarLayer } }
@@ -1437,16 +1441,33 @@ struct ReadiumReaderView: View {
         }
     }
 
+    @ViewBuilder
+    private var cutoutTapStrip: some View {
+        if chromeLayout == .standard, book.hasPresentedFirstPage, !isFailed,
+           book.chromeHidden, book.pageBoxCutoutTop > 0 {
+            Button(action: book.toggleChrome) {
+                SwiftUI.Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: book.pageBoxCutoutTop)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show reader controls")
+        }
+    }
+
     private var topBarLayer: some View {
         ReaderChromeTopBar(
-            settings: duoGroupItems.first { $0.id == ReaderChromeTopBar.settingsID },
+            closeVisible: showsCloseChrome,
             showsActions: chromeVisible,
+            mountsActions: book.mountsPhoneTopActions,
             onClose: dismissReader,
-            more: phoneChrome.more(
+            menu: phoneChrome.more(
                 pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
                 accentColor: themeManager.effectiveTint,
                 // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endOfWorkCard`).
-                endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail
+                endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail,
+                accessibilityHidden: !chromeVisible
             )
         )
         // Peel host zeroes SwiftUI safe regions — pad from the same frozen
@@ -1456,14 +1477,13 @@ struct ReadiumReaderView: View {
         .padding(.bottom, 2)
         .background(readerPageColors.background.ignoresSafeArea(edges: .top))
         .allowsHitTesting(showsCloseChrome)
-        .accessibilityHidden(!showsCloseChrome)
         .opacity(showsCloseChrome ? 1 : 0)
         .animation(ReaderChromeAutoHide.fade, value: showsCloseChrome)
         .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
     }
 
     /// Hosts the Quick Look preview and the rebuild alert, which every layout
-    /// needs. More itself sits in the top bar's capsule (iPhone) or the Duo group.
+    /// needs. The menu button itself sits in the iPhone top bar or the Duo group.
     private var fanMenuLayer: some View {
         Color.clear.frame(width: 1, height: 1)
             // QuickLook renders the archived original in place — a PDF stays a PDF, so
@@ -1525,6 +1545,7 @@ struct ReadiumReaderView: View {
                         .accessibilityHidden(!chromeVisible)
                 } else {
                     positionCard
+                        .readerPaperInk(readerPageColors)
                         .opacity(showsCloseChrome ? 1 : 0)
                         .allowsHitTesting(chromeVisible)
                         .accessibilityHidden(!showsCloseChrome)
@@ -2352,8 +2373,7 @@ extension ReadiumReaderView {
             themeManager.appTheme.cardBackdrop
                 .ignoresSafeArea()
         }
-        // Annotation rows and the segmented control tint from the theme, not the
-        // raw accent, so Sepia keeps its warm brown.
+        // Annotation rows and the segmented control use the reader theme's ink.
         .accentTint(themeManager.effectiveTint, on: themeManager.readerChromeTheme)
         .preferredColorScheme(readerPageColors.colorScheme)
     }
@@ -2699,7 +2719,7 @@ extension ReadiumReaderView {
     /// inset and keeps it (`ReaderPageBoxGeometry`): the first tap then shows the bars
     /// without moving the text. Stays visible when opening failed.
     private var hidesStatusBar: Bool {
-        !isFailed && !chromeVisible && !(chromeLayout != .standard && !book.hasPresentedFirstPage)
+        book.hidesStatusBar(isFailed: isFailed, chromeVisible: chromeVisible, chromeLayout: chromeLayout)
     }
 
     private var duoTint: SwiftUI.Color {
@@ -2750,7 +2770,7 @@ extension ReadiumReaderView {
         ReaderPositionCardCompact(title: work.title, chapter: summary.chapterShortLabel)
     }
 
-    /// The iPhone chrome's state (T-627): opening pill, position bar or end card, and what More holds.
+    /// The iPhone chrome's state: opening pill, position bar or end card, and what the menu holds.
     private var phoneChrome: ReaderPhoneChrome {
         .resolve(hasPresentedFirstPage: book.hasPresentedFirstPage, isAtPublicationEnd: book.isAtPublicationEnd)
     }

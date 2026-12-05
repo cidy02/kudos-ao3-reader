@@ -650,17 +650,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     private var statsLine: some View {
         NavigationLink(value: ReadingInsightsDestination()) {
             HStack(spacing: 4) {
-                (
-                    Text(readingStats.formattedDuration).fontWeight(.semibold).foregroundStyle(.primary)
-                    + Text(" this week · ").foregroundStyle(.secondary)
-                    + Text("\(readingStats.finishedCount)").fontWeight(.semibold).foregroundStyle(.primary)
-                    + Text(" finished · ").foregroundStyle(.secondary)
-                    + Text(readingStats.formattedStreak).fontWeight(.semibold).foregroundStyle(.primary)
-                    + Text(" streak").foregroundStyle(.secondary)
-                )
-                .font(.subheadline)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+                Self.statsText(readingStats)
 
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
@@ -675,6 +665,23 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             .accessibilityHint("Opens reading insights")
         }
         .buttonStyle(.plain)
+    }
+
+    static func statsText(_ stats: HomeReadingStats) -> some View {
+        // The Text overload derives hierarchical run ink from the primary colour.
+        // The explicit style reads ink2 from the theme and falls back to .secondary in Light.
+        let detailInk = SecondaryInkStyle()
+        return (
+            Text(stats.formattedDuration).fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" this week · ").foregroundStyle(detailInk)
+            + Text("\(stats.finishedCount)").fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" finished · ").foregroundStyle(detailInk)
+            + Text(stats.formattedStreak).fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" streak").foregroundStyle(detailInk)
+        )
+        .font(.subheadline)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var duoLeadingHomeSections: some View {

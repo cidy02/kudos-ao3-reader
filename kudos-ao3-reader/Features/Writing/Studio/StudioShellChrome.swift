@@ -11,6 +11,7 @@ struct StudioSectionBar: View {
     let unreadCommentCount: Int
 
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.accentFill) private var accentFill
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -28,7 +29,7 @@ struct StudioSectionBar: View {
                 .padding(3)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(theme.appTheme.glassFill(0.10))
+                        .fill(theme.appTheme.appElevatedBackground ?? theme.appTheme.glassFill(0.10))
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .strokeBorder(theme.appTheme.glassStroke(0.14), lineWidth: 0.5)
@@ -69,6 +70,8 @@ struct StudioSectionBar: View {
         let isSelected = selection == section
         let isLocked = !isSignedIn && section.requiresAccount
         let showsUnreadDot = isSignedIn && section == .comments && unreadCommentCount > 0
+        let selectedFill = theme.appTheme.accessibleSegmentFill(accentInk: theme.accentInk)
+        let selectedInk = selectedFill.map { ThemeManager.label(on: $0) }
         return Button {
             withAnimationUnlessReduced(.snappy(duration: 0.22), reduceMotion: reduceMotion) {
                 selection = section
@@ -82,7 +85,7 @@ struct StudioSectionBar: View {
 
                 if showsUnreadDot {
                     Circle()
-                        .fill(.accentFill)
+                        .fill(isSelected ? selectedInk ?? accentFill : accentFill)
                         .frame(width: 7, height: 7)
                         .accessibilityHidden(true)
                 } else if isLocked {
@@ -91,13 +94,13 @@ struct StudioSectionBar: View {
                         .accessibilityHidden(true)
                 }
             }
-            .foregroundStyle(segmentForeground(isSelected: isSelected, isLocked: isLocked))
+            .foregroundStyle(segmentForeground(isSelected: isSelected, isLocked: isLocked, selectedInk: selectedInk))
             .frame(maxWidth: .infinity, minHeight: 36)
             .padding(.horizontal, 6)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(selectedSegmentFill)
+                        .fill(selectedFill ?? Color.white)
                         .shadow(
                             color: theme.appTheme.cardShadow.color,
                             radius: theme.appTheme.cardShadow.radius > 0 ? 2 : 0,
@@ -112,12 +115,8 @@ struct StudioSectionBar: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var selectedSegmentFill: Color {
-        theme.appTheme == .light ? Color.white : theme.appTheme.cardSurface
-    }
-
-    private func segmentForeground(isSelected: Bool, isLocked: Bool) -> AnyShapeStyle {
-        if isSelected { return AnyShapeStyle(Color.primary) }
+    private func segmentForeground(isSelected: Bool, isLocked: Bool, selectedInk: Color?) -> AnyShapeStyle {
+        if isSelected { return AnyShapeStyle(selectedInk ?? Color.primary) }
         if isLocked { return AnyShapeStyle(.secondaryInk) }
         return AnyShapeStyle(Color.primary.opacity(0.78))
     }

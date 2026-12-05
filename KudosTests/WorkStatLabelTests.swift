@@ -5,9 +5,12 @@ import Testing
 struct WorkStatLabelTests {
     @Test func finishedResultMarkerUsesTheThemeSuccessColor() {
         for theme in ReaderTheme.allCases {
-            #expect(AO3WorkRow.statusMarkerColor(for: "Finished", theme: theme) == theme.statusSuccessColor)
-            #expect(AO3WorkRow.statusMarkerColor(for: "Reading · Ch 4", theme: theme) == nil)
-            #expect(AO3WorkRow.statusMarkerColor(for: "In Library", theme: theme) == nil)
+            let finished = AO3WorkRow.makeStatusMarker(for: "Finished", theme: theme)
+            let reading = AO3WorkRow.makeStatusMarker(for: "Reading · Ch 4", theme: theme)
+            let inLibrary = AO3WorkRow.makeStatusMarker(for: "In Library", theme: theme)
+            #expect(finished.color == theme.statusSuccessColor)
+            #expect(reading.color == nil)
+            #expect(inLibrary.color == nil)
         }
     }
 

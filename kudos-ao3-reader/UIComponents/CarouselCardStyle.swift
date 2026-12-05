@@ -87,7 +87,7 @@ enum CoverArt {
         }
     }
 
-    private static func hsl(hue: Double, saturation: Double, lightness: Double) -> Color {
+    static func hsl(hue: Double, saturation: Double, lightness: Double) -> Color {
         let chroma = (1 - abs(2 * lightness - 1)) * saturation
         let sector = (hue.truncatingRemainder(dividingBy: 360) + 360)
             .truncatingRemainder(dividingBy: 360) / 60
