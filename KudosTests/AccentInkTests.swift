@@ -4,15 +4,13 @@ import Testing
 
 @Suite(.serialized)
 struct AccentInkTests {
-    @Test func legacyRedNeedsAReadableStepOnDarkPages() throws {
-        // `#990000` is the pre-T-459c red, not one of the six named fills.
-        let red = try #require(Color(hex: "#990000"))
-        #expect(AppAccent.named(hex: "#990000") == nil)
+    @Test func sepiaDefaultAccentUsesBoardRedInkOnIndependentDarkPaper() throws {
+        let red = try #require(Color(hex: ThemeManager.defaultAccentHex(for: .sepia)))
         for theme in [ReaderTheme.dark, .oled] {
-            let page = theme.cardBackdrop
-            #expect(red.contrastRatio(on: page) < 4.5)
-            #expect(theme.accentInk(for: red).contrastRatio(on: page) >= 4.5)
-            #expect(theme.accentInk(for: red).hexString != "#EE8A93")
+            let ink = theme.accentInk(for: red)
+            #expect(ink.hexString == "#FF7A70")
+            #expect(ink.contrastRatio(on: theme.cardBackdrop) >= 4.5)
+            #expect(ink.contrastRatio(on: theme.cardSurface) >= 4.5)
             #expect(SubjectPalette.controlColor(red, on: theme) == red)
         }
     }
@@ -32,17 +30,17 @@ struct AccentInkTests {
         }
     }
 
-    @Test func legacyRedMatchesAndroidsByteRoundedWhiteMix() throws {
+    @Test func readableWhiteMixRoundsToTheFirstLegibleByteStep() throws {
         let red = try #require(Color(hex: "#990000"))
         // Android readableOn: original RGB + (1 - original RGB) * step / 20f,
         // rounded to sRGB bytes by Compose Color. Dark stops at step 8; OLED at 7.
-        // Named accents do not use this mix — AO3 Red's step is the fixed `#EE8A93`.
+        // Named accents use their own ink. AO3 Red uses the Themes board's red.
         // The dark page is now the one `appBaseBackground` colour (was #0B0B0D). The
         // step below is unchanged by that: #C26666 still clears 4.5:1 on #16161B, so
         // Android's step-8 parity holds.
         #expect(ReaderTheme.dark.cardBackdrop.hexString == "#16161B")
-        #expect(ReaderTheme.dark.accentInk(for: red).hexString == "#C26666")
-        #expect(ReaderTheme.oled.accentInk(for: red).hexString == "#BD5959")
+        #expect(red.readable(on: ReaderTheme.dark.cardBackdrop).hexString == "#C26666")
+        #expect(red.readable(on: ReaderTheme.oled.cardBackdrop).hexString == "#BD5959")
         let previousDarkStep = try #require(Color(hex: "#BD5959"))
         #expect(previousDarkStep.contrastRatio(on: ReaderTheme.dark.cardBackdrop) < 4.5)
     }
@@ -56,7 +54,7 @@ struct AccentInkTests {
             let sepia: String
         }
         let table: [ExpectedAccent] = [
-            ExpectedAccent(name: "AO3 Red", fill: "#821019", dark: "#EE8A93", sepia: "#821019"),
+            ExpectedAccent(name: "AO3 Red", fill: "#821019", dark: "#FF7A70", sepia: "#821019"),
             ExpectedAccent(name: "Plum", fill: "#7B2D6B", dark: "#D88BC7", sepia: "#7B2D6B"),
             ExpectedAccent(name: "Ink Blue", fill: "#24508F", dark: "#7FA6E8", sepia: "#24508F"),
             ExpectedAccent(name: "Deep Teal", fill: "#11707A", dark: "#5CC3CC", sepia: "#0F656E"),
@@ -87,9 +85,6 @@ struct AccentInkTests {
     @Test func everyNamedAccentClearsContrastOnSepiaDarkAndFill() throws {
         let sepiaBase = try #require(ReaderTheme.sepia.appBaseBackground)
         let sepiaElevated = try #require(ReaderTheme.sepia.appElevatedBackground)
-        let sepiaPageHex = try #require(Color(hex: "#ECDEC1"))
-        let sepiaCardHex = try #require(Color(hex: "#FBF0D9"))
-
         for accent in AppAccent.all {
             let fill = try #require(Color(hex: accent.fillHex))
             let sepiaInk = ReaderTheme.sepia.accentInk(for: fill)
@@ -99,8 +94,6 @@ struct AccentInkTests {
                 sepiaInk.contrastRatio(on: ReaderTheme.sepia.backgroundColor) >= 4.5,
                 "\(accent.name) on Sepia backgroundColor"
             )
-            #expect(sepiaInk.contrastRatio(on: sepiaPageHex) >= 4.5, "\(accent.name) on #ECDEC1")
-            #expect(sepiaInk.contrastRatio(on: sepiaCardHex) >= 4.5, "\(accent.name) on #FBF0D9")
 
             for theme in [ReaderTheme.dark, .oled] {
                 let darkInk = theme.accentInk(for: fill)
@@ -118,10 +111,40 @@ struct AccentInkTests {
     @Test func aMalformedStoredHexSelectsThemeDefaultInThePicker() {
         #expect(AppAccent.pickerHex(for: "nope") == "#821019")
         #expect(AppAccent.named(hex: AppAccent.pickerHex(for: "nope"))?.name == "AO3 Red")
-        #expect(AppAccent.pickerHex(for: "nope", on: .sepia) == "#9A6732")
-        #expect(AppAccent.named(hex: AppAccent.pickerHex(for: "nope", on: .sepia))?.name == "Sepia Brown")
+        #expect(AppAccent.pickerHex(for: "nope", on: .sepia) == "#990000")
         #expect(AppAccent.pickerHex(for: "#2468AC") == "#2468AC")
         #expect(AppAccent.named(hex: AppAccent.pickerHex(for: "#2468AC")) == nil)
+    }
+
+    @MainActor @Test func accentPickerSelectsEachThemeDefaultAndKeepsCustomChoices() throws {
+        for theme in ReaderTheme.allCases {
+            for stored in [ThemeManager.readingAccentHex(nil, for: theme), "nope"] {
+                let selection = AccentColourPicker.Selection(accentHex: stored, theme: theme)
+                #expect(selection.customHex == nil)
+                if theme == .sepia {
+                    let swatch = try #require(selection.defaultSwatch)
+                    #expect(swatch.hex == "#990000")
+                    #expect(swatch.label == "Default accent colour")
+                    #expect(swatch.isSelected)
+                    #expect(selection.title == "Default")
+                    #expect(selection.namedFill == nil)
+                } else {
+                    #expect(selection.defaultSwatch == nil)
+                    #expect(selection.namedFill == AppAccent.ao3Red.fillHex)
+                    #expect(selection.title == "AO3 Red")
+                    #expect(selection.showsDefaultCaption)
+                }
+            }
+
+            let custom = AccentColourPicker.Selection(accentHex: "#2468AC", theme: theme)
+            #expect(custom.customHex == "#2468AC")
+            #expect(custom.title == "Custom")
+            #expect(custom.defaultSwatch?.isSelected != true)
+            #expect(!custom.showsDefaultCaption)
+        }
+        let explicitRed = AccentColourPicker.Selection(accentHex: AppAccent.ao3Red.fillHex, theme: .sepia)
+        #expect(explicitRed.namedFill == AppAccent.ao3Red.fillHex)
+        #expect(explicitRed.defaultSwatch?.isSelected == false)
     }
 
     @Test func aCustomColourUsesTheReadableStep() throws {
@@ -150,7 +173,7 @@ struct AccentInkTests {
             let palette = SubjectPalette(color: subject, theme: theme)
             #expect(palette.tint == ThemeManager.appTint(for: theme))
             if theme == .sepia {
-                #expect(palette.tint.hexString == AppAccent.sepiaBrown.fillHex)
+                #expect(palette.tint.hexString == "#990000")
             } else {
                 #expect(palette.tint.hexString == ThemeManager.ao3Red)
             }
@@ -159,7 +182,7 @@ struct AccentInkTests {
 
     @MainActor @Test func themeManagerSeparatesInkFromTheExactFill() throws {
         let defaults = UserDefaults.standard
-        let keys = ["appTheme", "accentColorHex"]
+        let keys = ["appTheme", "accentColorHex", ThemeManager.paperKey]
         let previous = keys.map { defaults.object(forKey: $0) }
         defer {
             for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
@@ -180,9 +203,9 @@ struct AccentInkTests {
         }
     }
 
-    @MainActor @Test func unchosenAccentKeepsSepiaBrownAndAO3RedElsewhere() {
+    @MainActor @Test func unchosenAccentUsesTheThemesBoardRedInk() {
         let defaults = UserDefaults.standard
-        let keys = ["appTheme", "accentColorHex"]
+        let keys = ["appTheme", "accentColorHex", ThemeManager.paperKey]
         let previous = keys.map { defaults.object(forKey: $0) }
         defaults.removeObject(forKey: "appTheme")
         defaults.removeObject(forKey: "accentColorHex")
@@ -190,7 +213,7 @@ struct AccentInkTests {
             for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
         }
 
-        #expect(ThemeManager.appTint(for: .sepia).hexString == "#9A6732")
+        #expect(ThemeManager.appTint(for: .sepia).hexString == "#990000")
         #expect(ThemeManager.appTint(for: .light).hexString == "#821019")
         #expect(ThemeManager.appTint(for: .dark).hexString == "#821019")
         #expect(ThemeManager.appTint(for: .oled).hexString == "#821019")
@@ -202,9 +225,14 @@ struct AccentInkTests {
         #expect(manager.accentInk.hexString == "#821019")
 
         manager.appTheme = .sepia
-        #expect(manager.accentHex == "#9A6732")
-        #expect(manager.effectiveTint.hexString == "#9A6732")
-        #expect(manager.accentInk.hexString == "#7D5328")
+        #expect(manager.accentHex == "#990000")
+        #expect(manager.effectiveTint.hexString == "#990000")
+        #expect(manager.accentInk.hexString == "#990000")
+        for theme in [ReaderTheme.dark, .oled] {
+            manager.appTheme = theme
+            #expect(manager.effectiveTint.hexString == "#821019")
+            #expect(manager.accentInk.hexString == "#FF7A70")
+        }
         #expect(defaults.string(forKey: "accentColorHex") == nil)
     }
 
@@ -438,9 +466,9 @@ struct AccentInkTests {
         #expect(manager.effectiveTint.hexString == "#821019")
         #expect(ThemeManager.appTint(for: .light).hexString == "#821019")
         manager.appTheme = .sepia
-        #expect(manager.accentHex == "#9A6732")
-        #expect(manager.effectiveTint.hexString == "#9A6732")
-        #expect(ThemeManager.appTint(for: .sepia).hexString == "#9A6732")
+        #expect(manager.accentHex == "#990000")
+        #expect(manager.effectiveTint.hexString == "#990000")
+        #expect(ThemeManager.appTint(for: .sepia).hexString == "#990000")
         #expect(defaults.string(forKey: "accentColorHex") == "#990000")
     }
 
@@ -564,6 +592,52 @@ struct AccentInkTests {
         }
     }
 
+    @MainActor @Test func subjectPanelsRenderThemeCardsOverTheWashAndKeepLightGlass() throws {
+        let defaults = UserDefaults.standard
+        let previousTheme = defaults.object(forKey: "appTheme")
+        let previousPaper = defaults.object(forKey: ThemeManager.paperKey)
+        defer {
+            defaults.set(previousTheme, forKey: "appTheme")
+            defaults.set(previousPaper, forKey: ThemeManager.paperKey)
+        }
+        let manager = ThemeManager()
+        let wash = Color(red: 0.25, green: 0.5, blue: 0.75)
+        let probe = Color.clear.frame(width: 40, height: 40)
+        let expected: [(theme: ReaderTheme, fill: Color)] = [
+            (.light, Color.black.opacity(0.0495)),
+            (.sepia, try #require(Color(hex: "#F1E3C5"))),
+            (.dark, try #require(Color(hex: "#222228"))),
+            (.oled, try #require(Color(hex: "#1C1C1E"))),
+        ]
+        let washPixel = try renderedPixels(wash.frame(width: 1, height: 1)).pixel(x: 0, y: 0)
+        for (theme, fill) in expected {
+            manager.appTheme = theme
+            let ground = try renderedPixels(fill.frame(width: 1, height: 1).background(wash))
+            let filled = try renderedPixels(probe.subjectPanel().background(wash).environment(manager))
+            let outlined = try renderedPixels(probe.subjectPanel(isFilled: false).background(wash).environment(manager))
+            #expect(filled.pixel(x: 20, y: 20) == ground.pixel(x: 0, y: 0), "\(theme) ground")
+            #expect(outlined.pixel(x: 20, y: 20) == washPixel, "\(theme) outline")
+            #expect(outlined.pixel(x: 0, y: 20) != washPixel, "\(theme) hairline")
+            for role in [SubjectScreenRole.content, .subjectWash, .grouped] {
+                let segment = SubjectPanelSegmentRow.resolvedFill(nil, theme: theme, role: role)
+                let expectedFill = theme == .light && role == .grouped ? theme.cardSurface : fill
+                let segmentPixel = try renderedPixels(segment.frame(width: 1, height: 1).background(wash))
+                let expectedPixel = try renderedPixels(expectedFill.frame(width: 1, height: 1).background(wash))
+                #expect(segmentPixel.pixel(x: 0, y: 0) == expectedPixel.pixel(x: 0, y: 0), "\(theme) \(role)")
+                #expect(SubjectPanelSegmentRow.resolvedFill(.blue, theme: theme, role: role) == .blue)
+            }
+
+            let statsCard = WorkDetailStatsCard(cells: [.init(label: "Words", value: "2", accessibilityText: "2 words")])
+                .frame(width: 80)
+                .background(wash)
+                .environment(manager)
+                .environment(\.dynamicTypeSize, .large)
+            let stats = try renderedPixels(statsCard)
+            let edge = theme == .light ? filled.pixel(x: 0, y: 20) : ground.pixel(x: 0, y: 0)
+            #expect(stats.pixel(x: 0, y: stats.height / 2) == edge, "\(theme) stats edge")
+        }
+    }
+
     @MainActor @Test func bugReportLabelDimsBothRolesOnlyWhenDisabled() throws {
         for theme in ReaderTheme.allCases {
             for enabled in [true, false] {
@@ -581,12 +655,19 @@ struct AccentInkTests {
                 .background(theme.cardSurface)
                 .environment(\.colorScheme, theme.colorScheme)
                 let pixels = try renderedPixels(label)
-                let titleInk = enabled ? Color.primary : .secondary
-                let iconInk = enabled ? theme.accentInk(for: .red) : Color.secondary
-                let title = try renderedPixels(titleInk.frame(width: 1, height: 1)
-                    .background(theme.cardSurface).environment(\.colorScheme, theme.colorScheme))
-                let icon = try renderedPixels(iconInk.frame(width: 1, height: 1)
-                    .background(theme.cardSurface).environment(\.colorScheme, theme.colorScheme))
+                let disabledInk = AnyShapeStyle(.secondary)
+                let titleInk = enabled ? AnyShapeStyle(Color.primary) : disabledInk
+                let iconInk = enabled ? AnyShapeStyle(theme.accentInk(for: .red)) : disabledInk
+                let title = try renderedPixels(
+                    Rectangle().fill(titleInk).frame(width: 1, height: 1)
+                        .accentTint(.red, on: theme).background(theme.cardSurface)
+                        .environment(\.colorScheme, theme.colorScheme)
+                )
+                let icon = try renderedPixels(
+                    Rectangle().fill(iconInk).frame(width: 1, height: 1)
+                        .accentTint(.red, on: theme).background(theme.cardSurface)
+                        .environment(\.colorScheme, theme.colorScheme)
+                )
                 #expect(pixels.pixel(x: 3, y: pixels.height / 2) == icon.pixel(x: 0, y: 0))
                 #expect(pixels.pixel(x: pixels.width - 4, y: pixels.height / 2) == title.pixel(x: 0, y: 0))
             }
@@ -595,40 +676,203 @@ struct AccentInkTests {
 
     @Test func sepiaInkGivesWayToSystemGreyOnADarkCard() throws {
         let sepia = try #require(ReaderTheme.sepia.appSecondaryInk)
-        #expect(SecondaryInkStyle.themeInk(sepia, scheme: .light) == sepia)
-        #expect(SecondaryInkStyle.themeInk(sepia, scheme: .dark) == nil)
+        #expect(SecondaryInkStyle.themeInk(sepia, scheme: .light, inkScheme: .light) == sepia)
+        #expect(SecondaryInkStyle.themeInk(sepia, scheme: .dark, inkScheme: .light) == nil)
     }
 
-    @MainActor @Test func secondaryInkRoutesSepiaOnlyAndLeavesOtherThemesUnchanged() throws {
+    @MainActor @Test func accentTintRoutesPrimaryAndSecondaryInkOnTheAppSurface() throws {
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: "appTheme")
         defer { defaults.set(previous, forKey: "appTheme") }
+
+        for theme in ReaderTheme.allCases {
+            defaults.set(theme.rawValue, forKey: "appTheme")
+            let manager = ThemeManager()
+            #expect(manager.secondaryInk == (theme.appSecondaryInk ?? .secondary))
+
+            let routed = try renderedPixels(
+                inkSwatches.accentTint(manager.effectiveTint, on: theme)
+                    .background(theme.cardSurface)
+                    .environment(\.colorScheme, theme.colorScheme)
+            )
+            try expectSwatches(
+                routed, primary: theme.appPrimaryInk ?? .primary, secondary: theme.appSecondaryInk ?? .secondary,
+                background: theme.cardSurface, scheme: theme.colorScheme
+            )
+            let tertiary: AnyShapeStyle
+            if let ink = theme.appSecondaryInk {
+                tertiary = AnyShapeStyle(ink)
+            } else {
+                tertiary = AnyShapeStyle(Color.primary.tertiary)
+            }
+            let expected = try renderedPixels(
+                Rectangle().fill(tertiary).frame(width: 1, height: 1)
+                    .background(theme.cardSurface).environment(\.colorScheme, theme.colorScheme)
+            )
+            #expect(routed.pixel(x: 35, y: 5) == expected.pixel(x: 0, y: 0))
+        }
+    }
+
+    @MainActor @Test func homeStatsWordsDrawBoardInk() throws {
+        let stats = HomeReadingStats(durationSeconds: 15_000, finishedCount: 2, streakDays: 9)
+        let scale = 3
+        // At the default text size, these columns sit inside "this week" for 4 h 10 m.
+        let wordColumns = (75 * scale) ..< (100 * scale)
+        let themes: [(ReaderTheme, [Int])] = [
+            (.sepia, [107, 100, 90]), (.dark, [174, 174, 178]), (.oled, [174, 174, 178])
+        ]
+        for (theme, expected) in themes {
+            let pixels = try homeStatsPixels(HomeView.statsText(stats), theme: theme, scale: CGFloat(scale))
+            try #require(pixels.width >= wordColumns.upperBound)
+            let ink = try #require((0 ..< pixels.height).flatMap { y in
+                wordColumns.map { pixels.pixel(x: $0, y: y) }
+            }.max { first, second in
+                // The most opaque stroke is darkest on Sepia and lightest on dark paper.
+                theme == .sepia ? first[0] > second[0] : first[0] < second[0]
+            })
+            let channelErrors = zip(ink, expected).map { abs(Int($0) - $1) }
+            #expect(channelErrors.allSatisfy { $0 <= 3 }, "\(theme) drew \(ink), expected \(expected)")
+        }
+    }
+
+    @MainActor @Test func homeStatsWordsKeepNativeLightInk() throws {
+        let stats = HomeReadingStats(durationSeconds: 15_000, finishedCount: 2, streakDays: 9)
+        let native = (
+            Text(stats.formattedDuration).fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" this week · ").foregroundStyle(.secondary)
+            + Text("\(stats.finishedCount)").fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" finished · ").foregroundStyle(.secondary)
+            + Text(stats.formattedStreak).fontWeight(.semibold).foregroundStyle(.primary)
+            + Text(" streak").foregroundStyle(.secondary)
+        )
+        .font(.subheadline)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+
+        let actual = try homeStatsPixels(HomeView.statsText(stats), theme: .light, scale: 3)
+        let expected = try homeStatsPixels(native, theme: .light, scale: 3)
+        #expect(actual.bytes.elementsEqual(expected.bytes))
+    }
+
+    @MainActor private func homeStatsPixels(
+        _ label: some View, theme: ReaderTheme, scale: CGFloat
+    ) throws -> AccentRenderedPixels {
+        try renderedPixels(
+            label
+                .accentTint(ThemeManager.appTint(for: theme), on: theme)
+                .background(theme.contentBackdrop)
+                .environment(\.colorScheme, theme.colorScheme)
+                .environment(\.dynamicTypeSize, .large)
+                .environment(\.locale, Locale(identifier: "en_US")),
+            scale: scale
+        )
+    }
+
+    @MainActor @Test func sectionHeaderUsesThemeInkEvenWithAnInheritedForeground() throws {
+        for theme in ReaderTheme.allCases {
+            let header = SectionRuleHeader(title: "MMMM", countText: "8888")
+                .frame(width: 330)
+                .foregroundStyle(Color.pink)
+                .accentTint(.red, on: theme)
+                .background(theme.cardSurface)
+                .environment(\.colorScheme, theme.colorScheme)
+                .environment(\.dynamicTypeSize, .accessibility2)
+            let pixels = try renderedPixels(header)
+            for ink in [theme.appPrimaryInk ?? Color.primary, theme.appSecondaryInk ?? Color.secondary] {
+                let expected = try renderedPixels(
+                    ink.frame(width: 1, height: 1)
+                        .background(theme.cardSurface)
+                        .environment(\.colorScheme, theme.colorScheme)
+                ).pixel(x: 0, y: 0)
+                #expect(stride(from: 0, to: pixels.bytes.count, by: 4).contains { offset in
+                    pixels.bytes[offset ..< offset + 4].elementsEqual(expected)
+                }, "\(theme)")
+            }
+        }
+    }
+
+    @MainActor @Test func workResumeBylineKeepsItsArtworkInkAcrossAppThemes() throws {
+        let defaults = UserDefaults.standard
+        let keys = ["appTheme", ThemeManager.paperKey]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
+        }
         let manager = ThemeManager()
+        let model = ResumeCardModel(work: SavedWork(title: "Salt Road", author: "Winter Wren"))
+        let card = WorkResumeCard(
+            model: model, variant: .home, primaryLabel: "Resume", isInteractive: false,
+            onPrimary: {}, onReadAloud: {}
+        )
+        .frame(width: 330)
+        .environment(manager)
+        .environment(AppRouter())
+        .environment(DownloadQueue())
+        .environment(\.dynamicTypeSize, .large)
 
         for theme in ReaderTheme.allCases {
             manager.appTheme = theme
-            if theme == .sepia {
-                #expect(manager.secondaryInk == theme.appSecondaryInk)
-            } else {
-                #expect(manager.secondaryInk == .secondary)
-            }
-
-            let routed = try renderedPixels(
-                Rectangle().fill(.secondaryInk)
-                    .frame(width: 10, height: 10)
-                    .accentTint(manager.effectiveTint, on: theme)
-                    .background(theme.cardSurface)
-                    .environment(\.colorScheme, theme.colorScheme)
-            )
-            let expectedColor: Color = theme.appSecondaryInk ?? .secondary
-            let expected = try renderedPixels(
-                Rectangle().fill(expectedColor)
-                    .frame(width: 10, height: 10)
-                    .background(theme.cardSurface)
-                    .environment(\.colorScheme, theme.colorScheme)
-            )
-            #expect(routed.pixel(x: 5, y: 5) == expected.pixel(x: 5, y: 5))
+            let tint = manager.effectiveTint
+            let actual = try renderedPixels(card.accentTint(tint, on: theme))
+            let artwork = try renderedPixels(card.environment(\.secondaryInk, nil).accentTint(tint, on: theme))
+            #expect(actual.bytes.elementsEqual(artwork.bytes), "\(theme)")
         }
+    }
+
+    @MainActor @Test func subjectKickerRendersTheKickerInk() throws {
+        for theme in ReaderTheme.allCases {
+            let palette = SubjectPalette(hue: 188.0 / 360, theme: theme)
+            let kicker = SubjectKicker(text: "Original Work", palette: palette)
+                .fixedSize()
+                .environment(\.dynamicTypeSize, .large)
+            let pixels = try renderedPixels(kicker)
+            try #require(pixels.height > 3 && pixels.width > 11)
+            let expected = try renderedPixels(palette.kickerInk.frame(width: 1, height: 1)).pixel(x: 0, y: 0)
+            #expect((pixels.height - 3 ..< pixels.height).contains { y in
+                pixels.pixel(x: 11, y: y) == expected
+            }, "\(theme)")
+        }
+    }
+
+    @MainActor @Test func readerPaperInkUsesPageTextOverAppText() throws {
+        for theme in [ReaderTheme.sepia, .dark, .oled] {
+            let page = ReaderPageColors.resolve(theme: theme, paperHex: nil)
+            let secondary = try #require(theme.secondaryTextColor)
+            let routed = try renderedPixels(
+                inkSwatches.readerPaperInk(page)
+                    .accentTint(.red, on: theme)
+                    .background(page.background)
+                    .environment(\.colorScheme, page.colorScheme)
+            )
+            try expectSwatches(
+                routed, primary: page.text, secondary: secondary,
+                background: page.background, scheme: page.colorScheme
+            )
+        }
+    }
+
+    @MainActor private var inkSwatches: some View {
+        HStack(spacing: 0) {
+            Rectangle().fill(.primary)
+            Rectangle().fill(.secondaryInk)
+            Rectangle().fill(.secondary)
+            Rectangle().fill(.tertiary)
+        }
+        .frame(width: 40, height: 10)
+    }
+
+    @MainActor private func expectSwatches(
+        _ routed: AccentRenderedPixels, primary: Color, secondary: Color, background: Color, scheme: ColorScheme
+    ) throws {
+        let primaryPixels = try renderedPixels(
+            primary.frame(width: 1, height: 1).background(background).environment(\.colorScheme, scheme)
+        )
+        let secondaryPixels = try renderedPixels(
+            secondary.frame(width: 1, height: 1).background(background).environment(\.colorScheme, scheme)
+        )
+        #expect(routed.pixel(x: 5, y: 5) == primaryPixels.pixel(x: 0, y: 0))
+        #expect(routed.pixel(x: 15, y: 5) == secondaryPixels.pixel(x: 0, y: 0))
+        #expect(routed.pixel(x: 25, y: 5) == secondaryPixels.pixel(x: 0, y: 0))
     }
     #endif
 }
@@ -669,11 +913,11 @@ private struct AccentRenderedPixels {
 }
 
 @MainActor
-private func renderedPixels(_ content: some View) throws -> AccentRenderedPixels {
+private func renderedPixels(_ content: some View, scale: CGFloat = 1) throws -> AccentRenderedPixels {
     // ImageRenderer's first pass can be blank. Warm it before taking the image.
     _ = ImageRenderer(content: Color.clear.frame(width: 1, height: 1)).cgImage
     let renderer = ImageRenderer(content: content)
-    renderer.scale = 1
+    renderer.scale = scale
     _ = renderer.cgImage
     let image = try #require(renderer.cgImage)
     let width = image.width

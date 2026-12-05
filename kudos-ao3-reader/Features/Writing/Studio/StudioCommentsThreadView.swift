@@ -96,6 +96,8 @@ struct StudioCommentsThreadView: View {
         let trimmed = model.replyText(for: item.id).trimmingCharacters(in: .whitespacesAndNewlines)
         let remaining = StudioCommentsModel.remainingCharacters(for: trimmed)
         let fieldShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let appTheme = theme.appTheme
+        let fieldBorder = appTheme.appSecondaryInk
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Your reply to \(item.commenterName)")
@@ -113,8 +115,12 @@ struct StudioCommentsThreadView: View {
                 .font(.subheadline)
                 .padding(.vertical, 8)
                 .padding(.horizontal, 10)
-                .background(theme.appTheme.cardSurface, in: fieldShape)
-                .overlay(fieldShape.strokeBorder(theme.appTheme.glassStroke(0.13), lineWidth: 0.5))
+                .background(appTheme.appBaseBackground ?? appTheme.cardSurface, in: fieldShape)
+                .overlay {
+                    fieldShape.strokeBorder(
+                        fieldBorder ?? appTheme.glassStroke(0.13), lineWidth: fieldBorder == nil ? 0.5 : 1
+                    )
+                }
                 .accessibilityLabel("Your reply to \(item.commenterName)")
                 .disabled(isBusy(item))
             }

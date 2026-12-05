@@ -63,7 +63,7 @@ nonisolated struct ReaderChapterEndStyle: Equatable, Sendable {
         accentLabelHex: "#FFFFFF",
         lightAccentInkHex: "#821019",
         sepiaAccentInkHex: "#821019",
-        darkAccentInkHex: "#EE8A93"
+        darkAccentInkHex: AppAccent.ao3Red.darkInkHex
     )
 }
 
@@ -315,7 +315,9 @@ nonisolated enum ReaderChapterEndHTML {
         let label = ReaderChapterEndStylesheet.safeCSSColor(style.accentLabelHex, fallback: "#FFFFFF")
         let lightInk = ReaderChapterEndStylesheet.safeCSSColor(style.lightAccentInkHex, fallback: accent)
         let sepiaInk = ReaderChapterEndStylesheet.safeCSSColor(style.sepiaAccentInkHex, fallback: accent)
-        let darkInk = ReaderChapterEndStylesheet.safeCSSColor(style.darkAccentInkHex, fallback: "#EE8A93")
+        let darkInk = ReaderChapterEndStylesheet.safeCSSColor(
+            style.darkAccentInkHex, fallback: ReaderChapterEndStyle.default.darkAccentInkHex
+        )
         return """
         (function() {
             var el = document.getElementById('\(sectionID)');

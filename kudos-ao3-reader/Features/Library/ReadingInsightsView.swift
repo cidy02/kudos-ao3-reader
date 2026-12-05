@@ -390,7 +390,7 @@ struct ReadingInsightsView: View {
                         tabButtons
                     }
                     .padding(2)
-                    .background(Color.primary.opacity(0.08))
+                    .background(theme.appTheme.appElevatedBackground ?? Color.primary.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous))
                 } else {
                     Picker("Insights section", selection: $selectedTab) {
@@ -487,6 +487,8 @@ struct ReadingInsightsView: View {
 
     @ViewBuilder
     private var tabButtons: some View {
+        let selectedFill = theme.appTheme.accessibleSegmentFill(accentInk: theme.accentInk)
+        let selectedInk = selectedFill.map { AnyShapeStyle(ThemeManager.label(on: $0)) } ?? AnyShapeStyle(.primary)
         ForEach(Tab.allCases) { tab in
             let isSelected = selectedTab == tab
             Button {
@@ -494,14 +496,14 @@ struct ReadingInsightsView: View {
             } label: {
                 Text(tab.title)
                     .font(.footnote.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(isSelected ? selectedInk : AnyShapeStyle(.primary))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 28)
                     .padding(.horizontal, 4)
                     .background(
-                        isSelected ? theme.appTheme.cardSurface : Color.clear
+                        isSelected ? selectedFill ?? theme.appTheme.cardSurface : Color.clear
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .shadow(

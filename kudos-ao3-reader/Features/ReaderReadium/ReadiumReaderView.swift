@@ -1458,12 +1458,11 @@ struct ReadiumReaderView: View {
 
     private var topBarLayer: some View {
         ReaderChromeTopBar(
-            settings: duoGroupItems.first { $0.id == ReaderChromeTopBar.settingsID },
             closeVisible: showsCloseChrome,
             showsActions: chromeVisible,
             mountsActions: book.mountsPhoneTopActions,
             onClose: dismissReader,
-            more: phoneChrome.more(
+            menu: phoneChrome.more(
                 pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
                 accentColor: themeManager.effectiveTint,
                 // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endOfWorkCard`).
@@ -1484,7 +1483,7 @@ struct ReadiumReaderView: View {
     }
 
     /// Hosts the Quick Look preview and the rebuild alert, which every layout
-    /// needs. More itself sits in the top bar's capsule (iPhone) or the Duo group.
+    /// needs. The menu button itself sits in the iPhone top bar or the Duo group.
     private var fanMenuLayer: some View {
         Color.clear.frame(width: 1, height: 1)
             // QuickLook renders the archived original in place — a PDF stays a PDF, so
@@ -1546,6 +1545,7 @@ struct ReadiumReaderView: View {
                         .accessibilityHidden(!chromeVisible)
                 } else {
                     positionCard
+                        .readerPaperInk(readerPageColors)
                         .opacity(showsCloseChrome ? 1 : 0)
                         .allowsHitTesting(chromeVisible)
                         .accessibilityHidden(!showsCloseChrome)
@@ -2373,8 +2373,7 @@ extension ReadiumReaderView {
             themeManager.appTheme.cardBackdrop
                 .ignoresSafeArea()
         }
-        // Annotation rows and the segmented control tint from the theme, not the
-        // raw accent, so Sepia keeps its warm brown.
+        // Annotation rows and the segmented control use the reader theme's ink.
         .accentTint(themeManager.effectiveTint, on: themeManager.readerChromeTheme)
         .preferredColorScheme(readerPageColors.colorScheme)
     }
@@ -2771,7 +2770,7 @@ extension ReadiumReaderView {
         ReaderPositionCardCompact(title: work.title, chapter: summary.chapterShortLabel)
     }
 
-    /// The iPhone chrome's state (T-627): opening pill, position bar or end card, and what More holds.
+    /// The iPhone chrome's state: opening pill, position bar or end card, and what the menu holds.
     private var phoneChrome: ReaderPhoneChrome {
         .resolve(hasPresentedFirstPage: book.hasPresentedFirstPage, isAtPublicationEnd: book.isAtPublicationEnd)
     }

@@ -2,10 +2,9 @@ import SwiftUI
 
 /// One of the seven Appearance accents. Dark and OLED share `darkInkHex`, and
 /// Sepia uses `sepiaInkHex` when the fill reads under 4.5:1 on Sepia's
-/// surfaces; anything else — a custom colour, or a legacy value such as the
-/// old `#990000` — takes `Color.readable(on:)` on Dark/OLED and stays unchanged
-/// on Light and Sepia.
-struct AppAccent: Identifiable, Equatable {
+/// surfaces. Custom colours take `Color.readable(on:)` on Dark/OLED and stay
+/// unchanged on Light and Sepia.
+nonisolated struct AppAccent: Identifiable, Equatable, Sendable {
     let name: String
     let fillHex: String
     let darkInkHex: String
@@ -21,7 +20,7 @@ struct AppAccent: Identifiable, Equatable {
     var id: String { fillHex }
     var isDefault: Bool { fillHex == Self.ao3Red.fillHex }
 
-    static let ao3Red = AppAccent(name: "AO3 Red", fillHex: "#821019", darkInkHex: "#EE8A93")
+    static let ao3Red = AppAccent(name: "AO3 Red", fillHex: "#821019", darkInkHex: "#FF7A70")
     static let plum = AppAccent(name: "Plum", fillHex: "#7B2D6B", darkInkHex: "#D88BC7")
     static let inkBlue = AppAccent(name: "Ink Blue", fillHex: "#24508F", darkInkHex: "#7FA6E8")
     static let deepTeal = AppAccent(
@@ -46,7 +45,7 @@ struct AppAccent: Identifiable, Equatable {
     /// selects itself. A string that is not a colour selects the theme's
     /// default accent, which is what the app already paints. Any other hex
     /// stays, for the custom well.
-    static func pickerHex(for stored: String, on theme: ReaderTheme = .light) -> String {
+    @MainActor static func pickerHex(for stored: String, on theme: ReaderTheme = .light) -> String {
         if named(hex: stored) != nil { return stored }
         if Color(hex: stored) == nil { return ThemeManager.defaultAccentHex(for: theme) }
         return stored
@@ -82,7 +81,7 @@ final class ThemeManager {
     }
 
     /// The reader's accent as `#RRGGBB` for display. An absent key or `#990000`
-    /// resolves to Sepia Brown on Sepia and AO3 Red on the other themes, while
+    /// resolves to the theme's default red, while
     /// an explicitly stored `#821019` keeps AO3 Red on Sepia too. The setter
     /// writes the given string. Init assigns the backing store instead, so a
     /// missing key stays missing and `#990000` is not rewritten.
@@ -92,7 +91,7 @@ final class ThemeManager {
     }
 
     /// The raw `UserDefaults` value (`nil` when the key is absent). Keeping `nil`
-    /// distinct from `#821019` lets Sepia keep its brown default when the reader
+    /// distinct from `#821019` lets Sepia use its own default when the reader
     /// never picked an accent, while still taking AO3 Red when `#821019` was
     /// explicitly chosen. `#990000` stays intact so the getter can treat it as
     /// unchosen without writing.
@@ -109,17 +108,17 @@ final class ThemeManager {
         hex.caseInsensitiveCompare(legacyUnchosenAccentHex) == .orderedSame
     }
 
-    /// Default accent hex when no stored choice exists for `theme`: Sepia keeps
-    /// Sepia Brown (`#9A6732`), while Light, Dark and OLED default to AO3 Red (`#821019`).
+    /// The Themes board uses the legacy red on Sepia. Other appearances keep
+    /// the named AO3 Red fill.
     nonisolated static func defaultAccentHex(for theme: ReaderTheme) -> String {
-        theme == .sepia ? AppAccent.sepiaBrown.fillHex : ao3Red
+        theme == .sepia ? legacyUnchosenAccentHex : ao3Red
     }
 
     /// What the app shows for a stored accent on `theme`.
     ///
     /// Rule: `accentColorHex` has no `@AppStorage` default — `nil` (missing key)
     /// and `#990000` (the pre-2026-10-29 unchosen default) both mean "never
-    /// chose an accent", so Sepia resolves to `#9A6732` and the other three
+    /// chose an accent", so Sepia resolves to `#990000` and the other three
     /// themes resolve to `#821019`. Any other stored string (including an
     /// explicit `#821019`) is a user choice and applies across all four themes,
     /// including Sepia. The stored string is never rewritten when read.
@@ -190,16 +189,15 @@ final class ThemeManager {
     /// Text, glyphs and text-button labels; filled controls keep `effectiveTint`.
     var accentInk: Color { appTheme.accentInk(for: effectiveTint) }
 
-    /// Secondary text ink: Sepia's warm brown-grey, or the system secondary grey elsewhere.
+    /// Secondary text ink, with the system grey in Light.
     var secondaryInk: Color { appTheme.appSecondaryInk ?? .secondary }
 
     /// The palette every *scope*-level surface in the redesign draws from — the
     /// Account hub, the pushed Home and Library sections, the inbox, Writing.
     ///
-    /// Scope-level screens use the reader's accent (defaulting to Sepia Brown on
-    /// Sepia) for both identity and wash. Work-, fandom-, collection-, and
-    /// queue-scoped screens still use their subject colour for identity and wash,
-    /// but not for app controls.
+    /// Scope-level screens use the reader's accent for both identity and wash.
+    /// Work-, fandom-, collection-, and queue-scoped screens use their subject
+    /// colour for identity and wash and the reader's accent for app controls.
     var scopePalette: SubjectPalette {
         SubjectPalette(color: effectiveTint, theme: appTheme)
     }
@@ -213,8 +211,8 @@ final class ThemeManager {
     /// The one app-control tint for a theme. Subject palettes call this too so a
     /// screen's identity colour never leaks into buttons, toggles, pills or chrome.
     /// Reads the stored accent directly: this is not a view, so it cannot observe
-    /// `accentHex`. An absent key or stored `#990000` resolves to Sepia Brown on
-    /// Sepia and AO3 Red elsewhere; any stored choice applies to all four themes.
+    /// `accentHex`. An absent key or stored `#990000` resolves to the theme's red
+    /// default. A stored choice applies to all four themes.
     /// Screens that must refresh use `effectiveTint`.
     static func appTint(for theme: ReaderTheme) -> Color {
         let hex = readingAccentHex(UserDefaults.standard.string(forKey: accentKey), for: theme)

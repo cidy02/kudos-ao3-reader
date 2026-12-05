@@ -71,7 +71,7 @@ struct SubjectPalette {
     /// What every app control on this screen is tinted with — a toggle, a
     /// prominent button, a selected pill, or floating chrome. Subject colours
     /// remain visible in washes, artwork, labels and rules, but controls keep the
-    /// reader's accent (Sepia keeps its warm brown). This reads the stored accent
+    /// reader's accent. This reads the stored accent
     /// at call time; a view that must refresh when it changes uses
     /// `ThemeManager.effectiveTint`.
     var tint: Color { ThemeManager.appTint(for: theme) }
@@ -86,15 +86,29 @@ struct SubjectPalette {
         color
     }
 
-    /// The subject's identity colour: kicker text, the short rule under it, the
-    /// filled confirm button, a selected chip's text. Spec `#D9B26A` at hue 38°.
+    /// The subject's identity colour, including labels drawn on its card.
     var accent: Color {
         switch theme {
         case .dark, .oled: Color(hue: hue, saturation: 0.48, brightness: 0.86)
         // Light and Sepia put this on a pale surface, so it has to darken rather
         // than brighten to keep its contrast against the page.
         case .light: Color(hue: hue, saturation: 0.72, brightness: 0.52)
-        case .sepia: Color(hue: hue, saturation: 0.60, brightness: 0.48)
+        case .sepia:
+            Color(hue: hue, saturation: 0.60, brightness: 0.48)
+                .legible(on: theme.cardSurface)
+        }
+    }
+
+    /// Small identity labels use the Themes board's text tones at the subject's hue.
+    var kickerInk: Color {
+        switch theme {
+        case .light: accent
+        case .sepia:
+            CoverArt.hsl(hue: hue * 360, saturation: 0.43, lightness: 0.30)
+                .legible(on: theme.cardSurface)
+        case .dark, .oled:
+            CoverArt.hsl(hue: hue * 360, saturation: 0.60, lightness: 0.65)
+                .legible(on: theme.cardSurface)
         }
     }
 
@@ -130,7 +144,7 @@ struct SubjectPalette {
         // The boards draw one muted colour in every theme (Skin-Dark and friends
         // leave it alone), so this is not `accent`, which lightens on dark pages.
         let washColor = picked ?? Color(hue: hue, saturation: 0.72, brightness: 0.52)
-        return zip(SubjectWashGeometry.opacities, SubjectWashGeometry.locations).map {
+        return zip(SubjectWashGeometry.opacities(for: theme), SubjectWashGeometry.locations).map {
             .init(color: washColor.opacity($0.0), location: $0.1)
         }
     }
@@ -420,10 +434,11 @@ struct SubjectKicker: View {
         // Where it may wrap, a name of one word shrinks instead: it has nowhere to break but
         // the middle ("WINTER_EXCHANG / E").
         let shrinks = lineLimit > 1 && !text.contains(where: \.isWhitespace)
+        let ink = palette.kickerInk
         return VStack(alignment: .leading, spacing: ruleSpacing) {
             HStack(spacing: 4) {
                 Text(text.uppercased())
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(ink)
                 if trailingCount > 0 {
                     Text("+\(trailingCount)")
                         .foregroundStyle(.secondary)
@@ -437,7 +452,7 @@ struct SubjectKicker: View {
             .multilineTextAlignment(.leading)
 
             Capsule()
-                .fill(palette.accent)
+                .fill(ink)
                 .frame(width: ruleWidth, height: SubjectMetrics.kickerRuleHeight)
         }
         .combinedAccessibilityRow(
@@ -697,12 +712,12 @@ struct SectionRuleHeader: View {
         // line is the writing editor's text viewport. A title wider than the
         // proposal still wraps — "Reading Queues" does not widen Home.
         let wraps = SectionHeaderLayout.titleWraps(dynamicTypeSize)
+        let detailInk = SecondaryInkStyle(fallback: AnyShapeStyle(Color.secondary))
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(wraps ? AccessibilitySoftBreak.opportunities(in: title) : title)
                 .font(.title3.weight(.bold))
-                // Color.primary, not `.primary`: the hierarchical style resolves against the inherited
-                // foreground, which a List section header sets to grey (Writing's headers rendered grey).
-                .foregroundStyle(Color.primary)
+                // A List section header can supply its own grey foreground.
+                .foregroundStyle(.primaryInk)
                 .lineLimit(wraps ? nil : 1)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -711,19 +726,19 @@ struct SectionRuleHeader: View {
             if let countText {
                 Text(countText)
                     .font(.subheadline)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(detailInk)
                     .lineLimit(1)
             } else if let count {
                 Text(count.formatted())
                     .font(.subheadline)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(detailInk)
                     .lineLimit(1)
             }
 
             if let trailingSymbol {
                 Image(systemName: trailingSymbol)
                     .font(.footnote)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(detailInk)
                     .accessibilityLabel(trailingSymbolLabel ?? "")
                     .accessibilityHidden(trailingSymbolLabel == nil)
             }
@@ -731,7 +746,7 @@ struct SectionRuleHeader: View {
             if let note {
                 Text("· " + note)
                     .font(.subheadline)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(detailInk)
                     .lineLimit(1)
             }
         }
@@ -1286,8 +1301,16 @@ struct GlassCircleButton<Label: View>: View {
 /// The one wash geometry shared by every page entitled to an identity wash.
 enum SubjectWashGeometry {
     static let height: CGFloat = 380
-    static let opacities: [Double] = [0.20, 0.12, 0.05, 0]
     static let locations: [Double] = [0, 0.35, 0.65, 1]
+
+    static func opacities(for theme: ReaderTheme) -> [Double] {
+        switch theme {
+        case .light: [0.20, 0.12, 0.05, 0]
+        case .sepia: [0.14, 0.10, 0.05, 0]
+        case .dark: [0.36, 0.24, 0.12, 0]
+        case .oled: [0.40, 0.28, 0.14, 0]
+        }
+    }
 
     struct ScrollSample: Equatable {
         let offset: CGFloat
