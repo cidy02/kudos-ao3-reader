@@ -36,12 +36,18 @@ struct CollectionCard: View {
         Self.displayedCount(for: works, gate: gate, hideMature: hideMature, mode: matureMode)
     }
 
-    /// Matches the collection page (`CollectionWorkPicker.listed`): blurred placeholders
-    /// stay in the count; Hide-mode works are omitted because the page does not draw them.
+    /// Matches the collection page (`CollectionWorkPicker.listed`): soft-deleted works
+    /// never count, blurred placeholders stay in the count, and Hide-mode works are
+    /// omitted because the page does not draw them.
     static func displayedCount(
         for works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode
     ) -> Int {
-        CollectionWorkPicker.listed(works, gate: gate, hideMature: hideMature, mode: mode).count
+        CollectionWorkPicker.listed(
+            works.filter { !$0.isPendingDeletion },
+            gate: gate,
+            hideMature: hideMature,
+            mode: mode
+        ).count
     }
 
     /// Artwork behind the collection's cover uses only uncovered works so blurred or
@@ -855,6 +861,9 @@ struct AddToCollectionView: View {
         self.remoteWorks = remoteWorks
     }
 
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
+    @Environment(PrivacyGate.self) private var gate
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
     @Environment(\.dismiss) private var dismiss
@@ -894,7 +903,12 @@ struct AddToCollectionView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(collection.name).foregroundStyle(.primary)
                                         Text(BrowseBoardCopy.workCount(
-                                            collection.works.count(where: { !$0.isPendingDeletion })
+                                            CollectionCard.displayedCount(
+                                                for: collection.works,
+                                                gate: gate,
+                                                hideMature: hideMature,
+                                                mode: matureMode
+                                            )
                                         ))
                                         .font(.footnote)
                                         .foregroundStyle(.secondaryInk)

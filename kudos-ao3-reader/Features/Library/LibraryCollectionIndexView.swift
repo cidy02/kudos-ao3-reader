@@ -38,6 +38,9 @@ struct LibraryCollectionIndexView: View {
 private struct LibraryCollectionIndexRow: View {
     let collection: WorkCollection
 
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
+    @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -53,7 +56,12 @@ private struct LibraryCollectionIndexRow: View {
             ? "updated today"
             : updated.formatted(.dateTime.month(.abbreviated).day())
         return BrowseBoardCopy.collectionRow(
-            workCount: collection.works.count(where: { !$0.isPendingDeletion }),
+            workCount: CollectionCard.displayedCount(
+                for: collection.works,
+                gate: gate,
+                hideMature: hideMature,
+                mode: matureMode
+            ),
             showsOnHome: collection.showsOnHome,
             updatedLabel: updatedLabel
         )
