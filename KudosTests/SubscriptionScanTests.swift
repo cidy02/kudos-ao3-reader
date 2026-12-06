@@ -464,6 +464,21 @@ struct SubscriptionScanTests {
         #expect(WaitingRow.symbols(for: try #require(unrated.update), library: nil) == nil)
     }
 
+    /// T-650: mail's preface carries the rating and warnings (AO3's template has no category), so a mail
+    /// row for an unsaved work shows them, with the category tile left grey.
+    @Test func aMailUpdateShowsItsOwnRatingAndWarnings() throws {
+        let mail = SubscriptionUpdate(
+            uid: 1, workID: 5, chapterID: 50, chapterNumber: 9, isNewWork: false, isContested: false,
+            isAnchoredToWork: true, workTitle: "Salt", author: "Ada", at: .now, source: .work,
+            rating: "General Audiences", warnings: ["No Archive Warnings Apply"],
+            chaptersPosted: 9, chaptersTotal: 13
+        )
+        let shown = try #require(WaitingRow.symbols(for: mail, library: nil))
+        #expect(shown.rating == "General Audiences")
+        #expect(shown.warnings == ["No Archive Warnings Apply"])
+        #expect(shown.categories.isEmpty)
+    }
+
     @Test func parsesWorkPageChapterAndDateFacts() throws {
         var metadata = AO3WorkMetadata(id: 9)
         metadata.chapters = "1,002/1,002"
