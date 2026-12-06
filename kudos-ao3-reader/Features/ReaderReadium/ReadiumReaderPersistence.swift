@@ -7,18 +7,60 @@ import SwiftData
 /// Kept outside the view so their cross-device contract can be regression tested.
 @MainActor
 enum ReadiumReaderPersistence {
+    static func beginSession(
+        for work: SavedWork,
+        progressPersistence: ReadiumProgressPersistence,
+        initialSpineIndex: Int?,
+        sections: @escaping @MainActor () -> [ReaderSection],
+        in modelContext: ModelContext
+    ) -> ReadiumInitialPositionPersistenceGate {
+        let now = Date()
+        let epubGuard = WorkEPUBWriteGuard(for: work)
+        progressPersistence.seed(
+            persistedLocatorString: work.readiumLocator.isEmpty ? nil : work.readiumLocator,
+            epubGuard: epubGuard
+        )
+        let gate = ReadiumInitialPositionPersistenceGate(
+            protectsOpeningPosition: initialSpineIndex != nil
+        )
+        ReadiumSessionStamp.noteOpened(work, at: now)
+        try? modelContext.save()
+        progressPersistence.onDebouncedWrite = { locatorString in
+            guard writePosition(
+                locatorString,
+                to: work,
+                sections: sections(),
+                epubGuard: epubGuard
+            ) else { return }
+            try? modelContext.save()
+            // Durable dirty flag only — does not schedule an immediate package
+            // syncUp (that still waits for flush/close/background or launch).
+            FolderSyncService.markDirty()
+        }
+        return gate
+    }
+
+    @discardableResult
     static func writePosition(
-        _ locatorString: String, to work: SavedWork, sections: [ReaderSection], at date: Date = Date()
-    ) {
+        _ locatorString: String,
+        to work: SavedWork,
+        sections: [ReaderSection],
+        epubGuard: WorkEPUBWriteGuard? = nil,
+        at date: Date = Date()
+    ) -> Bool {
+        if let epubGuard, !epubGuard.allowsWrite(to: work) {
+            return false
+        }
         work.applyDebouncedReadiumLocator(locatorString, at: date)
-        guard let locator = Locator(persistenceString: locatorString) else { return }
+        guard let locator = Locator(persistenceString: locatorString) else { return true }
         let key = ReaderSectionBuilder.hrefKey(locator.href.string)
         guard let index = sections.first(where: {
             ReaderSectionBuilder.hrefKey($0.href) == key
-        })?.spineIndex else { return }
+        })?.spineIndex else { return true }
         // macOS resumes from this pair, never from the Readium locator.
         work.lastSpineIndex = index
         work.lastScrollFraction = min(max(locator.locations.progression ?? 0, 0), 1)
+        return true
     }
 
     /// Flush point (dismiss / background / disappear): persists the confirmed
@@ -38,6 +80,7 @@ enum ReadiumReaderPersistence {
         at now: Date = Date()
     ) -> Bool {
         progressPersistence.cancelTrailingWrite()
+        guard progressPersistence.allowsWrite(to: work) else { return false }
         guard allowsPersistence else { return false }
         if !exitCommitted, let live = liveLocator?.persistenceString {
             // An unsorted string already stored is the same position as its sorted
@@ -53,7 +96,13 @@ enum ReadiumReaderPersistence {
             )
         }
         if let toWrite = progressPersistence.locatorForFlush() {
-            writePosition(toWrite, to: work, sections: sections, at: now)
+            guard writePosition(
+                toWrite,
+                to: work,
+                sections: sections,
+                epubGuard: progressPersistence.epubWriteGuard,
+                at: now
+            ) else { return false }
             if shelfStamp { work.markProgressModified(now) }
             progressPersistence.markPersisted(
                 locatorString: toWrite,
@@ -70,6 +119,34 @@ enum ReadiumReaderPersistence {
             try? modelContext.save()
         }
         return false
+    }
+
+    static func handlePublicationEnd(
+        for work: SavedWork,
+        persistingLocator: Locator?,
+        sections: [ReaderSection],
+        progressPersistence: ReadiumProgressPersistence,
+        in modelContext: ModelContext
+    ) {
+        let now = Date()
+        guard progressPersistence.allowsWrite(to: work) else { return }
+        if let string = persistingLocator?.persistenceString,
+           writePosition(
+               string,
+               to: work,
+               sections: sections,
+               epubGuard: progressPersistence.epubWriteGuard,
+               at: now
+           ) {
+            progressPersistence.markPersisted(
+                locatorString: string,
+                totalProgression: persistingLocator?.locations.totalProgression,
+                at: now
+            )
+            FolderSyncService.markDirty()
+        }
+        ReaderEndOfWorkFacts.applyPublicationEnd(to: work, at: now)
+        try? modelContext.save()
     }
 
     /// Debounced settle. Same spelling rule as `flushProgress`: a re-encoded

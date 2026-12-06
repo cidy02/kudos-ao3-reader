@@ -632,11 +632,13 @@ struct ReadiumReaderView: View {
                 )
                 // An active detached session retains this Publication. Keep its
                 // source EPUB until Stop/session end releases the publication.
-                if canFreeEPUB {
+                if canFreeEPUB, progressPersistence.allowsWrite(to: work) {
                     WorkLifecycle.freeEPUBIfFinished(work, in: modelContext)
                 }
                 try? modelContext.save()
-                scheduleFolderSyncOnReaderClose()
+                if progressPersistence.allowsWrite(to: work) {
+                    scheduleFolderSyncOnReaderClose()
+                }
                 // The lock is the reader's, not the app's — never leave the rest
                 // of the app pinned to whatever orientation reading ended in. The
                 // setting itself stays on for the next book (BUG-13).
@@ -1178,16 +1180,6 @@ struct ReadiumReaderView: View {
         return chapterLookup.positions[ReaderSectionBuilder.hrefKey(locator.href.string)]
     }
 
-    /// Every position write. Beside the locator it stores the chapter and the
-    /// place in it (`lastSpineIndex`, `lastScrollFraction`): the Mac reader opens
-    /// from that pair and never reads the locator, so a work read on the iPhone
-    /// opened on the Mac at its first chapter, and a newer iPhone snapshot carried
-    /// a pair of zeros over the chapter the Mac had saved (audit A12-1). The pair
-    /// is left alone when the locator's chapter cannot be found.
-    private func writePosition(_ locatorString: String, at date: Date = Date()) {
-        ReadiumReaderPersistence.writePosition(locatorString, to: work, sections: book.sections, at: date)
-    }
-
     /// The reader's live chapter, on the same `sections`-href basis as
     /// `spineIndex(for:)` — see its doc comment for why that matters.
     private var currentSpineIndex: Int? {
@@ -1344,6 +1336,10 @@ struct ReadiumReaderView: View {
     /// settled (and no later user navigation superseded it). Bypasses the debounce
     /// window — an eligible flush must never be dropped.
     private func flushProgress(shelfStamp: Bool) {
+        guard progressPersistence.epubWriteGuard != nil else {
+            progressPersistence.cancelTrailingWrite()
+            return
+        }
         // After exit has committed (swipe peel or close/edge), never re-record a
         // live locator — freeze release / late TTS can still mutate `currentLocator`
         // while the view is tearing down.
@@ -1995,22 +1991,14 @@ struct ReadiumReaderView: View {
 
         // Baseline + one session-open shelf stamp (Continue Reading). Mid-session
         // settles use the debounced path and do not rewrite lastReadDate.
-        progressPersistence.seed(
-            persistedLocatorString: work.readiumLocator.isEmpty ? nil : work.readiumLocator
+        let book = book
+        initialPositionPersistence = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: progressPersistence,
+            initialSpineIndex: initialSpineIndex,
+            sections: { book.sections },
+            in: context
         )
-        initialPositionPersistence = ReadiumInitialPositionPersistenceGate(
-            protectsOpeningPosition: initialSpineIndex != nil
-        )
-        ReadiumSessionStamp.noteOpened(work, at: Date())
-        try? context.save()
-
-        progressPersistence.onDebouncedWrite = { locatorString in
-            writePosition(locatorString)
-            try? context.save()
-            // Durable dirty flag only — does not schedule an immediate package
-            // syncUp (that still waits for flush/close/background or launch).
-            FolderSyncService.markDirty()
-        }
         book.onUserPageTurn = { hideControlsAfterTurn() }
         book.onLocatorSettled = { locator in
             guard let string = locator.persistenceString else { return }
@@ -2032,18 +2020,14 @@ struct ReadiumReaderView: View {
         // is never marked finished (and later freed) out from under the user.
         book.onReachedPublicationEnd = {
             // Keep locator + progressModifiedAt in sync for merge; full shelf stamp
-            // only when we actually auto-finish (below).
-            if initialPositionPersistence.allowsPersistence,
-               let string = book.currentLocator?.persistenceString {
-                writePosition(string)
-                progressPersistence.markPersisted(
-                    locatorString: string,
-                    totalProgression: book.currentLocator?.locations.totalProgression
-                )
-                FolderSyncService.markDirty()
-            }
-            ReaderEndOfWorkFacts.applyPublicationEnd(to: work)
-            try? context.save()
+            // only when we actually auto-finish (`handlePublicationEnd`).
+            ReadiumReaderPersistence.handlePublicationEnd(
+                for: work,
+                persistingLocator: initialPositionPersistence.allowsPersistence ? book.currentLocator : nil,
+                sections: book.sections,
+                progressPersistence: progressPersistence,
+                in: context
+            )
         }
         book.onOpenExternalURL = { url in
             if openCommentsLinkIfMatching(url) { return }

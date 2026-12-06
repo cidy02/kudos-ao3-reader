@@ -25,6 +25,37 @@ nonisolated struct ReadiumInitialPositionPersistenceGate {
     }
 }
 
+/// Per-work token captured when a reader opens an EPUB, so a session left open
+/// across an EPUB replacement (`Update Download`, sync, reconversion) cannot
+/// write its stale copy's position after the book changes on disk.
+@MainActor
+struct WorkEPUBWriteGuard: Equatable {
+    private static var versionsByWorkID: [UUID: UInt64] = [:]
+
+    let workID: UUID
+    let openedDigest: String
+    let openedVersion: UInt64
+
+    init(for work: SavedWork) {
+        self.workID = work.id
+        self.openedDigest = work.epubDigest
+        self.openedVersion = Self.versionsByWorkID[work.id] ?? 0
+    }
+
+    static func noteEPUBChanged(for workID: UUID) {
+        versionsByWorkID[workID, default: 0] &+= 1
+    }
+
+    func allowsWrite(to work: SavedWork) -> Bool {
+        guard work.id == workID else { return false }
+        guard (Self.versionsByWorkID[workID] ?? 0) == openedVersion else { return false }
+        if !openedDigest.isEmpty, !work.epubDigest.isEmpty, openedDigest != work.epubDigest {
+            return false
+        }
+        return true
+    }
+}
+
 /// Debounced durable writes for the iOS Readium reader's `Locator` stream
 /// (scrolled-mode hang fix / T-98).
 ///
@@ -53,6 +84,8 @@ final class ReadiumProgressPersistence {
     private(set) var latestLocatorString: String?
     /// Latest whole-publication progression (0…1), when Readium provided one.
     private(set) var latestTotalProgression: Double?
+    /// Identity of the EPUB copy this session opened, when bound to a `SavedWork`.
+    private(set) var epubWriteGuard: WorkEPUBWriteGuard?
 
     private var lastPersistedString: String?
     private var lastPersistedProgression: Double?
@@ -72,8 +105,9 @@ final class ReadiumProgressPersistence {
 
     /// Seeds the baseline from the work's already-persisted locator so the first
     /// identical callback after open does not rewrite the store.
-    func seed(persistedLocatorString: String?) {
+    func seed(persistedLocatorString: String?, epubGuard: WorkEPUBWriteGuard? = nil) {
         let seeded = persistedLocatorString.flatMap { $0.isEmpty ? nil : $0 }
+        epubWriteGuard = epubGuard
         latestLocatorString = seeded
         lastPersistedString = seeded
         latestTotalProgression = nil
@@ -81,6 +115,10 @@ final class ReadiumProgressPersistence {
         lastPersistAt = nil
         trailingTask?.cancel()
         trailingTask = nil
+    }
+
+    func allowsWrite(to work: SavedWork) -> Bool {
+        epubWriteGuard?.allowsWrite(to: work) ?? true
     }
 
     /// Updates the in-memory latest locator without writing. Used by flush

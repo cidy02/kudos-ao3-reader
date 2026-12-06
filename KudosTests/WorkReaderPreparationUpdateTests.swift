@@ -1,12 +1,19 @@
 import Foundation
 import SwiftData
 import Testing
+#if os(iOS)
+import ReadiumNavigator
+import ReadiumShared
+import SwiftUI
+import UIKit
+#endif
 @testable import Kudos
 
 /// Update download replaces the EPUB and advances the chapter watermark.
 /// It must not restart a half-read or finished work. No test here talks to AO3:
 /// the download is the same closure seam `ReadingQueueService.preserve` uses.
 @MainActor
+@Suite(.serialized)
 struct WorkReaderPreparationUpdateTests {
     private static let locator = #"{"href":"chapter-4.xhtml"}"#
     private static let readDate = Date(timeIntervalSince1970: 1_700_000_000)
@@ -632,4 +639,277 @@ struct WorkReaderPreparationUpdateTests {
         #expect(WorkReaderPreparation.spineIndex(forHref: "ch2.xhtml", in: spine) == 3)
         #expect(WorkReaderPreparation.spineIndex(forHref: "section.xhtml", in: spine) == nil)
     }
+
+    #if os(iOS)
+    @Test func readerSessionOpenedBeforeUpdateDownloadIgnoresStaleWritesWhileCurrentCopyWritesLand() async throws {
+        let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: unpacked) }
+        let sampleLengths = try EPUBDocument.open(
+            epubURL: try EPUBTests.sampleEPUB,
+            into: unpacked
+        ).spineEntryLengths
+
+        let fixture = try makeFixture()
+        let work = fixture.work
+        defer { try? FileManager.default.removeItem(at: work.fileURL) }
+        work.isFinished = false
+        work.isComplete = false
+        work.legacyReaderProgress = nil
+        work.readiumLocator =
+            #"{"href":"OEBPS/ch1.xhtml","locations":{"position":1,"progression":0.2,"totalProgression":0.75},"type":"application/xhtml+xml"}"#
+        try fixture.context.save()
+
+        let sections: [ReaderSection] = [
+            .init(href: "OEBPS/ch1.xhtml", title: "Chapter One", kind: .chapter, spineIndex: 0, storyChapterIndex: 1),
+            .init(href: "OEBPS/ch2.xhtml", title: "Chapter Two", kind: .chapter, spineIndex: 1, storyChapterIndex: 2)
+        ]
+        let href = try #require(AnyURL(string: "OEBPS/ch1.xhtml"))
+
+        // 1. Session opened on the old copy can write a position for that copy.
+        let oldSession = ReadiumProgressPersistence()
+        _ = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: oldSession,
+            initialSpineIndex: nil,
+            sections: { sections },
+            in: fixture.context
+        )
+        let movedBeforeUpdate = Locator(
+            href: href,
+            mediaType: .xhtml,
+            locations: .init(progression: 0.4, totalProgression: 0.85, position: 2)
+        )
+        ReadiumReaderPersistence.noteSettledLocator(movedBeforeUpdate, progressPersistence: oldSession)
+        #expect(SavedWork.totalProgression(in: work.readiumLocator) == 0.85)
+        #expect(work.lastScrollFraction == 0.4)
+
+        // 2. Update Download replaces the EPUB and rescales 0.85 to the new copy's weights.
+        let log = DownloadLog()
+        log.make = { try Self.stageSample(into: log) }
+        defer { log.removeTemps() }
+        try await update(work, in: fixture.context, log: log)
+
+        let expectedRecomputed = try #require(
+            WorkReadingPosition.publicationProgress(
+                spineIndex: 0,
+                chapterFraction: 0.4,
+                resourceLengths: sampleLengths
+            )
+        )
+        #expect(expectedRecomputed != 0.85)
+        #expect(SavedWork.totalProgression(in: work.readiumLocator) == expectedRecomputed)
+        let recomputedLocator = work.readiumLocator
+        let stampAfterUpdate = work.progressModifiedAt
+
+        // 3. Stale debounced, flush, and publication-end writes from the old session are ignored.
+        let staleDebounced = Locator(
+            href: href,
+            mediaType: .xhtml,
+            locations: .init(progression: 0.6, totalProgression: 0.91, position: 3)
+        )
+        oldSession.note(
+            locatorString: try #require(staleDebounced.persistenceString),
+            totalProgression: 0.91,
+            at: Date.distantFuture
+        )
+        #expect(work.readiumLocator == recomputedLocator)
+
+        let staleFlush = Locator(
+            href: href,
+            mediaType: .xhtml,
+            locations: .init(progression: 0.8, totalProgression: 0.95, position: 4)
+        )
+        let closeDate = Date(timeIntervalSince1970: 1_700_000_300)
+        let flushedStale = ReadiumReaderPersistence.flushProgress(
+            liveLocator: staleFlush,
+            work: work,
+            sections: sections,
+            progressPersistence: oldSession,
+            allowsPersistence: true,
+            exitCommitted: false,
+            shelfStamp: true,
+            in: fixture.context,
+            at: closeDate
+        )
+        #expect(!flushedStale)
+        #expect(work.readiumLocator == recomputedLocator)
+        #expect(work.progressModifiedAt == stampAfterUpdate)
+
+        work.isComplete = true
+        ReadiumReaderPersistence.handlePublicationEnd(
+            for: work,
+            persistingLocator: staleFlush,
+            sections: sections,
+            progressPersistence: oldSession,
+            in: fixture.context
+        )
+        #expect(!work.isFinished)
+        #expect(work.readiumLocator == recomputedLocator)
+
+        // 4. A session opened on the updated copy writes normally.
+        let currentSession = ReadiumProgressPersistence()
+        _ = ReadiumReaderPersistence.beginSession(
+            for: work,
+            progressPersistence: currentSession,
+            initialSpineIndex: nil,
+            sections: { sections },
+            in: fixture.context
+        )
+        let ch2Href = try #require(AnyURL(string: "OEBPS/ch2.xhtml"))
+        let currentCopyMove = Locator(
+            href: ch2Href,
+            mediaType: .xhtml,
+            locations: .init(progression: 0.7, totalProgression: 0.62, position: 5)
+        )
+        ReadiumReaderPersistence.noteSettledLocator(currentCopyMove, progressPersistence: currentSession)
+        #expect(SavedWork.totalProgression(in: work.readiumLocator) == 0.62)
+        #expect(work.lastSpineIndex == 1)
+        #expect(work.lastScrollFraction == 0.7)
+    }
+
+    #if DEBUG
+    @Test func hostedReaderLeftOpenDuringUpdateDownloadKeepsRecomputedPercentAndReopenWrites() async throws {
+        let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: unpacked) }
+        let sampleLengths = try EPUBDocument.open(
+            epubURL: try EPUBTests.sampleEPUB,
+            into: unpacked
+        ).spineEntryLengths
+        let expectedRecomputed = try #require(
+            WorkReadingPosition.publicationProgress(
+                spineIndex: 0,
+                chapterFraction: 0.4,
+                resourceLengths: sampleLengths
+            )
+        )
+
+        let defaults = UserDefaults.standard
+        let biometricKey = "requireBiometricToReveal"
+        let previousBiometric = defaults.object(forKey: biometricKey)
+        defaults.set(false, forKey: biometricKey)
+        defer { defaults.set(previousBiometric, forKey: biometricKey) }
+
+        let fixture = try ConcealedWorkSweepFixture(screen: .reader)
+        defer { fixture.cleanUp() }
+        defer { ReadingLogService.endSession(for: fixture.work) }
+
+        let oldData = try EPUBBuilder.archive(
+            metadata: .init(title: fixture.work.title, identifier: "t613-hosted"),
+            chapters: [.init(title: "One", bodyXHTML: "<p>Initial copy.</p>")],
+            modified: Date(timeIntervalSince1970: 0)
+        )
+        let stagedInitial = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).epub")
+        try oldData.write(to: stagedInitial, options: .atomic)
+        try ReadingQueueService.replaceEPUB(for: fixture.work, with: stagedInitial)
+        fixture.work.hasEPUB = true
+        fixture.work.ao3WorkID = 476
+        fixture.work.chapters = "8/12"
+        fixture.work.knownChapterCount = 5
+        fixture.work.legacyReaderProgress = nil
+        fixture.work.readiumLocator =
+            #"{"href":"OEBPS/ch1.xhtml","locations":{"position":1,"progression":0.4,"totalProgression":0.85},"type":"application/xhtml+xml"}"#
+        try fixture.container.mainContext.save()
+        fixture.reveal()
+
+        let navigator = StaleWriteTestNavigator()
+        let href = try #require(AnyURL(string: "OEBPS/ch1.xhtml"))
+
+        // Mount reader on old copy, run Update Download while it stays open, then emit a
+        // debounced settle and a close flush from the still-mounted old reader.
+        let hold1 = HostedReaderOpenHold(holding: fixture.work.fileURL)
+        defer { hold1.release() }
+        let host1 = try SweepWindow(root: fixture.root(for: .reader))
+        var closedHost1 = false
+        defer { if !closedHost1 { host1.close() } }
+        let book1 = try await hold1.heldBook()
+        defer { book1.cancelPageBoxRemeasure() }
+
+        let log = DownloadLog()
+        log.make = { try Self.stageSample(into: log) }
+        defer { log.removeTemps() }
+        try await update(fixture.work, in: fixture.container.mainContext, log: log)
+        #expect(SavedWork.totalProgression(in: fixture.work.readiumLocator) == expectedRecomputed)
+
+        let staleSettled = Locator(
+            href: href,
+            mediaType: .xhtml,
+            locations: .init(progression: 0.6, totalProgression: 0.91, position: 2)
+        )
+        book1.navigator(navigator, locationDidChange: staleSettled)
+        #expect(SavedWork.totalProgression(in: fixture.work.readiumLocator) == expectedRecomputed)
+
+        let staleOnClose = Locator(
+            href: href,
+            mediaType: .xhtml,
+            locations: .init(progression: 0.8, totalProgression: 0.96, position: 3)
+        )
+        book1.navigator(navigator, locationDidChange: staleOnClose)
+        host1.close()
+        closedHost1 = true
+        hold1.release()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(SavedWork.totalProgression(in: fixture.work.readiumLocator) == expectedRecomputed)
+
+        // Reopen a fresh reader on the updated copy: its position write lands.
+        let hold2 = HostedReaderOpenHold(holding: fixture.work.fileURL)
+        defer { hold2.release() }
+        let host2 = try SweepWindow(root: fixture.root(for: .reader))
+        defer { host2.close() }
+        let book2 = try await hold2.heldBook()
+        defer { book2.cancelPageBoxRemeasure() }
+
+        let currentCopySettled = Locator(
+            href: href,
+            mediaType: .xhtml,
+            locations: .init(progression: 0.7, totalProgression: 0.64, position: 4)
+        )
+        book2.navigator(navigator, locationDidChange: currentCopySettled)
+        #expect(SavedWork.totalProgression(in: fixture.work.readiumLocator) == 0.64)
+    }
+    #endif
+    #endif
 }
+
+#if os(iOS)
+private final class StaleWriteTestNavigator: @preconcurrency Navigator {
+    let publication = Publication(manifest: Manifest())
+    var currentLocation: Locator? { nil }
+    func go(to locator: Locator, options: NavigatorGoOptions) async -> Bool { false }
+    func go(to link: ReadiumShared.Link, options: NavigatorGoOptions) async -> Bool { false }
+    func goForward(options: NavigatorGoOptions) async -> Bool { false }
+    func goBackward(options: NavigatorGoOptions) async -> Bool { false }
+}
+
+#if DEBUG
+@MainActor
+private final class HostedReaderOpenHold {
+    private var book: ReadiumBook?
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    init(holding file: URL) {
+        ReadiumBook.openHoldForTests = { [self] book, url in
+            guard url.standardizedFileURL == file.standardizedFileURL else { return false }
+            self.book = book
+            await withCheckedContinuation { self.continuation = $0 }
+            return true
+        }
+    }
+
+    func heldBook() async throws -> ReadiumBook {
+        for _ in 0..<250 where book == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return try #require(book, "Hosted reader never started opening its book")
+    }
+
+    func release() {
+        ReadiumBook.openHoldForTests = nil
+        continuation?.resume()
+        continuation = nil
+    }
+}
+#endif
+#endif

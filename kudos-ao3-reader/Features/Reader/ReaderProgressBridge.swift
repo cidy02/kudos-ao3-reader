@@ -93,6 +93,16 @@ final class ReaderProgressBridge {
     private var settledFraction: Double?
     /// Paged layout posts fraction 0 before the host calls `readerRestore`.
     private var awaitingRestoredPage = false
+    /// Identity of the EPUB copy this session opened, when bound to a `SavedWork`.
+    private(set) var epubWriteGuard: WorkEPUBWriteGuard?
+
+    func bindEPUB(for work: SavedWork) {
+        epubWriteGuard = WorkEPUBWriteGuard(for: work)
+    }
+
+    func allowsWrite(to work: SavedWork) -> Bool {
+        epubWriteGuard?.allowsWrite(to: work) ?? true
+    }
 
     /// Seeds session memory from the persisted position (the work's saved
     /// chapter + fraction) before the first chapter load, so reopening
@@ -196,7 +206,18 @@ final class ReaderProgressBridge {
     /// chapter on screen. Until the reader moves (`hasMoved`) the percent is left
     /// alone: the session opened on the Mac's own last spine, and opening and
     /// closing a work read on the iPhone must not replace that device's percent.
-    func persist(_ fraction: Double, to work: SavedWork, resourceLengths: [Int?], at now: Date = Date()) {
+    @discardableResult
+    func persist(
+        _ fraction: Double,
+        to work: SavedWork,
+        resourceLengths: [Int?],
+        fallbackSpine: Int? = nil,
+        at now: Date = Date()
+    ) -> Bool {
+        guard allowsWrite(to: work) else { return false }
+        if let spine = currentSpine ?? fallbackSpine {
+            work.lastSpineIndex = spine
+        }
         work.lastScrollFraction = fraction
         if hasMoved, let currentSpine, let percent = WorkReadingPosition.publicationProgress(
             spineIndex: currentSpine, chapterFraction: fraction, resourceLengths: resourceLengths) {
@@ -204,6 +225,7 @@ final class ReaderProgressBridge {
         }
         work.markProgressModified(now)
         markPersisted(fraction, at: now)
+        return true
     }
 
     /// Marks `fraction` as durably written so the debounce baseline advances.

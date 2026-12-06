@@ -666,6 +666,8 @@ nonisolated enum SyncMerge {
         /// The macOS reader's card percent. Like the locator, absent (nil) is not a
         /// reset; `.some(nil)` — a snapshot that carried the key as null — clears it.
         var legacyReaderProgress: Double??
+        /// Digest of the EPUB bytes on the exporting device when the snapshot was made.
+        var epubDigest: String?
     }
 
     /// A queue's or collection's chosen colour: `hue`, plus `hex` when it was
@@ -691,6 +693,24 @@ nonisolated enum SyncMerge {
     static func shouldApplyIncoming(localModifiedAt: Date?, incomingModifiedAt: Date?) -> Bool {
         guard let incomingModifiedAt else { return false }
         guard let localModifiedAt else { return true }
+        return incomingModifiedAt >= localModifiedAt
+    }
+
+    static func shouldApplyIncomingProgress(
+        localModifiedAt: Date?,
+        incomingModifiedAt: Date?,
+        localEPUBDigest: String = "",
+        incomingEPUBDigest: String? = nil
+    ) -> Bool {
+        guard let incomingModifiedAt else { return false }
+        guard let localModifiedAt else { return true }
+        if incomingModifiedAt == localModifiedAt,
+           let incomingEPUBDigest,
+           !localEPUBDigest.isEmpty,
+           !incomingEPUBDigest.isEmpty,
+           localEPUBDigest != incomingEPUBDigest {
+            return false
+        }
         return incomingModifiedAt >= localModifiedAt
     }
 
@@ -747,9 +767,11 @@ nonisolated enum SyncMerge {
             || !(incoming.readiumLocator ?? "").isEmpty
         guard incomingHasProgress else { return }
         if !force, work.hasStartedReading {
-            guard shouldApplyIncoming(
+            guard shouldApplyIncomingProgress(
                 localModifiedAt: localModifiedAt,
-                incomingModifiedAt: incomingModifiedAt
+                incomingModifiedAt: incomingModifiedAt,
+                localEPUBDigest: work.epubDigest,
+                incomingEPUBDigest: incoming.epubDigest
             ) else { return }
         }
 
