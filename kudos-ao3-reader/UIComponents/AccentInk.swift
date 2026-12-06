@@ -205,25 +205,38 @@ struct AccentProminentButtonStyle: PrimitiveButtonStyle {
     var tint: Color?
 
     @Environment(\.accentFill) private var accentFill
+    @Environment(\.accentInk) private var accentInk
     @Environment(\.isEnabled) private var isEnabled
 
+    @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
-        let fill = tint ?? accentFill
-        let labelColor = Self.labelColor(on: fill, isEnabled: isEnabled)
-        let button = Button(role: configuration.role, action: configuration.trigger) {
-            configuration.label
-                .foregroundStyle(labelColor)
-        }
         switch surface {
         case .bordered:
-            button
-                .buttonStyle(.borderedProminent)
-                .tint(fill)
+            let fill = tint ?? accentFill
+            let labelColor = Self.labelColor(on: fill, isEnabled: isEnabled)
+            Button(role: configuration.role, action: configuration.trigger) {
+                configuration.label
+                    .foregroundStyle(labelColor)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(fill)
         #if os(iOS)
         case .glass:
-            button
-                .buttonStyle(.glassProminent)
-                .tint(fill)
+            // Preserve `.glassProminent`'s inherited tint (`accentInk`) so
+            // iPhone sheet confirm controls keep their exact fill across
+            // themes; only the inner label ink is computed from that fill.
+            let fill = tint ?? accentInk
+            let labelColor = Self.labelColor(on: fill, isEnabled: isEnabled)
+            let button = Button(role: configuration.role, action: configuration.trigger) {
+                configuration.label
+                    .foregroundStyle(labelColor)
+            }
+            .buttonStyle(.glassProminent)
+            if let tint {
+                button.tint(tint)
+            } else {
+                button
+            }
         #endif
         }
     }
@@ -254,8 +267,9 @@ extension PrimitiveButtonStyle where Self == AccentProminentButtonStyle {
     }
 
     #if os(iOS)
-    /// Filled `.glassProminent` button using `@Environment(\.accentFill)`
-    /// with contrasting inner label ink (iPhone sheet confirm controls).
+    /// Filled `.glassProminent` button that keeps its inherited tint
+    /// (`@Environment(\.accentInk)`) and applies contrasting inner label ink
+    /// computed from that fill (iPhone sheet confirm controls).
     static var accentGlassProminent: AccentProminentButtonStyle {
         AccentProminentButtonStyle(surface: .glass)
     }

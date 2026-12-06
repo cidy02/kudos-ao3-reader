@@ -926,9 +926,11 @@ struct AccentInkTests {
     @Test func accentProminentLabelColorTracksFillContrastAndDisabledState() throws {
         let ao3Red = try #require(Color(hex: "#821019"))
         let sepiaRed = try #require(Color(hex: "#990000"))
+        let liftedDarkRed = try #require(Color(hex: AppAccent.ao3Red.darkInkHex))
         let cream = try #require(Color(hex: "#EEDDBB"))
         #expect(AccentProminentButtonStyle.labelColor(on: ao3Red, isEnabled: true) == .white)
         #expect(AccentProminentButtonStyle.labelColor(on: sepiaRed, isEnabled: true) == .white)
+        #expect(AccentProminentButtonStyle.labelColor(on: liftedDarkRed, isEnabled: true) == .black)
         #expect(AccentProminentButtonStyle.labelColor(on: cream, isEnabled: true) == .black)
         let disabledOnRed = AccentProminentButtonStyle.labelColor(on: ao3Red, isEnabled: false)
         let disabledOnCream = AccentProminentButtonStyle.labelColor(on: cream, isEnabled: false)
@@ -1101,22 +1103,34 @@ private struct HostedSelectDoneProbeView: View {
 
 private struct HostedSheetConfirmProbeView: View {
     @Environment(ThemeManager.self) private var themeManager
+    let onBodyConfirmFrame: (CGRect) -> Void
 
     var body: some View {
         NavigationStack {
-            themeManager.appTheme.contentBackdrop
-                .ignoresSafeArea()
-                .navigationTitle("Sheet")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button {} label: {
-                            Image(systemName: "checkmark")
-                        }
-                        .sheetConfirmStyle()
-                        .accessibilityLabel("Done")
-                    }
+            VStack(spacing: 24) {
+                Button {} label: {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 30, height: 30)
                 }
+                .sheetConfirmStyle()
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Done")
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onBodyConfirmFrame($0) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
+            .navigationTitle("Sheet")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {} label: {
+                        Image(systemName: "checkmark")
+                    }
+                    .sheetConfirmStyle()
+                    .accessibilityLabel("Done")
+                }
+            }
         }
         .preferredColorScheme(themeManager.appTheme.colorScheme)
         .accentTint(themeManager.effectiveTint, on: themeManager.appTheme)
@@ -1167,8 +1181,14 @@ private func assertHostedProminentButtons(
     let bodyStats = selectSnapshot.pixels.regionStats(in: pillInterior(bodyButtonRect), scale: 2)
     assertContrastingInk(bodyStats, expectsLightInk: expectsLightInk, label: "\(tag) body .accentProminent")
 
-    // 2. `.sheetConfirmStyle()` confirmation button in a toolbar.
-    let sheetRoot = HostedSheetConfirmProbeView().environment(manager)
+    // 2. `.sheetConfirmStyle()` keeps `.glassProminent`'s inherited `accentInk`
+    // fill and computes contrasting inner label ink from that fill (both in a
+    // navigation bar and in content, e.g. SettingsView's panel header).
+    let sheetFill = manager.accentInk
+    let expectedSheetFill = try renderedPixels(sheetFill.frame(width: 1, height: 1)).pixel(x: 0, y: 0)
+    let expectsSheetLightInk = ThemeManager.label(on: sheetFill) == .white
+    var sheetBodyRect = CGRect.zero
+    let sheetRoot = HostedSheetConfirmProbeView { sheetBodyRect = $0 }.environment(manager)
     let sheetSnapshot = try await hostAndSnapshot(
         sheetRoot, in: scene, windowTint: manager.accentInk, previousKeyWindow: previousKeyWindow
     ) { window in
@@ -1182,11 +1202,23 @@ private func assertHostedProminentButtons(
         height: sheetSnapshot.navFrame.height
     )
     let confirmPill = try #require(
-        sheetSnapshot.pixels.filledPillBounds(in: confirmSearch, matching: expectedFill, scale: 2),
-        "\(tag): sheetConfirmStyle button did not render with accentFill \(fill.hexString)"
+        sheetSnapshot.pixels.filledPillBounds(in: confirmSearch, matching: expectedSheetFill, scale: 2),
+        "\(tag): sheetConfirmStyle toolbar button did not keep accentInk fill \(sheetFill.hexString)"
     )
     let confirmStats = sheetSnapshot.pixels.regionStats(in: pillInterior(confirmPill), scale: 2)
-    assertContrastingInk(confirmStats, expectsLightInk: expectsLightInk, label: "\(tag) sheetConfirmStyle")
+    assertContrastingInk(
+        confirmStats, expectsLightInk: expectsSheetLightInk, label: "\(tag) sheetConfirmStyle toolbar"
+    )
+
+    try #require(sheetBodyRect.width >= 30 && sheetBodyRect.height >= 30, "\(tag): body sheetConfirmStyle frame missing")
+    let sheetBodyPill = try #require(
+        sheetSnapshot.pixels.filledPillBounds(in: sheetBodyRect.insetBy(dx: -4, dy: -4), matching: expectedSheetFill, scale: 2),
+        "\(tag): sheetConfirmStyle body button did not keep accentInk fill \(sheetFill.hexString)"
+    )
+    let sheetBodyStats = sheetSnapshot.pixels.regionStats(in: pillInterior(sheetBodyPill), scale: 2)
+    assertContrastingInk(
+        sheetBodyStats, expectsLightInk: expectsSheetLightInk, label: "\(tag) sheetConfirmStyle body"
+    )
 }
 
 /// Insets a capsule or circle bounding rect so all four corners sit strictly
