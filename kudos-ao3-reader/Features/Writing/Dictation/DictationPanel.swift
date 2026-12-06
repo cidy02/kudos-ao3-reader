@@ -60,8 +60,7 @@ struct DictationPanel: View {
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(effectiveTint)
+                    .buttonStyle(.accentProminent(tint: effectiveTint))
                     .accessibilityLabel("Open Settings")
                 }
 

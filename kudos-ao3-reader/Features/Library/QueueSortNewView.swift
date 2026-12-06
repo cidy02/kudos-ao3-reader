@@ -517,8 +517,7 @@ extension QueueSortNewView {
             Text(finishedSummary)
         } actions: {
             Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
-                .accentFill()
+                .buttonStyle(.accentProminent)
         }
     }
 

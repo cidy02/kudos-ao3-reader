@@ -320,7 +320,7 @@ struct NewToYouCardsView: View {
             : AnyLayout(HStackLayout(spacing: 12))
         return layout {
             action("Save", .saved, on: card, label: "Save \(card.headline)")
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.accentProminent)
             // `.bordered` inherits the user accent, a fixed hex and not colorScheme-adaptive, so it fails contrast on the dark backdrop; `.borderedProminent` is fine.
             action(
                 "Not for me", .dismissed, on: card,

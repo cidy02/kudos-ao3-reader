@@ -241,7 +241,7 @@ struct LibrarySectionListView: View {
                             exitSelectMode()
                         }
                         .fontWeight(.semibold)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.accentProminent)
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
                         SelectAllButton(allSelected: snapshot.allVisibleSelected) {

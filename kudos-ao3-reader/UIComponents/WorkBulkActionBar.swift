@@ -357,9 +357,7 @@ struct LocalSelectModeActions: ViewModifier {
 
                         Button("Done", action: onExit)
                             .fontWeight(.semibold)
-                            .buttonStyle(.borderedProminent)
-                            .tint(tint)
-                            .prominentLabel()
+                            .buttonStyle(.accentProminent(tint: tint))
                     }
                 }
             }

@@ -923,6 +923,22 @@ struct AccentInkTests {
         }
     }
 
+    @Test func accentProminentLabelColorTracksFillContrastAndDisabledState() throws {
+        let ao3Red = try #require(Color(hex: "#821019"))
+        let sepiaRed = try #require(Color(hex: "#990000"))
+        let liftedDarkRed = try #require(Color(hex: AppAccent.ao3Red.darkInkHex))
+        let cream = try #require(Color(hex: "#EEDDBB"))
+        #expect(AccentProminentButtonStyle.labelColor(on: ao3Red, isEnabled: true) == .white)
+        #expect(AccentProminentButtonStyle.labelColor(on: sepiaRed, isEnabled: true) == .white)
+        #expect(AccentProminentButtonStyle.labelColor(on: liftedDarkRed, isEnabled: true) == .black)
+        #expect(AccentProminentButtonStyle.labelColor(on: cream, isEnabled: true) == .black)
+        let disabledOnRed = AccentProminentButtonStyle.labelColor(on: ao3Red, isEnabled: false)
+        let disabledOnCream = AccentProminentButtonStyle.labelColor(on: cream, isEnabled: false)
+        #expect(disabledOnRed == disabledOnCream)
+        #expect(disabledOnRed != .white)
+        #expect(disabledOnRed != .black)
+    }
+
     @MainActor @Test func hostedToolbarAndTabBarGlyphsFollowAppThemeAcrossAppearances() async throws {
         let defaults = UserDefaults.standard
         let keys = ["appTheme", "readerTheme", "matchAppReaderTheme", "accentColorHex", ThemeManager.paperKey]
@@ -934,6 +950,25 @@ struct AccentInkTests {
 
         for theme in ReaderTheme.allCases {
             try await assertHostedBarChrome(for: theme)
+        }
+    }
+
+    @MainActor @Test func hostedAccentProminentButtonsReadOnTheirFillAcrossThemes() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["appTheme", "readerTheme", "matchAppReaderTheme", "accentColorHex", ThemeManager.paperKey]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
+        }
+
+        defaults.removeObject(forKey: "accentColorHex")
+        for theme in ReaderTheme.allCases {
+            try await assertHostedProminentButtons(for: theme, expectsLightInk: true, tag: "default-\(theme)")
+        }
+
+        defaults.set("#EEDDBB", forKey: "accentColorHex")
+        for theme in [ReaderTheme.light, .dark] {
+            try await assertHostedProminentButtons(for: theme, expectsLightInk: false, tag: "cream-\(theme)")
         }
     }
 
@@ -1033,6 +1068,201 @@ private func symbolPixels(
             .environment(\.colorScheme, theme.colorScheme),
         scale: 2
     )
+}
+
+private struct HostedSelectDoneProbeView: View {
+    @Environment(ThemeManager.self) private var themeManager
+    let onBodyButtonFrame: (CGRect) -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Button("Continue") {}
+                    .fontWeight(.semibold)
+                    .buttonStyle(.accentProminent)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onBodyButtonFrame($0) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
+            .navigationTitle("2 Selected")
+            .navigationBarTitleDisplayMode(.inline)
+            .modifier(LocalSelectModeActions(
+                isSelecting: true,
+                selectedWorks: [],
+                allSelected: false,
+                canSelect: true,
+                tint: themeManager.effectiveTint,
+                onSelectAll: {},
+                onExit: {}
+            ))
+        }
+        .preferredColorScheme(themeManager.appTheme.colorScheme)
+        .accentTint(themeManager.effectiveTint, on: themeManager.appTheme)
+    }
+}
+
+private struct HostedSheetConfirmProbeView: View {
+    @Environment(ThemeManager.self) private var themeManager
+    let onBodyConfirmFrame: (CGRect) -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Button {} label: {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 30, height: 30)
+                }
+                .sheetConfirmStyle()
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Done")
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onBodyConfirmFrame($0) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
+            .navigationTitle("Sheet")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {} label: {
+                        Image(systemName: "checkmark")
+                    }
+                    .sheetConfirmStyle()
+                    .accessibilityLabel("Done")
+                }
+            }
+        }
+        .preferredColorScheme(themeManager.appTheme.colorScheme)
+        .accentTint(themeManager.effectiveTint, on: themeManager.appTheme)
+    }
+}
+
+@MainActor
+private func assertHostedProminentButtons(
+    for theme: ReaderTheme, expectsLightInk: Bool, tag: String
+) async throws {
+    let scene = try #require(
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    )
+    let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+    let manager = ThemeManager()
+    manager.appTheme = theme
+    let fill = manager.effectiveTint
+    let expectedFill = try renderedPixels(fill.frame(width: 1, height: 1)).pixel(x: 0, y: 0)
+
+    // 1. LocalSelectModeActions trailing Done pill + content `.accentProminent` button.
+    var bodyButtonRect = CGRect.zero
+    let selectRoot = HostedSelectDoneProbeView { bodyButtonRect = $0 }
+        .environment(manager)
+        .environment(PrivacyGate())
+        .environment(DownloadQueue())
+    let selectSnapshot = try await hostAndSnapshot(
+        selectRoot, in: scene, windowTint: manager.accentInk, previousKeyWindow: previousKeyWindow
+    ) { window in
+        let navBar = try #require(firstView(of: UINavigationBar.self, in: window))
+        return navBar.convert(navBar.bounds, to: window).intersection(window.bounds)
+    }
+
+    let trailingDoneSearch = CGRect(
+        x: selectSnapshot.navFrame.maxX - 108,
+        y: selectSnapshot.navFrame.minY,
+        width: 100,
+        height: selectSnapshot.navFrame.height
+    )
+    let donePill = try #require(
+        selectSnapshot.pixels.filledPillBounds(in: trailingDoneSearch, matching: expectedFill, scale: 2),
+        "\(tag): trailing Done pill not found with fill \(fill.hexString)"
+    )
+    try #require(donePill.width >= 40 && donePill.height >= 24, "\(tag): Done pill too small \(donePill)")
+    let doneStats = selectSnapshot.pixels.regionStats(in: pillInterior(donePill), scale: 2)
+    assertContrastingInk(doneStats, expectsLightInk: expectsLightInk, label: "\(tag) toolbar Done")
+
+    try #require(bodyButtonRect.width >= 40 && bodyButtonRect.height >= 24, "\(tag): body button frame missing")
+    let bodyStats = selectSnapshot.pixels.regionStats(in: pillInterior(bodyButtonRect), scale: 2)
+    assertContrastingInk(bodyStats, expectsLightInk: expectsLightInk, label: "\(tag) body .accentProminent")
+
+    // 2. `.sheetConfirmStyle()` keeps `.glassProminent`'s inherited `accentInk`
+    // fill and computes contrasting inner label ink from that fill (both in a
+    // navigation bar and in content, e.g. SettingsView's panel header).
+    let sheetFill = manager.accentInk
+    let expectedSheetFill = try renderedPixels(sheetFill.frame(width: 1, height: 1)).pixel(x: 0, y: 0)
+    let expectsSheetLightInk = ThemeManager.label(on: sheetFill) == .white
+    var sheetBodyRect = CGRect.zero
+    let sheetRoot = HostedSheetConfirmProbeView { sheetBodyRect = $0 }.environment(manager)
+    let sheetSnapshot = try await hostAndSnapshot(
+        sheetRoot, in: scene, windowTint: manager.accentInk, previousKeyWindow: previousKeyWindow
+    ) { window in
+        let navBar = try #require(firstView(of: UINavigationBar.self, in: window))
+        return navBar.convert(navBar.bounds, to: window).intersection(window.bounds)
+    }
+    let confirmSearch = CGRect(
+        x: sheetSnapshot.navFrame.maxX - 88,
+        y: sheetSnapshot.navFrame.minY,
+        width: 80,
+        height: sheetSnapshot.navFrame.height
+    )
+    let confirmPill = try #require(
+        sheetSnapshot.pixels.filledPillBounds(in: confirmSearch, matching: expectedSheetFill, scale: 2),
+        "\(tag): sheetConfirmStyle toolbar button did not keep accentInk fill \(sheetFill.hexString)"
+    )
+    let confirmStats = sheetSnapshot.pixels.regionStats(in: pillInterior(confirmPill), scale: 2)
+    assertContrastingInk(
+        confirmStats, expectsLightInk: expectsSheetLightInk, label: "\(tag) sheetConfirmStyle toolbar"
+    )
+
+    try #require(sheetBodyRect.width >= 30 && sheetBodyRect.height >= 30, "\(tag): body sheetConfirmStyle frame missing")
+    let sheetBodyPill = try #require(
+        sheetSnapshot.pixels.filledPillBounds(in: sheetBodyRect.insetBy(dx: -4, dy: -4), matching: expectedSheetFill, scale: 2),
+        "\(tag): sheetConfirmStyle body button did not keep accentInk fill \(sheetFill.hexString)"
+    )
+    let sheetBodyStats = sheetSnapshot.pixels.regionStats(in: pillInterior(sheetBodyPill), scale: 2)
+    assertContrastingInk(
+        sheetBodyStats, expectsLightInk: expectsSheetLightInk, label: "\(tag) sheetConfirmStyle body"
+    )
+}
+
+/// Insets a capsule or circle bounding rect so all four corners sit strictly
+/// inside its rounded fill (avoiding page-backdrop pixels at the corners).
+private func pillInterior(_ rect: CGRect) -> CGRect {
+    let inset = min(rect.width, rect.height) * 0.24
+    return rect.insetBy(dx: inset, dy: inset)
+}
+
+private func assertContrastingInk(
+    _ stats: AccentRenderedPixels.RegionStats, expectsLightInk: Bool, label: String
+) {
+    if expectsLightInk {
+        #expect(stats.maxSum > 600, "\(label) expected white ink on dark fill, got \(stats)")
+        #expect(stats.minSum > 60, "\(label) drew dark ink on dark fill, got \(stats)")
+    } else {
+        #expect(stats.minSum < 120, "\(label) expected black ink on light fill, got \(stats)")
+    }
+}
+
+@MainActor
+private func hostAndSnapshot(
+    _ rootView: some View,
+    in scene: UIWindowScene,
+    windowTint: Color,
+    previousKeyWindow: UIWindow?,
+    measureNav: (UIWindow) throws -> CGRect
+) async throws -> (pixels: AccentRenderedPixels, navFrame: CGRect) {
+    let controller = UIHostingController(rootView: rootView)
+    let window = UIWindow(windowScene: scene)
+    window.tintColor = UIColor(windowTint)
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    defer {
+        window.isHidden = true
+        previousKeyWindow?.makeKey()
+    }
+    window.layoutIfNeeded()
+    for _ in 0 ..< 4 { await Task.yield() }
+    try await Task.sleep(for: .milliseconds(80))
+    window.layoutIfNeeded()
+    let navFrame = try measureNav(window)
+    let pixels = try snapshotWindowPixels(window, scale: 2)
+    return (pixels, navFrame)
 }
 
 private struct HostedChromeProbeView: View {
@@ -1232,6 +1462,44 @@ private extension AccentRenderedPixels {
             }
         }
         return RegionStats(minSum: minSum, maxSum: maxSum, maxRedMinusBlue: maxRedMinusBlue)
+    }
+
+    /// Bounding box (in points) of pixels in `rect` whose RGB sits close to `fill`.
+    /// Liquid Glass prominent platters blend slightly with the backdrop, so a 45-unit
+    /// per-channel tolerance matches the tinted pill while rejecting the neutral bar
+    /// and any lighter lifted `accentInk` (e.g. #FF7A70 vs #821019 differs by >100).
+    func filledPillBounds(in rect: CGRect, matching fill: [UInt8], scale: CGFloat) -> CGRect? {
+        let minX = max(0, Int((rect.minX * scale).rounded(.down)))
+        let maxX = min(width - 1, Int((rect.maxX * scale).rounded(.up)))
+        let minY = max(0, Int((rect.minY * scale).rounded(.down)))
+        let maxY = min(height - 1, Int((rect.maxY * scale).rounded(.up)))
+        guard minX <= maxX, minY <= maxY else { return nil }
+        var left = Int.max
+        var right = Int.min
+        var top = Int.max
+        var bottom = Int.min
+        var count = 0
+        for y in minY ... maxY {
+            for x in minX ... maxX {
+                let rgba = pixel(x: x, y: y)
+                if abs(Int(rgba[0]) - Int(fill[0])) <= 45,
+                   abs(Int(rgba[1]) - Int(fill[1])) <= 45,
+                   abs(Int(rgba[2]) - Int(fill[2])) <= 45 {
+                    left = min(left, x)
+                    right = max(right, x)
+                    top = min(top, y)
+                    bottom = max(bottom, y)
+                    count += 1
+                }
+            }
+        }
+        guard count >= 100 else { return nil }
+        return CGRect(
+            x: CGFloat(left) / scale,
+            y: CGFloat(top) / scale,
+            width: CGFloat(right - left + 1) / scale,
+            height: CGFloat(bottom - top + 1) / scale
+        )
     }
 }
 #endif

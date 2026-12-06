@@ -73,9 +73,8 @@ struct SprintDoneSheet: View {
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.accentProminent)
                     .controlSize(.large)
-                    .accentFill()
 
                     Button { dismiss() } label: {
                         Text("Back to Writing")

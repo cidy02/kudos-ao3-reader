@@ -173,7 +173,7 @@ private struct UpdateSourceCard: View {
             Button(actionTitle) { action?() }
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.accentProminent)
                 .controlSize(.large)
                 .disabled(action == nil)
         }
