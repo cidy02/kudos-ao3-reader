@@ -84,11 +84,9 @@ struct T609ConcealedBulkTests {
             works: [explicit, general], preservedIDs: [explicit.id], gate: gate, hideMature: true, mode: mode
         )
         #expect(facts.population.uncovered.map(\.id) == [general.id])
+        #expect(facts.population.showsReadingTime == (mode == .hide))
         #expect(facts.preservedIDs.isEmpty)
-        let line = ReadingQueueFacts.headerDetail(
-            for: facts.population.counted, offlineCount: facts.preservedIDs.count,
-            showsReadingTime: facts.population.showsReadingTime
-        )
+        let line = facts.population.headerDetail(offlineCount: facts.preservedIDs.count)
         let expected = mode == .hide ? ReadingQueueFacts.headerDetail(for: [general], offlineCount: 0) : "2 works"
         #expect(line == expected)
     }
