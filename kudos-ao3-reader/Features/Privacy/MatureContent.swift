@@ -323,6 +323,14 @@ final class PrivacyGate {
         }
     }
 
+    /// Reveals a single deleted/historical work row without revealing other mature works.
+    func reveal(workID: UUID) {
+        authenticate {
+            self.revealedIDs.insert(workID)
+            Log.privacy.info("Revealed a mature work for this session")
+        }
+    }
+
     /// Shows or re-hides every sensitive work for the session.
     func toggleRevealAll() {
         if revealAll {
