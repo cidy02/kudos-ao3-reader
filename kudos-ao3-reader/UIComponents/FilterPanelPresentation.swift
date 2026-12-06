@@ -218,10 +218,9 @@ struct FilterPanelChrome: ViewModifier {
         let apply = Button(action: actions.apply) {
             Image(systemName: "checkmark")
                 .font(.body.weight(.semibold))
-                .prominentLabel()
                 .frame(minWidth: 44, minHeight: 44)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.accentProminent)
         .buttonBorderShape(.circle)
         .accessibilityLabel("Apply Filters")
         .disabled(!actions.canApply)

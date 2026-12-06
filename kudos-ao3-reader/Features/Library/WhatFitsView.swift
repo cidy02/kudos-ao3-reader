@@ -228,9 +228,7 @@ struct WhatFitsView: View {
                         Haptics.selection()
                         selectedBucket = next.bucket
                     }
-                    .buttonStyle(.borderedProminent)
-                    .accentFill()
-                    .prominentLabel()
+                    .buttonStyle(.accentProminent)
                 }
             }
         }

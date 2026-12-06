@@ -415,8 +415,7 @@ struct ReaderSearchView: View {
                 Button(ReaderSearchCopy.showWholeWorkActionTitle) {
                     scope = .wholeWork
                 }
-                .buttonStyle(.borderedProminent)
-                .accentFill()
+                .buttonStyle(.accentProminent)
             }
         } else {
             List {
