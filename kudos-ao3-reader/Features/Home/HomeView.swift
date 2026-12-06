@@ -35,9 +35,10 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @Environment(MailSubscriptionDriver.self) private var mailDriver
     #endif
 
-    /// What the Subscriptions screen's Waiting tab shows, newest first: mail while it
-    /// is connected, otherwise the scan's, plus any followed tag flagged Show on Home.
-    /// Hide mode's omissions as in Waiting.
+    /// What the Subscriptions screen's Waiting tab considers: mail while it is
+    /// connected, otherwise the scan's, plus any followed tag flagged Show on Home.
+    /// Returned unfiltered so `subscriptionsSection` indexes adult ratings across
+    /// every update of a work before Hide mode omits rows.
     private var recentSubscriptionUpdates: [SubscriptionUpdate] {
         var updates = subscriptionScan.updates
         #if os(iOS)
@@ -45,10 +46,25 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         #endif
         updates += followedTagUpdates.visibleUpdates(for: followedTags, homeOnly: true)
         return updates
-            .filter {
-                !gate.isHidden(remoteID: Int(clamping: $0.workID), rating: $0.rating, enabled: hideMature, mode: matureMode)
-            }
-            .sorted { $0.at > $1.at }
+    }
+
+    /// Filters Home's subscription update candidates through Waiting's shared privacy rule
+    /// (per-row, cross-row same-work, and saved-copy ratings), returning sorted rows and
+    /// the work-level adult map each `WaitingRow` needs for Blur mode and navigation.
+    static func visibleSubscriptionUpdates(
+        from candidates: [SubscriptionUpdate],
+        library: [Int: SubscriptionLibraryFacts],
+        gate: PrivacyGate,
+        enabled: Bool,
+        mode: MaturePrivacyMode
+    ) -> (updates: [SubscriptionUpdate], adultRatingsByWork: [UInt64: String]) {
+        WaitingListView.visibleUpdates(
+            from: candidates,
+            library: library,
+            gate: gate,
+            enabled: enabled,
+            mode: mode
+        )
     }
 
     /// New Chapters and Subscriptions dividers: under the 2×2 (79, as before), or at the
@@ -1096,17 +1112,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         // now" — when Kudos knows what changed, the newest updates in Waiting's own rows.
         let candidates = recentSubscriptionUpdates
         let libraryFacts = SubscriptionLibraryFacts.index(
-            works, ids: Set(candidates.compactMap { $0.pinsTheWork ? Int(exactly: $0.workID) : nil })
+            works, ids: Set(candidates.compactMap(WaitingListView.libraryID))
         )
-        // A row shows its saved copy's symbols, so Hide judges it by that copy's rating too.
-        let updates = candidates.filter { update in
-            let facts = update.pinsTheWork ? Int(exactly: update.workID).flatMap { libraryFacts[$0] } : nil
-            return !gate.isHidden(
-                remoteID: Int(clamping: update.workID),
-                rating: WaitingRow.privacyRating(update, library: facts),
-                enabled: hideMature, mode: matureMode
-            )
-        }
+        let visible = Self.visibleSubscriptionUpdates(
+            from: candidates, library: libraryFacts, gate: gate, enabled: hideMature, mode: matureMode
+        )
+        let updates = visible.updates
+        let adultRatings = visible.adultRatingsByWork
         let updateRows = Array(updates.prefix(limit))
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -1139,8 +1151,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                             position: index + 1,
                             showsPosition: false,
                             // The saved copy speaks only for a work AO3 pinned.
-                            library: update.pinsTheWork ? Int(exactly: update.workID).flatMap { libraryFacts[$0] } : nil,
-                            opensSubscriptionsForUnroutableUpdates: true
+                            library: WaitingListView.libraryID(update).flatMap { libraryFacts[$0] },
+                            opensSubscriptionsForUnroutableUpdates: true,
+                            adultRatingsByWork: adultRatings
                         )
                         .padding(.horizontal, 16)
                     }
