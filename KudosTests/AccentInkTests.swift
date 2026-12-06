@@ -1107,8 +1107,8 @@ private func assertHostedBarChrome(for theme: ReaderTheme) async throws {
     #expect(tabBar.traitCollection.userInterfaceStyle == expectedStyle, "\(theme) tabBar scheme")
 
     let snapshot = try snapshotWindowPixels(window, scale: 2)
-    let barControls = leafControls(in: navBar, window: window)
-    #expect(barControls.count == 3, "\(theme) expected Filter, +, More controls; got \(barControls.count)")
+    let barControls = topBarLeafControls(in: window)
+    #expect(barControls.count == 3, "\(theme) expected Filter, +, More controls; got \(barControls)")
     for (index, rect) in barControls.enumerated() {
         let stats = snapshot.regionStats(in: rect.insetBy(dx: rect.width * 0.18, dy: rect.height * 0.18), scale: 2)
         if theme.isDarkFamily {
@@ -1155,22 +1155,23 @@ private func firstView<T: UIView>(of type: T.Type, in root: UIView) -> T? {
     return nil
 }
 
-private func leafControls(in root: UIView, window: UIWindow) -> [CGRect] {
-    var results: [CGRect] = []
-    func walk(_ view: UIView) {
-        guard !view.isHidden, view.alpha > 0.01 else { return }
-        let childControls = view.subviews.filter { $0 is UIControl && !$0.isHidden && $0.alpha > 0.01 }
-        if view is UIControl, childControls.isEmpty {
-            let rect = view.convert(view.bounds, to: window)
-            if rect.width >= 20, rect.height >= 20, rect.intersects(window.bounds) {
-                results.append(rect)
-            }
-            return
+private func topBarLeafControls(in window: UIWindow) -> [CGRect] {
+    func collect(_ view: UIView) -> [CGRect] {
+        guard !view.isHidden, view.alpha > 0.01 else { return [] }
+        let descendants = view.subviews.flatMap(collect)
+        if !descendants.isEmpty {
+            return descendants
         }
-        for child in view.subviews { walk(child) }
+        guard view is UIControl else { return [] }
+        let rect = view.convert(view.bounds, to: window)
+        guard rect.width >= 18, rect.height >= 18,
+              rect.minY >= 0, rect.maxY < 160,
+              rect.intersects(window.bounds) else {
+            return []
+        }
+        return [rect]
     }
-    walk(root)
-    return results.sorted { $0.minX < $1.minX }
+    return collect(window).sorted { $0.minX < $1.minX }
 }
 
 @MainActor
