@@ -249,6 +249,35 @@ extension ReaderPhoneChromeTests {
         }
     }
 
+    /// T-645 (owner 2026-12-05, "still not fan menu"): More opens the custom fan, its pills and round
+    /// actions in the reader's own window, not a system menu. Reverting the reader to `ReaderFanMenu`'s
+    /// native menu, dropping a pill or a round action, or a pill that no longer runs its action fails this.
+    @Test func theHostedReaderMoreOpensTheFanAndItsRowsRunTheirActions() async throws {
+        try await Self.withHeldReader { host, book, _ in
+            guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
+            book.goToFirstChapterEndForDebug()
+            book.setChromeHidden(false)
+            let closed = try await host.read(until: "More", attempts: 12)
+            try #require(closed.accessibility.contains("More"))
+            #expect(!closed.accessibility.contains("Work Details"))
+
+            let opened = try await host.activate("More")
+            try #require(opened)
+            let fan = try await host.read(until: "Work Details", attempts: 12)
+            for row in ["Find in Work", "Themes & Settings", "Work Details", "Read aloud"] {
+                #expect(fan.accessibility.contains(row), "The open fan has no \(row)")
+            }
+            #expect(fan.accessibility.contains { $0.hasPrefix("Contents") })
+            #expect(fan.accessibility.contains { $0.hasSuffix("rotation") })
+            // The button is replaced by the fan, as in Apple Books.
+            #expect(!fan.accessibility.contains("More"))
+
+            let settings = try await host.activate("Themes & Settings")
+            try #require(settings)
+            try await host.waitForSheetDepth(1)
+        }
+    }
+
     @Test func aHostedReloadWithChromeShownKeepsTheCapsuleWithoutExposingItsActions() async throws {
         try await Self.withHeldReader { host, book, file in
             guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }

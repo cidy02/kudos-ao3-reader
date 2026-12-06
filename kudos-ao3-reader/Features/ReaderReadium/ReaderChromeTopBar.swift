@@ -35,12 +35,11 @@ struct ReaderChromeCloseButton: View {
 /// row in that menu, not a separate `Aa`. Work Details, which the old title pill opened, is
 /// a row in it too.
 struct ReaderChromeTopBar: View {
-    /// The menu comes and goes with the chrome; Close also stays up while the book opens.
+    /// Close also stays up while the book opens. The menu is not in this bar: the reader draws
+    /// its fan (`ReaderPhoneFanMenu`) in a layer over the rest of the chrome, at this bar's
+    /// trailing edge, so the open fan and its backdrop sit above the bottom bar too (T-645).
     let closeVisible: Bool
-    let showsActions: Bool
-    let mountsActions: Bool
     let onClose: () -> Void
-    let menu: ReaderFanMenu
 
     /// Where every other page's round bar buttons sit: 16pt from the screen's edge,
     /// their top on the safe area's. The reader's own were 12pt in and 8pt lower, so
@@ -50,17 +49,10 @@ struct ReaderChromeTopBar: View {
     static let settingsID = "settings"
 
     var body: some View {
-        // Leading before trailing, so VoiceOver reads Close, then the menu.
         HStack(spacing: 10) {
             ReaderChromeCloseButton(action: onClose)
                 .accessibilityHidden(!closeVisible)
             Spacer(minLength: 0)
-            if mountsActions {
-                menu
-                    // Stays mounted and fades while reading or reloading: removing glass snaps (T-562b).
-                    .opacity(showsActions ? 1 : 0)
-                    .allowsHitTesting(showsActions)
-            }
         }
         // The host layer adds no inset of its own.
         .padding(.horizontal, Self.edgeInset)
