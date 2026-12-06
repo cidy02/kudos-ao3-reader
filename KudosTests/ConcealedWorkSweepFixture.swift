@@ -34,6 +34,8 @@ final class ConcealedWorkSweepFixture {
     let router = AppRouter()
     let auth: AO3AuthService
     let inbox: AO3InboxModel
+    let scanService: SubscriptionScanService
+    let tagUpdateStore: FollowedTagUpdateStore
     let work: SavedWork
     let publicWork = SavedWork(title: "Work being added", author: "Public author")
     let remote: AO3WorkSummary
@@ -60,7 +62,8 @@ final class ConcealedWorkSweepFixture {
     }()
 
     init(screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode = .obscure,
-         reportedDownloadFraction: Double = 0.5) throws {
+         reportedDownloadFraction: Double = 0.5,
+         scanUpdates: [SubscriptionUpdate]? = nil) throws {
         self.reportedDownloadFraction = reportedDownloadFraction
         let schema = Schema([
             SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
@@ -105,6 +108,19 @@ final class ConcealedWorkSweepFixture {
 
         auth = Self.makeAuth()
         inbox = try Self.makeInbox(screen: screen, summary: summary)
+        let scanStore = SubscriptionScanStore(directoryURL: directory, authenticationScope: "fixture")
+        let seededUpdates = scanUpdates ?? (
+            screen == .homeSubscriptionsPreview
+                ? [Self.makeUpdate(for: summary)]
+                : []
+        )
+        if !seededUpdates.isEmpty {
+            var scanFile = SubscriptionScanFile.empty(scope: "fixture")
+            scanFile.updates = seededUpdates
+            try scanStore.save(scanFile)
+        }
+        scanService = SubscriptionScanService(store: scanStore)
+        tagUpdateStore = FollowedTagUpdateStore(directory: nil)
         defaults.set(true, forKey: "hideMatureContent")
         defaults.set(mode.rawValue, forKey: "matureContentMode")
         if screen == .library {
@@ -367,8 +383,8 @@ final class ConcealedWorkSweepFixture {
             .environment(downloads)
             .environment(ActionToastCenter())
             .environment(ReaderSpeechController())
-            .environment(SubscriptionScanService(store: .init(directoryURL: directory, authenticationScope: "fixture")))
-            .environment(FollowedTagUpdateStore(directory: nil))
+            .environment(scanService)
+            .environment(tagUpdateStore)
             .environment(MailSubscriptionDriver(
                 credentialsVault: KeychainMailCredentialsVault(service: defaultsName),
                 store: FileSubscriptionUpdateStore(directoryURL: directory)
@@ -431,6 +447,10 @@ final class ConcealedWorkSweepFixture {
     }
 
     var update: SubscriptionUpdate {
+        Self.makeUpdate(for: remote)
+    }
+
+    private static func makeUpdate(for remote: AO3WorkSummary) -> SubscriptionUpdate {
         .init(
             uid: 1, workID: UInt64(remote.id), chapterID: UInt64(remote.id + 1), chapterNumber: 1,
             isNewWork: false, isContested: false, isAnchoredToWork: true,

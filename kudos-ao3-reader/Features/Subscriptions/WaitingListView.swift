@@ -768,12 +768,9 @@ struct WaitingRow: View {
                 case let .tag(tag): rowLink(to: tag)
                 }
             } else if opensSubscriptionsForUnroutableUpdates {
-                NavigationLink {
-                    SubscriptionsView()
-                } label: {
-                    rowContent.contentShape(Rectangle())
-                }
-                .accessibilityAddTraits(.isButton)
+                // Value link (not destination-based): keeps Subscriptions on Home's NavigationPath
+                // when a row opened from Subscriptions appends its own value destination.
+                rowLink(to: SubscriptionsRoute(tab: .waiting))
             } else {
                 rowContent
             }

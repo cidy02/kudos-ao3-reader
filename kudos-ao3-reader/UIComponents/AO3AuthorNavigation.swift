@@ -262,6 +262,7 @@ struct AO3AuthorBylineView: View {
 
 private struct AO3AuthorNavigationModifier: ViewModifier {
     @Environment(AppRouter.self) private var router
+    @Environment(FollowedTagUpdateStore.self) private var followedTagUpdates: FollowedTagUpdateStore?
     @Binding var path: NavigationPath
     let tab: AppTab
 
@@ -271,6 +272,9 @@ private struct AO3AuthorNavigationModifier: ViewModifier {
             .navigationDestination(for: AO3TagWorksRequest.self) { request in
                 TagWorksView(request: request)
             }
+            // Registered once per root stack so Home → Subscriptions does not register
+            // `WaitingRow.TagDestination` twice on the same stack.
+            .waitingTagUpdateNavigation { followedTagUpdates?.markSeen(tagID: $0) }
             // Registered here for the same reason as the two above: every root stack
             // gets it once. Comments specifically MUST be path-based rather than a
             // destination-based link, or the author push below discards it — see

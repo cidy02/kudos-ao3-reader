@@ -116,13 +116,6 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     @State private var sectionCache: [HomeSectionKind: [SavedWork]] = [:]
     @State private var hasSectionCache = false
 
-    /// Route marker so the Subscriptions header can push the full AO3 list.
-    private struct SubscriptionsRoute: Hashable {
-        /// The tab the rows on Home were showing: updates → Waiting, followed works → Following.
-        var tab: SubscriptionsView.Tab = .waiting
-        var kind: SubscriptionsView.FollowingKind = .works
-    }
-
     init(initiallySelecting: Bool = false) {
         _isSelecting = State(initialValue: initiallySelecting)
     }
@@ -367,7 +360,6 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: SubscriptionsRoute.self) { route in
                     SubscriptionsView(initialTab: route.tab, initialKind: route.kind)
                 }
-                .waitingTagUpdateNavigation { followedTagUpdates.markSeen(tagID: $0) }
                 .navigationDestination(for: AllReadingQueuesDestination.self) { destination in
                     // Chevron passes nil → stack grid (owns its own New Queue sheet).
                     // A specific queue id opens the Safari-style browser.

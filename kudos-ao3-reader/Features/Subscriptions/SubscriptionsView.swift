@@ -1,6 +1,14 @@
 import SwiftData
 import SwiftUI
 
+/// Value route for pushing `SubscriptionsView` inside a path-backed `NavigationStack`
+/// (Home's section header, See All, and unroutable-update row fallback).
+struct SubscriptionsRoute: Hashable {
+    /// The tab the rows on Home were showing: updates → Waiting, followed works → Following.
+    var tab: SubscriptionsView.Tab = .waiting
+    var kind: SubscriptionsView.FollowingKind = .works
+}
+
 /// One destination for subscription updates, followed works, and cleanup (boards
 /// Subs-Main, Subs-MainMail, Subs-Works): Waiting · Following · Tidy up, and under
 /// Following the kind of follow — works, series, authors or tags.
@@ -260,43 +268,10 @@ struct SubscriptionsView: View {
         #endif
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        // The app's one "…" order (pass2-1, T-284): Mature first.
-                        if hideMature {
-                            MatureRevealToggle()
-                        }
-                        if !visibleTagUpdates.isEmpty {
-                            Button {
-                                tagUpdates.markAllSeen()
-                            } label: {
-                                Label("Mark Tag Updates Seen", systemImage: "checkmark.circle")
-                            }
-                        }
-                        NavigationLink {
-                            SubscriptionsSourcesView()
-                        } label: {
-                            Label("Update sources", systemImage: "antenna.radiowaves.left.and.right")
-                        }
-                        NavigationLink {
-                            newToYouDestination
-                        } label: {
-                            Label("New to you", systemImage: "sparkles")
-                        }
-                        NavigationLink {
-                            AO3AccountWorksList(kind: .subscriptions)
-                        } label: {
-                            Label("All AO3 subscriptions", systemImage: "list.bullet")
-                        }
-                        if auth.isLoggedIn, let url = Self.managementURL(username: auth.username) {
-                            Button {
-                                router.open(url)
-                            } label: {
-                                Label("Manage on AO3", systemImage: "safari")
-                            }
-                        }
-                    } label: {
-                        Label("More", systemImage: "ellipsis.circle")
-                    }
+                    ToolbarMenu(
+                        items: moreMenuItems,
+                        label: Label("More", systemImage: "ellipsis.circle")
+                    )
                 }
             }
             .onAppear {
@@ -354,7 +329,6 @@ struct SubscriptionsView: View {
                 guard wantsFollowedLists, auth.isLoggedIn, listsLoadedFor != followedListsSession else { return }
                 await loadFollowedLists()
             }
-            .waitingTagUpdateNavigation { tagUpdates.markSeen(tagID: $0) }
             .sheet(isPresented: $showingLogin) { AO3LoginView() }
             .alert(
                 "AO3",
@@ -367,6 +341,43 @@ struct SubscriptionsView: View {
             } message: {
                 Text(listsMoreError ?? "")
             }
+    }
+
+    @ViewBuilder
+    private var moreMenuItems: some View {
+        // The app's one "…" order (pass2-1, T-284): Mature first.
+        if hideMature {
+            MatureRevealToggle()
+        }
+        if !visibleTagUpdates.isEmpty {
+            Button {
+                tagUpdates.markAllSeen()
+            } label: {
+                Label("Mark Tag Updates Seen", systemImage: "checkmark.circle")
+            }
+        }
+        NavigationLink {
+            SubscriptionsSourcesView()
+        } label: {
+            Label("Update sources", systemImage: "antenna.radiowaves.left.and.right")
+        }
+        NavigationLink {
+            newToYouDestination
+        } label: {
+            Label("New to you", systemImage: "sparkles")
+        }
+        NavigationLink {
+            AO3AccountWorksList(kind: .subscriptions)
+        } label: {
+            Label("All AO3 subscriptions", systemImage: "list.bullet")
+        }
+        if auth.isLoggedIn, let url = Self.managementURL(username: auth.username) {
+            Button {
+                router.open(url)
+            } label: {
+                Label("Manage on AO3", systemImage: "safari")
+            }
+        }
     }
 
     @ViewBuilder
