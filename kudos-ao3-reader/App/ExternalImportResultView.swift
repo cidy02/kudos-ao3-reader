@@ -83,17 +83,17 @@ struct ExternalImportResultView: View {
     @ViewBuilder
     private func actions(_ work: SavedWork?) -> some View {
         Button(action: onDone) {
-            Text("Done").frame(maxWidth: .infinity, minHeight: 44)
+            Text("Done").foregroundStyle(.primaryInk).frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
+        .tint(.secondary) // neutral grey, not the accent (States-Feedback board)
         if let work, !concealed(work) {
             Button {
                 readNow(work)
             } label: {
                 Text("Read Now").frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(.borderedProminent)
-            .accentFill()
+            .buttonStyle(.accentProminent)
         }
     }
 
