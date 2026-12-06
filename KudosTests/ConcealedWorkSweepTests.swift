@@ -397,7 +397,8 @@ struct ConcealedWorkSweepTests {
     }
 
     #if DEBUG
-    @Test(arguments: [ConcealedWorkSweepScreen.library, .home, .newChapters])
+    // `.favorites` is a Library shelf list (`LibrarySectionListView`), whose select mode lost its bottom bar for this menu (T-632).
+    @Test(arguments: [ConcealedWorkSweepScreen.library, .home, .newChapters, .favorites])
     func localSelectToolbarPresentsEveryActionAndClosesExportOnRelock(
         _ screen: ConcealedWorkSweepScreen
     ) async throws {
@@ -408,11 +409,17 @@ struct ConcealedWorkSweepTests {
         fixture.publicWork.chapters = "2/3"
         fixture.publicWork.knownChapterCount = 1
         try addPublicLibraryWork(to: fixture)
+        if screen == .favorites {
+            fixture.work.isFavorite = true
+            fixture.publicWork.isFavorite = true
+            try fixture.container.mainContext.save()
+        }
         fixture.reveal()
 
         let page: AnyView = switch screen {
         case .library: AnyView(LibraryView())
         case .home: AnyView(HomeView())
+        case .favorites: AnyView(NavigationStack { LibrarySectionListView(kind: .favorites) })
         default: AnyView(NavigationStack(path: .constant([true])) {
             Text("Home Dashboard")
                 .navigationTitle("Home Dashboard")
