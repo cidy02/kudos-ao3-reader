@@ -363,7 +363,9 @@ struct ConcealedWorkSweepTests {
         #expect(!relocked.contains(sample))
     }
 
-    @Test(arguments: [LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags])
+    @Test(arguments: [
+        LibraryFilterFacet.fandoms, .characters, .relationships, .additionalTags, .excludeTags, .authors
+    ])
     func libraryFiltersHideCoveredOptionsAndDropSelections(_ facet: LibraryFilterFacet) async throws {
         let screen = ConcealedWorkSweepScreen.libraryFilters
         let fixture = try ConcealedWorkSweepFixture(screen: screen)
@@ -391,6 +393,624 @@ struct ConcealedWorkSweepTests {
         try await resetLibraryFilterHost(fixture: fixture, picker: picker, host: host)
     }
 
+    @Test func authorsRowOpensOnlyUncoveredAuthorsAcrossRelockAndReveal() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryFilters)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        fixture.router.panel = .libraryFilters
+        let host = try SweepWindow(root: fixture.root(for: .libraryFilters))
+        defer { host.close() }
+
+        try await host.waitForSheetDepth(1)
+        let opened = try await host.activate("Authors, Add")
+        try #require(opened)
+        try await host.waitForSheetDepth(2)
+        let author = ConcealedWorkSweepFixture.author
+        let publicAuthor = fixture.publicWork.author
+        let covered = try await host.read(until: publicAuthor, attempts: 8, minimumSheetDepth: 2)
+        #expect(covered.contains(publicAuthor))
+        #expect(!covered.contains(author))
+
+        fixture.reveal()
+        let choseAuthor = try await host.activate(author)
+        try #require(choseAuthor)
+        let selected = try await host.read(until: author, attempts: 8, minimumSheetDepth: 2)
+        #expect(selected.traits[author]?.contains(.selected) == true)
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: publicAuthor, attempts: 8, minimumSheetDepth: 2)
+        #expect(!relocked.contains(author))
+        let closed = try await host.activate("Done")
+        try #require(closed)
+        try await host.waitForSheetDepth(1)
+        let cleared = try await host.read(until: "Authors, Add", attempts: 8)
+        #expect(cleared.accessibility.contains("Authors, Add"))
+        #expect(!cleared.contains(author))
+
+        fixture.reveal()
+        let reopened = try await host.activate("Authors, Add")
+        try #require(reopened)
+        let restored = try await host.read(until: author, attempts: 12, minimumSheetDepth: 2)
+        #expect(restored.contains(author))
+        #expect(restored.traits[author]?.contains(.selected) == false)
+    }
+
+    @Test func ratingControlClearsCoveredOptionSummaryAndChipAcrossRelock() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryFilters)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        fixture.router.panel = .libraryFilters
+        let host = try SweepWindow(root: fixture.root(for: .libraryFilters))
+        defer { host.close() }
+
+        try await host.waitForSheetDepth(1)
+        let opened = try await host.activate("Rating, Any")
+        try #require(opened)
+        let general = AO3SearchFilters.Rating.general.title
+        let explicit = AO3SearchFilters.Rating.explicit.title
+        let covered = try await host.read(until: general, attempts: 8)
+        try #require(covered.values[general] != nil)
+        #expect(!covered.contains(explicit))
+
+        fixture.reveal()
+        let revealed = try await host.read(until: explicit, attempts: 8)
+        let off = try #require(revealed.values[explicit])
+        let choseGeneral = try await host.activate(general)
+        let choseExplicit = try await host.activate(explicit)
+        try #require(choseGeneral && choseExplicit)
+        let chosen = try await host.read(until: explicit, attempts: 4)
+        #expect(chosen.values[explicit] != nil && chosen.values[explicit] != off)
+        let closed = try await host.activate("Done")
+        try #require(closed)
+        let selected = try await host.read(until: "Rating, General, Explicit", alsoContaining: "Clear All", attempts: 12)
+        #expect(selected.accessibility.contains("Rating, General, Explicit"))
+        #expect(selected.buttons[explicit] != nil)
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: "Rating, General", attempts: 8)
+        #expect(relocked.accessibility.contains("Rating, General"))
+        #expect(relocked.buttons[general] != nil)
+        #expect(!relocked.contains(explicit))
+        let reopened = try await host.activate("Rating, General")
+        try #require(reopened)
+        let lockedOptions = try await host.read(until: general, attempts: 8)
+        #expect(!lockedOptions.contains(explicit))
+
+        fixture.reveal()
+        let revealedAgain = try await host.read(until: explicit, attempts: 8)
+        #expect(revealedAgain.values[explicit] == off)
+        let returned = try await host.activate("Done")
+        try #require(returned)
+        let stillPruned = try await host.read(until: "Rating, General", attempts: 8)
+        #expect(stillPruned.accessibility.contains("Rating, General"))
+        #expect(stillPruned.buttons[explicit] == nil)
+    }
+
+    @Test func ratingRowUsesSafeSelectionEvenBeforeTheHostPrunes() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryFilters)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        var draft = LibraryFilters()
+        draft.ratings = [.general, .explicit]
+        fixture.reveal()
+        let panel = LibraryFilterPanel(
+            filters: .constant(draft), works: [fixture.work, fixture.publicWork], userTagNames: []
+        )
+        let host = try SweepWindow(root: fixture.root(hosting: panel))
+        defer { host.close() }
+        let open = try await host.read(until: "Rating, General, Explicit", attempts: 8)
+        try #require(open.accessibility.contains("Rating, General, Explicit"))
+        fixture.gate.handleScenePhase(.background)
+        let locked = try await host.read(until: "Show 1 Work", alsoContaining: "Rating, General", attempts: 8)
+        #expect(locked.accessibility.contains("Rating, General"))
+        #expect(!locked.contains("Explicit"))
+    }
+
+    private func addPublicLibraryWork(to fixture: ConcealedWorkSweepFixture) throws {
+        fixture.publicWork.rating = "General Audiences"
+        fixture.publicWork.isSaved = true
+        fixture.publicWork.hasEPUB = false
+        fixture.container.mainContext.insert(fixture.publicWork)
+        try fixture.container.mainContext.save()
+    }
+
+    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+    func libraryPanelLaysOutActualCategoryCards(_ size: DynamicTypeSize) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryFilters)
+        defer { fixture.cleanUp() }
+        let panel = LibraryFilterPanel(filters: .constant(.init()), works: [fixture.work], userTagNames: [])
+            .dynamicTypeSize(size)
+        // iPhone 17 Pro's form is narrower than three dense cards, so the panel correctly
+        // wraps to two. A wide window is the width where categoryColumnCount asks for three.
+        let host = try SweepWindow(
+            root: fixture.root(hosting: panel),
+            size: CGSize(width: 1100, height: 1500)
+        )
+        defer { host.close() }
+        try #require(host.bounds.width >= 1100, "The hosted window stayed \(host.bounds.width) pt wide")
+
+        let titles = ["F/F, not set", "F/M, not set", "Gen, not set"]
+        let frames = try await host.frames(of: titles)
+        let first = try #require(frames[titles[0]])
+        let second = try #require(frames[titles[1]])
+        let third = try #require(frames[titles[2]])
+        if size.isAccessibilitySize {
+            #expect(abs(first.midX - second.midX) < 2)
+            #expect(abs(second.midX - third.midX) < 2)
+            #expect(first.midY < second.midY && second.midY < third.midY)
+        } else {
+            #expect(abs(first.midY - second.midY) < 2)
+            #expect(abs(second.midY - third.midY) < 2)
+            #expect(first.midX < second.midX && second.midX < third.midX)
+        }
+    }
+
+    @Test func fandomIndexKeepsCategoryTotalsInFiltersAndAllCountOnFamily() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        let fandoms = [
+            AO3Fandom(name: "Doctor Who (1963)", workCount: 4_000),
+            AO3Fandom(name: "Doctor Who (2005)", workCount: 12_000),
+            AO3Fandom(name: "Star Trek", workCount: 30_000)
+        ]
+        let index = NavigationStack {
+            FandomListView(category: .init(name: "TV Shows", fandoms: []), preloadedFandoms: fandoms) { _, _ in }
+        }
+        let host = try SweepWindow(root: fixture.root(hosting: index))
+        defer { host.close() }
+        let loaded = try await host.read(until: "All 2", alsoContaining: "Doctor Who", attempts: 16)
+        try #require(loaded.contains("All 2") && loaded.contains("Doctor Who"))
+        let families = FandomFamily.grouped(fandoms: fandoms)
+        let category = try #require(FandomSubtitle.text(
+            fandomsCount: families.count, worksCount: families.reduce(0) { $0 + $1.displayedWorkCount }
+        ))
+        #expect(!loaded.contains(category))
+        let opened = try await host.activate("Filter")
+        try #require(opened)
+        let filters = try await host.read(until: category, attempts: 10, minimumSheetDepth: 1)
+        #expect(filters.sheetDepth == 1 && filters.contains(category))
+    }
+
+    #if DEBUG
+    // `.favorites` is a Library shelf list (`LibrarySectionListView`), whose select mode lost its bottom bar for this menu (T-632).
+    @Test(arguments: [ConcealedWorkSweepScreen.library, .home, .newChapters, .favorites])
+    func localSelectToolbarPresentsEveryActionAndClosesExportOnRelock(
+        _ screen: ConcealedWorkSweepScreen
+    ) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .home)
+        defer { fixture.cleanUp() }
+        fixture.work.chapters = "2/3"
+        fixture.work.knownChapterCount = 1
+        fixture.publicWork.chapters = "2/3"
+        fixture.publicWork.knownChapterCount = 1
+        try addPublicLibraryWork(to: fixture)
+        if screen == .favorites {
+            fixture.work.isFavorite = true
+            fixture.publicWork.isFavorite = true
+            try fixture.container.mainContext.save()
+        }
+        fixture.reveal()
+
+        let page: AnyView = switch screen {
+        case .library: AnyView(LibraryView())
+        case .home: AnyView(HomeView())
+        case .favorites: AnyView(NavigationStack { LibrarySectionListView(kind: .favorites) })
+        default: AnyView(NavigationStack(path: .constant([true])) {
+            Text("Home Dashboard")
+                .navigationTitle("Home Dashboard")
+                .navigationDestination(for: Bool.self) { _ in
+                    HomeSectionListView(kind: .recentlyUpdated)
+                }
+        })
+        }
+        let menus = SweepMenuItems()
+        let root = fixture.root(hosting: VStack(spacing: 0) {
+            page.environment(\.observeToolbarMenu) { menus.observe($0) }
+            SweepMenuShelf(menus: menus)
+        })
+        let host = try SweepWindow(root: root)
+        defer { host.close() }
+
+        try await host.press("Select", amongItems: { menus.items(of: "More") }, of: menus)
+        let selectAll = try await host.activate("Select All")
+        try #require(selectAll)
+        let selected = try await host.read(until: "2 Selected", alsoContaining: "Deselect All", attempts: 12)
+        try #require(selected.contains("2 Selected"))
+        let frames = try await host.frames(of: ["Deselect All", "Actions", "Done"], scrolling: false)
+        #expect(host.allInTopBar(frames, expectedCount: 3))
+        #expect(selected.buttons["Done"]?.count == 1)
+        if screen == .newChapters {
+            #expect(selected.buttons["Home Dashboard"] == nil && selected.buttons["Back"] == nil)
+        }
+        // The items of the toolbar's native Actions Menu, as chosen with two works selected.
+        let items = try #require(menus.items(of: "Actions") as? WorkBulkActionItems)
+        let ids = items.presentations.map(\.id)
+        #expect(Set(ids).count == ids.count)
+        #expect(Set(ids) == [.delete, .queue, .collection, .tag, .export])
+        let actions = { menus.items(of: "Actions") }
+
+        try await verifyBulkSheets(in: host, actions: actions, menus: menus)
+
+        // A command that lands while another sheet is up is dropped after a few
+        // turns. It is not polled for and shown once that sheet closes.
+        try await host.press("Add to Queue", amongItems: actions, of: menus)
+        let queueOpen = try await host.read(until: "New Queue…", attempts: 24, minimumSheetDepth: 1)
+        try #require(queueOpen.sheetDepth == 1 && queueOpen.contains("New Queue…"))
+        try #require(items.presentations.first { $0.id == .tag }).perform()
+        try await Task.sleep(for: .milliseconds(200))
+        // Done must close Add to Queue itself, not a Tag sheet that replaced it.
+        let stillQueue = try await host.read(until: "New Queue…", attempts: 4, minimumSheetDepth: 1)
+        try #require(
+            stillQueue.sheetDepth == 1 && stillQueue.contains("New Queue…") && !stillQueue.contains("New tag"),
+            "Add to Queue is no longer the only sheet in front after the Tag request"
+        )
+        let queueClosed = try await host.activate("Done")
+        try #require(queueClosed)
+        try await host.waitForSheetDepth(0)
+        let afterQueue = try await host.read(until: "New tag", attempts: 8)
+        #expect(afterQueue.sheetDepth == 0 && !afterQueue.contains("New tag"))
+
+        try await host.press("Delete", amongItems: actions, of: menus)
+        let confirmation = try await host.read(until: "Delete 2 works?", attempts: 24)
+        #expect(confirmation.contains("Delete 2 works?"))
+        try await host.escape()
+        try await host.waitForSheetDepth(0)
+        #expect(!fixture.work.isPendingDeletion && !fixture.publicWork.isPendingDeletion)
+
+        let export = try #require(items.presentations.first { $0.id == .export })
+        try await host.press("Export EPUBs…", amongItems: actions, of: menus)
+        let exportForm = try await host.read(until: "Export 1 EPUB", attempts: 24, minimumSheetDepth: 1)
+        try #require(exportForm.sheetDepth == 1 && exportForm.contains("Export 1 EPUB"))
+        let prepared: URL?
+        if screen == .library {
+            let started = try await host.activate("Export")
+            try #require(started)
+            let share = try await host.read(until: fixture.work.title, attempts: 24, minimumSheetDepth: 2)
+            try #require(share.sheetDepth >= 2)
+            let file = try preparedExport(for: fixture.work)
+            prepared = try #require(file)
+        } else {
+            prepared = nil
+        }
+
+        fixture.gate.handleScenePhase(.background)
+        try await host.waitForSheetDepth(0)
+        let relocked = try await host.read(until: "1 Selected", attempts: 12)
+        #expect(relocked.contains("1 Selected"))
+        if let prepared { #expect(!FileManager.default.fileExists(atPath: prepared.path)) }
+
+        // Invoke the previously offered menu action after relock, as if it
+        // was already queued on the main thread when the app lost focus.
+        export.perform()
+        let refused = try await host.read(until: "Export Works", attempts: 4)
+        #expect(refused.sheetDepth == 0 && !refused.contains("Export Works"))
+        #expect(!fixture.work.isPendingDeletion)
+
+        // Want to Read from the same pre-relock items: the public work joins,
+        // the relocked one stays out.
+        try #require(!fixture.publicWork.isInSavedForLaterQueue && !fixture.work.isInSavedForLaterQueue)
+        try await host.press("Want to Read", amongItems: { items }, of: menus)
+        for _ in 0..<50 where !fixture.publicWork.isInSavedForLaterQueue {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(fixture.publicWork.isInSavedForLaterQueue)
+        #expect(!fixture.work.isInSavedForLaterQueue)
+    }
+
+    private func verifyBulkSheets(
+        in host: SweepWindow, actions: () -> Any?, menus: SweepMenuItems
+    ) async throws {
+        // These strings are on the sheets, not on the menu items.
+        let titles: [(String, String)] = [
+            ("Add to Queue", "New Queue…"),
+            ("Add to Collection", "New Collection"),
+            ("Tag", "New tag")
+        ]
+        for (item, label) in titles {
+            try await host.press(item, amongItems: actions, of: menus)
+            let presentation = try await host.read(until: label, attempts: 24, minimumSheetDepth: 1)
+            try #require(
+                presentation.sheetDepth == 1 && presentation.contains(label),
+                "\(item) did not present \(label). depth \(presentation.sheetDepth) contains \(presentation.contains(label))"
+            )
+            let closed = try await host.activate("Done")
+            try #require(closed)
+            try await host.waitForSheetDepth(0)
+        }
+    }
+
+    private func preparedExport(for work: SavedWork) throws -> URL? {
+        let manager = FileManager.default
+        let folders = try manager.contentsOfDirectory(at: manager.temporaryDirectory, includingPropertiesForKeys: nil)
+        let filename = WorkEPUBExportSheet.safeFilename(title: work.title, id: work.id)
+        return folders.filter { $0.lastPathComponent.hasPrefix("KudosWorkExport-") }
+            .map { $0.appendingPathComponent(filename) }
+            .first { manager.fileExists(atPath: $0.path) }
+    }
+    #endif
+
+    @Test func capturedBulkTargetsRequireEveryWorkToRemainActionable() throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        fixture.reveal()
+        let selected = [fixture.publicWork, fixture.work]
+        let delete = try #require(WorkBulkActionRequest.capture(.delete, from: selected, gate: fixture.gate, hideMature: true))
+        let export = try #require(WorkBulkActionRequest.capture(.export, from: selected, gate: fixture.gate, hideMature: true))
+        #expect(delete.targets(in: selected, gate: fixture.gate, hideMature: true)?.count == 2)
+        #expect(export.works.map(\.id) == [fixture.work.id])
+        #expect(export.targets(in: [fixture.publicWork], gate: fixture.gate, hideMature: true) == nil)
+        fixture.gate.handleScenePhase(.background)
+        #expect(delete.targets(in: selected, gate: fixture.gate, hideMature: true) == nil)
+        #expect(export.targets(in: selected, gate: fixture.gate, hideMature: true) == nil)
+    }
+
+    /// The fallback fires while the sheet is still dismissing. Accepted: UIKit
+    /// owes the completion, so the request (whose dismissal starts only on the
+    /// handoff's last turn) keeps waiting and is delivered once it comes.
+    /// Refused: the request is dropped once, and releasing that completion
+    /// afterwards does not settle it a second time.
+    /// Revert line (accepted): the fallback's `if accepted, presented?.isBeingDismissed == true`
+    /// branch in `HandoffController.attempt`. Without it the fallback drops Tag.
+    @Test(arguments: zip([3, 0], [true, false]))
+    func bulkSheetHandoffSettlesOnceAroundALeavingSheet(leavesAfterReads: Int, accepts: Bool) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: leavesAfterReads, accepts: accepts)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == (accepts ? [] : [nil]))
+        sheet.host.shown = nil
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [accepts ? sheet.request.id : nil])
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [accepts ? sheet.request.id : nil])
+    }
+
+    /// Revert line: `presented?.isBeingDismissed == true` in that same fallback
+    /// condition. An accepted dismissal that already ended would miss the first look.
+    @Test func bulkSheetHandoffFallbackDeliversWhenAnAcceptedDismissalEndsSilently() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: true)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        sheet.leaving.ended = true
+        sheet.host.shown = nil
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+
+        // The completion UIKit still owes finds the request settled.
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: `self.schedule(Self.recoveryDelay, proceed)`. An accepted
+    /// dismissal still active at the cap needs one last look even without its completion.
+    @Test(arguments: [true, false])
+    func bulkSheetHandoffSettlesAfterAnAcceptedDismissalOutlastsTheCap(endsSilently: Bool) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: true)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values.isEmpty)
+        try #require(sheet.timers.delays.count == 2)
+        #expect(sheet.timers.delays.reduce(0, +) <= 1.25)
+
+        if endsSilently { sheet.host.shown = nil }
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        let expected = [endsSilently ? sheet.request.id : nil]
+        #expect(sheet.outcomes.values == expected)
+        #expect(sheet.timers.delays.count == 2)
+
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == expected)
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: `if window == nil { onDetach?() }` in `HostView.didMoveToWindow`.
+    /// A brief detachment would then let the old completion open after reattachment.
+    @Test func bulkSheetHandoffDropsAnAcceptedCommandWhenTheHostDetaches() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: true)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        let completion = try #require(sheet.leaving.coordinator.completions.first)
+        let handoffView = try #require(sheet.handoff.viewIfLoaded)
+        try #require(handoffView.window === sheet.window)
+        handoffView.removeFromSuperview()
+        try #require(handoffView.window == nil)
+        sheet.host.view.addSubview(handoffView)
+        try #require(handoffView.window === sheet.window)
+        sheet.handoff.offer(sheet.request)
+
+        sheet.host.shown = nil
+        completion(sheet.leaving.coordinator)
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [nil])
+        #expect(sheet.handoff.claims == 0)
+    }
+
+    /// Revert line: `schedule(...)` in `HandoffController.attempt`. An immediate
+    /// main-queue retry in its place drops the request before this dismissal finishes.
+    @Test func bulkSheetHandoffDeliversAfterImmediateRetriesWouldHaveDropped() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: false)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        // More main-queue turns than the old budget of four. The fallback is
+        // held by the test, so the request is still waiting.
+        await turnMainQueue(8)
+        #expect(sheet.outcomes.values.isEmpty)
+        #expect(sheet.handoff.attempts == 1)
+
+        sheet.host.shown = nil
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        await turnMainQueue(2)
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: `guard continuation == token` in `HandoffController.claim`.
+    /// Without it the completion and the fallback each enqueue a look.
+    @Test func bulkSheetHandoffTakesOneContinuationWhenCompletionAndFallbackBothFire() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: false)
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        sheet.host.shown = nil
+        // Both run before either follow-up look, while the request is still current.
+        sheet.leaving.coordinator.completions.forEach { $0(sheet.leaving.coordinator) }
+        sheet.timers.fireAll()
+        #expect(sheet.handoff.claims == 1)
+
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: the completion passed to `animate(alongsideTransition:completion:)`.
+    /// UIKit may return false and still call it. Passing nil delivers nothing here.
+    @Test func bulkSheetHandoffDeliversWhenRefusedRegistrationCompletesLater() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(fixture, leavesAfterReads: 0, accepts: false)
+        defer { sheet.close() }
+        try #require(!sheet.leaving.coordinator.accepts)
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        try #require(sheet.leaving.coordinator.completions.count == 1)
+        await turnMainQueue(8)
+        #expect(sheet.outcomes.values.isEmpty)
+
+        sheet.host.shown = nil
+        sheet.leaving.coordinator.completions[0](sheet.leaving.coordinator)
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [sheet.request.id])
+        #expect(sheet.handoff.claims == 1)
+        #expect(sheet.handoff.attempts == 2)
+    }
+
+    /// Revert line: `static let fallbackDelay: TimeInterval = 1`. A longer delay,
+    /// or one taken from the transition's duration again, fails here: a refused
+    /// dismissal that reports 5 s still gets its fallback at one second, and it drops.
+    @Test(arguments: [0.3, 5.0])
+    func bulkSheetHandoffFallbackFiresAtTheCap(transitionDuration: TimeInterval) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .library)
+        defer { fixture.cleanUp() }
+        try addPublicLibraryWork(to: fixture)
+        let sheet = try openLeavingSheet(
+            fixture, leavesAfterReads: 0, accepts: false, transitionDuration: transitionDuration
+        )
+        defer { sheet.close() }
+
+        sheet.handoff.offer(sheet.request)
+        try await waitUntilDismissalArmed(sheet)
+        #expect(sheet.timers.delays == [1])
+        sheet.timers.fireAll()
+        await turnMainQueue(2)
+        #expect(sheet.outcomes.values == [nil])
+    }
+
+    private func openLeavingSheet(
+        _ fixture: ConcealedWorkSweepFixture, leavesAfterReads: Int, accepts: Bool,
+        transitionDuration: TimeInterval = 0.3
+    ) throws -> LeavingSheet {
+        let request = try #require(
+            WorkBulkActionRequest.capture(.tag, from: [fixture.publicWork], gate: fixture.gate, hideMature: true)
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        let host = SheetHost()
+        window.rootViewController = root
+        window.isHidden = false
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.didMove(toParent: root)
+        let handoff = BulkSheetHandoff.HandoffController()
+        root.view.addSubview(handoff.view)
+        let outcomes = HandoffIDs()
+        handoff.finish = { outcomes.values.append($0?.id) }
+        let timers = HandoffTimers()
+        handoff.schedule = { delay, work in timers.hold(delay, work) }
+        let leaving = LeavingController(
+            leavesAfterReads: leavesAfterReads, accepts: accepts, transitionDuration: transitionDuration
+        )
+        host.shown = leaving
+        return LeavingSheet(
+            window: window, host: host, handoff: handoff, leaving: leaving, request: request,
+            outcomes: outcomes, timers: timers
+        )
+    }
+
+    /// Counted in main-queue turns, not time: each look is one turn, so the
+    /// fallback is scheduled within the handoff's budget or never.
+    private func waitUntilDismissalArmed(_ sheet: LeavingSheet) async throws {
+        for _ in 0...BulkSheetHandoff.HandoffController.turns where sheet.timers.delays.isEmpty {
+            await turnMainQueue(1)
+        }
+        try #require(sheet.timers.delays.count == 1)
+    }
+
+    /// One main-queue turn each, so a handoff that retries immediately has run
+    /// and one waiting on its held fallback has not.
+    private func turnMainQueue(_ times: Int) async {
+        for _ in 0..<times {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+    }
+
     private func exerciseLibraryFilter(
         _ facet: LibraryFilterFacet, fixture: ConcealedWorkSweepFixture,
         picker: SweepLibraryFilterPicker, host: SweepWindow
@@ -401,6 +1021,7 @@ struct ConcealedWorkSweepTests {
         case .characters: ConcealedWorkSweepFixture.character
         case .relationships: ConcealedWorkSweepFixture.relationship
         case .additionalTags, .excludeTags: ConcealedWorkSweepFixture.tag
+        case .authors: ConcealedWorkSweepFixture.author
         case .userTags: "Unused user tag"
         }
 
@@ -754,6 +1375,10 @@ struct SweepSurface {
     var labels: Set<String> = []
     var paint: Set<String> = []
     var buttons: [String: [NSObject]] = [:]
+    var named: [String: [NSObject]] = [:]
+    var customActions: [UIAccessibilityCustomAction] = []
+    var traits: [String: UIAccessibilityTraits] = [:]
+    var values: [String: String] = [:]
     var sheetDepth = 0
 
     var channels: [(String, Set<String>)] {
@@ -888,11 +1513,20 @@ struct SweepSurface {
         let traits = object.axBlock(Selector(("accessibilityTraitsBlock"))) {
             $0.accessibilityTraitsBlock
         }?() ?? object.accessibilityTraits
-        if traits.contains(.button), let title = label ?? attributedLabel?.string, !traits.contains(.notEnabled) {
-            buttons[title, default: []].append(object)
+        if let title = label ?? attributedLabel?.string {
+            named[title, default: []].append(object)
+            self.traits[title, default: []].formUnion(traits)
+            if let spokenValue = value ?? attributedValue?.string { values[title] = spokenValue }
+            if !traits.intersection([.button, .toggleButton]).isEmpty, !traits.contains(.notEnabled) {
+                buttons[title, default: []].append(object)
+            }
         }
-        for action in object.accessibilityCustomActions ?? [] {
+        let blockActions = object.axBlock(Selector(("accessibilityCustomActionsBlock"))) {
+            $0.accessibilityCustomActionsBlock
+        }?() ?? []
+        for action in blockActions.isEmpty ? (object.accessibilityCustomActions ?? []) : blockActions {
             accessibility.insert(action.name)
+            customActions.append(action)
         }
         if let provider = object as? AXCustomContentProvider {
             let content = (provider.accessibilityCustomContentBlock ?? nil)?()
@@ -903,16 +1537,171 @@ struct SweepSurface {
             }
         }
     }
+
+}
+
+/// Native toolbar menus cannot be opened in a hosted window. `ToolbarMenu`
+/// hands the test the items value it builds each Menu from; the test hosts
+/// those items on the page to press.
+@Observable
+final class SweepMenuItems {
+    @ObservationIgnored private var built: [String: Any] = [:]
+    @ObservationIgnored var frame: CGRect?
+    var hosted: AnyView?
+
+    func observe(_ items: Any) {
+        built[items is WorkBulkActionItems ? "Actions" : "More"] = items
+    }
+
+    /// The items of the Menu the screen last built under `title`, or nil before
+    /// the screen has built it.
+    func items(of title: String) -> Any? { built[title] }
+}
+
+/// Lays out the hosted menu items under the screen, in the same environment.
+struct SweepMenuShelf: View {
+    let menus: SweepMenuItems
+
+    var body: some View {
+        if let hosted = menus.hosted {
+            VStack(alignment: .leading, spacing: 0) { hosted }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menus.frame = $0 }
+        }
+    }
+}
+
+/// Ids a handoff settled, in order. A class so the finish closure can record them.
+private final class HandoffIDs {
+    var values: [UUID?] = []
+}
+
+/// Fallbacks a handoff scheduled, held until the test fires them.
+private final class HandoffTimers {
+    private(set) var delays: [TimeInterval] = []
+    private var held: [() -> Void] = []
+    func hold(_ delay: TimeInterval, _ work: @escaping () -> Void) {
+        delays.append(delay)
+        held.append(work)
+    }
+    func fireAll() {
+        let work = held
+        held = []
+        work.forEach { $0() }
+    }
+}
+
+/// A handoff wired to a sheet that can report itself dismissing.
+private struct LeavingSheet {
+    let window: UIWindow
+    let host: SheetHost
+    let handoff: BulkSheetHandoff.HandoffController
+    let leaving: LeavingController
+    let request: WorkBulkActionRequest
+    let outcomes: HandoffIDs
+    let timers: HandoffTimers
+    func close() { window.isHidden = true }
+}
+
+/// Stands in for a sheet's container: reports `shown` as its presented sheet.
+private final class SheetHost: UIViewController {
+    var shown: UIViewController?
+    override var presentedViewController: UIViewController? { shown }
+}
+
+/// A sheet that reports it is being dismissed once `isBeingDismissed` has been
+/// read `leavesAfterReads` times (one read per handoff turn).
+private final class LeavingController: UIViewController {
+    let coordinator: StubTransitionCoordinator
+    /// The dismissal is over (UIKit reports false again), with or without its completion.
+    var ended = false
+    private let leavesAfterReads: Int
+    private var reads = 0
+
+    init(leavesAfterReads: Int, accepts: Bool, transitionDuration: TimeInterval) {
+        self.leavesAfterReads = leavesAfterReads
+        coordinator = StubTransitionCoordinator(accepts: accepts, transitionDuration: transitionDuration)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override var isBeingDismissed: Bool {
+        reads += 1
+        return !ended && reads > leavesAfterReads
+    }
+
+    override var transitionCoordinator: (any UIViewControllerTransitionCoordinator)? { coordinator }
+}
+
+/// Keeps every completion it is given and accepts or refuses registration as told.
+private final class StubTransitionCoordinator: NSObject, UIViewControllerTransitionCoordinator {
+    let accepts: Bool
+    let transitionDuration: TimeInterval
+    var completions: [(any UIViewControllerTransitionCoordinatorContext) -> Void] = []
+
+    init(accepts: Bool, transitionDuration: TimeInterval) {
+        self.accepts = accepts
+        self.transitionDuration = transitionDuration
+    }
+
+    func animate(
+        alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?
+    ) -> Bool {
+        if let completion { completions.append(completion) }
+        return accepts
+    }
+
+    func animateAlongsideTransition(
+        in view: UIView?,
+        animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?
+    ) -> Bool { false }
+
+    func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    var isAnimated: Bool { true }
+    var presentationStyle: UIModalPresentationStyle { .pageSheet }
+    var initiallyInteractive: Bool { false }
+    var isInterruptible: Bool { false }
+    var isInteractive: Bool { false }
+    var isCancelled: Bool { false }
+    var percentComplete: CGFloat { 0 }
+    var completionVelocity: CGFloat { 1 }
+    var completionCurve: UIView.AnimationCurve { .easeInOut }
+    var containerView: UIView { UIView() }
+    var targetTransform: CGAffineTransform { .identity }
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+}
+
+/// Keeps a hosted window at the size a test asked for. A scene window otherwise
+/// snaps back to the simulator's screen, which hides a wide layout.
+final class SweepHostWindow: UIWindow {
+    var lockedSize: CGSize?
+
+    override var frame: CGRect {
+        get { super.frame }
+        set {
+            guard let lockedSize else {
+                super.frame = newValue
+                return
+            }
+            super.frame = CGRect(origin: newValue.origin, size: lockedSize)
+        }
+    }
 }
 
 @MainActor
 final class SweepWindow {
-    let window: UIWindow
+    let window: SweepHostWindow
     private weak var previousKeyWindow: UIWindow?
     private let animationsWereEnabled: Bool
     private let accessibilityAutomation: SweepAccessibilityAutomation
 
-    init(root: AnyView) throws {
+    var bounds: CGRect { window.bounds }
+
+    init(root: AnyView, size: CGSize? = nil) throws {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let foreground = scenes.first { $0.windows.contains(where: \.isKeyWindow) }
         let scene = try #require(foreground ?? scenes.first)
@@ -920,9 +1709,14 @@ final class SweepWindow {
         accessibilityAutomation = try SweepAccessibilityAutomation()
         animationsWereEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
-        window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: root)
+        window = SweepHostWindow(windowScene: scene)
+        window.lockedSize = size
+        if let size { window.frame = CGRect(origin: .zero, size: size) }
+        let controller = UIHostingController(rootView: root)
+        window.rootViewController = controller
+        if let size { controller.view.frame = CGRect(origin: .zero, size: size) }
         window.makeKeyAndVisible()
+        window.layoutIfNeeded()
     }
 
     func close() {
@@ -972,30 +1766,135 @@ final class SweepWindow {
     func activate(_ title: String) async throws -> Bool {
         for attempt in 0..<9 {
             try await Task.sleep(for: .milliseconds(40))
-            guard let presentation = try frontPresentation() else { continue }
-            let view = presentation.view
-            var surface = SweepSurface()
-            collectAccessibility(in: presentation, into: &surface)
-            let matching = surface.buttons.filter { label, _ in
-                label.caseInsensitiveCompare(title) == .orderedSame
-            }
-            for button in matching.values.joined() {
-                let activate = button.axBlock(Selector(("accessibilityActivateBlock"))) {
-                    $0.accessibilityActivateBlock
-                }
-                if activate?() ?? button.accessibilityActivate() { return true }
-                if let control = button as? UIControl, control.isEnabled,
-                   control.allControlEvents.contains(.primaryActionTriggered) {
-                    control.sendActions(for: .primaryActionTriggered)
-                    return true
-                }
-            }
-            // UIAlertController action views ignore both of those presses in-process
-            // (the same limit as a native menu). Run the action the alert holds.
-            if invokeAlertAction(titled: title) { return true }
-            if attempt > 0 { scrollDown(in: view) }
+            if try press(title, includeOtherWindows: attempt > 2) { return true }
+            if attempt > 0, let presentation = try frontPresentation() { scrollDown(in: presentation.view) }
         }
         return false
+    }
+
+    /// Presses a toolbar menu's item, hosted on the page by `SweepMenuShelf`. Only
+    /// that list counts: the page must be in front (no sheet or dialog up), and a
+    /// control of the same name elsewhere, such as a card's action, is ignored.
+    func press(_ title: String, amongItems items: () -> Any?, of menus: SweepMenuItems) async throws {
+        defer {
+            menus.hosted = nil
+            menus.frame = nil
+        }
+        for _ in 0..<16 {
+            // Re-read each turn: a screen rebuilds its menu as its works load.
+            if let value = items() { menus.hosted = try #require(AnyView(_fromValue: value)) }
+            try await Task.sleep(for: .milliseconds(40))
+            guard menus.hosted != nil, let list = menus.frame, let page = try frontPresentation(requireSettled: true),
+                  page.depth == 0 else { continue }
+            var surface = SweepSurface()
+            collectAccessibility(in: page, into: &surface)
+            let listed = (surface.buttons[title] ?? []).filter {
+                list.contains(CGPoint(x: $0.accessibilityFrame.midX, y: $0.accessibilityFrame.midY))
+            }
+            if listed.contains(where: invokeAccessibility) { return }
+        }
+        try #require(Bool(false), "The hosted menu items had no enabled \(title) button (hosted: \(menus.hosted != nil))")
+    }
+
+    /// Declines the front dialog with VoiceOver's escape gesture. UIKit answers it
+    /// by running the dialog's `.cancel` action.
+    func escape() async throws {
+        for _ in 0..<12 {
+            try await Task.sleep(for: .milliseconds(40))
+            guard let front = try frontPresentation(requireSettled: true), front.depth > 0 else { continue }
+            if (front.view.next as? UIViewController)?.accessibilityPerformEscape() == true
+                || Self.performEscape(in: front.view) { return }
+        }
+        try #require(Bool(false), "No dialog in front accepted the escape gesture")
+    }
+
+    private static func performEscape(in view: UIView) -> Bool {
+        view.accessibilityPerformEscape() || view.subviews.contains(where: performEscape)
+    }
+
+    /// A touch on the alert action view. accessibilityActivate does not run it.
+    private func synthesizeTap(on view: UIView) -> String {
+        guard let window = view.window else { return "no window" }
+        let touch = UITouch()
+        func setInt(_ name: String, _ value: Int) -> String? {
+            let selector = Selector((name))
+            guard let method = class_getInstanceMethod(object_getClass(touch), selector),
+                  method_getNumberOfArguments(method) == 3 else { return "missing \(name)" }
+            typealias SetInt = @convention(c) (AnyObject, Selector, Int) -> Void
+            unsafeBitCast(method_getImplementation(method), to: SetInt.self)(touch, selector, value)
+            return nil
+        }
+        if let problem = setInt("setPhase:", UITouch.Phase.began.rawValue) { return problem }
+        if let problem = setInt("setTapCount:", 1) { return problem }
+        let timestamp = Selector(("setTimestamp:"))
+        if let method = class_getInstanceMethod(object_getClass(touch), timestamp),
+           method_getNumberOfArguments(method) == 3 {
+            typealias SetTime = @convention(c) (AnyObject, Selector, Double) -> Void
+            unsafeBitCast(method_getImplementation(method), to: SetTime.self)(
+                touch, timestamp, ProcessInfo.processInfo.systemUptime
+            )
+        }
+        for (name, object) in [("setWindow:", window), ("setView:", view)] {
+            let selector = Selector((name))
+            guard touch.responds(to: selector) else { return "missing \(name)" }
+            _ = touch.perform(selector, with: object)
+        }
+        let point = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let location = Selector(("_setLocationInWindow:resetPrevious:"))
+        guard let locationMethod = class_getInstanceMethod(object_getClass(touch), location),
+              method_getNumberOfArguments(locationMethod) == 4,
+              let locationEncoding = method_getTypeEncoding(locationMethod).map({ String(cString: $0) }),
+              locationEncoding.contains("CGPoint") else { return "missing location setter" }
+        typealias SetLocation = @convention(c) (AnyObject, Selector, CGPoint, Bool) -> Void
+        unsafeBitCast(method_getImplementation(locationMethod), to: SetLocation.self)(touch, location, point, true)
+
+        let eventSelector = Selector(("_touchesEvent"))
+        guard UIApplication.shared.responds(to: eventSelector),
+              let event = UIApplication.shared.perform(eventSelector)?.takeUnretainedValue() as? UIEvent else {
+            return "no touches event"
+        }
+        let add = Selector(("_addTouch:forDelayedDelivery:"))
+        guard let addMethod = class_getInstanceMethod(object_getClass(event), add),
+              method_getNumberOfArguments(addMethod) == 4 else { return "missing addTouch" }
+        typealias AddTouch = @convention(c) (AnyObject, Selector, AnyObject, Bool) -> Void
+        let addTouch = unsafeBitCast(method_getImplementation(addMethod), to: AddTouch.self)
+        addTouch(event, add, touch, false)
+        UIApplication.shared.sendEvent(event)
+        // Gesture recognizers see the touch on the run loop, not inside sendEvent.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        if let problem = setInt("setPhase:", UITouch.Phase.ended.rawValue) { return problem }
+        addTouch(event, add, touch, false)
+        UIApplication.shared.sendEvent(event)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let clear = Selector(("_clearTouches"))
+        if event.responds(to: clear) { _ = event.perform(clear) }
+        return "sent \(point)"
+    }
+
+    private func press(_ title: String, includeOtherWindows: Bool) throws -> Bool {
+        if try press(title, in: frontPresentation()) { return true }
+        guard includeOtherWindows, let scene = window.windowScene else { return false }
+        for host in scene.windows where !host.isHidden {
+            host.layoutIfNeeded()
+            if pressControls(titled: title, in: host) { return true }
+            var surface = SweepSurface()
+            var visited: Set<ObjectIdentifier> = []
+            surface.visitAccessibility(host, visited: &visited)
+            if pressAccessibility(title, in: surface) { return true }
+        }
+        return false
+    }
+
+    private func press(_ title: String, in presentation: Presentation?) -> Bool {
+        guard let presentation else { return false }
+        if pressControls(titled: title, in: presentation.view) { return true }
+        var surface = SweepSurface()
+        collectAccessibility(in: presentation, into: &surface)
+        if pressAccessibility(title, in: surface) { return true }
+        // UIAlertController action views ignore both of those presses in-process
+        // (the same limit as a native menu). Run the action the alert holds.
+        if invokeAlertAction(titled: title) { return true }
+        return pressLabelAncestor(titled: title, in: presentation.view)
     }
 
     /// The alert presented in this window, and only that one. A handler stored on
@@ -1069,6 +1968,79 @@ final class SweepWindow {
         return nil
     }
 
+    private func pressAccessibility(_ title: String, in surface: SweepSurface) -> Bool {
+        let matching = surface.buttons.filter { label, _ in
+            label.caseInsensitiveCompare(title) == .orderedSame
+        }
+        for button in matching.values.joined() where invokeAccessibility(button) { return true }
+        for action in surface.customActions where action.name.caseInsensitiveCompare(title) == .orderedSame {
+            if let handler = action.actionHandler, handler(action) { return true }
+        }
+        let named = surface.named.filter { label, _ in label.caseInsensitiveCompare(title) == .orderedSame }
+        for object in named.values.joined() where invokeAccessibility(object) { return true }
+        return false
+    }
+
+    private func invokeAccessibility(_ object: NSObject) -> Bool {
+        let activate = object.axBlock(Selector(("accessibilityActivateBlock"))) {
+            $0.accessibilityActivateBlock
+        }
+        if activate?() ?? object.accessibilityActivate() { return true }
+        guard let control = object as? UIControl, control.isEnabled else { return false }
+        if let toggle = control as? UISwitch {
+            toggle.setOn(!toggle.isOn, animated: false)
+            toggle.sendActions(for: .valueChanged)
+            return true
+        }
+        guard !control.allTargets.isEmpty else { return false }
+        if control.allControlEvents.contains(.primaryActionTriggered) {
+            control.sendActions(for: .primaryActionTriggered)
+        }
+        control.sendActions(for: .touchUpInside)
+        return true
+    }
+
+    private func pressControls(titled title: String, in view: UIView) -> Bool {
+        guard !view.isHidden, view.alpha > 0 else { return false }
+        if let button = view as? UIButton, button.isEnabled, buttonTitle(button, equals: title) {
+            if invokeAccessibility(button) { return true }
+            if button.showsMenuAsPrimaryAction || button.menu != nil { return false }
+            button.performPrimaryAction()
+            return button.allControlEvents.contains(.primaryActionTriggered)
+        }
+        return view.subviews.contains { pressControls(titled: title, in: $0) }
+    }
+
+    private func buttonTitle(_ button: UIButton, equals title: String) -> Bool {
+        let spoken = button.axBlock(Selector(("accessibilityLabelBlock"))) {
+            $0.accessibilityLabelBlock
+        }?()
+        return [button.currentTitle, button.title(for: .normal), button.accessibilityLabel, spoken].contains {
+            $0?.caseInsensitiveCompare(title) == .orderedSame
+        }
+    }
+
+    /// A confirmation-dialog button is a label. Its parent owns the action, and
+    /// that parent is not the accessibility element the walk activates.
+    private func pressLabelAncestor(titled title: String, in view: UIView) -> Bool {
+        guard !view.isHidden, view.alpha > 0 else { return false }
+        if let label = view as? UILabel, label.text?.caseInsensitiveCompare(title) == .orderedSame {
+            var node = label.superview
+            var hops = 0
+            while let current = node, hops < 6 {
+                // The alert action view ignores accessibilityActivate. A touch on
+                // that view is what runs Cancel. Other labels keep the normal path.
+                if String(describing: type(of: current)).contains("AlertControllerActionView"),
+                   synthesizeTap(on: current).hasPrefix("sent") {
+                    return true
+                }
+                node = current.superview
+                hops += 1
+            }
+        }
+        return view.subviews.contains { pressLabelAncestor(titled: title, in: $0) }
+    }
+
     func enterText(_ text: String, in label: String) async throws {
         var field: UITextField?
         for _ in 0..<12 {
@@ -1115,6 +2087,40 @@ final class SweepWindow {
         let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
         let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.85)
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
+    }
+
+    func frames(of labels: [String], scrolling: Bool = true) async throws -> [String: CGRect] {
+        var frames: [String: CGRect] = [:]
+        for attempt in 0..<12 {
+            try await Task.sleep(for: .milliseconds(40))
+            guard let presentation = try frontPresentation(requireSettled: true) else { continue }
+            var surface = SweepSurface()
+            collectAccessibility(in: presentation, into: &surface)
+            let scroll = scrolling ? verticalScrollView(in: presentation.view) : nil
+            for label in labels where frames[label] == nil {
+                guard let element = surface.buttons[label]?.first else { continue }
+                // SwiftUI.AccessibilityNode does not implement accessibilityFrameBlock. Asking
+                // anyway raises an uncaught NSException and kills the test process (T-632 r2).
+                let frame = element.axBlock(Selector(("accessibilityFrameBlock"))) {
+                    $0.accessibilityFrameBlock
+                }.flatMap { $0() } ?? element.accessibilityFrame
+                guard !frame.isEmpty, frame.intersects(presentation.window.frame) else { continue }
+                frames[label] = frame.offsetBy(dx: 0, dy: scroll?.contentOffset.y ?? 0)
+            }
+            if frames.count == labels.count { break }
+            if attempt >= 2, let scroll {
+                let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+                let next = min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.4)
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next), animated: false)
+            }
+        }
+        return frames
+    }
+
+    func allInTopBar(_ frames: [String: CGRect], expectedCount: Int) -> Bool {
+        frames.count == expectedCount && frames.values.allSatisfy {
+            $0.midY < window.frame.minY + window.safeAreaInsets.top + 76
+        }
     }
 
     private struct Presentation {
@@ -1298,6 +2304,7 @@ final class SweepWindow {
         return sameLine || wrapped
     }
 }
+
 
 /// A hosted unit test has no UI-test automation client. Enable the simulator's
 /// accessibility bridge before mounting SwiftUI, then restore its old setting

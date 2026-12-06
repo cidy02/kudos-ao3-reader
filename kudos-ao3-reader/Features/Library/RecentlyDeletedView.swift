@@ -239,9 +239,7 @@ struct RecentlyDeletedView: View {
                     exitSelectMode()
                 }
                 .fontWeight(.semibold)
-                .buttonStyle(.borderedProminent)
-                .tint(theme.effectiveTint)
-                .prominentLabel()
+                .buttonStyle(.accentProminent(tint: theme.effectiveTint))
             }
             #else
             ToolbarItem(placement: .confirmationAction) {
@@ -249,7 +247,7 @@ struct RecentlyDeletedView: View {
                     exitSelectMode()
                 }
                 .fontWeight(.semibold)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.accentProminent)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 SelectAllButton(allSelected: allSelected) {

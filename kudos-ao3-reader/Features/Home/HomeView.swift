@@ -92,7 +92,7 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
     // Scoped to local works (Resume, Reading Now and New Chapters) — Subscriptions
     // merges in remote entries via CanonicalWorkCoverCard, a different card type
     // not wired for selection here.
-    @State private var isSelecting = false
+    @State private var isSelecting: Bool
     @State private var selection = Set<UUID>()
 
     // Section cache — same rationale as LibraryView: don't re-filter every
@@ -107,12 +107,18 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         var kind: SubscriptionsView.FollowingKind = .works
     }
 
+    init(initiallySelecting: Bool = false) {
+        _isSelecting = State(initialValue: initiallySelecting)
+    }
+
     private var selectableWorks: [SavedWork] {
         LibraryWorkSwipePrivacy.actionableWorks(allLocalSectionWorks, gate: gate, hideMature: hideMature)
     }
 
     private var selectedWorks: [SavedWork] {
-        selectableWorks.filter { selection.contains($0.id) }
+        // Reading Now and New Chapters can list the same work. The count and
+        // the bulk actions are works, not rows.
+        unique(selectableWorks.filter { selection.contains($0.id) })
     }
 
     private func allowsSelection(_ work: SavedWork) -> Bool {
@@ -315,9 +321,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             }
             .padding(.trailing, isShowingAccountInspector ? (accountInspectorGeometry?.foldHalfWidth ?? 0) : 0)
             .background(themeManager.appTheme.contentBackdrop.ignoresSafeArea())
-            .navigationTitle("Home")
             #if os(iOS)
+                // Inline titles are not drawn on this root, so the count stays
+                // the large title. Switching to inline left the bar blank.
+                .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Home")
                 .toolbarTitleDisplayMode(.inlineLarge)
+            #else
+                .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Home")
             #endif
                 .duoVerticalCompressionPrefersTabBar(duoLayout.hasVerticalBar)
                 .navigationDestination(for: SavedWork.self) { HomeWorkDestination(work: $0) }
@@ -407,6 +417,17 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                 .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                     selection.formIntersection(ids)
                 }
+                #if os(iOS)
+                .modifier(LocalSelectModeActions(
+                    isSelecting: isSelecting,
+                    selectedWorks: selectedWorks,
+                    allSelected: allLocalSelected,
+                    canSelect: !selectableWorks.isEmpty,
+                    tint: themeManager.effectiveTint,
+                    onSelectAll: toggleSelectAll,
+                    onExit: exitSelectMode
+                ))
+                #endif
                 .onChange(of: router.selection) { _, selection in
                     if selection == .home {
                         startHomeTagCheckIfNeeded()
@@ -442,29 +463,25 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     await WorkUpdateChecker.checkForUpdates(among: works, in: context)
                 }
             #if os(iOS)
-                // Select mode owns the bottom edge with its bulk-action bar; matches
-                // LibraryView's own rationale for hiding the floating tab bar meanwhile.
+                // Select mode hides the floating tab bar, matching LibraryView: the
+                // filled Done control is accent red and still tints the glass.
                 .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
             #endif
                 .toolbar {
                     if isSelecting {
+                        #if !os(iOS)
                         ToolbarItem(placement: .confirmationAction) {
                             SelectAllButton(allSelected: allLocalSelected, action: toggleSelectAll)
                         }
+                        ToolbarItemGroup(placement: .primaryAction) {
+                            WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
+                        }
+                        #endif
                         if hideMature {
                             ToolbarItem(placement: .primaryAction) {
                                 MatureRevealToggle()
                             }
                         }
-                        #if os(iOS)
-                        ToolbarItemGroup(placement: .bottomBar) {
-                            WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-                        }
-                        #else
-                        ToolbarItemGroup(placement: .primaryAction) {
-                            WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-                        }
-                        #endif
                     } else if duoLayout.hasVerticalBar {
                         // Duo rail (N4 / N5): only the profile button sits at the top of the rail
                         // (replaced by Close while Account's trailing inspector is open). Home has

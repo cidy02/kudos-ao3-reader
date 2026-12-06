@@ -354,7 +354,11 @@ final class ConcealedWorkSweepFixture {
                     .presentationDetents([.large])
             })
             : content
-        return AnyView(presentation
+        return root(hosting: presentation)
+    }
+
+    func root(hosting content: some View) -> AnyView {
+        AnyView(content
             .environment(router)
             .environment(gate)
             .environment(ThemeManager())

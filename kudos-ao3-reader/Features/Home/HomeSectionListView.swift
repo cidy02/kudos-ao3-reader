@@ -177,14 +177,28 @@ struct HomeSectionListView: View {
         .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
             selection.formIntersection(ids)
         }
-        .navigationTitle(kind.title)
+        #if os(iOS)
+        .modifier(LocalSelectModeActions(
+            isSelecting: isSelecting,
+            selectedWorks: selectedWorks,
+            allSelected: allVisibleSelected,
+            canSelect: !selectableWorks.isEmpty,
+            tint: themeManager.effectiveTint,
+            onSelectAll: toggleSelectAll,
+            onExit: exitSelectMode
+        ))
+        #endif
+        .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : kind.title)
+        .navigationBarBackButtonHidden(isSelecting)
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
             .toolbar {
                 if isSelecting {
+                    #if !os(iOS)
                     // The wash empties the navigation title, so the count takes the
-                    // principal slot instead (1af).
+                    // principal slot instead (1af). iOS puts the count in the
+                    // navigation title.
                     ToolbarItem(placement: .principal) {
                         Text(WorkSelectionTitle.text(selectedCount: selectedWorks.count))
                             .font(.headline)
@@ -192,11 +206,6 @@ struct HomeSectionListView: View {
                     ToolbarItem(placement: .confirmationAction) {
                         SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
                     }
-                    #if os(iOS)
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-                    }
-                    #else
                     ToolbarItemGroup(placement: .primaryAction) {
                         WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
                     }
@@ -241,10 +250,9 @@ struct HomeSectionListView: View {
                 }
             }
         #if os(iOS)
-            // Select mode owns the bottom edge with its bulk-action bar; the
-            // floating tab/search glass hides meanwhile, matching HomeView's
-            // dashboard — this page is reached by pushing past it, and previously
-            // kept showing the tab bar underneath/instead of the bulk-action bar.
+            // Select mode hides the floating tab bar, matching HomeView. This page
+            // is pushed past the dashboard, which used to keep the tab bar up
+            // underneath the old bulk bar.
             .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
         #endif
             .pruneCoveredLibraryFacets($filters) { items }

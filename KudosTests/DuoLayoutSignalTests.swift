@@ -53,6 +53,13 @@ struct DuoLayoutSignalTests {
         #expect(LibraryFilterPanel.categoryColumnCount(gridWidth: 300, labelWidth: 38) == 2)
         // Larger text needs wider cards for the same grid.
         #expect(LibraryFilterPanel.categoryColumnCount(gridWidth: 358, labelWidth: 60) == 2)
+        // The grid the panel asks for: one column at accessibility sizes even when three would fit.
+        #expect(LibraryFilterPanel.categoryColumnCount(
+            gridWidth: 358, labelWidth: 38, accessibilitySize: true
+        ) == 1)
+        #expect(LibraryFilterPanel.categoryColumnCount(
+            gridWidth: 358, labelWidth: 38, accessibilitySize: false
+        ) == 3)
     }
 
     @Test func openFoldPanesKeepFortyPointClearanceAcrossTheFold() throws {

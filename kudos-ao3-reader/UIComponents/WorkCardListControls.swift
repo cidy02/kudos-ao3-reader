@@ -75,22 +75,45 @@ struct WorkListMoreMenu<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        Menu {
-            content()
-        } label: {
-            // Plain dots, not "ellipsis.circle" — the glass button already
-            // draws its own circular background, so the circled symbol
-            // doubled it up. Matches Apple Books' "..." more button.
-            Label("More", systemImage: "ellipsis")
-        }
-        // Neutral, not the ambient accent (red) — a plain overflow menu, no
-        // active/inactive state to signal, so it (and its popover items,
-        // which inherit tint from here — .tint() propagates into presented
-        // menu content, unlike .foregroundStyle()) should read as ordinary
-        // controls, not something already "on."
-        .tint(Color.primary)
+        // Plain dots, not "ellipsis.circle" — the glass button already
+        // draws its own circular background, so the circled symbol
+        // doubled it up. Matches Apple Books' "..." more button.
+        ToolbarMenu(items: content(), label: Label("More", systemImage: "ellipsis"))
+            // Neutral, not the ambient accent (red) — a plain overflow menu, no
+            // active/inactive state to signal, so it (and its popover items,
+            // which inherit tint from here — .tint() propagates into presented
+            // menu content, unlike .foregroundStyle()) should read as ordinary
+            // controls, not something already "on."
+            .tint(Color.primary)
     }
 }
+
+/// A toolbar Menu of one items value. In DEBUG that same value goes to
+/// `observeToolbarMenu`, so a hosted test presses exactly what the Menu holds.
+/// `body` is that Menu's own type: a menu built from any other items or label
+/// does not compile, so the test cannot be shown a list the toolbar does not render.
+struct ToolbarMenu<Items: View, MenuLabel: View>: View {
+    let items: Items
+    let label: MenuLabel
+    #if DEBUG
+    @Environment(\.observeToolbarMenu) private var observeMenu
+    #endif
+
+    var body: Menu<MenuLabel, Items> {
+        #if DEBUG
+        observeMenu?(items)
+        #endif
+        return Menu { items } label: { label }
+    }
+}
+
+#if DEBUG
+extension EnvironmentValues {
+    /// A hosted test cannot open a native toolbar menu, so `ToolbarMenu` hands it
+    /// the items it builds the Menu from, to host and press.
+    @Entry var observeToolbarMenu: ((_ items: Any) -> Void)?
+}
+#endif
 
 /// Expand/collapse-all — a `WorkListMoreMenu` item present on nearly every work-list
 /// page.

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Kudos
 
@@ -7,7 +8,7 @@ import Testing
 /// 2. Header controls match the boards: Select All leading, solid accent Done trailing.
 /// 3. All bulk actions remain reachable:
 ///    - Recently Deleted: Restore (Undo) and Delete Permanently in top-bar Menu.
-///    - Shelf list: shared WorkBulkActionBar inside top-bar ellipsis Menu.
+///    - Shelf list: shared bulk actions in the top bar.
 @MainActor
 struct LibrarySelectModeChromeTests {
     @Test func recentlyDeletedSelectModeUsesNoBottomBar() {
@@ -28,14 +29,6 @@ struct LibrarySelectModeChromeTests {
 
     @Test func librarySectionListSelectModeUsesNoBottomBar() {
         #expect(LibrarySectionListView.usesBottomBarInSelectMode == false)
-    }
-
-    @Test func librarySectionListSelectModeReachesSharedWorkBulkActionBar() {
-        #expect(LibrarySectionListView.usesBottomBarInSelectMode == false)
-        let bar = WorkBulkActionBar(selectedWorks: [], onDeleted: {}, onDone: {})
-        let reflected = String(reflecting: type(of: bar.body))
-        #expect(reflected.contains("Menu"))
-        #expect(reflected.contains("Button"))
     }
 
     @Test func shelfSelectionCountsDropCoveredWorksFromTheSameSelection() {
