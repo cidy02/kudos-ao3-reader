@@ -1237,7 +1237,8 @@ enum ReadingQueueService {
         origin: ReadingQueueMembershipOrigin?,
         using batch: WorkIdentityBatch?,
         in context: ModelContext,
-        allowsWork: (@MainActor (SavedWork?) -> Bool)? = nil
+        allowsWork: (@MainActor (SavedWork?) -> Bool)? = nil,
+        downloadEPUB: (Int) async throws -> URL = { try await AO3Client.shared.downloadEPUB(workID: $0) }
     ) async throws -> SavedWork {
         let match: SavedWork?
         if let batch {
@@ -1256,7 +1257,7 @@ enum ReadingQueueService {
             return existing
         }
 
-        let temp = try await AO3Client.shared.downloadEPUB(workID: summary.id)
+        let temp = try await downloadEPUB(summary.id)
         let saved = try await importEPUB(
             temp,
             source: summary.workURL,
@@ -1271,13 +1272,16 @@ enum ReadingQueueService {
             using: batch,
             into: context
         )
-        guard allowsWork?(saved) ?? true else { throw CancellationError() }
+        // Fill in and save the listing's metadata before checking post-import privacy,
+        // so a work whose downloaded EPUB turns out mature keeps its listing fields
+        // (without overwriting the EPUB's stricter rating) while the action still cancels.
         applyRemoteMetadata(summary, to: saved)
         if saved.coverRecipeJSON == nil || GeneratedCoverRecipe.isAutomaticPin(in: saved.coverRecipeJSON) {
             saved.pinCover(salt: 0, automatic: saved.workFandoms.isEmpty || saved.wordCount == 0)
         }
         batch?.record(saved)
         do { try context.save() } catch { batch?.invalidate() }
+        guard allowsWork?(saved) ?? true else { throw CancellationError() }
         return saved
     }
 

@@ -6,13 +6,21 @@ import SwiftUI
 /// Miniature covers name a work, so the caller leaves out every work the privacy
 /// setting is keeping back (`PrivacyGate.isConcealed`): hidden, or blurred.
 struct CollectionLedgerRow: View {
+    @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
+    @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let collection: WorkCollection
     let previewWorks: [SavedWork]
 
     private var totalWorkCount: Int {
-        collection.works.filter { !$0.isPendingDeletion }.count
+        CollectionCard.displayedCount(
+            for: collection.works,
+            gate: gate,
+            hideMature: hideMature,
+            mode: matureMode
+        )
     }
 
     private var previewSlice: [SavedWork] {
