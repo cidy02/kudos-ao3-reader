@@ -1,10 +1,15 @@
 import Foundation
+import SwiftData
 import SwiftUI
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import Kudos
 
 /// T-597: Subscriptions rebuilt to the Subs boards. What each row says has to be
 /// true: where the reader is, what is new, and colours that stay legible.
+@Suite(.serialized)
 @MainActor
 struct SubscriptionsRebuildTests {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
@@ -263,4 +268,280 @@ struct SubscriptionsRebuildTests {
         // Review: a custom white accent must not vanish on the Light page.
         #expect(SubscriptionKind.work.ink(accentInk: .white, on: .white).contrastRatio(on: .white) >= 4.5)
     }
+
+    // MARK: - T-651: cross-row work privacy
+
+    private func mailUpdate(
+        uid: UInt32,
+        workID: UInt64,
+        rating: String?,
+        at date: Date,
+        title: String = "Salt",
+        source: SubscriptionUpdate.Source = .work
+    ) -> SubscriptionUpdate {
+        SubscriptionUpdate(
+            uid: uid, workID: workID, chapterID: nil, chapterNumber: 2, isNewWork: false,
+            isContested: false, isAnchoredToWork: source == .work, workTitle: title,
+            author: "ada", at: date, source: source, rating: rating
+        )
+    }
+
+    /// T-651: an older General mail row and a newer Explicit mail row for the same work
+    /// must both be covered in Waiting (Hide and Blur) and blocked from navigation; same
+    /// when the order is reversed.
+    @Test func oneAdultUpdateCoversEveryRowOfThatWorkInEitherOrder() throws {
+        let defaults = UserDefaults.standard
+        let previousBiometric = defaults.object(forKey: "requireBiometricToReveal")
+        defaults.set(false, forKey: "requireBiometricToReveal")
+        defer { defaults.set(previousBiometric, forKey: "requireBiometricToReveal") }
+
+        let older = now.addingTimeInterval(-3_600)
+        let newer = now
+        let cases: [(SubscriptionUpdate, SubscriptionUpdate)] = [
+            // Older General + newer Explicit (author raised rating).
+            (
+                mailUpdate(uid: 1, workID: 55, rating: "General Audiences", at: older, title: "Older General"),
+                mailUpdate(uid: 2, workID: 55, rating: "Explicit", at: newer, title: "Newer Explicit")
+            ),
+            // Reversed timestamps + order: older Explicit + newer General must still cover both.
+            (
+                mailUpdate(uid: 3, workID: 56, rating: "Explicit", at: older, title: "Older Explicit"),
+                mailUpdate(uid: 4, workID: 56, rating: "General Audiences", at: newer, title: "Newer General")
+            )
+        ]
+
+        let gate = PrivacyGate()
+        for (first, second) in cases {
+            for ordered in [[first, second], [second, first]] {
+                let adultMap = WaitingRow.adultRatingsByWork(in: ordered)
+                #expect(adultMap[first.workID] == "Explicit")
+                for row in ordered {
+                    let rating = WaitingRow.privacyRating(row, library: nil, adultRatingsByWork: adultMap)
+                    #expect(rating == "Explicit")
+                    #expect(gate.isBlurred(
+                        remoteID: Int(row.workID), rating: rating, enabled: true, mode: .obscure
+                    ))
+                    #expect(gate.isHidden(
+                        remoteID: Int(row.workID), rating: rating, enabled: true, mode: .hide
+                    ))
+                    #expect(WaitingRow.destination(
+                        for: row, library: nil, adultRatingsByWork: adultMap,
+                        gate: gate, enabled: true, mode: .obscure
+                    ) == nil)
+                }
+                let hidden = WaitingListView.visibleUpdates(
+                    from: ordered, library: [:], gate: gate, enabled: true, mode: .hide
+                )
+                #expect(hidden.updates.isEmpty)
+                #expect(hidden.adultRatingsByWork[first.workID] == "Explicit")
+
+                let blurred = WaitingListView.visibleUpdates(
+                    from: ordered, library: [:], gate: gate, enabled: true, mode: .obscure
+                )
+                #expect(blurred.updates.count == 2)
+                #expect(blurred.adultRatingsByWork[first.workID] == "Explicit")
+            }
+        }
+
+        // Strictest adult rating wins regardless of order, and survives into the revealed destination.
+        let mature = mailUpdate(uid: 5, workID: 57, rating: "Mature", at: older)
+        let explicit = mailUpdate(uid: 6, workID: 57, rating: "Explicit", at: newer)
+        let general = mailUpdate(uid: 7, workID: 57, rating: "General Audiences", at: older - 60)
+        #expect(WaitingRow.adultRatingsByWork(in: [mature, explicit])[57] == "Explicit")
+        #expect(WaitingRow.adultRatingsByWork(in: [explicit, mature])[57] == "Explicit")
+
+        let adultMap = WaitingRow.adultRatingsByWork(in: [general, explicit])
+        gate.reveal(remoteID: 57)
+        defer { gate.clearReveals() }
+        let dest = try #require(WaitingRow.destination(
+            for: general, library: nil, adultRatingsByWork: adultMap,
+            gate: gate, enabled: true, mode: .obscure
+        ))
+        guard case let .work(summary) = dest else {
+            Issue.record("Expected work destination after reveal")
+            return
+        }
+        #expect(summary.rating == "Explicit")
+    }
+
+    /// T-651: tag rows stand for a batch, so an Explicit tag row never covers another work's
+    /// row (or even a work row with the same workID), while staying covered itself.
+    /// General on a sibling row never uncovers a nil/blank row.
+    @Test func tagRowsNeverBleedAndGeneralNeverUncoversUnrated() {
+        let tag = SubscriptionUpdate.FollowedTagUpdateSource(
+            tagID: 12, name: "Fluff", category: "Freeform", tagURLString: nil,
+            count: 6, isBusy: false, showOnHome: true
+        )
+        let explicitTag = mailUpdate(uid: 10, workID: 80, rating: "Explicit", at: now, source: .tag(tag))
+        let otherWorkGeneral = mailUpdate(uid: 11, workID: 81, rating: "General Audiences", at: now)
+        let sameIDWorkGeneral = mailUpdate(uid: 12, workID: 80, rating: "General Audiences", at: now)
+        let authorGeneral = mailUpdate(
+            uid: 13, workID: 90, rating: "General Audiences", at: now - 60, source: .author("ada")
+        )
+        let workExplicit = mailUpdate(uid: 14, workID: 90, rating: "Explicit", at: now, source: .work)
+        let unratedSibling = mailUpdate(uid: 15, workID: 91, rating: nil, at: now)
+        let blankSibling = mailUpdate(uid: 16, workID: 91, rating: "   ", at: now - 30)
+        let generalSibling = mailUpdate(uid: 17, workID: 91, rating: "General Audiences", at: now - 60)
+        let zeroExplicit = mailUpdate(uid: 18, workID: 0, rating: "Explicit", at: now, source: .unknown)
+        let zeroGeneral = mailUpdate(uid: 19, workID: 0, rating: "General Audiences", at: now, source: .unknown)
+
+        let all = [
+            explicitTag, otherWorkGeneral, sameIDWorkGeneral,
+            authorGeneral, workExplicit,
+            unratedSibling, blankSibling, generalSibling,
+            zeroExplicit, zeroGeneral
+        ]
+        let gate = PrivacyGate()
+        let adultMap = WaitingRow.adultRatingsByWork(in: all)
+
+        // Tag row did not populate adultMap; work 80 and work 81 stay General, while tag row covers itself.
+        #expect(adultMap[80] == nil)
+        #expect(adultMap[81] == nil)
+        #expect(WaitingRow.privacyRating(otherWorkGeneral, library: nil, adultRatingsByWork: adultMap)
+            == "General Audiences")
+        #expect(WaitingRow.privacyRating(sameIDWorkGeneral, library: nil, adultRatingsByWork: adultMap)
+            == "General Audiences")
+        #expect(WaitingRow.privacyRating(explicitTag, library: nil, adultRatingsByWork: adultMap) == "Explicit")
+        #expect(gate.isHidden(
+            remoteID: Int(explicitTag.workID),
+            rating: WaitingRow.privacyRating(explicitTag, library: nil, adultRatingsByWork: adultMap),
+            enabled: true, mode: .hide
+        ))
+
+        // Non-tag author + work rows for work 90 share the Explicit cover.
+        #expect(WaitingRow.privacyRating(authorGeneral, library: nil, adultRatingsByWork: adultMap) == "Explicit")
+
+        // General on work 91 never uncovers nil or blank rows of work 91.
+        let unratedRating = WaitingRow.privacyRating(unratedSibling, library: nil, adultRatingsByWork: adultMap)
+        let blankRating = WaitingRow.privacyRating(blankSibling, library: nil, adultRatingsByWork: adultMap)
+        #expect(unratedRating == nil)
+        #expect(gate.isBlurred(remoteID: 91, rating: unratedRating, enabled: true, mode: .obscure))
+        #expect(gate.isBlurred(remoteID: 91, rating: unratedRating, enabled: true, mode: .hide))
+        #expect(gate.isBlurred(remoteID: 91, rating: blankRating, enabled: true, mode: .obscure))
+        #expect(gate.isBlurred(remoteID: 91, rating: blankRating, enabled: true, mode: .hide))
+
+        // Zero workID never bleeds across unrelated unknown rows.
+        #expect(adultMap[0] == nil)
+        #expect(WaitingRow.privacyRating(zeroGeneral, library: nil, adultRatingsByWork: adultMap)
+            == "General Audiences")
+        #expect(WaitingRow.privacyRating(zeroExplicit, library: nil, adultRatingsByWork: adultMap) == "Explicit")
+    }
+
+    /// T-651: Home's Subscriptions section applies the exact same cross-row rule as Waiting.
+    @Test func homeSubscriptionsSectionAppliesSameCrossRowWorkPrivacy() {
+        let olderGeneral = mailUpdate(uid: 21, workID: 120, rating: "General Audiences", at: now - 3_600)
+        let newerExplicit = mailUpdate(uid: 22, workID: 120, rating: "Explicit", at: now)
+        let safeOther = mailUpdate(uid: 23, workID: 121, rating: "General Audiences", at: now - 1_800)
+        let tag = SubscriptionUpdate.FollowedTagUpdateSource(
+            tagID: 4, name: "Angst", category: nil, tagURLString: nil,
+            count: 3, isBusy: false, showOnHome: true
+        )
+        let explicitTag = mailUpdate(uid: 24, workID: 121, rating: "Explicit", at: now - 600, source: .tag(tag))
+
+        let gate = PrivacyGate()
+        let candidates = [olderGeneral, newerExplicit, safeOther, explicitTag]
+
+        // Hide mode omits both rows of work 120 and the Explicit tag row, while keeping work 121.
+        let hidden = HomeView.visibleSubscriptionUpdates(
+            from: candidates, library: [:], gate: gate, enabled: true, mode: .hide
+        )
+        #expect(hidden.updates.map(\.uid) == [23])
+        #expect(hidden.adultRatingsByWork[120] == "Explicit")
+        #expect(hidden.adultRatingsByWork[121] == nil)
+
+        // Blur mode keeps the rows sorted newest-first and hands WaitingRow the work-level adult map.
+        let blurred = HomeView.visibleSubscriptionUpdates(
+            from: candidates, library: [:], gate: gate, enabled: true, mode: .obscure
+        )
+        #expect(blurred.updates.map(\.uid) == [22, 24, 23, 21])
+        #expect(blurred.adultRatingsByWork[120] == "Explicit")
+        let olderRating = WaitingRow.privacyRating(
+            olderGeneral, library: nil, adultRatingsByWork: blurred.adultRatingsByWork
+        )
+        #expect(gate.isBlurred(remoteID: 120, rating: olderRating, enabled: true, mode: .obscure))
+    }
+
+    #if os(iOS)
+    /// T-651: end-to-end view wiring — hosting WaitingListView with an older General row
+    /// and a newer Explicit row for the same work conceals both rows in Blur mode.
+    @Test func hostedWaitingListConcealsOlderGeneralRowBesideNewerExplicitRow() async throws {
+        let defaults = UserDefaults.standard
+        let previousHide = defaults.object(forKey: "hideMatureContent")
+        let previousMode = defaults.object(forKey: "matureContentMode")
+        defaults.set(true, forKey: "hideMatureContent")
+        defaults.set(MaturePrivacyMode.obscure.rawValue, forKey: "matureContentMode")
+        defer {
+            defaults.set(previousHide, forKey: "hideMatureContent")
+            defaults.set(previousMode, forKey: "matureContentMode")
+        }
+
+        let olderTitle = "SentinelGeneralTitleT651"
+        let newerTitle = "SentinelExplicitTitleT651"
+        let updates = [
+            mailUpdate(uid: 31, workID: 505, rating: "General Audiences", at: now - 3_600, title: olderTitle),
+            mailUpdate(uid: 32, workID: 505, rating: "Explicit", at: now, title: newerTitle)
+        ]
+
+        let container = try ModelContainer(
+            for: SavedWork.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let root = NavigationStack {
+            WaitingListView(updates: updates)
+        }
+        .environment(PrivacyGate())
+        .environment(ThemeManager())
+        .modelContainer(container)
+
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let host = UIHostingController(rootView: root)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        window.layoutIfNeeded()
+        for _ in 0 ..< 4 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(120))
+        window.layoutIfNeeded()
+
+        var labels: [String] = []
+        var visited = Set<ObjectIdentifier>()
+        func collect(_ object: NSObject) {
+            guard visited.insert(ObjectIdentifier(object)).inserted else { return }
+            if let view = object as? UIView, view.isHidden || view.alpha == 0 { return }
+            if let label = object.accessibilityLabel, !label.isEmpty {
+                labels.append(label)
+            }
+            guard !object.isAccessibilityElement else { return }
+            if let children = object.accessibilityElements as? [NSObject], !children.isEmpty {
+                children.forEach(collect)
+                return
+            }
+            let count = object.accessibilityElementCount()
+            if count > 0, count != NSNotFound {
+                for index in 0 ..< count {
+                    if let child = object.accessibilityElement(at: index) as? NSObject {
+                        collect(child)
+                    }
+                }
+            }
+            if let view = object as? UIView {
+                view.subviews.forEach(collect)
+            }
+        }
+        collect(window)
+
+        let hiddenCount = labels.filter { $0 == "Hidden mature work" }.count
+        #expect(hiddenCount >= 2, "Expected both rows of work 505 to be concealed, saw labels: \(labels)")
+        #expect(!labels.contains { $0.contains(olderTitle) }, "Older General row title leaked: \(labels)")
+        #expect(!labels.contains { $0.contains(newerTitle) }, "Newer Explicit row title leaked: \(labels)")
+    }
+    #endif
 }
