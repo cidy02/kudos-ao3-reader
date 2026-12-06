@@ -11,7 +11,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     case queueOrganizer, queueOrganizerSearch, addToQueueList, editQueue, queueSources
     case history, favorites, favoriteAuthors, favoriteFandoms, favoriteTags, recentlyDeleted
     case queue, queueSortNew, collection, collectionReorder, insights
-    case localSearch, localSearchQueries, localFandomChips, tagWorks, remoteResultsRow, remoteCover
+    case localSearch, localSearchQueries, localFandomChips, browseRoot, browseFandomList, tagWorks, remoteResultsRow, remoteCover
     case waiting, following, newToYou
     case localDetails, pairedDetails, remoteDetails, linkedWork, myCopy
     case reader, linkedReader, restoreReader, remoteReader
@@ -33,7 +33,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     ]
 
     static let independentlyDrivenScreens: [Self] = [
-        .libraryFilters, .sharedFacetCount, .localFandomChips, .localSearchQueries, .queueOrganizerSearch
+        .libraryFilters, .sharedFacetCount, .localFandomChips, .localSearchQueries,
+        .queueOrganizerSearch, .browseRoot, .browseFandomList
     ]
 
     var favoriteScope: LibrarySectionListView.FavoriteScope? {
@@ -99,6 +100,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
              .queueOrganizer, .queueOrganizerSearch, .addToQueueList, .editQueue, .queueSources,
              .history, .favorites, .recentlyDeleted, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
              .favoriteAuthors, .favoriteFandoms, .favoriteTags, .localFandomChips, .localSearchQueries,
+             .browseRoot, .browseFandomList,
              .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights, .downloadAccessory,
              // T-612: the reorder sheet lists only works that can be acted on; a covered one keeps its slot unlisted.
              .collectionReorder: false
@@ -234,6 +236,11 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             ))
         case .localSearchQueries, .localFandomChips:
             AnyView(SearchView())
+        case .browseRoot:
+            push(MediaBrowserView(preloadedCategories: [fixture.browseCategory(for: .browseRoot)]) { _, _ in })
+        case .browseFandomList:
+            let category = fixture.browseCategory(for: .browseFandomList)
+            push(FandomListView(category: category, preloadedFandoms: category.fandoms) { _, _ in })
         case .tagWorks:
             push(TagWorksView(
                 request: .init(url: fixture.tagListingURL, title: "Privacy test tag"),

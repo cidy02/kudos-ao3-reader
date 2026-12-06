@@ -137,16 +137,23 @@ final class ConcealedWorkSweepFixture {
                 queue: queue, work: work, state: screen == .queueSortNew ? .new : .inLine
             )
             context.insert(membership)
-            if screen == .sharedFacetCount || screen == .localFandomChips {
-                work.workFandoms.append(Self.sharedFandom)
+            if screen == .sharedFacetCount || screen == .localFandomChips
+                || screen == .browseRoot || screen == .browseFandomList {
+                if screen != .browseRoot { work.workFandoms.append(Self.sharedFandom) }
                 publicWork.workFandoms = [Self.sharedFandom]
                 publicWork.workTags = [Self.sharedFandom]
-                publicWork.isFavorite = true
+                publicWork.isFavorite = screen != .browseFandomList
                 publicWork.isSaved = true
+                publicWork.hasEPUB = true
                 publicWork.lastTagRefreshAttemptAt = .now
+                if screen == .browseRoot {
+                    publicWork.lastReadDate = .now.addingTimeInterval(-60)
+                    publicWork.readiumLocator = work.readiumLocator
+                }
                 WorkSearchIndex.reindex(publicWork)
             }
-            if screen == .addToQueueList || screen == .sharedFacetCount || screen == .localFandomChips {
+            if screen == .addToQueueList || screen == .sharedFacetCount || screen == .localFandomChips
+                || screen == .browseRoot || screen == .browseFandomList {
                 publicWork.rating = "General Audiences"
                 context.insert(publicWork)
             }
@@ -389,6 +396,28 @@ final class ConcealedWorkSweepFixture {
         return ContentView(externalImport: externalImport, auth: auth)
             .modelContainer(container)
             .defaultAppStorage(defaults)
+    }
+
+    func browseCategory(for screen: ConcealedWorkSweepScreen) -> AO3MediaCategory {
+        if screen == .browseRoot {
+            return AO3MediaCategory(
+                name: "TV Shows",
+                fandoms: [
+                    AO3Fandom(name: "Catalog Alpha", workCount: 50_000),
+                    AO3Fandom(name: "Catalog Beta", workCount: 40_000),
+                    AO3Fandom(name: "Catalog Gamma", workCount: 30_000),
+                    AO3Fandom(name: Self.sharedFandom, workCount: 200),
+                    AO3Fandom(name: Self.fandom, workCount: 100),
+                ]
+            )
+        }
+        return AO3MediaCategory(
+            name: "TV Shows",
+            fandoms: [
+                AO3Fandom(name: Self.sharedFandom, workCount: 1_000),
+                AO3Fandom(name: Self.fandom, workCount: 500),
+            ]
+        )
     }
 
     var tagListingURL: URL {

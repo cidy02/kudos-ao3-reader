@@ -102,6 +102,143 @@ struct BrowseAndWorkDetailRulesTests {
         #expect(picks.first?.workCount == 50)
     }
 
+    /// T-630: in Blur mode, covered works (Explicit, Not Rated, and AO3-backed
+    /// blank ratings) contribute nothing to Jump Back In, favourites, or download
+    /// counts; revealing restores them, relocking drops them, and General / local
+    /// unrated works are unaffected.
+    /// Revert lines: `gate.worksExposingMetadata(in: works, enabled: hideMature)`
+    /// in `MediaBrowserView.librarySnapshots` and `FandomListView.libraryIndex`.
+    @Test func browseBlurExcludesCoveredWorkFromJumpBackInFavouritesAndCounts() {
+        let key = "requireBiometricToReveal"
+        let previousBiometric = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(false, forKey: key)
+        defer { UserDefaults.standard.set(previousBiometric, forKey: key) }
+
+        let gate = PrivacyGate()
+        let explicit = browseWork(
+            title: "Explicit Read",
+            fandom: "Explicit Fandom",
+            rating: "Explicit",
+            ao3WorkID: 1001,
+            readAt: Date(timeIntervalSince1970: 9_000)
+        )
+        let undetermined = browseWork(
+            title: "Sparse AO3 Read",
+            fandom: "Undetermined Fandom",
+            rating: "   ",
+            ao3WorkID: 1002,
+            readAt: Date(timeIntervalSince1970: 8_000)
+        )
+        let notRated = browseWork(
+            title: "Not Rated Read",
+            fandom: "Not Rated Fandom",
+            rating: "Not Rated",
+            ao3WorkID: 1003,
+            readAt: Date(timeIntervalSince1970: 7_000)
+        )
+        let general = browseWork(
+            title: "General Read",
+            fandom: "General Fandom",
+            rating: "General Audiences",
+            ao3WorkID: 1004,
+            readAt: Date(timeIntervalSince1970: 6_000)
+        )
+        let localUnrated = browseWork(
+            title: "Imported Local EPUB",
+            fandom: "Local Unrated Fandom",
+            rating: "",
+            ao3WorkID: nil,
+            readAt: Date(timeIntervalSince1970: 5_000)
+        )
+        let all = [explicit, undetermined, notRated, general, localUnrated]
+
+        func picks(hideMature: Bool) -> [MediaBrowserView.JumpBackInPick] {
+            let snapshots = MediaBrowserView.librarySnapshots(from: all, gate: gate, hideMature: hideMature)
+            return MediaBrowserView.jumpBackInFandoms(
+                works: snapshots,
+                categoryFor: { _ in "TV Shows" },
+                workCountFor: { _ in 100 },
+                limit: 10
+            )
+        }
+
+        // Covered in Blur: Explicit, undetermined AO3 rating, and Not Rated are excluded.
+        let coveredPicks = picks(hideMature: true)
+        #expect(coveredPicks.map(\.fandom) == ["General Fandom", "Local Unrated Fandom"])
+        let coveredIndex = FandomListView.libraryIndex(for: all, gate: gate, hideMature: true)
+        #expect(coveredIndex.isFavourited("General Fandom"))
+        #expect(coveredIndex.entry(for: "General Fandom").downloadedWorkCount == 1)
+        #expect(coveredIndex.isFavourited("Local Unrated Fandom"))
+        #expect(coveredIndex.entry(for: "Local Unrated Fandom").downloadedWorkCount == 1)
+        for hidden in ["Explicit Fandom", "Undetermined Fandom", "Not Rated Fandom"] {
+            #expect(!coveredIndex.isFavourited(hidden))
+            #expect(coveredIndex.entry(for: hidden).downloadedWorkCount == 0)
+        }
+
+        // Revealed Explicit work is restored; still-covered works stay excluded.
+        gate.reveal(explicit)
+        let revealedPicks = picks(hideMature: true)
+        #expect(revealedPicks.map(\.fandom) == ["Explicit Fandom", "General Fandom", "Local Unrated Fandom"])
+        #expect(revealedPicks.first?.isFavorite == true)
+        let revealedIndex = FandomListView.libraryIndex(for: all, gate: gate, hideMature: true)
+        #expect(revealedIndex.isFavourited("Explicit Fandom"))
+        #expect(revealedIndex.entry(for: "Explicit Fandom").downloadedWorkCount == 1)
+        #expect(!revealedIndex.isFavourited("Undetermined Fandom"))
+        #expect(revealedIndex.entry(for: "Undetermined Fandom").downloadedWorkCount == 0)
+
+        // Relock drops the Explicit work again while General stays intact.
+        gate.clearReveals()
+        #expect(picks(hideMature: true).map(\.fandom) == ["General Fandom", "Local Unrated Fandom"])
+        let relockedIndex = FandomListView.libraryIndex(for: all, gate: gate, hideMature: true)
+        #expect(!relockedIndex.isFavourited("Explicit Fandom"))
+        #expect(relockedIndex.entry(for: "Explicit Fandom").downloadedWorkCount == 0)
+        #expect(relockedIndex.isFavourited("General Fandom"))
+        #expect(relockedIndex.entry(for: "General Fandom").downloadedWorkCount == 1)
+
+        // Privacy off: every work contributes.
+        #expect(picks(hideMature: false).count == all.count)
+        let openIndex = FandomListView.libraryIndex(for: all, gate: gate, hideMature: false)
+        #expect(openIndex.isFavourited("Explicit Fandom"))
+        #expect(openIndex.isFavourited("Undetermined Fandom"))
+        #expect(openIndex.entry(for: "Explicit Fandom").downloadedWorkCount == 1)
+    }
+
+    /// T-630: Hide mode behavior stays unchanged for known-adult and General works,
+    /// while undetermined AO3 ratings also fail closed.
+    @Test func browseHideModeKeepsGeneralAndExcludesCoveredWorks() {
+        let gate = PrivacyGate()
+        let explicit = browseWork(
+            title: "Explicit Hide",
+            fandom: "Explicit Fandom",
+            rating: "Explicit",
+            ao3WorkID: 2001,
+            readAt: Date(timeIntervalSince1970: 9_000)
+        )
+        let general = browseWork(
+            title: "General Hide",
+            fandom: "General Fandom",
+            rating: "General Audiences",
+            ao3WorkID: 2002,
+            readAt: Date(timeIntervalSince1970: 6_000)
+        )
+        #expect(gate.isHidden(explicit, enabled: true, mode: .hide))
+        #expect(!gate.isHidden(general, enabled: true, mode: .hide))
+
+        let snapshots = MediaBrowserView.librarySnapshots(from: [explicit, general], gate: gate, hideMature: true)
+        let picks = MediaBrowserView.jumpBackInFandoms(
+            works: snapshots,
+            categoryFor: { _ in "TV Shows" },
+            workCountFor: { _ in 50 },
+            limit: 10
+        )
+        #expect(picks.map(\.fandom) == ["General Fandom"])
+        let index = FandomListView.libraryIndex(for: [explicit, general], gate: gate, hideMature: true)
+        #expect(!index.isFavourited("Explicit Fandom"))
+        #expect(index.entry(for: "Explicit Fandom").downloadedWorkCount == 0)
+        #expect(index.isFavourited("General Fandom"))
+        #expect(index.entry(for: "General Fandom").downloadedWorkCount == 1)
+    }
+
     // MARK: Comment budget
 
     /// AO3 counts code points (Ruby `String#length`), not graphemes.
@@ -152,5 +289,24 @@ struct BrowseAndWorkDetailRulesTests {
             dateAdded: added,
             lastReadDate: read
         )
+    }
+
+    private func browseWork(
+        title: String,
+        fandom: String,
+        rating: String,
+        ao3WorkID: Int?,
+        readAt: Date
+    ) -> SavedWork {
+        let work = SavedWork(title: title, author: "Test Author")
+        work.rating = rating
+        work.ao3WorkID = ao3WorkID
+        work.workFandoms = [fandom]
+        work.isFavorite = true
+        work.isSaved = true
+        work.hasEPUB = true
+        work.isFinished = true
+        work.lastReadDate = readAt
+        return work
     }
 }

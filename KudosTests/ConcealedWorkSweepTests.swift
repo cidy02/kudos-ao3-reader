@@ -1220,6 +1220,122 @@ struct ConcealedWorkSweepTests {
         check(locked, for: ConcealedWorkSweepFixture.markers, screen: screen, phase: "chips after relock")
     }
 
+    /// T-630: Browse root (Jump Back In + category cards) must exclude covered
+    /// Explicit and undetermined-rating works in Blur as well as Hide, restore
+    /// them on reveal, and drop them again on relock without disturbing General works.
+    /// Revert line: `gate.worksExposingMetadata(in: works, enabled: hideMature)`
+    /// in `MediaBrowserView.librarySnapshots` (`MediaBrowserView.swift`).
+    @Test(arguments: [
+        (MaturePrivacyMode.obscure, false),
+        (.obscure, true),
+        (.hide, false)
+    ])
+    func browseRootExcludesCoveredWorksFromJumpBackInAndCounts(
+        _ mode: MaturePrivacyMode, unrated: Bool
+    ) async throws {
+        let screen = ConcealedWorkSweepScreen.browseRoot
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
+        if unrated {
+            fixture.work.ao3WorkID = fixture.remote.id
+            fixture.work.rating = ""
+            try fixture.container.mainContext.save()
+        }
+
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+
+        let publicChip = "\(ConcealedWorkSweepFixture.sharedFandom), TV Shows, favourite"
+        let coveredChip = "\(ConcealedWorkSweepFixture.fandom), TV Shows, favourite"
+        let covered = try await host.read(until: publicChip, alsoContaining: "1 downloaded", attempts: 24)
+        try #require(covered.contains(publicChip) && covered.contains("1 downloaded"))
+        check(
+            covered,
+            for: ConcealedWorkSweepFixture.markers + ["2 downloaded"],
+            screen: screen,
+            phase: "browse root covered"
+        )
+
+        fixture.reveal()
+        let revealed = try await host.read(until: coveredChip, alsoContaining: "2 downloaded", attempts: 24)
+        #expect(revealed.contains(coveredChip))
+        #expect(revealed.contains("2 downloaded"))
+        #expect(revealed.contains("\(ConcealedWorkSweepFixture.fandom), 100 works, you have read from this fandom"))
+
+        fixture.gate.handleScenePhase(.background)
+        let relocked = try await host.read(until: publicChip, alsoContaining: "1 downloaded", attempts: 24)
+        #expect(relocked.contains(publicChip))
+        #expect(relocked.contains("1 downloaded"))
+        check(
+            relocked,
+            for: ConcealedWorkSweepFixture.markers + ["2 downloaded"],
+            screen: screen,
+            phase: "browse root relocked"
+        )
+    }
+
+    /// T-630: Browse fandom list must not mark a covered work's fandom favourite,
+    /// count its download, or retain it under Favourited Only across relock in
+    /// Blur or Hide.
+    /// Revert line: `gate.worksExposingMetadata(in: works, enabled: hideMature)`
+    /// in `FandomListView.libraryIndex` (`FandomListView.swift`).
+    @Test(arguments: [MaturePrivacyMode.obscure, .hide])
+    func browseFandomListExcludesCoveredWorksFromFavouritesAndCounts(_ mode: MaturePrivacyMode) async throws {
+        let screen = ConcealedWorkSweepScreen.browseFandomList
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
+        defer { fixture.cleanUp() }
+
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+
+        let publicOneDownload = "1,000 works · 1 downloaded"
+        let publicTwoDownloads = "1,000 works · 2 downloaded"
+        let coveredDownload = "500 works · 1 downloaded"
+        let forbiddenCovered = ["Favourites", "Favourite", coveredDownload, publicTwoDownloads]
+
+        let covered = try await host.read(until: publicOneDownload, alsoContaining: "500 works", attempts: 20)
+        try #require(covered.contains(publicOneDownload) && covered.contains("500 works"))
+        check(covered, for: forbiddenCovered, screen: screen, phase: "fandom list covered")
+
+        fixture.reveal()
+        let revealed = try await host.read(until: coveredDownload, alsoContaining: publicTwoDownloads, attempts: 20)
+        #expect(revealed.contains("Favourites"))
+        #expect(revealed.contains("Favourite"))
+        #expect(revealed.contains(coveredDownload))
+        #expect(revealed.contains(publicTwoDownloads))
+
+        // Enable Favourited Only while revealed so relock must also drop the
+        // filtered fandom rows immediately.
+        let openedFilter = try await host.activate("Filter")
+        try #require(openedFilter)
+        let sheet = try await host.read(until: "Show 2 tags", attempts: 12, minimumSheetDepth: 1)
+        try #require(sheet.contains("Show 2 tags"))
+        let toggled = try await host.activate("Favourited Only, 2 tags")
+            || (try await host.activate("Favourited Only"))
+        try #require(toggled, "Could not toggle Favourited Only in FandomListFilterSheet")
+        let applied = try await host.activate("Show 2 tags")
+        try #require(applied)
+        try await host.waitForSheetDepth(0)
+        let filteredRevealed = try await host.read(until: coveredDownload, attempts: 12)
+        try #require(filteredRevealed.contains(coveredDownload))
+
+        fixture.gate.handleScenePhase(.background)
+        let relockedFiltered = try await host.read(until: "No matching fandoms", attempts: 16)
+        #expect(relockedFiltered.contains("No matching fandoms"))
+        check(
+            relockedFiltered,
+            for: ConcealedWorkSweepFixture.markers + forbiddenCovered,
+            screen: screen,
+            phase: "fandom list filtered relocked"
+        )
+
+        let cleared = try await host.activate("Clear Search and Filters")
+        try #require(cleared)
+        let relocked = try await host.read(until: publicOneDownload, alsoContaining: "500 works", attempts: 16)
+        #expect(relocked.contains(publicOneDownload))
+        check(relocked, for: forbiddenCovered, screen: screen, phase: "fandom list relocked")
+    }
+
     @Test(arguments: [MaturePrivacyMode.obscure, .hide], ["Concealed Title", "Concealed Author"])
     func queueSearchIgnoresCoveredMembers(_ mode: MaturePrivacyMode, query: String) async throws {
         let screen = ConcealedWorkSweepScreen.queueOrganizerSearch
