@@ -198,7 +198,7 @@ struct ColdStartScanView: View {
             Button("Start", action: onStart)
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.accentProminent)
                 .controlSize(.large)
                 .disabled(unavailableReason != nil)
         case .running:

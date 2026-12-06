@@ -180,6 +180,88 @@ extension View {
     func accentFill() -> some View { modifier(AccentFill()) }
 }
 
+/// Prominent button style tinted with the app's accent fill (or an explicit
+/// override) whose label ink is applied *inside* `configuration.label`.
+///
+/// Two reasons this cannot be `.buttonStyle(.borderedProminent)` plus an outer
+/// `.prominentLabel()`:
+/// 1. On iOS 26, `UINavigationBar` prominent platters ignore outer
+///    `.foregroundStyle` on a `Button` and fall back to black in Dark mode (and
+///    white in Light, even on a light custom accent). Styling
+///    `configuration.label` places the ink inside the platter so it wins.
+/// 2. `View.themeInk` installs `.foregroundStyle(.primaryInk, …)` at the root,
+///    which overrides `.borderedProminent`'s automatic white label in content
+///    views (black in Light, dark brown in Sepia) unless the label sets its own
+///    ink from `ThemeManager.label(on:)`.
+struct AccentProminentButtonStyle: PrimitiveButtonStyle {
+    enum Surface {
+        case bordered
+        #if os(iOS)
+        case glass
+        #endif
+    }
+
+    var surface: Surface = .bordered
+    var tint: Color?
+
+    @Environment(\.accentFill) private var accentFill
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill = tint ?? accentFill
+        let labelColor = Self.labelColor(on: fill, isEnabled: isEnabled)
+        let button = Button(role: configuration.role, action: configuration.trigger) {
+            configuration.label
+                .foregroundStyle(labelColor)
+        }
+        switch surface {
+        case .bordered:
+            button
+                .buttonStyle(.borderedProminent)
+                .tint(fill)
+        #if os(iOS)
+        case .glass:
+            button
+                .buttonStyle(.glassProminent)
+                .tint(fill)
+        #endif
+        }
+    }
+
+    static func labelColor(on fill: Color, isEnabled: Bool) -> Color {
+        guard isEnabled else {
+            #if os(iOS)
+            return Color(.secondaryLabel)
+            #else
+            return .secondary
+            #endif
+        }
+        return ThemeManager.label(on: fill)
+    }
+}
+
+extension PrimitiveButtonStyle where Self == AccentProminentButtonStyle {
+    /// Filled `.borderedProminent` button using `@Environment(\.accentFill)`
+    /// with contrasting inner label ink in toolbars and content.
+    static var accentProminent: AccentProminentButtonStyle {
+        AccentProminentButtonStyle()
+    }
+
+    /// Filled `.borderedProminent` button with an explicit fill colour and
+    /// contrasting inner label ink.
+    static func accentProminent(tint: Color) -> AccentProminentButtonStyle {
+        AccentProminentButtonStyle(tint: tint)
+    }
+
+    #if os(iOS)
+    /// Filled `.glassProminent` button using `@Environment(\.accentFill)`
+    /// with contrasting inner label ink (iPhone sheet confirm controls).
+    static var accentGlassProminent: AccentProminentButtonStyle {
+        AccentProminentButtonStyle(surface: .glass)
+    }
+    #endif
+}
+
 #if os(iOS)
 /// Scope sheets choose the app palette instead of inheriting their presenter's subject colour.
 struct ScopeSurfaceAccent: ViewModifier {

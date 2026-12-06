@@ -1423,8 +1423,7 @@ extension View {
     /// The filled Done control used by iPhone sheets.
     func sheetConfirmStyle() -> some View {
         #if os(iOS)
-        buttonStyle(.glassProminent)
-            .prominentLabel()
+        buttonStyle(.accentGlassProminent)
         #else
         self
         #endif
@@ -1445,8 +1444,9 @@ private struct ScreenControlTint: ViewModifier {
 
 private struct ProminentLabel: ViewModifier {
     @Environment(\.accentFill) private var fill
+    @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(ThemeManager.label(on: fill))
+        content.foregroundStyle(AccentProminentButtonStyle.labelColor(on: fill, isEnabled: isEnabled))
     }
 }
