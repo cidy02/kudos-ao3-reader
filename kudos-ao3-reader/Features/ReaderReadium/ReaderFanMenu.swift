@@ -376,7 +376,8 @@ struct ReaderPhoneFanMenu: View {
         // settings, and a missing voice is when they are needed. Its tap does nothing then.
         .disabled(!action.isEnabled && action.settingsAction == nil)
         .accessibilityLabel(action.accessibilityLabel)
-        .accessibilityHint(action.isEnabled ? "" : "Unavailable")
+        // Only where the button stays enabled (Read Aloud, for its long press); `.disabled` already says "dimmed".
+        .accessibilityHint(!action.isEnabled && action.settingsAction != nil ? "Unavailable" : "")
         .accessibilityShowsLargeContentViewer {
             Label(action.accessibilityLabel, systemImage: action.systemImage)
         }
