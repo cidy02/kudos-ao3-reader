@@ -786,36 +786,58 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         }
     }
 
+    @ViewBuilder
     private var libraryHeaderLink: some View {
-        let bytes = LocalStorageFootprint.formatted(bytes: libraryHeader.downloadedBytes)
-        let tally = LibraryPageArrangement.headerTally(
-            works: libraryHeader.workCount,
-            downloaded: libraryHeader.downloadedCount,
-            byteText: bytes
-        )
-        let phrase = LibraryPageArrangement.workCountPhrase(libraryHeader.workCount)
-        let line = Text(phrase).fontWeight(.semibold).foregroundStyle(.primary)
-            + Text(" · \(libraryHeader.downloadedCount) downloaded · \(bytes)").foregroundStyle(.secondaryInk)
-        return Button {
-            path.append(LibraryCatalogueDestination(kind: .allWorks))
-        } label: {
+        if isSelecting {
+            let countText = WorkSelectionTitle.count(
+                selected: selectedWorks.count,
+                of: selectableWorks.count
+            )
+            let line = Text("\(selectedWorks.count) ")
+                .fontWeight(.semibold)
+                .foregroundStyle(.primary)
+                + Text("of \(selectableWorks.count) selected").foregroundStyle(.secondaryInk)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 line
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
-            .contentShape(Rectangle())
+            .accessibilityLabel(countText)
+            .dashboardLeadingRegion()
+        } else {
+            let bytes = LocalStorageFootprint.formatted(bytes: libraryHeader.downloadedBytes)
+            let tally = LibraryPageArrangement.headerTally(
+                works: libraryHeader.workCount,
+                downloaded: libraryHeader.downloadedCount,
+                byteText: bytes
+            )
+            let phrase = LibraryPageArrangement.workCountPhrase(libraryHeader.workCount)
+            let line = Text(phrase).fontWeight(.semibold).foregroundStyle(.primary)
+                + Text(" · \(libraryHeader.downloadedCount) downloaded · \(bytes)").foregroundStyle(.secondaryInk)
+            Button {
+                path.append(LibraryCatalogueDestination(kind: .allWorks))
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    line
+                        .font(.subheadline)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("All Works, \(tally)")
+            .accessibilityHint("Opens every work in the library")
+            .dashboardLeadingRegion()
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("All Works, \(tally)")
-        .accessibilityHint("Opens every work in the library")
-        .dashboardLeadingRegion()
     }
 
     private var shelfCounts: [LibraryShelfID: Int] {

@@ -539,4 +539,8 @@ enum WorkSelectionTitle {
     static func text(selectedCount: Int) -> String {
         selectedCount == 0 ? "Select Works" : "\(selectedCount) Selected"
     }
+
+    static func count(selected: Int, of total: Int) -> String {
+        "\(selected) of \(total) selected"
+    }
 }

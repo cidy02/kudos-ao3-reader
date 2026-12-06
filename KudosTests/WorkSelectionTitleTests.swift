@@ -12,6 +12,11 @@ struct WorkSelectionTitleTests {
         #expect(WorkSelectionTitle.text(selectedCount: 12) == "12 Selected")
     }
 
+    @Test func formatsTheDashboardSelectionCount() {
+        #expect(WorkSelectionTitle.count(selected: 0, of: 3) == "0 of 3 selected")
+        #expect(WorkSelectionTitle.count(selected: 2, of: 6) == "2 of 6 selected")
+    }
+
     @Test func remoteResultsSelectionPlacesCheckLeadingAndAvoidsBottomBarOverlap() {
         #expect(RemoteWorkSelectionToolbar.usesBottomBar == false)
         #expect(AO3WorkRow.selectionEdge(isSelecting: false) == .none)
