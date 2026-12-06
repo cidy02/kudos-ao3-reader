@@ -10,6 +10,7 @@ struct FandomListFilterSheet: View {
     @Binding var groupsVariants: Bool
     let families: [FandomFamily]
     let library: FandomLibraryIndex
+    let categoryFacts: () -> [String]
     var palette: SubjectPalette
     var onApply: () -> Void
     var onReset: () -> Void
@@ -32,9 +33,20 @@ struct FandomListFilterSheet: View {
     }
 
     var body: some View {
+        let facts = categoryFacts()
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if !facts.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(facts, id: \.self) { fact in
+                                Text(fact)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondaryInk)
+                            }
+                        }
+                        .padding(.vertical, 12)
+                    }
                     sortBlock
                     spacer
                     minimumWorksBlock

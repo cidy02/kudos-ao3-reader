@@ -115,9 +115,8 @@ struct FandomFamilyBlock: View {
 
             HStack(spacing: 6) {
                 Text("All \(family.memberCount)")
-                    .font(.system(size: allTagsSize, weight: .medium, design: .monospaced))
+                    .font(.system(size: allTagsSize, weight: .medium))
                     .foregroundStyle(themeManager.accentInk)
-                    .monospacedDigit()
 
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))

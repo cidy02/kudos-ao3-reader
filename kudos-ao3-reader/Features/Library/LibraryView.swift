@@ -83,7 +83,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     // nothing but an accidental macOS gap): the dashboard's own select-mode list,
     // card-selection bubbles, and toolbar "Select" entry were all `#if os(iOS)`
     // besides, so macOS had no way to enter bulk-select at all (HIG audit UI-7).
-    @State private var isSelecting = false
+    @State private var isSelecting: Bool
     @State private var selection = Set<UUID>()
     @State private var showingSelectionList = false
     /// Only queried when `works.isEmpty`, so a user who deleted all works can
@@ -92,6 +92,10 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     /// Tracks the select-mode list's in-flight refresh so it can be cancelled if the
     /// user switches tabs (see `cancelRefreshOnTabChange`) — this can be the whole Library.
     @State private var refreshTask: Task<Void, Never>?
+
+    init(initiallySelecting: Bool = false) {
+        _isSelecting = State(initialValue: initiallySelecting)
+    }
 
     /// Selection acts on what is on screen, as the queue browser and the section
     /// lists already do (L3 B2 #1). A fandom chip or the privacy toggle used during
@@ -171,9 +175,13 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             .onChange(of: isSelecting ? selectableWorks.map(\.id) : [], initial: true) { _, ids in
                 selection.formIntersection(ids)
             }
-            .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
             #if os(iOS)
+                // Inline titles are not drawn on this root, so the count stays
+                // the large title. Switching to inline left the bar blank.
+                .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
                 .toolbarTitleDisplayMode(.inlineLarge)
+            #else
+                .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : "Library")
             #endif
                 .duoVerticalCompressionPrefersTabBar(duoLayout.hasVerticalBar)
                 .navigationDestination(for: SavedWork.self) { WorkDetailView(work: $0) }
@@ -217,13 +225,22 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 .navigationDestination(for: AllReadingQueuesDestination.self, destination: queuesDestination)
                 .navigationDestination(for: LibraryCatalogueDestination.self, destination: catalogueDestination)
                 .toolbar { toolbarContent }
+                #if os(iOS)
+                .modifier(LocalSelectModeActions(
+                    isSelecting: isSelecting,
+                    selectedWorks: selectedWorks,
+                    allSelected: allSelectableSelected,
+                    canSelect: !selectableWorks.isEmpty,
+                    tint: themeManager.effectiveTint,
+                    onSelectAll: toggleSelectAll,
+                    onExit: exitSelectMode
+                ))
+                #endif
             #if os(iOS)
-                // Select mode owns the bottom edge with its bulk-action bar; the
-                // floating tab/search glass hides meanwhile. Besides decluttering,
-                // this keeps the selection UI's red accents from refracting through
-                // the tab pill — Liquid Glass samples ambient color from surrounding
-                // content, and solid accent-red on screen bled visible red rings onto
-                // the (unrelated) tab icons whenever a selection was active.
+                // Select mode hides the floating tab/search glass. Bulk actions live in
+                // the top bar, but the filled Done control is still accent red, and
+                // Liquid Glass samples ambient color from surrounding content: solid
+                // accent-red on screen bled visible red rings onto the tab icons.
                 .toolbar(isSelecting ? .hidden : .automatic, for: .tabBar)
             #endif
                 // 1bk draws a form — name, description, colour, and a Behaviour
@@ -769,36 +786,58 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
         }
     }
 
+    @ViewBuilder
     private var libraryHeaderLink: some View {
-        let bytes = LocalStorageFootprint.formatted(bytes: libraryHeader.downloadedBytes)
-        let tally = LibraryPageArrangement.headerTally(
-            works: libraryHeader.workCount,
-            downloaded: libraryHeader.downloadedCount,
-            byteText: bytes
-        )
-        let phrase = LibraryPageArrangement.workCountPhrase(libraryHeader.workCount)
-        let line = Text(phrase).fontWeight(.semibold).foregroundStyle(.primary)
-            + Text(" · \(libraryHeader.downloadedCount) downloaded · \(bytes)").foregroundStyle(.secondaryInk)
-        return Button {
-            path.append(LibraryCatalogueDestination(kind: .allWorks))
-        } label: {
+        if isSelecting {
+            let countText = WorkSelectionTitle.count(
+                selected: selectedWorks.count,
+                of: selectableWorks.count
+            )
+            let line = Text("\(selectedWorks.count) ")
+                .fontWeight(.semibold)
+                .foregroundStyle(.primary)
+                + Text("of \(selectableWorks.count) selected").foregroundStyle(.secondaryInk)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 line
                     .font(.subheadline)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
-            .contentShape(Rectangle())
+            .accessibilityLabel(countText)
+            .dashboardLeadingRegion()
+        } else {
+            let bytes = LocalStorageFootprint.formatted(bytes: libraryHeader.downloadedBytes)
+            let tally = LibraryPageArrangement.headerTally(
+                works: libraryHeader.workCount,
+                downloaded: libraryHeader.downloadedCount,
+                byteText: bytes
+            )
+            let phrase = LibraryPageArrangement.workCountPhrase(libraryHeader.workCount)
+            let line = Text(phrase).fontWeight(.semibold).foregroundStyle(.primary)
+                + Text(" · \(libraryHeader.downloadedCount) downloaded · \(bytes)").foregroundStyle(.secondaryInk)
+            Button {
+                path.append(LibraryCatalogueDestination(kind: .allWorks))
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    line
+                        .font(.subheadline)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("All Works, \(tally)")
+            .accessibilityHint("Opens every work in the library")
+            .dashboardLeadingRegion()
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("All Works, \(tally)")
-        .accessibilityHint("Opens every work in the library")
-        .dashboardLeadingRegion()
     }
 
     private var shelfCounts: [LibraryShelfID: Int] {
@@ -1181,9 +1220,14 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if isSelecting {
+            #if !os(iOS)
             ToolbarItem(placement: .confirmationAction) {
                 SelectAllButton(allSelected: allSelectableSelected, action: toggleSelectAll)
             }
+            ToolbarItemGroup(placement: .primaryAction) {
+                WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
+            }
+            #endif
             if hideMature {
                 ToolbarItem(placement: .primaryAction) {
                     MatureRevealToggle()
@@ -1200,15 +1244,6 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 }
                 .help(showingSelectionList ? "Show carousels" : "Show detailed list")
             }
-            #if os(iOS)
-            ToolbarItemGroup(placement: .bottomBar) {
-                WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-            }
-            #else
-            ToolbarItemGroup(placement: .primaryAction) {
-                WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
-            }
-            #endif
         } else {
             let showsMature = hideMature
             // Keep Insights reachable in Hide mode, including for an empty Library.

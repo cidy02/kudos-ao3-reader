@@ -157,7 +157,7 @@ struct LibraryFiltersTests {
         explicitWork.rating = "Explicit"
 
         var filters = LibraryFilters()
-        filters.rating = .teen
+        filters.ratings = [.teen]
 
         #expect(filters.apply(to: [teen, explicitWork]).map(\.title) == ["Teen"])
     }
@@ -237,7 +237,7 @@ struct LibraryFiltersTests {
 
         var filters = LibraryFilters()
         filters.completion = .complete
-        filters.rating = .teen
+        filters.ratings = [.teen]
 
         let works = [completeExplicit, wipTeen]
         #expect(filters.apply(to: works).isEmpty)
@@ -248,7 +248,7 @@ struct LibraryFiltersTests {
         #expect(byLabel["Complete"] == 1)
         #expect(byLabel["Teen And Up"] == 1)
         #expect(drops.first { $0.filterLabel == "Complete" }?.remainingFilters.completion == .any)
-        #expect(drops.first { $0.filterLabel == "Complete" }?.remainingFilters.rating == .teen)
+        #expect(drops.first { $0.filterLabel == "Complete" }?.remainingFilters.ratings == [.teen])
     }
 
     /// 1ad.3: each pill counts what it would show with the other filters held,
@@ -291,7 +291,7 @@ struct LibraryFiltersTests {
         var filters = LibraryFilters()
         filters.language = "English"
         filters.completion = .complete
-        filters.rating = .teen
+        filters.ratings = [.teen]
 
         let works = [completeExplicit, wipTeen]
         #expect(filters.apply(to: works).isEmpty)
@@ -406,6 +406,119 @@ struct LibraryFiltersTests {
         second.relationships = ["C/D", "A/B"]
         #expect(first.revisionKey == second.revisionKey)
         #expect(LibraryFilters().revisionKey == LibraryFilters().revisionKey)
+    }
+
+    @Test func authorsAndRatingsMatchAndDropWhenTheWorkIsCovered() {
+        let covered = SavedWork(title: "Covered", author: "ZZQ Concealed Author 7735")
+        covered.rating = "Explicit"
+        let visible = SavedWork(title: "Visible", author: "Public author")
+        visible.rating = "General Audiences"
+        let blank = SavedWork(title: "Undetermined", author: "Missing Rating")
+        blank.rating = "  "
+        blank.ao3WorkID = 42
+        let gate = PrivacyGate()
+        let uncovered = gate.worksExposingMetadata(in: [covered, visible, blank], enabled: true)
+
+        #expect(LibraryFilters.authorNames(in: uncovered) == ["Public author"])
+        #expect(LibraryFilters.offeredRatings(in: uncovered) == [.general])
+        #expect(LibraryFilters.offeredRatings(in: [blank]).isEmpty)
+
+        var filters = LibraryFilters()
+        filters.authors = [covered.author, visible.author]
+        filters.ratings = [.explicit, .general]
+        let kept = filters.keepingUncoveredWorkFacets(
+            in: [covered, visible, blank], gate: gate, hideMature: true
+        )
+        #expect(kept.authors == [visible.author])
+        #expect(kept.ratings == [.general])
+
+        var onlyCovered = LibraryFilters()
+        onlyCovered.authors = [covered.author]
+        onlyCovered.ratings = [.explicit]
+        let dropped = onlyCovered.keepingUncoveredWorkFacets(
+            in: [covered, visible], gate: gate, hideMature: true
+        )
+        #expect(dropped.authors.isEmpty)
+        #expect(dropped.ratings.isEmpty)
+        #expect(!dropped.hasWorkFacets)
+
+        let shown = kept.apply(to: [covered, visible], gate: gate, hideMature: true)
+        #expect(shown.map(\.id) == [visible.id])
+
+        var ratingsOnly = LibraryFilters()
+        ratingsOnly.ratings = [.general]
+        #expect(ratingsOnly.apply(to: [covered, visible], gate: gate, hideMature: true).map(\.id) == [visible.id])
+
+        let revealed = gate.worksExposingMetadata(in: [covered, visible], enabled: false)
+        #expect(Set(LibraryFilters.authorNames(in: revealed)) == [covered.author, visible.author])
+    }
+
+    @Test func authorNamesPreferVerifiedIdentitiesAndRatingsMatchAnySelected() {
+        let verified = SavedWork(title: "Verified", author: "Stored, Name")
+        verified.verifiedAuthorIdentities = [
+            AO3AuthorIdentity.nonNavigable("Verified Name", kind: .registered)
+        ]
+        #expect(LibraryFilters.authorNames(on: verified) == ["Verified Name"])
+
+        let pair = SavedWork(title: "Pair", author: "Ada Lovelace, Bob")
+        pair.ao3WorkID = 1234
+        pair.rating = "Teen And Up Audiences"
+        let general = SavedWork(title: "General", author: "Ada Lovelace")
+        general.rating = "General Audiences"
+        #expect(LibraryFilters.authorNames(on: pair) == ["Ada Lovelace", "Bob"])
+
+        var filters = LibraryFilters()
+        filters.authors = ["Ada Lovelace", "Bob"]
+        #expect(filters.matches(pair))
+        #expect(!filters.matches(general))
+        filters.authors = ["Ada Lovelace", "Cara"]
+        #expect(!filters.matches(pair))
+
+        filters.authors = []
+        filters.ratings = [.teen, .explicit]
+        #expect(filters.matches(pair))
+        #expect(!filters.matches(general))
+        #expect(LibraryFilters.ratingSummary([]) == "Any")
+        #expect(LibraryFilters.ratingSummary([.teen, .general]) == "General, Teen")
+
+        let base = LibraryFilters().revisionKey
+        filters.authors = ["Ada Lovelace"]
+        #expect(filters.revisionKey != base)
+        let withoutTeen = filters.removableFilterChips().first {
+            $0.id == "rating:\(AO3SearchFilters.Rating.teen.rawValue)"
+        }?.removingThisFilter
+        #expect(withoutTeen?.ratings == [.explicit])
+        #expect(withoutTeen?.authors == ["Ada Lovelace"])
+    }
+
+    @Test func importedCreatorWithACommaMatchesOneAuthor() {
+        let work = SavedWork(title: "Imported", author: " Le Guin, Ursula K. ")
+        #expect(LibraryFilters.authorNames(on: work) == ["Le Guin, Ursula K."])
+        var filters = LibraryFilters()
+        filters.authors = ["Le Guin, Ursula K."]
+        #expect(filters.matches(work))
+    }
+
+    @Test func ratingsActAsOneAlternativeGroupInCollisionAndDropSuggestions() {
+        let general = SavedWork(title: "General WIP", author: "Author")
+        general.rating = "General Audiences"
+        general.isComplete = false
+        let teen = SavedWork(title: "Teen WIP", author: "Author")
+        teen.rating = "Teen And Up Audiences"
+        teen.isComplete = false
+        let explicit = SavedWork(title: "Complete", author: "Author")
+        explicit.rating = "Explicit"
+        explicit.isComplete = true
+        let works = [general, teen, explicit]
+        var filters = LibraryFilters()
+        filters.ratings = [.general, .teen]
+        filters.completion = .complete
+        #expect(filters.apply(to: works).isEmpty)
+        #expect(Set(filters.collidingFilterLabels(in: works)) == ["General, Teen", "Complete"])
+        let drops = filters.droppingEachActiveFilter(from: works)
+        let ratingsDrop = drops.first { $0.remainingFilters.ratings.isEmpty }
+        #expect(ratingsDrop?.remainingCount == 1)
+        #expect(ratingsDrop?.remainingFilters.completion == .complete)
     }
 
     // MARK: - Helpers

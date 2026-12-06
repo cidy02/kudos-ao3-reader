@@ -89,7 +89,8 @@ struct WorkEPUBExportSheet: View {
             }
             .onDisappear {
                 exportTask?.cancel()
-                if progress == nil && !showingShare { cleanUp() }
+                showingShare = false
+                cleanUp()
             }
         }
         .workPrivacyBoundary(privacyTarget, onConceal: {
