@@ -162,6 +162,15 @@ struct SubscriptionScanFile: Codable, Equatable, Sendable {
         )
     }
 
+    /// The newest page reading decides every waiting row of that work (T-650 review P0).
+    mutating func restampSymbols(workID: Int, from facts: SubscriptionScanWorkFacts) {
+        for index in updates.indices where updates[index].workID == UInt64(workID) {
+            updates[index] = updates[index].restamped(
+                rating: facts.rating, warnings: facts.warnings, categories: facts.categories
+            )
+        }
+    }
+
     func snapshot(for workID: Int) -> SubscriptionScanSnapshot? {
         snapshots.first { $0.workID == workID }
     }

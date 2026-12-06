@@ -451,6 +451,7 @@ struct SubscriptionScanTests {
         let saved = SubscriptionLibraryFacts(readFraction: 0.5, rating: "General Audiences", categories: ["Gen"])
         #expect(WaitingRow.symbols(for: update, library: saved)?.rating == "General Audiences")
         #expect(WaitingRow.symbols(for: update, library: saved)?.categories == ["Gen"])
+        #expect(WaitingRow.symbols(for: update, library: saved)?.warnings == [])
         // Without a rating from either, the row says nothing rather than a row of grey tiles.
         metadata.rating = ""
         let unrated = SubscriptionScanJudge.decide(
@@ -477,6 +478,53 @@ struct SubscriptionScanTests {
         #expect(shown.rating == "General Audiences")
         #expect(shown.warnings == ["No Archive Warnings Apply"])
         #expect(shown.categories.isEmpty)
+    }
+
+    /// T-650 review P0: a work re-rated Explicit after its General row was recorded must cover that row
+    /// at the next scan, with or without a new chapter; a page with no rating covers it too.
+    @Test func aRescanRestampsOlderRowsSoARaisedRatingCoversThem() async throws {
+        let harness = ScanHarness()
+        defer { try? FileManager.default.removeItem(at: harness.directory) }
+        harness.page([follow(5)])
+        harness.facts(5, posted: 8)
+        harness.fetcher.facts[5]?.rating = "General Audiences"
+        harness.fetcher.facts[5]?.warnings = ["No Archive Warnings Apply"]
+        try harness.seed(snapshots: [snapshot(workID: 5, posted: 7, checkedAt: .distantPast)])
+        let first = try harness.service()
+        await first.run(username: "ada", fetcher: harness.fetcher)
+        let general = try #require(first.updates.first)
+        #expect(WaitingRow.privacyRating(general, library: nil) == "General Audiences")
+
+        // Same chapter count, so no new row: only the restamp can cover the old one.
+        harness.fetcher.facts[5]?.rating = "Explicit"
+        harness.fetcher.facts[5]?.warnings = ["Graphic Depictions Of Violence"]
+        harness.now.addTimeInterval(WorkUpdateChecker.minInterval + 60)
+        let second = try harness.service()
+        await second.run(username: "ada", fetcher: harness.fetcher)
+        #expect(second.updates.count == 1)
+        let raised = try #require(second.updates.first)
+        #expect(raised.rating == "Explicit")
+        #expect(raised.warnings == ["Graphic Depictions Of Violence"])
+        #expect(MatureContentRating.isAdult(WaitingRow.privacyRating(raised, library: nil)))
+
+        harness.fetcher.facts[5]?.rating = nil
+        harness.now.addTimeInterval(WorkUpdateChecker.minInterval + 60)
+        let third = try harness.service()
+        await third.run(username: "ada", fetcher: harness.fetcher)
+        #expect(third.updates.first?.rating == nil, "an unread rating stays undetermined, so covered")
+    }
+
+    /// T-650 review P2: a followed tag's row stands for a batch, so it shows no one work's symbols.
+    @Test func aFollowedTagRowShowsNoSymbols() {
+        let tag = SubscriptionUpdate.FollowedTagUpdateSource(
+            tagID: 1, name: "Fluff", category: nil, tagURLString: nil, count: 6, isBusy: false, showOnHome: true
+        )
+        let update = SubscriptionUpdate(
+            uid: 1, workID: 5, chapterID: nil, chapterNumber: nil, isNewWork: true, isContested: false,
+            isAnchoredToWork: true, workTitle: "Salt", author: "Ada", at: .now, source: .tag(tag),
+            rating: "General Audiences"
+        )
+        #expect(WaitingRow.symbols(for: update, library: nil) == nil)
     }
 
     @Test func parsesWorkPageChapterAndDateFacts() throws {

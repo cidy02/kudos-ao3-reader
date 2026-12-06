@@ -108,7 +108,7 @@ struct SubscriptionUpdate: Codable, Equatable, Identifiable, Sendable {
     /// Preface metadata, copied only from what the crate reported. A contested
     /// preface stores none of it. Older store files omit these keys; each one
     /// decodes as empty rather than failing the whole file.
-    let rating: String?
+    private(set) var rating: String?
     let words: UInt64?
     let chaptersPosted: UInt32?
     let chaptersTotal: UInt32?
@@ -116,11 +116,11 @@ struct SubscriptionUpdate: Codable, Equatable, Identifiable, Sendable {
     /// the subscription named in `source`.
     let series: String?
     let summary: String?
-    private let storedWarnings: [String]?
+    private var storedWarnings: [String]?
     /// Only a scan of the work page fills this: AO3's notification preface has no category line
     /// (otwarchive `user_mailer/_work_info.text.erb` @ 212662125: chapters, fandom, rating,
     /// warnings, relationships, characters, freeforms, series, summary).
-    private let storedCategories: [String]?
+    private var storedCategories: [String]?
     private let storedFandoms: [String]?
     private let storedRelationships: [String]?
     private let storedCharacters: [String]?
@@ -151,6 +151,16 @@ struct SubscriptionUpdate: Codable, Equatable, Identifiable, Sendable {
         case .work, .series, .author, .unknown:
             return "\(uid)-\(workID)"
         }
+    }
+
+    /// A later reading of the work page: its symbols replace these, so a rating raised after
+    /// this row was recorded covers it too, and a page with no rating covers it again.
+    func restamped(rating: String?, warnings: [String], categories: [String]) -> SubscriptionUpdate {
+        var copy = self
+        copy.rating = rating
+        copy.storedWarnings = warnings
+        copy.storedCategories = categories
+        return copy
     }
 
     /// True when the screen may offer to open a specific chapter.

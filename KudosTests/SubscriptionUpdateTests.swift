@@ -139,6 +139,7 @@ struct SubscriptionUpdateTests {
             source: .work,
             rating: "Explicit",
             warnings: ["Violence"],
+            categories: ["M/M"],
             fandoms: ["Planted Fandom"],
             relationships: ["A/B"],
             characters: ["A"],
@@ -151,6 +152,7 @@ struct SubscriptionUpdateTests {
         )
         #expect(update.rating == nil)
         #expect(update.warnings.isEmpty)
+        #expect(update.categories.isEmpty)
         #expect(update.fandoms.isEmpty)
         #expect(update.relationships.isEmpty)
         #expect(update.characters.isEmpty)
@@ -161,6 +163,19 @@ struct SubscriptionUpdateTests {
         #expect(update.series == nil)
         #expect(update.summary == nil)
         #expect(update.workTitle.isEmpty)
+    }
+
+    /// T-650: a scan's category is stored under "categories" and survives a save and load.
+    @Test func categoriesRoundTripUnderTheirOwnKey() throws {
+        let update = SubscriptionUpdate(
+            uid: 7, workID: 5, chapterID: nil, chapterNumber: 9, isNewWork: false, isContested: false,
+            isAnchoredToWork: true, workTitle: "Salt", author: "Ada", at: when, source: .work,
+            rating: "Teen And Up Audiences", categories: ["F/M"]
+        )
+        let data = try JSONEncoder().encode(update)
+        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(object["categories"] as? [String] == ["F/M"])
+        #expect(try JSONDecoder().decode(SubscriptionUpdate.self, from: data).categories == ["F/M"])
     }
 
     @Test("A readable unpinned preface keeps the metadata it was given")
