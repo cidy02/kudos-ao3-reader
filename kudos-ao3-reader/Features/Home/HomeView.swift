@@ -738,13 +738,13 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         let counts = HomeReadingNowCount.shelfCounts(total: readingNow.count)
         if !carouselWorks.isEmpty {
             // AX sizes use the host's single-column fallback and its vertical rows.
-            let headerCount = HomeReadingNowCount.duoHeaderCount(readingNow, gate: gate, hideMature: hideMature)
             // Overflow is based on the carousel alone; its preview never repeats Resume.
             WorkCarouselSection(
                 title: HomeSectionKind.readingNow.title,
                 hasItems: true,
                 itemCount: counts.sectionCount,
-                countText: headerCount.formatted(),
+                countText: HomeReadingNowCount.duoHeaderCount(
+                    readingNow, gate: gate, hideMature: hideMature, mode: matureMode).formatted(),
                 visibleCount: counts.visibleCount,
                 onSeeAll: { router.showLibrarySection(.readingNow, from: "Home") }
             ) {

@@ -692,7 +692,7 @@ struct ReadingQueueBrowserView: View {
             .alert("Couldn’t Reorder", isPresented: $showReorderFailure) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("Kudos couldn’t save this move. Try moving a different row.")
+                Text(ReadingQueueFacts.reorderFailureCopy(works, gate: gate, hideMature: hideMature, mode: matureMode))
             }
             .onChange(of: router.selection) { _, tab in
                 if tab != sourceOpeningTab {

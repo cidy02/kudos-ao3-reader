@@ -18,6 +18,18 @@ enum ReadingQueueFacts {
         return kind == .smart ? "No matches" : "Empty queue"
     }
 
+    /// Alert copy when a queue drag cannot be saved. Avoids advising another row
+    /// (tied sort orders can refuse every row while a work is covered), and only
+    /// suggests revealing hidden works in Blur mode where placeholders are already shown.
+    static func reorderFailureCopy(
+        _ works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode
+    ) -> String {
+        if mode == .obscure, works.contains(where: { gate.isBlurred($0, enabled: hideMature, mode: mode) }) {
+            return "Kudos couldn’t save this order. Reveal hidden works to reorder this queue."
+        }
+        return "Kudos couldn’t save this order."
+    }
+
     static func rowDetail(workCount: Int, totalWordCount: Int, offlineCount: Int) -> String {
         rowDetail(
             workCount: workCount,

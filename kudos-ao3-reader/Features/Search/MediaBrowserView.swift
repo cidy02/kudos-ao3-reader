@@ -11,6 +11,7 @@ import SwiftUI
 /// the user's saved-work count in that category, and top fandom chips.
 struct MediaBrowserView: View {
     @Environment(AppRouter.self) private var router
+    var preloadedCategories: [AO3MediaCategory]?
     /// Every raw tag to include, and the name to title the page with. A chip
     /// is a family, so it can name several tags; everything else names one.
     var onSelectFandom: (_ names: [String], _ title: String) -> Void
@@ -25,15 +26,14 @@ struct MediaBrowserView: View {
     #endif
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("hideMatureContent") private var hideMature = true
-    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(PrivacyGate.self) private var gate
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }) private var allLibrary: [SavedWork]
-    /// What Browse may know of the Library: not a work Hide mode hides. Built from
-    /// every work, it marked such a work's fandom as yours, counted its download and
-    /// offered the fandom in Jump Back In (audit A38). Free in any other mode.
+    /// What Browse may know of the Library: only works whose metadata may be
+    /// exposed right now. In Blur as well as Hide, a covered work must not name
+    /// its fandom in Jump Back In, mark a category chip familiar, or add to
+    /// download counts until revealed (T-630).
     private var library: [SavedWork] {
-        guard hideMature, matureMode == .hide else { return allLibrary }
-        return allLibrary.filter { !gate.isHidden($0, enabled: true, mode: .hide) }
+        gate.worksExposingMetadata(in: allLibrary, enabled: hideMature)
     }
     /// Fandom pages opened from Browse, for Jump Back In's order.
     @Query private var fandomVisits: [FandomReadWatermark]
@@ -46,6 +46,9 @@ struct MediaBrowserView: View {
     @State private var statsByCategory: [String: CategoryStats] = [:]
     /// Jump Back In picks from the off-actor pass — see `jumpBackInFandoms`.
     @State private var jumpBackInPicks: [JumpBackInPick] = []
+    /// Privacy key under which `statsByCategory` and `jumpBackInPicks` were computed.
+    /// Withholds stale library metadata on the first frame after a relock.
+    @State private var statsPrivacyKey = ""
     @ScaledMetric(relativeTo: .subheadline) private var categoryNameSize: CGFloat = 17
     @ScaledMetric(relativeTo: .caption) private var categoryStatSize: CGFloat = 12
     @ScaledMetric(relativeTo: .subheadline) private var chipTitleSize: CGFloat = 13
@@ -249,7 +252,7 @@ struct MediaBrowserView: View {
     /// large behind it at 15% white, category name at the top, fandom and work counts,
     /// download capsule top-right, and top fandoms as 18%-white capsules.
     private func categoryCardView(_ category: AO3MediaCategory) -> some View {
-        let stats = statsByCategory[category.id]
+        let stats = visibleStats(for: category.id)
         let chips = stats?.clusterFandoms ?? []
         let stacks = dynamicTypeSize.isAccessibilitySize
         let headerLayout = stacks
@@ -431,7 +434,8 @@ struct MediaBrowserView: View {
     /// At most ten (`jumpBackInLimit`), one per fandom, most recently visited or
     /// read first.
     private var jumpBackInEntries: [JumpBackInEntry] {
-        jumpBackInPicks.compactMap { pick in
+        guard statsPrivacyKey == privacyStatsKey else { return [] }
+        return jumpBackInPicks.compactMap { pick in
             guard let category = categories.first(where: { $0.id == pick.categoryID }) else { return nil }
             return JumpBackInEntry(
                 fandom: pick.fandom,
@@ -500,7 +504,7 @@ struct MediaBrowserView: View {
     }
 
     private func categoryCard(_ category: AO3MediaCategory) -> some View {
-        let stats = statsByCategory[category.id]
+        let stats = visibleStats(for: category.id)
         return VStack(alignment: .leading, spacing: 8) {
             Text(wrapSafeName(category.name))
                 .font(.headline.weight(.regular))
@@ -633,6 +637,25 @@ struct MediaBrowserView: View {
         }
 
         var clusterFandoms: [ClusterFandom] = []
+
+        /// Public AO3 counts without library-derived figures, shown while a
+        /// relock recompute runs so covered metadata disappears immediately.
+        var withoutLibraryMetadata: Self {
+            var copy = self
+            copy.savedCount = 0
+            copy.recentFandoms = []
+            copy.clusterFandoms = []
+            return copy
+        }
+    }
+
+    private var privacyStatsKey: String {
+        "\(hideMature)|\(gate.revealGeneration)"
+    }
+
+    private func visibleStats(for categoryID: String) -> CategoryStats? {
+        guard let stats = statsByCategory[categoryID] else { return nil }
+        return statsPrivacyKey == privacyStatsKey ? stats : stats.withoutLibraryMetadata
     }
 
     /// A category's inputs, snapshotted as `Sendable` values so the (heavy) stats
@@ -710,7 +733,10 @@ struct MediaBrowserView: View {
     private var statsToken: String {
         var parts: [String] = []
         for category in categories {
-            parts.append("\(category.id):\(catalog.fandoms(for: category)?.count ?? -1)")
+            let count = preloadedCategories == nil
+                ? (catalog.fandoms(for: category)?.count ?? -1)
+                : category.fandoms.count
+            parts.append("\(category.id):\(count)")
         }
         parts.append("rev:\(catalog.revision)")
         let changed = library.map(\.lastModifiedAt).max()?.timeIntervalSince1970 ?? 0
@@ -718,20 +744,19 @@ struct MediaBrowserView: View {
         parts.append("lib:\(library.count):\(changed):\(lastRead)")
         let lastVisit = fandomVisits.map(\.lastVisitedAt).max()?.timeIntervalSince1970 ?? 0
         parts.append("visits:\(fandomVisits.count):\(lastVisit)")
+        parts.append(
+            "priv:\(hideMature):\(gate.revealGeneration):\(gate.revealAll)"
+                + ":\(gate.revealedIDs.count):\(gate.revealedRemoteIDs.count)"
+        )
         return parts.joined(separator: "|")
     }
 
-    /// Recomputes every category's stats once, off the main actor. Debounced: while
-    /// fandom lists stream in during load, `statsToken` changes rapidly and
-    /// `.task(id:)` cancels the prior invocation, so the cancellation-aware sleep
-    /// collapses the burst into a single pass once the lists settle — instead of
-    /// the old behavior (a full O(categories × fandoms) rebuild on every render as
-    /// each list landed, on the main thread, which is what spiked CPU/memory).
-    private func recomputeStats() async {
-        try? await Task.sleep(for: .milliseconds(150))
-        guard !Task.isCancelled else { return }
-
-        let works = library.map { work in
+    static func librarySnapshots(
+        from works: [SavedWork],
+        gate: PrivacyGate,
+        hideMature: Bool
+    ) -> [LibraryWorkSnapshot] {
+        gate.worksExposingMetadata(in: works, enabled: hideMature).map { work in
             LibraryWorkSnapshot(
                 fandomsLower: work.workFandoms.map { $0.lowercased() },
                 fandomsDisplay: work.workFandoms,
@@ -742,8 +767,24 @@ struct MediaBrowserView: View {
                 isFavorite: work.isFavorite
             )
         }
+    }
+
+    /// Recomputes every category's stats once, off the main actor. Debounced: while
+    /// fandom lists stream in during load, `statsToken` changes rapidly and
+    /// `.task(id:)` cancels the prior invocation, so the cancellation-aware sleep
+    /// collapses the burst into a single pass once the lists settle — instead of
+    /// the old behavior (a full O(categories × fandoms) rebuild on every render as
+    /// each list landed, on the main thread, which is what spiked CPU/memory).
+    private func recomputeStats() async {
+        let privacyKey = privacyStatsKey
+        if statsPrivacyKey == privacyKey {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+        }
+
+        let works = Self.librarySnapshots(from: allLibrary, gate: gate, hideMature: hideMature)
         let inputs = categories.map { category -> CategoryStatsInput in
-            let list = catalog.fandoms(for: category)
+            let list = preloadedCategories == nil ? catalog.fandoms(for: category) : category.fandoms
             return CategoryStatsInput(
                 id: category.id,
                 fandoms: list ?? category.fandoms,
@@ -760,9 +801,10 @@ struct MediaBrowserView: View {
             )
         }.value
 
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, privacyKey == privacyStatsKey else { return }
         statsByCategory = computed.stats
         jumpBackInPicks = computed.jumpBackIn
+        statsPrivacyKey = privacyKey
     }
 
     /// How many "recently read" fandom chips a category card shows at most.
@@ -903,6 +945,12 @@ struct MediaBrowserView: View {
     #endif
 
     private func load() async {
+        if let preloadedCategories {
+            categories = preloadedCategories
+            countsSettled = true
+            phase = .loaded
+            return
+        }
         phase = .loading
         countsSettled = false
         do {
