@@ -340,7 +340,7 @@ struct WaitingGutterClock: Equatable {
 
 /// One update (boards Subs-Main, Subs-MainMail): a time or the reader's chapter in
 /// the gutter, a line filled as far as they have read, "Kind · source", the title,
-/// the four symbols when the work is saved, what changed, and the marker at the edge.
+/// the four symbols (the saved copy's, else the update's own), what changed, and the marker at the edge.
 /// Also Home's Subscriptions rows (T-506), so it gates itself for privacy; the list
 /// that holds it omits what Hide mode hides.
 struct WaitingRow: View {
@@ -376,8 +376,9 @@ struct WaitingRow: View {
     static func privacyRating(_ update: SubscriptionUpdate, library: SubscriptionLibraryFacts?) -> String? {
         // An adult rating from either covers the row: a rating can rise after the copy
         // was saved, or after the mail was sent. Only the update's own rating can clear
-        // it: a copy's older General must not uncover a newer Explicit (a scan reads
-        // no rating at all), so without one the row stays as undetermined as before.
+        // it: a copy's older General must not uncover a newer Explicit (rows from before
+        // T-650, and pages with no rating, carry none; each rescan restamps the work's
+        // rows), so without one the row stays as undetermined as before.
         // Typed: with `first(where: isAdult)` (which takes an optional) the compiler keeps
         // the nils, and `isAdult(nil)` is true.
         let ratings: [String] = [update.rating, WaitingListView.adultRating(library), library?.rating].compactMap { $0 }
@@ -603,12 +604,26 @@ struct WaitingRow: View {
         return library?.completion ?? .unknown
     }
 
+    /// The saved copy's symbols, else the update's own: mail's preface gives the rating,
+    /// warnings and chapters (no category: a grey tile), a scan reads all of them from the
+    /// work page. Nil when neither has a rating.
+    static func symbols(
+        for update: SubscriptionUpdate,
+        library: SubscriptionLibraryFacts?
+    ) -> (rating: String, categories: [String], warnings: [String])? {
+        if let library, library.hasSymbols { return (library.rating, library.categories, library.warnings) }
+        // A followed tag's row stands for a batch of works; one entry's symbols would mislabel the rest.
+        if case .tag = update.source { return nil }
+        guard let rating = update.rating, !rating.isEmpty else { return nil }
+        return (rating, update.categories, update.warnings)
+    }
+
     @ViewBuilder private var symbols: some View {
-        if let library, library.hasSymbols {
+        if let symbols = Self.symbols(for: update, library: library) {
             WorkStatusIconGrid(
-                rating: library.rating,
-                categories: library.categories,
-                warnings: library.warnings,
+                rating: symbols.rating,
+                categories: symbols.categories,
+                warnings: symbols.warnings,
                 completion: completion,
                 tileSize: 20,
                 announcesToVoiceOver: true,

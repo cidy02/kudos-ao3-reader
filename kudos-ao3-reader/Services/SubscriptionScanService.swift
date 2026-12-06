@@ -364,6 +364,7 @@ final class SubscriptionScanService {
             try ensure(token)
             file.upsert(decision.snapshot)
             file.nextUpdateUID = decision.nextUpdateUID
+            file.restampSymbols(workID: follow.workID, from: facts)
             if let update = decision.update {
                 file.updates.append(update)
                 trimUpdates()

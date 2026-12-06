@@ -1768,7 +1768,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             title: work.title,
             sourceURL: url,
             isComplete: work.isComplete,
-            seriesURL: ""
+            seriesURL: "", rating: work.rating
         )
     }
 
@@ -1785,7 +1785,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 DownloadQueue.Item(
                     id: $0.id, title: $0.title, sourceURL: $0.workURL,
                     isComplete: $0.isComplete ?? false, seriesURL: work.seriesURL,
-                    importSource: .series
+                    rating: $0.rating, importSource: .series
                 )
             }
             downloadQueue.enqueue(items, into: context)

@@ -25,9 +25,179 @@ struct ConcealedWorkSweepTests {
         try await exerciseConcealment(screen, mode: .hide)
     }
 
-    private func exerciseConcealment(_ screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode) async throws {
+    @Test(arguments: [ConcealedWorkSweepScreen.downloadAccessory, .importResult])
+    func feedbackInHideMode(_ screen: ConcealedWorkSweepScreen) async throws {
+        try await exerciseConcealment(screen, mode: .hide)
+    }
+
+    @Test(arguments: [ConcealedWorkSweepScreen.downloadAccessory, .importResult])
+    func unratedFeedbackStaysCovered(_ screen: ConcealedWorkSweepScreen) async throws {
+        try await exerciseConcealment(screen, mode: .hide, unrated: true)
+    }
+
+    @Test func downloadingShowsItsFractionAndCurrentWorkOnlyWhileRevealed() async throws {
+        let screen = ConcealedWorkSweepScreen.downloadAccessory
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
+        defer { fixture.cleanUp() }
+        try await fixture.prepare(screen)
+
+        let queue = fixture.downloads
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(2)
+        while clock.now < deadline {
+            if let feedback = queue.feedback(gate: fixture.gate, privacyEnabled: true),
+               queue.accessoryProgress(for: feedback) == .fraction(0.25) { break }
+            try await clock.sleep(for: .milliseconds(20))
+        }
+        let covered = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true))
+        #expect(covered.title == "Downloading 1 of 2")
+        #expect(covered.subtitle == nil)
+        #expect(covered.accessibilityLabel == covered.title)
+        #expect(queue.accessoryProgress(for: covered) == .fraction(0.25))
+        #expect(queue.rowStatus(for: fixture.work) == "Downloading")
+        let waiting = SavedWork(title: "Next work", author: "Next author")
+        waiting.ao3WorkID = fixture.remote.id + 1
+        #expect(queue.rowStatus(for: waiting) == "Waiting")
+
+        fixture.reveal()
+        let revealed = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true))
+        #expect(revealed.subtitle == "\(fixture.work.title) · paced for AO3")
+        #expect(revealed.accessibilityLabel.contains(fixture.work.title))
+        queue.cancel()
+        #expect(queue.rowStatus(for: waiting) == nil)
+    }
+
+    @Test func downloadingWithoutASizeHasIndeterminateProgress() async throws {
+        let screen = ConcealedWorkSweepScreen.downloadAccessory
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, reportedDownloadFraction: 0)
+        defer { fixture.cleanUp() }
+        try await fixture.prepare(screen)
+
+        let queue = fixture.downloads
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(2)
+        while clock.now < deadline, queue.rowStatus(for: fixture.work) != "Downloading" {
+            try await clock.sleep(for: .milliseconds(20))
+        }
+        try #require(queue.rowStatus(for: fixture.work) == "Downloading")
+        let feedback = try #require(queue.feedback(gate: fixture.gate, privacyEnabled: true))
+        let progress = queue.accessoryProgress(for: feedback)
+        #expect(progress == .indeterminate)
+        #expect(feedback.accessibilityLabel == "Downloading 1 of 2")
+        #expect(progress.accessibilityValue.isEmpty)
+
+        // The checks above read the queue model. The accessory view is what
+        // draws the spinner and what VoiceOver speaks.
+        let host = try SweepWindow(root: fixture.root(for: screen))
+        defer { host.close() }
+        _ = try await host.read(until: "Downloading 1 of 2", attempts: 16)
+        let shownBy = clock.now + .seconds(2)
+        var spoken: String?
+        var spinner: UIActivityIndicatorView?
+        while clock.now < shownBy {
+            spoken = try? host.accessibilityValue(labeled: "Downloading 1 of 2")
+            spinner = try? host.visibleActivityIndicator()
+            if spoken != nil, spinner != nil { break }
+            try await clock.sleep(for: .milliseconds(20))
+        }
+        let surface = try await host.read(until: "Downloading 1 of 2", attempts: 4)
+        #expect(surface.contains("Downloading"))
+        #expect(surface.accessibility.allSatisfy { !$0.contains("%") })
+        let value = try #require(spoken)
+        #expect(value.isEmpty)
+        try #require(spinner, "The downloads accessory did not show the indeterminate spinner")
+    }
+
+    @Test func readNowOpensAnUnratedLocalFileFromContentViewsImportSheet() async throws {
+        let screen = ConcealedWorkSweepScreen.importResult
+        let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: .hide)
+        defer { fixture.cleanUp() }
+        fixture.work.ao3WorkID = nil
+        fixture.work.sourceURL = ""
+        fixture.work.rating = ""
+        try fixture.container.mainContext.save()
+        let changelogKey = "lastSeenChangelogVersion"
+        let previousChangelog = UserDefaults.standard.object(forKey: changelogKey)
+        Changelog.markSeen()
+        defer { UserDefaults.standard.set(previousChangelog, forKey: changelogKey) }
+        let externalImport = ExternalFileImport()
+        let host = try SweepWindow(root: AnyView(fixture.appRoot(externalImport: externalImport)))
+        defer { host.close() }
+        try await host.waitForSheetDepth(0)
+        externalImport.notice = ExternalFileImport.successNotice(for: (.imported(fixture.work), .html))
+
+        let imported = try await host.read(until: fixture.work.title, alsoContaining: "Converted from HTML",
+                                           attempts: 16, minimumSheetDepth: 1)
+        #expect(imported.sheetDepth == 1)
+        #expect(imported.contains("Added to Your Library"))
+        #expect(imported.contains(fixture.work.title))
+        #expect(imported.contains("Converted from HTML"))
+        let activated = try await host.activate("Read Now")
+        try #require(activated)
+        let reader = try await host.readRevealedReaderChapter(ConcealedWorkSweepFixture.chapter)
+        #expect(reader.sheetDepth == 1)
+        #expect(reader.contains(ConcealedWorkSweepFixture.chapter))
+        #expect(!reader.contains("Added to Your Library"))
+    }
+
+    @Test func postRefusedWhileRelockedOffersTheFocusedFandomEditorAfterReveal() async throws {
+        let screen = ConcealedWorkSweepScreen.workEdit
+        let fixture = try ConcealedWorkSweepFixture(screen: screen)
+        defer { fixture.cleanUp() }
+        fixture.reveal()
+
+        var form = fixture.workForm
+        form.isPosted = false
+        form.isDraft = true
+        form.warnings = ["No Archive Warnings Apply"]
+        form.languageID = "en"
+        try #require(form.missingRequiredFields().isEmpty)
+        let response = AsyncStream<Void>.makeStream()
+        defer { response.continuation.finish() }
+        var submission: AO3WorkSubmitAction?
+        let reason = "Fandom tags can't be blank."
+        let editor = WorkEditView(form: form, submitWork: { _, action in
+            submission = action
+            for await _ in response.stream {}
+            throw AO3WorkWriteError.rejected(reason)
+        })
+        let host = try SweepWindow(root: fixture.root(for: screen, content: AnyView(NavigationStack { editor })))
+        defer { host.close() }
+
+        let openedConfirmation = try await host.activate("Post Work")
+        try #require(openedConfirmation)
+        try await host.waitForSheetDepth(1)
+        let confirmedPost = try await host.activate("Post Work")
+        try #require(confirmedPost)
+        try await host.waitForSheetDepth(0, after: { submission != nil })
+        #expect(submission == .post)
+        fixture.gate.handleScenePhase(.background)
+        let cover = try await host.read(until: "Hidden mature work", attempts: 10)
+        try #require(cover.contains("Hidden mature work"))
+
+        response.continuation.finish()
+        let locked = try await host.read(until: "Hidden mature work", attempts: 10)
+        #expect(locked.sheetDepth == 0)
+        #expect(locked.contains("Hidden mature work"))
+        #expect(!locked.contains(reason))
+        let revealed = try await host.activate("Reveal")
+        try #require(revealed)
+        try await host.waitForSheetDepth(1)
+        let refusal = try await host.read(until: reason, attempts: 10, minimumSheetDepth: 1)
+        #expect(refusal.contains("AO3 requires a fandom."))
+        #expect(refusal.contains(reason))
+        let openedFandomEditor = try await host.activate("Add Fandom")
+        try #require(openedFandomEditor)
+        try await host.waitForSheetDepth(0)
+        try await host.requireFocusedTextField("Add a tag")
+    }
+
+    private func exerciseConcealment(
+        _ screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode, unrated: Bool = false
+    ) async throws {
         let fixture = try ConcealedWorkSweepFixture(screen: screen, mode: mode)
         defer { fixture.cleanUp() }
+        if unrated { fixture.work.rating = "" }
 
         try await fixture.prepare(screen)
         let host = try SweepWindow(root: fixture.root(for: screen))
@@ -36,7 +206,8 @@ struct ConcealedWorkSweepTests {
         let minimumDepth = screen.isSheet || screen == .readerContents ? 1 : 0
         let showsCover = screen.hasCoverPlaceholder && (mode == .obscure || screen != .queue)
         let emptyQueue = mode == .hide && screen == .queue ? "Nothing queued yet" : nil
-        let coveredAnchor = showsCover ? "Hidden mature work" : screen.queueSummaryAnchor ?? emptyQueue
+        let feedbackHeadline = screen == .downloadAccessory ? "Downloading 1 of 2" : nil
+        let coveredAnchor = showsCover ? "Hidden mature work" : feedbackHeadline ?? screen.queueSummaryAnchor ?? emptyQueue
         let hasQueueCount = screen.queueSummaryAnchor != nil || screen == .queue
         let queueCount: String? = if hasQueueCount, mode == .obscure {
             "1 work"
@@ -58,6 +229,7 @@ struct ConcealedWorkSweepTests {
         if let anchor = screen.queueSummaryAnchor {
             #expect(initiallyCovered.contains(anchor), "\(screen) did not show its queue summary while covered")
         }
+        if let feedbackHeadline { #expect(initiallyCovered.contains(feedbackHeadline)) }
         let readingTime = fixture.readingTime(for: screen)
         let searchNotes = screen == .localSearch ? ["Tag: \(ConcealedWorkSweepFixture.tag)", "Downloaded"] : []
         var forbiddenText = ConcealedWorkSweepFixture.markers + fixture.forbiddenReadingTimes(for: screen) + searchNotes
@@ -69,6 +241,8 @@ struct ConcealedWorkSweepTests {
         if screen == .libraryQueueLedger {
             forbiddenText += ["next up", "1 in progress", "all 1 kept offline", "all offline"]
         }
+        if screen == .importResult { forbiddenText.append("Read Now") }
+        if screen == .downloadAccessory { forbiddenText.append("paced for AO3") }
         check(initiallyCovered, for: forbiddenText, screen: screen, phase: "initially concealed")
 
         fixture.reveal()
@@ -116,6 +290,7 @@ struct ConcealedWorkSweepTests {
             #expect(relocked.contains(queueCount), "\(screen) lost its queue count after relock")
         }
         if let emptyQueue { #expect(relocked.contains(emptyQueue)) }
+        if let feedbackHeadline { #expect(relocked.contains(feedbackHeadline)) }
         if let anchor = screen.queueSummaryAnchor {
             #expect(relocked.contains(anchor), "\(screen) lost its queue summary after relock")
             #expect([initiallyCovered, opened, relocked].allSatisfy { $0.sheetDepth >= minimumDepth })
@@ -1393,6 +1568,47 @@ struct SweepSurface {
         channels.contains { _, strings in strings.contains { Self.matches(text, in: $0) } }
     }
 
+    func accessibilityValue(labeled text: String, in root: NSObject) -> String? {
+        var visited: Set<ObjectIdentifier> = []
+        return accessibilityValue(labeled: text, of: root, visited: &visited)
+    }
+
+    private func accessibilityValue(
+        labeled text: String, of object: NSObject, visited: inout Set<ObjectIdentifier>
+    ) -> String? {
+        guard visited.insert(ObjectIdentifier(object)).inserted else { return nil }
+        let hidesElements = object.axBlock(Selector(("accessibilityElementsHiddenBlock"))) {
+            $0.accessibilityElementsHiddenBlock
+        }?() ?? object.accessibilityElementsHidden
+        guard !hidesElements else { return nil }
+        if let view = object as? UIView, view.isHidden || view.alpha == 0 { return nil }
+
+        let label = object.axBlock(Selector(("accessibilityLabelBlock"))) {
+            $0.accessibilityLabelBlock
+        }?() ?? object.accessibilityLabel
+        let attributedLabel = object.axBlock(Selector(("accessibilityAttributedLabelBlock"))) {
+            $0.accessibilityAttributedLabelBlock
+        }?() ?? object.accessibilityAttributedLabel
+        let names = [label, attributedLabel?.string].compactMap { $0 }
+        if names.contains(where: { $0.caseInsensitiveCompare(text) == .orderedSame }) {
+            let value = object.axBlock(Selector(("accessibilityValueBlock"))) {
+                $0.accessibilityValueBlock
+            }?() ?? object.accessibilityValue
+            let attributedValue = object.axBlock(Selector(("accessibilityAttributedValueBlock"))) {
+                $0.accessibilityAttributedValueBlock
+            }?() ?? object.accessibilityAttributedValue
+            if let value, !value.isEmpty { return value }
+            return attributedValue?.string ?? ""
+        }
+        guard !object.isAccessibilityElement else { return nil }
+        for child in accessibilityChildren(of: object) {
+            if let value = accessibilityValue(labeled: text, of: child, visited: &visited) {
+                return value
+            }
+        }
+        return nil
+    }
+
     static func matches(_ text: String, in candidate: String) -> Bool {
         candidate.localizedCaseInsensitiveContains(text)
     }
@@ -1690,6 +1906,42 @@ final class SweepWindow {
         accessibilityAutomation.restore()
     }
 
+    func accessibilityValue(labeled text: String) throws -> String? {
+        guard let presentation = try frontPresentation() else { return nil }
+        var surface = SweepSurface()
+        let root: NSObject = presentation.depth == 0 ? presentation.window : presentation.view
+        if let value = surface.accessibilityValue(labeled: text, in: root) { return value }
+        guard presentation.depth == 0 else { return nil }
+        return surface.accessibilityValue(labeled: text, in: presentation.view)
+    }
+
+    /// The indeterminate `ProgressView()` the downloads accessory shows when AO3
+    /// sends no file size. A circle ring does not install this control.
+    func visibleActivityIndicator() throws -> UIActivityIndicatorView? {
+        guard let view = try frontPresentation()?.view else { return nil }
+        return Self.activityIndicator(in: view, window: window)
+    }
+
+    private static func activityIndicator(in view: UIView, window: UIWindow) -> UIActivityIndicatorView? {
+        if let indicator = view as? UIActivityIndicatorView, indicator.isAnimating,
+           indicator.window === window, !indicator.bounds.isEmpty {
+            var shown = true
+            var current: UIView? = indicator
+            while let candidate = current {
+                if candidate.isHidden || candidate.alpha == 0 {
+                    shown = false
+                    break
+                }
+                current = candidate.superview
+            }
+            if shown { return indicator }
+        }
+        for child in view.subviews {
+            if let found = activityIndicator(in: child, window: window) { return found }
+        }
+        return nil
+    }
+
     func activate(_ title: String) async throws -> Bool {
         for attempt in 0..<9 {
             try await Task.sleep(for: .milliseconds(40))
@@ -1738,7 +1990,6 @@ final class SweepWindow {
     private static func performEscape(in view: UIView) -> Bool {
         view.accessibilityPerformEscape() || view.subviews.contains(where: performEscape)
     }
-
 
     /// A touch on the alert action view. accessibilityActivate does not run it.
     private func synthesizeTap(on view: UIView) -> String {
@@ -1799,7 +2050,6 @@ final class SweepWindow {
         return "sent \(point)"
     }
 
-
     private func press(_ title: String, includeOtherWindows: Bool) throws -> Bool {
         if try press(title, in: frontPresentation()) { return true }
         guard includeOtherWindows, let scene = window.windowScene else { return false }
@@ -1817,10 +2067,84 @@ final class SweepWindow {
     private func press(_ title: String, in presentation: Presentation?) -> Bool {
         guard let presentation else { return false }
         if pressControls(titled: title, in: presentation.view) { return true }
-        if pressLabelAncestor(titled: title, in: presentation.view) { return true }
         var surface = SweepSurface()
         collectAccessibility(in: presentation, into: &surface)
-        return pressAccessibility(title, in: surface)
+        if pressAccessibility(title, in: surface) { return true }
+        // UIAlertController action views ignore both of those presses in-process
+        // (the same limit as a native menu). Run the action the alert holds.
+        if invokeAlertAction(titled: title) { return true }
+        return pressLabelAncestor(titled: title, in: presentation.view)
+    }
+
+    /// The alert presented in this window, and only that one. A handler stored on
+    /// `UIAlertAction` is the closure SwiftUI installed for the button.
+    private func invokeAlertAction(titled title: String) -> Bool {
+        guard let alert = frontAlertController(),
+              let action = alert.actions.first(where: {
+                  $0.isEnabled && $0.title?.caseInsensitiveCompare(title) == .orderedSame
+              }),
+              let handler = alertActionHandler(action),
+              alertIsVisible(alert) else { return false }
+        handler(action)
+        alert.dismiss(animated: false)
+        return true
+    }
+
+    /// The confirmation is on screen only when its view and every ancestor are
+    /// showing. A presented-but-hidden alert still has a handler; running it
+    /// would record a post the writer could not press.
+    private func alertIsVisible(_ alert: UIAlertController) -> Bool {
+        var view = alert.viewIfLoaded
+        guard view != nil else { return false }
+        while let current = view {
+            if current.isHidden || current.alpha == 0 { return false }
+            view = current.superview
+        }
+        return true
+    }
+
+    private func frontAlertController() -> UIAlertController? {
+        guard var controller = window.rootViewController else { return nil }
+        while let presented = controller.presentedViewController, !presented.isBeingDismissed {
+            controller = presented
+        }
+        return alertController(from: controller)
+    }
+
+    private func alertController(from controller: UIViewController) -> UIAlertController? {
+        if let alert = controller as? UIAlertController,
+           alert.viewIfLoaded?.window === window {
+            return alert
+        }
+        for child in controller.children {
+            if let found = alertController(from: child) { return found }
+        }
+        return nil
+    }
+
+    private func alertActionHandler(_ action: UIAlertAction) -> ((UIAlertAction) -> Void)? {
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        var current: AnyClass? = type(of: action)
+        while let type = current {
+            var count: UInt32 = 0
+            if let ivars = class_copyIvarList(type, &count) {
+                defer { free(UnsafeMutableRawPointer(ivars)) }
+                for ivar in UnsafeBufferPointer(start: ivars, count: Int(count)) {
+                    guard let rawName = ivar_getName(ivar) else { continue }
+                    let name = String(cString: rawName)
+                    guard name == "handler" || name == "_handler" else { continue }
+                    guard let encoding = ivar_getTypeEncoding(ivar) else { return nil }
+                    // `@?` is an Objective-C block. A C function pointer (`^?`)
+                    // contains `?` too; reading it as an object can crash the host.
+                    guard String(cString: encoding).hasPrefix("@?") else { return nil }
+                    guard let stored = object_getIvar(action, ivar) else { return nil }
+                    let block = unsafeBitCast(stored as AnyObject, to: Handler.self)
+                    return { block($0) }
+                }
+            }
+            current = class_getSuperclass(type)
+        }
+        return nil
     }
 
     private func pressAccessibility(_ title: String, in surface: SweepSurface) -> Bool {
@@ -1909,6 +2233,15 @@ final class SweepWindow {
         input.insertText(text)
         input.resignFirstResponder()
         try #require(input.text == text, "The \(label) field did not accept the query")
+    }
+
+    func requireFocusedTextField(_ label: String) async throws {
+        for _ in 0..<24 {
+            try await Task.sleep(for: .milliseconds(40))
+            guard let presentation = try frontPresentation(requireSettled: true) else { continue }
+            if textField(in: presentation.view, labeled: label)?.isFirstResponder == true { return }
+        }
+        Issue.record("The \(label) text field was not focused")
     }
 
     private func textField(in view: UIView, labeled label: String) -> UITextField? {

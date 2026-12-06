@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Serially downloads several AO3 works (e.g. a whole series) and imports them,
 /// reusing the already-serialized `AO3Client` so the network stays polite. Injected
-/// at the app root; views enqueue work and `DownloadQueueBanner` shows progress.
+/// at the app root; views enqueue work and the tab accessory shows progress.
 @MainActor
 @Observable
 final class DownloadQueue {
@@ -15,13 +15,12 @@ final class DownloadQueue {
         let sourceURL: URL?
         let isComplete: Bool
         let seriesURL: String
+        var rating: String?
         var requiresOfflineQueue = false
         /// Insights D8: how the reader asked for this work, recorded once if the download
         /// creates the library copy. nil = the path does not know.
         var importSource: WorkImportSource?
         var status: Status = .queued
-        /// 0…1 from the download task, when AO3 says how big the file is.
-        var fraction: Double = 0
         var startedAt: Date?
     }
 
@@ -29,6 +28,10 @@ final class DownloadQueue {
 
     private(set) var items: [Item] = []
     private(set) var isRunning = false
+    /// Transfer ticks must not invalidate observers of the queue's items or activity.
+    private var reportedFraction: Double?
+    private var currentPrivacyTarget: WorkPrivacyTarget?
+    @ObservationIgnored private var transferToken: UUID?
     /// Downloads of a work whose file was already here (`WorkDownload.perform`
     /// keeps it at once): when each one's short fill started, by `SavedWork.id`.
     private(set) var instantDownloads: [UUID: Date] = [:]
@@ -92,12 +95,54 @@ final class DownloadQueue {
         visibleItems.count(where: { $0.status == .failed })
     }
 
-    var currentTitle: String? {
-        visibleItems.first { $0.status == .downloading }?.title
-    }
-
     var isActive: Bool {
         pendingCount > 0
+    }
+
+    struct Feedback {
+        let title: String
+        let subtitle: String?
+        fileprivate let finishedCount: Int
+        fileprivate let totalCount: Int
+        fileprivate let hasVisibleTransfer: Bool
+
+        var accessibilityLabel: String {
+            [title, subtitle].compactMap { $0 }.joined(separator: ", ")
+        }
+    }
+
+    enum AccessoryProgress: Equatable {
+        case indeterminate
+        case fraction(Double)
+
+        var accessibilityValue: String {
+            guard case .fraction(let fraction) = self else { return "" }
+            return fraction.formatted(.percent.precision(.fractionLength(0)))
+        }
+    }
+
+    func feedback(gate: PrivacyGate, privacyEnabled: Bool) -> Feedback? {
+        let visible = visibleItems
+        let finished = visible.count { $0.status != .queued && $0.status != .downloading }
+        guard finished < visible.count else { return nil }
+        let current = visible.first { $0.status == .downloading }
+        let subtitle = current.flatMap { item -> String? in
+            guard let target = currentPrivacyTarget,
+                  WorkPresentationPrivacy.allows(target, gate: gate, enabled: privacyEnabled) else { return nil }
+            return "\(item.title) · paced for AO3"
+        }
+        return Feedback(
+            title: "Downloading \(finished + 1) of \(visible.count)",
+            subtitle: subtitle,
+            finishedCount: finished,
+            totalCount: visible.count,
+            hasVisibleTransfer: current != nil
+        )
+    }
+
+    func accessoryProgress(for feedback: Feedback) -> AccessoryProgress {
+        guard feedback.hasVisibleTransfer, let reportedFraction else { return .indeterminate }
+        return .fraction((Double(feedback.finishedCount) + reportedFraction) / Double(feedback.totalCount))
     }
 
     /// Enqueues works that aren't already queued and starts processing. A fresh run
@@ -199,7 +244,7 @@ final class DownloadQueue {
         }
         guard let item = activeItem(for: work) else { return nil }
         guard let start = item.startedAt else { return 0 }
-        return Self.creepingFraction(from: start, reported: item.fraction, at: now)
+        return Self.creepingFraction(from: start, reported: reportedFraction ?? 0, at: now)
     }
 
     /// Shared by a queue row and an in-place update: AO3's fraction, or a floor
@@ -223,13 +268,19 @@ final class DownloadQueue {
         return items.first { $0.id == ao3ID && ($0.status == .queued || $0.status == .downloading) }
     }
 
+    func rowStatus(for work: SavedWork) -> String? {
+        guard let item = activeItem(for: work), allowsItem(item) else { return nil }
+        return item.status == .downloading ? "Downloading" : "Waiting"
+    }
+
     private func index(of id: Int) -> Int? {
         items.firstIndex(where: { $0.id == id })
     }
 
-    private func setFraction(_ fraction: Double, for id: Int) {
-        guard let index = items.firstIndex(where: { $0.id == id && $0.status == .downloading }) else { return }
-        items[index].fraction = max(items[index].fraction, fraction)
+    private func setFraction(_ fraction: Double, for token: UUID) {
+        // URLSession's Progress stays at zero when the server supplies no size.
+        guard token == transferToken, fraction.isFinite, fraction > 0 else { return }
+        reportedFraction = min(1, max(reportedFraction ?? 0, fraction))
     }
 
     /// Cancels everything still queued. A download already in flight finishes.
@@ -297,11 +348,19 @@ final class DownloadQueue {
                 items[index].status = .skipped
                 continue
             }
+            let token = UUID()
+            transferToken = token
+            currentPrivacyTarget = .ao3Work(id: id, rating: item.rating ?? "", in: context)
             items[index].status = .downloading
             items[index].startedAt = Date()
+            defer {
+                transferToken = nil
+                reportedFraction = nil
+                currentPrivacyTarget = nil
+            }
             do {
                 let temp = try await downloadEPUB(id) { fraction in
-                    Task { @MainActor [weak self] in self?.setFraction(fraction, for: id) }
+                    Task { @MainActor [weak self] in self?.setFraction(fraction, for: token) }
                 }
                 guard let current = self.index(of: id),
                       allowsItem(items[current]),
@@ -327,6 +386,11 @@ final class DownloadQueue {
                         )
                     }, using: batch, into: context
                 )
+                // The imported copy may now carry a rating the queue didn't have when it started.
+                if case .works(let works) = currentPrivacyTarget, let remote = works.first?.remote,
+                   saved.modelContext != nil, !saved.isPendingDeletion {
+                    currentPrivacyTarget = .work(CanonicalWork(local: saved, remote: remote))
+                }
                 if let current = self.index(of: id), allowsItem(items[current]),
                    saved.modelContext != nil, !saved.isPendingDeletion {
                     await verifyAvailability(saved, context)
@@ -336,7 +400,7 @@ final class DownloadQueue {
                     }
                 }
                 // A beat at 100% before the ring hands back to reading progress.
-                if let current = self.index(of: id) { items[current].fraction = 1 }
+                setFraction(1, for: token)
                 try? await Task.sleep(for: .milliseconds(300))
                 if let current = self.index(of: id) { items[current].status = .done }
             } catch {
@@ -364,37 +428,82 @@ final class DownloadQueue {
     }
 }
 
-/// A compact progress banner for the active download queue, shown at the app root.
-struct DownloadQueueBanner: View {
+/// The system tab accessory supplies the glass on iOS. The other platforms
+/// keep their floating queue banner.
+struct DownloadQueueProgressView: View {
     @Environment(DownloadQueue.self) private var queue
+    @Environment(PrivacyGate.self) private var gate
+    @AppStorage("hideMatureContent") private var hideMature = true
 
+    @ViewBuilder
     var body: some View {
         Group {
-            if queue.isActive {
-                HStack(spacing: 12) {
-                    ProgressView().accentFill()
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Downloading \(min(queue.finishedCount + 1, queue.total)) of \(queue.total)")
-                            .font(.subheadline.weight(.medium))
-                        if let title = queue.currentTitle {
-                            Text(title)
-                                .font(.caption)
-                                .foregroundStyle(.secondaryInk)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    Button("Cancel") { queue.cancel() }
-                        .font(.callout)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .capsule)
-                .padding(.horizontal)
-                .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+            if let feedback = queue.feedback(gate: gate, privacyEnabled: hideMature) {
+                progress(feedback)
             }
         }
+        #if !os(iOS)
         .animation(.snappy(duration: 0.25), value: queue.isActive)
+        #endif
+    }
+
+    private func progress(_ feedback: DownloadQueue.Feedback) -> some View {
+        HStack(spacing: 10) {
+            DownloadQueueAccessoryStatus(feedback: feedback)
+            Spacer(minLength: 0)
+            Button(action: queue.cancel) {
+                Text("Cancel").frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.accentInk)
+        }
+        .padding(.horizontal, 12)
+        #if !os(iOS)
+        .padding(.vertical, 6)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        #endif
+    }
+}
+
+private struct DownloadQueueAccessoryStatus: View {
+    @Environment(DownloadQueue.self) private var queue
+    @Environment(\.accentFill) private var accentFill
+    let feedback: DownloadQueue.Feedback
+
+    var body: some View {
+        let progress = queue.accessoryProgress(for: feedback)
+        HStack(spacing: 10) {
+            Group {
+                switch progress {
+                case .indeterminate:
+                    ProgressView().controlSize(.small).tint(accentFill)
+                case .fraction(let fraction):
+                    ZStack {
+                        Circle().strokeBorder(accentFill.opacity(0.18), lineWidth: 2.5)
+                        Circle().inset(by: 1.25)
+                            .trim(from: 0, to: fraction)
+                            .stroke(.accentFill, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                }
+            }
+            .frame(width: 24, height: 24)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(feedback.title).font(.subheadline.weight(.medium))
+                if let subtitle = feedback.subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondaryInk)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(feedback.accessibilityLabel)
+        .accessibilityValue(progress.accessibilityValue)
     }
 }

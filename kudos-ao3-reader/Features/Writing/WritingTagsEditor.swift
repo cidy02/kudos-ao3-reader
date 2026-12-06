@@ -45,6 +45,7 @@ struct WritingTagsEditor: View {
     @Binding var values: [String]
     let options: [AO3FormOption]
     let kind: AO3TagKind?
+    var focusOnOpen = false
 
     @State private var term = ""
     @State private var suggestions: [AO3EditorTag] = []
@@ -139,7 +140,7 @@ struct WritingTagsEditor: View {
     }
 
     private var field: some View {
-        GlassFieldBar(text: $term, placeholder: "Add a tag", onSubmit: { add(term) }) {
+        GlassFieldBar(text: $term, placeholder: "Add a tag", onSubmit: { add(term) }, focusOnOpen: focusOnOpen) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondaryInk)
