@@ -163,9 +163,8 @@ struct LibraryShelfButtonGrid: View {
     }
 }
 
-/// A queue as a ledger row: the name, how many works, where the reader is in
-/// it, what is kept offline, its tags and its note. The carousel card keeps
-/// the short footer; this is the list's fuller line.
+/// A queue as a ledger row: the name, plan summary (shared with `ReadingQueueCard`),
+/// progress legend (shared with `QueuePageHeader`), tags and note.
 struct LibraryQueueLedgerRow: View {
     let queue: ReadingQueue
     var precomputedSmartWorks: [SavedWork]?
@@ -178,17 +177,17 @@ struct LibraryQueueLedgerRow: View {
     @ScaledMetric(relativeTo: .footnote) private var detailSize: CGFloat = 13
 
     var body: some View {
-        let works = queue.kind == .smart
-            ? (precomputedSmartWorks ?? ReadingQueueService.orderedWorks(in: queue))
-            : ReadingQueueService.orderedWorks(in: queue)
+        let works: [SavedWork] = if queue.kind == .smart {
+            precomputedSmartWorks ?? ReadingQueueService.orderedWorks(in: queue) {
+                !gate.isHidden($0, enabled: hideMature, mode: matureMode)
+            }
+        } else {
+            ReadingQueueService.orderedWorks(in: queue)
+        }
         let population = ReadingQueueFacts.SummaryPopulation(
             works, gate: gate, hideMature: hideMature, mode: matureMode
         )
-        let states = population.uncovered.map(\.readingState)
         let count = population.counted.count
-        let progress = ReadingQueueFacts.progress(of: states)
-        let preserved = population.uncovered.filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }
-        let legend = ReadingQueueFacts.legend(progress, offlineCount: preserved.count)
         let tags = queue.tags.map(\.name).sorted()
         let note = queue.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let identity = queue.colorHex.flatMap(Color.init(hex:))
@@ -210,11 +209,11 @@ struct LibraryQueueLedgerRow: View {
                         .font(.system(size: detailSize, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondaryInk)
                 }
-                Text(ReadingQueueFacts.cardFooter(states: states, workCount: count))
+                Text(population.planFacts())
                     .font(.system(size: detailSize))
                     .foregroundStyle(.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                if !states.isEmpty {
+                if let legend = population.progressLegend {
                     Text(legend)
                         .font(.system(size: detailSize))
                         .foregroundStyle(.secondaryInk)

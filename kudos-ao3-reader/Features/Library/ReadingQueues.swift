@@ -54,7 +54,6 @@ struct ReadingQueueCard: View {
             works, gate: gate, hideMature: hideMature, mode: matureMode
         )
         let queued = population.uncovered
-        let progress = ReadingQueueFacts.progress(of: queued.map(\.readingState))
         let palette = themeManager.appTheme.subjectPalette(hue: queue.displayHue, pickedHex: queue.colorHex)
         HStack(spacing: 12) {
             deck(memberships: orderedMemberships, works: queued)
@@ -69,11 +68,9 @@ struct ReadingQueueCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if !queued.isEmpty {
                     QueueProgressStrip(
-                        progress: progress,
+                        progress: population.progress,
                         palette: palette,
-                        fills: queued.map {
-                            ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress)
-                        },
+                        fills: population.segmentFills,
                         height: 4
                     )
                     .padding(.top, 3)

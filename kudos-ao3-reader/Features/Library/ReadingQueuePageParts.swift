@@ -34,6 +34,13 @@ enum ReadingQueueFacts {
         let uncovered: [SavedWork]
 
         var showsReadingTime: Bool { counted.count == uncovered.count }
+        var progress: Progress { ReadingQueueFacts.progress(of: uncovered.map(\.readingState)) }
+        var progressLegend: String? {
+            uncovered.isEmpty ? nil : ReadingQueueFacts.progressLegend(progress)
+        }
+        var segmentFills: [Double] {
+            uncovered.map { ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress) }
+        }
 
         init(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode) {
             counted = works.filter { !gate.isHidden($0, enabled: hideMature, mode: mode) }
@@ -48,6 +55,12 @@ enum ReadingQueueFacts {
 
         func planFacts(fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) -> String {
             planDetail(offlineCount: uncovered.count { $0.hasEPUB && fileExists($0.fileURL) })
+        }
+
+        func headerDetail(offlineCount: Int) -> String {
+            ReadingQueueFacts.headerDetail(
+                for: counted, offlineCount: offlineCount, showsReadingTime: showsReadingTime
+            )
         }
     }
 
@@ -543,21 +556,14 @@ struct QueuePageHeader<FilterRail: View>: View {
     @Environment(ThemeManager.self) private var themeManager
 
     var body: some View {
-        let uncovered = population.uncovered
-        let progress = ReadingQueueFacts.progress(of: uncovered.map(\.readingState))
-        let fills = uncovered.map {
-            ReadingQueueFacts.segmentFill(state: $0.readingState, progress: $0.readingProgress)
-        }
-        let detailLine = ReadingQueueFacts.headerDetail(
-            for: population.counted,
-            offlineCount: preservedIDs.count,
-            showsReadingTime: population.showsReadingTime
-        )
+        let progress = population.progress
+        let fills = population.segmentFills
+        let detailLine = population.headerDetail(offlineCount: preservedIDs.count)
 
         VStack(alignment: .leading, spacing: 16) {
             headerTop(detailLine: detailLine)
 
-            if !uncovered.isEmpty {
+            if let legend = population.progressLegend {
                 VStack(alignment: .leading, spacing: 6) {
                     QueueProgressStrip(
                         progress: progress,
@@ -567,7 +573,7 @@ struct QueuePageHeader<FilterRail: View>: View {
                         gap: 3
                     )
 
-                    progressAndTagsRow(progress: progress)
+                    progressAndTagsRow(legend: legend)
                 }
             }
 
@@ -717,8 +723,7 @@ struct QueuePageHeader<FilterRail: View>: View {
     }
 
     @ViewBuilder
-    private func progressAndTagsRow(progress: ReadingQueueFacts.Progress) -> some View {
-        let legend = ReadingQueueFacts.progressLegend(progress)
+    private func progressAndTagsRow(legend: String) -> some View {
         let sortedTags = queue.tags.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
         ViewThatFits(in: .horizontal) {

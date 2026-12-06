@@ -10,9 +10,10 @@ struct LibraryCompletionPills: View {
     @Binding var filters: LibraryFilters
     let works: [SavedWork]
     let palette: SubjectPalette
+    var safeFilters: LibraryFilters?
 
     var body: some View {
-        let selection = filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature)
+        let selection = safeFilters ?? filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature)
         let counts = selection.completionPillCounts(in: works, gate: gate, hideMature: hideMature)
         pill("All \(counts.all)", .any)
         pill("WIP \(counts.wip)", .inProgress)
