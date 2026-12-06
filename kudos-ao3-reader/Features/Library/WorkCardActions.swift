@@ -568,7 +568,7 @@ private enum WorkCardActionError {
     }
 }
 
-private struct LocalWorkContextMenuModifier: ViewModifier {
+struct LocalWorkContextMenuModifier: ViewModifier {
     let work: SavedWork
     var remote: AO3WorkSummary?
     private var privacy = WorkPresentationPrivacy()
@@ -598,6 +598,10 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
     }
 
     private var isConcealed: Bool { !privacy.allows(privacyTarget) }
+
+    func stoppedSheet() -> InsightsStoppedSheet {
+        InsightsStoppedSheet(work: work, remote: remote) {}
+    }
 
     /// Long press lifts the card itself, slightly enlarged, as Apple Books does (owner,
     /// 2026-11-03), rather than swapping it for a text preview; a blurred card lifts blurred.
@@ -802,7 +806,7 @@ private struct LocalWorkContextMenuModifier: ViewModifier {
                 AddToCollectionView(work: work, remote: remote)
             }
             .sheet(isPresented: $showingStopped) {
-                InsightsStoppedSheet(work: work, remote: remote) {}
+                stoppedSheet()
             }
             .commentsSheet(
                 isPresented: $showingComments,

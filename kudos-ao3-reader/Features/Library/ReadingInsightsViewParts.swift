@@ -1780,12 +1780,17 @@ enum InsightsRowPrivacy {
             return gate.isBlurred(remoteID: remoteID, rating: rating, enabled: hideMature, mode: mode)
         }
         guard hideMature, !gate.revealAll, !gate.revealedIDs.contains(workID) else { return false }
-        // An old log without an identifier cannot prove its title came from a local file.
-        return PrivacyGate.isBlankRating(rating) || MatureContentRating.isAdult(rating)
+        // Match PrivacyGate's rule for live SavedWork: a blank rating with no AO3 id
+        // (personal EPUB, old local log) stays uncovered; an AO3 URL without a numeric id stays undetermined.
+        if WorkOrigin.detect(sourceURL: sourceURL) == .archiveOfOurOwn, PrivacyGate.isBlankRating(rating) {
+            return true
+        }
+        return mode == .obscure && MatureContentRating.isAdult(rating)
     }
 
     @ViewBuilder
     static func cover(
+        workID: UUID,
         liveWork: SavedWork? = nil,
         ao3WorkID: Int?,
         sourceURL: String,
@@ -1796,13 +1801,7 @@ enum InsightsRowPrivacy {
         } else if let remoteID = ao3WorkID ?? WorkTags.ao3WorkID(from: sourceURL) {
             ConcealedMatureWorkView(reveal: { gate.reveal(remoteID: remoteID) }, isRow: true)
         } else {
-            // A deleted local file has no target for an individual reveal.
-            Button {
-                gate.toggleRevealAll()
-            } label: {
-                Label("Show All Mature Works", systemImage: "eye")
-            }
-            .buttonStyle(.borderless)
+            ConcealedMatureWorkView(reveal: { gate.reveal(workID: workID) }, isRow: true)
         }
     }
 
@@ -2240,7 +2239,10 @@ struct InsightsWorkListView: View {
                 mode: matureMode
             ) {
                 InsightsRowPrivacy.cover(
-                    ao3WorkID: historical.ao3WorkID, sourceURL: historical.sourceURL, gate: gate
+                    workID: historical.workID,
+                    ao3WorkID: historical.ao3WorkID,
+                    sourceURL: historical.sourceURL,
+                    gate: gate
                 )
                 .padding(.horizontal, SubjectMetrics.gutter)
                 .padding(.vertical, 12)
@@ -2385,7 +2387,11 @@ struct FinishedInPeriodSection: View {
             gate: gate, hideMature: hideMature, mode: matureMode
         ) {
             InsightsRowPrivacy.cover(
-                liveWork: liveWork, ao3WorkID: completion.ao3WorkID, sourceURL: completion.sourceURL, gate: gate
+                workID: completion.workID,
+                liveWork: liveWork,
+                ao3WorkID: completion.ao3WorkID,
+                sourceURL: completion.sourceURL,
+                gate: gate
             )
             .padding(.horizontal, SubjectMetrics.gutter)
             .padding(.vertical, 10)
@@ -4118,7 +4124,11 @@ struct HabitsRereadsCard: View {
             gate: gate, hideMature: hideMature, mode: matureMode
         ) {
             InsightsRowPrivacy.cover(
-                liveWork: saved, ao3WorkID: work.ao3WorkID, sourceURL: work.sourceURL, gate: gate
+                workID: work.id,
+                liveWork: saved,
+                ao3WorkID: work.ao3WorkID,
+                sourceURL: work.sourceURL,
+                gate: gate
             )
             .padding(.horizontal, SubjectMetrics.gutter)
             .padding(.vertical, 9)

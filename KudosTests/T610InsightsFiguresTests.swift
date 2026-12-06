@@ -1,6 +1,10 @@
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import Kudos
 
 /// T-610: Reading Insights figures, drill-downs, completion dating/population, reading-day
@@ -182,10 +186,44 @@ struct T610InsightsFiguresTests {
             #expect(!InsightsRowPrivacy.canNameAuthorWork(
                 .saved(work.id), worksByID: worksByID, gate: gate, hideMature: true
             ))
+            // Deleted AO3 work with a blank rating stays undetermined (covered in both modes).
             #expect(InsightsRowPrivacy.isConcealedSnapshot(
+                workID: historical.workID, rating: "", ao3WorkID: 801, sourceURL: "",
+                gate: gate, hideMature: true, mode: .hide
+            ))
+            // Deleted local file / old non-AO3 log with a blank rating stays uncovered like its live copy.
+            #expect(!InsightsRowPrivacy.isConcealedSnapshot(
+                workID: historical.workID, rating: "", ao3WorkID: nil, sourceURL: "",
+                gate: gate, hideMature: true, mode: .obscure
+            ))
+            #expect(!InsightsRowPrivacy.isConcealedSnapshot(
                 workID: historical.workID, rating: "", ao3WorkID: nil, sourceURL: "",
                 gate: gate, hideMature: true, mode: .hide
             ))
+            // Deleted local work with an adult rating conceals in Blur and reveals only itself via workID.
+            let secondDeletedLocalID = UUID()
+            #expect(InsightsRowPrivacy.isConcealedSnapshot(
+                workID: historical.workID, rating: "Explicit", ao3WorkID: nil, sourceURL: "",
+                gate: gate, hideMature: true, mode: .obscure
+            ))
+            #expect(InsightsRowPrivacy.isHiddenSnapshot(
+                workID: historical.workID, rating: "Explicit", ao3WorkID: nil, sourceURL: "",
+                gate: gate, hideMature: true, mode: .hide
+            ))
+            gate.reveal(workID: historical.workID)
+            #expect(!gate.revealAll)
+            #expect(!InsightsRowPrivacy.isConcealedSnapshot(
+                workID: historical.workID, rating: "Explicit", ao3WorkID: nil, sourceURL: "",
+                gate: gate, hideMature: true, mode: .obscure
+            ))
+            #expect(InsightsRowPrivacy.isConcealedSnapshot(
+                workID: secondDeletedLocalID, rating: "Explicit", ao3WorkID: nil, sourceURL: "",
+                gate: gate, hideMature: true, mode: .obscure
+            ))
+
+            #expect(InsightsStoppedSheet.effectiveDiscreetMode(override: nil, stored: true))
+            #expect(!InsightsStoppedSheet.effectiveDiscreetMode(override: false, stored: true))
+            #expect(InsightsStoppedSheet.effectiveDiscreetMode(override: true, stored: false))
         }
     }
 
@@ -208,7 +246,8 @@ struct T610InsightsFiguresTests {
             var didWriteBeforeRelock = false
             let savedBeforeRelock = InsightsStoppedSheet.performSaveIfAllowed(
                 work: work,
-                allowsPresentation: { sheet.privacyTarget.concealedTarget(gate: gate, enabled: true) == nil }
+                gate: gate,
+                hideMature: true
             ) {
                 didWriteBeforeRelock = true
             }
@@ -222,7 +261,8 @@ struct T610InsightsFiguresTests {
             var didWriteAfterRelock = false
             let savedAfterRelock = InsightsStoppedSheet.performSaveIfAllowed(
                 work: work,
-                allowsPresentation: { sheet.privacyTarget.concealedTarget(gate: gate, enabled: true) == nil }
+                gate: gate,
+                hideMature: true
             ) {
                 didWriteAfterRelock = true
             }
@@ -240,22 +280,35 @@ struct T610InsightsFiguresTests {
             var didWriteAfterSync = false
             let savedAfterSync = InsightsStoppedSheet.performSaveIfAllowed(
                 work: syncedWork,
-                allowsPresentation: { syncedSheet.privacyTarget.concealedTarget(gate: gate, enabled: true) == nil }
+                gate: gate,
+                hideMature: true
             ) {
                 didWriteAfterSync = true
             }
             #expect(!savedAfterSync)
             #expect(!didWriteAfterSync)
 
-            // A stale General local copy paired with an Explicit remote twin is concealed.
+            // A stale General local copy paired with an Explicit remote twin is concealed and blocks save.
             let localTwin = SavedWork(
                 title: "Paired", author: "Writer", sourceURL: "https://archiveofourown.org/works/778"
             )
             localTwin.rating = "General Audiences"
+            localTwin.lastReadDate = day(11)
             var remoteTwin = AO3WorkSummary.subscription(id: 778, title: "Paired", authors: ["Writer"])
             remoteTwin.rating = "Explicit"
             let pairedSheet = InsightsStoppedSheet(work: localTwin, remote: remoteTwin) {}
             #expect(pairedSheet.privacyTarget.concealedTarget(gate: gate, enabled: true) != nil)
+            var didWritePaired = false
+            let savedPaired = InsightsStoppedSheet.performSaveIfAllowed(
+                work: localTwin,
+                remote: remoteTwin,
+                gate: gate,
+                hideMature: true
+            ) {
+                didWritePaired = true
+            }
+            #expect(!savedPaired)
+            #expect(!didWritePaired)
         }
     }
 
@@ -870,7 +923,7 @@ struct T610InsightsFiguresTests {
         #expect(freshness.total == 3)
     }
 
-    @Test func eachStatusRowOpensTheWorksItCountsAndStorageRouteResolves() {
+    @Test func eachStatusRowOpensTheWorksItCounts() {
         let finished = SavedWork(title: "F", author: "A")
         finished.isFinished = true
         let later = SavedWork(title: "L", author: "A")
@@ -883,7 +936,6 @@ struct T610InsightsFiguresTests {
         #expect(library.drillDownItems[.finished] == [.saved(finished.id)])
         #expect(library.drillDowns[.finished]?.count == library.statuses.finishedCount)
         #expect((library.drillDowns[.savedForLater] ?? []).count == library.statuses.savedForLaterCount)
-        #expect(SettingsRoute.downloads.pageTitle == "Storage")
     }
 
     // MARK: - P2 #8: Stopped Eligibility & Editing an Existing Stop
@@ -958,4 +1010,477 @@ struct T610InsightsFiguresTests {
         #expect(ReadingInsights.elapsedDays(for: .year, referenceDate: day(1, month: 1, year: 2027), now: now, calendar: calendar) == 0)
         #expect(ReadingInsights.averageWordsPerDay([], elapsedDays: 0) == 0)
     }
+
+    #if os(iOS)
+    // MARK: - T-621 Hosted Wiring Tests
+
+    private func withDefaults(_ overrides: [String: Any], body: () async throws -> Void) async throws {
+        var previous: [String: Any?] = [:]
+        for (key, value) in overrides {
+            previous[key] = UserDefaults.standard.object(forKey: key)
+            UserDefaults.standard.set(value, forKey: key)
+        }
+        defer {
+            for (key, oldValue) in previous {
+                if let oldValue {
+                    UserDefaults.standard.set(oldValue, forKey: key)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: key)
+                }
+            }
+        }
+        try await body()
+    }
+
+    private func makeHostedRoot<Content: View>(
+        _ content: Content,
+        container: ModelContainer,
+        gate: PrivacyGate
+    ) -> AnyView {
+        AnyView(
+            content
+                .environment(ThemeManager())
+                .environment(gate)
+                .environment(AppRouter())
+                .environment(DownloadQueue())
+                .modelContainer(container)
+        )
+    }
+
+    private func findFirstEditableTextView(in root: UIView) -> UIView? {
+        if let textView = root as? UITextView, textView.isEditable, !textView.isHidden { return textView }
+        if let textField = root as? UITextField, textField.isEnabled, !textField.isHidden { return textField }
+        for subview in root.subviews {
+            if let found = findFirstEditableTextView(in: subview) { return found }
+        }
+        return nil
+    }
+
+    @Test func deletedLocalWorkStaysUncoveredAndAdultCoverRevealsSingleRowOnly() async throws {
+        let container = try makeContainer()
+        defer { withExtendedLifetime(container) {} }
+        let gate = PrivacyGate()
+
+        try await withDefaults([
+            "requireBiometricToReveal": false,
+            "hideMatureContent": true,
+            "matureContentMode": MaturePrivacyMode.obscure.rawValue
+        ]) {
+            let localBlankID = UUID()
+            let firstAdultID = UUID()
+            let secondAdultID = UUID()
+            let completions = [
+                ReadingInsights.FinishedCompletion(
+                    workID: localBlankID, title: "My Personal EPUB", fandom: "Original",
+                    wordCount: 4_200, finishedOn: day(10), finishCount: 1,
+                    rating: "", ao3WorkID: nil, sourceURL: ""
+                ),
+                ReadingInsights.FinishedCompletion(
+                    workID: firstAdultID, title: "First Deleted Mature", fandom: "Original",
+                    wordCount: 8_100, finishedOn: day(11), finishCount: 1,
+                    rating: "Explicit", ao3WorkID: nil, sourceURL: ""
+                ),
+                ReadingInsights.FinishedCompletion(
+                    workID: secondAdultID, title: "Second Deleted Mature", fandom: "Original",
+                    wordCount: 9_300, finishedOn: day(12), finishCount: 1,
+                    rating: "Explicit", ao3WorkID: nil, sourceURL: ""
+                )
+            ]
+
+            let host = try SweepWindow(root: makeHostedRoot(
+                NavigationStack {
+                    ScrollView {
+                        FinishedInPeriodSection(
+                            completions: completions,
+                            worksByID: [:],
+                            discreetMode: false,
+                            includesHidden: true
+                        )
+                    }
+                },
+                container: container,
+                gate: gate
+            ))
+            defer { host.close() }
+
+            let initial = try await host.read(
+                until: "My Personal EPUB", alsoContaining: "Reveal hidden mature work", attempts: 12
+            )
+            #expect(initial.contains("My Personal EPUB"))
+            #expect(!initial.contains("First Deleted Mature"))
+            #expect(!initial.contains("Second Deleted Mature"))
+            #expect(!initial.contains("Show All Mature Works"))
+            #expect(initial.contains("Reveal hidden mature work"))
+
+            let tapped = try await host.activate("Reveal hidden mature work")
+            #expect(tapped)
+
+            let afterReveal = try await host.read(until: "First Deleted Mature", attempts: 10)
+            #expect(!gate.revealAll)
+            #expect(gate.revealedIDs == [firstAdultID])
+            #expect(afterReveal.contains("First Deleted Mature"))
+            #expect(!afterReveal.contains("Second Deleted Mature"))
+        }
+    }
+
+    @Test func standaloneStoppedSheetPresentersRespectStoredDiscreetMode() async throws {
+        let container = try makeContainer()
+        defer { withExtendedLifetime(container) {} }
+        let context = container.mainContext
+        let gate = PrivacyGate()
+
+        let work = SavedWork(
+            title: "Letters Never Sent",
+            author: "quietharbor",
+            sourceURL: "https://archiveofourown.org/works/401"
+        )
+        work.rating = "General Audiences"
+        work.workFandoms = ["Persuasion"]
+        work.workWarnings = ["Major Character Death"]
+        work.workFreeforms = ["Slow Burn"]
+        work.chapters = "7/12"
+        work.lastSpineIndex = 6
+        work.lastReadDate = day(10)
+        work.readiumLocator = #"{"href":"ch7.xhtml","title":"Anne and Frederick","locations":{"totalProgression":0.58}}"#
+        context.insert(work)
+        try context.save()
+
+        try await withDefaults([
+            InsightsOptions.Keys.discreetMode: true,
+            "hideMatureContent": true
+        ]) {
+            let detailSheet = WorkDetailView.stoppedSheet(for: work, remote: nil)
+            let detailHost = try SweepWindow(root: makeHostedRoot(detailSheet, container: container, gate: gate))
+            let detailSurface = try await detailHost.read(until: "Work A", attempts: 12)
+            detailHost.close()
+            #expect(detailSurface.contains("Work A"))
+            #expect(detailSurface.contains("Fandom A"))
+            #expect(detailSurface.contains("Chapter 7 of 12"))
+            #expect(!detailSurface.contains("Letters Never Sent"))
+            #expect(!detailSurface.contains("Persuasion"))
+            #expect(!detailSurface.contains("Anne and Frederick"))
+
+            let menuSheet = LocalWorkContextMenuModifier(work: work).stoppedSheet()
+            let menuHost = try SweepWindow(root: makeHostedRoot(menuSheet, container: container, gate: gate))
+            let menuSurface = try await menuHost.read(until: "Work A", attempts: 12)
+            menuHost.close()
+            #expect(menuSurface.contains("Work A"))
+            #expect(menuSurface.contains("Fandom A"))
+            #expect(menuSurface.contains("Chapter 7 of 12"))
+            #expect(!menuSurface.contains("Letters Never Sent"))
+            #expect(!menuSurface.contains("Persuasion"))
+            #expect(!menuSurface.contains("Anne and Frederick"))
+        }
+    }
+
+    @Test func drillDownListSwitchesBetweenSensitiveWorkRowAndDiscreetRows() async throws {
+        let container = try makeContainer()
+        defer { withExtendedLifetime(container) {} }
+        let context = container.mainContext
+        let gate = PrivacyGate()
+
+        let general = SavedWork(
+            title: "Letters Never Sent",
+            author: "quietharbor",
+            sourceURL: "https://archiveofourown.org/works/401"
+        )
+        general.rating = "General Audiences"
+        general.workFandoms = ["Persuasion"]
+        general.wordCount = 21_880
+        general.chapters = "12/12"
+        general.summary = "Unique ledger summary marker."
+        general.isFavorite = true
+        context.insert(general)
+
+        let adult = SavedWork(
+            title: "Secret Explicit Work",
+            author: "hidden_writer",
+            sourceURL: "https://archiveofourown.org/works/402"
+        )
+        adult.rating = "Explicit"
+        adult.workFandoms = ["Jane Eyre"]
+        context.insert(adult)
+        try context.save()
+
+        var builder = InsightsDiscreetMasker.Builder()
+        builder.registerWork(id: general.id, title: general.title)
+        builder.registerFandom("Persuasion")
+        builder.registerAuthor("quietharbor")
+        let masker = builder.build()
+
+        let route = InsightsWorkListRoute(
+            title: "Finished",
+            items: [.saved(general.id), .saved(adult.id)]
+        )
+        let worksByID = [general.id: general, adult.id: adult]
+
+        // Discreet Mode OFF: draws SensitiveWorkRow (with favorite mark + raw metadata) and cover for Explicit.
+        try await withDefaults([
+            InsightsOptions.Keys.discreetMode: false,
+            "hideMatureContent": true,
+            "matureContentMode": MaturePrivacyMode.obscure.rawValue
+        ]) {
+            let host = try SweepWindow(root: makeHostedRoot(
+                NavigationStack {
+                    InsightsWorkListView(route: route, worksByID: worksByID, discreetMasker: masker)
+                },
+                container: container,
+                gate: gate
+            ))
+            defer { host.close() }
+
+            let surface = try await host.read(
+                until: "Letters Never Sent", alsoContaining: "Unique ledger summary marker.", attempts: 12
+            )
+            #expect(surface.contains("Letters Never Sent"))
+            #expect(surface.contains("quietharbor"))
+            // SensitiveWorkRow (.ledger) renders the work's summary; drillDownMetadataRow never does.
+            #expect(surface.contains("Unique ledger summary marker."))
+            #expect(surface.contains("Reveal hidden mature work"))
+            #expect(!surface.contains("Secret Explicit Work"))
+        }
+
+        // Discreet Mode ON: masks saved rows instead of drawing SensitiveWorkRow, still conceals Explicit.
+        try await withDefaults([
+            InsightsOptions.Keys.discreetMode: true,
+            "hideMatureContent": true,
+            "matureContentMode": MaturePrivacyMode.obscure.rawValue
+        ]) {
+            let host = try SweepWindow(root: makeHostedRoot(
+                NavigationStack {
+                    InsightsWorkListView(route: route, worksByID: worksByID, discreetMasker: masker)
+                },
+                container: container,
+                gate: gate
+            ))
+            defer { host.close() }
+
+            let surface = try await host.read(until: "Work A", attempts: 12)
+            #expect(surface.contains("Work A"))
+            #expect(surface.contains("Fandom A"))
+            #expect(surface.contains("Author A"))
+            #expect(surface.contains("Reveal hidden mature work"))
+            #expect(!surface.contains("Letters Never Sent"))
+            #expect(!surface.contains("quietharbor"))
+            #expect(!surface.contains("Persuasion"))
+            #expect(!surface.contains("Unique ledger summary marker."))
+            #expect(!surface.contains("Secret Explicit Work"))
+        }
+    }
+
+    @Test func hostedStoppedSheetConcealsOnRelockAndSyncAndSaveStatusBlocksStaleTap() async throws {
+        let container = try makeContainer()
+        defer { withExtendedLifetime(container) {} }
+        let context = container.mainContext
+
+        try await withDefaults([
+            "requireBiometricToReveal": false,
+            "hideMatureContent": true,
+            InsightsOptions.Keys.discreetMode: false
+        ]) {
+            // 1. Account change while open: stale tap on "Mark as Stopped" before teardown is blocked by saveStatus,
+            // and the next render conceals the sheet body.
+            let gate = PrivacyGate()
+            gate.noteSignedInAccount("reader_one")
+
+            let work = SavedWork(
+                title: "Revealed Mature",
+                author: "Writer",
+                sourceURL: "https://archiveofourown.org/works/777"
+            )
+            work.rating = "Explicit"
+            work.lastReadDate = day(10)
+            context.insert(work)
+            try context.save()
+            gate.reveal(work)
+
+            let host = try SweepWindow(root: makeHostedRoot(
+                InsightsStoppedSheet(work: work) {},
+                container: container,
+                gate: gate
+            ))
+            let beforeRelock = try await host.read(until: "Mark as Stopped", attempts: 12)
+            #expect(beforeRelock.contains("Revealed Mature"))
+            let staleSaveButton = try #require(
+                beforeRelock.buttons["Mark as Stopped"]?.first ?? beforeRelock.named["Mark as Stopped"]?.first
+            )
+
+            // Relock synchronously and fire the already-captured button before SwiftUI tears it down.
+            gate.noteSignedInAccount("reader_two")
+            _ = staleSaveButton.accessibilityActivate()
+            #expect(work.insightsReadingStatus != .stopped)
+
+            let afterRelock = try await host.read(until: "Hidden mature work", attempts: 12)
+            host.close()
+            #expect(afterRelock.contains("Hidden mature work"))
+            #expect(!afterRelock.contains("Revealed Mature"))
+            #expect(!afterRelock.contains("Mark as Stopped"))
+
+            // 2. Sync re-rating a General work to Explicit while open blocks stale saveStatus and conceals body.
+            let syncedWork = SavedWork(title: "Synced Story", author: "Writer")
+            syncedWork.rating = "General Audiences"
+            syncedWork.lastReadDate = day(11)
+            context.insert(syncedWork)
+            try context.save()
+
+            let syncHost = try SweepWindow(root: makeHostedRoot(
+                InsightsStoppedSheet(work: syncedWork) {},
+                container: container,
+                gate: gate
+            ))
+            let beforeSync = try await syncHost.read(until: "Mark as Stopped", attempts: 12)
+            let staleSyncSave = try #require(
+                beforeSync.buttons["Mark as Stopped"]?.first ?? beforeSync.named["Mark as Stopped"]?.first
+            )
+
+            syncedWork.rating = "Explicit"
+            _ = staleSyncSave.accessibilityActivate()
+            #expect(syncedWork.insightsReadingStatus != .stopped)
+
+            let afterSync = try await syncHost.read(until: "Hidden mature work", attempts: 12)
+            syncHost.close()
+            #expect(afterSync.contains("Hidden mature work"))
+            #expect(!afterSync.contains("Synced Story"))
+
+            // 3. Control: an allowed tap on "Mark as Stopped" actually runs saveStatus and saves .stopped.
+            let allowedWork = SavedWork(title: "Allowed Story", author: "Writer")
+            allowedWork.rating = "General Audiences"
+            allowedWork.lastReadDate = day(12)
+            context.insert(allowedWork)
+            try context.save()
+
+            let allowedHost = try SweepWindow(root: makeHostedRoot(
+                InsightsStoppedSheet(work: allowedWork) {},
+                container: container,
+                gate: gate
+            ))
+            let allowedSurface = try await allowedHost.read(until: "Mark as Stopped", attempts: 12)
+            let allowedSave = try #require(
+                allowedSurface.buttons["Mark as Stopped"]?.first ?? allowedSurface.named["Mark as Stopped"]?.first
+            )
+            _ = allowedSave.accessibilityActivate()
+            try await Task.sleep(for: .milliseconds(80))
+            allowedHost.close()
+            #expect(allowedWork.insightsReadingStatus == .stopped)
+        }
+    }
+
+    @Test func insightsLibraryTabShowsAndOpensStorageLink() async throws {
+        let container = try makeContainer()
+        defer { withExtendedLifetime(container) {} }
+        let context = container.mainContext
+        let gate = PrivacyGate()
+
+        let work = SavedWork(
+            title: "Library Sample",
+            author: "Writer",
+            sourceURL: "https://archiveofourown.org/works/505"
+        )
+        work.rating = "General Audiences"
+        work.wordCount = 5_000
+        context.insert(work)
+        try context.save()
+
+        try await withDefaults([
+            "hideMatureContent": true,
+            InsightsOptions.Keys.discreetMode: false
+        ]) {
+            let host = try SweepWindow(root: makeHostedRoot(
+                NavigationStack {
+                    ReadingInsightsView(libraryWorks: [work])
+                },
+                container: container,
+                gate: gate
+            ))
+            defer { host.close() }
+
+            _ = try await host.read(until: "Library", attempts: 12)
+            let switched = try await host.activate("Library")
+            #expect(switched)
+
+            let librarySurface = try await host.read(
+                until: "Storage and Library Health", attempts: 15, scrolling: true
+            )
+            #expect(librarySurface.contains("Storage and Library Health"))
+
+            let openedStorage = try await host.activate("Storage and Library Health")
+            #expect(openedStorage)
+
+            let storageSurface = try await host.read(until: "Check Availability", attempts: 12)
+            #expect(storageSurface.contains("Storage"))
+            #expect(storageSurface.contains("Check Availability"))
+        }
+    }
+
+    @Test func standaloneStoppedSheetCachesDiscreetMaskerAcrossPrivateNoteKeystrokes() async throws {
+        let container = try makeContainer()
+        defer { withExtendedLifetime(container) {} }
+        let context = container.mainContext
+        let gate = PrivacyGate()
+
+        let work = SavedWork(
+            title: "Letters Never Sent",
+            author: "quietharbor",
+            sourceURL: "https://archiveofourown.org/works/401"
+        )
+        work.rating = "General Audiences"
+        work.workFandoms = ["Persuasion"]
+        work.workFreeforms = ["Slow Burn", "Pining"]
+        work.lastReadDate = day(10)
+        context.insert(work)
+
+        // Two freeforms aliased to one canonical tag so the cached alias-resolved masker
+        // differs visibly from an alias-free fallback (both resolve to "Tag A").
+        context.insert(TagAlias(name: "Slow Burn", canonicalName: "Burn", kind: .freeform))
+        context.insert(TagAlias(name: "Pining", canonicalName: "Burn", kind: .freeform))
+        try context.save()
+
+        try await withDefaults([
+            InsightsOptions.Keys.discreetMode: true,
+            "hideMatureContent": true
+        ]) {
+            var buildCount = 0
+            var sheet = InsightsStoppedSheet(work: work) {}
+            sheet.maskerBuilder = { targetWork, modelContext in
+                buildCount += 1
+                return InsightsStoppedSheet.makeStandaloneMasker(for: targetWork, in: modelContext)
+            }
+
+            let host = try SweepWindow(root: makeHostedRoot(sheet, container: container, gate: gate))
+            defer { host.close() }
+
+            _ = try await host.read(until: "Work A", attempts: 12)
+            #expect(buildCount == 1)
+
+            // Open the Which Tag section to confirm alias-resolved masking matches makeStandaloneMasker.
+            let selectedDealbreaker = try await host.activate("Tag Dealbreaker")
+            #expect(selectedDealbreaker)
+            let tagSurface = try await host.read(until: "Tag A", attempts: 10)
+            #expect(tagSurface.contains("Work A"))
+            #expect(tagSurface.contains("Fandom A"))
+            #expect(tagSurface.contains("Tag A"))
+            #expect(!tagSurface.contains("Tag B"))
+            #expect(!tagSurface.contains("Slow Burn"))
+            #expect(!tagSurface.contains("Pining"))
+            #expect(!tagSurface.contains("Letters Never Sent"))
+            #expect(buildCount == 1)
+
+            // Type multiple keystrokes into Private Note; each keystroke re-evaluates body.
+            let editable = try #require(findFirstEditableTextView(in: host.window))
+            for char in ["a", "b", "c", "d", "e"] {
+                if let textView = editable as? UITextView {
+                    textView.insertText(char)
+                } else if let textField = editable as? UITextField {
+                    textField.insertText(char)
+                    textField.sendActions(for: .editingChanged)
+                }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+
+            let afterTyping = try await host.read(until: "abcde", attempts: 10)
+            #expect(afterTyping.contains("abcde"))
+            #expect(buildCount == 1)
+        }
+    }
+    #endif
 }
