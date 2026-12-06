@@ -1392,14 +1392,22 @@ struct ReadiumReaderView: View {
         ) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The open fan is modal (T-645): VoiceOver reaches nothing else.
+                .accessibilityHidden(fanMenuOpen)
                 .overlay(alignment: .top) { cutoutTapStrip }
                 // Each chrome layer sizes to its own content (no infinite-frame
                 // hit-test area), so taps between controls still reach the page.
-                .overlay(alignment: .top) { if chromeLayout == .standard { topBarLayer } }
+                // Sorted first so VoiceOver reads Close, then the fan's More, then the bottom bar.
+                .overlay(alignment: .top) {
+                    if chromeLayout == .standard {
+                        topBarLayer.accessibilityHidden(fanMenuOpen).accessibilitySortPriority(2)
+                    }
+                }
                 // Bottom stack: colour bar + position card / decoupled mini player.
                 .overlay(alignment: .bottom) {
                     if chromeLayout == .standard {
                         bottomChromeLayer(left: Self.chromeInset, right: Self.chromeInset)
+                            .accessibilityHidden(fanMenuOpen)
                     }
                 }
                 // Under the open fan, over the rest of the chrome: a tap outside the fan closes it.
@@ -1408,7 +1416,7 @@ struct ReadiumReaderView: View {
                         ReaderPhoneFanMenu.dismissBackdrop(isOpen: $fanMenuOpen, reduceMotion: reduceMotion)
                     }
                 }
-                .overlay(alignment: .topTrailing) { phoneFanLayer }
+                .overlay(alignment: .topTrailing) { phoneFanLayer.accessibilitySortPriority(1) }
                 .overlay(alignment: .topTrailing) { fanMenuLayer }
                 // Inset text, loading skeleton, and every chrome layer together.
                 // The fill stays full-bleed; paged Readium ignores side insets.
@@ -1420,6 +1428,7 @@ struct ReadiumReaderView: View {
                 // Over the end card's full-bleed backdrop, under the settings scrim.
                 .overlay(alignment: .bottom) {
                     speechBarLayer.padding(book.pageBoxGeometry.horizontalInsets(in: layoutDirection))
+                        .accessibilityHidden(fanMenuOpen)
                 }
                 .overlay {
                     duoSettingsScrimLayer.animation(ReaderChromeAutoHide.fade, value: showsDuoSettingsPanel)
@@ -1495,16 +1504,24 @@ struct ReadiumReaderView: View {
                     endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail,
                     accessibilityHidden: !chromeVisible
                 ),
-                reduceMotion: reduceMotion
+                reduceMotion: reduceMotion,
+                availableWidth: phoneFanAvailableWidth
             )
             .padding(.trailing, ReaderChromeTopBar.edgeInset)
             .padding(.top, book.pageBoxChromeSafeTop)
-            // Room for the bottom bar, so a scrolling fan (landscape, large sizes) stops above it.
-            .padding(.bottom, book.pageBoxChromeSafeBottom + Self.chromeInset)
+            // A scrolling fan (landscape) stops above Read Aloud's bar, which is drawn over it.
+            .padding(.bottom, max(book.pageBoxChromeSafeBottom, book.speechBarHeight) + Self.chromeInset)
             .opacity(chromeVisible ? 1 : 0)
             .allowsHitTesting(chromeVisible)
             .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
         }
+    }
+
+    /// The page box's width inside its side insets, less the top bar's edge inset on each side.
+    private var phoneFanAvailableWidth: CGFloat {
+        let insets = book.pageBoxGeometry.horizontalInsets(in: layoutDirection)
+        let width = book.pageBoxGeometry.size.width - insets.leading - insets.trailing
+        return width > 0 ? width - 2 * ReaderChromeTopBar.edgeInset : .infinity
     }
 
     /// Hosts the Quick Look preview and the rebuild alert, which every layout

@@ -228,6 +228,9 @@ struct ReaderPhoneFanMenu: View {
     /// The menu `ReaderPhoneChrome.more` builds: its items, share URL, colour and hidden ids.
     let menu: ReaderFanMenu
     let reduceMotion: Bool
+    /// The width the fan may take: a six-button row (an AO3 work converted from a file) is wider
+    /// than a 320 pt screen, so the buttons narrow to fit.
+    var availableWidth: CGFloat = .infinity
 
     @Namespace private var glassNamespace
 
@@ -247,11 +250,19 @@ struct ReaderPhoneFanMenu: View {
     private var items: (pills: [ReaderFanMenuPill], round: [ReaderFanRoundAction]) { Self.items(of: menu) }
 
     /// Pills span the round row beneath them, so the menu reads as one block with flush edges; never
-    /// narrower than the longest row title needs at the fixed 15.5 pt label.
-    private var pillWidth: CGFloat {
-        let count = max(items.round.count + (menu.shareURL == nil ? 0 : 1), 1)
-        return max(CGFloat(count) * Self.roundActionWidth + CGFloat(count - 1) * Self.rowSpacing, 250)
+    /// narrower than the longest row title needs at the fixed 15.5 pt label, never wider than `available`.
+    static func widths(roundCount: Int, available: CGFloat) -> (pill: CGFloat, round: CGFloat) {
+        let count = CGFloat(max(roundCount, 1))
+        let spacing = (count - 1) * rowSpacing
+        let round = min(roundActionWidth, ((available - spacing) / count).rounded(.down))
+        return (max(count * round + spacing, min(250, available)), round)
     }
+
+    private var widths: (pill: CGFloat, round: CGFloat) {
+        Self.widths(roundCount: items.round.count + (menu.shareURL == nil ? 0 : 1), available: availableWidth)
+    }
+
+    private var pillWidth: CGFloat { widths.pill }
 
     var body: some View {
         // Landscape and the largest sizes: the open fan scrolls rather than run off screen.
@@ -273,20 +284,26 @@ struct ReaderPhoneFanMenu: View {
             }
         }
         .tint(menu.accentColor)
+        // Open, the fan is modal: the reader hides everything else from VoiceOver too (`fanMenuOpen`).
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isOpen ? .isModal : [])
         .accessibilityHidden(menu.isAccessibilityHidden)
-        // With the button gone while open, VoiceOver's two-finger scrub closes the fan.
-        .accessibilityAction(.escape) { close() }
     }
 
     private var container: some View {
         GlassEffectContainer(spacing: Self.rowSpacing) {
             VStack(alignment: .trailing, spacing: Self.rowSpacing) {
                 if isOpen {
-                    ForEach(items.pills) { pill(for: $0) }
-                    HStack(spacing: Self.rowSpacing) {
-                        if let shareURL = menu.shareURL { shareButton(shareURL) }
-                        ForEach(items.round) { roundActionButton($0) }
+                    // With the button gone while open, VoiceOver's two-finger scrub closes the fan; only
+                    // while open, so a closed ••• does not swallow the reader's own escape.
+                    Group {
+                        ForEach(items.pills) { pill(for: $0) }
+                        HStack(spacing: Self.rowSpacing) {
+                            if let shareURL = menu.shareURL { shareButton(shareURL) }
+                            ForEach(items.round) { roundActionButton($0) }
+                        }
                     }
+                    .accessibilityAction(.escape) { close() }
                 } else {
                     toggleButton
                 }
@@ -331,7 +348,7 @@ struct ReaderPhoneFanMenu: View {
             Image(systemName: "square.and.arrow.up")
                 .font(.system(size: 17))
                 .foregroundStyle(Color.primary)
-                .frame(width: Self.roundActionWidth, height: Self.roundActionHeight)
+                .frame(width: widths.round, height: Self.roundActionHeight)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
@@ -344,18 +361,22 @@ struct ReaderPhoneFanMenu: View {
     /// Neutral glass by default; an active toggle (locked, speaking, bookmarked, kudos given) is a
     /// solid app-colour fill with a white glyph, so its state is obvious.
     private func roundActionButton(_ action: ReaderFanRoundAction) -> some View {
+        // Ink that reads on the app colour, light or dark (a custom accent can be pale).
         let glyphColor: Color = action.isEmphasized
-            ? .white : (action.isEnabled ? .primary : Color.primary.opacity(0.45))
+            ? ThemeManager.label(on: menu.accentColor) : (action.isEnabled ? .primary : Color.primary.opacity(0.45))
         return LongPressableRoundAction(action: action) {
             roundActionGlyph(action, color: glyphColor)
-                .frame(width: Self.roundActionWidth, height: Self.roundActionHeight)
+                .frame(width: widths.round, height: Self.roundActionHeight)
                 .contentShape(.capsule)
         }
         .background { if action.isEmphasized { Capsule().fill(menu.accentColor) } }
         .glassEffect(action.isEmphasized ? .clear : .regular, in: .capsule)
         .glassEffectID(action.id, in: glassNamespace)
-        .disabled(!action.isEnabled)
+        // Read Aloud stays pressable while it can't speak: its long press is the way to the voice
+        // settings, and a missing voice is when they are needed. Its tap does nothing then.
+        .disabled(!action.isEnabled && action.settingsAction == nil)
         .accessibilityLabel(action.accessibilityLabel)
+        .accessibilityHint(action.isEnabled ? "" : "Unavailable")
         .accessibilityShowsLargeContentViewer {
             Label(action.accessibilityLabel, systemImage: action.systemImage)
         }
@@ -431,6 +452,7 @@ struct ReaderPhoneFanMenu: View {
                     self.longPressedAt = nil
                     return
                 }
+                guard action.isEnabled else { return }
                 action.action()
             } label: {
                 content()

@@ -250,10 +250,12 @@ extension ReaderPhoneChromeTests {
     }
 
     /// T-645 (owner 2026-12-05, "still not fan menu"): More opens the custom fan, its pills and round
-    /// actions in the reader's own window, not a system menu. Reverting the reader to `ReaderFanMenu`'s
-    /// native menu, dropping a pill or a round action, or a pill that no longer runs its action fails this.
+    /// actions in the reader's own window, not a system menu. An AO3 work, so every item is built. The open
+    /// fan is modal, so the position bar's own Contents / Bookmark / Read aloud cannot answer for it.
+    /// Reverting to `ReaderFanMenu`'s native menu, dropping any pill or round action, leaving the rest of
+    /// the reader visible to VoiceOver, or a pill that no longer runs its action fails this.
     @Test func theHostedReaderMoreOpensTheFanAndItsRowsRunTheirActions() async throws {
-        try await Self.withHeldReader { host, book, _ in
+        try await Self.withHeldReader(screen: .linkedReader) { host, book, _ in
             guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
             book.goToFirstChapterEndForDebug()
             book.setChromeHidden(false)
@@ -264,18 +266,51 @@ extension ReaderPhoneChromeTests {
             let opened = try await host.activate("More")
             try #require(opened)
             let fan = try await host.read(until: "Work Details", attempts: 12)
-            for row in ["Find in Work", "Themes & Settings", "Work Details", "Read aloud"] {
+            let rows = [
+                "Bookmarks & Highlights", "Find in Work", "Comments", "Themes & Settings", "Work Details",
+                "Share", ReaderEndCopy.kudosButtonTitle(given: false), "Read aloud", "Add bookmark"
+            ]
+            for row in rows {
                 #expect(fan.accessibility.contains(row), "The open fan has no \(row)")
             }
             #expect(fan.accessibility.contains { $0.hasPrefix("Contents") })
             #expect(fan.accessibility.contains { $0.hasSuffix("rotation") })
-            // The button is replaced by the fan, as in Apple Books.
+            // The button is replaced by the fan, as in Apple Books, and the fan is modal.
             #expect(!fan.accessibility.contains("More"))
+            #expect(!fan.accessibility.contains("Close reader"))
 
             let settings = try await host.activate("Themes & Settings")
             try #require(settings)
             try await host.waitForSheetDepth(1)
         }
+    }
+
+    /// The fan lays out what `ReaderPhoneChrome.more` hands it: at the end of a work with no AO3 page the
+    /// end card is the page bookmark, so the fan drops its own; while reading it keeps it.
+    @Test func theFanDropsThePageBookmarkOnlyWhereTheEndCardIsIt() {
+        func roundIDs(_ state: ReaderPhoneChrome) -> [String] {
+            ReaderPhoneFanMenu.items(of: state.more(
+                pills: Self.pills, shareURL: nil, roundActions: Self.roundActions, accentColor: .red,
+                endCardBookmarksPage: true, workDetail: .constant(false)
+            )).round.map(\.id)
+        }
+        #expect(!roundIDs(.end).contains("bookmark"))
+        #expect(roundIDs(.reading).contains("bookmark"))
+        #expect(ReaderPhoneFanMenu.items(of: ReaderPhoneChrome.reading.more(
+            pills: Self.pills, shareURL: nil, roundActions: Self.roundActions, accentColor: .red,
+            endCardBookmarksPage: true, workDetail: .constant(false)
+        )).pills.map(\.id).contains("details"))
+    }
+
+    /// Six round buttons (an AO3 work converted from a file) are wider than a 320 pt screen: they narrow
+    /// so the fan stays on screen; on a wide screen they keep 52 pt.
+    @Test func theFanNarrowsItsRoundButtonsToFitTheScreen() {
+        let narrow = ReaderPhoneFanMenu.widths(roundCount: 6, available: 320 - 32)
+        #expect(narrow.pill <= 288)
+        #expect(narrow.round < 52 && narrow.round >= 39)
+        let wide = ReaderPhoneFanMenu.widths(roundCount: 6, available: 402 - 32)
+        #expect(wide.round == 52 && wide.pill == 357)
+        #expect(ReaderPhoneFanMenu.widths(roundCount: 3, available: .infinity).pill == 250)
     }
 
     @Test func aHostedReloadWithChromeShownKeepsTheCapsuleWithoutExposingItsActions() async throws {
