@@ -111,7 +111,7 @@ struct ConcealedMatureWorkView: View {
             .buttonStyle(.borderless)
             .accessibilityLabel("Reveal hidden mature work")
         } else {
-            ContentUnavailableView {
+            let placeholder = ContentUnavailableView {
                 Label("Hidden mature work", systemImage: "eye.slash")
             } actions: {
                 Button("Reveal", action: reveal)
@@ -119,7 +119,11 @@ struct ConcealedMatureWorkView: View {
                     Button("Close", action: close)
                 }
             }
-            .navigationTitle("")
+            if close != nil {
+                placeholder.navigationTitle("")
+            } else {
+                placeholder
+            }
         }
     }
 }
@@ -216,6 +220,7 @@ struct WorkPresentationPrivacy: DynamicProperty {
 private struct WorkPrivacyBoundary: ViewModifier {
     let target: WorkPrivacyTarget
     var close: (() -> Void)?
+    var showsClose: Bool
     var onConceal: (() -> Void)?
     var asRow: Bool
     @Environment(\.dismiss) private var dismiss
@@ -225,7 +230,7 @@ private struct WorkPrivacyBoundary: ViewModifier {
         if let concealed = privacy.concealedTarget(target) {
             ConcealedMatureWorkView(
                 reveal: { privacy.reveal(concealed) },
-                close: close ?? { dismiss() },
+                close: showsClose ? (close ?? { dismiss() }) : nil,
                 isRow: asRow
             )
             .onAppear { onConceal?() }
@@ -240,10 +245,17 @@ extension View {
     func workPrivacyBoundary(
         _ target: WorkPrivacyTarget,
         close: (() -> Void)? = nil,
+        showsClose: Bool = true,
         onConceal: (() -> Void)? = nil,
         asRow: Bool = false
     ) -> some View {
-        modifier(WorkPrivacyBoundary(target: target, close: close, onConceal: onConceal, asRow: asRow))
+        modifier(WorkPrivacyBoundary(
+            target: target,
+            close: close,
+            showsClose: showsClose,
+            onConceal: onConceal,
+            asRow: asRow
+        ))
     }
 }
 

@@ -269,7 +269,11 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     private var workDetailBody: some View {
         revealedBody
-            .workPrivacyBoundary(privacyTarget, onConceal: clearPendingWorkActions)
+            .workPrivacyBoundary(
+                privacyTarget,
+                showsClose: !isLibraryPane,
+                onConceal: clearPendingWorkActions
+            )
         .workCardZoomDestination(remoteZoom.key, in: remoteZoom.namespace)
         // Same-touch author byline on a List card can also activate the row's work
         // NavigationLink. Dismiss async — in-transaction dismiss() is often ignored.
