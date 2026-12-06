@@ -10,6 +10,7 @@ struct AllCollectionsDestination: Hashable {}
 /// (`StackedWorkCover`, `.collection`), its name, and a work count.
 struct CollectionCard: View {
     @AppStorage("hideMatureContent") private var hideMature = true
+    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(PrivacyGate.self) private var gate
     let collection: WorkCollection
 
@@ -32,10 +33,19 @@ struct CollectionCard: View {
     }
 
     private var workCount: Int {
-        previewWorks.count
+        Self.displayedCount(for: works, gate: gate, hideMature: hideMature, mode: matureMode)
     }
 
-    /// The count and the artwork behind the collection's cover share the uncovered works.
+    /// Matches the collection page (`CollectionWorkPicker.listed`): blurred placeholders
+    /// stay in the count; Hide-mode works are omitted because the page does not draw them.
+    static func displayedCount(
+        for works: [SavedWork], gate: PrivacyGate, hideMature: Bool, mode: MaturePrivacyMode
+    ) -> Int {
+        CollectionWorkPicker.listed(works, gate: gate, hideMature: hideMature, mode: mode).count
+    }
+
+    /// Artwork behind the collection's cover uses only uncovered works so blurred or
+    /// hidden mature covers never peek out of the stack.
     private var previewWorks: [SavedWork] {
         LibraryWorkSwipePrivacy.actionableWorks(works, gate: gate, hideMature: hideMature)
     }
@@ -131,21 +141,39 @@ struct CollectionDetailView: View {
 
     /// The reading time of what the page lists, only while none of it is covered: in a one-work collection the
     /// estimate would describe the covered work (T-616; REDESIGN_DECISIONS: the count stays, the estimate goes).
-    private var knownTotalWordCount: Int? {
-        let members = listedWorks
-        guard !members.isEmpty, members.allSatisfy({
+    static func knownTotalWordCount(
+        for listedWorks: [SavedWork], gate: PrivacyGate, hideMature: Bool
+    ) -> Int? {
+        guard !listedWorks.isEmpty, listedWorks.allSatisfy({
             $0.wordCount > 0 && !gate.isConcealed($0, enabled: hideMature)
         }) else { return nil }
-        return members.reduce(0) { $0 + $1.wordCount }
+        return listedWorks.reduce(0) { $0 + $1.wordCount }
     }
 
     /// Counts what the page lists: Hide mode leaves hidden works out (counting them would show they exist, T-609),
     /// Blur keeps their placeholders in the count (T-612 + T-616).
+    static func tallyLine(
+        works: [SavedWork],
+        hasCustomOrder: Bool,
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> String {
+        let listed = CollectionWorkPicker.listed(works, gate: gate, hideMature: hideMature, mode: mode)
+        return CollectionBoardCopy.subtitle(
+            workCount: listed.count,
+            totalWordCount: knownTotalWordCount(for: listed, gate: gate, hideMature: hideMature),
+            hasCustomOrder: hasCustomOrder
+        )
+    }
+
     private var tallyLine: String {
-        CollectionBoardCopy.subtitle(
-            workCount: listedWorks.count,
-            totalWordCount: knownTotalWordCount,
-            hasCustomOrder: !collection.workOrderRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        Self.tallyLine(
+            works: works,
+            hasCustomOrder: !collection.workOrderRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            gate: gate,
+            hideMature: hideMature,
+            mode: matureMode
         )
     }
 
