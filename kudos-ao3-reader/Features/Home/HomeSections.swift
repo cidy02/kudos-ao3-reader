@@ -98,8 +98,14 @@ enum HomeReadingNowCount {
     }
 
     /// The split dashboard names the whole Reading Now section, including Resume.
-    static func duoHeaderCount(_ works: [SavedWork], gate: PrivacyGate, hideMature: Bool) -> Int {
-        works.count { !gate.isConcealed($0, enabled: hideMature) }
+    /// Blurred cards remain on the shelf, so only Hide-mode works are left out.
+    static func duoHeaderCount(
+        _ works: [SavedWork],
+        gate: PrivacyGate,
+        hideMature: Bool,
+        mode: MaturePrivacyMode
+    ) -> Int {
+        works.count { !gate.isHidden($0, enabled: hideMature, mode: mode) }
     }
 }
 
