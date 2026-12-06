@@ -603,8 +603,9 @@ struct WaitingRow: View {
         return library?.completion ?? .unknown
     }
 
-    /// The saved copy's symbols, else the update's own: a scan reads all three from the
-    /// work page, mail has no category (a grey tile). Nil when neither has a rating.
+    /// The saved copy's symbols, else the update's own: mail's preface gives the rating,
+    /// warnings and chapters (no category: a grey tile), a scan reads all of them from the
+    /// work page. Nil when neither has a rating.
     static func symbols(
         for update: SubscriptionUpdate,
         library: SubscriptionLibraryFacts?

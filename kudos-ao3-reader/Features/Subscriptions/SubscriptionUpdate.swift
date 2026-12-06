@@ -117,7 +117,9 @@ struct SubscriptionUpdate: Codable, Equatable, Identifiable, Sendable {
     let series: String?
     let summary: String?
     private let storedWarnings: [String]?
-    /// AO3 mail carries no category, so only a scan of the work page fills this.
+    /// Only a scan of the work page fills this: AO3's notification preface has no category line
+    /// (otwarchive `user_mailer/_work_info.text.erb` @ 212662125: chapters, fandom, rating,
+    /// warnings, relationships, characters, freeforms, series, summary).
     private let storedCategories: [String]?
     private let storedFandoms: [String]?
     private let storedRelationships: [String]?
