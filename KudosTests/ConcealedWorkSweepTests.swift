@@ -40,8 +40,6 @@ struct ConcealedWorkSweepTests {
         let hasQueueCount = screen.queueSummaryAnchor != nil || screen == .queue
         let queueCount: String? = if hasQueueCount, mode == .obscure {
             "1 work"
-        } else if screen == .libraryQueueLedger {
-            "0 works"
         } else if hasQueueCount, screen != .queue {
             "No works yet"
         } else {
@@ -69,7 +67,7 @@ struct ConcealedWorkSweepTests {
             forbiddenText.append("Hidden mature work")
         }
         if screen == .libraryQueueLedger {
-            forbiddenText += ["next up", "1 in progress", "all 1 kept offline"]
+            forbiddenText += ["next up", "1 in progress", "all 1 kept offline", "all offline"]
         }
         check(initiallyCovered, for: forbiddenText, screen: screen, phase: "initially concealed")
 
@@ -1162,6 +1160,187 @@ struct ConcealedWorkSweepTests {
         #expect(surface.accessibility.contains("ZZQ Spoken Value 7743"))
         #expect(surface.accessibility.contains("ZZQ Spoken Hint 7744"))
     }
+
+    /// T-633 (1): the List-style queue row must agree with the queue card and
+    /// queue page in Blur and Hide — never reporting "next up 2" or "all 1 kept
+    /// offline" for a queue that also holds a covered work.
+    /// Revert line: `Text(population.planFacts())` / `population.progressLegend`
+    /// in `LibraryQueueLedgerRow.body` (`LibraryShelfChrome.swift`).
+    @Test func queueLedgerRowMatchesCardAndQueuePageInBlurAndHide() async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .libraryQueueLedger, mode: .obscure)
+        defer { fixture.cleanUp() }
+
+        let context = fixture.container.mainContext
+        fixture.work.lastReadDate = nil
+        fixture.work.readiumLocator = ""
+        fixture.work.isFinished = false
+        fixture.work.hasEPUB = true
+
+        let finished = SavedWork(title: "Finished Public Work", author: "Public Author")
+        finished.rating = "General Audiences"
+        finished.wordCount = 10_000
+        finished.isFinished = true
+        finished.hasEPUB = true
+        finished.lastTagRefreshAttemptAt = .now
+        context.insert(finished)
+        let finishedURL = finished.fileURL
+        try FileManager.default.createDirectory(
+            at: finishedURL.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try Data("stub".utf8).write(to: finishedURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: finishedURL) }
+
+        let unread = SavedWork(title: "Unread Public Work", author: "Public Author")
+        unread.rating = "General Audiences"
+        unread.wordCount = 10_000
+        unread.hasEPUB = false
+        unread.lastTagRefreshAttemptAt = .now
+        context.insert(unread)
+
+        let finishedMembership = ReadingQueueMembership(queue: fixture.queue, work: finished, sortOrderInQueue: 1)
+        let unreadMembership = ReadingQueueMembership(queue: fixture.queue, work: unread, sortOrderInQueue: 2)
+        context.insert(finishedMembership)
+        context.insert(unreadMembership)
+        try context.save()
+
+        let cardHost = try SweepWindow(root: fixture.root(hosting: ReadingQueueCard(queue: fixture.queue)))
+        let cardSurface = try await cardHost.read(until: "3 works · 1 offline", attempts: 8)
+        cardHost.close()
+        #expect(cardSurface.contains("3 works · 1 offline"))
+
+        let ledgerHost = try SweepWindow(root: fixture.root(hosting: LibraryQueueLedgerRow(queue: fixture.queue)))
+        let ledgerSurface = try await ledgerHost.read(until: "3 works · 1 offline", attempts: 8)
+        ledgerHost.close()
+        #expect(ledgerSurface.contains("3 works · 1 offline"))
+        #expect(ledgerSurface.contains("1 finished · 1 to go"))
+        check(
+            ledgerSurface,
+            for: ["next up", "1 of 2 kept offline", "all 1 kept offline", "all offline"]
+                + fixture.forbiddenReadingTimes(for: .libraryQueueLedger),
+            screen: .libraryQueueLedger,
+            phase: "mixed blur 3 works"
+        )
+
+        // Drop the unread work so only [covered explicit, offline finished general] remain.
+        context.delete(unreadMembership)
+        try context.save()
+
+        let twoCardHost = try SweepWindow(root: fixture.root(hosting: ReadingQueueCard(queue: fixture.queue)))
+        let twoCard = try await twoCardHost.read(until: "2 works · 1 offline", attempts: 8)
+        twoCardHost.close()
+        #expect(twoCard.contains("2 works · 1 offline"))
+
+        let twoLedgerHost = try SweepWindow(root: fixture.root(hosting: LibraryQueueLedgerRow(queue: fixture.queue)))
+        let twoLedger = try await twoLedgerHost.read(until: "2 works · 1 offline", attempts: 8)
+        twoLedgerHost.close()
+        #expect(twoLedger.contains("2 works · 1 offline"))
+        #expect(twoLedger.contains("1 finished"))
+        check(
+            twoLedger,
+            for: ["next up", "all 1 kept offline", "all offline"],
+            screen: .libraryQueueLedger,
+            phase: "mixed blur 2 works"
+        )
+
+        // Hide mode with only the covered work: both card and ledger row say "No works yet".
+        let hideFixture = try ConcealedWorkSweepFixture(screen: .libraryQueueLedger, mode: .hide)
+        defer { hideFixture.cleanUp() }
+
+        let hideCardHost = try SweepWindow(root: hideFixture.root(hosting: ReadingQueueCard(queue: hideFixture.queue)))
+        let hideCard = try await hideCardHost.read(until: "No works yet", attempts: 8)
+        hideCardHost.close()
+        #expect(hideCard.contains("No works yet"))
+
+        let hideLedgerHost = try SweepWindow(
+            root: hideFixture.root(hosting: LibraryQueueLedgerRow(queue: hideFixture.queue))
+        )
+        let hideLedger = try await hideLedgerHost.read(until: "No works yet", attempts: 8)
+        hideLedgerHost.close()
+        #expect(hideLedger.contains("No works yet"))
+        check(hideLedger, for: ["0 works", "1 work"], screen: .libraryQueueLedger, phase: "hide empty")
+    }
+
+    #if DEBUG
+    /// T-633 (2): section pages must run `keepingUncoveredWorkFacets` at most once
+    /// per body evaluation when a work facet is set — including on Reading Now
+    /// (`LibraryCompletionPills`) and when `LibraryFilterCollisionCard` reads
+    /// `filterPanelSelection`.
+    /// Revert line: `let snapshot = makeBodySnapshot()` in `LibrarySectionListView.body`
+    /// and `HomeSectionListView.body`.
+    @Test(arguments: [
+        "library-reading-now", "library-collision", "home-reading-now", "home-collision"
+    ])
+    func sectionPagesScanUncoveredWorkFacetsAtMostOncePerBody(_ scenario: String) async throws {
+        let fixture = try ConcealedWorkSweepFixture(screen: .readingNow, mode: .obscure)
+        defer { fixture.cleanUp() }
+
+        let publicFandom = "Public Probe Fandom"
+        let publicWork = fixture.publicWork
+        publicWork.rating = "General Audiences"
+        publicWork.workFandoms = [publicFandom]
+        publicWork.workTags = [publicFandom]
+        publicWork.workTagsFetched = true
+        publicWork.lastTagRefreshAttemptAt = .now
+        publicWork.hasEPUB = true
+        publicWork.isSaved = true
+        publicWork.isComplete = true
+        publicWork.isFinished = false
+        publicWork.lastReadDate = .now
+        publicWork.chapters = "2/2"
+        publicWork.knownChapterCount = 1
+        fixture.container.mainContext.insert(publicWork)
+        try fixture.container.mainContext.save()
+
+        var filters = LibraryFilters()
+        filters.fandoms = [publicFandom]
+        let isCollision = scenario.hasSuffix("collision")
+        if isCollision {
+            filters.completion = .inProgress
+        }
+
+        var facetScans = 0
+        var bodyEvaluations = 0
+        LibraryFilters.onUncoveredWorkFacetScanForTests = { facetScans += 1 }
+        LibrarySectionListView.onBodyEvaluationForTests = { bodyEvaluations += 1 }
+        HomeSectionListView.onBodyEvaluationForTests = { bodyEvaluations += 1 }
+        defer {
+            LibraryFilters.onUncoveredWorkFacetScanForTests = nil
+            LibrarySectionListView.onBodyEvaluationForTests = nil
+            HomeSectionListView.onBodyEvaluationForTests = nil
+        }
+
+        let page: AnyView = switch scenario {
+        case "library-reading-now":
+            AnyView(NavigationStack { LibrarySectionListView(kind: .readingNow, initialFilters: filters) })
+        case "library-collision":
+            AnyView(NavigationStack { LibrarySectionListView(kind: .downloaded, initialFilters: filters) })
+        case "home-reading-now":
+            AnyView(NavigationStack { HomeSectionListView(kind: .readingNow, initialFilters: filters) })
+        default:
+            AnyView(NavigationStack { HomeSectionListView(kind: .recentlyUpdated, initialFilters: filters) })
+        }
+
+        let host = try SweepWindow(root: fixture.root(hosting: page))
+        defer { host.close() }
+
+        let expected = isCollision ? "Clear All Filters" : publicWork.title
+        let rendered = try await host.read(until: expected, attempts: 12)
+        try #require(rendered.contains(expected), "\(scenario) never rendered \(expected)")
+        #expect(bodyEvaluations > 0, "\(scenario) recorded no body evaluations")
+        #expect(facetScans > 0, "\(scenario) never ran the uncovered facet scan")
+        #expect(
+            facetScans <= bodyEvaluations,
+            "\(scenario) ran \(facetScans) facet scans across \(bodyEvaluations) body evaluations"
+        )
+
+        if isCollision {
+            let cleared = try await host.activate("Clear All Filters")
+            try #require(cleared, "\(scenario) could not tap Clear All Filters")
+            let restored = try await host.read(until: publicWork.title, attempts: 12)
+            #expect(restored.contains(publicWork.title))
+        }
+    }
+    #endif
 
     private func check(
         _ surface: SweepSurface, for forbiddenText: [String], screen: ConcealedWorkSweepScreen, phase: String

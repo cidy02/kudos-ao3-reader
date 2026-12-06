@@ -649,10 +649,19 @@ struct LibraryFilters: Equatable {
 }
 
 extension LibraryFilters {
+    #if DEBUG
+    /// Counts actual uncovered work-facet scans so section-page tests can fail
+    /// if a body pass recomputes `keepingUncoveredWorkFacets` more than once.
+    @MainActor static var onUncoveredWorkFacetScanForTests: (() -> Void)?
+    #endif
+
     func keepingUncoveredWorkFacets(
         in works: @autoclosure () -> [SavedWork], gate: PrivacyGate, hideMature: Bool
     ) -> Self {
         guard hideMature, hasWorkFacets else { return self }
+        #if DEBUG
+        Self.onUncoveredWorkFacetScanForTests?()
+        #endif
         return keepingWorkFacets(from: gate.worksExposingMetadata(in: works(), enabled: hideMature))
     }
 

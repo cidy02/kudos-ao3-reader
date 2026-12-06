@@ -79,6 +79,10 @@ struct LibrarySectionListView: View {
     /// this one is a small slice of the log rather than all of it.
     @Query private var finishingSessions: [ReadingSession]
 
+    #if DEBUG
+    @MainActor static var onBodyEvaluationForTests: (() -> Void)?
+    #endif
+
     /// Seeded from the dashboard's own selection so tapping a carousel's "see all"
     /// chevron mid-selection doesn't strand the works you'd already picked — without
     /// this, the expanded list always opened with a fresh, empty selection.
@@ -86,7 +90,8 @@ struct LibrarySectionListView: View {
         kind: LibrarySectionKind,
         originKicker: String = "Library",
         initialSelecting: Bool = false,
-        initialSelection: Set<UUID> = []
+        initialSelection: Set<UUID> = [],
+        initialFilters: LibraryFilters = LibraryFilters()
     ) {
         self.kind = kind
         self.originKicker = originKicker
@@ -105,6 +110,7 @@ struct LibrarySectionListView: View {
             wrappedValue: resolved,
             WorkListKeys.libraryShelfArrangement(kind.rawValue)
         )
+        _filters = State(initialValue: initialFilters)
         _isSelecting = State(initialValue: initialSelecting)
         _selection = State(initialValue: initialSelection)
     }
@@ -118,20 +124,11 @@ struct LibrarySectionListView: View {
         kind.works(from: works, visible: passesPrivacy)
     }
 
-    /// This section's works after the active filters — what the list renders. When no
-    /// filter is set, the section's own ordering (e.g. most-recently-read first) is kept
-    /// rather than re-sorted by the filter's default sort.
-    private var visibleItems: [SavedWork] {
-        let filtered = privacySafeFilters.apply(to: items, gate: gate, hideMature: hideMature)
-        return applyFavoriteChips(to: filtered)
-    }
-
     /// How many times each work has been *finished* — what 1aj's Rereads chip
     /// filters on.
     ///
     /// Counted from `finishingSessions` rather than read from `WorkReadingSummary`,
-    /// because that is built by fetching the whole session table and this runs
-    /// inside `visibleItems`, which is read many times per render. The footer's own
+    /// because that is built by fetching the whole session table. The footer's own
     /// reread count comes from the summary, which it needs anyway for the duration.
     private var finishCounts: [UUID: Int] {
         var counts: [UUID: Int] = [:]
@@ -139,17 +136,6 @@ struct LibrarySectionListView: View {
             counts[session.workID, default: 0] += 1
         }
         return counts
-    }
-
-    private var hasAnyContent: Bool { !items.isEmpty }
-
-    /// What select mode may hold: never a work under the privacy cover (T-609).
-    private var selectableItems: [SavedWork] {
-        LibraryWorkSwipePrivacy.actionableWorks(visibleItems, gate: gate, hideMature: hideMature)
-    }
-
-    private var selectedWorks: [SavedWork] {
-        LibraryWorkSwipePrivacy.actionableWorks(visibleItems, selectedIDs: selection, gate: gate, hideMature: hideMature)
     }
 
     private var isFoldWorkList: Bool {
@@ -199,23 +185,21 @@ struct LibrarySectionListView: View {
         selection = []
     }
 
-    private var allVisibleSelected: Bool {
-        let ids = Set(selectableItems.map(\.id))
-        return !ids.isEmpty && ids.isSubset(of: selection)
-    }
-
-    private func toggleSelectAll() {
-        selection = allVisibleSelected ? [] : Set(selectableItems.map(\.id))
+    private func toggleSelectAll(selectableItems: [SavedWork], allSelected: Bool) {
+        selection = allSelected ? [] : Set(selectableItems.map(\.id))
     }
 
     /// Select mode chrome contract (FID53 / Board 09): no bottom bar, actions live in top-bar menu.
     static let usesBottomBarInSelectMode = false
 
     var body: some View {
-        content
+        let snapshot = makeBodySnapshot()
+        content(snapshot)
             .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())
-            .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : kind.title)
-            .onChange(of: selectableItems.map(\.id), initial: true) { _, ids in
+            .navigationTitle(
+                isSelecting ? WorkSelectionTitle.text(selectedCount: snapshot.selectedWorks.count) : kind.title
+            )
+            .onChange(of: snapshot.selectableItems.map(\.id), initial: true) { _, ids in
                 selection.formIntersection(ids)
             }
         #if os(iOS)
@@ -224,11 +208,16 @@ struct LibrarySectionListView: View {
             #if os(iOS)
             .modifier(LocalSelectModeActions(
                 isSelecting: isSelecting,
-                selectedWorks: selectedWorks,
-                allSelected: allVisibleSelected,
-                canSelect: !selectableItems.isEmpty,
+                selectedWorks: snapshot.selectedWorks,
+                allSelected: snapshot.allVisibleSelected,
+                canSelect: !snapshot.selectableItems.isEmpty,
                 tint: themeManager.effectiveTint,
-                onSelectAll: toggleSelectAll,
+                onSelectAll: {
+                    toggleSelectAll(
+                        selectableItems: snapshot.selectableItems,
+                        allSelected: snapshot.allVisibleSelected
+                    )
+                },
                 onExit: exitSelectMode
             ))
             #endif
@@ -240,7 +229,7 @@ struct LibrarySectionListView: View {
                     // principal slot instead (1af). iOS puts the count in the
                     // navigation title, including the size cap this item keeps.
                     ToolbarItem(placement: .principal) {
-                        Text(WorkSelectionTitle.text(selectedCount: selectedWorks.count))
+                        Text(WorkSelectionTitle.text(selectedCount: snapshot.selectedWorks.count))
                             .font(.headline)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -255,20 +244,25 @@ struct LibrarySectionListView: View {
                         .buttonStyle(.borderedProminent)
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
-                            .disabled(selectableItems.isEmpty)
+                        SelectAllButton(allSelected: snapshot.allVisibleSelected) {
+                            toggleSelectAll(
+                                selectableItems: snapshot.selectableItems,
+                                allSelected: snapshot.allVisibleSelected
+                            )
+                        }
+                            .disabled(snapshot.selectableItems.isEmpty)
                         WorkBulkActionBar(
-                            selectedWorks: selectedWorks,
+                            selectedWorks: snapshot.selectedWorks,
                             onDeleted: exitSelectMode,
                             onDone: exitSelectMode
                         )
                     }
                     #endif
-                } else if !showsListActionsInHeader, hasAnyContent || hideMature {
+                } else if !showsListActionsInHeader(snapshot), snapshot.hasAnyContent || hideMature {
                     // An empty fold list still needs the toolbar's Reveal All action.
                     ActionToolbar(items: [
-                        hasAnyContent ? AnyView(sectionFilterButton) : nil,
-                        AnyView(WorkListMoreMenu { sectionListMenuItems })
+                        snapshot.hasAnyContent ? AnyView(sectionFilterButton(snapshot)) : nil,
+                        AnyView(WorkListMoreMenu { sectionListMenuItems(hasAnyContent: snapshot.hasAnyContent) })
                     ].compactMap { $0 })
                 }
             }
@@ -281,7 +275,7 @@ struct LibrarySectionListView: View {
                 try? await Task.sleep(for: .seconds(1))
                 if DebugLaunchRoute.opensFilters { showingFilters = true }
                 if DebugLaunchRoute.takeSheet("libselect") {
-                    for work in selectableItems.prefix(2) {
+                    for work in makeBodySnapshot(recordEvaluation: false).selectableItems.prefix(2) {
                         selection.insert(work.id)
                     }
                     if !selection.isEmpty { isSelecting = true }
@@ -291,7 +285,7 @@ struct LibrarySectionListView: View {
             .pruneCoveredLibraryFacets($filters) { items }
             .filterPanelPresentation(isPresented: $showingFilters) {
                 LibraryFilterPanel(
-                    filters: $filters, works: items, userTagNames: allTags.map(\.name)
+                    filters: $filters, works: snapshot.items, userTagNames: allTags.map(\.name)
                 )
                     #if os(iOS)
                     .modifier(ScopeSurfaceAccent())
@@ -302,46 +296,46 @@ struct LibrarySectionListView: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(_ snapshot: BodySnapshot) -> some View {
         #if os(iOS)
         if usesFoldWorkListSurface {
-            foldDetailLayout
+            foldDetailLayout(snapshot)
         } else {
-            singleSurface
+            singleSurface(snapshot)
         }
         #else
-        singleSurface
+        singleSurface(snapshot)
         #endif
     }
 
     @ViewBuilder
-    private var singleSurface: some View {
+    private func singleSurface(_ snapshot: BodySnapshot) -> some View {
         if showsAffinityList {
             // Ahead of the empty-shelf branch on purpose: a reader with no starred
             // works still has authors and tags behind what they have read, and
             // `hasAnyContent` only knows about starred works.
             affinityList
-        } else if kind.isPlaceholder || !hasAnyContent {
+        } else if kind.isPlaceholder || !snapshot.hasAnyContent {
             // The section genuinely has no works (independent of any filter).
             emptySection
         } else {
             Group {
-                if kind == .history, !visibleItems.isEmpty {
-                    historyTimeline
+                if kind == .history, !snapshot.visibleItems.isEmpty {
+                    historyTimeline(snapshot)
                 } else if kind != .history, arrangement == .grid {
-                    compactGrid
+                    compactGrid(snapshot)
                 } else if LibraryUprightDuoLayout.usesTwoColumnWorkList(
                     duoLayout: duoLayout,
                     accessibilitySize: dynamicTypeSize.isAccessibilitySize,
                     kind: kind,
                     arrangement: arrangement
                 ) {
-                    uprightTwoColumnList
+                    uprightTwoColumnList(snapshot)
                 } else {
-                    detailedList(works: visibleItems)
+                    detailedList(snapshot)
                 }
             }
-            .refreshable { await refreshSectionList() }
+            .refreshable { await refreshSectionList(snapshot.visibleItems) }
             .cancelRefreshOnTabChange($refreshTask)
         }
     }
@@ -355,21 +349,21 @@ struct LibrarySectionListView: View {
     }
 
     #if os(iOS)
-    private var foldDetailLayout: some View {
+    private func foldDetailLayout(_ snapshot: BodySnapshot) -> some View {
         GeometryReader { proxy in
             let regions = AdaptiveContentRegions(viewport: proxy)
             let viewport = regions.viewport
             let panes = foldListPanes(in: regions, globalMinX: proxy.frame(in: .global).minX)
             let showsDetail = panes.count == 2
-            let works = visibleItems
+            let works = snapshot.visibleItems
             let work = showsDetail ? (works.first { $0.id == previewedWorkID } ?? works.first) : nil
 
             // Keep the leading List mounted as the inspector opens and closes.
             DashboardRegionRow(panes: panes, width: viewport.width, fillsHeight: true) {
                 Group {
-                    if hasAnyContent {
-                        detailedList(works: works, detailID: work?.id)
-                            .refreshable { await refreshSectionList() }
+                    if snapshot.hasAnyContent {
+                        detailedList(snapshot, detailID: work?.id)
+                            .refreshable { await refreshSectionList(works) }
                             .cancelRefreshOnTabChange($refreshTask)
                     } else {
                         emptySection
@@ -446,46 +440,46 @@ struct LibrarySectionListView: View {
         themeManager.scopePalette
     }
 
-    private var headerTallyLine: String {
+    private func headerTallyLine(_ snapshot: BodySnapshot) -> String {
         LibraryShelfHeaderCopy.tallyLine(
-            visibleCount: isSelecting ? selectableItems.count : visibleItems.count,
-            totalCount: items.count,
+            visibleCount: isSelecting ? snapshot.selectableItems.count : snapshot.visibleItems.count,
+            totalCount: snapshot.items.count,
             orderDescription: kind.orderDescription,
             arrangement: arrangement,
-            hasActiveFilters: filters.hasActiveFilters,
+            hasActiveFilters: snapshot.safeFilters.hasActiveFilters,
             isSelecting: isSelecting,
-            selectedCount: selectedWorks.count
+            selectedCount: snapshot.selectedWorks.count
         )
     }
 
-    private var filterCollisionCard: some View {
+    private func filterCollisionCard(_ snapshot: BodySnapshot) -> some View {
         LibraryFilterCollisionCard(
             sectionTitle: kind.title,
-            hiddenCount: items.count,
-            filters: filterPanelSelection,
-            works: gate.worksExposingMetadata(in: items, enabled: hideMature),
+            hiddenCount: snapshot.items.count,
+            filters: filterPanelSelection(safeFilters: snapshot.safeFilters),
+            works: gate.worksExposingMetadata(in: snapshot.items, enabled: hideMature),
             palette: scopePalette,
             onEdit: { showingFilters = true }
         )
     }
 
-    private var showsListActionsInHeader: Bool {
-        usesFoldWorkListSurface && hasAnyContent && !isSelecting
+    private func showsListActionsInHeader(_ snapshot: BodySnapshot) -> Bool {
+        usesFoldWorkListSurface && snapshot.hasAnyContent && !isSelecting
     }
 
-    private var sectionFilterButton: some View {
+    private func sectionFilterButton(_ snapshot: BodySnapshot) -> some View {
         FilterButton(
-            filtersActive: privacySafeFilters.hasActiveFilters,
+            filtersActive: snapshot.safeFilters.hasActiveFilters,
             showingFilters: $showingFilters,
             filterHelp: "Filter the works in this section",
             onClearFilters: { filters = LibraryFilters() },
-            badgeCount: privacySafeFilters.summaryLabels(includesSort: false).count,
-            inactiveTint: showsListActionsInHeader ? accentInk : .primary
+            badgeCount: snapshot.safeFilters.summaryLabels(includesSort: false).count,
+            inactiveTint: showsListActionsInHeader(snapshot) ? accentInk : .primary
         )
     }
 
     @ViewBuilder
-    private var sectionListMenuItems: some View {
+    private func sectionListMenuItems(hasAnyContent: Bool) -> some View {
         if hideMature { MatureRevealToggle() }
         if hasAnyContent {
             Button {
@@ -497,14 +491,14 @@ struct LibrarySectionListView: View {
         if kind != .history { ListGridMenuPicker(arrangement: $arrangement) }
     }
 
-    private var foldListHeaderActions: some View {
+    private func foldListHeaderActions(_ snapshot: BodySnapshot) -> some View {
         HStack(spacing: 4) {
-            sectionFilterButton.minimumHitTarget()
+            sectionFilterButton(snapshot).minimumHitTarget()
             Menu {
                 Menu("Sort by", systemImage: "arrow.up.arrow.down") {
                     LibrarySortPicker(sort: $filters.sort)
                 }
-                sectionListMenuItems
+                sectionListMenuItems(hasAnyContent: snapshot.hasAnyContent)
             } label: {
                 Label("Sort and List Options", systemImage: "arrow.up.arrow.down")
                     .labelStyle(.iconOnly)
@@ -517,23 +511,23 @@ struct LibrarySectionListView: View {
     }
 
     @ViewBuilder
-    private var subjectHeader: some View {
-        if showsListActionsInHeader {
-            SubjectPageFact(text: headerTallyLine) { foldListHeaderActions }
+    private func subjectHeader(_ snapshot: BodySnapshot) -> some View {
+        if showsListActionsInHeader(snapshot) {
+            SubjectPageFact(text: headerTallyLine(snapshot)) { foldListHeaderActions(snapshot) }
         } else {
-            SubjectPageFact(headerTallyLine)
+            SubjectPageFact(headerTallyLine(snapshot))
         }
     }
 
-    private var subjectHeaderSection: some View {
+    private func subjectHeaderSection(_ snapshot: BodySnapshot) -> some View {
         Section {
-            subjectHeader
+            subjectHeader(snapshot)
             .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
 
-            if hasFilterRailContent {
-                filterChipRail
+            if hasFilterRailContent(snapshot) {
+                filterChipRail(snapshot)
                 .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 4, trailing: 0))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -543,17 +537,22 @@ struct LibrarySectionListView: View {
 
     /// The Reading Now pills, or an active filter's chips. With neither the
     /// rail would be an empty row: the Filter button is the way in.
-    private var hasFilterRailContent: Bool {
-        kind == .readingNow || !privacySafeFilters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
+    private func hasFilterRailContent(_ snapshot: BodySnapshot) -> Bool {
+        kind == .readingNow || !snapshot.safeFilters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
     }
 
-    private var filterChipRail: some View {
+    private func filterChipRail(_ snapshot: BodySnapshot) -> some View {
         SubjectFilterRail {
             if kind == .readingNow {
-                LibraryCompletionPills(filters: $filters, works: items, palette: scopePalette)
+                LibraryCompletionPills(
+                    filters: $filters,
+                    works: snapshot.items,
+                    palette: scopePalette,
+                    safeFilters: snapshot.safeFilters
+                )
             }
             // A selected WIP pill already says "In Progress"; no second chip.
-            ForEach(privacySafeFilters.removableFilterChips(includesInProgress: kind != .readingNow)) { chip in
+            ForEach(snapshot.safeFilters.removableFilterChips(includesInProgress: kind != .readingNow)) { chip in
                 Button {
                     withAnimationUnlessReduced(.snappy, reduceMotion: reduceMotion) {
                         filters = chip.removingThisFilter
@@ -789,15 +788,15 @@ struct LibrarySectionListView: View {
     /// T-462: History is the reading timeline, which replaced the Time / State /
     /// Fandom / Flat strip. Selection, the swipes and their asks stay this page's,
     /// and works the rail cannot place on a day keep this page's own row.
-    private var historyTimeline: some View {
+    private func historyTimeline(_ snapshot: BodySnapshot) -> some View {
         ReadingHistoryTimelineList(
-            works: visibleItems,
+            works: snapshot.visibleItems,
             isSelecting: isSelecting,
             selection: $selection,
             pendingDelete: $pendingDelete,
             pendingRemoval: $pendingRemoval,
             onSelect: select,
-            header: { subjectHeaderSection },
+            header: { subjectHeaderSection(snapshot) },
             offTimelineRow: { work, summary in
                 row(work, summary: summary).cardRow(
                     isSelected: isSelecting && selection.contains(work.id) && !isConcealed(work),
@@ -825,25 +824,15 @@ struct LibrarySectionListView: View {
     /// favorite star.
     private var showsShelfLedgerFacts: Bool { kind != .history }
 
-    private func detailedList(works: [SavedWork], detailID: UUID? = nil) -> some View {
-        // Both bound once: `groupedItems` buckets the whole list and `summaries`
-        // fetches the session table. Reading either through its property inside the
-        // builder would repeat that work per section.
-        //
-        // Favorites' Works scope (1aj) draws log facts here. History draws them
-        // in its timeline, and reaches this list only when its filters hide every row.
-        //
-        // This is the *footer* source, which needs each work's total time and so
-        // needs every session. The Rereads chip does not: it counts finishes, which
-        // the `finishingSessions` query already holds, and it runs inside
-        // `visibleItems` where a fetch would run many times per frame.
+    private func detailedList(_ snapshot: BodySnapshot, detailID: UUID? = nil) -> some View {
+        let works = snapshot.visibleItems
         let groups = groupedItems(works)
         let summaries = showsFavoriteWorks
             ? ReadingLogService.summaries(in: context)
             : [:]
         let byID = Dictionary(works.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return List {
-            subjectHeaderSection
+            subjectHeaderSection(snapshot)
 
             if showsFavoriteScopes {
                 Section {
@@ -871,9 +860,9 @@ struct LibrarySectionListView: View {
                         }
                     }
                 }
-            } else if filters.hasActiveFilters {
+            } else if snapshot.safeFilters.hasActiveFilters {
                 Section {
-                    filterCollisionCard
+                    filterCollisionCard(snapshot)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 16, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -889,17 +878,17 @@ struct LibrarySectionListView: View {
     ///
     /// Carries Favorites' scope control as the list does: without it, choosing
     /// Compact stranded the reader in the Works scope. History has no Compact.
-    private var compactGrid: some View {
-        let items = visibleItems
+    private func compactGrid(_ snapshot: BodySnapshot) -> some View {
+        let items = snapshot.visibleItems
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                subjectHeader.padding(.top, 20)
-                if hasFilterRailContent { filterChipRail }
+                subjectHeader(snapshot).padding(.top, 20)
+                if hasFilterRailContent(snapshot) { filterChipRail(snapshot) }
                 if showsFavoriteScopes {
                     favoriteScopeStrip(authorsReady: false)
                 }
-                if items.isEmpty, filters.hasActiveFilters {
-                    filterCollisionCard.padding(.horizontal, 16)
+                if items.isEmpty, snapshot.safeFilters.hasActiveFilters {
+                    filterCollisionCard(snapshot).padding(.horizontal, 16)
                 } else {
                     let groups = groupedItems(items)
                     ForEach(groups) { group in
@@ -1085,8 +1074,8 @@ struct LibrarySectionListView: View {
         )
     }
 
-    private func refreshSectionList() async {
-        let task = Task { _ = await WorkMetadataRefresh.refresh(visibleItems, in: context, auth: auth) }
+    private func refreshSectionList(_ works: [SavedWork]) async {
+        let task = Task { _ = await WorkMetadataRefresh.refresh(works, in: context, auth: auth) }
         refreshTask = task
         await task.value
     }
@@ -1139,8 +1128,8 @@ private extension LibrarySectionListView {
     /// existing `SensitiveWorkRow` / `WorkRow`. SwiftUI `LazyVGrid` cells cannot host
     /// `.swipeActions`, so the row's `.localWorkContextMenu` carries the same actions
     /// (including queue removal for queue-only works).
-    var uprightTwoColumnList: some View {
-        let items = visibleItems
+    func uprightTwoColumnList(_ snapshot: BodySnapshot) -> some View {
+        let items = snapshot.visibleItems
         let groups = groupedItems(items)
         let summaries = showsFavoriteWorks ? ReadingLogService.summaries(in: context) : [:]
         let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1150,13 +1139,13 @@ private extension LibrarySectionListView {
         )
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                subjectHeader.padding(.top, 20)
-                if hasFilterRailContent { filterChipRail }
+                subjectHeader(snapshot).padding(.top, 20)
+                if hasFilterRailContent(snapshot) { filterChipRail(snapshot) }
                 if showsFavoriteScopes {
                     favoriteScopeStrip(authorsReady: false)
                 }
-                if items.isEmpty, filters.hasActiveFilters {
-                    filterCollisionCard.padding(.horizontal, 16)
+                if items.isEmpty, snapshot.safeFilters.hasActiveFilters {
+                    filterCollisionCard(snapshot).padding(.horizontal, 16)
                 } else {
                     ForEach(groups) { group in
                         if groups.count > 1 {
@@ -1213,12 +1202,46 @@ private extension LibrarySectionListView {
 }
 
 private extension LibrarySectionListView {
-    var privacySafeFilters: LibraryFilters {
-        filters.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature)
+    struct BodySnapshot {
+        let items: [SavedWork]
+        let safeFilters: LibraryFilters
+        let visibleItems: [SavedWork]
+        let selectableItems: [SavedWork]
+        let selectedWorks: [SavedWork]
+        let allVisibleSelected: Bool
+
+        var hasAnyContent: Bool { !items.isEmpty }
     }
 
-    var filterPanelSelection: Binding<LibraryFilters> {
-        $filters.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature)
+    func makeBodySnapshot(recordEvaluation: Bool = true) -> BodySnapshot {
+        #if DEBUG
+        if recordEvaluation { Self.onBodyEvaluationForTests?() }
+        #endif
+        let currentItems = items
+        let safeFilters = filters.keepingUncoveredWorkFacets(in: currentItems, gate: gate, hideMature: hideMature)
+        let filtered = safeFilters.apply(to: currentItems, gate: gate, hideMature: hideMature)
+        let visibleItems = applyFavoriteChips(to: filtered)
+        let selectableItems = LibraryWorkSwipePrivacy.actionableWorks(visibleItems, gate: gate, hideMature: hideMature)
+        let selectedWorks = LibraryWorkSwipePrivacy.actionableWorks(
+            visibleItems, selectedIDs: selection, gate: gate, hideMature: hideMature
+        )
+        let selectableIDs = Set(selectableItems.map(\.id))
+        let allVisibleSelected = !selectableIDs.isEmpty && selectableIDs.isSubset(of: selection)
+        return BodySnapshot(
+            items: currentItems,
+            safeFilters: safeFilters,
+            visibleItems: visibleItems,
+            selectableItems: selectableItems,
+            selectedWorks: selectedWorks,
+            allVisibleSelected: allVisibleSelected
+        )
+    }
+
+    func filterPanelSelection(safeFilters: LibraryFilters) -> Binding<LibraryFilters> {
+        Binding(
+            get: { safeFilters },
+            set: { filters = $0.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature) }
+        )
     }
 
     /// 1aj's Rereads and Offline chips, applied after the filter panel so the two
