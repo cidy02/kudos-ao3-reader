@@ -242,7 +242,7 @@ final class ConcealedWorkSweepFixture {
         // With one member the collection or queue total identifies that
         // work's reading time, even while the row is covered.
         switch screen {
-        case .collection, .libraryQueueCard, .queueOrganizer, .addToQueueList:
+        case .collection, .libraryQueueCard, .libraryQueueLedger, .queueOrganizer, .addToQueueList:
             ReadingQueueFacts.readingTimeEstimate(wordCount: work.wordCount)
         case .queue, .editQueue, .queueSources:
             ReadingQueueFacts.remainingMinutes(for: [work])

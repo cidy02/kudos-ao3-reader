@@ -34,26 +34,45 @@ struct HomeSectionListView: View {
     @State private var pendingRemoval: PendingLibraryRemoval?
     @State private var selection: Set<UUID>
 
+    #if DEBUG
+    @MainActor static var onBodyEvaluationForTests: (() -> Void)?
+    #endif
+
+    private struct BodySnapshot {
+        let items: [SavedWork]
+        let safeFilters: LibraryFilters
+        let filteredItems: [SavedWork]
+        let visibleItems: [SavedWork]
+        let selectableWorks: [SavedWork]
+        let selectedWorks: [SavedWork]
+        let allVisibleSelected: Bool
+    }
+
     /// Seeded from the dashboard's own selection so tapping a carousel's "see all"
     /// chevron mid-selection doesn't strand the works you'd already picked — without
     /// this, the expanded list always opened with a fresh, empty selection.
-    init(kind: HomeSectionKind, initialSelecting: Bool = false, initialSelection: Set<UUID> = []) {
+    init(
+        kind: HomeSectionKind,
+        initialSelecting: Bool = false,
+        initialSelection: Set<UUID> = [],
+        initialFilters: LibraryFilters = LibraryFilters()
+    ) {
         self.kind = kind
         let resolved = WorkListLayoutMigration.resolve(
             arrangementKey: WorkListKeys.homeShelfArrangement(kind.rawValue),
             legacyDisplayModeKey: WorkListKeys.homeShelfDisplayMode(kind.rawValue)
         )
         _arrangement = AppStorage(wrappedValue: resolved, WorkListKeys.homeShelfArrangement(kind.rawValue))
+        _filters = State(initialValue: initialFilters)
         _isSelecting = State(initialValue: initialSelecting)
         _selection = State(initialValue: initialSelection)
     }
 
-    private var privacySafeFilters: LibraryFilters {
-        filters.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature)
-    }
-
-    private var filterPanelSelection: Binding<LibraryFilters> {
-        $filters.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature)
+    private func filterPanelSelection(safeFilters: LibraryFilters) -> Binding<LibraryFilters> {
+        Binding(
+            get: { safeFilters },
+            set: { filters = $0.keepingUncoveredWorkFacets(in: items, gate: gate, hideMature: hideMature) }
+        )
     }
 
     private func passesPrivacy(_ work: SavedWork) -> Bool {
@@ -64,6 +83,32 @@ struct HomeSectionListView: View {
         kind.works(from: works, visible: passesPrivacy)
     }
 
+    private func makeBodySnapshot() -> BodySnapshot {
+        #if DEBUG
+        Self.onBodyEvaluationForTests?()
+        #endif
+        let currentItems = items
+        let safeFilters = filters.keepingUncoveredWorkFacets(in: currentItems, gate: gate, hideMature: hideMature)
+        let filteredItems = safeFilters.apply(to: currentItems, gate: gate, hideMature: hideMature)
+        let eligible = updatePill == .all
+            ? filteredItems
+            : gate.worksExposingMetadata(in: filteredItems, enabled: hideMature)
+        let visibleItems = updatePill.apply(to: eligible)
+        let selectableWorks = LibraryWorkSwipePrivacy.actionableWorks(visibleItems, gate: gate, hideMature: hideMature)
+        let selectedWorks = selectableWorks.filter { selection.contains($0.id) }
+        let selectableIDs = Set(selectableWorks.map(\.id))
+        let allVisibleSelected = !selectableIDs.isEmpty && selectableIDs.isSubset(of: selection)
+        return BodySnapshot(
+            items: currentItems,
+            safeFilters: safeFilters,
+            filteredItems: filteredItems,
+            visibleItems: visibleItems,
+            selectableWorks: selectableWorks,
+            selectedWorks: selectedWorks,
+            allVisibleSelected: allVisibleSelected
+        )
+    }
+
     /// This page is scoped to a Home section, not to one work, so its wash uses
     /// the reader's accent (Sepia keeps its warm brown), not a fandom colour.
     private var scopePalette: SubjectPalette {
@@ -71,46 +116,26 @@ struct HomeSectionListView: View {
     }
 
     /// The line under the hero: how many works, and what order they are in.
-    private var headerTallyLine: String {
-        if filters.hasActiveFilters || updatePill != .all, visibleItems.isEmpty, !items.isEmpty {
-            let count = items.count
+    private func headerTallyLine(_ snapshot: BodySnapshot) -> String {
+        if snapshot.safeFilters.hasActiveFilters || updatePill != .all,
+           snapshot.visibleItems.isEmpty, !snapshot.items.isEmpty {
+            let count = snapshot.items.count
             return "\(count) \(count == 1 ? "work" : "works") · none match the current filters"
         }
-        let workCount = visibleItems.count
+        let workCount = snapshot.visibleItems.count
         let noun = workCount == 1 ? "work" : "works"
         return "\(workCount) \(noun) · \(kind.orderDescription)"
     }
 
-    private var filterCollisionCard: some View {
+    private func filterCollisionCard(_ snapshot: BodySnapshot) -> some View {
         LibraryFilterCollisionCard(
             sectionTitle: kind.title,
-            hiddenCount: items.count,
-            filters: filterPanelSelection,
-            works: gate.worksExposingMetadata(in: items, enabled: hideMature),
+            hiddenCount: snapshot.items.count,
+            filters: filterPanelSelection(safeFilters: snapshot.safeFilters),
+            works: gate.worksExposingMetadata(in: snapshot.items, enabled: hideMature),
             palette: scopePalette,
             onEdit: { showingFilters = true }
         )
-    }
-
-    /// This section's works after the active filters. With no filter set, the section's
-    /// own ordering is kept rather than re-sorted by the filter's default sort.
-    private var filteredItems: [SavedWork] {
-        privacySafeFilters.apply(to: items, gate: gate, hideMature: hideMature)
-    }
-
-    /// `filteredItems` narrowed by the quick pill.
-    private var visibleItems: [SavedWork] {
-        let base = filteredItems
-        let eligible = updatePill == .all ? base : gate.worksExposingMetadata(in: base, enabled: hideMature)
-        return updatePill.apply(to: eligible)
-    }
-
-    private var selectableWorks: [SavedWork] {
-        LibraryWorkSwipePrivacy.actionableWorks(visibleItems, gate: gate, hideMature: hideMature)
-    }
-
-    private var selectedWorks: [SavedWork] {
-        selectableWorks.filter { selection.contains($0.id) }
     }
 
     private func allowsSelection(_ work: SavedWork) -> Bool {
@@ -137,18 +162,14 @@ struct HomeSectionListView: View {
         selection = []
     }
 
-    private var allVisibleSelected: Bool {
-        let ids = Set(selectableWorks.map(\.id))
-        return !ids.isEmpty && ids.isSubset(of: selection)
-    }
-
-    private func toggleSelectAll() {
-        selection = allVisibleSelected ? [] : Set(selectableWorks.map(\.id))
+    private func toggleSelectAll(selectableWorks: [SavedWork], allSelected: Bool) {
+        selection = allSelected ? [] : Set(selectableWorks.map(\.id))
     }
 
     var body: some View {
+        let snapshot = makeBodySnapshot()
         Group {
-            if items.isEmpty {
+            if snapshot.items.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing here yet", systemImage: "books.vertical")
                 } description: {
@@ -160,13 +181,15 @@ struct HomeSectionListView: View {
             } else {
                 Group {
                     if arrangement == .grid {
-                        compactGrid
+                        compactGrid(snapshot)
                     } else {
-                        detailedList
+                        detailedList(snapshot)
                     }
                 }
                 .refreshable {
-                    let task = Task { _ = await WorkMetadataRefresh.refresh(visibleItems, in: context, auth: auth) }
+                    let task = Task {
+                        _ = await WorkMetadataRefresh.refresh(snapshot.visibleItems, in: context, auth: auth)
+                    }
                     refreshTask = task
                     await task.value
                 }
@@ -174,21 +197,25 @@ struct HomeSectionListView: View {
             }
         }
         .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())
-        .onChange(of: selectableWorks.map(\.id), initial: true) { _, ids in
+        .onChange(of: snapshot.selectableWorks.map(\.id), initial: true) { _, ids in
             selection.formIntersection(ids)
         }
         #if os(iOS)
         .modifier(LocalSelectModeActions(
             isSelecting: isSelecting,
-            selectedWorks: selectedWorks,
-            allSelected: allVisibleSelected,
-            canSelect: !selectableWorks.isEmpty,
+            selectedWorks: snapshot.selectedWorks,
+            allSelected: snapshot.allVisibleSelected,
+            canSelect: !snapshot.selectableWorks.isEmpty,
             tint: themeManager.effectiveTint,
-            onSelectAll: toggleSelectAll,
+            onSelectAll: {
+                toggleSelectAll(selectableWorks: snapshot.selectableWorks, allSelected: snapshot.allVisibleSelected)
+            },
             onExit: exitSelectMode
         ))
         #endif
-        .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : kind.title)
+        .navigationTitle(
+            isSelecting ? WorkSelectionTitle.text(selectedCount: snapshot.selectedWorks.count) : kind.title
+        )
         .navigationBarBackButtonHidden(isSelecting)
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -200,14 +227,23 @@ struct HomeSectionListView: View {
                     // principal slot instead (1af). iOS puts the count in the
                     // navigation title.
                     ToolbarItem(placement: .principal) {
-                        Text(WorkSelectionTitle.text(selectedCount: selectedWorks.count))
+                        Text(WorkSelectionTitle.text(selectedCount: snapshot.selectedWorks.count))
                             .font(.headline)
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
+                        SelectAllButton(allSelected: snapshot.allVisibleSelected) {
+                            toggleSelectAll(
+                                selectableWorks: snapshot.selectableWorks,
+                                allSelected: snapshot.allVisibleSelected
+                            )
+                        }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        WorkBulkActionBar(selectedWorks: selectedWorks, onDeleted: exitSelectMode, onDone: exitSelectMode)
+                        WorkBulkActionBar(
+                            selectedWorks: snapshot.selectedWorks,
+                            onDeleted: exitSelectMode,
+                            onDone: exitSelectMode
+                        )
                     }
                     #endif
                 } else {
@@ -221,22 +257,22 @@ struct HomeSectionListView: View {
                     // `!items.isEmpty || hasMature` (was `!items.isEmpty` alone) —
                     // Privacy now lives inside it, so it needs a home even when the
                     // section itself is empty but has mature works to reveal.
-                    if !items.isEmpty || hasMature {
+                    if !snapshot.items.isEmpty || hasMature {
                         ActionToolbar(items: [
-                            !items.isEmpty
+                            !snapshot.items.isEmpty
                                 ? AnyView(FilterButton(
-                                    filtersActive: privacySafeFilters.hasActiveFilters,
+                                    filtersActive: snapshot.safeFilters.hasActiveFilters,
                                     showingFilters: $showingFilters,
                                     filterHelp: "Filter the works in this section",
                                     onClearFilters: { filters = LibraryFilters() },
-                                    badgeCount: privacySafeFilters.summaryLabels(includesSort: false).count
+                                    badgeCount: snapshot.safeFilters.summaryLabels(includesSort: false).count
                                 ))
                                 : nil,
                             AnyView(WorkListMoreMenu {
                                 if hasMature {
                                     MatureRevealToggle()
                                 }
-                                if !items.isEmpty {
+                                if !snapshot.items.isEmpty {
                                     Button {
                                         isSelecting = true
                                     } label: {
@@ -258,7 +294,7 @@ struct HomeSectionListView: View {
             .pruneCoveredLibraryFacets($filters) { items }
             .filterPanelPresentation(isPresented: $showingFilters) {
                 LibraryFilterPanel(
-                    filters: $filters, works: items, userTagNames: allTags.map(\.name)
+                    filters: $filters, works: snapshot.items, userTagNames: allTags.map(\.name)
                 )
                     #if os(iOS)
                     .modifier(ScopeSurfaceAccent())
@@ -268,13 +304,13 @@ struct HomeSectionListView: View {
             .libraryWorkRemovalConfirmations(pendingDelete: $pendingDelete, pendingRemoval: $pendingRemoval)
     }
 
-    private var detailedList: some View {
+    private func detailedList(_ snapshot: BodySnapshot) -> some View {
         List {
-            subjectHeaderSection
+            subjectHeaderSection(snapshot)
 
-            if !visibleItems.isEmpty {
+            if !snapshot.visibleItems.isEmpty {
                 Section {
-                    ForEach(visibleItems) { work in
+                    ForEach(snapshot.visibleItems) { work in
                         SensitiveWorkRow(
                             work: work,
                             openMode: .reader,
@@ -302,12 +338,12 @@ struct HomeSectionListView: View {
                         )
                     }
                 } header: {
-                    SectionRuleHeader(title: kind.groupTitle, count: visibleItems.count)
+                    SectionRuleHeader(title: kind.groupTitle, count: snapshot.visibleItems.count)
                         .textCase(nil)
                         .listRowInsets(EdgeInsets())
                         .padding(.bottom, 10)
                 }
-            } else if updatePill != .all, !filteredItems.isEmpty {
+            } else if updatePill != .all, !snapshot.filteredItems.isEmpty {
                 Section {
                     ContentUnavailableView {
                         Label("No \(updatePill.title.lowercased()) works", systemImage: updatePill.symbol)
@@ -317,9 +353,9 @@ struct HomeSectionListView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
-            } else if filters.hasActiveFilters {
+            } else if snapshot.safeFilters.hasActiveFilters {
                 Section {
-                    filterCollisionCard
+                    filterCollisionCard(snapshot)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 16, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -330,19 +366,19 @@ struct HomeSectionListView: View {
         .subjectScreenWash(palette: scopePalette, role: .content)
     }
 
-    private var subjectHeader: some View {
-        SubjectPageFact(headerTallyLine)
+    private func subjectHeader(_ snapshot: BodySnapshot) -> some View {
+        SubjectPageFact(headerTallyLine(snapshot))
     }
 
-    private var subjectHeaderSection: some View {
+    private func subjectHeaderSection(_ snapshot: BodySnapshot) -> some View {
         Section {
-            subjectHeader
+            subjectHeader(snapshot)
             .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
 
-            if hasFilterRailContent {
-                filterChipRail
+            if hasFilterRailContent(snapshot) {
+                filterChipRail(snapshot)
                     .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 4, trailing: 0))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -358,8 +394,7 @@ struct HomeSectionListView: View {
     /// filters" even on a page showing everything.
     /// Counted over the works the Filter panel leaves, like `LibraryCompletionPills`.
     @ViewBuilder
-    private var updatePills: some View {
-        let base = filteredItems
+    private func updatePills(filteredItems base: [SavedWork]) -> some View {
         let uncovered = gate.worksExposingMetadata(in: base, enabled: hideMature)
         ForEach(HomeUpdatePill.allCases) { pill in
             let isSelected = updatePill == pill
@@ -380,20 +415,25 @@ struct HomeSectionListView: View {
 
     /// The quick pills, or an active filter's chips. With neither the rail
     /// would be an empty row: the toolbar Filter is the way in.
-    private var hasFilterRailContent: Bool {
+    private func hasFilterRailContent(_ snapshot: BodySnapshot) -> Bool {
         kind == .readingNow || kind == .recentlyUpdated
-            || !privacySafeFilters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
+            || !snapshot.safeFilters.summaryLabels(includesInProgress: kind != .readingNow).isEmpty
     }
 
-    private var filterChipRail: some View {
+    private func filterChipRail(_ snapshot: BodySnapshot) -> some View {
         SubjectFilterRail {
             if kind == .readingNow {
-                LibraryCompletionPills(filters: $filters, works: items, palette: scopePalette)
+                LibraryCompletionPills(
+                    filters: $filters,
+                    works: snapshot.items,
+                    palette: scopePalette,
+                    safeFilters: snapshot.safeFilters
+                )
             } else if kind == .recentlyUpdated {
-                updatePills
+                updatePills(filteredItems: snapshot.filteredItems)
             }
             // A selected WIP pill already says "In Progress"; no second chip.
-            ForEach(privacySafeFilters.summaryLabels(includesInProgress: kind != .readingNow), id: \.self) { label in
+            ForEach(snapshot.safeFilters.summaryLabels(includesInProgress: kind != .readingNow), id: \.self) { label in
                 SubjectChip(
                     text: label.text,
                     style: .tinted,
@@ -406,23 +446,23 @@ struct HomeSectionListView: View {
 
     /// Apple Books-style grid — the same cover cards every carousel already uses,
     /// wrapping down the page instead of scrolling horizontally.
-    private var compactGrid: some View {
+    private func compactGrid(_ snapshot: BodySnapshot) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                subjectHeader.padding(.top, 20)
-                if hasFilterRailContent { filterChipRail }
-                SectionRuleHeader(title: kind.groupTitle, count: visibleItems.count)
-                if visibleItems.isEmpty, filters.hasActiveFilters {
-                    filterCollisionCard.padding(.horizontal, 16)
+                subjectHeader(snapshot).padding(.top, 20)
+                if hasFilterRailContent(snapshot) { filterChipRail(snapshot) }
+                SectionRuleHeader(title: kind.groupTitle, count: snapshot.visibleItems.count)
+                if snapshot.visibleItems.isEmpty, snapshot.safeFilters.hasActiveFilters {
+                    filterCollisionCard(snapshot).padding(.horizontal, 16)
                 } else {
-                    workGrid
+                    workGrid(snapshot.visibleItems)
                 }
             }
         }
         .subjectScreenWash(palette: scopePalette, role: .content)
     }
 
-    private var workGrid: some View {
+    private func workGrid(_ visibleItems: [SavedWork]) -> some View {
         CarouselCardGrid {
             ForEach(visibleItems) { work in
                 if isSelecting {

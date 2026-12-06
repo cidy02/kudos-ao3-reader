@@ -43,6 +43,53 @@ struct ReadingQueueFactsTests {
             == ReadingQueueFacts.planFacts(for: all, fileExists: { _ in true }))
     }
 
+    @Test func summaryPopulationMatchesCardAndQueuePageInBlurAndHide() {
+        let gate = PrivacyGate()
+        let explicit = SavedWork(title: "Explicit", author: "Author")
+        explicit.rating = "Explicit"
+        explicit.wordCount = 20_000
+        explicit.hasEPUB = true
+
+        let finished = SavedWork(title: "Finished", author: "Author")
+        finished.rating = "General Audiences"
+        finished.wordCount = 10_000
+        finished.isFinished = true
+        finished.hasEPUB = true
+
+        let unread = SavedWork(title: "Unread", author: "Author")
+        unread.rating = "General Audiences"
+        unread.wordCount = 10_000
+        unread.hasEPUB = false
+
+        let mixed = ReadingQueueFacts.SummaryPopulation(
+            [explicit, finished, unread], gate: gate, hideMature: true, mode: .obscure
+        )
+        #expect(mixed.planFacts(fileExists: { _ in true }) == "3 works · 1 offline")
+        #expect(mixed.headerDetail(offlineCount: 1) == "3 works · 1 offline")
+        #expect(mixed.progressLegend == "1 finished · 1 to go")
+
+        let twoWorks = ReadingQueueFacts.SummaryPopulation(
+            [explicit, finished], gate: gate, hideMature: true, mode: .obscure
+        )
+        #expect(twoWorks.planFacts(fileExists: { _ in true }) == "2 works · 1 offline")
+        #expect(twoWorks.headerDetail(offlineCount: 1) == "2 works · 1 offline")
+        #expect(twoWorks.progressLegend == "1 finished")
+
+        let onlyCoveredBlur = ReadingQueueFacts.SummaryPopulation(
+            [explicit], gate: gate, hideMature: true, mode: .obscure
+        )
+        #expect(onlyCoveredBlur.planFacts(fileExists: { _ in true }) == "1 work")
+        #expect(onlyCoveredBlur.headerDetail(offlineCount: 0) == "1 work")
+        #expect(onlyCoveredBlur.progressLegend == nil)
+
+        let onlyCoveredHide = ReadingQueueFacts.SummaryPopulation(
+            [explicit], gate: gate, hideMature: true, mode: .hide
+        )
+        #expect(onlyCoveredHide.planFacts(fileExists: { _ in true }) == "No works yet")
+        #expect(onlyCoveredHide.headerDetail(offlineCount: 0) == "No works yet")
+        #expect(onlyCoveredHide.progressLegend == nil)
+    }
+
     @Test func rowDetailIncludesRoundedReadingTimeAndOfflineCount() {
         #expect(ReadingQueueFacts.rowDetail(workCount: 0, totalWordCount: 0, offlineCount: 0) == "No works yet")
         #expect(ReadingQueueFacts.rowDetail(workCount: 8, totalWordCount: 116_000, offlineCount: 6)
