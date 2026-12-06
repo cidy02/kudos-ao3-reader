@@ -19,15 +19,13 @@ struct FandomListView: View {
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage("hideMatureContent") private var hideMature = true
-    @AppStorage("matureContentMode") private var matureMode: MaturePrivacyMode = .obscure
     @Environment(PrivacyGate.self) private var gate
     @Query(filter: #Predicate<SavedWork> { !$0.isPendingDeletion }) private var allLibrary: [SavedWork]
-    /// What Browse may know of the Library: not a work Hide mode hides. Built from
-    /// every work, it marked such a work's fandom as yours, counted its download and
-    /// offered the fandom in Jump Back In (audit A38). Free in any other mode.
+    /// What Browse may know of the Library: only works whose metadata may be
+    /// exposed right now. In Blur as well as Hide, a covered work must not mark
+    /// its fandom favourite or add to download counts until revealed (T-630).
     private var library: [SavedWork] {
-        guard hideMature, matureMode == .hide else { return allLibrary }
-        return allLibrary.filter { !gate.isHidden($0, enabled: true, mode: .hide) }
+        gate.worksExposingMetadata(in: allLibrary, enabled: hideMature)
     }
 
     @State private var fandoms: [AO3Fandom] = []
@@ -69,13 +67,17 @@ struct FandomListView: View {
     }
 
     private var libraryIndex: FandomLibraryIndex {
-        libraryIndex(for: library)
+        Self.libraryIndex(for: allLibrary, gate: gate, hideMature: hideMature)
     }
 
-    private func libraryIndex(for works: [SavedWork]) -> FandomLibraryIndex {
+    static func libraryIndex(
+        for works: [SavedWork],
+        gate: PrivacyGate,
+        hideMature: Bool
+    ) -> FandomLibraryIndex {
         var favourites = Set<String>()
         var downloadCounts: [String: Int] = [:]
-        for work in works {
+        for work in gate.worksExposingMetadata(in: works, enabled: hideMature) {
             let names = Set(work.workFandoms.map { $0.lowercased() })
             if work.isFavorite { favourites.formUnion(names) }
             // 1an.2: "I have downloads from" — kept copies, not ones fetched only
@@ -92,7 +94,7 @@ struct FandomListView: View {
 
     private var categoryFacts: [String] {
         guard !fandoms.isEmpty else { return [] }
-        let safeIndex = libraryIndex(for: gate.worksExposingMetadata(in: allLibrary, enabled: hideMature))
+        let safeIndex = libraryIndex
         let downloads = families.reduce(0) { count, family in
             count + family.members.reduce(0) { $0 + safeIndex.entry(for: $1.originalName).downloadedWorkCount }
         }
@@ -125,13 +127,19 @@ struct FandomListView: View {
             "\(filterOptions.multiTagOnly)",
             "\(families.count)",
             "\(library.count):\(favs):\(saved)",
+            "\(hideMature):\(gate.revealGeneration):\(gate.revealAll)"
+                + ":\(gate.revealedIDs.count):\(gate.revealedRemoteIDs.count)",
         ].joined(separator: "|")
     }
 
     /// Families the list draws, with cached exact unions applied so a family
-    /// that has been opened drops its tilde.
+    /// that has been opened drops its tilde. Library-backed filters recheck the
+    /// live index so a relock drops covered fandoms before `applyFilter` reruns.
     private var displayedFamilies: [FandomFamily] {
-        filtered.map { $0.applyingExactCount(exactCounts.exactCount(for: $0.id)) }
+        let current = (filterOptions.favouritedOnly || filterOptions.downloadsOnly)
+            ? FandomFamilyFilters.apply(filtered, options: filterOptions, library: libraryIndex)
+            : filtered
+        return current.map { $0.applyingExactCount(exactCounts.exactCount(for: $0.id)) }
     }
 
     var body: some View {

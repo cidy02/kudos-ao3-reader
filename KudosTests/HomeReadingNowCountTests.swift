@@ -49,20 +49,29 @@ struct HomeReadingNowCountTests {
         let counts = HomeReadingNowCount.shelfCounts(total: works.count)
         let decision = SectionSeeAllDecision(totalCount: counts.sectionCount, visibleCount: counts.visibleCount)
 
-        #expect(HomeReadingNowCount.duoHeaderCount(works, gate: gate, hideMature: true) == 4)
+        #expect(HomeReadingNowCount.duoHeaderCount(works, gate: gate, hideMature: true, mode: .obscure) == 4)
         #expect(decision.hiddenCount == 0)
     }
 
-    @Test func duoReadingNowExcludesCoveredResumeAndSparseAO3Work() {
+    @Test func duoReadingNowCountsBlurredWorksAndExcludesHiddenWorks() {
         let resume = SavedWork(title: "Resume", author: "Author")
         resume.rating = "Explicit"
+        let mature = SavedWork(title: "Second Mature", author: "Author")
+        mature.rating = "Mature"
         let unknown = SavedWork(title: "Sparse AO3 work", author: "Author")
         unknown.ao3WorkID = 1234
         let local = SavedWork(title: "Local EPUB", author: "Author")
         let works = [resume, unknown, local]
         let gate = PrivacyGate()
 
-        #expect(HomeReadingNowCount.duoHeaderCount(works, gate: gate, hideMature: true) == 1)
-        #expect(HomeReadingNowCount.duoHeaderCount(works, gate: gate, hideMature: false) == 3)
+        // Blur mode keeps blurred cards on the shelf, so they count (never "0" above blurred cards).
+        #expect(HomeReadingNowCount.duoHeaderCount(works, gate: gate, hideMature: true, mode: .obscure) == 3)
+        #expect(HomeReadingNowCount.duoHeaderCount([resume, mature], gate: gate, hideMature: true, mode: .obscure) == 2)
+        // Hide mode omits adult works (not on the shelf); an undetermined-rating AO3 work still draws blurred.
+        #expect(HomeReadingNowCount.duoHeaderCount(works, gate: gate, hideMature: true, mode: .hide) == 2)
+        #expect(HomeReadingNowCount.duoHeaderCount([resume, mature], gate: gate, hideMature: true, mode: .hide) == 0)
+        // Privacy off shows and counts everything in either mode.
+        #expect(HomeReadingNowCount.duoHeaderCount(works, gate: gate, hideMature: false, mode: .obscure) == 3)
+        #expect(HomeReadingNowCount.duoHeaderCount(works, gate: gate, hideMature: false, mode: .hide) == 3)
     }
 }
