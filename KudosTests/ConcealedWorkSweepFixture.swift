@@ -47,8 +47,21 @@ final class ConcealedWorkSweepFixture {
     private let isLinked: Bool
     private let epubURL: URL?
     private let previousBiometric = UserDefaults.standard.object(forKey: "requireBiometricToReveal")
+    private let reportedDownloadFraction: Double
+    private let finishDownload = AsyncStream<Void>.makeStream()
+    lazy var downloads: DownloadQueue = {
+        let release = finishDownload.stream
+        let fraction = reportedDownloadFraction
+        return DownloadQueue(downloadEPUB: { _, reportProgress in
+            reportProgress(fraction)
+            for await _ in release {}
+            throw CancellationError()
+        })
+    }()
 
-    init(screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode = .obscure) throws {
+    init(screen: ConcealedWorkSweepScreen, mode: MaturePrivacyMode = .obscure,
+         reportedDownloadFraction: Double = 0.5) throws {
+        self.reportedDownloadFraction = reportedDownloadFraction
         let schema = Schema([
             SavedWork.self, Tag.self, Bookmark.self, CustomFont.self,
             WorkCollection.self, ReadingQueue.self, ReadingQueueMembership.self,
@@ -88,7 +101,7 @@ final class ConcealedWorkSweepFixture {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(sessionID, isDirectory: true)
         // Reading Now and Downloaded use the same file-existence predicate as
         // the reader. A metadata-only work never reaches those shelves.
-        epubURL = hasLocal && screen != .restoreReader ? work.fileURL : nil
+        epubURL = hasLocal && screen != .restoreReader && screen != .downloadAccessory ? work.fileURL : nil
 
         auth = Self.makeAuth()
         inbox = try Self.makeInbox(screen: screen, summary: summary)
@@ -206,6 +219,9 @@ final class ConcealedWorkSweepFixture {
         work.isSaved = true
         work.isFavorite = true
         work.isFinished = screen == .finished
+        // No file is written for this screen. `hasEPUB` defaults to true, and the
+        // queue then skips the work, so the concealed title never becomes current.
+        if screen == .downloadAccessory { work.hasEPUB = false }
         if screen == .newChapters {
             work.chapters = "2/3"
             work.knownChapterCount = 1
@@ -290,6 +306,13 @@ final class ConcealedWorkSweepFixture {
 
     func prepare(_ screen: ConcealedWorkSweepScreen) async throws {
         switch screen {
+        case .downloadAccessory:
+            let context = container.mainContext
+            let first = DownloadQueue.Item(id: remote.id, title: work.title, sourceURL: remote.workURL,
+                                           isComplete: true, seriesURL: "", rating: work.rating)
+            let second = DownloadQueue.Item(id: remote.id + 1, title: "Next work", sourceURL: nil,
+                                            isComplete: true, seriesURL: "", rating: "General Audiences")
+            downloads.enqueue([first, second], into: context)
         case .tagWorks:
             await auth.restoreSession()
             try #require(auth.status == .signedOut)
@@ -315,14 +338,16 @@ final class ConcealedWorkSweepFixture {
     }
 
     func cleanUp() {
+        downloads.cancel()
+        finishDownload.continuation.finish()
         UserDefaults.standard.set(previousBiometric, forKey: "requireBiometricToReveal")
         defaults.removePersistentDomain(forName: defaultsName)
         if let epubURL { try? FileManager.default.removeItem(at: epubURL) }
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func root(for screen: ConcealedWorkSweepScreen) -> AnyView {
-        let content = screen.makeView(fixture: self)
+    func root(for screen: ConcealedWorkSweepScreen, content override: AnyView? = nil) -> AnyView {
+        let content = override ?? screen.makeView(fixture: self)
         let presentation = screen.isSheet
             ? AnyView(Color.clear.sheet(isPresented: .constant(true)) {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -339,7 +364,7 @@ final class ConcealedWorkSweepFixture {
             .environment(ThemeManager())
             .environment(auth)
             .environment(inbox)
-            .environment(DownloadQueue())
+            .environment(downloads)
             .environment(ActionToastCenter())
             .environment(ReaderSpeechController())
             .environment(SubscriptionScanService(store: .init(directoryURL: directory, authenticationScope: "fixture")))
@@ -351,6 +376,19 @@ final class ConcealedWorkSweepFixture {
             .modelContainer(container)
             .defaultAppStorage(defaults)
             .preferredColorScheme(.light))
+    }
+
+    func importResult() -> some View {
+        let notice = ExternalFileImport.successNotice(for: (.imported(work), .html))
+        return ExternalImportResultView(notice: notice, onDone: {}, onRead: { _ in })
+    }
+
+    func appRoot(externalImport: ExternalFileImport) -> some View {
+        defaults.set(true, forKey: "hasCompletedOnboarding")
+        defaults.set(true, forKey: FolderSyncOnboardingState.permanentlyDismissedKey)
+        return ContentView(externalImport: externalImport, auth: auth)
+            .modelContainer(container)
+            .defaultAppStorage(defaults)
     }
 
     var tagListingURL: URL {

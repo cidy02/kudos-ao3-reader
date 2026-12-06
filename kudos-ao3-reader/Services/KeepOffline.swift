@@ -30,7 +30,7 @@ nonisolated enum KeepOffline {
             else { return nil }
             return DownloadQueue.Item(
                 id: id, title: work.title, sourceURL: url,
-                isComplete: work.isComplete, seriesURL: ""
+                isComplete: work.isComplete, seriesURL: "", rating: work.rating
             )
         }
     }

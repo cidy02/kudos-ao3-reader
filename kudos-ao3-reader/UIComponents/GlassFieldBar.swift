@@ -9,10 +9,12 @@ struct GlassFieldBar<Leading: View, Trailing: View>: View {
     let placeholder: String
     var submitLabel: SubmitLabel = .search
     var onSubmit: () -> Void = {}
+    var focusOnOpen = false
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
 
     @Environment(ThemeManager.self) private var themeManager
+    @FocusState private var fieldIsFocused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -21,6 +23,8 @@ struct GlassFieldBar<Leading: View, Trailing: View>: View {
                 .textFieldStyle(.plain)
                 .submitLabel(submitLabel)
                 .onSubmit(onSubmit)
+                .focused($fieldIsFocused)
+                .task { if focusOnOpen { fieldIsFocused = true } }
             #if !os(macOS)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
