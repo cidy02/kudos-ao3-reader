@@ -12,7 +12,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     case history, favorites, favoriteAuthors, favoriteFandoms, favoriteTags, recentlyDeleted
     case queue, queueSortNew, collection, collectionReorder, insights
     case localSearch, localSearchQueries, localFandomChips, browseRoot, browseFandomList, tagWorks, remoteResultsRow, remoteCover
-    case waiting, following, newToYou
+    case waiting, waitingPush, following, followingPush, homeSubscriptionsPreview, newToYou
     case localDetails, pairedDetails, remoteDetails, linkedWork, myCopy
     case reader, linkedReader, restoreReader, remoteReader
     case readerContents, readerDisplay, readerFind
@@ -48,7 +48,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
 
     var origin: Origin {
         switch self {
-        case .remoteDetails, .tagWorks, .remoteResultsRow, .remoteCover, .newToYou, .waiting, .following,
+        case .remoteDetails, .tagWorks, .remoteResultsRow, .remoteCover, .newToYou,
+             .waiting, .waitingPush, .following, .followingPush, .homeSubscriptionsPreview,
              .readerResponse, .comments, .commentsSheet, .commentsChapterPicker, .commentThread,
              .commentComposer, .commentFormatting,
              .bookmarkComposer, .studioComment:
@@ -154,7 +155,12 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     }
 
     @MainActor
-    var opensNestedSheet: Bool { self != .editTagValues && control != nil }
+    var opensNestedSheet: Bool {
+        self != .editTagValues && self != .waitingPush && self != .followingPush && control != nil
+    }
+
+    @MainActor
+    var matchesControlSubstring: Bool { self == .waitingPush }
 
     @MainActor
     var additionalRevealedText: String? {
@@ -166,6 +172,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .localSearch: "Tag: \(ConcealedWorkSweepFixture.tag)"
         case .downloadAccessory: "paced for AO3"
         case .importResult: "Read Now"
+        case .waitingPush, .followingPush: "More Actions"
+        case .homeSubscriptionsPreview: "Subscriptions"
         default: nil
         }
     }
@@ -179,6 +187,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .studioNotes: "Notes"
         case .studioStoryNote: "New story note for \(ConcealedWorkSweepFixture.title)"
         case .editTagValues: "Add Fandoms"
+        case .waitingPush, .followingPush: ConcealedWorkSweepFixture.title
         default: nil
         }
     }
@@ -254,8 +263,20 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             push(CanonicalWorkCoverCard(entry: CanonicalWork(local: nil, remote: fixture.remote)))
         case .waiting:
             push(WaitingListView(updates: [fixture.update], mailSince: nil, unverifiedCount: 0))
+        case .waitingPush:
+            push(
+                WaitingListView(updates: [fixture.update], mailSince: nil, unverifiedCount: 0)
+                    .navigationDestination(for: AO3WorkSummary.self) { WorkDetailView(remote: $0) }
+            )
         case .following:
             push(FollowingListView(works: [fixture.remote], unfollowed: .constant([])))
+        case .followingPush:
+            push(
+                FollowingListView(works: [fixture.remote], unfollowed: .constant([]))
+                    .navigationDestination(for: AO3WorkSummary.self) { WorkDetailView(remote: $0) }
+            )
+        case .homeSubscriptionsPreview:
+            AnyView(HomeView())
         case .newToYou:
             push(NewToYouCardsView(cards: [.init(preview: fixture.remote, source: .author("Privacy test source"))]))
         case .localDetails, .pairedDetails:
