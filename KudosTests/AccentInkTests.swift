@@ -1,5 +1,8 @@
 import SwiftUI
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import Kudos
 
 @Suite(.serialized)
@@ -851,6 +854,89 @@ struct AccentInkTests {
         }
     }
 
+    @MainActor @Test func accentTintAndReaderPaperInkKeepSymbolsMonochromeUnlessPaletteIsRequested() throws {
+        let defaults = UserDefaults.standard
+        let keys = ["appTheme", "accentColorHex", ThemeManager.paperKey]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defaults.removeObject(forKey: "accentColorHex")
+        defer {
+            for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
+        }
+
+        let manager = ThemeManager()
+        for theme in ReaderTheme.allCases {
+            manager.appTheme = theme
+            let tint = manager.effectiveTint
+            for symbol in [AppTab.browse.symbol, "ellipsis.circle"] {
+                let actual = try symbolPixels(
+                    Image(systemName: symbol), tint: tint, theme: theme, background: theme.cardBackdrop
+                )
+                let monochrome = try symbolPixels(
+                    Image(systemName: symbol).symbolRenderingMode(.monochrome),
+                    tint: tint, theme: theme, background: theme.cardBackdrop
+                )
+                let palette = try symbolPixels(
+                    Image(systemName: symbol).symbolRenderingMode(.palette),
+                    tint: tint, theme: theme, background: theme.cardBackdrop
+                )
+                #expect(actual.bytes.elementsEqual(monochrome.bytes), "\(theme) \(symbol)")
+                #expect(!actual.bytes.elementsEqual(palette.bytes), "\(theme) \(symbol) palette leak")
+            }
+
+            let explicitPalette = try symbolPixels(
+                Image(systemName: "arrow.down.circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .accentFill),
+                tint: tint, theme: theme, background: theme.cardBackdrop
+            )
+            let forcedMonochrome = try symbolPixels(
+                Image(systemName: "arrow.down.circle.fill")
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(.white, .accentFill),
+                tint: tint, theme: theme, background: theme.cardBackdrop
+            )
+            #expect(!explicitPalette.bytes.elementsEqual(forcedMonochrome.bytes), "\(theme) explicit palette")
+        }
+
+        for theme in [ReaderTheme.sepia, .dark, .oled] {
+            let page = ReaderPageColors.resolve(theme: theme, paperHex: nil)
+            let actual = try renderedPixels(
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 24))
+                    .readerPaperInk(page)
+                    .accentTint(.red, on: theme)
+                    .background(page.background)
+                    .environment(\.colorScheme, page.colorScheme),
+                scale: 2
+            )
+            let monochrome = try renderedPixels(
+                Image(systemName: "ellipsis.circle")
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 24))
+                    .readerPaperInk(page)
+                    .accentTint(.red, on: theme)
+                    .background(page.background)
+                    .environment(\.colorScheme, page.colorScheme),
+                scale: 2
+            )
+            #expect(actual.bytes.elementsEqual(monochrome.bytes), "\(theme) readerPaperInk")
+        }
+    }
+
+    @MainActor @Test func hostedToolbarAndTabBarGlyphsFollowAppThemeAcrossAppearances() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["appTheme", "readerTheme", "matchAppReaderTheme", "accentColorHex", ThemeManager.paperKey]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defaults.removeObject(forKey: "accentColorHex")
+        defer {
+            for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
+        }
+
+        for theme in ReaderTheme.allCases {
+            try await assertHostedBarChrome(for: theme)
+        }
+    }
+
     @MainActor private var inkSwatches: some View {
         HStack(spacing: 0) {
             Rectangle().fill(.primary)
@@ -933,5 +1019,219 @@ private func renderedPixels(_ content: some View, scale: CGFloat = 1) throws -> 
         context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
     }
     return AccentRenderedPixels(width: width, height: height, bytes: bytes)
+}
+
+@MainActor
+private func symbolPixels(
+    _ image: some View, tint: Color, theme: ReaderTheme, background: Color
+) throws -> AccentRenderedPixels {
+    try renderedPixels(
+        image
+            .font(.system(size: 24))
+            .accentTint(tint, on: theme)
+            .background(background)
+            .environment(\.colorScheme, theme.colorScheme),
+        scale: 2
+    )
+}
+
+private struct HostedChromeProbeView: View {
+    @Environment(ThemeManager.self) private var themeManager
+    @State private var selectedTab: AppTab = .library
+    @State private var showingFilters = false
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            ForEach([AppTab.home, .library, .browse]) { tab in
+                Tab(tab.title, systemImage: tab.symbol, value: tab) {
+                    NavigationStack {
+                        themeManager.appTheme.contentBackdrop
+                            .ignoresSafeArea()
+                            .navigationTitle(tab.title)
+                            .toolbar {
+                                ToolbarItem(placement: .primaryAction) {
+                                    FilterButton(filtersActive: false, showingFilters: $showingFilters)
+                                        .labelStyle(.iconOnly)
+                                }
+                                ToolbarSpacer(.fixed, placement: .primaryAction)
+                                ToolbarItem(placement: .primaryAction) {
+                                    ToolbarIconButton(title: "New Collection", systemImage: "plus") {}
+                                        .labelStyle(.iconOnly)
+                                }
+                                ToolbarItem(placement: .primaryAction) {
+                                    WorkListMoreMenu {
+                                        Button("Select") {}
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(themeManager.appTheme.colorScheme)
+        .accentTint(themeManager.effectiveTint, on: themeManager.appTheme)
+    }
+}
+
+@MainActor
+private func assertHostedBarChrome(for theme: ReaderTheme) async throws {
+    let scene = try #require(
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    )
+    let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+    let manager = ThemeManager()
+    manager.matchAppAndReader = false
+    manager.appTheme = theme
+    manager.readerTheme = theme.isDarkFamily ? .light : .dark
+
+    let controller = UIHostingController(rootView: HostedChromeProbeView().environment(manager))
+    let window = UIWindow(windowScene: scene)
+    window.tintColor = UIColor(manager.accentInk)
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    defer {
+        window.isHidden = true
+        previousKeyWindow?.makeKey()
+    }
+
+    window.layoutIfNeeded()
+    for _ in 0 ..< 4 { await Task.yield() }
+    try await Task.sleep(for: .milliseconds(80))
+    window.layoutIfNeeded()
+
+    let expectedStyle: UIUserInterfaceStyle = theme.colorScheme == .dark ? .dark : .light
+    let navBar = try #require(firstView(of: UINavigationBar.self, in: window))
+    let tabBar = try #require(firstView(of: UITabBar.self, in: window))
+    #expect(window.traitCollection.userInterfaceStyle == expectedStyle || controller.traitCollection.userInterfaceStyle == expectedStyle, "\(theme) host scheme")
+    #expect(navBar.traitCollection.userInterfaceStyle == expectedStyle, "\(theme) navBar scheme")
+    #expect(tabBar.traitCollection.userInterfaceStyle == expectedStyle, "\(theme) tabBar scheme")
+
+    let snapshot = try snapshotWindowPixels(window, scale: 2)
+    let barControls = topBarLeafControls(in: window)
+    #expect(barControls.count == 3, "\(theme) expected Filter, +, More controls; got \(barControls)")
+    for (index, rect) in barControls.enumerated() {
+        let stats = snapshot.regionStats(in: rect.insetBy(dx: rect.width * 0.18, dy: rect.height * 0.18), scale: 2)
+        if theme.isDarkFamily {
+            #expect(stats.maxSum > 450, "\(theme) nav control \(index) invisible on dark glass: \(stats)")
+        } else {
+            #expect(stats.minSum < 420, "\(theme) nav control \(index) invisible on light glass: \(stats)")
+        }
+        if index == 1 {
+            #expect(stats.maxRedMinusBlue > 60, "\(theme) + button lost accent ink: \(stats)")
+        }
+    }
+
+    let tabFrame = tabBar.convert(tabBar.bounds, to: window).intersection(window.bounds)
+    try #require(!tabFrame.isEmpty)
+    for tabIndex in 0 ..< 3 {
+        let thirdWidth = tabFrame.width / 3
+        let iconRect = CGRect(
+            x: tabFrame.minX + thirdWidth * CGFloat(tabIndex) + thirdWidth * 0.2,
+            y: tabFrame.minY + 4,
+            width: thirdWidth * 0.6,
+            height: tabFrame.height * 0.52
+        )
+        let stats = snapshot.regionStats(in: iconRect, scale: 2)
+        if theme.isDarkFamily {
+            #expect(stats.maxSum > 450, "\(theme) tab \(tabIndex) dark on dark glass: \(stats)")
+        } else {
+            #expect(stats.minSum < 380, "\(theme) tab \(tabIndex) missing dark/accent ink: \(stats)")
+        }
+        if tabIndex == 1 {
+            #expect(stats.maxRedMinusBlue > 60, "\(theme) selected tab icon lost accent ink: \(stats)")
+        }
+    }
+}
+
+private func firstView<T: UIView>(of type: T.Type, in root: UIView) -> T? {
+    if let match = root as? T, !match.isHidden, match.alpha > 0.01 {
+        return match
+    }
+    for child in root.subviews {
+        if let found = firstView(of: type, in: child) {
+            return found
+        }
+    }
+    return nil
+}
+
+private func topBarLeafControls(in window: UIWindow) -> [CGRect] {
+    func collect(_ view: UIView) -> [CGRect] {
+        guard !view.isHidden, view.alpha > 0.01 else { return [] }
+        let descendants = view.subviews.flatMap(collect)
+        if !descendants.isEmpty {
+            return descendants
+        }
+        guard view is UIControl else { return [] }
+        let rect = view.convert(view.bounds, to: window)
+        guard rect.width >= 18, rect.height >= 18,
+              rect.minY >= 0, rect.maxY < 160,
+              rect.intersects(window.bounds) else {
+            return []
+        }
+        return [rect]
+    }
+    return collect(window).sorted { $0.minX < $1.minX }
+}
+
+@MainActor
+private func snapshotWindowPixels(_ window: UIWindow, scale: CGFloat) throws -> AccentRenderedPixels {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
+    var didDraw = false
+    let uiImage = renderer.image { _ in
+        didDraw = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+    }
+    try #require(didDraw)
+    let image = try #require(uiImage.cgImage)
+    let width = image.width
+    let height = image.height
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    try bytes.withUnsafeMutableBytes { buffer in
+        let context = try #require(CGContext(
+            data: buffer.baseAddress, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+    }
+    return AccentRenderedPixels(width: width, height: height, bytes: bytes)
+}
+
+private extension AccentRenderedPixels {
+    struct RegionStats: CustomStringConvertible {
+        let minSum: Int
+        let maxSum: Int
+        let maxRedMinusBlue: Int
+
+        var description: String {
+            "minSum=\(minSum) maxSum=\(maxSum) maxR-B=\(maxRedMinusBlue)"
+        }
+    }
+
+    func regionStats(in rect: CGRect, scale: CGFloat) -> RegionStats {
+        let minX = max(0, Int((rect.minX * scale).rounded(.down)))
+        let maxX = min(width - 1, Int((rect.maxX * scale).rounded(.up)))
+        let minY = max(0, Int((rect.minY * scale).rounded(.down)))
+        let maxY = min(height - 1, Int((rect.maxY * scale).rounded(.up)))
+        guard minX <= maxX, minY <= maxY else {
+            return RegionStats(minSum: 765, maxSum: 0, maxRedMinusBlue: 0)
+        }
+        var minSum = Int.max
+        var maxSum = 0
+        var maxRedMinusBlue = Int.min
+        for y in minY ... maxY {
+            for x in minX ... maxX {
+                let rgba = pixel(x: x, y: y)
+                let sum = Int(rgba[0]) + Int(rgba[1]) + Int(rgba[2])
+                minSum = min(minSum, sum)
+                maxSum = max(maxSum, sum)
+                maxRedMinusBlue = max(maxRedMinusBlue, Int(rgba[0]) - Int(rgba[2]))
+            }
+        }
+        return RegionStats(minSum: minSum, maxSum: maxSum, maxRedMinusBlue: maxRedMinusBlue)
+    }
 }
 #endif
