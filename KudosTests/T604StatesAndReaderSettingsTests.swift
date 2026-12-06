@@ -89,7 +89,7 @@ struct T604StatesAndReaderSettingsTests {
     @Test func removableFilterChipsClearOneFilterAtATimeAndMatchSummaryLabels() {
         var filters = LibraryFilters()
         filters.fandoms = ["Sherlock Holmes"]
-        filters.rating = .explicit
+        filters.ratings = [.explicit]
         filters.completion = .complete
         filters.wordsFrom = "10000"
         filters.sort = .kudos
@@ -101,14 +101,14 @@ struct T604StatesAndReaderSettingsTests {
         #expect(chips.count == 5)
 
         let withoutExplicit = chips.first { $0.text == AO3SearchFilters.Rating.explicit.title }?.removingThisFilter
-        #expect(withoutExplicit?.rating == .any)
+        #expect(withoutExplicit?.ratings.isEmpty == true)
         #expect(withoutExplicit?.completion == .complete)
         #expect(withoutExplicit?.fandoms == ["Sherlock Holmes"])
         #expect(withoutExplicit?.sort == .kudos)
 
         let withoutSort = chips.first { $0.text.hasPrefix("Sort:") }?.removingThisFilter
         #expect(withoutSort?.sort == .natural)
-        #expect(withoutSort?.rating == .explicit)
+        #expect(withoutSort?.ratings == [.explicit])
 
         let withoutWords = chips.first { $0.id == "words" }?.removingThisFilter
         #expect(withoutWords?.wordsFrom.isEmpty == true)
@@ -136,7 +136,7 @@ struct T604StatesAndReaderSettingsTests {
         filters.characters = ["English"]
         filters.additionalTags = ["English"]
         filters.excludeTags = ["English"]
-        filters.rating = .explicit
+        filters.ratings = [.explicit]
         filters.warnings = [.violence]
         filters.excludedWarnings = [.death]
         filters.categories = [.gen]

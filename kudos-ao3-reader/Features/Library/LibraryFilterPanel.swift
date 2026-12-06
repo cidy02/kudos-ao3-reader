@@ -2,6 +2,7 @@ import SwiftUI
 
 enum LibraryFilterFacet: String, Identifiable, Sendable {
     case userTags = "Your Tags"
+    case authors = "Authors"
     case fandoms = "Fandoms"
     case characters = "Characters"
     case relationships = "Relationships"
@@ -13,6 +14,7 @@ enum LibraryFilterFacet: String, Identifiable, Sendable {
     var selection: WritableKeyPath<LibraryFilters, Set<String>> {
         switch self {
         case .userTags: \.userTags
+        case .authors: \.authors
         case .fandoms: \.fandoms
         case .characters: \.characters
         case .relationships: \.relationships
@@ -98,6 +100,9 @@ struct LibraryFilterPanel: View {
     /// The user's own tag names, for the "Your Tags" facet.
     let userTagNames: [String]
     @State private var presentedFacet: LibraryFilterFacet?
+    /// Seeded at the width `categoryColumnCount` treats as three columns, then replaced by the grid's own width.
+    @State private var categoryGridWidth: CGFloat = 358
+    @State private var categoryLabelWidth: CGFloat = 38
 
     private var picker: Binding<LibraryFilterFacet?> { hostedPicker?.facet ?? $presentedFacet }
 
@@ -153,16 +158,33 @@ struct LibraryFilterPanel: View {
             .textCase(nil)
     }
 
-    /// Two columns per `Library-Filters` board, falling back to one column at accessibility sizes.
+    private var categoryColumnCountForGrid: Int {
+        Self.categoryColumnCount(
+            gridWidth: categoryGridWidth,
+            labelWidth: categoryLabelWidth,
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize
+        )
+    }
+
     private var categoryColumns: [GridItem] {
-        dynamicTypeSize.isAccessibilitySize
-            ? [GridItem(.flexible())]
-            : Array(repeating: GridItem(.flexible()), count: 2)
+        Array(
+            repeating: GridItem(.flexible(), spacing: Self.gridSpacing),
+            count: categoryColumnCountForGrid
+        )
     }
 
     /// A dense card's fixed parts (padding, 22 pt symbol, indicator, spacing) around a one-word label.
     private static let denseCardChrome: CGFloat = 68
     private static let gridSpacing: CGFloat = 8
+
+    /// Three columns when each card fits; one column at accessibility sizes, where a three-across
+    /// card clips the one-word label.
+    static func categoryColumnCount(
+        gridWidth: CGFloat, labelWidth: CGFloat, accessibilitySize: Bool
+    ) -> Int {
+        if accessibilitySize { return 1 }
+        return categoryColumnCount(gridWidth: gridWidth, labelWidth: labelWidth)
+    }
 
     /// Three across when each card can hold its chrome plus a one-word label, else two. `gridWidth`
     /// is the grid's own width, after the Form's margins.
@@ -209,6 +231,56 @@ struct LibraryFilterPanel: View {
         LibrarySortPicker(sort: $filters.sort)
     }
 
+    private var ratingOptions: [AO3SearchFilters.Rating] {
+        LibraryFilters.offeredRatings(in: facetWorks)
+    }
+
+    private func ratingRow(selection: LibraryFilters) -> some View {
+        let summary = LibraryFilters.ratingSummary(selection.ratings)
+        return HStack(spacing: 12) {
+            SettingsIconTile(
+                color: Color(red: 0xE0 / 255.0, green: 0xA1 / 255.0, blue: 0x00 / 255.0),
+                systemImage: "shield.fill"
+            )
+            NavigationLink {
+                LibraryRatingOptions(
+                    availableRatings: { ratingOptions },
+                    selection: $filters.keepingUncoveredWorkFacets(in: works, gate: gate, hideMature: hideMature).ratings
+                )
+            } label: {
+                HStack {
+                    Text("Rating")
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Text(summary)
+                        .foregroundStyle(theme.accentInk)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            .accessibilityLabel("Rating, \(summary)")
+            .accessibilityHint("Opens rating filter options")
+        }
+    }
+
+    /// Width of the widest one-word category title in the chip's font, so `categoryColumnCount` can decide.
+    private var categoryLabelMeasure: some View {
+        ZStack {
+            ForEach(AO3SearchFilters.Category.allCases) { category in
+                Text(category.title)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize()
+                    .hidden()
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: CategoryLabelWidthKey.self, value: proxy.size.width)
+                        }
+                    }
+            }
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
     private func form(selection: LibraryFilters) -> some View {
         let items = activeFilterItems(for: selection)
         return Form {
@@ -226,15 +298,13 @@ struct LibraryFilterPanel: View {
                 // MARK: Sort & Rating
                 Section {
                     sortRow
-                    HStack(spacing: 12) {
-                        SettingsIconTile(
-                            color: Color(red: 0xE0 / 255.0, green: 0xA1 / 255.0, blue: 0x00 / 255.0),
-                            systemImage: "shield.fill"
-                        )
-                        Picker("Rating", selection: $filters.rating) {
-                            ForEach(AO3SearchFilters.Rating.allCases) { Text($0.title).tag($0) }
-                        }
-                    }
+                    ratingRow(selection: selection)
+                }
+
+                Section {
+                    facetField(.authors, filters: selection)
+                } header: {
+                    groupLabel("Authors")
                 }
 
                 // MARK: Categories
@@ -251,15 +321,27 @@ struct LibraryFilterPanel: View {
                                     title: category.title,
                                     symbol: WorkSymbolTile.category([category.title], dark: isDark),
                                     state: categoryState(category),
-                                    dense: false,
+                                    dense: categoryColumnCountForGrid == 3,
                                     sitsOnBackdrop: false
                                 ) {
                                     cycle(category)
                                 }
                             }
                         }
+                        .background {
+                            GeometryReader { proxy in
+                                Color.clear.preference(key: CategoryGridWidthKey.self, value: proxy.size.width)
+                            }
+                        }
+                        .overlay { categoryLabelMeasure }
                     }
                     .padding(.vertical, 4)
+                    .onPreferenceChange(CategoryGridWidthKey.self) { width in
+                        if width > 0 { categoryGridWidth = width }
+                    }
+                    .onPreferenceChange(CategoryLabelWidthKey.self) { width in
+                        if width > 0 { categoryLabelWidth = width }
+                    }
                 }
 
                 // MARK: Warnings
@@ -415,6 +497,7 @@ struct LibraryFilterPanel: View {
     private func options(for facet: LibraryFilterFacet) -> [String] {
         switch facet {
         case .userTags: userTagNames
+        case .authors: LibraryFilters.authorNames(in: facetWorks)
         case .fandoms: distinct(\.workFandoms)
         case .characters: distinct(\.workCharacters)
         case .relationships: distinct(\.workRelationships)
@@ -500,12 +583,12 @@ struct LibraryFilterPanel: View {
             ))
         }
 
-        if selection.rating != .any {
+        for rating in AO3SearchFilters.Rating.allCases where selection.ratings.contains(rating) {
             items.append(ActiveFilterItem(
-                id: "rating",
-                label: selection.rating.title,
+                id: "rating-\(rating.rawValue)",
+                label: rating.title,
                 kind: .facetValue,
-                onRemove: { filters.rating = .any }
+                onRemove: { filters.ratings.remove(rating) }
             ))
         }
 
@@ -546,7 +629,7 @@ struct LibraryFilterPanel: View {
         }
 
         let tagFacets: [(LibraryFilterFacet, String)] = [
-            (.userTags, "user"), (.fandoms, "fandom"), (.characters, "char"),
+            (.userTags, "user"), (.authors, "author"), (.fandoms, "fandom"), (.characters, "char"),
             (.relationships, "rel"), (.additionalTags, "add"), (.excludeTags, "ex")
         ]
         for (facet, prefix) in tagFacets {
@@ -689,12 +772,29 @@ private struct LibraryMultiSelectField: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        // children: .ignore replaces the button, so Activate would do nothing.
+        .accessibilityAction { onOpen() }
         .accessibilityLabel(
             sortedSelection.isEmpty
                 ? "\(title), Add"
                 : "\(title), \(sortedSelection.joined(separator: ", "))"
         )
         .accessibilityHint("Opens \(title) filter options")
+    }
+}
+
+private struct CategoryGridWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct CategoryLabelWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
@@ -741,11 +841,13 @@ private struct LibraryOptionPicker: View {
                                     Image(systemName: "checkmark")
                                         .font(.body.weight(.semibold))
                                         .foregroundStyle(.tint)
+                                        .accessibilityHidden(true)
                                 }
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected.contains(value) ? .isSelected : [])
                     }
                     .appThemedRows()
                 }
@@ -770,5 +872,52 @@ private struct LibraryOptionPicker: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         #endif
+    }
+}
+
+private struct LibraryRatingOptions: View {
+    let availableRatings: () -> [AO3SearchFilters.Rating]
+    @Binding var selection: Set<AO3SearchFilters.Rating>
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let options = availableRatings()
+        List {
+            Section {
+                if options.isEmpty {
+                    Text("No ratings in your Library")
+                        .foregroundStyle(.secondaryInk)
+                }
+                ForEach(options) { rating in
+                    Toggle(rating.title, isOn: isSelected(rating))
+                        .accentFill()
+                }
+            }
+            .appThemedRows()
+        }
+        .appThemedScroll()
+        .navigationTitle("Rating")
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+    }
+
+    private func isSelected(_ rating: AO3SearchFilters.Rating) -> Binding<Bool> {
+        Binding(
+            get: { availableRatings().contains(rating) && selection.contains(rating) },
+            set: { isOn in
+                guard availableRatings().contains(rating) else { return }
+                if isOn {
+                    selection.insert(rating)
+                } else {
+                    selection.remove(rating)
+                }
+            }
+        )
     }
 }
