@@ -272,7 +272,14 @@ struct ReaderPhoneFanMenu: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(width: pillWidth)
         }
+        .tint(menu.accentColor)
+        // Open, the fan is modal: the reader hides everything else from VoiceOver too (`fanMenuOpen`).
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isOpen ? .isModal : [])
+        .accessibilityHidden(menu.isAccessibilityHidden)
         // Over the container's glass: drawn inside it, the mark came out at a third of its strength.
+        // Kept outside `.accessibilityHidden(menu.isAccessibilityHidden)` so `false` does not undo
+        // this decorative glyph's own hidden flag.
         .overlay(alignment: .topTrailing) {
             if !isOpen {
                 Image(systemName: "ellipsis")
@@ -283,11 +290,6 @@ struct ReaderPhoneFanMenu: View {
                     .accessibilityHidden(true)
             }
         }
-        .tint(menu.accentColor)
-        // Open, the fan is modal: the reader hides everything else from VoiceOver too (`fanMenuOpen`).
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(isOpen ? .isModal : [])
-        .accessibilityHidden(menu.isAccessibilityHidden)
     }
 
     private var container: some View {

@@ -1473,45 +1473,45 @@ struct ReadiumReaderView: View {
     }
 
     private var topBarLayer: some View {
-        // Close leaves VoiceOver while the fan is open: the fan is modal (T-645).
-        ReaderChromeTopBar(closeVisible: showsCloseChrome && !fanMenuOpen, onClose: dismissReader)
-        // Peel host zeroes SwiftUI safe regions — pad from the same frozen
-        // window safe area the page box uses. Nothing more: a navigation bar's
-        // buttons start on the safe area's edge, and these line up with them.
-        .padding(.top, book.pageBoxChromeSafeTop)
-        .padding(.bottom, 2)
-        .background(readerPageColors.background.ignoresSafeArea(edges: .top))
-        .allowsHitTesting(showsCloseChrome)
-        .opacity(showsCloseChrome ? 1 : 0)
-        .animation(ReaderChromeAutoHide.fade, value: showsCloseChrome)
-        .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
+        ReaderChromeFadePresence(isVisible: showsCloseChrome) {
+            // Close leaves VoiceOver while the fan is open: the fan is modal (T-645).
+            ReaderChromeTopBar(closeVisible: showsCloseChrome && !fanMenuOpen, onClose: dismissReader)
+                // Peel host zeroes SwiftUI safe regions — pad from the same frozen
+                // window safe area the page box uses. Nothing more: a navigation bar's
+                // buttons start on the safe area's edge, and these line up with them.
+                .padding(.top, book.pageBoxChromeSafeTop)
+                .padding(.bottom, 2)
+                .background(readerPageColors.background.ignoresSafeArea(edges: .top))
+                .allowsHitTesting(showsCloseChrome)
+        }
     }
 
-    /// The iPhone's top-right fan, at the top bar's trailing edge (T-645). It stays mounted and
-    /// fades with the chrome while reading or reloading: removing glass snaps (T-562b). It is not
-    /// mounted while the book first opens (`mountsPhoneTopActions`, T-637).
+    /// The iPhone's top-right fan, at the top bar's trailing edge (T-645). It stays mounted across
+    /// its fade and unmounts once hidden (T-640) so invisible glass neither snaps (T-562b) nor stays
+    /// in the system accessibility tree. It is not mounted while the book first opens
+    /// (`mountsPhoneTopActions`, T-637).
     @ViewBuilder
     private var phoneFanLayer: some View {
         if chromeLayout == .standard, book.mountsPhoneTopActions {
-            ReaderPhoneFanMenu(
-                isOpen: $fanMenuOpen,
-                menu: phoneChrome.more(
-                    pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
-                    accentColor: themeManager.effectiveTint,
-                    // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endOfWorkCard`).
-                    endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail,
-                    accessibilityHidden: !chromeVisible
-                ),
-                reduceMotion: reduceMotion,
-                availableWidth: phoneFanAvailableWidth
-            )
-            .padding(.trailing, ReaderChromeTopBar.edgeInset)
-            .padding(.top, book.pageBoxChromeSafeTop)
-            // A scrolling fan (landscape) stops above Read Aloud's bar, which is drawn over it.
-            .padding(.bottom, max(book.pageBoxChromeSafeBottom, book.speechBarHeight) + Self.chromeInset)
-            .opacity(chromeVisible ? 1 : 0)
-            .allowsHitTesting(chromeVisible)
-            .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
+            ReaderChromeFadePresence(isVisible: chromeVisible) {
+                ReaderPhoneFanMenu(
+                    isOpen: $fanMenuOpen,
+                    menu: phoneChrome.more(
+                        pills: fanPills, shareURL: shareURL, roundActions: fanRoundActions,
+                        accentColor: themeManager.effectiveTint,
+                        // The end card's Bookmark toggles the page bookmark when there is no AO3 page (`endOfWorkCard`).
+                        endCardBookmarksPage: ao3WorkID == nil, workDetail: $showingWorkDetail,
+                        accessibilityHidden: !chromeVisible
+                    ),
+                    reduceMotion: reduceMotion,
+                    availableWidth: phoneFanAvailableWidth
+                )
+                .padding(.trailing, ReaderChromeTopBar.edgeInset)
+                .padding(.top, book.pageBoxChromeSafeTop)
+                // A scrolling fan (landscape) stops above Read Aloud's bar, which is drawn over it.
+                .padding(.bottom, max(book.pageBoxChromeSafeBottom, book.speechBarHeight) + Self.chromeInset)
+                .allowsHitTesting(chromeVisible)
+            }
         }
     }
 
@@ -1573,24 +1573,25 @@ struct ReadiumReaderView: View {
         let atEnd = chromeLayout == .standard ? phoneChrome == .end : book.isAtPublicationEnd
         VStack(spacing: 10) {
             highlightColorBar
-            // Every glass/material chrome surface stays mounted while its mode
-            // (`atEnd`) holds and fades via opacity — removing
-            // a `.glassEffect` or `.regularMaterial` view on `chromeVisible`
-            // skips its fade and snaps in one frame (T-562b / fix1).
+            // Every glass/material chrome surface stays mounted across its opacity
+            // fade (T-562b) and unmounts once opacity reaches 0 so hidden controls
+            // leave the system accessibility tree (T-640).
             ZStack(alignment: .bottom) {
                 if atEnd {
-                    endOfWorkCard
-                        .opacity(chromeVisible ? 1 : 0)
-                        .allowsHitTesting(chromeVisible)
-                        // The open fan is modal (T-645): folded into the card's own condition, since an
-                        // outer `.accessibilityHidden(false)` would undo the hides inside.
-                        .accessibilityHidden(!chromeVisible || fanMenuOpen)
+                    ReaderChromeFadePresence(isVisible: chromeVisible) {
+                        endOfWorkCard
+                            .allowsHitTesting(chromeVisible)
+                            // The open fan and Duo settings panel are modal: folded into the card's own
+                            // condition, since an outer `.accessibilityHidden(false)` undoes inner hides.
+                            .accessibilityHidden(!chromeVisible || fanMenuOpen || showsDuoSettingsPanel)
+                    }
                 } else {
-                    positionCard
-                        .readerPaperInk(readerPageColors)
-                        .opacity(showsCloseChrome ? 1 : 0)
-                        .allowsHitTesting(chromeVisible)
-                        .accessibilityHidden(!showsCloseChrome || fanMenuOpen)
+                    ReaderChromeFadePresence(isVisible: showsCloseChrome) {
+                        positionCard
+                            .readerPaperInk(readerPageColors)
+                            .allowsHitTesting(chromeVisible)
+                            .accessibilityHidden(!showsCloseChrome || fanMenuOpen || showsDuoSettingsPanel)
+                    }
                 }
             }
         }
@@ -2827,26 +2828,26 @@ extension ReadiumReaderView {
             let placement = duoPlacement
             let onRight = bar != .left
             let edge: Edge.Set = (layoutDirection == .leftToRight) == onRight ? .trailing : .leading
-            ReaderDuoRail(items: duoGroupItems, tint: duoTint, onClose: dismissReader) {
-                duoMoreMenu(buttonSize: ReaderDuoActionGroup<EmptyView>.railButtonSize)
+            ReaderChromeFadePresence(isVisible: chromeVisible) {
+                ReaderDuoRail(items: duoGroupItems, tint: duoTint, onClose: dismissReader) {
+                    duoMoreMenu(buttonSize: ReaderDuoActionGroup<EmptyView>.railButtonSize)
+                }
+                .padding(edge, max(0, placement.railCenterInset - ReaderDuoChromePlacement.railWidth / 2))
+                .padding(.top, placement.railTop)
+                .frame(maxWidth: .infinity, alignment: physicalAlignment(right: onRight))
+                .allowsHitTesting(chromeVisible)
+                .accessibilityHidden(!chromeVisible)
             }
-            .padding(edge, max(0, placement.railCenterInset - ReaderDuoChromePlacement.railWidth / 2))
-            .padding(.top, placement.railTop)
-            .frame(maxWidth: .infinity, alignment: physicalAlignment(right: onRight))
-            .allowsHitTesting(chromeVisible)
-            .accessibilityHidden(!chromeVisible)
-            .opacity(chromeVisible ? 1 : 0)
-            .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
         case .foldTopBar:
-            ReaderDuoTopBar(items: duoGroupItems, tint: duoTint, onClose: dismissReader) {
-                duoMoreMenu(buttonSize: ReaderDuoActionGroup<EmptyView>.barButtonSize)
+            ReaderChromeFadePresence(isVisible: chromeVisible) {
+                ReaderDuoTopBar(items: duoGroupItems, tint: duoTint, onClose: dismissReader) {
+                    duoMoreMenu(buttonSize: ReaderDuoActionGroup<EmptyView>.barButtonSize)
+                }
+                .padding(.top, book.pageBoxChromeSafeTop)
+                .padding(book.pageBoxGeometry.horizontalInsets(in: layoutDirection))
+                .allowsHitTesting(chromeVisible)
+                .accessibilityHidden(!chromeVisible)
             }
-            .padding(.top, book.pageBoxChromeSafeTop)
-            .padding(book.pageBoxGeometry.horizontalInsets(in: layoutDirection))
-            .allowsHitTesting(chromeVisible)
-            .accessibilityHidden(!chromeVisible)
-            .opacity(chromeVisible ? 1 : 0)
-            .animation(ReaderChromeAutoHide.fade, value: chromeVisible)
         }
     }
 
@@ -2932,7 +2933,6 @@ extension ReadiumReaderView {
             let placement = duoPlacement
             bottomChromeLayer(left: placement.barLeft, right: placement.barRight)
                 .allowsHitTesting(!showsDuoSettingsPanel)
-                .accessibilityHidden(showsDuoSettingsPanel)
         }
     }
 }
