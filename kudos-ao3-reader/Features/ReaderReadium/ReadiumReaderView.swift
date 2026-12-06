@@ -777,6 +777,8 @@ struct ReadiumReaderView: View {
                     // Scroll ends above Read Aloud's bar by being shorter: what Readium calls
                     // the end of the work is then on screen, not behind the bar.
                     .padding(.bottom, readingMode == .scroll ? book.speechBarHeight : 0)
+                    // The open fan is modal (T-647). On the container: nothing inside is hidden to undo.
+                    .accessibilityHidden(fanMenuOpen)
                     if !book.hasPresentedFirstPage {
                         ReaderPageSkeletonFill(background: readerPageColors.background)
                             .transition(.opacity)
@@ -1426,6 +1428,8 @@ struct ReadiumReaderView: View {
                 .overlay(alignment: .bottom) {
                     speechBarLayer.padding(book.pageBoxGeometry.horizontalInsets(in: layoutDirection))
                         .accessibilityHidden(fanMenuOpen)
+                        // Over the fan's backdrop: inert while it is open, so a tap here closes the fan (T-647).
+                        .allowsHitTesting(!fanMenuOpen)
                 }
                 .overlay {
                     duoSettingsScrimLayer.animation(ReaderChromeAutoHide.fade, value: showsDuoSettingsPanel)
@@ -2139,7 +2143,7 @@ extension ReadiumReaderView {
     /// `body` stays type-checkable. Chrome hiding is handled separately.
     private var colorBarDismissToken: String {
         let position = book.currentLocator?.locations.position.map(String.init) ?? "-"
-        return "\(router.panel)|\(showingComments)|\(showingWorkDetail)|\(position)"
+        return "\(router.panel)|\(showingComments)|\(showingWorkDetail)|\(position)|\(fanMenuOpen)"
     }
 
     /// The reader's effective theme (app theme while linked).
