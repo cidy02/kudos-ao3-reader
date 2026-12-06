@@ -340,7 +340,7 @@ struct WaitingGutterClock: Equatable {
 
 /// One update (boards Subs-Main, Subs-MainMail): a time or the reader's chapter in
 /// the gutter, a line filled as far as they have read, "Kind · source", the title,
-/// the four symbols when the work is saved, what changed, and the marker at the edge.
+/// the four symbols (the saved copy's, else the update's own), what changed, and the marker at the edge.
 /// Also Home's Subscriptions rows (T-506), so it gates itself for privacy; the list
 /// that holds it omits what Hide mode hides.
 struct WaitingRow: View {
@@ -603,12 +603,23 @@ struct WaitingRow: View {
         return library?.completion ?? .unknown
     }
 
+    /// The saved copy's symbols, else the update's own: a scan reads all three from the
+    /// work page, mail has no category (a grey tile). Nil when neither has a rating.
+    static func symbols(
+        for update: SubscriptionUpdate,
+        library: SubscriptionLibraryFacts?
+    ) -> (rating: String, categories: [String], warnings: [String])? {
+        if let library, library.hasSymbols { return (library.rating, library.categories, library.warnings) }
+        guard let rating = update.rating, !rating.isEmpty else { return nil }
+        return (rating, update.categories, update.warnings)
+    }
+
     @ViewBuilder private var symbols: some View {
-        if let library, library.hasSymbols {
+        if let symbols = Self.symbols(for: update, library: library) {
             WorkStatusIconGrid(
-                rating: library.rating,
-                categories: library.categories,
-                warnings: library.warnings,
+                rating: symbols.rating,
+                categories: symbols.categories,
+                warnings: symbols.warnings,
                 completion: completion,
                 tileSize: 20,
                 announcesToVoiceOver: true,

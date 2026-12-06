@@ -117,12 +117,15 @@ struct SubscriptionUpdate: Codable, Equatable, Identifiable, Sendable {
     let series: String?
     let summary: String?
     private let storedWarnings: [String]?
+    /// AO3 mail carries no category, so only a scan of the work page fills this.
+    private let storedCategories: [String]?
     private let storedFandoms: [String]?
     private let storedRelationships: [String]?
     private let storedCharacters: [String]?
     private let storedAdditionalTags: [String]?
 
     var warnings: [String] { storedWarnings ?? [] }
+    var categories: [String] { storedCategories ?? [] }
     var fandoms: [String] { storedFandoms ?? [] }
     var relationships: [String] { storedRelationships ?? [] }
     var characters: [String] { storedCharacters ?? [] }
@@ -132,6 +135,7 @@ struct SubscriptionUpdate: Codable, Equatable, Identifiable, Sendable {
         case uid, workID, chapterID, change, certainty, workTitle, author, at, source, extraCreations
         case rating, words, chaptersPosted, chaptersTotal, series, summary
         case storedWarnings = "warnings"
+        case storedCategories = "categories"
         case storedFandoms = "fandoms"
         case storedRelationships = "relationships"
         case storedCharacters = "characters"
@@ -188,6 +192,7 @@ struct SubscriptionUpdate: Codable, Equatable, Identifiable, Sendable {
         extraCreations: UInt64 = 0,
         rating: String? = nil,
         warnings: [String] = [],
+        categories: [String] = [],
         fandoms: [String] = [],
         relationships: [String] = [],
         characters: [String] = [],
@@ -221,6 +226,7 @@ struct SubscriptionUpdate: Codable, Equatable, Identifiable, Sendable {
         self.series = prefaceReadable ? series : nil
         self.summary = prefaceReadable ? summary : nil
         storedWarnings = prefaceReadable ? warnings : []
+        storedCategories = prefaceReadable ? categories : []
         storedFandoms = prefaceReadable ? fandoms : []
         storedRelationships = prefaceReadable ? relationships : []
         storedCharacters = prefaceReadable ? characters : []

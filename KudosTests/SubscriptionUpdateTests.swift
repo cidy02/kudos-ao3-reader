@@ -227,7 +227,7 @@ struct SubscriptionUpdateTests {
         let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         var stripped = object
         for key in [
-            "rating", "warnings", "fandoms", "relationships", "characters",
+            "rating", "warnings", "categories", "fandoms", "relationships", "characters",
             "additionalTags", "words", "chaptersPosted", "chaptersTotal", "series", "summary"
         ] {
             stripped.removeValue(forKey: key)

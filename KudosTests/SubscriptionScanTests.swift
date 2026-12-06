@@ -419,6 +419,51 @@ struct SubscriptionScanTests {
         #expect(again.update == nil)
     }
 
+    /// T-650: a followed work that isn't saved still shows its four symbols, from the work page the scan reads.
+    @Test func aScanUpdateCarriesTheWorkPagesSymbolsToItsRow() throws {
+        var metadata = AO3WorkMetadata(id: 5)
+        metadata.title = "Salt"
+        metadata.chapters = "8/?"
+        metadata.rating = "Teen And Up Audiences"
+        metadata.categories = ["F/M"]
+        metadata.warnings = ["No Archive Warnings Apply"]
+        let facts = SubscriptionScanWorkFacts(metadata: metadata)
+        #expect(facts.rating == "Teen And Up Audiences")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let decision = SubscriptionScanJudge.decide(
+            follow: SubscriptionScanFollow(workID: 5, title: "Salt", author: "Ada"),
+            previous: snapshot(workID: 5, posted: 7, checkedAt: now),
+            facts: facts,
+            localPosted: nil,
+            now: now,
+            nextUpdateUID: 1
+        )
+        let update = try #require(decision.update)
+        #expect(update.rating == "Teen And Up Audiences")
+        #expect(update.categories == ["F/M"])
+        #expect(update.warnings == ["No Archive Warnings Apply"])
+
+        let shown = try #require(WaitingRow.symbols(for: update, library: nil))
+        #expect(shown.rating == "Teen And Up Audiences")
+        #expect(shown.categories == ["F/M"])
+        #expect(shown.warnings == ["No Archive Warnings Apply"])
+        // The saved copy still decides when there is one: the symbols describe the copy read last.
+        let saved = SubscriptionLibraryFacts(readFraction: 0.5, rating: "General Audiences", categories: ["Gen"])
+        #expect(WaitingRow.symbols(for: update, library: saved)?.rating == "General Audiences")
+        #expect(WaitingRow.symbols(for: update, library: saved)?.categories == ["Gen"])
+        // Without a rating from either, the row says nothing rather than a row of grey tiles.
+        metadata.rating = ""
+        let unrated = SubscriptionScanJudge.decide(
+            follow: SubscriptionScanFollow(workID: 5, title: "Salt", author: "Ada"),
+            previous: snapshot(workID: 5, posted: 7, checkedAt: now),
+            facts: SubscriptionScanWorkFacts(metadata: metadata),
+            localPosted: nil,
+            now: now,
+            nextUpdateUID: 1
+        )
+        #expect(WaitingRow.symbols(for: try #require(unrated.update), library: nil) == nil)
+    }
+
     @Test func parsesWorkPageChapterAndDateFacts() throws {
         var metadata = AO3WorkMetadata(id: 9)
         metadata.chapters = "1,002/1,002"
