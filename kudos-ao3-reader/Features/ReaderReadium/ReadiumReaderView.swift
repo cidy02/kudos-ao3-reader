@@ -1392,22 +1392,19 @@ struct ReadiumReaderView: View {
         ) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // The open fan is modal (T-645): VoiceOver reaches nothing else.
-                .accessibilityHidden(fanMenuOpen)
                 .overlay(alignment: .top) { cutoutTapStrip }
                 // Each chrome layer sizes to its own content (no infinite-frame
                 // hit-test area), so taps between controls still reach the page.
                 // Sorted first so VoiceOver reads Close, then the fan's More, then the bottom bar.
                 .overlay(alignment: .top) {
                     if chromeLayout == .standard {
-                        topBarLayer.accessibilityHidden(fanMenuOpen).accessibilitySortPriority(2)
+                        topBarLayer.accessibilitySortPriority(2)
                     }
                 }
                 // Bottom stack: colour bar + position card / decoupled mini player.
                 .overlay(alignment: .bottom) {
                     if chromeLayout == .standard {
                         bottomChromeLayer(left: Self.chromeInset, right: Self.chromeInset)
-                            .accessibilityHidden(fanMenuOpen)
                     }
                 }
                 // Under the open fan, over the rest of the chrome: a tap outside the fan closes it.
@@ -1476,7 +1473,8 @@ struct ReadiumReaderView: View {
     }
 
     private var topBarLayer: some View {
-        ReaderChromeTopBar(closeVisible: showsCloseChrome, onClose: dismissReader)
+        // Close leaves VoiceOver while the fan is open: the fan is modal (T-645).
+        ReaderChromeTopBar(closeVisible: showsCloseChrome && !fanMenuOpen, onClose: dismissReader)
         // Peel host zeroes SwiftUI safe regions — pad from the same frozen
         // window safe area the page box uses. Nothing more: a navigation bar's
         // buttons start on the safe area's edge, and these line up with them.
@@ -1584,13 +1582,15 @@ struct ReadiumReaderView: View {
                     endOfWorkCard
                         .opacity(chromeVisible ? 1 : 0)
                         .allowsHitTesting(chromeVisible)
-                        .accessibilityHidden(!chromeVisible)
+                        // The open fan is modal (T-645): folded into the card's own condition, since an
+                        // outer `.accessibilityHidden(false)` would undo the hides inside.
+                        .accessibilityHidden(!chromeVisible || fanMenuOpen)
                 } else {
                     positionCard
                         .readerPaperInk(readerPageColors)
                         .opacity(showsCloseChrome ? 1 : 0)
                         .allowsHitTesting(chromeVisible)
-                        .accessibilityHidden(!showsCloseChrome)
+                        .accessibilityHidden(!showsCloseChrome || fanMenuOpen)
                 }
             }
         }
