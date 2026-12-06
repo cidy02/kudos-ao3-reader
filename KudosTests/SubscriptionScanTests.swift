@@ -419,6 +419,114 @@ struct SubscriptionScanTests {
         #expect(again.update == nil)
     }
 
+    /// T-650: a followed work that isn't saved still shows its four symbols, from the work page the scan reads.
+    @Test func aScanUpdateCarriesTheWorkPagesSymbolsToItsRow() throws {
+        var metadata = AO3WorkMetadata(id: 5)
+        metadata.title = "Salt"
+        metadata.chapters = "8/?"
+        metadata.rating = "Teen And Up Audiences"
+        metadata.categories = ["F/M"]
+        metadata.warnings = ["No Archive Warnings Apply"]
+        let facts = SubscriptionScanWorkFacts(metadata: metadata)
+        #expect(facts.rating == "Teen And Up Audiences")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let decision = SubscriptionScanJudge.decide(
+            follow: SubscriptionScanFollow(workID: 5, title: "Salt", author: "Ada"),
+            previous: snapshot(workID: 5, posted: 7, checkedAt: now),
+            facts: facts,
+            localPosted: nil,
+            now: now,
+            nextUpdateUID: 1
+        )
+        let update = try #require(decision.update)
+        #expect(update.rating == "Teen And Up Audiences")
+        #expect(update.categories == ["F/M"])
+        #expect(update.warnings == ["No Archive Warnings Apply"])
+
+        let shown = try #require(WaitingRow.symbols(for: update, library: nil))
+        #expect(shown.rating == "Teen And Up Audiences")
+        #expect(shown.categories == ["F/M"])
+        #expect(shown.warnings == ["No Archive Warnings Apply"])
+        // The saved copy still decides when there is one: the symbols describe the copy read last.
+        let saved = SubscriptionLibraryFacts(readFraction: 0.5, rating: "General Audiences", categories: ["Gen"])
+        #expect(WaitingRow.symbols(for: update, library: saved)?.rating == "General Audiences")
+        #expect(WaitingRow.symbols(for: update, library: saved)?.categories == ["Gen"])
+        #expect(WaitingRow.symbols(for: update, library: saved)?.warnings == [])
+        // Without a rating from either, the row says nothing rather than a row of grey tiles.
+        metadata.rating = ""
+        let unrated = SubscriptionScanJudge.decide(
+            follow: SubscriptionScanFollow(workID: 5, title: "Salt", author: "Ada"),
+            previous: snapshot(workID: 5, posted: 7, checkedAt: now),
+            facts: SubscriptionScanWorkFacts(metadata: metadata),
+            localPosted: nil,
+            now: now,
+            nextUpdateUID: 1
+        )
+        #expect(WaitingRow.symbols(for: try #require(unrated.update), library: nil) == nil)
+    }
+
+    /// T-650: mail's preface carries the rating and warnings (AO3's template has no category), so a mail
+    /// row for an unsaved work shows them, with the category tile left grey.
+    @Test func aMailUpdateShowsItsOwnRatingAndWarnings() throws {
+        let mail = SubscriptionUpdate(
+            uid: 1, workID: 5, chapterID: 50, chapterNumber: 9, isNewWork: false, isContested: false,
+            isAnchoredToWork: true, workTitle: "Salt", author: "Ada", at: .now, source: .work,
+            rating: "General Audiences", warnings: ["No Archive Warnings Apply"],
+            chaptersPosted: 9, chaptersTotal: 13
+        )
+        let shown = try #require(WaitingRow.symbols(for: mail, library: nil))
+        #expect(shown.rating == "General Audiences")
+        #expect(shown.warnings == ["No Archive Warnings Apply"])
+        #expect(shown.categories.isEmpty)
+    }
+
+    /// T-650 review P0: a work re-rated Explicit after its General row was recorded must cover that row
+    /// at the next scan, with or without a new chapter; a page with no rating covers it too.
+    @Test func aRescanRestampsOlderRowsSoARaisedRatingCoversThem() async throws {
+        let harness = ScanHarness()
+        defer { try? FileManager.default.removeItem(at: harness.directory) }
+        harness.page([follow(5)])
+        harness.facts(5, posted: 8)
+        harness.fetcher.facts[5]?.rating = "General Audiences"
+        harness.fetcher.facts[5]?.warnings = ["No Archive Warnings Apply"]
+        try harness.seed(snapshots: [snapshot(workID: 5, posted: 7, checkedAt: .distantPast)])
+        let first = try harness.service()
+        await first.run(username: "ada", fetcher: harness.fetcher)
+        let general = try #require(first.updates.first)
+        #expect(WaitingRow.privacyRating(general, library: nil) == "General Audiences")
+
+        // Same chapter count, so no new row: only the restamp can cover the old one.
+        harness.fetcher.facts[5]?.rating = "Explicit"
+        harness.fetcher.facts[5]?.warnings = ["Graphic Depictions Of Violence"]
+        harness.now.addTimeInterval(WorkUpdateChecker.minInterval + 60)
+        let second = try harness.service()
+        await second.run(username: "ada", fetcher: harness.fetcher)
+        #expect(second.updates.count == 1)
+        let raised = try #require(second.updates.first)
+        #expect(raised.rating == "Explicit")
+        #expect(raised.warnings == ["Graphic Depictions Of Violence"])
+        #expect(MatureContentRating.isAdult(WaitingRow.privacyRating(raised, library: nil)))
+
+        harness.fetcher.facts[5]?.rating = nil
+        harness.now.addTimeInterval(WorkUpdateChecker.minInterval + 60)
+        let third = try harness.service()
+        await third.run(username: "ada", fetcher: harness.fetcher)
+        #expect(third.updates.first?.rating == nil, "an unread rating stays undetermined, so covered")
+    }
+
+    /// T-650 review P2: a followed tag's row stands for a batch, so it shows no one work's symbols.
+    @Test func aFollowedTagRowShowsNoSymbols() {
+        let tag = SubscriptionUpdate.FollowedTagUpdateSource(
+            tagID: 1, name: "Fluff", category: nil, tagURLString: nil, count: 6, isBusy: false, showOnHome: true
+        )
+        let update = SubscriptionUpdate(
+            uid: 1, workID: 5, chapterID: nil, chapterNumber: nil, isNewWork: true, isContested: false,
+            isAnchoredToWork: true, workTitle: "Salt", author: "Ada", at: .now, source: .tag(tag),
+            rating: "General Audiences"
+        )
+        #expect(WaitingRow.symbols(for: update, library: nil) == nil)
+    }
+
     @Test func parsesWorkPageChapterAndDateFacts() throws {
         var metadata = AO3WorkMetadata(id: 9)
         metadata.chapters = "1,002/1,002"

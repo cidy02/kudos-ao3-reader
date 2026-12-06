@@ -36,6 +36,10 @@ struct SubscriptionScanWorkFacts: Equatable, Sendable {
     var updatedText: String
     var updatedAt: Date?
     var isComplete: Bool?
+    /// The work page's own symbols, so a row for a work that isn't saved can still show them.
+    var rating: String?
+    var categories: [String] = []
+    var warnings: [String] = []
 
     init(
         title: String,
@@ -70,6 +74,9 @@ struct SubscriptionScanWorkFacts: Equatable, Sendable {
         updatedText = metadata.dateUpdated
         updatedAt = Self.parseUpdatedDate(metadata.dateUpdated)
         isComplete = metadata.isComplete
+        rating = metadata.rating.isEmpty ? nil : metadata.rating
+        categories = metadata.categories
+        warnings = metadata.warnings
     }
 
     static func chapterCounts(_ chapters: String) -> (posted: Int?, total: Int?) {
@@ -153,6 +160,15 @@ struct SubscriptionScanFile: Codable, Equatable, Sendable {
             updates: [],
             nextUpdateUID: 1
         )
+    }
+
+    /// The newest page reading decides every waiting row of that work (T-650 review P0).
+    mutating func restampSymbols(workID: Int, from facts: SubscriptionScanWorkFacts) {
+        for index in updates.indices where updates[index].workID == UInt64(workID) {
+            updates[index] = updates[index].restamped(
+                rating: facts.rating, warnings: facts.warnings, categories: facts.categories
+            )
+        }
     }
 
     func snapshot(for workID: Int) -> SubscriptionScanSnapshot? {
@@ -306,6 +322,9 @@ enum SubscriptionScanJudge {
             author: facts.author,
             at: now,
             source: .work,
+            rating: facts.rating,
+            warnings: facts.warnings,
+            categories: facts.categories,
             words: facts.words.flatMap { UInt64(exactly: $0) },
             chaptersPosted: UInt32(exactly: posted),
             chaptersTotal: facts.chaptersTotal.flatMap { UInt32(exactly: $0) }
