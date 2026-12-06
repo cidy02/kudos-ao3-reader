@@ -51,9 +51,6 @@ struct LibrarySectionListView: View {
     @State private var isSelecting: Bool
     @State private var selection: Set<UUID>
     @State private var previewedWorkID: UUID?
-    #if os(iOS)
-    @State private var showingEPUBExport = false
-    #endif
     /// Spec 1aj/1ak/1bc/1bd's Works / Authors / Fandoms / Tags strip, and the order
     /// its three aggregate scopes are ranked by. Favorites only.
     @AppStorage("library.favorites.scope") private var favoriteScope: FavoriteScope = .works
@@ -217,26 +214,31 @@ struct LibrarySectionListView: View {
     var body: some View {
         content
             .background((themeManager.appTheme.appBaseBackground ?? Color.clear).ignoresSafeArea())
-            .navigationTitle(kind.title)
+            .navigationTitle(isSelecting ? WorkSelectionTitle.text(selectedCount: selectedWorks.count) : kind.title)
             .onChange(of: selectableItems.map(\.id), initial: true) { _, ids in
                 selection.formIntersection(ids)
-                #if os(iOS)
-                if selectedWorks.isEmpty { showingEPUBExport = false }
-                #endif
             }
-        #if os(iOS)
-            .sheet(isPresented: $showingEPUBExport) {
-                WorkEPUBExportSheet(works: selectedWorks.filter(\.hasEPUB))
-            }
-        #endif
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
+            #if os(iOS)
+            .modifier(LocalSelectModeActions(
+                isSelecting: isSelecting,
+                selectedWorks: selectedWorks,
+                allSelected: allVisibleSelected,
+                canSelect: !selectableItems.isEmpty,
+                tint: themeManager.effectiveTint,
+                onSelectAll: toggleSelectAll,
+                onExit: exitSelectMode
+            ))
+            #endif
             .navigationBarBackButtonHidden(isSelecting)
             .toolbar {
                 if isSelecting {
+                    #if !os(iOS)
                     // The wash empties the navigation title, so the count takes the
-                    // principal slot instead (1af).
+                    // principal slot instead (1af). iOS puts the count in the
+                    // navigation title, including the size cap this item keeps.
                     ToolbarItem(placement: .principal) {
                         Text(WorkSelectionTitle.text(selectedCount: selectedWorks.count))
                             .font(.headline)
@@ -245,33 +247,6 @@ struct LibrarySectionListView: View {
                             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .contentTransition(.numericText())
                     }
-                    #if os(iOS)
-                    ToolbarItem(placement: .topBarLeading) {
-                        SelectAllButton(allSelected: allVisibleSelected, action: toggleSelectAll)
-                            .disabled(selectableItems.isEmpty)
-                    }
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        Menu {
-                            WorkBulkActionBar(
-                                selectedWorks: selectedWorks,
-                                onDeleted: exitSelectMode,
-                                onDone: exitSelectMode,
-                                onExportEPUB: { showingEPUBExport = true }
-                            )
-                        } label: {
-                            Label("Actions", systemImage: "ellipsis.circle")
-                        }
-                        .disabled(selectedWorks.isEmpty)
-
-                        Button("Done") {
-                            exitSelectMode()
-                        }
-                        .fontWeight(.semibold)
-                        .buttonStyle(.borderedProminent)
-                        .tint(themeManager.effectiveTint)
-                        .prominentLabel()
-                    }
-                    #else
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
                             exitSelectMode()
