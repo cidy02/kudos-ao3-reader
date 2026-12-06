@@ -404,7 +404,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
         .sheet(isPresented: $showingStopped) {
             if let work = localWork {
-                InsightsStoppedSheet(work: work, remote: privacyRemote) {}
+                Self.stoppedSheet(for: work, remote: privacyRemote)
             }
         }
         .alert("Add a tag", isPresented: $showingAddTag) {
@@ -723,6 +723,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
 
     private var protectedMyCopySheet: some View {
         myCopySheet.workPrivacyBoundary(privacyTarget)
+    }
+
+    static func stoppedSheet(for work: SavedWork, remote: AO3WorkSummary?) -> InsightsStoppedSheet {
+        InsightsStoppedSheet(work: work, remote: remote) {}
     }
 
     /// Artboard 1a screen 2. The spec draws it as a sheet over the dimmed page,

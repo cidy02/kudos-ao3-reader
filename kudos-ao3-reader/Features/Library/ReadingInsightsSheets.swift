@@ -39,21 +39,32 @@ struct InsightsStoppedSheet: View {
         static func asksForTag(reason: String) -> Bool { reason == "tagDealbreaker" }
     }
 
+    private struct MaskerCacheKey: Equatable {
+        let workID: UUID
+        let isDiscreet: Bool
+        let hasProvidedMasker: Bool
+    }
+
     let work: SavedWork
     var remote: AO3WorkSummary?
     private var privacy = WorkPresentationPrivacy()
     var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
     private let discreetModeOverride: Bool?
     private let providedMasker: InsightsDiscreetMasker?
+    var maskerBuilder: ((SavedWork, ModelContext) -> InsightsDiscreetMasker)?
     let onChanged: () -> Void
     @AppStorage(InsightsOptions.Keys.discreetMode) private var storedDiscreetMode = false
+    @AppStorage("hideMatureContent") private var hideMature = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modelContext) private var context
+    @Environment(PrivacyGate.self) private var gate
     @Environment(ThemeManager.self) private var theme
 
     @State private var draft: Draft
     @State private var saveError: String?
+    @State private var cachedMasker: InsightsDiscreetMasker?
+    @State private var cachedMaskerKey: MaskerCacheKey?
 
     init(
         work: SavedWork,
@@ -70,14 +81,42 @@ struct InsightsStoppedSheet: View {
         _draft = State(initialValue: Draft(work: work))
     }
 
-    private var effectiveDiscreetMode: Bool {
-        discreetModeOverride ?? storedDiscreetMode
+    static func effectiveDiscreetMode(override: Bool?, stored: Bool) -> Bool {
+        override ?? stored
     }
 
-    private var effectiveMasker: InsightsDiscreetMasker {
+    private var effectiveDiscreetMode: Bool {
+        Self.effectiveDiscreetMode(override: discreetModeOverride, stored: storedDiscreetMode)
+    }
+
+    private var maskerCacheKey: MaskerCacheKey {
+        MaskerCacheKey(
+            workID: work.id,
+            isDiscreet: effectiveDiscreetMode,
+            hasProvidedMasker: providedMasker != nil
+        )
+    }
+
+    static func makeStandaloneMasker(for work: SavedWork, in context: ModelContext) -> InsightsDiscreetMasker {
+        InsightsDiscreetMasker.forWork(work, aliases: TagAliasStore.resolver(in: context))
+    }
+
+    private func resolvedMasker(isDiscreet: Bool) -> InsightsDiscreetMasker? {
         if let providedMasker { return providedMasker }
-        guard effectiveDiscreetMode else { return .empty }
-        return InsightsDiscreetMasker.forWork(work, aliases: TagAliasStore.resolver(in: context))
+        guard isDiscreet else { return .empty }
+        return cachedMaskerKey == maskerCacheKey ? cachedMasker : nil
+    }
+
+    private func refreshCachedMasker() {
+        let key = maskerCacheKey
+        guard providedMasker == nil, key.isDiscreet else {
+            cachedMasker = nil
+            cachedMaskerKey = key
+            return
+        }
+        guard cachedMaskerKey != key || cachedMasker == nil else { return }
+        cachedMasker = maskerBuilder?(work, context) ?? Self.makeStandaloneMasker(for: work, in: context)
+        cachedMaskerKey = key
     }
 
     /// Shared eligibility rule for Work Detail and card context menus: started, unfinished,
@@ -98,10 +137,15 @@ struct InsightsStoppedSheet: View {
     @discardableResult
     static func performSaveIfAllowed(
         work: SavedWork,
-        allowsPresentation: () -> Bool,
+        remote: AO3WorkSummary? = nil,
+        gate: PrivacyGate,
+        hideMature: Bool,
         commit: () throws -> Void
     ) rethrows -> Bool {
-        guard canOfferStoppedReading(for: work), allowsPresentation() else { return false }
+        let target = WorkPrivacyTarget.work(CanonicalWork(local: work, remote: remote))
+        guard canOfferStoppedReading(for: work),
+              WorkPresentationPrivacy.allows(target, gate: gate, enabled: hideMature)
+        else { return false }
         try commit()
         return true
     }
@@ -179,7 +223,9 @@ struct InsightsStoppedSheet: View {
 
     private var revealedSheetBody: some View {
         let isDiscreet = effectiveDiscreetMode
-        let summary = Self.summaryPresentation(for: work, discreetMode: isDiscreet, masker: effectiveMasker)
+        let summary = Self.summaryPresentation(
+            for: work, discreetMode: isDiscreet, masker: resolvedMasker(isDiscreet: isDiscreet)
+        )
         return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
@@ -354,6 +400,9 @@ struct InsightsStoppedSheet: View {
                 }
             }
         }
+        .task(id: maskerCacheKey) {
+            refreshCachedMasker()
+        }
         #if os(iOS)
         .modifier(ScopeSurfaceAccent())
         .presentationDragIndicator(.visible)
@@ -417,7 +466,7 @@ struct InsightsStoppedSheet: View {
         guard work.modelContext != nil else { return }
         do {
             guard try Self.performSaveIfAllowed(
-                work: work, allowsPresentation: { privacy.allows(privacyTarget) }, commit: commit
+                work: work, remote: remote, gate: gate, hideMature: hideMature, commit: commit
             ) else { return }
             onChanged()
             dismiss()
