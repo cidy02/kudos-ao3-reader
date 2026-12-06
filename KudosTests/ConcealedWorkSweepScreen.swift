@@ -239,8 +239,10 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .browseRoot:
             push(MediaBrowserView(preloadedCategories: [fixture.browseCategory(for: .browseRoot)]) { _, _ in })
         case .browseFandomList:
-            let category = fixture.browseCategory(for: .browseFandomList)
-            push(FandomListView(category: category, preloadedFandoms: category.fandoms) { _, _ in })
+            push(FandomListView(
+                category: fixture.browseCategory(for: .browseFandomList),
+                preloadedFandoms: fixture.browseCategory(for: .browseFandomList).fandoms
+            ) { _, _ in })
         case .tagWorks:
             push(TagWorksView(
                 request: .init(url: fixture.tagListingURL, title: "Privacy test tag"),

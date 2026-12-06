@@ -1310,8 +1310,10 @@ struct ConcealedWorkSweepTests {
         try #require(openedFilter)
         let sheet = try await host.read(until: "Show 2 tags", attempts: 12, minimumSheetDepth: 1)
         try #require(sheet.contains("Show 2 tags"))
-        let toggled = try await host.activate("Favourited Only, 2 tags")
-            || (try await host.activate("Favourited Only"))
+        var toggled = try await host.activate("Favourited Only, 2 tags")
+        if !toggled {
+            toggled = try await host.activate("Favourited Only")
+        }
         try #require(toggled, "Could not toggle Favourited Only in FandomListFilterSheet")
         let applied = try await host.activate("Show 2 tags")
         try #require(applied)
@@ -1322,9 +1324,10 @@ struct ConcealedWorkSweepTests {
         fixture.gate.handleScenePhase(.background)
         let relockedFiltered = try await host.read(until: "No matching fandoms", attempts: 16)
         #expect(relockedFiltered.contains("No matching fandoms"))
+        #expect(!relockedFiltered.accessibility.contains("Favourite"))
         check(
             relockedFiltered,
-            for: ConcealedWorkSweepFixture.markers + forbiddenCovered,
+            for: ConcealedWorkSweepFixture.markers + ["Favourites", coveredDownload, publicTwoDownloads],
             screen: screen,
             phase: "fandom list filtered relocked"
         )
