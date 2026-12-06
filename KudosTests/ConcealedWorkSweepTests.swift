@@ -248,7 +248,7 @@ struct ConcealedWorkSweepTests {
         fixture.reveal()
         #expect(fixture.gate.hasActiveReveals)
         if let control = screen.control {
-            let activated = try await host.activate(control)
+            let activated = try await host.activate(control, matchSubstring: screen.matchesControlSubstring)
             #expect(activated, "\(screen) could not reach the \(control) control")
         }
         let opened: SweepSurface
@@ -2061,10 +2061,10 @@ final class SweepWindow {
         return nil
     }
 
-    func activate(_ title: String) async throws -> Bool {
+    func activate(_ title: String, matchSubstring: Bool = false) async throws -> Bool {
         for attempt in 0..<9 {
             try await Task.sleep(for: .milliseconds(40))
-            if try press(title, includeOtherWindows: attempt > 2) { return true }
+            if try press(title, includeOtherWindows: attempt > 2, matchSubstring: matchSubstring) { return true }
             if attempt > 0, let presentation = try frontPresentation() { scrollDown(in: presentation.view) }
         }
         return false
@@ -2092,6 +2092,28 @@ final class SweepWindow {
             if listed.contains(where: invokeAccessibility) { return }
         }
         try #require(Bool(false), "The hosted menu items had no enabled \(title) button (hosted: \(menus.hosted != nil))")
+    }
+
+    /// Pops the topmost `UINavigationController` with more than one view controller.
+    /// `UIAccessibilityBackButtonElement` does not respond to `accessibilityActivate` in-process.
+    func popNavigation() -> Bool {
+        guard let root = window.rootViewController,
+              let nav = deepestNavigationController(in: root),
+              nav.viewControllers.count > 1
+        else { return false }
+        nav.popViewController(animated: false)
+        return true
+    }
+
+    private func deepestNavigationController(in controller: UIViewController) -> UINavigationController? {
+        if let presented = controller.presentedViewController, !presented.isBeingDismissed,
+           let found = deepestNavigationController(in: presented) {
+            return found
+        }
+        for child in controller.children.reversed() {
+            if let found = deepestNavigationController(in: child) { return found }
+        }
+        return controller as? UINavigationController
     }
 
     /// Declines the front dialog with VoiceOver's escape gesture. UIKit answers it
@@ -2169,8 +2191,8 @@ final class SweepWindow {
         return "sent \(point)"
     }
 
-    private func press(_ title: String, includeOtherWindows: Bool) throws -> Bool {
-        if try press(title, in: frontPresentation()) { return true }
+    private func press(_ title: String, includeOtherWindows: Bool, matchSubstring: Bool = false) throws -> Bool {
+        if try press(title, in: frontPresentation(), matchSubstring: matchSubstring) { return true }
         guard includeOtherWindows, let scene = window.windowScene else { return false }
         for host in scene.windows where !host.isHidden {
             host.layoutIfNeeded()
@@ -2178,17 +2200,17 @@ final class SweepWindow {
             var surface = SweepSurface()
             var visited: Set<ObjectIdentifier> = []
             surface.visitAccessibility(host, visited: &visited)
-            if pressAccessibility(title, in: surface) { return true }
+            if pressAccessibility(title, in: surface, matchSubstring: matchSubstring) { return true }
         }
         return false
     }
 
-    private func press(_ title: String, in presentation: Presentation?) -> Bool {
+    private func press(_ title: String, in presentation: Presentation?, matchSubstring: Bool = false) -> Bool {
         guard let presentation else { return false }
         if pressControls(titled: title, in: presentation.view) { return true }
         var surface = SweepSurface()
         collectAccessibility(in: presentation, into: &surface)
-        if pressAccessibility(title, in: surface) { return true }
+        if pressAccessibility(title, in: surface, matchSubstring: matchSubstring) { return true }
         // UIAlertController action views ignore both of those presses in-process
         // (the same limit as a native menu). Run the action the alert holds.
         if invokeAlertAction(titled: title) { return true }
@@ -2266,15 +2288,19 @@ final class SweepWindow {
         return nil
     }
 
-    private func pressAccessibility(_ title: String, in surface: SweepSurface) -> Bool {
-        let matching = surface.buttons.filter { label, _ in
+    private func pressAccessibility(
+        _ title: String, in surface: SweepSurface, matchSubstring: Bool = false
+    ) -> Bool {
+        let matches: (String) -> Bool = { label in
             label.caseInsensitiveCompare(title) == .orderedSame
+                || (matchSubstring && label.localizedCaseInsensitiveContains(title))
         }
+        let matching = surface.buttons.filter { label, _ in matches(label) }
         for button in matching.values.joined() where invokeAccessibility(button) { return true }
-        for action in surface.customActions where action.name.caseInsensitiveCompare(title) == .orderedSame {
+        for action in surface.customActions where matches(action.name) {
             if let handler = action.actionHandler, handler(action) { return true }
         }
-        let named = surface.named.filter { label, _ in label.caseInsensitiveCompare(title) == .orderedSame }
+        let named = surface.named.filter { label, _ in matches(label) }
         for object in named.values.joined() where invokeAccessibility(object) { return true }
         return false
     }
