@@ -87,7 +87,7 @@ final class ExternalFileImport {
                 selection.url, downloadedAt: selection.downloadedAt, importSource: .shareSheet, into: context
             )
             imported = true
-            notice = successNotice(for: result, fileName: selection.url.lastPathComponent)
+            notice = Self.successNotice(for: result)
         } catch {
             let fileName = selection.url.lastPathComponent
             let reason = error.localizedDescription
@@ -106,35 +106,32 @@ final class ExternalFileImport {
         pendingImport = nil
     }
 
-    private func successNotice(
-        for result: (outcome: UserEPUBImportOutcome, convertedFrom: ImportedFileFormat?),
-        fileName: String
+    static func successNotice(
+        for result: (outcome: UserEPUBImportOutcome, convertedFrom: ImportedFileFormat?)
     ) -> Notice {
         let work = result.outcome.work
-        let converted = result.convertedFrom.map {
-            " Converted from \($0.displayName); the original file was kept."
-        } ?? ""
+        let converted = result.convertedFrom.map { "Converted from \($0.displayName). Kudos kept the original file." }
 
         switch result.outcome {
         case .imported:
             return Notice(
                 title: "Added to Your Library",
-                message: "“\(work.title)” was imported.\(converted)",
+                message: converted ?? "Your file was imported.",
                 workID: work.id
             )
         case .restored:
             return Notice(
                 title: "Restored to Your Library",
-                message: "“\(work.title)” was already in your Library and its file has been "
-                    + "restored.\(converted)",
+                message: ["This work was already in your library. Its file was restored.", converted]
+                    .compactMap { $0 }.joined(separator: " "),
                 workID: work.id
             )
         case .duplicate:
             return Notice(
                 title: "Already in Your Library",
                 message: result.convertedFrom == nil
-                    ? "“\(work.title)” is already saved, so nothing was added."
-                    : "“\(work.title)” is already saved. Its original file was updated.",
+                    ? "This work is already in your library. Kudos kept one copy."
+                    : "This work is already in your library. Kudos kept one copy and updated its original file.",
                 workID: work.id
             )
         }

@@ -18,6 +18,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
     case readerContents, readerDisplay, readerFind
     case comments, commentsSheet, commentsChapterPicker, commentThread, commentComposer, commentFormatting
     case addToQueue, addToCollection, downloadedDate, export, exportShare, stoppedReading, readerResponse
+    case downloadAccessory, importResult
     case bookmarkComposer
     case workEdit, chapterList, chapterEdit, editTags, editTagValues, orphan
     case seriesReorder, seriesRemove
@@ -52,6 +53,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
              .bookmarkComposer, .studioComment:
             .remote
         case .newChapters, .insights, .pairedDetails, .linkedWork, .linkedReader, .remoteReader, .workEdit, .chapterList,
+             .downloadAccessory, .importResult,
              .chapterEdit, .editTags, .editTagValues, .orphan, .seriesReorder, .seriesRemove, .studioDetails,
              .studioFiles, .studioStoryNote, .studioEditor, .studioNotes, .studioPostChapter, .studioPostDraft,
              .studioChapterPreview, .studioDraftPreview:
@@ -83,7 +85,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
              .queueSortNew, .addToQueue, .addToQueueList, .editQueue, .queueSources,
              .addToCollection, .downloadedDate, .export, .exportShare,
              .stoppedReading, .readerResponse,
-             .orphan, .studioPostChapter, .studioPostDraft, .studioChapterPreview, .studioDraftPreview:
+             .orphan, .studioPostChapter, .studioPostDraft, .studioChapterPreview, .studioDraftPreview, .importResult:
             true
         default:
             false
@@ -97,7 +99,7 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
              .queueOrganizer, .queueOrganizerSearch, .addToQueueList, .editQueue, .queueSources,
              .history, .favorites, .recentlyDeleted, .queue, .queueSortNew, .collection, .localSearch, .tagWorks,
              .favoriteAuthors, .favoriteFandoms, .favoriteTags, .localFandomChips, .localSearchQueries,
-             .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights,
+             .remoteResultsRow, .remoteCover, .waiting, .following, .newToYou, .insights, .downloadAccessory,
              // T-612: the reorder sheet lists only works that can be acted on; a covered one keeps its slot unlisted.
              .collectionReorder: false
         default: true
@@ -160,6 +162,8 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
         case .editTagValues: "1 chosen"
         case .myCopy: ConcealedWorkSweepFixture.myCopyQueue
         case .localSearch: "Tag: \(ConcealedWorkSweepFixture.tag)"
+        case .downloadAccessory: "paced for AO3"
+        case .importResult: "Read Now"
         default: nil
         }
     }
@@ -280,6 +284,10 @@ enum ConcealedWorkSweepScreen: String, CaseIterable, Sendable {
             AnyView(AddToCollectionView(work: fixture.work))
         case .downloadedDate:
             AnyView(DownloadedDateEditor(work: fixture.work))
+        case .downloadAccessory:
+            AnyView(DownloadQueueProgressView())
+        case .importResult:
+            AnyView(fixture.importResult())
         case .export, .exportShare:
             AnyView(WorkEPUBExportSheet(works: [fixture.work]))
         case .stoppedReading:

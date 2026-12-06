@@ -19,10 +19,13 @@ struct WritingPreviewView: View {
     /// Checked when Post fails; returns true only when the caller confirms the
     /// current body text is saved on this device.
     var isTextSavedOnDevice: () -> Bool = { false }
+    var makePostRefusal: ((Error) -> WorkPostRefusal)?
+    var fixPostRefusal: ((WorkPostRefusal.Field.Destination) -> Void)?
     let post: () async throws -> Void
     @State private var isPosting = false
     @State private var isConfirming = false
     @State private var errorMessage: String?
+    @State private var postRefusal: WorkPostRefusal?
 
     @ScaledMetric(relativeTo: .subheadline) private var actionTitleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .caption) private var footnoteSize: CGFloat = 11.5
@@ -67,6 +70,7 @@ struct WritingPreviewView: View {
         )) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
+        .workPostRefusalAlert($postRefusal, edit: { dismiss() }, fix: { fixPostRefusal?($0) })
         .alert(confirmation?.title ?? "", isPresented: $isConfirming) {
             Button(postTitle) { Task { await runPost() } }
             Button("Cancel", role: .cancel) {}
@@ -92,6 +96,10 @@ struct WritingPreviewView: View {
         do {
             try await post()
         } catch {
+            if let makePostRefusal {
+                postRefusal = makePostRefusal(error)
+                return
+            }
             errorMessage = WorkEditView.postRefusalMessage(
                 UserFacingError.message(for: error),
                 isTextSavedOnDevice: isTextSavedOnDevice(),
