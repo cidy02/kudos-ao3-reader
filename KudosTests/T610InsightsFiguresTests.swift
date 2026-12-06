@@ -923,4 +923,39 @@ struct T610InsightsFiguresTests {
         #expect(!InsightsStoppedSheet.Draft.asksForTag(reason: "lostInterest"))
         #expect(!InsightsStoppedSheet.Draft.asksForTag(reason: ""))
     }
+
+    @Test func theCurrentStreakEndsTodayOrYesterday() {
+        let oct1 = fact(at: day(1, month: 10, hour: 12))
+        let oct2 = fact(at: day(2, month: 10, hour: 12))
+        let oct3 = fact(at: day(3, month: 10, hour: 12))
+        #expect(ReadingInsights.currentStreak(of: [oct1, oct2, oct3], now: day(3, month: 10, hour: 15), calendar: calendar) == 3)
+        #expect(ReadingInsights.currentStreak(of: [oct1, oct2, oct3], now: day(4, month: 10, hour: 15), calendar: calendar) == 3)
+        #expect(ReadingInsights.currentStreak(of: [oct1, oct2, oct3], now: day(5, month: 10, hour: 15), calendar: calendar) == 0)
+        let oct3Noon = fact(at: day(3, month: 10, hour: 12))
+        let oct4ThreeAm = fact(at: day(4, month: 10, hour: 3))
+        #expect(ReadingInsights.currentStreak(of: [oct3Noon, oct4ThreeAm], now: day(4, month: 10, hour: 15), calendar: calendar) == 1)
+        #expect(ReadingInsights.currentStreak(of: [], now: day(3, month: 10, hour: 15), calendar: calendar) == 0)
+    }
+
+    @Test func theStreakFooterNamesTheCurrentRunOnlyWhenThereIsOne() {
+        #expect(InsightsBoardCopy.streakFooter(longest: 11, current: 1) == "Longest streak 11 days · now 1 day")
+        #expect(InsightsBoardCopy.streakFooter(longest: 11, current: nil) == "Longest streak 11 days")
+        #expect(InsightsBoardCopy.streakFooter(longest: 11, current: 0) == "Longest streak 11 days")
+        #expect(InsightsBoardCopy.streakFooter(longest: 1, current: 3) == "Longest streak 1 day · now 3 days")
+    }
+
+    @Test func aYearAveragesOverElapsedDaysNotReadingDays() {
+        let now = day(1, month: 3, year: 2026, hour: 12)
+        let jan15 = day(15, month: 1, year: 2026)
+        let elapsed = ReadingInsights.elapsedDays(for: .year, referenceDate: jan15, now: now, calendar: calendar)
+        #expect(elapsed == 60)
+        let readingDays: [ReadingInsights.DailyWordsBucket] = [
+            ReadingInsights.DailyWordsBucket(date: day(1, month: 1, year: 2026), dayNumber: 1, words: 3_000, isMax: false, hasReading: true),
+            ReadingInsights.DailyWordsBucket(date: day(1, month: 2, year: 2026), dayNumber: 32, words: 3_000, isMax: false, hasReading: true)
+        ]
+        #expect(ReadingInsights.averageWordsPerDay(readingDays, elapsedDays: elapsed) == 100.0)
+        #expect(ReadingInsights.elapsedDays(for: .year, referenceDate: day(1, month: 6, year: 2025), now: now, calendar: calendar) == 365)
+        #expect(ReadingInsights.elapsedDays(for: .year, referenceDate: day(1, month: 1, year: 2027), now: now, calendar: calendar) == 0)
+        #expect(ReadingInsights.averageWordsPerDay([], elapsedDays: 0) == 0)
+    }
 }
