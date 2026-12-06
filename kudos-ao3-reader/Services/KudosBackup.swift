@@ -3997,8 +3997,9 @@ enum KudosBackupService {
                 isNewRecord = true
                 createdNewWork = true
             }
-            // Captured before `apply`, which raises `work.lastModifiedAt` to
-            // the incoming value and would make every archive look current.
+            // Captured before `apply` / `applyArchivedProgress`, which raises
+            // `work.lastModifiedAt` to the incoming value and would make every
+            // archive look current.
             let incomingAssetIsNewer = isNewRecord
                 || mode == .replaceLibrary
                 || SyncMerge.shouldApplyIncoming(
@@ -4009,8 +4010,7 @@ enum KudosBackupService {
                 archived,
                 to: work,
                 isNewRecord: isNewRecord,
-                mode: mode,
-                adoptsArchiveClock: createdNewWork
+                mode: mode
             ) {
                 reconciledCoverPins += 1
             }
@@ -4116,6 +4116,14 @@ enum KudosBackupService {
                     work.epubPreservationStatus = .missingFile
                 }
             }
+            // Runs after the EPUB step so `work.epubDigest` names the bytes this
+            // device actually keeps when a progress tie spans different copies.
+            applyArchivedProgress(
+                archived,
+                to: work,
+                mode: mode,
+                adoptsArchiveClock: createdNewWork
+            )
         }
 
         // Not done here (Codex's fourth T-541 review): finishing a copy that is in Recently
@@ -6663,8 +6671,7 @@ enum KudosBackupService {
         _ archived: KudosBackupWork,
         to work: SavedWork,
         isNewRecord: Bool,
-        mode: BackupImportMode,
-        adoptsArchiveClock: Bool = false
+        mode: BackupImportMode
     ) -> Bool {
         let incomingModifiedAt = archived.lastModifiedAt ?? archived.dateAdded
         // A freshly-created placeholder's lastModifiedAt is "now" (restore time), which is
@@ -6865,7 +6872,16 @@ enum KudosBackupService {
             archived.lastPreservationAttemptAt
         )
         work.lastAvailabilityCheck = newest(work.lastAvailabilityCheck, archived.lastAvailabilityCheck)
+        return coverPinReconciled
+    }
 
+    private static func applyArchivedProgress(
+        _ archived: KudosBackupWork,
+        to work: SavedWork,
+        mode: BackupImportMode,
+        adoptsArchiveClock: Bool
+    ) {
+        let incomingModifiedAt = archived.lastModifiedAt ?? archived.dateAdded
         SyncMerge.applyProgress(
             SyncMerge.ProgressSnapshot(
                 lastSpineIndex: archived.lastSpineIndex,
@@ -6873,7 +6889,8 @@ enum KudosBackupService {
                 readiumLocator: archived.readiumLocator,
                 lastReadDate: archived.lastReadDate,
                 modifiedAt: archived.progressModifiedAt,
-                legacyReaderProgress: archived.legacyReaderProgress
+                legacyReaderProgress: archived.legacyReaderProgress,
+                epubDigest: archived.epubDigest
             ),
             to: work,
             // Replace is a snapshot: the archive's reading position wins even
@@ -6888,7 +6905,6 @@ enum KudosBackupService {
         work.lastModifiedAt = adoptsArchiveClock
             ? incomingModifiedAt
             : max(work.lastModifiedAt, incomingModifiedAt)
-        return coverPinReconciled
     }
 
     private static func shouldApplyIncomingCover(localJSON: String?, incomingJSON: String) -> Bool {

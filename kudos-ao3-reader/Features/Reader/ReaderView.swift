@@ -231,7 +231,9 @@ struct ReaderView: View {
                 flushProgress()
                 ReadingLogService.endSession(for: work, now: Date())
                 try? modelContext.save()
-                WorkLifecycle.freeEPUBIfFinished(work, in: modelContext)
+                if progressBridge.allowsWrite(to: work) {
+                    WorkLifecycle.freeEPUBIfFinished(work, in: modelContext)
+                }
                 // Breaks the controller ↔ view retain cycle (A7-F3) — safe if
                 // this instance reappears later, since `wireController()`
                 // re-populates every callback `teardown()` clears.
@@ -602,6 +604,7 @@ struct ReaderView: View {
     /// an ongoing read isn't deleted out from under the user. The EPUB itself is
     /// freed on `.onDisappear` (if unprotected), not while the page is on screen.
     private func autoFinishIfComplete() {
+        guard progressBridge.allowsWrite(to: work) else { return }
         guard work.isComplete, !work.isFinished else {
             if !work.isComplete, work.knownChapterCount == 0, work.postedChapterCount > 0 {
                 work.knownChapterCount = work.postedChapterCount
@@ -620,6 +623,7 @@ struct ReaderView: View {
         openError = nil
         let directory = Storage.readerDirectory(for: work.id)
         let fileURL = work.fileURL
+        progressBridge.bindEPUB(for: work)
         do {
             // Extracting + parsing the EPUB unzips the whole book to disk; run it off the
             // main actor so the loading skeleton stays live, then apply state on main.
@@ -644,7 +648,7 @@ struct ReaderView: View {
                 // until the reader actually moves.
                 progressBridge.seed(spine: currentIndex, fraction: work.lastScrollFraction)
             }
-            if work.modelContext != nil, !work.isPendingDeletion {
+            if work.modelContext != nil, !work.isPendingDeletion, progressBridge.allowsWrite(to: work) {
                 work.markProgressModified(Date())
                 try? modelContext.save()
             }
@@ -686,8 +690,12 @@ private extension ReaderView {
     }
 
     func persist(fraction: Double) {
-        work.lastSpineIndex = progressBridge.currentSpine ?? currentIndex
-        progressBridge.persist(fraction, to: work, resourceLengths: document?.spineEntryLengths ?? [])
+        progressBridge.persist(
+            fraction,
+            to: work,
+            resourceLengths: document?.spineEntryLengths ?? [],
+            fallbackSpine: currentIndex
+        )
     }
 
     /// Ordinary streamed update: writes only when the bridge's debounce allows,

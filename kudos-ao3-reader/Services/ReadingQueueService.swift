@@ -1361,6 +1361,9 @@ enum ReadingQueueService {
         let previousDigest = work.epubDigest
         let newDigest = Storage.fileDigest(at: destination) ?? ""
         work.epubDigest = newDigest
+        if previousDigest.isEmpty || newDigest.isEmpty || newDigest != previousDigest {
+            WorkEPUBWriteGuard.noteEPUBChanged(for: work.id)
+        }
         if !previousDigest.isEmpty && !newDigest.isEmpty && newDigest != previousDigest {
             work.chapterWordCountsJSON = ""
             work.wordUnitRaw = ""

@@ -248,4 +248,70 @@ struct ReadiumProgressPersistenceTests {
         }
         #expect(writes == [moved])
     }
+
+    // MARK: Per-work EPUB digest/version guard (T-613)
+
+    @Test func epubWriteGuardDropsStaleCopyWritesAndAllowsCurrentCopyWrites() {
+        let work = SavedWork(title: "WIP", author: "Writer")
+        work.epubDigest = "digest-v1"
+        let staleSession = WorkEPUBWriteGuard(for: work)
+        #expect(staleSession.allowsWrite(to: work))
+
+        // Digest change (Update Download / sync replacement) invalidates the open session.
+        work.epubDigest = "digest-v2"
+        #expect(!staleSession.allowsWrite(to: work))
+
+        // A session opened on the updated copy can write.
+        let currentSession = WorkEPUBWriteGuard(for: work)
+        #expect(currentSession.allowsWrite(to: work))
+
+        // An un-backfilled empty-digest row still writes after a digest backfill of the
+        // same file, and stops once `noteEPUBChanged` records a file replacement.
+        let legacyWork = SavedWork(title: "Legacy", author: "Writer")
+        #expect(legacyWork.epubDigest.isEmpty)
+        let legacySession = WorkEPUBWriteGuard(for: legacyWork)
+        legacyWork.epubDigest = "backfilled-same-file"
+        #expect(legacySession.allowsWrite(to: legacyWork))
+        WorkEPUBWriteGuard.noteEPUBChanged(for: legacyWork.id)
+        #expect(!legacySession.allowsWrite(to: legacyWork))
+        #expect(WorkEPUBWriteGuard(for: legacyWork).allowsWrite(to: legacyWork))
+    }
+
+    @Test func macReaderBridgeIgnoresStaleWriteAfterEPUBChangeAndWritesCurrentCopy() {
+        let lengthsOld: [Int?] = [1024, 1024]
+        let lengthsNew: [Int?] = [1024, 1024, 2048]
+        let work = SavedWork(title: "Mac WIP", author: "Writer")
+        work.epubDigest = "digest-v1"
+
+        let oldBridge = ReaderProgressBridge()
+        oldBridge.bindEPUB(for: work)
+        oldBridge.seed(spine: 1, fraction: 0.2)
+        #expect(oldBridge.persist(oldBridge.beginChapter(spine: 1), to: work, resourceLengths: lengthsOld))
+        oldBridge.recordProgress(0.6)
+        #expect(oldBridge.persist(0.6, to: work, resourceLengths: lengthsOld))
+        #expect(work.legacyReaderProgress == 0.8)
+
+        // Simulate Update Download landing a longer EPUB and recomputing the percent to 0.4.
+        work.epubDigest = "digest-v2"
+        work.legacyReaderProgress = 0.4
+        let updatedStamp = Date(timeIntervalSince1970: 5_000)
+        work.markProgressModified(updatedStamp)
+
+        oldBridge.recordProgress(0.9)
+        #expect(!oldBridge.persist(0.9, to: work, resourceLengths: lengthsOld, at: updatedStamp.addingTimeInterval(10)))
+        #expect(work.legacyReaderProgress == 0.4)
+        #expect(work.lastScrollFraction == 0.6)
+        #expect(work.progressModifiedAt == updatedStamp)
+
+        // A reader opened on the updated EPUB writes normally.
+        let newBridge = ReaderProgressBridge()
+        newBridge.bindEPUB(for: work)
+        newBridge.seed(spine: 1, fraction: 0.6)
+        #expect(newBridge.persist(newBridge.beginChapter(spine: 1), to: work, resourceLengths: lengthsNew))
+        newBridge.recordProgress(0.8)
+        #expect(newBridge.persist(0.8, to: work, resourceLengths: lengthsNew))
+        #expect(work.legacyReaderProgress == WorkReadingPosition.publicationProgress(
+            spineIndex: 1, chapterFraction: 0.8, resourceLengths: lengthsNew
+        ))
+    }
 }

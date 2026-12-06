@@ -756,6 +756,256 @@ struct PersistenceSyncTests {
         #expect(try targetContext.fetch(FetchDescriptor<SavedWork>()).isEmpty)
     }
 
+    // MARK: T-613 — progress ties across different EPUB digests
+
+    @Test func progressMergeTieAcrossDifferentEPUBDigestsKeepsLocalWhileSameDigestAndNewerRemoteApply() {
+        let tieDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let newerDate = tieDate.addingTimeInterval(30)
+        let localUpdatedLocator =
+            #"{"href":"OEBPS/ch1.xhtml","type":"application/xhtml+xml","locations":{"progression":0.4,"totalProgression":0.41}}"#
+        let remoteOldLocator =
+            #"{"href":"OEBPS/ch1.xhtml","type":"application/xhtml+xml","locations":{"progression":0.4,"totalProgression":0.58}}"#
+        let remoteNewerLocator =
+            #"{"href":"OEBPS/ch2.xhtml","type":"application/xhtml+xml","locations":{"progression":0.8,"totalProgression":0.72}}"#
+
+        // 1. Tie + different digests keeps local locator and Mac percent.
+        let tiedDifferent = SavedWork(title: "Updated Locally", author: "Writer")
+        tiedDifferent.epubDigest = "digest-new"
+        tiedDifferent.lastSpineIndex = 1
+        tiedDifferent.lastScrollFraction = 0.4
+        tiedDifferent.readiumLocator = localUpdatedLocator
+        tiedDifferent.legacyReaderProgress = 0.41
+        tiedDifferent.markProgressModified(tieDate)
+
+        SyncMerge.applyProgress(
+            SyncMerge.ProgressSnapshot(
+                lastSpineIndex: 3,
+                lastScrollFraction: 0.9,
+                readiumLocator: remoteOldLocator,
+                lastReadDate: tieDate,
+                modifiedAt: tieDate,
+                legacyReaderProgress: .some(0.58),
+                epubDigest: "digest-old"
+            ),
+            to: tiedDifferent
+        )
+        #expect(tiedDifferent.readiumLocator == localUpdatedLocator)
+        #expect(tiedDifferent.readiumProgress == 0.41)
+        #expect(tiedDifferent.legacyReaderProgress == 0.41)
+        #expect(tiedDifferent.lastSpineIndex == 1)
+        #expect(tiedDifferent.lastScrollFraction == 0.4)
+
+        // 2. Tie + same digest preserves existing tie behaviour (incoming applies).
+        let tiedSame = SavedWork(title: "Same Copy", author: "Writer")
+        tiedSame.epubDigest = "digest-same"
+        tiedSame.lastSpineIndex = 1
+        tiedSame.lastScrollFraction = 0.4
+        tiedSame.readiumLocator = localUpdatedLocator
+        tiedSame.legacyReaderProgress = 0.41
+        tiedSame.markProgressModified(tieDate)
+
+        SyncMerge.applyProgress(
+            SyncMerge.ProgressSnapshot(
+                lastSpineIndex: 3,
+                lastScrollFraction: 0.9,
+                readiumLocator: remoteOldLocator,
+                lastReadDate: tieDate,
+                modifiedAt: tieDate,
+                legacyReaderProgress: .some(0.58),
+                epubDigest: "digest-same"
+            ),
+            to: tiedSame
+        )
+        #expect(tiedSame.readiumLocator == remoteOldLocator)
+        #expect(tiedSame.readiumProgress == 0.58)
+        #expect(tiedSame.legacyReaderProgress == 0.58)
+        #expect(tiedSame.lastSpineIndex == 3)
+        #expect(tiedSame.lastScrollFraction == 0.9)
+
+        // 3. Newer remote still wins even when EPUB digests differ.
+        SyncMerge.applyProgress(
+            SyncMerge.ProgressSnapshot(
+                lastSpineIndex: 4,
+                lastScrollFraction: 0.8,
+                readiumLocator: remoteNewerLocator,
+                lastReadDate: newerDate,
+                modifiedAt: newerDate,
+                legacyReaderProgress: .some(nil),
+                epubDigest: "digest-old"
+            ),
+            to: tiedDifferent
+        )
+        #expect(tiedDifferent.readiumLocator == remoteNewerLocator)
+        #expect(tiedDifferent.readiumProgress == 0.72)
+        #expect(tiedDifferent.legacyReaderProgress == nil)
+        #expect(tiedDifferent.lastSpineIndex == 4)
+        #expect(tiedDifferent.lastScrollFraction == 0.8)
+
+        // 4. Tie + missing incoming digest (older build / Android) keeps existing tie behaviour.
+        let tiedMissingDigest = SavedWork(title: "Legacy Peer", author: "Writer")
+        tiedMissingDigest.epubDigest = "digest-new"
+        tiedMissingDigest.lastSpineIndex = 1
+        tiedMissingDigest.lastScrollFraction = 0.4
+        tiedMissingDigest.readiumLocator = localUpdatedLocator
+        tiedMissingDigest.legacyReaderProgress = 0.41
+        tiedMissingDigest.markProgressModified(tieDate)
+
+        SyncMerge.applyProgress(
+            SyncMerge.ProgressSnapshot(
+                lastSpineIndex: 3,
+                lastScrollFraction: 0.9,
+                readiumLocator: remoteOldLocator,
+                lastReadDate: tieDate,
+                modifiedAt: tieDate,
+                legacyReaderProgress: .some(0.58),
+                epubDigest: nil
+            ),
+            to: tiedMissingDigest
+        )
+        #expect(tiedMissingDigest.readiumLocator == remoteOldLocator)
+        #expect(tiedMissingDigest.readiumProgress == 0.58)
+        #expect(tiedMissingDigest.legacyReaderProgress == 0.58)
+    }
+
+    @Test func folderSyncTieAcrossDifferentEPUBDigestsKeepsUpdatedPercentAndConvergesPeer() async throws {
+        let restoreStorage = try CrossPlatformFixtureFields.isolateStorage()
+        defer { restoreStorage() }
+
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("T613SyncTie-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let oldEPUB = try EPUBBuilder.archive(
+            metadata: .init(title: "WIP Work", sourceURL: "https://archiveofourown.org/works/6130", identifier: "t613"),
+            chapters: [.init(title: "Chapter One", bodyXHTML: "<p>Short first chapter.</p>")],
+            modified: Date(timeIntervalSince1970: 0)
+        )
+        let newEPUBURL = try EPUBTests.sampleEPUB
+        let newEPUB = try Data(contentsOf: newEPUBURL)
+
+        let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: unpacked) }
+        let newLengths = try EPUBDocument.open(epubURL: newEPUBURL, into: unpacked).spineEntryLengths
+        let recomputedTotal = try #require(
+            WorkReadingPosition.publicationProgress(spineIndex: 0, chapterFraction: 0.4, resourceLengths: newLengths)
+        )
+        #expect(recomputedTotal != 0.58)
+
+        let sharedID = UUID()
+        let readAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let oldLocator =
+            #"{"href":"OEBPS/ch1.xhtml","locations":{"progression":0.4,"totalProgression":0.58},"type":"application/xhtml+xml"}"#
+
+        // Device B publishes the old EPUB and 58% at `readAt`.
+        let containerB = try container()
+        let contextB = containerB.mainContext
+        let defaultsB = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaultsB) }
+        let workB = SavedWork(id: sharedID, title: "WIP Work", author: "Writer",
+                              sourceURL: "https://archiveofourown.org/works/6130")
+        workB.ao3WorkID = 6_130
+        workB.chapters = "5/10"
+        workB.knownChapterCount = 5
+        contextB.insert(workB)
+        let stagedOldB = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).epub")
+        try oldEPUB.write(to: stagedOldB, options: .atomic)
+        try ReadingQueueService.replaceEPUB(for: workB, with: stagedOldB)
+        workB.hasEPUB = true
+        let oldDigest = workB.epubDigest
+        workB.lastScrollFraction = 0.4
+        workB.readiumLocator = oldLocator
+        workB.legacyReaderProgress = 0.58
+        workB.markProgressModified(readAt)
+        try contextB.save()
+        defer { try? FileManager.default.removeItem(at: workB.fileURL) }
+
+        try FolderSyncService.connect(to: folder, defaults: defaultsB)
+        _ = try await FolderSyncService.syncUp(in: contextB, defaults: defaultsB)
+
+        // Device A (own storage directory via a separate work asset identifier so
+        // two in-process stores do not share one disk path) starts from the same
+        // state, runs Update Download (recomputing at `readAt`), then syncs.
+        let containerA = try container()
+        let contextA = containerA.mainContext
+        let defaultsA = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaultsA) }
+        let workA = SavedWork(id: sharedID, title: "WIP Work", author: "Writer",
+                              sourceURL: "https://archiveofourown.org/works/6130")
+        workA.assetIdentifier = "\(UUID().uuidString).epub"
+        workA.ao3WorkID = 6_130
+        workA.chapters = "8/10"
+        workA.knownChapterCount = 5
+        contextA.insert(workA)
+        let stagedOldA = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).epub")
+        try oldEPUB.write(to: stagedOldA, options: .atomic)
+        try ReadingQueueService.replaceEPUB(for: workA, with: stagedOldA)
+        workA.hasEPUB = true
+        workA.lastScrollFraction = 0.4
+        workA.readiumLocator = oldLocator
+        workA.legacyReaderProgress = 0.58
+        workA.markProgressModified(readAt)
+        try contextA.save()
+        defer { try? FileManager.default.removeItem(at: workA.fileURL) }
+
+        let stagedUpdate = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).epub")
+        try newEPUB.write(to: stagedUpdate, options: .atomic)
+        try await WorkReaderPreparation.updateDownloadedEPUB(
+            for: workA,
+            in: contextA,
+            downloadEPUB: { _ in stagedUpdate }
+        )
+        let newDigest = workA.epubDigest
+        #expect(newDigest != oldDigest)
+        #expect(workA.progressModifiedAt == readAt)
+        #expect(workA.readiumProgress == recomputedTotal)
+        #expect(workA.legacyReaderProgress == recomputedTotal)
+
+        // A pulls B's manifest before pushing: tie + different digests must keep A's recomputed percent.
+        try FolderSyncService.connect(to: folder, defaults: defaultsA)
+        _ = try await FolderSyncService.syncNow(in: contextA, defaults: defaultsA)
+        #expect(workA.epubDigest == newDigest)
+        #expect(workA.readiumProgress == recomputedTotal)
+        #expect(workA.legacyReaderProgress == recomputedTotal)
+
+        // B now syncs down: B adopts the newer EPUB (`newDigest`), so digests match after
+        // asset replacement and B converges on the recomputed percent too.
+        _ = try await FolderSyncService.syncDown(in: contextB, defaults: defaultsB)
+        #expect(workB.epubDigest == newDigest)
+        #expect(workB.readiumProgress == recomputedTotal)
+        #expect(workB.legacyReaderProgress == recomputedTotal)
+
+        // A `.preserved` peer C keeping `oldDigest` at the same timestamp keeps its 58% locator.
+        let containerC = try container()
+        let contextC = containerC.mainContext
+        let defaultsC = try testDefaults()
+        defer { FolderSyncService.disconnect(defaults: defaultsC) }
+        let workC = SavedWork(id: sharedID, title: "WIP Work", author: "Writer",
+                              sourceURL: "https://archiveofourown.org/works/6130")
+        workC.assetIdentifier = "\(UUID().uuidString).epub"
+        workC.ao3WorkID = 6_130
+        contextC.insert(workC)
+        let stagedOldC = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).epub")
+        try oldEPUB.write(to: stagedOldC, options: .atomic)
+        try ReadingQueueService.replaceEPUB(for: workC, with: stagedOldC)
+        workC.hasEPUB = true
+        workC.epubPreservationStatus = .preserved
+        workC.lastScrollFraction = 0.4
+        workC.readiumLocator = oldLocator
+        workC.legacyReaderProgress = 0.58
+        workC.markProgressModified(readAt)
+        workC.lastModifiedAt = readAt
+        try contextC.save()
+        defer { try? FileManager.default.removeItem(at: workC.fileURL) }
+
+        try FolderSyncService.connect(to: folder, defaults: defaultsC)
+        _ = try await FolderSyncService.syncDown(in: contextC, defaults: defaultsC)
+        #expect(workC.epubDigest == oldDigest)
+        #expect(workC.readiumProgress == 0.58)
+        #expect(workC.legacyReaderProgress == 0.58)
+    }
+
     private func testDefaults() throws -> UserDefaults {
         let name = "PersistenceSyncTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
