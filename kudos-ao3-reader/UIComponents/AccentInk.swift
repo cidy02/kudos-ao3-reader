@@ -164,10 +164,13 @@ extension View {
     private func themeInk(primary: Color?, secondary: Color?, scheme: ColorScheme) -> some View {
         // Tertiary captions also use ink2: the board has two text tones, and
         // SwiftUI's automatic opacity would make those captions too faint.
-        foregroundStyle(
-            .primaryInk, SecondaryInkStyle(fallback: AnyShapeStyle(Color.secondary)),
-            SecondaryInkStyle(fallback: AnyShapeStyle(Color.primary.tertiary))
-        )
+        // Keep symbols monochrome by default: a multi-style foregroundStyle
+        // otherwise implies .palette and breaks UIKit bar and tab-bar tinting.
+        symbolRenderingMode(.monochrome)
+            .foregroundStyle(
+                .primaryInk, SecondaryInkStyle(fallback: AnyShapeStyle(Color.secondary)),
+                SecondaryInkStyle(fallback: AnyShapeStyle(Color.primary.tertiary))
+            )
             .environment(\.primaryInk, primary)
             .environment(\.secondaryInk, secondary)
             .environment(\.inkColorScheme, scheme)
