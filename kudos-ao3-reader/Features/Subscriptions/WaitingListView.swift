@@ -57,7 +57,7 @@ struct WaitingListView: View {
 
     /// The saved copy speaks for a row only when AO3 pinned the work: an author or
     /// series notification names a work from its body, which anyone can write.
-    private static func libraryID(_ update: SubscriptionUpdate) -> Int? {
+    static func libraryID(_ update: SubscriptionUpdate) -> Int? {
         update.pinsTheWork ? Int(exactly: update.workID) : nil
     }
 
@@ -69,20 +69,56 @@ struct WaitingListView: View {
         return !facts.rating.isEmpty && MatureContentRating.isAdult(facts.rating) ? facts.rating : nil
     }
 
-    /// Hide omits a first-look row whose saved copy is known to be adult.
-    private func shownBaselines(_ library: [Int: SubscriptionLibraryFacts]) -> [SubscriptionScanSnapshot] {
+    private static func baselinePrivacyRating(
+        _ snapshot: SubscriptionScanSnapshot,
+        library: SubscriptionLibraryFacts?,
+        adultRatingsByWork: [UInt64: String]
+    ) -> String? {
+        if let workID = UInt64(exactly: snapshot.workID), workID > 0, let adult = adultRatingsByWork[workID] {
+            return adult
+        }
+        return adultRating(library)
+    }
+
+    /// Hide omits a first-look row whose saved copy or any peer update is known to be adult.
+    private func shownBaselines(
+        _ library: [Int: SubscriptionLibraryFacts],
+        adultRatingsByWork: [UInt64: String]
+    ) -> [SubscriptionScanSnapshot] {
         baselines.filter {
-            !privacyGate.isHidden(remoteID: $0.workID, rating: Self.adultRating(library[$0.workID]),
-                                  enabled: hideMature, mode: matureMode)
+            let rating = Self.baselinePrivacyRating(
+                $0, library: library[$0.workID], adultRatingsByWork: adultRatingsByWork
+            )
+            return !privacyGate.isHidden(remoteID: $0.workID, rating: rating, enabled: hideMature, mode: matureMode)
         }
     }
 
-    private func shown(_ library: [Int: SubscriptionLibraryFacts]) -> [SubscriptionUpdate] {
-        updates.filter {
-            let rating = WaitingRow.privacyRating($0, library: Self.libraryID($0).flatMap { library[$0] })
-            return !privacyGate.isHidden(remoteID: Int(clamping: $0.workID), rating: rating, enabled: hideMature, mode: matureMode)
+    /// Filters `updates` for Hide mode using each row's rating, any non-tag sibling update's
+    /// adult rating for the same work, and the saved copy's rating. Returns the sorted rows
+    /// alongside the work-level adult map so `WaitingRow` applies the same rule in Blur mode.
+    static func visibleUpdates(
+        from updates: [SubscriptionUpdate],
+        library: [Int: SubscriptionLibraryFacts],
+        gate: PrivacyGate,
+        enabled: Bool,
+        mode: MaturePrivacyMode
+    ) -> (updates: [SubscriptionUpdate], adultRatingsByWork: [UInt64: String]) {
+        let adultRatings = WaitingRow.adultRatingsByWork(in: updates)
+        let shown = updates.filter { update in
+            let rating = WaitingRow.privacyRating(
+                update,
+                library: libraryID(update).flatMap { library[$0] },
+                adultRatingsByWork: adultRatings
+            )
+            return !gate.isHidden(
+                remoteID: Int(clamping: update.workID),
+                rating: rating,
+                enabled: enabled,
+                mode: mode
+            )
         }
         .sorted { $0.at > $1.at }
+        return (shown, adultRatings)
     }
 
     private func days(_ shown: [SubscriptionUpdate]) -> [Day] {
@@ -104,7 +140,11 @@ struct WaitingListView: View {
             libraryWorks,
             ids: Set(updates.compactMap(Self.libraryID) + baselines.map(\.workID))
         )
-        let shown = shown(library)
+        let visible = Self.visibleUpdates(
+            from: updates, library: library, gate: privacyGate, enabled: hideMature, mode: matureMode
+        )
+        let shown = visible.updates
+        let adultRatings = visible.adultRatingsByWork
         let mix = SubscriptionMix.counts(shown)
         // The scan's rows have no times; a followed tag's do, so they keep their days.
         let checked = scanStatus == nil ? [] : shown.filter { SubscriptionKind($0.source) != .tag }
@@ -134,7 +174,7 @@ struct WaitingListView: View {
                         SubscriptionSectionHeader(title: "Ready to read", count: checked.count)
                             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                             .listRowSeparator(.hidden)
-                        rows(checked, library: library)
+                        rows(checked, library: library, adultRatingsByWork: adultRatings)
                     }
                 }
                 ForEach(days(dated)) { day in
@@ -142,7 +182,7 @@ struct WaitingListView: View {
                             SubscriptionSectionHeader(title: Self.dayTitle(day.start), count: day.updates.count)
                                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                                 .listRowSeparator(.hidden)
-                            rows(day.updates, library: library)
+                            rows(day.updates, library: library, adultRatingsByWork: adultRatings)
                         }
                 }
                 if !baselines.isEmpty {
@@ -158,11 +198,14 @@ struct WaitingListView: View {
                                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
                                 .listRowSeparator(.hidden)
                         }
-                        ForEach(shownBaselines(library)) { snapshot in
+                        ForEach(shownBaselines(library, adultRatingsByWork: adultRatings)) { snapshot in
                             WaitingBaselineRow(snapshot: snapshot, library: library[snapshot.workID])
-                                // A scan snapshot carries no rating; only a saved copy's adult one counts.
+                                // A scan snapshot carries no rating; a saved copy or peer update's adult one counts.
                                 .concealedForPrivacy(privacyGate.isBlurred(
-                                    remoteID: snapshot.workID, rating: Self.adultRating(library[snapshot.workID]),
+                                    remoteID: snapshot.workID,
+                                    rating: Self.baselinePrivacyRating(
+                                        snapshot, library: library[snapshot.workID], adultRatingsByWork: adultRatings
+                                    ),
                                     enabled: hideMature, mode: matureMode
                                 )) {
                                     privacyGate.reveal(remoteID: snapshot.workID)
@@ -221,13 +264,18 @@ struct WaitingListView: View {
         }
     }
 
-    private func rows(_ updates: [SubscriptionUpdate], library: [Int: SubscriptionLibraryFacts]) -> some View {
+    private func rows(
+        _ updates: [SubscriptionUpdate],
+        library: [Int: SubscriptionLibraryFacts],
+        adultRatingsByWork: [UInt64: String]
+    ) -> some View {
         ForEach(Array(updates.enumerated()), id: \.element.id) { index, update in
             WaitingRow(
                 update: update,
                 position: index + 1,
                 showsPosition: showsPosition,
-                library: Self.libraryID(update).flatMap { library[$0] }
+                library: Self.libraryID(update).flatMap { library[$0] },
+                adultRatingsByWork: adultRatingsByWork
             )
             .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             .listRowSeparator(.hidden)
@@ -362,6 +410,8 @@ struct WaitingRow: View {
     /// The reader's own copy of this work, when there is one.
     var library: SubscriptionLibraryFacts?
     var opensSubscriptionsForUnroutableUpdates = false
+    /// Strictest known-adult rating per work across the surrounding update list.
+    var adultRatingsByWork: [UInt64: String] = [:]
 
     @Environment(PrivacyGate.self) private var privacyGate
     @Environment(ThemeManager.self) private var theme
@@ -371,30 +421,68 @@ struct WaitingRow: View {
 
     private var isConfirmed: Bool { update.certainty == .confirmed }
 
-    /// The rating privacy judges a row by: the saved copy's, when the row shows its
-    /// symbols, so a newer Explicit copy is not shown under an older General mail.
-    static func privacyRating(_ update: SubscriptionUpdate, library: SubscriptionLibraryFacts?) -> String? {
-        // An adult rating from either covers the row: a rating can rise after the copy
-        // was saved, or after the mail was sent. Only the update's own rating can clear
-        // it: a copy's older General must not uncover a newer Explicit (rows from before
-        // T-650, and pages with no rating, carry none; each rescan restamps the work's
-        // rows), so without one the row stays as undetermined as before.
+    /// Strictest known-adult rating per work across a list of updates, so an adult rating
+    /// on any non-tag update covers every row of that work. Tag rows stand for a batch and
+    /// never contribute; nil/blank ratings remain undetermined and are not recorded here.
+    static func adultRatingsByWork(in updates: [SubscriptionUpdate]) -> [UInt64: String] {
+        var ratings: [UInt64: String] = [:]
+        for update in updates {
+            if case .tag = update.source { continue }
+            guard update.workID > 0,
+                  let rating = update.rating,
+                  !PrivacyGate.isBlankRating(rating),
+                  MatureContentRating.isAdult(rating)
+            else { continue }
+            if let existing = ratings[update.workID],
+               adultSeverity(existing) >= adultSeverity(rating) {
+                continue
+            }
+            ratings[update.workID] = rating
+        }
+        return ratings
+    }
+
+    private static func adultSeverity(_ rating: String) -> Int {
+        switch rating.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased() {
+        case "explicit": 3
+        case "mature": 2
+        default: 1
+        }
+    }
+
+    /// The rating privacy judges a row by: an adult rating from any update of the same
+    /// work, this row itself, or the saved copy covers the row.
+    static func privacyRating(
+        _ update: SubscriptionUpdate,
+        library: SubscriptionLibraryFacts?,
+        adultRatingsByWork: [UInt64: String] = [:]
+    ) -> String? {
+        // An adult rating from this row, a sibling update of the same work, or the saved
+        // copy covers the row: a rating can rise after an earlier mail was sent or after
+        // the copy was saved. Only this row's own rating can clear it: a copy's or sibling's
+        // General must not uncover an unrated row (rows from before T-650, contested
+        // prefaces, and pages with no rating carry none), so without one the row stays
+        // undetermined (blurred).
         // Typed: with `first(where: isAdult)` (which takes an optional) the compiler keeps
         // the nils, and `isAdult(nil)` is true.
-        let ratings: [String] = [update.rating, WaitingListView.adultRating(library), library?.rating].compactMap { $0 }
-        let adult = ratings.first { MatureContentRating.isAdult($0) }
+        let peerAdult = update.workID > 0 ? adultRatingsByWork[update.workID] : nil
+        let ratings: [String] = [
+            peerAdult, update.rating, WaitingListView.adultRating(library), library?.rating
+        ].compactMap { $0 }
+        let adult = ratings.first { !PrivacyGate.isBlankRating($0) && MatureContentRating.isAdult($0) }
         return adult ?? update.rating
     }
 
     static func destination(
         for update: SubscriptionUpdate,
         library: SubscriptionLibraryFacts?,
+        adultRatingsByWork: [UInt64: String] = [:],
         gate: PrivacyGate,
         enabled: Bool,
         mode: MaturePrivacyMode
     ) -> Destination? {
         let remoteID = Int(clamping: update.workID)
-        let rating = privacyRating(update, library: library)
+        let rating = privacyRating(update, library: library, adultRatingsByWork: adultRatingsByWork)
         guard !gate.isBlurred(remoteID: remoteID, rating: rating, enabled: enabled, mode: mode),
               !gate.isHidden(remoteID: remoteID, rating: rating, enabled: enabled, mode: mode)
         else { return nil }
@@ -409,7 +497,7 @@ struct WaitingRow: View {
                 title: update.workTitle.isEmpty ? "Work #\(id)" : update.workTitle,
                 authors: update.author.isEmpty ? [] : [update.author]
             )
-            work.rating = update.rating ?? ""
+            work.rating = rating ?? ""
             return .work(work)
         case .series:
             guard let id = update.source.seriesID, id > 0,
@@ -659,14 +747,19 @@ struct WaitingRow: View {
 
     var body: some View {
         let remoteID = Int(clamping: update.workID)
-        let rating = Self.privacyRating(update, library: library)
+        let rating = Self.privacyRating(update, library: library, adultRatingsByWork: adultRatingsByWork)
         Group {
             if privacyGate.isHidden(remoteID: remoteID, rating: rating, enabled: hideMature, mode: matureMode) {
                 EmptyView()
             } else if privacyGate.isBlurred(remoteID: remoteID, rating: rating, enabled: hideMature, mode: matureMode) {
                 rowContent.concealedForPrivacy(true) { privacyGate.reveal(remoteID: remoteID) }
             } else if let destination = Self.destination(
-                for: update, library: library, gate: privacyGate, enabled: hideMature, mode: matureMode
+                for: update,
+                library: library,
+                adultRatingsByWork: adultRatingsByWork,
+                gate: privacyGate,
+                enabled: hideMature,
+                mode: matureMode
             ) {
                 switch destination {
                 case let .work(work): rowLink(to: work)
