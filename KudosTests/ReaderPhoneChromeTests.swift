@@ -4,6 +4,7 @@ import SwiftUI
 import Testing
 
 #if os(iOS)
+import ReadiumShared
 @testable import Kudos
 #endif
 
@@ -247,6 +248,117 @@ extension ReaderPhoneChromeTests {
             #expect(!hidden.accessibility.contains("Themes & Settings"))
             #expect(!hidden.accessibility.contains("Close reader"))
         }
+    }
+
+    /// T-640: `SweepSurface.visitAccessibility` skips nodes with `alpha == 0` or `accessibilityElementsHidden`,
+    /// which masked the fact that hidden reader bars stayed mounted in the UIKit/system accessibility tree
+    /// (`describe-ui`). Walking the raw tree without those skips fails if `ReaderChromeFadePresence` is removed
+    /// from `topBarLayer`, `phoneFanLayer`, or `bottomChromeLayer` (`positionCard` / `endOfWorkCard`).
+    @Test func hiddenReaderBarsLeaveTheUIKitAccessibilityTreeAfterFade() async throws {
+        try await Self.withHeldReader { host, book, _ in
+            guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
+            let href = try #require(AnyURL(string: "OEBPS/chapter1.xhtml"))
+            book.adoptChapterEndCorrectedLocator(
+                Locator(
+                    href: href, mediaType: .xhtml,
+                    locations: .init(progression: 0.5, totalProgression: 0.4, position: 2)
+                )
+            )
+            book.goToFirstChapterEndForDebug()
+            try #require(book.hasPresentedFirstPage && !book.isAtPublicationEnd)
+
+            book.setChromeHidden(false)
+            let shown = try await host.read(until: "More", alsoContaining: "Seek within chapter", attempts: 20)
+            let readingControls = [
+                "Close reader", "More", "Add bookmark", "Seek within chapter", "Read aloud"
+            ]
+            for control in readingControls {
+                #expect(
+                    shown.accessibility.contains(control),
+                    "Shown bars missing \(control) (chromeHidden=\(book.chromeHidden) firstPage=\(book.hasPresentedFirstPage) mounts=\(book.mountsPhoneTopActions))"
+                )
+            }
+            #expect(shown.accessibility.contains { $0.hasPrefix("Contents") })
+            let shownRaw = Self.rawAccessibilityStrings(in: host.window)
+            #expect(shownRaw.contains("Close reader") && shownRaw.contains("More"))
+            #expect(shownRaw.contains("Seek within chapter"))
+
+            // Hide bars and wait past the opacity fade + unmount grace for deferred unmount to complete.
+            book.setChromeHidden(true)
+            var hiddenRaw: Set<String> = []
+            for _ in 0 ..< 40 {
+                host.window.layoutIfNeeded()
+                hiddenRaw = Self.rawAccessibilityStrings(in: host.window)
+                let anyControlRemains = readingControls.contains { hiddenRaw.contains($0) }
+                    || hiddenRaw.contains { $0.hasPrefix("Contents") }
+                    || hiddenRaw.contains(ConcealedWorkSweepFixture.title)
+                if !anyControlRemains { break }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            for control in readingControls {
+                #expect(!hiddenRaw.contains(control), "Hidden reading bar leaked \(control) into raw AX tree")
+            }
+            #expect(!hiddenRaw.contains { $0.hasPrefix("Contents") }, "Hidden reading bar leaked Contents")
+            #expect(!hiddenRaw.contains(ConcealedWorkSweepFixture.title), "Hidden reading bar leaked work title")
+
+            // End-of-work card also unmounts when chrome hides.
+            book.goToPublicationEndForDebug()
+            let endShown = try await host.read(until: "Close reader", alsoContaining: "More", attempts: 20)
+            try #require(endShown.accessibility.contains("Close reader") && endShown.accessibility.contains("More"))
+            book.setChromeHidden(true)
+            var endHiddenRaw: Set<String> = []
+            for _ in 0 ..< 40 {
+                host.window.layoutIfNeeded()
+                endHiddenRaw = Self.rawAccessibilityStrings(in: host.window)
+                if !endHiddenRaw.contains("Close reader"), !endHiddenRaw.contains("More"),
+                   !endHiddenRaw.contains(ConcealedWorkSweepFixture.title) {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            #expect(!endHiddenRaw.contains("Close reader"))
+            #expect(!endHiddenRaw.contains("More"))
+            #expect(!endHiddenRaw.contains(ConcealedWorkSweepFixture.title))
+
+            // Showing bars again remounts and exposes the controls cleanly.
+            book.setChromeHidden(false)
+            let restored = try await host.read(until: "More", alsoContaining: "Close reader", attempts: 20)
+            #expect(restored.accessibility.contains("Close reader"))
+            #expect(restored.accessibility.contains("More"))
+        }
+    }
+
+    /// Walks UIKit's accessibility tree WITHOUT skipping `accessibilityElementsHidden` or `alpha == 0`,
+    /// matching what the system accessibility bridge (`describe-ui`) sees for still-mounted hidden views.
+    private static func rawAccessibilityStrings(in root: NSObject) -> Set<String> {
+        var result: Set<String> = []
+        var visited: Set<ObjectIdentifier> = []
+        func visit(_ object: NSObject) {
+            guard visited.insert(ObjectIdentifier(object)).inserted else { return }
+            let label = (object.responds(to: Selector(("accessibilityLabelBlock")))
+                ? object.accessibilityLabelBlock?() : nil) ?? object.accessibilityLabel
+            let attributed = (object.responds(to: Selector(("accessibilityAttributedLabelBlock")))
+                ? object.accessibilityAttributedLabelBlock?() : nil) ?? object.accessibilityAttributedLabel
+            if let label, !label.isEmpty { result.insert(label) }
+            if let text = attributed?.string, !text.isEmpty { result.insert(text) }
+
+            let elements: [Any] = (object.responds(to: Selector(("accessibilityElementsBlock")))
+                ? object.accessibilityElementsBlock?() : nil) ?? object.accessibilityElements ?? []
+            var children: [NSObject] = elements.compactMap { $0 as? NSObject }
+            if children.isEmpty {
+                let count = object.accessibilityElementCount()
+                if count > 0, count != NSNotFound {
+                    children = (0 ..< count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
+                }
+            }
+            if let view = object as? UIView {
+                // Include subviews too so platform views hosting SwiftUI controls are always traversed.
+                children.append(contentsOf: view.subviews)
+            }
+            for child in children { visit(child) }
+        }
+        visit(root)
+        return result
     }
 
     /// T-645 (owner 2026-12-05, "still not fan menu"): More opens the custom fan, its pills and round
