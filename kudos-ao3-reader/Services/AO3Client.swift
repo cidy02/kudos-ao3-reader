@@ -2103,6 +2103,16 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// Live tag search via AO3's autocomplete endpoints (returns canonical tag
     /// names for the given kind). Used by the filter tag pickers.
     ///
+    /// When `fandoms` is non-empty and `kind` is `.character` or `.relationship`,
+    /// queries AO3's fandom-scoped endpoints (`character_in_fandom` /
+    /// `relationship_in_fandom`, otwcode/otwarchive@212662125ae5d7e67b2c3e32f8c592848b54c740
+    /// `config/routes.rb`, `app/controllers/autocomplete_controller.rb`,
+    /// `app/models/tag.rb` `Tag.autocomplete_fandom_lookup`), falling back to the
+    /// unscoped `/autocomplete/<kind>` endpoint when no fandom is chosen or for
+    /// kinds without a fandom-scoped route. Both shapes return the same
+    /// `[{"id": name, "name": name}]` JSON and run through `fetchData(from:)`
+    /// (allow-listed, coalesced, and paced).
+    ///
     /// This is what keeps tag *case* correct, and the case matters more than it
     /// looks: otwarchive resolves a tag name in the DB case-insensitively but
     /// computes its "missing" set with a case-*sensitive* array difference, so a
@@ -2110,24 +2120,82 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// filters instead of one (see `AO3SearchFilters.excludedTagNames`). Because
     /// every tag in the filter panel arrives from here — `TagSelectField` offers
     /// no free-text entry — the app never sends a name AO3 did not spell itself.
-    func autocompleteTags(kind: AO3TagKind, term: String) async throws -> [String] {
-        guard let url = Self.autocompleteURL(kind: kind, term: term) else { return [] }
+    func autocompleteTags(
+        kind: AO3TagKind,
+        term: String,
+        fandoms: [String] = []
+    ) async throws -> [String] {
+        guard let url = Self.autocompleteURL(kind: kind, term: term, fandoms: fandoms) else { return [] }
         return try Self.parseAutocomplete(try await fetchData(from: url))
     }
 
-    /// Pure (unit-tested): AO3's autocomplete URL for a tag kind. The five path
-    /// segments are load-bearing constants — a wrong one 404s into an empty
+    /// Pure (unit-tested): AO3's autocomplete URL for a tag kind, optionally scoped
+    /// to chosen fandoms for characters and relationships.
+    ///
+    /// Ground truth (otwcode/otwarchive@212662125ae5d7e67b2c3e32f8c592848b54c740):
+    /// - `config/routes.rb` exposes `/autocomplete/character_in_fandom` and
+    ///   `/autocomplete/relationship_in_fandom` alongside the unscoped routes
+    ///   (`/autocomplete/tag` also accepts `?type=<kind>`, aliased by the
+    ///   per-kind routes).
+    /// - `app/models/tag.rb` (`Tag.autocomplete_fandom_lookup`) and
+    ///   `lib/autocomplete_source.rb` (`Tag.get_search_terms`) accept `fandom` as a
+    ///   comma-separated string (or array), splitting on `,` and trimming/downcasing
+    ///   each name (commas are disallowed in AO3 tag names by `Tag` validation).
+    ///
+    /// The path segments are load-bearing constants — a wrong one 404s into an empty
     /// suggestion list, which reads as "AO3 has no such tag" rather than as an
-    /// error. Verified live 2026-08-06. nil for a blank term, so no request is made.
-    static func autocompleteURL(kind: AO3TagKind, term: String) -> URL? {
+    /// error. nil for a blank term, so no request is made.
+    static func autocompleteURL(
+        kind: AO3TagKind,
+        term: String,
+        fandoms: [String] = []
+    ) -> URL? {
         let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+
+        let scopedFandoms = Self.normalizedAutocompleteFandoms(fandoms)
+        let scopedPath: String? = if !scopedFandoms.isEmpty {
+            switch kind {
+            case .character: "character_in_fandom"
+            case .relationship: "relationship_in_fandom"
+            case .fandom, .freeform, .tag: nil
+            }
+        } else {
+            nil
+        }
+
         // Host spelled out, like `searchURL` and `commentsPageURL` — the instance
         // `base` isn't reachable from a static, and these builders are static so
         // they stay testable without a client.
-        var components = URLComponents(string: "https://archiveofourown.org/autocomplete/\(kind.rawValue)")
-        components?.queryItems = [URLQueryItem(name: "term", value: trimmed)]
+        let path = scopedPath ?? kind.rawValue
+        var components = URLComponents(string: "https://archiveofourown.org/autocomplete/\(path)")
+        var items = [URLQueryItem(name: "term", value: trimmed)]
+        if scopedPath != nil {
+            items.append(URLQueryItem(name: "fandom", value: scopedFandoms.joined(separator: ",")))
+        }
+        components?.queryItems = items
+        // URLComponents leaves `+` unencoded in query values, but Rack/Rails decodes
+        // `+` as space under x-www-form-urlencoded. Percent-encoding it preserves
+        // literal `+` in fandom or tag names.
+        if let encoded = components?.percentEncodedQuery {
+            components?.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%2B")
+        }
         return components?.url
+    }
+
+    private static func normalizedAutocompleteFandoms(_ fandoms: [String]) -> [String] {
+        var seen = Set<String>()
+        var normalized: [String] = []
+        for raw in fandoms {
+            for part in raw.split(separator: ",") {
+                let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                if seen.insert(trimmed.lowercased()).inserted {
+                    normalized.append(trimmed)
+                }
+            }
+        }
+        return normalized
     }
 
     /// Pure (unit-tested): AO3 answers with `[{"id": …, "name": …}]` where both

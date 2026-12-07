@@ -185,6 +185,86 @@ enum TagPickerCopy {
     }
 }
 
+/// Drives `TagPickerView`'s live AO3 autocomplete with a 2-character floor,
+/// ≥ 300 ms debounce, and cancellation of any superseded request when the query
+/// changes or the picker closes. Injectable `sleep` and `fetch` seams keep the
+/// production path directly testable without real sleeps or live AO3 traffic.
+@MainActor
+@Observable
+final class TagPickerAutocompleteController {
+    static let minimumTermLength = 2
+    static let debounceDuration: Duration = .milliseconds(300)
+
+    private(set) var results: [String] = []
+    private(set) var isSearching = false
+
+    private var activeTask: Task<Void, Never>?
+    private var generation: UInt64 = 0
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private let fetch: @Sendable (AO3TagKind, String, [String]) async throws -> [String]
+
+    init(
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        fetch: @escaping @Sendable (AO3TagKind, String, [String]) async throws -> [String] = { kind, term, fandoms in
+            try await AO3Client.shared.autocompleteTags(kind: kind, term: term, fandoms: fandoms)
+        }
+    ) {
+        self.sleep = sleep
+        self.fetch = fetch
+    }
+
+    static func eligibleTerm(for query: String) -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= minimumTermLength else { return nil }
+        return trimmed
+    }
+
+    func update(query: String, kind: AO3TagKind, fandoms: [String]) {
+        activeTask?.cancel()
+        activeTask = nil
+        generation &+= 1
+        let requestGeneration = generation
+
+        guard let term = Self.eligibleTerm(for: query) else {
+            results = []
+            isSearching = false
+            return
+        }
+
+        isSearching = true
+        let sleep = self.sleep
+        let fetch = self.fetch
+        activeTask = Task { [weak self] in
+            do {
+                try await sleep(Self.debounceDuration)
+                try Task.checkCancellation()
+                let found = try await fetch(kind, term, fandoms)
+                guard !Task.isCancelled, let self, self.generation == requestGeneration else { return }
+                self.results = found
+                self.isSearching = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self, self.generation == requestGeneration else { return }
+                self.results = []
+                self.isSearching = false
+            }
+        }
+    }
+
+    func cancel() {
+        activeTask?.cancel()
+        activeTask = nil
+        generation &+= 1
+        isSearching = false
+    }
+
+    /// Awaits the currently scheduled search task (used by tests to avoid sleeps).
+    func waitForIdle() async {
+        await activeTask?.value
+    }
+}
+
 /// A searchable tag picker backed by AO3 autocomplete. Repeated taps cycle a
 /// result through include, exclude, and clear states.
 struct TagPickerView: View {
@@ -192,14 +272,14 @@ struct TagPickerView: View {
     let kind: AO3TagKind
     @Binding var included: Set<String>
     @Binding var excluded: Set<String>
-    /// Included fandoms used to seed the default list with popular tags.
+    /// Included fandoms used to seed the default list with popular tags and
+    /// scope Character / Relationship autocomplete.
     var fandomContext: [String] = []
     @Environment(\.dismiss) private var dismiss
     @Environment(ThemeManager.self) private var theme
 
     @State private var query = ""
-    @State private var results: [String] = []
-    @State private var isSearching = false
+    @State private var autocomplete = TagPickerAutocompleteController()
     @State private var popular: [String] = []
     @State private var loadingPopular = false
 
@@ -207,8 +287,12 @@ struct TagPickerView: View {
         kind != .fandom && !fandomContext.isEmpty
     }
 
-    private var isSearchEmpty: Bool {
-        query.trimmingCharacters(in: .whitespaces).isEmpty
+    private var activeTerm: String? {
+        TagPickerAutocompleteController.eligibleTerm(for: query)
+    }
+
+    private var isSearchInactive: Bool {
+        activeTerm == nil
     }
 
     private var sortedIncluded: [String] {
@@ -262,7 +346,7 @@ struct TagPickerView: View {
                         }
                     }
 
-                    if isSearchEmpty, hasFandomContext {
+                    if isSearchInactive, hasFandomContext {
                         Section {
                             if loadingPopular {
                                 loadingRow("Loading…")
@@ -276,18 +360,18 @@ struct TagPickerView: View {
                         }
                     } else {
                         Section {
-                            if isSearching {
+                            if autocomplete.isSearching {
                                 loadingRow("Searching…")
-                            } else if isSearchEmpty {
+                            } else if isSearchInactive {
                                 emptyQueryPrompt
-                            } else if results.isEmpty {
+                            } else if autocomplete.results.isEmpty {
                                 Text(TagPickerCopy.noResultsText(query: query))
                                     .foregroundStyle(.secondaryInk)
                             } else {
-                                tagRows(results)
+                                tagRows(autocomplete.results)
                             }
                         } header: {
-                            sectionHeader(TagPickerCopy.resultsSectionHeader(query: query))
+                            sectionHeader(TagPickerCopy.resultsSectionHeader(query: activeTerm ?? ""))
                         }
                     }
                 }
@@ -316,7 +400,13 @@ struct TagPickerView: View {
                     }
                 }
                 .task { await loadPopular() }
-                .task(id: query) { await runSearch() }
+                .onChange(of: query) { _, newQuery in
+                    autocomplete.update(query: newQuery, kind: kind, fandoms: fandomContext)
+                }
+                .onChange(of: fandomContext) { _, newFandoms in
+                    autocomplete.update(query: query, kind: kind, fandoms: newFandoms)
+                }
+                .onDisappear { autocomplete.cancel() }
         }
         #if os(iOS)
         .presentationDetents([.large])
@@ -441,22 +531,6 @@ struct TagPickerView: View {
         loadingPopular = true
         popular = await (try? AO3Client.shared.popularTags(forFandom: fandom, kind: kind)) ?? []
         loadingPopular = false
-    }
-
-    private func runSearch() async {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { results = []; isSearching = false; return }
-        isSearching = true
-        // Debounce: `.task(id:)` cancels the prior run when the query changes again.
-        try? await Task.sleep(for: .milliseconds(300))
-        if Task.isCancelled { return }
-        do {
-            let found = try await AO3Client.shared.autocompleteTags(kind: kind, term: term)
-            if !Task.isCancelled { results = found }
-        } catch {
-            if !Task.isCancelled { results = [] }
-        }
-        if !Task.isCancelled { isSearching = false }
     }
 }
 
