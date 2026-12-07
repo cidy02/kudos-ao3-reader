@@ -631,70 +631,43 @@ actor AO3AuthorPageCache {
         let authenticationScope: String
     }
 
-    private struct Entry {
-        let html: String
-        let expiresAt: Date
-        let staleUntil: Date
-    }
-
     static let shared = AO3AuthorPageCache()
-    private let ttl: TimeInterval
-    private let staleTTL: TimeInterval
-    private let maxEntries: Int
-    private var entries: [Key: Entry] = [:]
+    private var entries: ScopedTTLCache<URL, String>
 
     init(
         ttl: TimeInterval = 5 * 60,
         staleTTL: TimeInterval = 24 * 60 * 60,
         maxEntries: Int = 128
     ) {
-        self.ttl = ttl
-        self.staleTTL = max(ttl, staleTTL)
-        self.maxEntries = max(1, maxEntries)
-    }
-
-    func value(for key: Key, now: Date = Date()) -> String? {
-        guard let entry = entries[key] else { return nil }
-        if entry.staleUntil <= now {
-            entries.removeValue(forKey: key)
-            return nil
-        }
-        guard entry.expiresAt > now else { return nil }
-        return entry.html
-    }
-
-    func staleValue(for key: Key, now: Date = Date()) -> String? {
-        guard let entry = entries[key] else { return nil }
-        guard entry.staleUntil > now else {
-            entries.removeValue(forKey: key)
-            return nil
-        }
-        return entry.html
-    }
-
-    func insert(_ html: String, for key: Key, now: Date = Date()) {
-        entries = entries.filter { $0.value.staleUntil > now }
-        if entries[key] == nil, entries.count >= maxEntries,
-           let oldest = entries.min(by: { $0.value.staleUntil < $1.value.staleUntil })?.key {
-            entries.removeValue(forKey: oldest)
-        }
-        entries[key] = Entry(
-            html: html,
-            expiresAt: now.addingTimeInterval(ttl),
-            staleUntil: now.addingTimeInterval(staleTTL)
+        entries = ScopedTTLCache(
+            ttl: ttl,
+            staleWindow: staleTTL,
+            maxEntries: maxEntries
         )
     }
 
+    func value(for key: Key, now: Date = Date()) -> String? {
+        entries.fresh(key.url, scope: key.authenticationScope, now: now)
+    }
+
+    func staleValue(for key: Key, now: Date = Date()) -> String? {
+        entries.stale(key.url, scope: key.authenticationScope, now: now)
+    }
+
+    func insert(_ html: String, for key: Key, now: Date = Date()) {
+        entries.insert(html, for: key.url, scope: key.authenticationScope, now: now)
+    }
+
     func removeValue(for key: Key) {
-        entries.removeValue(forKey: key)
+        entries.removeValue(for: key.url, scope: key.authenticationScope)
     }
 
     /// Removes every query/page variant for one auth-scoped endpoint path. Inbox
     /// writes change totals and row state across filters, so invalidating only the
     /// currently visible URL can resurrect stale notifications on navigation.
     func removePages(path: String, authenticationScope: String) {
-        entries = entries.filter { key, _ in
-            key.authenticationScope != authenticationScope || key.url.path != path
+        entries.removeAll { url, scope in
+            scope == authenticationScope && url.path == path
         }
     }
 
@@ -704,11 +677,11 @@ actor AO3AuthorPageCache {
     func removeSeries(id: Int, creator: String?) {
         let seriesPath = "/series/\(id)"
         let listPrefix = creator.map { "/users/\($0.lowercased())/" }
-        entries = entries.filter { key, _ in
-            let path = key.url.path.lowercased()
-            if path == seriesPath { return false }
-            if let listPrefix, path.hasPrefix(listPrefix), path.hasSuffix("/series") { return false }
-            return true
+        entries.removeAll { url, _ in
+            let path = url.path.lowercased()
+            if path == seriesPath { return true }
+            if let listPrefix, path.hasPrefix(listPrefix), path.hasSuffix("/series") { return true }
+            return false
         }
     }
 
@@ -718,20 +691,19 @@ actor AO3AuthorPageCache {
     func removeAuthorPages(username: String) {
         let prefix = "/users/\(username.lowercased())/"
         let dashboard = "/users/\(username.lowercased())"
-        entries = entries.filter { key, _ in
-            let path = key.url.path.lowercased()
-            return !(path.hasPrefix(prefix) || path == dashboard)
+        entries.removeAll { url, _ in
+            let path = url.path.lowercased()
+            return path.hasPrefix(prefix) || path == dashboard
         }
     }
 
     func removeAuthorDashboards(username: String, authenticationScope: String) {
-        entries = entries.filter { key, _ in
-            guard key.authenticationScope == authenticationScope,
-                  let route = AO3AuthorRoute(url: key.url),
-                  route.username.localizedCaseInsensitiveCompare(username) == .orderedSame,
-                  key.url.path == route.dashboardURL.path
-            else { return true }
-            return false
+        entries.removeAll { url, scope in
+            guard scope == authenticationScope,
+                  let route = AO3AuthorRoute(url: url),
+                  route.username.localizedCaseInsensitiveCompare(username) == .orderedSame
+            else { return false }
+            return url.path == route.dashboardURL.path
         }
     }
 }
