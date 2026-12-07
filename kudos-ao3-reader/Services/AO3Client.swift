@@ -223,6 +223,12 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// backoff or status-page polling until maintenance windows prove to need it.
     static let maintenanceHold: TimeInterval = 60
     private let minRequestInterval: TimeInterval = 0.6
+    /// Rolling budget on top of the 0.6 s gap (arch review #3): at most 40 request starts in any 60 s,
+    /// i.e. ≤ 200 per 300 s, under otwarchive's default rack_attack throttle of 300 per 300 s per IP
+    /// (otwarchive@212662125 config/config.yml RATE_LIMIT_NUMBER/RATE_LIMIT_PERIOD, config/initializers/rack_attack.rb).
+    static let requestBudgetLimit = 40
+    static let requestBudgetWindow: TimeInterval = 60
+    private var recentRequestStarts: [Date] = []
 
     func pace() async throws {
         // Before the claim: a cancelled caller must not book a slot it will never
@@ -230,13 +236,26 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         try Task.checkCancellation()
         // Before the slot claim too: a held request books no pacer time.
         try throwIfHeldForMaintenance()
-        let step = Self.paceStep(now: Date(), nextAllowed: nextAllowedRequestAt, minInterval: minRequestInterval)
-        nextAllowedRequestAt = step.nextAllowed
-        if step.wait > 5 {
-            Log.network.notice("Pacer backlog: waiting \(step.wait, privacy: .public)s")
+        let now = Date()
+        let step = Self.paceStep(now: now, nextAllowed: nextAllowedRequestAt, minInterval: minRequestInterval)
+        let plannedStart = now.addingTimeInterval(max(0, step.wait))
+        let budget = Self.budgetedStart(
+            plannedStart: plannedStart,
+            recentStarts: recentRequestStarts,
+            limit: Self.requestBudgetLimit,
+            window: Self.requestBudgetWindow
+        )
+        recentRequestStarts = budget.keep
+        // `step.nextAllowed` is plannedStart + gap; the budget can only move the start later.
+        nextAllowedRequestAt = budget.start.addingTimeInterval(minRequestInterval)
+        let wait = budget.start.timeIntervalSince(now)
+        if budget.start > plannedStart {
+            Log.network.notice("Pacer budget: \(Self.requestBudgetLimit, privacy: .public) starts in \(Int(Self.requestBudgetWindow), privacy: .public)s reached, waiting \(wait, privacy: .public)s")
+        } else if wait > 5 {
+            Log.network.notice("Pacer backlog: waiting \(wait, privacy: .public)s")
         }
-        if step.wait > 0 {
-            try await paceSleep(step.wait)
+        if wait > 0 {
+            try await paceSleep(wait)
             // A request that waited here must not go out after another one met
             // the maintenance page meanwhile.
             try throwIfHeldForMaintenance()
