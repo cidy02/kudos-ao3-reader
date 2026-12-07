@@ -23,7 +23,10 @@ extension AO3AuthService {
             throw AO3WorkWriteError.notSignedIn
         }
         let html = try await writingRequestHTML(at: url, using: client)
-        return try AO3Client.parseCoCreatorRequests(from: html, page: max(page, 1))
+        let pageNumber = max(page, 1)
+        return try await AO3Client.parseOffMainActor(label: "AO3WritingRequestActions.parseCoCreatorRequests") {
+            try AO3Client.parseCoCreatorRequests(from: html, page: pageNumber)
+        }
     }
 
     /// Accepts or declines (AO3 "Reject") selected co-creator requests via
@@ -48,7 +51,12 @@ extension AO3AuthService {
         let generation = sessionGeneration
         let html = try await writingRequestHTML(at: pageURL, using: client)
         try requireSessionGeneration(generation)
-        let parsed = try AO3Client.parseCoCreatorRequests(from: html, page: pageNumber)
+        let parsed = try await AO3Client.parseOffMainActor(
+            label: "AO3WritingRequestActions.parseCoCreatorRequests"
+        ) {
+            try AO3Client.parseCoCreatorRequests(from: html, page: pageNumber)
+        }
+        try requireSessionGeneration(generation)
         let token = parsed.csrfToken
         guard !token.isEmpty else { throw AO3WorkWriteError.noCSRFToken }
         let actionURL = parsed.actionURL ?? pageURL
@@ -93,7 +101,9 @@ extension AO3AuthService {
             throw AO3WorkWriteError.notSignedIn
         }
         let html = try await writingRequestHTML(at: url, using: client)
-        return try AO3Client.parseGiftsPage(from: html, refused: refused, page: pageNumber)
+        return try await AO3Client.parseOffMainActor(label: "AO3WritingRequestActions.parseGiftsPage") {
+            try AO3Client.parseGiftsPage(from: html, refused: refused, page: pageNumber)
+        }
     }
 
     /// Refuses (`refused: true`) or accepts (`refused: false`) a gift via
@@ -123,9 +133,12 @@ extension AO3AuthService {
         let generation = sessionGeneration
         let html = try await writingRequestHTML(at: listURL, using: client)
         try requireSessionGeneration(generation)
-        let currentPage = try AO3Client.parseGiftsPage(
-            from: html, refused: sourceIsRefused, page: pageNumber
-        )
+        let currentPage = try await AO3Client.parseOffMainActor(label: "AO3WritingRequestActions.parseGiftsPage") {
+            try AO3Client.parseGiftsPage(
+                from: html, refused: sourceIsRefused, page: pageNumber
+            )
+        }
+        try requireSessionGeneration(generation)
         guard let row = currentPage.gifts.first(where: { $0.giftID == giftID && $0.workID == workID }),
               row.isRefused != refused
         else {
@@ -163,7 +176,9 @@ extension AO3AuthService {
             throw AO3WorkWriteError.notSignedIn
         }
         let html = try await writingRequestHTML(at: url, using: client)
-        return try AO3Client.parseRelatedWorks(from: html)
+        return try await AO3Client.parseOffMainActor(label: "AO3WritingRequestActions.parseRelatedWorks") {
+            try AO3Client.parseRelatedWorks(from: html)
+        }
     }
 
     /// Approves (`approved: true`) or removes (`approved: false`) a reciprocal
@@ -182,7 +197,10 @@ extension AO3AuthService {
         let generation = sessionGeneration
         let html = try await writingRequestHTML(at: showURL, using: client)
         try requireSessionGeneration(generation)
-        let show = try AO3Client.parseRelatedWorkShow(from: html)
+        let show = try await AO3Client.parseOffMainActor(label: "AO3WritingRequestActions.parseRelatedWorkShow") {
+            try AO3Client.parseRelatedWorkShow(from: html)
+        }
+        try requireSessionGeneration(generation)
         let expectedMode: AO3RelatedWorkShowMode = approved ? .approve : .remove
         guard show.mode == expectedMode else {
             throw AO3WorkWriteError.stateChanged
@@ -251,11 +269,17 @@ extension AO3AuthService {
         if AO3Client.writingRequestNotice(in: body) != nil || (300 ... 399).contains(status) {
             return
         }
-        if (200 ... 299).contains(status),
-           let refreshed = try? AO3Client.parseRelatedWorks(from: body) {
-            let stillPresent = refreshed.translationsByMe.contains { $0.id == id }
-                || refreshed.thatInspiredMe.contains { $0.id == id }
-            if !stillPresent { return }
+        if (200 ... 299).contains(status) {
+            let refreshed = try? await AO3Client.parseOffMainActor(
+                label: "AO3WritingRequestActions.parseRelatedWorks"
+            ) {
+                try AO3Client.parseRelatedWorks(from: body)
+            }
+            if let refreshed {
+                let stillPresent = refreshed.translationsByMe.contains { $0.id == id }
+                    || refreshed.thatInspiredMe.contains { $0.id == id }
+                if !stillPresent { return }
+            }
         }
         if (200 ... 299).contains(status) {
             throw AO3WorkWriteError.unconfirmed
@@ -277,7 +301,9 @@ extension AO3AuthService {
             throw AO3WorkWriteError.rejected("Select at least one work.")
         }
         let html = try await writingRequestHTML(at: url, using: client)
-        return try AO3Client.parseOrphanForm(from: html, target: target)
+        return try await AO3Client.parseOffMainActor(label: "AO3WritingRequestActions.parseOrphanForm") {
+            try AO3Client.parseOrphanForm(from: html, target: target)
+        }
     }
 
     /// Enumerates every work in `seriesID` for Orphan's "Keep a copy" step.
@@ -308,8 +334,14 @@ extension AO3AuthService {
             using: client
         )
         try requireSessionGeneration(generation)
-        let manageRows = try AO3Client.parseSeriesManagePage(from: manageHTML)
-            .sorted { $0.position < $1.position }
+        let manageRows = try await AO3Client.parseOffMainActor(
+            label: "AO3WritingRequestActions.parseSeriesManagePage"
+        ) {
+            try AO3Client.parseSeriesManagePage(from: manageHTML)
+                .sorted { $0.position < $1.position }
+        }
+        try Task.checkCancellation()
+        try requireSessionGeneration(generation)
         if let draft = manageRows.first(where: \.isDraft) {
             throw AO3OrphanCopyError.draftWorkCannotBeDownloaded(title: draft.title)
         }
@@ -322,7 +354,14 @@ extension AO3AuthService {
                 try Task.checkCancellation()
                 let html = try await writingRequestHTML(at: pageURL, using: client)
                 try requireSessionGeneration(generation)
-                let parsed = try AO3Client.parseSearchPage(html, page: page)
+                let currentPage = page
+                let parsed = try await AO3Client.parseOffMainActor(
+                    label: "AO3WritingRequestActions.parseSearchPage"
+                ) {
+                    try AO3Client.parseSearchPage(html, page: currentPage)
+                }
+                try Task.checkCancellation()
+                try requireSessionGeneration(generation)
                 postedWorks.append(contentsOf: parsed.works)
                 if parsed.works.isEmpty || page >= parsed.totalPages { break }
                 page += 1
@@ -560,7 +599,9 @@ extension AO3AuthService {
     ) async throws -> AO3ImportForm {
         _ = try requireWritingRequestUser()
         let html = try await writingRequestHTML(at: AO3Client.importWorkFormURL(), using: client)
-        return try AO3Client.parseImportForm(from: html)
+        return try await AO3Client.parseOffMainActor(label: "AO3WritingRequestActions.parseImportForm") {
+            try AO3Client.parseImportForm(from: html)
+        }
     }
 
     /// Submits `POST /works/import` (`WorksController#import`, otwarchive
@@ -582,7 +623,9 @@ extension AO3AuthService {
         )
         let (status, body, finalURL) = try await submitWriteWithURL(request, using: client)
         await AO3AuthorPageCache.shared.removeAuthorPages(username: username)
-        return try AO3Client.parseImportResult(status: status, body: body, finalURL: finalURL)
+        return try await AO3Client.parseOffMainActor(label: "AO3WritingRequestActions.parseImportResult") {
+            try AO3Client.parseImportResult(status: status, body: body, finalURL: finalURL)
+        }
     }
 
     // MARK: - Internals
@@ -600,8 +643,13 @@ extension AO3AuthService {
         // Public pages (`/users/:login/gifts`, `/users/:login/related_works`,
         // `/series/:id`) answer 200 logged-out HTML instead of redirecting to
         // `/users/login` when a session expires.
-        if LiveAO3SessionValidator.looksLikeAO3Page(html: html),
-           !LiveAO3SessionValidator.isLoggedIn(html: html) {
+        let expired = await AO3Client.parseOffMainActor(
+            label: "AO3WritingRequestActions.checkSessionHTML"
+        ) {
+            LiveAO3SessionValidator.looksLikeAO3Page(html: html)
+                && !LiveAO3SessionValidator.isLoggedIn(html: html)
+        }
+        if expired {
             throw AO3Error.authenticationRequired
         }
         return html

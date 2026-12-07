@@ -865,7 +865,9 @@ struct AccountWorksInlineSection: View {
             )
             try Task.checkCancellation()
             guard auth.sessionGeneration == expectedSessionGeneration else { return }
-            let result = try parse(fetched.html, page: page)
+            let result = try await Self.parse(fetched.html, kind: kind, page: page)
+            try Task.checkCancellation()
+            guard auth.sessionGeneration == expectedSessionGeneration else { return }
             works = result.works
             currentPage = result.currentPage
             totalPages = result.totalPages
@@ -900,16 +902,46 @@ struct AccountWorksInlineSection: View {
         }
     }
 
+    nonisolated enum InlinePageFormat: Sendable {
+        case bookmarks
+        case subscriptions
+        case search
+    }
+
+    static func parseFormat(for kind: AO3AccountWorksList.Kind) -> InlinePageFormat {
+        switch kind {
+        case .bookmarks: .bookmarks
+        case .subscriptions: .subscriptions
+        case .markedForLater, .history, .collection: .search
+        }
+    }
+
     /// Same parser per list shape as `AO3AccountWorksList.Kind.fetch`, over the
     /// cached-page HTML instead of a fresh request.
-    private func parse(_ html: String, page: Int) throws -> AO3SearchPage {
-        switch kind {
+    nonisolated static func parsePage(
+        _ html: String,
+        format: InlinePageFormat,
+        page: Int
+    ) throws -> AO3SearchPage {
+        switch format {
         case .bookmarks:
             try AO3Client.parseBookmarksPage(html, page: page)
         case .subscriptions:
             try AO3Client.parseSubscriptionsPage(html, page: page)
-        case .markedForLater, .history, .collection:
+        case .search:
             try AO3Client.parseSearchPage(html, page: page)
+        }
+    }
+
+    /// Parses the fetched account list HTML off the main actor.
+    static func parse(
+        _ html: String,
+        kind: AO3AccountWorksList.Kind,
+        page: Int
+    ) async throws -> AO3SearchPage {
+        let format = parseFormat(for: kind)
+        return try await AO3Client.parseOffMainActor(label: "AccountWorksInlineSection.\(format)") {
+            try parsePage(html, format: format, page: page)
         }
     }
 }
