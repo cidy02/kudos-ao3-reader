@@ -395,10 +395,12 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         // public text in the log (audit A21).
         Log.network.debug("GET \(url.absoluteString, privacy: .private)")
         return try await withRetry {
-            try await pace()
+            // Feature gap first, then the global slot (as Rank Top 100 does): the other order
+            // claims a 0.6 s slot and then sleeps past it, letting another request share it.
             if feature == .updateChecks {
                 try await paceUpdateCheck()
             }
+            try await pace()
             let (data, response): (Data, URLResponse)
             if let feature {
                 var request = URLRequest(url: url)
