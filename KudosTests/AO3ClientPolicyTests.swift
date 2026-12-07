@@ -141,6 +141,20 @@ struct AO3ClientPolicyTests {
             Issue.record("unexpected work error \(error)")
         }
         #expect(ScanRateLimitProbe.hits == 1)
+
+        ScanRateLimitProbe.reset()
+        let batch = try #require(AO3WorkUpdateSearch.batches(for: [1, 2], sinceDate: nil).first)
+        var search = URLRequest(url: try #require(AO3WorkUpdateSearch.searchURL(for: batch)))
+        search.setValue("test=1", forHTTPHeaderField: "Cookie")
+        do {
+            _ = try await client.updateSearchPage(for: batch, page: 1, request: search, retryTransientFailures: false)
+            Issue.record("batched update search should surface 429")
+        } catch let AO3Error.rateLimited(retryAfter) {
+            #expect(retryAfter == 0)
+        } catch {
+            Issue.record("unexpected update search error \(error)")
+        }
+        #expect(ScanRateLimitProbe.hits == 1)
     }
 
     @Test func rateLimitedHonorsRetryAfterWhenLargerThanBackoff() {

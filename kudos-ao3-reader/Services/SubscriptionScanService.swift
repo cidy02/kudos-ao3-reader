@@ -325,6 +325,10 @@ final class SubscriptionScanService {
         fetcher: any SubscriptionScanFetching,
         token: SubscriptionScanRun
     ) async throws {
+        if fetcher.supportsBatchSearch {
+            try await checkAllBatched(follows, fetcher: fetcher, token: token)
+            return
+        }
         for (index, follow) in follows.enumerated() {
             try await checkpoint(token)
             if shouldSkip(follow.workID) {
@@ -344,6 +348,7 @@ final class SubscriptionScanService {
     private func checkOne(
         _ follow: SubscriptionScanFollow,
         fetcher: any SubscriptionScanFetching,
+        markRequiresPerWorkCheck: Bool = false,
         token: SubscriptionScanRun
     ) async throws {
         let started = timing.now()
@@ -352,30 +357,12 @@ final class SubscriptionScanService {
             // Cancel during this request: do not keep its facts.
             try await checkpoint(token)
             recordSample(since: started)
-            let previous = file.snapshot(for: follow.workID)
-            let decision = SubscriptionScanJudge.decide(
-                follow: follow,
-                previous: previous,
-                facts: facts,
-                localPosted: library[follow.workID]?.postedChapters,
-                now: timing.now(),
-                nextUpdateUID: file.nextUpdateUID
+            try recordFacts(
+                facts,
+                for: follow,
+                requiresPerWorkCheck: markRequiresPerWorkCheck ? true : nil,
+                token: token
             )
-            try ensure(token)
-            file.upsert(decision.snapshot)
-            file.nextUpdateUID = decision.nextUpdateUID
-            file.restampSymbols(workID: follow.workID, from: facts)
-            if let update = decision.update {
-                file.updates.append(update)
-                trimUpdates()
-            }
-            if persist(token), let insightsModelContainer {
-                InsightsEventStore.recordScan(
-                    ao3WorkID: follow.workID, previous: previous?.chaptersPosted,
-                    localPosted: library[follow.workID]?.postedChapters, facts: facts,
-                    detectedAt: decision.snapshot.checkedAt, in: insightsModelContainer
-                )
-            }
         } catch AO3Error.notFound {
             try await checkpoint(token)
             recordSample(since: started)
@@ -466,13 +453,17 @@ final class SubscriptionScanService {
     }
 
     private func refreshRemaining(_ follows: [SubscriptionScanFollow], after index: Int) {
+        let left = follows.suffix(from: follows.index(after: index)).filter { !shouldSkip($0.workID) }.count
+        refreshRemaining(dueLeft: left)
+    }
+
+    private func refreshRemaining(dueLeft: Int) {
         guard let mean = meanSample else {
             remaining = nil
             return
         }
-        let left = follows.suffix(from: follows.index(after: index)).filter { !shouldSkip($0.workID) }.count
         let each = mean + SubscriptionScanClock.seconds(timing.pause)
-        remaining = SubscriptionScanClock.duration(seconds: each * Double(left))
+        remaining = SubscriptionScanClock.duration(seconds: each * Double(max(0, dueLeft)))
     }
 
     private var meanSample: TimeInterval? {
@@ -506,47 +497,247 @@ final class SubscriptionScanService {
     }
 }
 
-/// Production fetcher. Subscription list: the signed-in user's own
-/// `?type=works` page. Each follow: `AO3Client.workMetadata`, the same
-/// `/works/<id>?view_adult=true` page update checks already parse.
-///
-/// `/works/<id>/navigate` is not enough. otwarchive `452391b6` (2026-11-01)
-/// `app/views/works/navigate.html.erb` renders only chapter titles and
-/// `published_at`. Posted/expected chapters, words, and Updated/Completed come
-/// from `WorksHelper#work_meta_list` (`app/helpers/works_helper.rb`), embedded
-/// by `app/views/works/_meta.html.erb`. `chapter_total_display` is `posted/expected`.
-@MainActor
-struct LiveSubscriptionScanFetcher: SubscriptionScanFetching {
-    let auth: AO3AuthService
+private extension SubscriptionScanService {
+    func checkAllBatched(
+        _ follows: [SubscriptionScanFollow],
+        fetcher: any SubscriptionScanFetching,
+        token: SubscriptionScanRun
+    ) async throws {
+        var followByID: [Int: SubscriptionScanFollow] = [:]
+        var candidates: [AO3WorkUpdateSearch.Candidate] = []
+        var searchCannotSee = Set<Int>()
 
-    func subscriptionPage(_ page: Int) async throws -> SubscriptionScanListPage {
-        guard auth.isLoggedIn, let username = auth.username,
-              let url = AO3Client.subscriptionsURL(username: username, page: page)
-        else { throw AO3Error.authenticationRequired }
-        let request = try auth.authenticatedRequest(for: url)
-        let listed = try await AO3Client.shared.subscriptionsPage(
-            for: request,
-            page: page,
-            retryTransientFailures: false
+        for follow in follows {
+            try await checkpoint(token)
+            if shouldSkip(follow.workID) {
+                checked += 1
+                continue
+            }
+            followByID[follow.workID] = follow
+            let previous = file.snapshot(for: follow.workID)
+            let lastChecked: Date? = (previous != nil && previous?.gone == false) ? previous?.checkedAt : nil
+            candidates.append(AO3WorkUpdateSearch.Candidate(workID: follow.workID, lastChecked: lastChecked))
+            if previous?.requiresPerWorkCheck == true || previous?.gone == true {
+                searchCannotSee.insert(follow.workID)
+            }
+        }
+        var remainingDue = candidates.count
+        refreshRemaining(dueLeft: remainingDue)
+        guard !candidates.isEmpty else { return }
+
+        for batch in AO3WorkUpdateSearch.batches(for: candidates) {
+            try await processBatch(
+                batch,
+                followByID: followByID,
+                searchCannotSee: searchCannotSee,
+                remainingDue: &remainingDue,
+                fetcher: fetcher,
+                token: token
+            )
+        }
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    func processBatch(
+        _ batch: AO3WorkUpdateSearch.Batch,
+        followByID: [Int: SubscriptionScanFollow],
+        searchCannotSee: Set<Int>,
+        remainingDue: inout Int,
+        fetcher: any SubscriptionScanFetching,
+        token: SubscriptionScanRun
+    ) async throws {
+        try await checkpoint(token)
+        if didRequest { try await pauseBetween(token) }
+        try await checkpoint(token)
+
+        let batchSearch = try await runSearchBatch(batch, fetcher: fetcher, token: token)
+        didRequest = true
+
+        guard let batchSearch else {
+            try await runFallbackChecks(
+                ids: batch.workIDs,
+                followByID: followByID,
+                markInvisible: false,
+                remainingDue: &remainingDue,
+                fetcher: fetcher,
+                token: token
+            )
+            return
+        }
+
+        let fallbackIDs = try applyBatchResolution(
+            AO3WorkUpdateSearch.resolve(
+                batch: batch,
+                results: batchSearch.results,
+                searchCannotSee: searchCannotSee,
+                isTruncated: batchSearch.isTruncated
+            ),
+            batch: batch,
+            followByID: followByID,
+            remainingDue: &remainingDue,
+            token: token
         )
-        return SubscriptionScanListPage(
-            works: listed.works.map {
-                SubscriptionScanFollow(workID: $0.id, title: $0.title, author: $0.authorText)
-            },
-            totalPages: listed.totalPages
+        refreshRemaining(dueLeft: remainingDue)
+
+        let markInvisible = batch.sinceDate == nil && !batchSearch.isTruncated
+        try await runFallbackChecks(
+            ids: fallbackIDs,
+            followByID: followByID,
+            markInvisible: markInvisible,
+            remainingDue: &remainingDue,
+            fetcher: fetcher,
+            token: token
         )
     }
 
-    func workFacts(workID: Int) async throws -> SubscriptionScanWorkFacts {
-        guard let url = URL(string: "https://archiveofourown.org/works/\(workID)?view_adult=true") else {
-            throw AO3Error.network("Bad work URL.")
+    func applyBatchResolution(
+        _ resolution: AO3WorkUpdateSearch.BatchResolution,
+        batch: AO3WorkUpdateSearch.Batch,
+        followByID: [Int: SubscriptionScanFollow],
+        remainingDue: inout Int,
+        token: SubscriptionScanRun
+    ) throws -> [Int] {
+        let unchangedSet = Set(resolution.unchangedWorkIDs)
+        var fallbackIDs = resolution.fallbackWorkIDs
+        for id in batch.workIDs {
+            guard let follow = followByID[id] else { continue }
+            if let summary = resolution.matched[id] {
+                let facts = SubscriptionScanWorkFacts(summary: summary)
+                if facts.chaptersPosted == nil {
+                    if !fallbackIDs.contains(id) { fallbackIDs.append(id) }
+                } else {
+                    try recordFacts(facts, for: follow, requiresPerWorkCheck: false, token: token)
+                    checked += 1
+                    remainingDue -= 1
+                }
+            } else if unchangedSet.contains(id) {
+                if var previous = file.snapshot(for: id) {
+                    try ensure(token)
+                    previous.checkedAt = timing.now()
+                    file.upsert(previous)
+                    persist(token)
+                    checked += 1
+                    remainingDue -= 1
+                } else if !fallbackIDs.contains(id) {
+                    fallbackIDs.append(id)
+                }
+            }
         }
-        let request = try auth.authenticatedRequest(for: url)
-        let metadata = try await AO3Client.shared.workMetadata(
-            workID: workID,
-            request: request,
-            retryTransientFailures: false
+        return fallbackIDs
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    func runFallbackChecks(
+        ids: [Int],
+        followByID: [Int: SubscriptionScanFollow],
+        markInvisible: Bool,
+        remainingDue: inout Int,
+        fetcher: any SubscriptionScanFetching,
+        token: SubscriptionScanRun
+    ) async throws {
+        for id in ids {
+            guard let follow = followByID[id] else { continue }
+            try await checkpoint(token)
+            if didRequest { try await pauseBetween(token) }
+            try await checkpoint(token)
+            try await checkOne(
+                follow,
+                fetcher: fetcher,
+                markRequiresPerWorkCheck: markInvisible,
+                token: token
+            )
+            didRequest = true
+            checked += 1
+            remainingDue -= 1
+            refreshRemaining(dueLeft: remainingDue)
+        }
+    }
+
+    func runSearchBatch(
+        _ batch: AO3WorkUpdateSearch.Batch,
+        fetcher: any SubscriptionScanFetching,
+        token: SubscriptionScanRun
+    ) async throws -> (results: [AO3WorkSummary], isTruncated: Bool)? {
+        let started = timing.now()
+        let page1: AO3SearchPage
+        do {
+            page1 = try await perform(token: token) { try await fetcher.searchWorkBatch(batch, page: 1) }
+        } catch let error where Self.isFatalBatchError(error) {
+            throw error
+        } catch {
+            return nil
+        }
+        try await checkpoint(token)
+        recordSample(since: started)
+
+        var results = page1.works
+        var isTruncated = false
+        // Live AO3 serves 20 works/page while a batch holds up to 25 IDs; fetch
+        // page 2 only when more than one page actually matched.
+        if page1.totalPages > 1, batch.workIDs.count > page1.works.count {
+            try await pauseBetween(token)
+            try await checkpoint(token)
+            let page2Started = timing.now()
+            do {
+                let page2 = try await perform(token: token) {
+                    try await fetcher.searchWorkBatch(batch, page: 2)
+                }
+                try await checkpoint(token)
+                recordSample(since: page2Started)
+                results.append(contentsOf: page2.works)
+                isTruncated = page1.totalPages > 2
+            } catch let error where Self.isFatalBatchError(error) {
+                throw error
+            } catch {
+                isTruncated = true
+            }
+        }
+        return (results: results, isTruncated: isTruncated)
+    }
+
+    static func isFatalBatchError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        guard let ao3 = error as? AO3Error else { return false }
+        switch ao3 {
+        case .maintenance, .forbidden, .authenticationRequired, .rateLimited:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func recordFacts(
+        _ facts: SubscriptionScanWorkFacts,
+        for follow: SubscriptionScanFollow,
+        requiresPerWorkCheck: Bool?,
+        token: SubscriptionScanRun
+    ) throws {
+        let previous = file.snapshot(for: follow.workID)
+        var decision = SubscriptionScanJudge.decide(
+            follow: follow,
+            previous: previous,
+            facts: facts,
+            localPosted: library[follow.workID]?.postedChapters,
+            now: timing.now(),
+            nextUpdateUID: file.nextUpdateUID
         )
-        return SubscriptionScanWorkFacts(metadata: metadata)
+        if let requiresPerWorkCheck {
+            decision.snapshot.requiresPerWorkCheck = requiresPerWorkCheck ? true : nil
+        }
+        try ensure(token)
+        file.upsert(decision.snapshot)
+        file.nextUpdateUID = decision.nextUpdateUID
+        file.restampSymbols(workID: follow.workID, from: facts)
+        if let update = decision.update {
+            file.updates.append(update)
+            trimUpdates()
+        }
+        if persist(token), let insightsModelContainer {
+            InsightsEventStore.recordScan(
+                ao3WorkID: follow.workID, previous: previous?.chaptersPosted,
+                localPosted: library[follow.workID]?.postedChapters, facts: facts,
+                detectedAt: decision.snapshot.checkedAt, in: insightsModelContainer
+            )
+        }
     }
 }

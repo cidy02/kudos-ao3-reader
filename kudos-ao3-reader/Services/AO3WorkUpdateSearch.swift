@@ -1,0 +1,222 @@
+import Foundation
+
+/// Batched AO3 `/works/search` first pass for Home update checks and the
+/// subscriptions scan (T-660). Replaces up to 25 per-work page requests with
+/// one `(id:N1 OR id:N2 OR …) AND revised_at:>=YYYY-MM-DD` search sorted by
+/// `revised_at`.
+///
+/// Ground truth: otwcode/otwarchive `212662125ae5d7e67b2c3e32f8c592848b54c740`:
+/// - `app/models/search/work_query.rb`: `general_query` sends `work_search[query]`
+///   to Elasticsearch `query_string` with `default_operator: "AND"` (only `/` is
+///   escaped). Positive `OR` clauses must be parenthesised as one group before
+///   `AND`ing `revised_at:>=YYYY-MM-DD` (unparenthesised or negated `OR` clauses
+///   change operator precedence in ES `query_string`).
+/// - `app/models/search/work_indexer.rb`: `id` and `revised_at` are indexed.
+/// - `app/models/search/query_cleaner.rb` + `work_search_form.rb`: `QueryCleaner`
+///   escapes `>` to `&gt;`, and `WorkSearchForm#clean_up_angle_brackets` restores
+///   `&gt;` back to `>` before `WorkQuery` runs; neither `extract_countables` nor
+///   `set_sorting` touches `id:` or `revised_at:`.
+/// - `config/application.rb`: `config.time_zone = "UTC"`.
+nonisolated enum AO3WorkUpdateSearch {
+    /// Maximum work IDs combined into one `/works/search` query.
+    static let maxBatchSize = 25
+
+    /// One search request's input: up to `maxBatchSize` unique positive work IDs
+    /// and the oldest last-checked UTC day across the batch (`nil` when any work
+    /// in the batch has never been checked, so it is not filtered out by date).
+    struct Batch: Equatable, Sendable {
+        let workIDs: [Int]
+        let sinceDate: Date?
+    }
+
+    /// Input work paired with when AO3 was last checked for it (`nil` if never).
+    struct Candidate: Equatable, Sendable {
+        let workID: Int
+        let lastChecked: Date?
+    }
+
+    /// Partition of a batch after its search response(s) are parsed.
+    struct BatchResolution: Sendable {
+        /// Works returned by search, keyed by work ID.
+        let matched: [Int: AO3WorkSummary]
+        /// Missing batch IDs that must fall back to a per-work page fetch
+        /// (preserving batch order): known search-invisible works (restricted /
+        /// unrevealed / hidden), any missing ID on an unfiltered batch, or any
+        /// missing ID when pagination could not cover every matching result.
+        let fallbackWorkIDs: [Int]
+        /// Missing batch IDs confirmed unchanged since `batch.sinceDate`.
+        let unchangedWorkIDs: [Int]
+    }
+
+    /// Earliest date emitted in a `revised_at:>=YYYY-MM-DD` filter. Dates before
+    /// the Unix epoch (notably `Date.distantPast`) omit the date clause so
+    /// Elasticsearch never sees a sub-4-digit or negative year.
+    private static let minimumFilterDate = Date(timeIntervalSince1970: 0)
+
+    /// UTC calendar-day formatter matching AO3's `config.time_zone = "UTC"`.
+    static let utcDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    /// Splits candidates into ordered, deduplicated batches of up to `maxBatchSize`.
+    /// A batch's `sinceDate` is the oldest `lastChecked` among its works, or `nil`
+    /// if any work in the batch has no prior check (or predates 1970-01-01).
+    static func batches(for candidates: [Candidate]) -> [Batch] {
+        var order: [Int] = []
+        var oldestByID: [Int: Date?] = [:]
+        for candidate in candidates where candidate.workID > 0 {
+            if let existing = oldestByID[candidate.workID] {
+                switch (existing, candidate.lastChecked) {
+                case (nil, _), (_, nil):
+                    oldestByID[candidate.workID] = .some(nil)
+                case let (lhs?, rhs?):
+                    oldestByID[candidate.workID] = .some(min(lhs, rhs))
+                }
+            } else {
+                order.append(candidate.workID)
+                oldestByID[candidate.workID] = .some(candidate.lastChecked)
+            }
+        }
+        guard !order.isEmpty else { return [] }
+
+        var result: [Batch] = []
+        var index = 0
+        while index < order.count {
+            let end = min(index + maxBatchSize, order.count)
+            let slice = Array(order[index ..< end])
+            let sinceDate = batchSinceDate(for: slice, oldestByID: oldestByID)
+            result.append(Batch(workIDs: slice, sinceDate: sinceDate))
+            index = end
+        }
+        return result
+    }
+
+    /// Convenience batcher when all IDs share a single `sinceDate` (or `nil`).
+    static func batches(for workIDs: [Int], sinceDate: Date?) -> [Batch] {
+        batches(for: workIDs.map { Candidate(workID: $0, lastChecked: sinceDate) })
+    }
+
+    /// Builds the positive, parenthesised Elasticsearch `query_string` for a batch:
+    /// `(id:N1 OR id:N2 OR …) AND revised_at:>=YYYY-MM-DD`, or `(id:N1 OR …)`
+    /// when `sinceDate` is `nil` (or predates 1970-01-01).
+    static func queryString(for workIDs: [Int], sinceDate: Date?) -> String? {
+        var seen = Set<Int>()
+        let unique = workIDs.filter { $0 > 0 && seen.insert($0).inserted }
+        guard !unique.isEmpty else { return nil }
+
+        let idGroup = "(" + unique.map { "id:\($0)" }.joined(separator: " OR ") + ")"
+        if let sinceDate, sinceDate >= minimumFilterDate {
+            return "\(idGroup) AND revised_at:>=\(utcDayFormatter.string(from: sinceDate))"
+        }
+        return idGroup
+    }
+
+    static func queryString(for batch: Batch) -> String? {
+        queryString(for: batch.workIDs, sinceDate: batch.sinceDate)
+    }
+
+    /// Builds the `/works/search` URL through `AO3Client.searchURL`, sorted by
+    /// `revised_at` descending.
+    static func searchURL(for batch: Batch, page: Int = 1) -> URL? {
+        guard let query = queryString(for: batch) else { return nil }
+        var filters = AO3SearchFilters()
+        filters.sort = .dateUpdated
+        filters.sortDirection = .descending
+        return AO3Client.searchURL(filters: filters, page: page, additionalQueryClause: query)
+    }
+
+    /// Partitions a batch after search results arrive.
+    ///
+    /// - Parameters:
+    ///   - batch: The batch that was queried.
+    ///   - results: Parsed work summaries from page 1 (and page 2 when needed).
+    ///   - searchCannotSee: Work IDs known to be invisible to search (restricted on
+    ///     an anonymous search, unrevealed, or hidden by admin).
+    ///   - isTruncated: `true` if AO3 reported additional result pages we could not
+    ///     fetch, so any unseen ID cannot safely be called unchanged.
+    static func resolve(
+        batch: Batch,
+        results: [AO3WorkSummary],
+        searchCannotSee: Set<Int> = [],
+        isTruncated: Bool = false
+    ) -> BatchResolution {
+        let requested = Set(batch.workIDs)
+        var matched: [Int: AO3WorkSummary] = [:]
+        for summary in results where requested.contains(summary.id) {
+            if matched[summary.id] == nil {
+                matched[summary.id] = summary
+            }
+        }
+
+        let unfiltered = batch.sinceDate == nil || (batch.sinceDate ?? .distantPast) < minimumFilterDate
+        var fallback: [Int] = []
+        var unchanged: [Int] = []
+        for id in batch.workIDs where matched[id] == nil {
+            if unfiltered || isTruncated || searchCannotSee.contains(id) {
+                fallback.append(id)
+            } else {
+                unchanged.append(id)
+            }
+        }
+        return BatchResolution(
+            matched: matched,
+            fallbackWorkIDs: fallback,
+            unchangedWorkIDs: unchanged
+        )
+    }
+
+    private static func batchSinceDate(
+        for ids: [Int],
+        oldestByID: [Int: Date?]
+    ) -> Date? {
+        var oldest: Date?
+        for id in ids {
+            guard let entry = oldestByID[id], let date = entry, date >= minimumFilterDate else {
+                return nil
+            }
+            if let current = oldest {
+                if date < current { oldest = date }
+            } else {
+                oldest = date
+            }
+        }
+        return oldest
+    }
+}
+
+/// Device-local memory of work IDs anonymous Home search cannot see (restricted,
+/// unrevealed, or hidden), so future date-filtered batches fall back to per-work
+/// fetch for them. Excluded from backups and sync.
+nonisolated enum WorkUpdateSearchFallbackStore {
+    private static let key = "workUpdateSearch.fallbackWorkIDs"
+    private static let maxStoredIDs = 500
+
+    static func load(defaults: UserDefaults = .standard) -> Set<Int> {
+        guard let stored = defaults.array(forKey: key) as? [Int] else { return [] }
+        return Set(stored.filter { $0 > 0 })
+    }
+
+    static func record(_ id: Int, defaults: UserDefaults = .standard) {
+        guard id > 0 else { return }
+        var ids = load(defaults: defaults)
+        guard ids.insert(id).inserted else { return }
+        save(ids, defaults: defaults)
+    }
+
+    static func clear(_ id: Int, defaults: UserDefaults = .standard) {
+        var ids = load(defaults: defaults)
+        guard ids.remove(id) != nil else { return }
+        save(ids, defaults: defaults)
+    }
+
+    private static func save(_ ids: Set<Int>, defaults: UserDefaults) {
+        let sorted = ids.sorted()
+        let trimmed = sorted.count > maxStoredIDs ? Array(sorted.suffix(maxStoredIDs)) : sorted
+        defaults.set(trimmed, forKey: key)
+    }
+}

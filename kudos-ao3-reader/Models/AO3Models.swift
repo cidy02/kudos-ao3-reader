@@ -42,6 +42,9 @@ nonisolated struct AO3WorkSummary: Identifiable, Hashable, Sendable {
     /// Q7: the blurb heading's "for <recipient>" links, in AO3's order. Empty
     /// when the work is no gift, or the listing printed no blurb heading.
     var giftRecipients: [String] = []
+    /// Whether AO3 rendered its blue restricted-work lock on the blurb heading
+    /// (`_work_module.html.erb`, otwarchive `212662125a`).
+    var isRestricted: Bool = false
 
     /// 1u's gift badge: "Gift for kestrelmoon", or nil when it is no gift.
     var giftLine: String? {
@@ -1396,6 +1399,9 @@ nonisolated struct AO3WorkMetadata {
     /// given on a popular work can be true and still not show up here. Callers must
     /// only ever use this to *set* a stored kudos-given flag, never to clear one.
     var kudosGivenByCurrentUser: Bool = false
+    /// Whether AO3 rendered its blue restricted-work lock on the work title
+    /// (`_preface.html.erb`, otwarchive `212662125a`).
+    var isRestricted: Bool = false
 
     var authorText: String {
         authors.isEmpty ? "Anonymous" : authors.joined(separator: ", ")
