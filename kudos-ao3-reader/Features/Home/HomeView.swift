@@ -468,7 +468,11 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
                     // Defer network/update polling until after the Home tab paints —
                     // don't compete with tab-switch Liquid Glass for the main actor.
                     await Task.yield()
-                    await WorkUpdateChecker.checkForUpdates(among: works, in: context)
+                    await WorkUpdateChecker.checkForUpdates(
+                        among: works,
+                        in: context,
+                        mailCoveredWorkIDs: { mailCoveredWorkIDs }
+                    )
                 }
             #if os(iOS)
                 // Select mode hides the floating tab bar, matching LibraryView: the
@@ -1269,6 +1273,22 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             )
         }
         isLoadingSubscriptions = false
+    }
+
+    private var mailCoveredWorkIDs: Set<Int> {
+        #if os(iOS)
+        let mailConnected = mailDriver.isConnected
+        let mailUpdates = mailDriver.updates
+        #else
+        let mailConnected = false
+        let mailUpdates: [SubscriptionUpdate] = []
+        #endif
+        return WorkUpdateChecker.mailCoveredWorkIDs(
+            mailConnected: mailConnected,
+            loadedSubscriptions: subscriptions,
+            scanFollowedWorkIDs: subscriptionScan.file.followedWorkIDs,
+            mailUpdates: mailUpdates
+        )
     }
 
     private var isHomeCheckActive: Bool {
