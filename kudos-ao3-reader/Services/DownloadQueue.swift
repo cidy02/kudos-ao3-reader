@@ -51,11 +51,22 @@ final class DownloadQueue {
     /// The fill a download with nothing to fetch still shows (owner, 2026-10-01).
     static let instantDuration: TimeInterval = 0.7
 
+    /// Minimum gap between the start of one queued EPUB download and the next,
+    /// matching series preservation's 2 s per work (`preservationRequestPauseNanos`).
+    nonisolated static let batchStartSpacing: TimeInterval =
+        TimeInterval(ReadingQueueService.preservationRequestPauseNanos) / 1_000_000_000
+
     typealias EPUBDownload = @MainActor (Int, @escaping @Sendable (Double) -> Void) async throws -> URL
     typealias AvailabilityVerifier = @MainActor (SavedWork, ModelContext) async -> Void
+    typealias Clock = @MainActor () -> Date
+    typealias Sleeper = @MainActor (TimeInterval) async throws -> Void
 
     @ObservationIgnored private let downloadEPUB: EPUBDownload
     @ObservationIgnored private let verifyAvailability: AvailabilityVerifier
+    @ObservationIgnored private let now: Clock
+    @ObservationIgnored private let sleep: Sleeper
+    @ObservationIgnored private var lastDownloadStartedAt: Date?
+    @ObservationIgnored private var spacingTask: Task<Void, Error>?
 
     init(
         downloadEPUB: @escaping EPUBDownload = { workID, onProgress in
@@ -63,10 +74,16 @@ final class DownloadQueue {
         },
         verifyAvailability: @escaping AvailabilityVerifier = { work, context in
             await WorkAvailability.verify(work, in: context)
+        },
+        now: @escaping Clock = { Date() },
+        sleep: @escaping Sleeper = { seconds in
+            try await Task.sleep(for: .seconds(seconds))
         }
     ) {
         self.downloadEPUB = downloadEPUB
         self.verifyAvailability = verifyAvailability
+        self.now = now
+        self.sleep = sleep
     }
 
     private var context: ModelContext?
@@ -283,10 +300,13 @@ final class DownloadQueue {
         reportedFraction = min(1, max(reportedFraction ?? 0, fraction))
     }
 
-    /// Cancels everything still queued. A download already in flight finishes.
+    /// Cancels everything still queued. A download already in flight finishes;
+    /// any spacing wait before the next queued download stops at once.
     func cancel() {
         for item in items where item.status == .queued { itemPermissions[item.id] = nil }
         items.removeAll { $0.status == .queued }
+        spacingTask?.cancel()
+        spacingTask = nil
     }
 
     /// What an already-existing match means for a queued item — separated from
@@ -330,29 +350,20 @@ final class DownloadQueue {
         defer { batch.stopTrackingChanges() }
 
         while let index = items.firstIndex(where: { $0.status == .queued }) {
-            let item = items[index]
-            let id = item.id
-            let existing = item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
-            guard allowsItem(item), Self.shouldProcess(item, existing: existing) else {
-                items[index].status = .skipped
+            let id = items[index].id
+            guard canStartDownload(at: index, using: batch, in: context) else { continue }
+            guard let activeIndex = await readyIndexAfterSpacing(for: id, using: batch, in: context) else {
+                if Task.isCancelled { break }
                 continue
             }
-            switch Self.disposition(for: existing) {
-            case .download, .downloadOverMissingEPUB:
-                break
-            case .skip:
-                items[index].status = .skipped
-                continue
-            case .restoreThenSkip:
-                if let existing { PreservedWorkService.restore(existing, in: context) }
-                items[index].status = .skipped
-                continue
-            }
+            let item = items[activeIndex]
             let token = UUID()
+            let startedAt = now()
+            lastDownloadStartedAt = startedAt
             transferToken = token
             currentPrivacyTarget = .ao3Work(id: id, rating: item.rating ?? "", in: context)
-            items[index].status = .downloading
-            items[index].startedAt = Date()
+            items[activeIndex].status = .downloading
+            items[activeIndex].startedAt = startedAt
             defer {
                 transferToken = nil
                 reportedFraction = nil
@@ -425,6 +436,62 @@ final class DownloadQueue {
                 : (!work.workTagsFetched || work.needsAO3Refresh ? .incomplete : .complete)
         }
         context.saveBestEffort(reason: "Saving queued import status failed")
+    }
+}
+
+private extension DownloadQueue {
+    func canStartDownload(at index: Int, using batch: WorkIdentityBatch, in context: ModelContext) -> Bool {
+        let item = items[index]
+        let existing = item.sourceURL.flatMap { batch.existingWork(forSource: $0) }
+        guard allowsItem(item), Self.shouldProcess(item, existing: existing) else {
+            items[index].status = .skipped
+            return false
+        }
+        switch Self.disposition(for: existing) {
+        case .download, .downloadOverMissingEPUB:
+            return true
+        case .skip:
+            items[index].status = .skipped
+            return false
+        case .restoreThenSkip:
+            if let existing { PreservedWorkService.restore(existing, in: context) }
+            items[index].status = .skipped
+            return false
+        }
+    }
+
+    func readyIndexAfterSpacing(for id: Int, using batch: WorkIdentityBatch, in context: ModelContext) async -> Int? {
+        if let lastStart = lastDownloadStartedAt {
+            let remaining = Self.batchStartSpacing - max(0, now().timeIntervalSince(lastStart))
+            if remaining > 0 {
+                guard await waitForBatchSpacing(remaining) else { return nil }
+                guard let liveIndex = index(of: id),
+                      items[liveIndex].status == .queued,
+                      canStartDownload(at: liveIndex, using: batch, in: context)
+                else { return nil }
+                return liveIndex
+            }
+        }
+        guard let liveIndex = index(of: id), items[liveIndex].status == .queued else { return nil }
+        return liveIndex
+    }
+
+    func waitForBatchSpacing(_ seconds: TimeInterval) async -> Bool {
+        let sleep = self.sleep
+        let task = Task { @MainActor in
+            try Task.checkCancellation()
+            try await sleep(seconds)
+        }
+        spacingTask = task
+        defer {
+            if spacingTask == task { spacingTask = nil }
+        }
+        do {
+            try await task.value
+            return true
+        } catch {
+            return false
+        }
     }
 }
 
