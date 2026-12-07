@@ -35,7 +35,8 @@ nonisolated enum AO3WorkUpdateSearch {
 
     /// One search request's input: up to `maxBatchSize` unique positive work IDs
     /// and the oldest last-checked timestamp across the batch (`nil` when any
-    /// work in the batch has never been checked, so it is not filtered by date).
+    /// work in the batch has never been checked or has not yet been probed by
+    /// search, so the batch runs unfiltered).
     struct Batch: Equatable, Sendable {
         let workIDs: [Int]
         let sinceDate: Date?
@@ -100,8 +101,13 @@ nonisolated enum AO3WorkUpdateSearch {
 
     /// Splits candidates into ordered, deduplicated batches of up to `maxBatchSize`.
     /// A batch's `sinceDate` is the oldest `lastChecked` among its works, or `nil`
-    /// if any work in the batch has no prior check (or predates 1970-01-01).
-    static func batches(for candidates: [Candidate]) -> [Batch] {
+    /// if any work in the batch has no prior check, is absent from `probedWorkIDs`
+    /// (so upgraded or newly-seen libraries run unfiltered once to seed visibility),
+    /// or predates 1970-01-01.
+    static func batches(
+        for candidates: [Candidate],
+        probedWorkIDs: Set<Int>? = nil
+    ) -> [Batch] {
         var order: [Int] = []
         var oldestByID: [Int: Date?] = [:]
         for candidate in candidates where candidate.workID > 0 {
@@ -124,7 +130,11 @@ nonisolated enum AO3WorkUpdateSearch {
         while index < order.count {
             let end = min(index + maxBatchSize, order.count)
             let slice = Array(order[index ..< end])
-            let sinceDate = batchSinceDate(for: slice, oldestByID: oldestByID)
+            let sinceDate = batchSinceDate(
+                for: slice,
+                oldestByID: oldestByID,
+                probedWorkIDs: probedWorkIDs
+            )
             result.append(Batch(workIDs: slice, sinceDate: sinceDate))
             index = end
         }
@@ -210,10 +220,14 @@ nonisolated enum AO3WorkUpdateSearch {
 
     private static func batchSinceDate(
         for ids: [Int],
-        oldestByID: [Int: Date?]
+        oldestByID: [Int: Date?],
+        probedWorkIDs: Set<Int>?
     ) -> Date? {
         var oldest: Date?
         for id in ids {
+            if let probedWorkIDs, !probedWorkIDs.contains(id) {
+                return nil
+            }
             guard let entry = oldestByID[id], let date = entry, filterDate(for: date) != nil else {
                 return nil
             }
@@ -227,18 +241,30 @@ nonisolated enum AO3WorkUpdateSearch {
     }
 }
 
-/// Device-local memory of work IDs anonymous Home `/works/search` has actually
-/// returned in a results page. Only these IDs may be treated as unchanged when
-/// absent from a later date-filtered batch; any work never seen by search (or
-/// evicted when the store reaches `maxStoredIDs`) fails toward per-work fetch.
+/// Device-local memory of anonymous Home `/works/search` visibility.
+/// - `seenWorkIDs`: IDs search has actually returned. Only these IDs may be
+///   stamped unchanged when absent from a later date-filtered batch.
+/// - `invisibleWorkIDs`: IDs absent from an unfiltered, untruncated search (or
+///   locked on per-work fetch). Kept separate from `seenWorkIDs` so they still
+///   fall back per-work without forcing their batch unfiltered on every pass.
+/// Any ID in neither set is unprobed and causes its batch to run unfiltered
+/// once; eviction from either cap fails safe toward re-probe / per-work fallback.
 /// Excluded from backups and sync.
 nonisolated enum WorkUpdateSearchSeenStore {
     private static let key = "workUpdateSearch.seenWorkIDs"
+    private static let invisibleKey = "workUpdateSearch.invisibleWorkIDs"
     static let maxStoredIDs = 500
 
     static func load(defaults: UserDefaults = .standard) -> Set<Int> {
-        guard let stored = defaults.array(forKey: key) as? [Int] else { return [] }
-        return Set(stored.filter { $0 > 0 })
+        loadIDs(forKey: key, defaults: defaults)
+    }
+
+    static func loadInvisible(defaults: UserDefaults = .standard) -> Set<Int> {
+        loadIDs(forKey: invisibleKey, defaults: defaults)
+    }
+
+    static func loadProbed(defaults: UserDefaults = .standard) -> Set<Int> {
+        load(defaults: defaults).union(loadInvisible(defaults: defaults))
     }
 
     static func record(
@@ -256,11 +282,50 @@ nonisolated enum WorkUpdateSearchSeenStore {
     ) {
         let validNew = newIDs.filter { $0 > 0 }
         guard !validNew.isEmpty else { return }
+        appendLRU(validNew, forKey: key, defaults: defaults, maxStoredIDs: maxStoredIDs)
+        remove(Set(validNew), forKey: invisibleKey, defaults: defaults)
+    }
+
+    static func recordInvisible(
+        _ id: Int,
+        defaults: UserDefaults = .standard,
+        maxStoredIDs: Int = maxStoredIDs
+    ) {
+        recordInvisible([id], defaults: defaults, maxStoredIDs: maxStoredIDs)
+    }
+
+    static func recordInvisible(
+        _ newIDs: some Sequence<Int>,
+        defaults: UserDefaults = .standard,
+        maxStoredIDs: Int = maxStoredIDs
+    ) {
+        let validNew = newIDs.filter { $0 > 0 }
+        guard !validNew.isEmpty else { return }
+        appendLRU(validNew, forKey: invisibleKey, defaults: defaults, maxStoredIDs: maxStoredIDs)
+        remove(Set(validNew), forKey: key, defaults: defaults)
+    }
+
+    static func clear(_ id: Int, defaults: UserDefaults = .standard) {
+        remove([id], forKey: key, defaults: defaults)
+        remove([id], forKey: invisibleKey, defaults: defaults)
+    }
+
+    private static func loadIDs(forKey storageKey: String, defaults: UserDefaults) -> Set<Int> {
+        guard let stored = defaults.array(forKey: storageKey) as? [Int] else { return [] }
+        return Set(stored.filter { $0 > 0 })
+    }
+
+    private static func appendLRU(
+        _ validNew: [Int],
+        forKey storageKey: String,
+        defaults: UserDefaults,
+        maxStoredIDs: Int
+    ) {
         guard maxStoredIDs > 0 else {
-            defaults.removeObject(forKey: key)
+            defaults.removeObject(forKey: storageKey)
             return
         }
-        let existing = (defaults.array(forKey: key) as? [Int] ?? []).filter { $0 > 0 }
+        let existing = (defaults.array(forKey: storageKey) as? [Int] ?? []).filter { $0 > 0 }
         let newSet = Set(validNew)
         var seen = Set<Int>()
         var ordered: [Int] = []
@@ -271,13 +336,19 @@ nonisolated enum WorkUpdateSearchSeenStore {
             ordered.append(id)
         }
         let trimmed = ordered.count > maxStoredIDs ? Array(ordered.suffix(maxStoredIDs)) : ordered
-        defaults.set(trimmed, forKey: key)
+        defaults.set(trimmed, forKey: storageKey)
     }
 
-    static func clear(_ id: Int, defaults: UserDefaults = .standard) {
-        guard let existing = defaults.array(forKey: key) as? [Int] else { return }
-        let filtered = existing.filter { $0 > 0 && $0 != id }
+    private static func remove(
+        _ ids: Set<Int>,
+        forKey storageKey: String,
+        defaults: UserDefaults
+    ) {
+        guard !ids.isEmpty,
+              let existing = defaults.array(forKey: storageKey) as? [Int]
+        else { return }
+        let filtered = existing.filter { $0 > 0 && !ids.contains($0) }
         guard filtered.count != existing.count else { return }
-        defaults.set(filtered, forKey: key)
+        defaults.set(filtered, forKey: storageKey)
     }
 }

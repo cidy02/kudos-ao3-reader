@@ -506,6 +506,7 @@ private extension SubscriptionScanService {
         var followByID: [Int: SubscriptionScanFollow] = [:]
         var candidates: [AO3WorkUpdateSearch.Candidate] = []
         var seenBySearch = Set<Int>()
+        var probedBySearch = Set<Int>()
 
         for follow in follows {
             try await checkpoint(token)
@@ -517,15 +518,18 @@ private extension SubscriptionScanService {
             let previous = file.snapshot(for: follow.workID)
             let lastChecked: Date? = (previous != nil && previous?.gone == false) ? previous?.checkedAt : nil
             candidates.append(AO3WorkUpdateSearch.Candidate(workID: follow.workID, lastChecked: lastChecked))
-            if previous?.seenBySearch == true, previous?.gone == false {
-                seenBySearch.insert(follow.workID)
+            if previous?.gone == false, let seen = previous?.seenBySearch {
+                probedBySearch.insert(follow.workID)
+                if seen {
+                    seenBySearch.insert(follow.workID)
+                }
             }
         }
         var remainingDue = candidates.count
         refreshRemaining(dueLeft: remainingDue)
         guard !candidates.isEmpty else { return }
 
-        for batch in AO3WorkUpdateSearch.batches(for: candidates) {
+        for batch in AO3WorkUpdateSearch.batches(for: candidates, probedWorkIDs: probedBySearch) {
             try await processBatch(
                 batch,
                 followByID: followByID,
@@ -723,7 +727,7 @@ private extension SubscriptionScanService {
             nextUpdateUID: file.nextUpdateUID
         )
         if let seenBySearch {
-            decision.snapshot.seenBySearch = seenBySearch ? true : nil
+            decision.snapshot.seenBySearch = seenBySearch
         }
         try ensure(token)
         file.upsert(decision.snapshot)

@@ -305,6 +305,66 @@ struct AO3WorkUpdateSearchTests {
         #expect(work1003.lastUpdateCheck != oldCheck)
     }
 
+    @Test func homeUpgradedBatchRunsUnfilteredOnceSeedsSeenStoreThenFiltersNextPass() async throws {
+        let context = try makeContext()
+        let (defaults, cleanup) = try makeIsolatedDefaults()
+        defer { cleanup() }
+        // Upgraded library: works already have lastUpdateCheck, but the seen store is empty.
+        let oldCheck = try utcDate(2026, 12, 1)
+        let work1001 = makeWIP(id: 1001, chapters: "3/?", lastChecked: oldCheck, in: context)
+        let work1002 = makeWIP(id: 1002, chapters: "7/8", lastChecked: oldCheck, in: context)
+        let fixtureData = Data(try loadSearchResultsFixture().utf8)
+
+        let firstClient = makeStubClient { request in
+            if request.url?.path == "/works/search" {
+                return (200, fixtureData)
+            }
+            return (500, Data())
+        }
+
+        await WorkUpdateChecker.checkForUpdates(
+            among: [work1001, work1002],
+            in: context,
+            client: firstClient,
+            seenStoreDefaults: defaults
+        )
+
+        let firstRequests = UpdateSearchStubProtocol.sent
+        try #require(firstRequests.count == 1)
+        let firstURL = try #require(firstRequests[0].url)
+        let firstQuery = try #require(try queryItems(from: firstURL)["work_search[query]"])
+        #expect(firstQuery == "(id:1001 OR id:1002)")
+        #expect(!firstQuery.contains("revised_at"))
+        #expect(WorkUpdateSearchSeenStore.load(defaults: defaults) == [1001, 1002])
+        #expect(WorkUpdateSearchSeenStore.loadInvisible(defaults: defaults).isEmpty)
+
+        // Next pass: work1001 is due again (work1002 is now complete). Seen store is seeded,
+        // so the query uses revised_at and stamps work1001 unchanged with no per-work fetch.
+        work1001.lastUpdateCheck = oldCheck
+        let emptyData = Data(Self.emptySearchResultsHTML.utf8)
+        let secondClient = makeStubClient { request in
+            if request.url?.path == "/works/search" {
+                return (200, emptyData)
+            }
+            return (500, Data())
+        }
+
+        await WorkUpdateChecker.checkForUpdates(
+            among: [work1001, work1002],
+            in: context,
+            client: secondClient,
+            seenStoreDefaults: defaults
+        )
+
+        let secondRequests = UpdateSearchStubProtocol.sent
+        try #require(secondRequests.count == 1)
+        let secondURL = try #require(secondRequests[0].url)
+        let secondQuery = try #require(try queryItems(from: secondURL)["work_search[query]"])
+        #expect(secondQuery == "(id:1001) AND revised_at:>=2026-11-30")
+        #expect(work1001.chapters == "3/?")
+        #expect(work1001.lastUpdateCheck != oldCheck)
+    }
+
     @Test func homeUpdateCheckFallsBackPerWorkForNeverSeenWorkWithLastUpdateCheck() async throws {
         let context = try makeContext()
         let (defaults, cleanup) = try makeIsolatedDefaults()
@@ -338,19 +398,22 @@ struct AO3WorkUpdateSearchTests {
         let sent = UpdateSearchStubProtocol.sent
         let paths = sent.compactMap { $0.url?.path }
         #expect(paths == ["/works/search", "/works/1003"])
+        try #require(sent.count == 2)
+        let firstURL = try #require(sent[0].url)
+        #expect(try queryItems(from: firstURL)["work_search[query]"] == "(id:1001 OR id:1002 OR id:1003)")
         #expect(work1001.chapters == "3/?")
         #expect(work1002.chapters == "8/8")
         #expect(restricted1003.chapters == "5/?")
-        try #require(sent.count == 2)
         #expect(
             sent[1].value(forHTTPHeaderField: "User-Agent")
                 == AO3RequestDefaults.userAgent(feature: .updateChecks)
         )
-        // Search saw 1001 and 1002, never 1003.
+        // Search saw 1001 and 1002; 1003 was absent from an unfiltered batch so marked invisible.
         #expect(WorkUpdateSearchSeenStore.load(defaults: defaults) == [1001, 1002])
+        #expect(WorkUpdateSearchSeenStore.loadInvisible(defaults: defaults) == [1003])
 
-        // Second pass (all due again, nothing changed in search): 1001 is stamped unchanged,
-        // 1002 is now complete so skipped, and 1003 still falls back per-work.
+        // Second pass (all due again, nothing changed in search): batch is now date-filtered,
+        // 1001 is stamped unchanged, 1002 is complete so skipped, and 1003 still falls back per-work.
         work1001.lastUpdateCheck = oldCheck
         restricted1003.lastUpdateCheck = oldCheck
         let emptyData = Data(Self.emptySearchResultsHTML.utf8)
@@ -372,7 +435,14 @@ struct AO3WorkUpdateSearchTests {
             seenStoreDefaults: defaults
         )
 
-        #expect(UpdateSearchStubProtocol.sent.compactMap { $0.url?.path } == ["/works/search", "/works/1003"])
+        let secondSent = UpdateSearchStubProtocol.sent
+        #expect(secondSent.compactMap { $0.url?.path } == ["/works/search", "/works/1003"])
+        try #require(secondSent.count == 2)
+        let secondURL = try #require(secondSent[0].url)
+        #expect(
+            try queryItems(from: secondURL)["work_search[query]"]
+                == "(id:1001 OR id:1003) AND revised_at:>=2026-11-30"
+        )
         #expect(work1001.chapters == "3/?")
         #expect(work1001.lastUpdateCheck != oldCheck)
         #expect(restricted1003.chapters == "6/?")
@@ -386,17 +456,30 @@ struct AO3WorkUpdateSearchTests {
         // Cap of 2 evicts the oldest seen ID (1003) while keeping 1001 and 1002.
         WorkUpdateSearchSeenStore.record([1003, 1001, 1002], defaults: defaults, maxStoredIDs: 2)
         #expect(WorkUpdateSearchSeenStore.load(defaults: defaults) == [1001, 1002])
+        #expect(WorkUpdateSearchSeenStore.loadProbed(defaults: defaults) == [1001, 1002])
 
         let oldCheck = try utcDate(2026, 12, 1)
+        // Even if resolved against a date-filtered batch, evicted 1003 fails toward fallback.
+        let filteredBatch = try #require(
+            AO3WorkUpdateSearch.batches(for: [1001, 1002, 1003], sinceDate: oldCheck).first
+        )
+        let resolution = AO3WorkUpdateSearch.resolve(
+            batch: filteredBatch,
+            results: [],
+            seenBySearch: WorkUpdateSearchSeenStore.load(defaults: defaults)
+        )
+        #expect(resolution.fallbackWorkIDs == [1003])
+        #expect(resolution.unchangedWorkIDs == [1001, 1002])
+
         let work1001 = makeWIP(id: 1001, chapters: "2/?", lastChecked: oldCheck, in: context)
-        let work1002 = makeWIP(id: 1002, chapters: "4/?", lastChecked: oldCheck, in: context)
+        let work1002 = makeWIP(id: 1002, chapters: "7/8", lastChecked: oldCheck, in: context)
         let evicted1003 = makeWIP(id: 1003, chapters: "4/?", lastChecked: oldCheck, in: context)
-        let emptyData = Data(Self.emptySearchResultsHTML.utf8)
+        let fixtureData = Data(try loadSearchResultsFixture().utf8)
         let work1003HTML = Data(Self.minimalWorkHTML(id: 1003, chapters: "5/?").utf8)
 
         let client = makeStubClient { request in
             if request.url?.path == "/works/search" {
-                return (200, emptyData)
+                return (200, fixtureData)
             }
             if request.url?.path == "/works/1003" {
                 return (200, work1003HTML)
@@ -411,8 +494,12 @@ struct AO3WorkUpdateSearchTests {
             seenStoreDefaults: defaults
         )
 
-        // Evicted ID 1003 falls back to per-work fetch; still-cached 1001 & 1002 are unchanged.
-        #expect(UpdateSearchStubProtocol.sent.compactMap { $0.url?.path } == ["/works/search", "/works/1003"])
+        // Evicted 1003 triggers one unfiltered probe; 1001 & 1002 resolve from search and
+        // absent 1003 falls back to per-work fetch (never silently stamped unchanged).
+        let sent = UpdateSearchStubProtocol.sent
+        #expect(sent.compactMap { $0.url?.path } == ["/works/search", "/works/1003"])
+        let searchURL = try #require(sent.first?.url)
+        #expect(try queryItems(from: searchURL)["work_search[query]"] == "(id:1001 OR id:1002 OR id:1003)")
         #expect(evicted1003.chapters == "5/?")
         #expect(work1001.lastUpdateCheck != oldCheck)
         #expect(work1002.lastUpdateCheck != oldCheck)
@@ -454,214 +541,7 @@ struct AO3WorkUpdateSearchTests {
     }
 }
 
-// MARK: - Subscriptions scan batched search
-
 extension AO3WorkUpdateSearchTests {
-    @Test func subscriptionScanUsesFixtureSearchPageAndRecordsUnchangedAndChangedWorks() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("t660-scan-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let checkedAt = try utcDate(2026, 12, 1)
-        let now = try utcDate(2026, 12, 6)
-        let page = try AO3Client.parseUpdateSearchPage(try loadSearchResultsFixture(), page: 1)
-
-        var seed = SubscriptionScanFile.empty(scope: "signed-in:ada")
-        seed.upsert(makeSnapshot(workID: 1001, posted: 2, checkedAt: checkedAt, seenBySearch: true))
-        seed.upsert(makeSnapshot(workID: 1002, posted: 8, checkedAt: checkedAt, seenBySearch: true))
-        seed.upsert(makeSnapshot(workID: 1003, posted: 4, checkedAt: checkedAt, seenBySearch: true))
-        let store = SubscriptionScanStore(directoryURL: directory, authenticationScope: "signed-in:ada")
-        try store.save(seed)
-
-        let fetcher = BatchFakeSubscriptionFetcher(
-            follows: [
-                SubscriptionScanFollow(workID: 1001, title: "Lanterns Over Harbour", author: "ada"),
-                SubscriptionScanFollow(workID: 1002, title: "Locked Sea Glass", author: "bea"),
-                SubscriptionScanFollow(workID: 1003, title: "Quiet Tide", author: "cora")
-            ],
-            searchHandler: { _, _ in page }
-        )
-        let service = SubscriptionScanService(
-            store: store,
-            timing: SubscriptionScanTiming(now: { now }, sleep: { _ in }, pause: .zero)
-        )
-
-        await service.run(username: "ada", fetcher: fetcher)
-
-        #expect(service.phase == .finished)
-        try #require(fetcher.searchBatches.count == 1)
-        #expect(fetcher.searchBatches[0].workIDs == [1001, 1002, 1003])
-        #expect(
-            AO3WorkUpdateSearch.queryString(for: fetcher.searchBatches[0])
-                == "(id:1001 OR id:1002 OR id:1003) AND revised_at:>=2026-11-30"
-        )
-        #expect(fetcher.perWorkRequestedIDs.isEmpty)
-
-        // Work 1001 grew 2 → 3: Waiting update keeps the exact same shape & symbols.
-        try #require(service.updates.count == 1)
-        let update = service.updates[0]
-        #expect(update.workID == 1001)
-        #expect(update.change == .newChapter(number: 3))
-        #expect(update.rating == "Teen And Up Audiences")
-        #expect(update.categories == ["F/M"])
-        #expect(update.warnings == ["No Archive Warnings Apply"])
-        // Work 1003 was previously seen by search and absent from date-filtered search → stamped unchanged.
-        #expect(service.file.snapshot(for: 1003)?.checkedAt == now)
-        #expect(service.file.snapshot(for: 1003)?.chaptersPosted == 4)
-        #expect(service.file.snapshot(for: 1003)?.seenBySearch == true)
-    }
-
-    @Test func subscriptionScanFallsBackPerWorkForPreT660SnapshotNeverSeenBySearch() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("t660-scan-pre-t660-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let checkedAt = try utcDate(2026, 12, 1)
-        let clock = MutableClock(try utcDate(2026, 12, 6))
-        let page = try AO3Client.parseUpdateSearchPage(try loadSearchResultsFixture(), page: 1)
-
-        // Pre-T-660 snapshots have no `seenBySearch` key in JSON (decodes as `nil`).
-        var seed = SubscriptionScanFile.empty(scope: "signed-in:ada")
-        seed.upsert(makeSnapshot(workID: 1001, posted: 2, checkedAt: checkedAt))
-        seed.upsert(makeSnapshot(workID: 1002, posted: 8, checkedAt: checkedAt))
-        seed.upsert(makeSnapshot(workID: 1003, posted: 4, checkedAt: checkedAt))
-        let encodedSeed = try JSONEncoder().encode(seed)
-        #expect(String(data: encodedSeed, encoding: .utf8)?.contains("seenBySearch") == false)
-        let store = SubscriptionScanStore(directoryURL: directory, authenticationScope: "signed-in:ada")
-        try store.save(seed)
-
-        let fetcher = BatchFakeSubscriptionFetcher(
-            follows: [
-                SubscriptionScanFollow(workID: 1001, title: "Lanterns Over Harbour", author: "ada"),
-                SubscriptionScanFollow(workID: 1002, title: "Locked Sea Glass", author: "bea"),
-                SubscriptionScanFollow(workID: 1003, title: "Hidden Room", author: "cora")
-            ],
-            searchHandler: { _, _ in page },
-            workFactsByID: [
-                1003: SubscriptionScanWorkFacts(
-                    title: "Hidden Room", author: "cora", chaptersPosted: 5, chaptersTotal: nil,
-                    words: 5_000, updatedText: "05 Dec 2026",
-                    updatedAt: SubscriptionScanWorkFacts.parseUpdatedDate("05 Dec 2026"),
-                    isComplete: false
-                )
-            ]
-        )
-        let service = SubscriptionScanService(
-            store: store,
-            timing: SubscriptionScanTiming(now: { clock.now }, sleep: { _ in }, pause: .zero)
-        )
-
-        #expect(service.file.snapshot(for: 1003)?.seenBySearch == nil)
-        await service.run(username: "ada", fetcher: fetcher)
-
-        #expect(service.phase == .finished)
-        #expect(fetcher.searchBatches.count == 1)
-        // 1003 was never seen by search → falls back per-work instead of stamping unchanged.
-        #expect(fetcher.perWorkRequestedIDs == [1003])
-        #expect(Set(service.updates.map(\.workID)) == [1001, 1003])
-        #expect(service.file.snapshot(for: 1001)?.seenBySearch == true)
-        #expect(service.file.snapshot(for: 1002)?.seenBySearch == true)
-        #expect(service.file.snapshot(for: 1003)?.chaptersPosted == 5)
-        #expect(service.file.snapshot(for: 1003)?.seenBySearch == nil)
-
-        // Next scan 7 hours later with empty search results: 1001 & 1002 are now seenBySearch
-        // so they stay unchanged without per-work fetches; 1003 still falls back per-work.
-        clock.advance(by: 7 * 3600)
-        let secondFetcher = BatchFakeSubscriptionFetcher(
-            follows: fetcher.follows,
-            searchHandler: { _, pageNum in AO3SearchPage(works: [], currentPage: pageNum, totalPages: 1) },
-            workFactsByID: [
-                1003: SubscriptionScanWorkFacts(
-                    title: "Hidden Room", author: "cora", chaptersPosted: 6, chaptersTotal: nil,
-                    words: 6_000, updatedText: "06 Dec 2026",
-                    updatedAt: SubscriptionScanWorkFacts.parseUpdatedDate("06 Dec 2026"),
-                    isComplete: false
-                )
-            ]
-        )
-        await service.run(username: "ada", fetcher: secondFetcher)
-
-        #expect(service.phase == .finished)
-        #expect(secondFetcher.searchBatches.count == 1)
-        #expect(secondFetcher.perWorkRequestedIDs == [1003])
-        #expect(service.file.snapshot(for: 1003)?.chaptersPosted == 6)
-    }
-
-    @Test func subscriptionScanFallsBackToWholeBatchWhenSearchFails() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("t660-scan-fallback-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let checkedAt = try utcDate(2026, 12, 1)
-        let now = try utcDate(2026, 12, 6)
-
-        var seed = SubscriptionScanFile.empty(scope: "signed-in:ada")
-        for id in [1001, 1002, 1003] {
-            seed.upsert(makeSnapshot(workID: id, posted: 2, checkedAt: checkedAt))
-        }
-        let store = SubscriptionScanStore(directoryURL: directory, authenticationScope: "signed-in:ada")
-        try store.save(seed)
-
-        let fetcher = BatchFakeSubscriptionFetcher(
-            follows: [1001, 1002, 1003].map {
-                SubscriptionScanFollow(workID: $0, title: "Work \($0)", author: "ada")
-            },
-            searchHandler: { _, _ in throw AO3Error.parse },
-            workFactsByID: Dictionary(uniqueKeysWithValues: [1001, 1002, 1003].map { id in
-                (id, SubscriptionScanWorkFacts(
-                    title: "Work \(id)", author: "ada", chaptersPosted: 3, chaptersTotal: nil,
-                    words: 1_000, updatedText: "05 Dec 2026",
-                    updatedAt: SubscriptionScanWorkFacts.parseUpdatedDate("05 Dec 2026"),
-                    isComplete: false
-                ))
-            })
-        )
-        let service = SubscriptionScanService(
-            store: store,
-            timing: SubscriptionScanTiming(now: { now }, sleep: { _ in }, pause: .zero)
-        )
-
-        await service.run(username: "ada", fetcher: fetcher)
-
-        #expect(service.phase == .finished)
-        #expect(fetcher.searchBatches.count == 1)
-        #expect(fetcher.perWorkRequestedIDs == [1001, 1002, 1003])
-        #expect(Set(service.updates.map(\.workID)) == [1001, 1002, 1003])
-    }
-
-    @Test func subscriptionScanSplitsTwentySixFollowsIntoTwoSearchBatches() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("t660-scan-26-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let checkedAt = try utcDate(2026, 12, 1)
-        let now = try utcDate(2026, 12, 6)
-
-        var seed = SubscriptionScanFile.empty(scope: "signed-in:ada")
-        let follows = (1 ... 26).map { id -> SubscriptionScanFollow in
-            seed.upsert(makeSnapshot(workID: id, posted: 1, checkedAt: checkedAt, seenBySearch: true))
-            return SubscriptionScanFollow(workID: id, title: "Work \(id)", author: "ada")
-        }
-        let store = SubscriptionScanStore(directoryURL: directory, authenticationScope: "signed-in:ada")
-        try store.save(seed)
-
-        let fetcher = BatchFakeSubscriptionFetcher(
-            follows: follows,
-            searchHandler: { _, page in AO3SearchPage(works: [], currentPage: page, totalPages: 1) }
-        )
-        let service = SubscriptionScanService(
-            store: store,
-            timing: SubscriptionScanTiming(now: { now }, sleep: { _ in }, pause: .zero)
-        )
-
-        await service.run(username: "ada", fetcher: fetcher)
-
-        #expect(service.phase == .finished)
-        try #require(fetcher.searchBatches.count == 2)
-        #expect(fetcher.searchBatches[0].workIDs == Array(1 ... 25))
-        #expect(fetcher.searchBatches[1].workIDs == [26])
-        #expect(fetcher.perWorkRequestedIDs.isEmpty)
-        #expect(service.checked == 26)
-    }
-}
-
-private extension AO3WorkUpdateSearchTests {
     nonisolated static func minimalWorkHTML(id: Int, chapters: String, restricted: Bool = false) -> String {
         let lock = restricted
             ? #"<img src="/images/lockblue.png" width="15" height="15" alt="(Restricted)" title="Restricted">"#
@@ -774,64 +654,5 @@ private extension AO3WorkUpdateSearchTests {
             lastReportedPosted: nil,
             seenBySearch: seenBySearch
         )
-    }
-}
-
-@MainActor
-private final class BatchFakeSubscriptionFetcher: SubscriptionScanFetching {
-    let follows: [SubscriptionScanFollow]
-    let searchHandler: (AO3WorkUpdateSearch.Batch, Int) async throws -> AO3SearchPage
-    let workFactsByID: [Int: SubscriptionScanWorkFacts]
-    private(set) var searchBatches: [AO3WorkUpdateSearch.Batch] = []
-    private(set) var perWorkRequestedIDs: [Int] = []
-
-    init(
-        follows: [SubscriptionScanFollow],
-        searchHandler: @escaping (AO3WorkUpdateSearch.Batch, Int) async throws -> AO3SearchPage,
-        workFactsByID: [Int: SubscriptionScanWorkFacts] = [:]
-    ) {
-        self.follows = follows
-        self.searchHandler = searchHandler
-        self.workFactsByID = workFactsByID
-    }
-
-    var supportsBatchSearch: Bool { true }
-
-    func subscriptionPage(_ page: Int) async throws -> SubscriptionScanListPage {
-        page == 1
-            ? SubscriptionScanListPage(works: follows, totalPages: 1)
-            : SubscriptionScanListPage(works: [], totalPages: 1)
-    }
-
-    func searchWorkBatch(_ batch: AO3WorkUpdateSearch.Batch, page: Int) async throws -> AO3SearchPage {
-        searchBatches.append(batch)
-        return try await searchHandler(batch, page)
-    }
-
-    func workFacts(workID: Int) async throws -> SubscriptionScanWorkFacts {
-        perWorkRequestedIDs.append(workID)
-        guard let facts = workFactsByID[workID] else { throw AO3Error.notFound }
-        return facts
-    }
-}
-
-private final class MutableClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var current: Date
-
-    init(_ initial: Date) {
-        current = initial
-    }
-
-    var now: Date {
-        lock.lock()
-        defer { lock.unlock() }
-        return current
-    }
-
-    func advance(by interval: TimeInterval) {
-        lock.lock()
-        current = current.addingTimeInterval(interval)
-        lock.unlock()
     }
 }

@@ -157,10 +157,10 @@ struct SubscriptionScanSnapshot: Codable, Equatable, Sendable, Identifiable {
     /// same count must not claim the chapter again.
     var lastReportedPosted: Int?
     /// `true` once `/works/search` has actually returned this follow in a
-    /// results page. Nil/false on pre-T-660 snapshots and any work search has
-    /// never returned (hidden, unrevealed, or not yet seen) so absence from a
-    /// date-filtered search falls back to per-work fetch instead of stamping
-    /// unchanged.
+    /// results page, `false` once an unfiltered, untruncated search omitted it
+    /// (so it stays on per-work fallback without keeping its batch unfiltered),
+    /// or `nil` on pre-T-660 / not-yet-probed snapshots (which run unfiltered
+    /// once to seed visibility).
     var seenBySearch: Bool?
 
     var id: Int { workID }

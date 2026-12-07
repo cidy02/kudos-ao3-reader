@@ -107,12 +107,13 @@ enum WorkUpdateChecker {
             seenStoreDefaults: seenStoreDefaults,
             modelContext: context
         )
+        let probed = WorkUpdateSearchSeenStore.loadProbed(defaults: seenStoreDefaults)
         let candidates = due.compactMap { work in
             ao3WorkID(for: work).map {
                 AO3WorkUpdateSearch.Candidate(workID: $0, lastChecked: work.lastUpdateCheck)
             }
         }
-        for batch in AO3WorkUpdateSearch.batches(for: candidates) {
+        for batch in AO3WorkUpdateSearch.batches(for: candidates, probedWorkIDs: probed) {
             if Task.isCancelled { break }
             let stopped = await processBatch(
                 batch,
@@ -148,6 +149,7 @@ enum WorkUpdateChecker {
         fetch: @Sendable (Int) async throws -> AO3WorkTagGroups
     ) async -> Bool {
         let covered = mailCoveredWorkIDs()
+        let probed = WorkUpdateSearchSeenStore.loadProbed(defaults: state.seenStoreDefaults)
         let activeCandidates = batch.workIDs
             .filter { !covered.contains($0) }
             .flatMap { id in
@@ -155,7 +157,10 @@ enum WorkUpdateChecker {
                     AO3WorkUpdateSearch.Candidate(workID: id, lastChecked: $0.lastUpdateCheck)
                 }
             }
-        guard let activeBatch = AO3WorkUpdateSearch.batches(for: activeCandidates).first else {
+        guard let activeBatch = AO3WorkUpdateSearch.batches(
+            for: activeCandidates,
+            probedWorkIDs: probed
+        ).first else {
             return false
         }
 
@@ -205,10 +210,14 @@ enum WorkUpdateChecker {
         let fallbackSet = Set(resolution.fallbackWorkIDs)
         let unfiltered = AO3WorkUpdateSearch.filterDate(for: batch.sinceDate) == nil
         var matchedSeenIDs: [Int] = []
+        var invisibleIDs: [Int] = []
         var fallbackIDs: [Int] = []
         for id in batch.workIDs {
             if let summary = resolution.matched[id] {
                 if summary.chapters.isEmpty {
+                    if unfiltered, !isTruncated {
+                        invisibleIDs.append(id)
+                    }
                     fallbackIDs.append(id)
                 } else {
                     matchedSeenIDs.append(id)
@@ -222,7 +231,7 @@ enum WorkUpdateChecker {
                 }
             } else if fallbackSet.contains(id) {
                 if unfiltered, !isTruncated {
-                    WorkUpdateSearchSeenStore.clear(id, defaults: state.seenStoreDefaults)
+                    invisibleIDs.append(id)
                 }
                 fallbackIDs.append(id)
             } else {
@@ -231,6 +240,9 @@ enum WorkUpdateChecker {
         }
         if !matchedSeenIDs.isEmpty {
             WorkUpdateSearchSeenStore.record(matchedSeenIDs, defaults: state.seenStoreDefaults)
+        }
+        if !invisibleIDs.isEmpty {
+            WorkUpdateSearchSeenStore.recordInvisible(invisibleIDs, defaults: state.seenStoreDefaults)
         }
         return fallbackIDs
     }
@@ -303,7 +315,7 @@ enum WorkUpdateChecker {
             do {
                 let groups = try await fetch(id)
                 if groups.isEmpty {
-                    WorkUpdateSearchSeenStore.clear(id, defaults: seenStoreDefaults)
+                    WorkUpdateSearchSeenStore.recordInvisible(id, defaults: seenStoreDefaults)
                 }
                 guard !groups.isEmpty, !groups.chapters.isEmpty else { continue }
                 applyChapterUpdate(
