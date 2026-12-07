@@ -2,25 +2,29 @@ import Foundation
 
 /// Batched AO3 `/works/search` first pass for Favorites → Authors newest-work
 /// prefetch (T-662). Replaces up to 25 per-author works-page requests with one
-/// `user_ids:(N1 OR N2 …)` search sorted by `revised_at` descending.
+/// `user_ids:(N1 OR N2 …)` search sorted by Date Posted (`created_at`)
+/// descending, matching `AuthorNewestWorkStore.newestWorkURL`.
 ///
 /// Ground truth: otwcode/otwarchive `212662125ae5d7e67b2c3e32f8c592848b54c740`:
-/// - `app/models/search/work_indexer.rb`: `creator_data(work)` indexes
+/// - `app/models/search/work_indexer.rb`: `document(object)` indexes `:created_at`
+///   directly (`only: […, :created_at, …]`), and `creator_data(work)` indexes
 ///   `user_ids: work.user_ids` (all pseuds of a user and all co-creators on a
 ///   co-authored work) and `pseud_ids: work.pseud_ids` when `!work.anonymous? &&
 ///   !work.unrevealed?`; anonymous and unrevealed works omit both fields.
 ///   `user_ids` matches `/users/<login>/works` (all pseuds of the account).
+/// - `app/models/search/work_search_form.rb`: `SORT_OPTIONS` accepts
+///   `["Date Posted", "created_at"]` (default direction `"desc"`), and neither
+///   `QueryCleaner#clean` nor `WorkSearchForm#process_options` alters
+///   `user_ids:(N1 OR N2 …)`.
 /// - `app/models/search/work_query.rb`: `general_query` sends `work_search[query]`
 ///   to Elasticsearch `query_string` with `default_operator: "AND"` (only `/` is
 ///   escaped). Positive `OR` clauses must stay parenthesised (`user_ids:(N1 OR N2)`).
-///   `sort` orders by `[{ revised_at: { order: "desc", unmapped_type: "date" } },
-///   { id: { order: "desc" } }]`, so the first work returned for an author on
-///   page 1 is strictly their most recently updated search-visible work even
-///   when `totalPages > 1`.
-/// - `app/models/search/query_cleaner.rb` + `work_search_form.rb`: neither
-///   `QueryCleaner#clean` nor `WorkSearchForm#process_options` alters
-///   `user_ids:(N1 OR N2 …)`.
-/// - `app/controllers/works_controller.rb`: `search` sets
+///   `sort` orders by `[{ "created_at" => { order: "desc" } }, { id: { order: "desc" } }]`,
+///   so the first work returned for an author on page 1 is strictly their most
+///   recently posted search-visible work (an older WIP revised yesterday does not
+///   outrank a newer posted work), even when `totalPages > 1`.
+/// - `app/controllers/works_controller.rb`: `work_search_params` permits
+///   `:sort_column` and `:sort_direction`; `search` sets
 ///   `show_restricted = current_user.present? || logged_in_as_admin?`. Signed-out
 ///   search cannot see restricted works, and search never indexes hidden,
 ///   unrevealed, or anonymous-collection works under `user_ids`.
@@ -47,8 +51,8 @@ nonisolated enum AO3FavoriteAuthorSearch {
 
     /// Partition of a batch after page 1 of its `/works/search` results is parsed.
     struct BatchResolution: Sendable {
-        /// Newest search-visible work per author, keyed by lowercased username.
-        /// First match in AO3's `revised_at desc, id desc` order wins; co-authored
+        /// Newest posted search-visible work per author, keyed by lowercased username.
+        /// First match in AO3's `created_at desc, id desc` order wins; co-authored
         /// works credit every matching author in the batch.
         let newestByUsername: [String: AO3WorkSummary]
         /// Original-case usernames from `batch.authors` that must fall back to
@@ -96,21 +100,22 @@ nonisolated enum AO3FavoriteAuthorSearch {
     }
 
     /// Builds the `/works/search` URL through `AO3Client.searchURL`, sorted by
-    /// Date Updated (`revised_at`) descending.
+    /// Date Posted (`created_at`) descending so it matches
+    /// `AuthorNewestWorkStore.newestWorkURL`.
     static func searchURL(for batch: Batch, page: Int = 1) -> URL? {
         guard let query = queryString(for: batch) else { return nil }
         var filters = AO3SearchFilters()
-        filters.sort = .dateUpdated
+        filters.sort = .datePosted
         filters.sortDirection = .descending
         return AO3Client.searchURL(filters: filters, page: page, additionalQueryClause: query)
     }
 
-    /// Maps a parsed `/works/search` results page to each author's newest work
-    /// and the ordered list of authors that must fall back to per-author fetch.
+    /// Maps a parsed `/works/search` results page to each author's newest posted
+    /// work and the ordered list of authors that must fall back to per-author fetch.
     ///
     /// - Parameters:
     ///   - batch: The batch that was queried.
-    ///   - page: Parsed page 1 results (sorted by `revised_at desc, id desc`).
+    ///   - page: Parsed page 1 results (sorted by `created_at desc, id desc`).
     ///   - invisibleUsernames: Lowercased usernames whose newest work is known
     ///     to be invisible to search; always routed to `fallbackUsernames` so an
     ///     older public work on page 1 can never appear as a stale "newest".

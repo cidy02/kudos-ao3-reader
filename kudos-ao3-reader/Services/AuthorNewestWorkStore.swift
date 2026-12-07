@@ -154,7 +154,8 @@ enum AuthorNewestWorkStore {
     /// scope. Authors with a passively recorded AO3 user ID (and not marked
     /// search-invisible for this authentication scope) are queried first via one
     /// paced `/works/search` request per ≤ 25 authors (`user_ids:(N1 OR N2 …)`,
-    /// sorted by `revised_at` descending, `feature=favorite-authors-search`).
+    /// sorted by Date Posted `created_at` descending, matching `newestWorkURL`,
+    /// tagged `feature=favorite-authors-search`).
     ///
     /// Any author with no recorded user ID, marked search-invisible, absent from
     /// page 1 (including when `totalPages > 1` truncates results), or belonging

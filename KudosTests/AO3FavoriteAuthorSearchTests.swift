@@ -72,6 +72,42 @@ struct AO3FavoriteAuthorSearchTests {
     </body></html>
     """
 
+    /// Same two works for Ada as the fixture, ordered by `revised_at desc` so older WIP 3002
+    /// (revised 06 Dec 2026) outranks newer posted 3001 (posted 01 Dec 2026). Used by the
+    /// sort-aware stub so reverting `searchURL` to `revised_at` fails the cached-work assertion.
+    private static let revisedAtOrderedSearchHTML = """
+    <html><body><div id="main" class="works-search region">
+      <h2 class="heading">Search Results</h2>
+      <h4 class="heading">You searched for: user_ids:(101 OR 102) sort by: date updated descending</h4>
+      <h3 class="heading">2 Found</h3>
+      <ol class="work index group">
+        <li id="work_3002" class="work blurb group" role="article">
+          <div class="header module">
+            <h4 class="heading">
+              <a href="/works/3002">Two Lanterns</a> by
+              <a rel="author" href="/users/ada/pseuds/ada">ada</a>,
+              <a rel="author" href="/users/bea/pseuds/bea">bea</a>
+            </h4>
+            <h5 class="fandoms heading"><a class="tag" href="/tags/Original%20Work/works">Original Work</a></h5>
+            <p class="datetime">06 Dec 2026</p>
+          </div>
+          <dl class="stats"><dt class="words">Words:</dt><dd class="words">15,200</dd></dl>
+        </li>
+        <li id="work_3001" class="work blurb group" role="article">
+          <div class="header module">
+            <h4 class="heading">
+              <a href="/works/3001">Midnight Tide</a> by
+              <a rel="author" href="/users/ada/pseuds/dark_ada">dark_ada (ada)</a>
+            </h4>
+            <h5 class="fandoms heading"><a class="tag" href="/tags/Original%20Work/works">Original Work</a></h5>
+            <p class="datetime">01 Dec 2026</p>
+          </div>
+          <dl class="stats"><dt class="words">Words:</dt><dd class="words">8,400</dd></dl>
+        </li>
+      </ol>
+    </div></body></html>
+    """
+
     // MARK: - Query construction & batching (1, 25, 26 authors)
 
     @Test func queryStringAndURLForOneTwentyFiveAndTwentySixAuthors() throws {
@@ -83,9 +119,12 @@ struct AO3FavoriteAuthorSearchTests {
         #expect(AO3FavoriteAuthorSearch.queryString(for: oneBatches[0]) == "user_ids:(42)")
         let oneURL = try #require(AO3FavoriteAuthorSearch.searchURL(for: oneBatches[0]))
         let oneParams = try queryItems(from: oneURL)
+        let perAuthorURL = try #require(AuthorNewestWorkStore.newestWorkURL(username: "ada"))
+        let perAuthorSort = try queryItems(from: perAuthorURL)["work_search[sort_column]"]
         #expect(oneURL.path == "/works/search")
         #expect(oneParams["work_search[query]"] == "user_ids:(42)")
-        #expect(oneParams["work_search[sort_column]"] == "revised_at")
+        #expect(oneParams["work_search[sort_column]"] == "created_at")
+        #expect(oneParams["work_search[sort_column]"] == perAuthorSort)
         #expect(oneParams["work_search[sort_direction]"] == "desc")
         #expect(oneParams["page"] == "1")
         #expect(oneParams["view_adult"] == nil)
@@ -160,9 +199,14 @@ struct AO3FavoriteAuthorSearchTests {
         )
 
         let resolution = AO3FavoriteAuthorSearch.resolve(batch: batch, page: page)
-        // Ada has two works (3001 under pseud dark_ada, 3002 co-authored with bea): newer 3001 wins.
+        // Fixture orders by created_at desc: Ada's newer posted 3001 (01 Dec 2026, pseud dark_ada)
+        // precedes older WIP 3002 revised more recently (06 Dec 2026, co-authored with bea).
+        let work3001 = try #require(page.works.first { $0.id == 3001 })
+        let work3002 = try #require(page.works.first { $0.id == 3002 })
+        #expect(work3001.dateUpdated == "01 Dec 2026")
+        #expect(work3002.dateUpdated == "06 Dec 2026")
         #expect(resolution.newestByUsername["ada"]?.id == 3001)
-        // Bea has co-authored 3002 (newer) and solo 3003 (older): co-authored 3002 wins.
+        // Bea's co-authored 3002 precedes older solo 3003 (04 Nov 2026): co-authored 3002 wins.
         #expect(resolution.newestByUsername["bea"]?.id == 3002)
         // Cora and Dax share co-authored 3004: both authors receive 3004.
         #expect(resolution.newestByUsername["cora"]?.id == 3004)
@@ -281,14 +325,17 @@ struct AO3FavoriteAuthorSearchTests {
         AO3AuthorUserIDStore.record(102, forUsername: "bea", defaults: defaults)
         let missingUsername = "missing_\(UUID().uuidString.prefix(8))"
 
-        let searchData = Data(try loadSearchResultsFixture().utf8)
+        let createdAtSearchData = Data(try loadSearchResultsFixture().utf8)
+        let revisedAtSearchData = Data(Self.revisedAtOrderedSearchHTML.utf8)
         let missingWorksHTML = Self.minimalAuthorWorksHTML(
             workID: 4001, title: "Solo Debut", username: missingUsername
         )
         let missingWorksData = Data(missingWorksHTML.utf8)
         let client = makeStubClient { request in
             if request.url?.path == "/works/search" {
-                return (200, searchData)
+                let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let sortColumn = items.first { $0.name == "work_search[sort_column]" }?.value
+                return (200, sortColumn == "created_at" ? createdAtSearchData : revisedAtSearchData)
             }
             if request.url?.path == "/users/\(missingUsername)/works" {
                 return (200, missingWorksData)
@@ -313,7 +360,7 @@ struct AO3FavoriteAuthorSearchTests {
         let searchURL = try #require(searchRequest.url)
         let params = try queryItems(from: searchURL)
         #expect(params["work_search[query]"] == "user_ids:(101 OR 102)")
-        #expect(params["work_search[sort_column]"] == "revised_at")
+        #expect(params["work_search[sort_column]"] == "created_at")
         #expect(params["work_search[sort_direction]"] == "desc")
         #expect(
             searchRequest.value(forHTTPHeaderField: "User-Agent")
@@ -324,6 +371,7 @@ struct AO3FavoriteAuthorSearchTests {
         )
 
         let scope = AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
+        // Newer posted 3001 (01 Dec 2026) wins for Ada over older WIP 3002 revised 06 Dec 2026.
         #expect((AuthorNewestWorkStore.cached(username: "ada", scope: scope) ?? nil)?.id == 3001)
         #expect((AuthorNewestWorkStore.cached(username: "bea", scope: scope) ?? nil)?.id == 3002)
         #expect((AuthorNewestWorkStore.cached(username: missingUsername, scope: scope) ?? nil)?.id == 4001)
