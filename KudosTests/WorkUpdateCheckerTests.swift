@@ -325,18 +325,34 @@ struct WorkUpdateCheckerTests {
         let waits = WaitRecorder()
         let client = makeStubClient(waits: waits)
 
-        await WorkUpdateChecker.checkForUpdates(among: [second, first], in: context, client: client)
+        let suite = "work-update-checker-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
 
+        await WorkUpdateChecker.checkForUpdates(
+            among: [second, first],
+            in: context,
+            client: client,
+            seenStoreDefaults: defaults
+        )
+
+        // Probe answers every URL with `minimalWorkHTML` (not a search results page),
+        // so the batched search fails parsing and falls back to per-work fetches.
         let requests = WorkUpdateProbe.sent
-        try #require(requests.count == 2)
-        #expect(requests[0].url?.absoluteString == "https://archiveofourown.org/works/201?view_adult=true")
-        #expect(requests[1].url?.absoluteString == "https://archiveofourown.org/works/202?view_adult=true")
+        try #require(requests.count == 3)
+        #expect(requests[0].url?.path == "/works/search")
+        #expect(
+            requests[0].value(forHTTPHeaderField: "User-Agent")
+                == AO3RequestDefaults.userAgent(feature: .updateSearch)
+        )
+        #expect(requests[1].url?.absoluteString == "https://archiveofourown.org/works/201?view_adult=true")
+        #expect(requests[2].url?.absoluteString == "https://archiveofourown.org/works/202?view_adult=true")
         let expectedUA = AO3RequestDefaults.userAgent(feature: .updateChecks)
         #expect(expectedUA.contains("feature=update-checks"))
-        for request in requests {
+        for request in requests.dropFirst() {
             #expect(request.value(forHTTPHeaderField: "User-Agent") == expectedUA)
         }
-        // paceSleep records instead of sleeping, so the second update-check start owes ~3 s.
+        // paceSleep records instead of sleeping, so subsequent update-check starts owe ~3 s.
         #expect(waits.all.contains { $0 >= 2.5 && $0 <= 3.0 })
         #expect(first.lastUpdateCheck != nil)
         #expect(second.lastUpdateCheck != nil)
@@ -367,12 +383,24 @@ struct WorkUpdateCheckerTests {
             }
         })
 
+        let suite = "work-update-checker-cancel-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
         await Task {
-            await WorkUpdateChecker.checkForUpdates(among: [first, second], in: context, client: client)
+            await WorkUpdateChecker.checkForUpdates(
+                among: [first, second],
+                in: context,
+                client: client,
+                seenStoreDefaults: defaults
+            )
         }.value
 
+        // Request 1 is the batched search (returns `minimalWorkHTML` → parse error);
+        // cancelling during the 3 s pace before fallback work 401 leaves both works unstamped.
         #expect(WorkUpdateProbe.sent.count == 1)
-        #expect(first.lastUpdateCheck != nil)
+        #expect(WorkUpdateProbe.sent[0].url?.path == "/works/search")
+        #expect(first.lastUpdateCheck == nil)
         #expect(second.lastUpdateCheck == nil)
     }
 }

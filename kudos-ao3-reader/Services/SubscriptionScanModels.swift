@@ -40,6 +40,8 @@ struct SubscriptionScanWorkFacts: Equatable, Sendable {
     var rating: String?
     var categories: [String] = []
     var warnings: [String] = []
+    /// Whether AO3 marked the work restricted (members-only lock).
+    var isRestricted: Bool = false
 
     init(
         title: String,
@@ -77,6 +79,26 @@ struct SubscriptionScanWorkFacts: Equatable, Sendable {
         rating = metadata.rating.isEmpty ? nil : metadata.rating
         categories = metadata.categories
         warnings = metadata.warnings
+        isRestricted = metadata.isRestricted
+    }
+
+    /// Maps an existing search-blurb parse (`AO3Client.parseBlurb`) so batched
+    /// update searches feed the exact same judge and storage path as per-work
+    /// metadata fetches.
+    init(summary: AO3WorkSummary) {
+        let counts = Self.chapterCounts(summary.chapters)
+        title = summary.title
+        author = summary.authorText
+        chaptersPosted = counts.posted
+        chaptersTotal = counts.total
+        words = summary.words
+        updatedText = summary.dateUpdated
+        updatedAt = Self.parseUpdatedDate(summary.dateUpdated)
+        isComplete = summary.isComplete
+        rating = summary.rating.isEmpty ? nil : summary.rating
+        categories = summary.categories
+        warnings = summary.warnings
+        isRestricted = summary.isRestricted
     }
 
     static func chapterCounts(_ chapters: String) -> (posted: Int?, total: Int?) {
@@ -134,6 +156,12 @@ struct SubscriptionScanSnapshot: Codable, Equatable, Sendable, Identifiable {
     /// Posted count already turned into a Waiting row. A later check at the
     /// same count must not claim the chapter again.
     var lastReportedPosted: Int?
+    /// `true` once `/works/search` has actually returned this follow in a
+    /// results page, `false` once an unfiltered, untruncated search omitted it
+    /// (so it stays on per-work fallback without keeping its batch unfiltered),
+    /// or `nil` on pre-T-660 / not-yet-probed snapshots (which run unfiltered
+    /// once to seed visibility).
+    var seenBySearch: Bool?
 
     var id: Int { workID }
 }
@@ -275,7 +303,8 @@ enum SubscriptionScanJudge {
             isComplete: previous?.isComplete,
             gone: true,
             checkedAt: now,
-            lastReportedPosted: previous?.lastReportedPosted
+            lastReportedPosted: previous?.lastReportedPosted,
+            seenBySearch: nil
         )
     }
 
@@ -298,7 +327,8 @@ enum SubscriptionScanJudge {
             isComplete: facts.isComplete ?? previous?.isComplete,
             gone: gone,
             checkedAt: now,
-            lastReportedPosted: previous?.lastReportedPosted
+            lastReportedPosted: previous?.lastReportedPosted,
+            seenBySearch: previous?.seenBySearch
         )
     }
 
@@ -387,4 +417,81 @@ struct SubscriptionScanTiming: Sendable {
 protocol SubscriptionScanFetching {
     func subscriptionPage(_ page: Int) async throws -> SubscriptionScanListPage
     func workFacts(workID: Int) async throws -> SubscriptionScanWorkFacts
+    /// Whether this fetcher supports the batched `/works/search` first pass.
+    var supportsBatchSearch: Bool { get }
+    /// Runs one `/works/search` batch page (up to 25 work IDs).
+    func searchWorkBatch(_ batch: AO3WorkUpdateSearch.Batch, page: Int) async throws -> AO3SearchPage
+}
+
+extension SubscriptionScanFetching {
+    var supportsBatchSearch: Bool { false }
+
+    func searchWorkBatch(_: AO3WorkUpdateSearch.Batch, page _: Int) async throws -> AO3SearchPage {
+        throw AO3Error.parse
+    }
+}
+
+/// Production fetcher. Subscription list: the signed-in user's own
+/// `?type=works` page. First pass: authenticated batched `/works/search`
+/// (`AO3Client.updateSearchPage`, up to 25 works per query, `feature=update-search`).
+/// Fallback per follow: `AO3Client.workMetadata`, the same `/works/<id>?view_adult=true`
+/// page update checks already parse.
+///
+/// `/works/<id>/navigate` is not enough. otwarchive `452391b6` (2026-11-01)
+/// `app/views/works/navigate.html.erb` renders only chapter titles and
+/// `published_at`. Posted/expected chapters, words, and Updated/Completed come
+/// from `WorksHelper#work_meta_list` (`app/helpers/works_helper.rb`), embedded
+/// by `app/views/works/_meta.html.erb`. `chapter_total_display` is `posted/expected`.
+@MainActor
+struct LiveSubscriptionScanFetcher: SubscriptionScanFetching {
+    let auth: AO3AuthService
+
+    func subscriptionPage(_ page: Int) async throws -> SubscriptionScanListPage {
+        guard auth.isLoggedIn, let username = auth.username,
+              let url = AO3Client.subscriptionsURL(username: username, page: page)
+        else { throw AO3Error.authenticationRequired }
+        let request = try auth.authenticatedRequest(for: url)
+        let listed = try await AO3Client.shared.subscriptionsPage(
+            for: request,
+            page: page,
+            retryTransientFailures: false
+        )
+        return SubscriptionScanListPage(
+            works: listed.works.map {
+                SubscriptionScanFollow(workID: $0.id, title: $0.title, author: $0.authorText)
+            },
+            totalPages: listed.totalPages
+        )
+    }
+
+    var supportsBatchSearch: Bool { true }
+
+    func searchWorkBatch(
+        _ batch: AO3WorkUpdateSearch.Batch,
+        page: Int
+    ) async throws -> AO3SearchPage {
+        guard let url = AO3WorkUpdateSearch.searchURL(for: batch, page: page) else {
+            throw AO3Error.network("Bad update search URL.")
+        }
+        let request = try auth.authenticatedRequest(for: url)
+        return try await AO3Client.shared.updateSearchPage(
+            for: batch,
+            page: page,
+            request: request,
+            retryTransientFailures: false
+        )
+    }
+
+    func workFacts(workID: Int) async throws -> SubscriptionScanWorkFacts {
+        guard let url = URL(string: "https://archiveofourown.org/works/\(workID)?view_adult=true") else {
+            throw AO3Error.network("Bad work URL.")
+        }
+        let request = try auth.authenticatedRequest(for: url)
+        let metadata = try await AO3Client.shared.workMetadata(
+            workID: workID,
+            request: request,
+            retryTransientFailures: false
+        )
+        return SubscriptionScanWorkFacts(metadata: metadata)
+    }
 }

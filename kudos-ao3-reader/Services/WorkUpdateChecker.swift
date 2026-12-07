@@ -5,8 +5,10 @@ import SwiftData
 /// Polls AO3 for new chapters on the user's in-progress works, feeding Home's
 /// "Recently Updated". Polite by design: only **WIP** works (complete works can't
 /// gain chapters), serial, capped at `maxPerPass` works per Home visit (most
-/// recently read first), spaced ≥ 3 s apart via `AO3Client.paceUpdateCheck()`,
-/// tagged `feature=update-checks`, skipping works already covered by mail
+/// recently read first), batched into one `/works/search` request per 25 works
+/// (`feature=update-search`, falling back to per-work `feature=update-checks`
+/// only for search-invisible works or failed searches), spaced ≥ 3 s apart via
+/// `AO3Client.paceUpdateCheck()`, skipping works already covered by mail
 /// notifications while mail is connected, and throttled per work every 6 hours.
 @MainActor
 enum WorkUpdateChecker {
@@ -56,15 +58,21 @@ enum WorkUpdateChecker {
 
     /// Re-checks the live AO3 chapter count for each eligible work, updating its
     /// stored `chapters` (so `hasUpdate` reflects reality) and baselining
-    /// `knownChapterCount` on first sight. Failures are kept silent and retried.
+    /// `knownChapterCount` on first sight. First queries `/works/search` in
+    /// batches of up to 25 IDs; works invisible to search (restricted /
+    /// unrevealed / hidden) or batches whose search failed fall back to the
+    /// per-work fetch so nothing is lost.
     ///
-    /// `client` and `fetchTags` are test seams; production reads AO3 through
-    /// `AO3Client.shared.workTags(workID:feature: .updateChecks)`.
+    /// `client`, `searchBatch`, `seenStoreDefaults`, and `fetchTags` are test
+    /// seams; production reads AO3 through `AO3Client.shared.updateSearchPage`
+    /// and falls back to `AO3Client.shared.workTags(workID:feature: .updateChecks)`.
     static func checkForUpdates(
         among works: [SavedWork],
         in context: ModelContext,
         mailCoveredWorkIDs: () -> Set<Int> = { [] },
         client: AO3Client = .shared,
+        searchBatch: (@Sendable (AO3WorkUpdateSearch.Batch, Int) async throws -> AO3SearchPage)? = nil,
+        seenStoreDefaults: UserDefaults = .standard,
         fetchTags: (@Sendable (Int) async throws -> AO3WorkTagGroups)? = nil
     ) async {
         let due = dueWorks(among: works, mailCoveredWorkIDs: mailCoveredWorkIDs())
@@ -74,36 +82,253 @@ enum WorkUpdateChecker {
         let fetch: @Sendable (Int) async throws -> AO3WorkTagGroups = fetchTags ?? { workID in
             try await client.workTags(workID: workID, feature: .updateChecks)
         }
+        let search: (@Sendable (AO3WorkUpdateSearch.Batch, Int) async throws -> AO3SearchPage)? =
+            if let searchBatch {
+                searchBatch
+            } else if fetchTags == nil {
+                { batch, page in try await client.updateSearchPage(for: batch, page: page) }
+            } else {
+                nil
+            }
 
-        for work in due {
+        guard let search else {
+            await checkPerWork(
+                due,
+                in: context,
+                mailCoveredWorkIDs: mailCoveredWorkIDs,
+                seenStoreDefaults: seenStoreDefaults,
+                fetch: fetch
+            )
+            return
+        }
+
+        let contextState = BatchCheckContext(
+            worksByID: groupWorksByAO3ID(due),
+            seenStoreDefaults: seenStoreDefaults,
+            modelContext: context
+        )
+        let probed = WorkUpdateSearchSeenStore.loadProbed(defaults: seenStoreDefaults)
+        let candidates = due.compactMap { work in
+            ao3WorkID(for: work).map {
+                AO3WorkUpdateSearch.Candidate(workID: $0, lastChecked: work.lastUpdateCheck)
+            }
+        }
+        for batch in AO3WorkUpdateSearch.batches(for: candidates, probedWorkIDs: probed) {
+            if Task.isCancelled { break }
+            let stopped = await processBatch(
+                batch,
+                state: contextState,
+                mailCoveredWorkIDs: mailCoveredWorkIDs,
+                search: search,
+                fetch: fetch
+            )
+            if stopped { return }
+        }
+    }
+
+    private struct BatchCheckContext {
+        let worksByID: [Int: [SavedWork]]
+        let seenStoreDefaults: UserDefaults
+        let modelContext: ModelContext
+    }
+
+    private static func groupWorksByAO3ID(_ works: [SavedWork]) -> [Int: [SavedWork]] {
+        var result: [Int: [SavedWork]] = [:]
+        for work in works {
+            guard let id = ao3WorkID(for: work) else { continue }
+            result[id, default: []].append(work)
+        }
+        return result
+    }
+
+    private static func processBatch(
+        _ batch: AO3WorkUpdateSearch.Batch,
+        state: BatchCheckContext,
+        mailCoveredWorkIDs: () -> Set<Int>,
+        search: @Sendable (AO3WorkUpdateSearch.Batch, Int) async throws -> AO3SearchPage,
+        fetch: @Sendable (Int) async throws -> AO3WorkTagGroups
+    ) async -> Bool {
+        let covered = mailCoveredWorkIDs()
+        let probed = WorkUpdateSearchSeenStore.loadProbed(defaults: state.seenStoreDefaults)
+        let activeCandidates = batch.workIDs
+            .filter { !covered.contains($0) }
+            .flatMap { id in
+                (state.worksByID[id] ?? []).map {
+                    AO3WorkUpdateSearch.Candidate(workID: id, lastChecked: $0.lastUpdateCheck)
+                }
+            }
+        guard let activeBatch = AO3WorkUpdateSearch.batches(
+            for: activeCandidates,
+            probedWorkIDs: probed
+        ).first else {
+            return false
+        }
+
+        switch await runSearchBatch(activeBatch, using: search) {
+        case .stop:
+            return true
+        case .failed:
+            let fallbackWorks = activeBatch.workIDs.flatMap { state.worksByID[$0] ?? [] }
+            return await checkPerWork(
+                fallbackWorks,
+                in: state.modelContext,
+                mailCoveredWorkIDs: mailCoveredWorkIDs,
+                seenStoreDefaults: state.seenStoreDefaults,
+                fetch: fetch
+            )
+        case let .completed(results, isTruncated):
+            let fallbackIDs = applyBatchSearchResults(
+                results,
+                for: activeBatch,
+                isTruncated: isTruncated,
+                state: state
+            )
+            guard !fallbackIDs.isEmpty else { return false }
+            let fallbackWorks = fallbackIDs.flatMap { state.worksByID[$0] ?? [] }
+            return await checkPerWork(
+                fallbackWorks,
+                in: state.modelContext,
+                mailCoveredWorkIDs: mailCoveredWorkIDs,
+                seenStoreDefaults: state.seenStoreDefaults,
+                fetch: fetch
+            )
+        }
+    }
+
+    private static func applyBatchSearchResults(
+        _ results: [AO3WorkSummary],
+        for batch: AO3WorkUpdateSearch.Batch,
+        isTruncated: Bool,
+        state: BatchCheckContext
+    ) -> [Int] {
+        let resolution = AO3WorkUpdateSearch.resolve(
+            batch: batch,
+            results: results,
+            seenBySearch: WorkUpdateSearchSeenStore.load(defaults: state.seenStoreDefaults),
+            isTruncated: isTruncated
+        )
+        let fallbackSet = Set(resolution.fallbackWorkIDs)
+        let unfiltered = AO3WorkUpdateSearch.filterDate(for: batch.sinceDate) == nil
+        var matchedSeenIDs: [Int] = []
+        var invisibleIDs: [Int] = []
+        var fallbackIDs: [Int] = []
+        for id in batch.workIDs {
+            if let summary = resolution.matched[id] {
+                if summary.chapters.isEmpty {
+                    if unfiltered, !isTruncated {
+                        invisibleIDs.append(id)
+                    }
+                    fallbackIDs.append(id)
+                } else {
+                    matchedSeenIDs.append(id)
+                    let postedDate = SubscriptionScanWorkFacts.parseUpdatedDate(summary.dateUpdated)
+                    for work in state.worksByID[id] ?? [] {
+                        applyChapterUpdate(
+                            to: work, ao3ID: id, chapters: summary.chapters,
+                            postedDate: postedDate, in: state.modelContext
+                        )
+                    }
+                }
+            } else if fallbackSet.contains(id) {
+                if unfiltered, !isTruncated {
+                    invisibleIDs.append(id)
+                }
+                fallbackIDs.append(id)
+            } else {
+                stampUnchanged(state.worksByID[id] ?? [], in: state.modelContext)
+            }
+        }
+        if !matchedSeenIDs.isEmpty {
+            WorkUpdateSearchSeenStore.record(matchedSeenIDs, defaults: state.seenStoreDefaults)
+        }
+        if !invisibleIDs.isEmpty {
+            WorkUpdateSearchSeenStore.recordInvisible(invisibleIDs, defaults: state.seenStoreDefaults)
+        }
+        return fallbackIDs
+    }
+
+    private static func stampUnchanged(_ works: [SavedWork], in context: ModelContext) {
+        let now = Date()
+        for work in works {
+            guard work.modelContext != nil, !work.isPendingDeletion else { continue }
+            work.lastUpdateCheck = now
+            try? context.save()
+        }
+    }
+
+    private enum SearchBatchOutcome {
+        case completed(results: [AO3WorkSummary], isTruncated: Bool)
+        case failed
+        case stop
+    }
+
+    private static func runSearchBatch(
+        _ batch: AO3WorkUpdateSearch.Batch,
+        using search: @Sendable (AO3WorkUpdateSearch.Batch, Int) async throws -> AO3SearchPage
+    ) async -> SearchBatchOutcome {
+        do {
+            let page1 = try await search(batch, 1)
+            if Task.isCancelled { return .stop }
+            var results = page1.works
+            var isTruncated = false
+            // Live AO3 serves 20 works/page while a batch holds up to 25 IDs;
+            // fetch page 2 only when more than one page matched and IDs remain unseen.
+            let matchedOnPage1 = Set(page1.works.map(\.id)).intersection(batch.workIDs)
+            if page1.totalPages > 1, matchedOnPage1.count < batch.workIDs.count {
+                do {
+                    let page2 = try await search(batch, 2)
+                    if Task.isCancelled { return .stop }
+                    results.append(contentsOf: page2.works)
+                    isTruncated = page1.totalPages > 2
+                } catch is CancellationError {
+                    return .stop
+                } catch AO3Error.maintenance, AO3Error.forbidden {
+                    return .stop
+                } catch {
+                    isTruncated = true
+                }
+            }
+            return .completed(results: results, isTruncated: isTruncated)
+        } catch is CancellationError {
+            return .stop
+        } catch AO3Error.maintenance, AO3Error.forbidden {
+            return .stop
+        } catch {
+            return .failed
+        }
+    }
+
+    @discardableResult
+    private static func checkPerWork(
+        _ works: [SavedWork],
+        in context: ModelContext,
+        mailCoveredWorkIDs: () -> Set<Int>,
+        seenStoreDefaults: UserDefaults,
+        fetch: @Sendable (Int) async throws -> AO3WorkTagGroups
+    ) async -> Bool {
+        for work in works {
             // Home's `.task` is cancelled on a tab switch; stop rather than stamp
             // every remaining work as checked (T-255, WorkMetadataRefresh pattern).
-            if Task.isCancelled { break }
+            if Task.isCancelled { return true }
             guard let id = ao3WorkID(for: work) else { continue }
             if mailCoveredWorkIDs().contains(id) { continue }
             do {
                 let groups = try await fetch(id)
-                guard work.modelContext != nil, !work.isPendingDeletion,
-                      !groups.isEmpty, !groups.chapters.isEmpty else { continue }
-                let posted = SavedWork.postedChapterCount(from: groups.chapters)
-                let previous = work.postedChapterCount
-                if work.shouldResumeStacking(postedChapters: posted) {
-                    work.setReadingStatus(.reading)
+                if groups.isEmpty {
+                    WorkUpdateSearchSeenStore.recordInvisible(id, defaults: seenStoreDefaults)
                 }
-                work.chapters = groups.chapters
-                // Baseline on first sight (native imports seed this at download time).
-                if work.knownChapterCount == 0 {
-                    work.knownChapterCount = work.postedChapterCount
-                }
-                work.lastUpdateCheck = Date()
-                if (try? context.save()) != nil, !Task.isCancelled, InsightsEventIdentity.ao3ID(for: work) == id {
-                    InsightsEventStore.recordChapters(
-                        ao3WorkID: id, workID: work.id, previous: previous,
-                        posted: posted, detectedAt: Date(), postedDate: nil, in: context.container
-                    )
-                }
+                guard !groups.isEmpty, !groups.chapters.isEmpty else { continue }
+                applyChapterUpdate(
+                    to: work,
+                    ao3ID: id,
+                    chapters: groups.chapters,
+                    postedDate: nil,
+                    in: context
+                )
             } catch is CancellationError {
-                break
+                return true
+            } catch AO3Error.maintenance, AO3Error.forbidden {
+                return true
             } catch {
                 // Network / parse / locked page — keep what we have, but still stamp
                 // the check so a failing work waits out `minInterval` instead of
@@ -112,6 +337,35 @@ enum WorkUpdateChecker {
                 work.lastUpdateCheck = Date()
                 try? context.save()
             }
+        }
+        return false
+    }
+
+    private static func applyChapterUpdate(
+        to work: SavedWork,
+        ao3ID: Int,
+        chapters: String,
+        postedDate: Date?,
+        in context: ModelContext
+    ) {
+        guard work.modelContext != nil, !work.isPendingDeletion, !chapters.isEmpty else { return }
+        let posted = SavedWork.postedChapterCount(from: chapters)
+        let previous = work.postedChapterCount
+        if work.shouldResumeStacking(postedChapters: posted) {
+            work.setReadingStatus(.reading)
+        }
+        work.chapters = chapters
+        // Baseline on first sight (native imports seed this at download time).
+        if work.knownChapterCount == 0 {
+            work.knownChapterCount = work.postedChapterCount
+        }
+        let now = Date()
+        work.lastUpdateCheck = now
+        if (try? context.save()) != nil, !Task.isCancelled, InsightsEventIdentity.ao3ID(for: work) == ao3ID {
+            InsightsEventStore.recordChapters(
+                ao3WorkID: ao3ID, workID: work.id, previous: previous,
+                posted: posted, detectedAt: now, postedDate: postedDate, in: context.container
+            )
         }
     }
 

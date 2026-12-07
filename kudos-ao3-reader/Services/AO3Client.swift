@@ -468,7 +468,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return try await withRetry {
             // Feature gap first, then the global slot (as Rank Top 100 does): the other order
             // claims a 0.6 s slot and then sleeps past it, letting another request share it.
-            if feature == .updateChecks {
+            if feature == .updateChecks || feature == .updateSearch {
                 try await paceUpdateCheck()
             }
             try await pace()
@@ -679,6 +679,37 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             html = try await getHTML(url)
         }
         return try Self.parseSearchPage(html, page: page)
+    }
+
+    /// Batched `/works/search` read used by Home update checks (anonymous) and
+    /// the subscriptions scan (authenticated, `retryTransientFailures: false`).
+    /// Built via `AO3Client.searchURL`, tagged `feature=update-search`, paced
+    /// through `AO3Client`, and validated so search error flashes or unexpected
+    /// empty pages trigger per-work fallback instead of looking unchanged.
+    func updateSearchPage(
+        for batch: AO3WorkUpdateSearch.Batch,
+        page: Int = 1,
+        request: URLRequest? = nil,
+        retryTransientFailures: Bool = true
+    ) async throws -> AO3SearchPage {
+        guard let url = AO3WorkUpdateSearch.searchURL(for: batch, page: page) else {
+            throw AO3Error.network("Bad update search URL.")
+        }
+        let html: String
+        if var request {
+            request.url = url
+            request.setValue(
+                AO3RequestDefaults.userAgent(feature: .updateSearch),
+                forHTTPHeaderField: "User-Agent"
+            )
+            html = try await authenticatedHTML(
+                for: request,
+                retryTransientFailures: retryTransientFailures
+            )
+        } else {
+            html = try await getHTML(url, feature: .updateSearch)
+        }
+        return try Self.parseUpdateSearchPage(html, page: page)
     }
 
     /// One Rank Top 100 page through the existing session, allow-list, pacer and
@@ -2057,7 +2088,8 @@ actor AO3Client { // swiftlint:disable:this type_body_length
                 // a substring of another (or of unrelated page text), while the href
                 // path is an unambiguous, exact identifier AO3 itself uses as the link.
                 (try? doc.select("#kudos a[href=\"/users/\(username)\"]").first()) != nil
-            } ?? false
+            } ?? false,
+            isRestricted: Self.hasRestrictedIcon(in: doc, selector: "h2.title img")
         )
 
         guard !metadata.title.isEmpty
@@ -2274,6 +2306,31 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             finalURL: finalURL,
             hintKind: hintKind
         )
+    }
+
+    /// Parses a `/works/search` results page for batched update checks. Rejects
+    /// `.flash.error` (e.g. otwarchive `Query#search` Elasticsearch syntax errors,
+    /// returned as HTTP 200) and unrecognized empty pages lacking `search_results.html.erb`
+    /// landmarks so callers fall back to per-work fetches instead of stamping
+    /// works unchanged on a broken response (otwarchive `212662125a`).
+    static func parseUpdateSearchPage(_ html: String, page: Int = 1) throws -> AO3SearchPage {
+        let doc = try SwiftSoup.parse(html)
+        if try doc.select(".flash.error").first() != nil {
+            throw AO3Error.parse
+        }
+        let parsed = try parseSearchPage(html, page: page)
+        if parsed.works.isEmpty {
+            let hasSearchHeading = (try? doc.select("h2.heading").array().contains {
+                (try? $0.text())?.localizedCaseInsensitiveContains("search results") == true
+            }) ?? false
+            let hasNoResults = (try? doc.select("p").array().contains {
+                (try? $0.text())?.localizedCaseInsensitiveContains("no results found") == true
+            }) ?? false
+            guard hasSearchHeading || hasNoResults else {
+                throw AO3Error.parse
+            }
+        }
+        return parsed
     }
 
     /// Parses a user's AO3 bookmarks page. Bookmark blurbs are `li.bookmark.blurb`
@@ -2592,8 +2649,25 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             // Q7: `_work_module` prints "for" and the recipients after the
             // byline; a real pseud links to /users/<login>/gifts, a free-text
             // recipient to /gifts?recipient=<name>.
-            giftRecipients: try el.select("h4.heading a[href*=/gifts]").array().map { try $0.text() }
+            giftRecipients: try el.select("h4.heading a[href*=/gifts]").array().map { try $0.text() },
+            isRestricted: Self.hasRestrictedIcon(in: el, selector: "h4.heading img")
         )
+    }
+
+    /// Blue restricted-work lock on a blurb (`_work_module.html.erb`) or work
+    /// preface (`_preface.html.erb`, otwarchive `212662125a`). Scoped to the
+    /// heading image so summary text mentioning "restricted" never triggers it.
+    static func hasRestrictedIcon(in element: Element, selector: String) -> Bool {
+        let images = (try? element.select(selector).array()) ?? []
+        for image in images {
+            let src = (try? image.attr("src"))?.lowercased() ?? ""
+            let title = (try? image.attr("title")) ?? ""
+            let alt = (try? image.attr("alt")) ?? ""
+            if src.contains("lockblue") { return true }
+            if title.localizedCaseInsensitiveCompare("Restricted") == .orderedSame { return true }
+            if alt.localizedCaseInsensitiveContains("restricted") { return true }
+        }
+        return false
     }
 
     /// AO3 marks a blurb as anonymous two ways depending on listing type: a class
