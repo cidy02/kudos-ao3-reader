@@ -1427,6 +1427,53 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return (http.statusCode, Self.htmlString(from: data), finalURL)
     }
 
+    /// Single-shot `GET /token_dispenser.json` for `AO3HitReporter` (T-663).
+    /// Follows `submitWrite`'s dispatch rules — never retried, never coalesced,
+    /// paced, maintenance-held, and fenced by session generation before and after
+    /// `pace()`. Returns the minted CSRF token plus the explicit `Cookie` header
+    /// to carry on the paired `POST /works/<id>/hit_count.json` (merging any
+    /// `Set-Cookie: _otwarchive_session` without touching the ambient jar).
+    func fetchHitCountToken(
+        _ request: URLRequest,
+        isCurrentWriteSession: @escaping @MainActor @Sendable (String) -> Bool
+    ) async throws -> (token: String, cookieHeader: String?) {
+        guard let url = request.url else {
+            throw AO3Error.untrustedHost
+        }
+        try Self.rejectIfUntrusted(url)
+        var request = request
+        request.httpShouldHandleCookies = false
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let prepared = Self.takePreparedWriteSession(from: &request) else {
+            throw CancellationError()
+        }
+        try await requireCurrentWriteSession(prepared, using: isCurrentWriteSession)
+        try await pace()
+        try await requireCurrentWriteSession(prepared, using: isCurrentWriteSession)
+        Log.network.debug("GET (hit-token) \(url.absoluteString, privacy: .private)")
+        let (data, response) = try await session.data(for: request, delegate: redirectCookieRelay)
+        defer {
+            evictFromSharedCache(request, responseURL: response.url)
+            Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw AO3Error.network("No response from AO3.")
+        }
+        if Self.isLoginRedirect(path: http.url?.path) {
+            throw AO3Error.authenticationRequired
+        }
+        try checkStatus(response) { data }
+        guard let token = AO3HitReporter.parseToken(from: data) else {
+            throw AO3Error.parse
+        }
+        let cookieHeader = AO3HitReporter.cookieHeaderWithRefreshedSession(
+            currentHeader: request.value(forHTTPHeaderField: "Cookie"),
+            responseHeaderFields: http.allHeaderFields,
+            url: http.url ?? url
+        )
+        return (token, cookieHeader)
+    }
+
     /// Drops the POST when the session that built its Cookie is no longer current.
     /// The caller supplies the exact auth service that prepared the request, so
     /// another service with the same integer generation cannot satisfy the fence.
