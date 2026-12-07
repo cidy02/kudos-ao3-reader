@@ -275,6 +275,7 @@ nonisolated enum AO3AutomatedFeature: CaseIterable, Sendable {
     case queueSourceCounts
     case followedTagFeeds
     case savedSeriesChecks
+    case updateChecks
 
     var token: String {
         switch self {
@@ -282,6 +283,7 @@ nonisolated enum AO3AutomatedFeature: CaseIterable, Sendable {
         case .queueSourceCounts: "feature=queue-source-counts"
         case .savedSeriesChecks: "feature=saved-series-checks"
         case .followedTagFeeds: "feature=followed-tag-feeds"
+        case .updateChecks: "feature=update-checks"
         }
     }
 
@@ -291,6 +293,7 @@ nonisolated enum AO3AutomatedFeature: CaseIterable, Sendable {
         case .queueSourceCounts: "queue-open first-page counts"
         case .followedTagFeeds: "followed-tag foreground feed checks"
         case .savedSeriesChecks: "weekly saved-series first-page checks"
+        case .updateChecks: "home foreground work update checks"
         }
     }
 }
