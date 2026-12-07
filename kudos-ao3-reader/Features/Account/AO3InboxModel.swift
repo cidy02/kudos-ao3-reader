@@ -548,7 +548,12 @@ final class AO3InboxModel {
             )
             try Task.checkCancellation()
             guard isCurrent(expected, auth) else { return }
-            let parsed = try AO3Client.parseInboxPage(fetched.html, page: page)
+            let html = fetched.html
+            let parsed = try await AO3Client.parseOffMainActor(label: "AO3InboxModel.parseInboxPage") {
+                try AO3Client.parseInboxPage(html, page: page)
+            }
+            try Task.checkCancellation()
+            guard isCurrent(expected, auth) else { return }
             items = parsed.items
             currentPage = parsed.currentPage
             totalPages = parsed.totalPages

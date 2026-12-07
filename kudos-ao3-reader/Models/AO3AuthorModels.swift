@@ -311,7 +311,7 @@ nonisolated enum AuthorProfileOverviewSection: String, Hashable, Sendable {
     case bookmarks
 }
 
-nonisolated struct AO3AuthorPseud: Identifiable, Hashable {
+nonisolated struct AO3AuthorPseud: Identifiable, Hashable, Sendable {
     let name: String
     let route: AO3AuthorRoute
     var avatarURL: URL?
@@ -319,7 +319,7 @@ nonisolated struct AO3AuthorPseud: Identifiable, Hashable {
     var id: String { route.id }
 }
 
-nonisolated struct AO3AuthorFandom: Identifiable, Hashable {
+nonisolated struct AO3AuthorFandom: Identifiable, Hashable, Sendable {
     let name: String
     let workCount: Int?
     let url: URL?
@@ -327,8 +327,8 @@ nonisolated struct AO3AuthorFandom: Identifiable, Hashable {
     var id: String { name }
 }
 
-nonisolated struct AO3AuthorWebAction: Identifiable, Hashable {
-    enum Kind: String, Hashable {
+nonisolated struct AO3AuthorWebAction: Identifiable, Hashable, Sendable {
+    enum Kind: String, Hashable, Sendable {
         case block
         case mute
         case profile
@@ -361,12 +361,12 @@ nonisolated struct AO3AuthorWebAction: Identifiable, Hashable {
     }
 }
 
-nonisolated struct AO3FormField: Hashable {
+nonisolated struct AO3FormField: Hashable, Sendable {
     let name: String
     let value: String
 }
 
-nonisolated struct AO3AuthorSubscriptionForm: Hashable {
+nonisolated struct AO3AuthorSubscriptionForm: Hashable, Sendable {
     let label: String
     let actionURL: URL
     let fields: [AO3FormField]
@@ -443,7 +443,7 @@ nonisolated struct AO3AuthorModerationForm: Hashable, Identifiable, Sendable {
     }
 }
 
-nonisolated struct AO3AuthorHeader: Hashable {
+nonisolated struct AO3AuthorHeader: Hashable, Sendable {
     var identity: AO3AuthorIdentity
     var pseuds: [AO3AuthorPseud]
     var fandoms: [AO3AuthorFandom]
@@ -479,16 +479,16 @@ nonisolated struct AO3AuthorHeader: Hashable {
     }
 }
 
-nonisolated struct AO3RichText: Hashable {
-    struct Block: Hashable, Identifiable {
-        enum Kind: Hashable { case paragraph, listItem }
+nonisolated struct AO3RichText: Hashable, Sendable {
+    struct Block: Hashable, Identifiable, Sendable {
+        enum Kind: Hashable, Sendable { case paragraph, listItem }
 
         let kind: Kind
         let runs: [Run]
         var id: Int
     }
 
-    struct Run: Hashable {
+    struct Run: Hashable, Sendable {
         let text: String
         let isBold: Bool
         let isItalic: Bool
@@ -514,7 +514,7 @@ nonisolated struct AO3RichText: Hashable {
     }
 }
 
-nonisolated struct AO3AuthorAbout: Hashable {
+nonisolated struct AO3AuthorAbout: Hashable, Sendable {
     var profileTitle: String = ""
     var bio = AO3RichText()
     var pseuds: [AO3AuthorPseud] = []
@@ -532,7 +532,7 @@ nonisolated struct AO3AuthorAbout: Hashable {
     }
 }
 
-nonisolated struct AO3SeriesSummary: Identifiable, Hashable {
+nonisolated struct AO3SeriesSummary: Identifiable, Hashable, Sendable {
     let id: Int
     var title: String
     var creatorNames: [String]
@@ -635,13 +635,13 @@ extension AO3SeriesSummary {
     }
 }
 
-nonisolated struct AO3SeriesPage {
+nonisolated struct AO3SeriesPage: Sendable {
     var series: [AO3SeriesSummary]
     var currentPage: Int
     var totalPages: Int
 }
 
-nonisolated struct AO3AuthorBookmark: Identifiable, Hashable {
+nonisolated struct AO3AuthorBookmark: Identifiable, Hashable, Sendable {
     let id: Int
     var work: AO3WorkSummary
     var notes: AO3RichText
@@ -652,7 +652,7 @@ nonisolated struct AO3AuthorBookmark: Identifiable, Hashable {
     var date: String
 }
 
-nonisolated struct AO3AuthorBookmarksPage {
+nonisolated struct AO3AuthorBookmarksPage: Sendable {
     var bookmarks: [AO3AuthorBookmark]
     var currentPage: Int
     var totalPages: Int

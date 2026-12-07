@@ -22,7 +22,9 @@ extension AO3AuthService {
     func loadEditTagsForm(workID: Int) async throws -> AO3EditTagsForm {
         try requireWorkSession()
         let html = try await workFormHTML(at: AO3Client.workEditTagsURL(workID: workID))
-        return try AO3Client.parseEditTagsForm(from: html)
+        return try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseEditTagsForm") {
+            try AO3Client.parseEditTagsForm(from: html)
+        }
     }
 
     func loadChapterForm(workID: Int, chapterID: Int?) async throws -> AO3ChapterForm {
@@ -30,18 +32,26 @@ extension AO3AuthService {
         let url = chapterID.map { AO3Client.chapterEditURL(workID: workID, chapterID: $0) }
             ?? AO3Client.newChapterURL(workID: workID)
         let html = try await workFormHTML(at: url)
-        return try AO3Client.parseChapterForm(from: html)
+        return try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseChapterForm") {
+            try AO3Client.parseChapterForm(from: html)
+        }
     }
 
     func loadSeriesForm(seriesID: Int) async throws -> AO3SeriesForm {
         try requireWorkSession()
-        var form = try AO3Client.parseSeriesForm(
-            from: try await workFormHTML(at: AO3Client.seriesEditURL(seriesID: seriesID))
-        )
-        if let rows = try? AO3Client.parseSeriesManagePage(
-            from: try await workFormHTML(at: AO3Client.seriesManageURL(seriesID: seriesID))
-        ) {
-            form.works = rows
+        let editHTML = try await workFormHTML(at: AO3Client.seriesEditURL(seriesID: seriesID))
+        var form = try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseSeriesForm") {
+            try AO3Client.parseSeriesForm(from: editHTML)
+        }
+        if let manageHTML = try? await workFormHTML(at: AO3Client.seriesManageURL(seriesID: seriesID)) {
+            let rows = try? await AO3Client.parseOffMainActor(
+                label: "AO3WorkActions.parseSeriesManagePage"
+            ) {
+                try AO3Client.parseSeriesManagePage(from: manageHTML)
+            }
+            if let rows {
+                form.works = rows
+            }
         }
         return form
     }
@@ -51,9 +61,10 @@ extension AO3AuthService {
         using client: AO3Client = .shared
     ) async throws -> [AO3SeriesWorkRow] {
         try requireWorkSession()
-        return try AO3Client.parseSeriesManagePage(
-            from: try await workFormHTML(at: AO3Client.seriesManageURL(seriesID: seriesID), using: client)
-        )
+        let html = try await workFormHTML(at: AO3Client.seriesManageURL(seriesID: seriesID), using: client)
+        return try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseSeriesManagePage") {
+            try AO3Client.parseSeriesManagePage(from: html)
+        }
     }
 
     func loadBulkEditForm(workIDs: [Int]) async throws -> AO3BulkEditForm {
@@ -81,7 +92,9 @@ extension AO3AuthService {
             ajax: false
         )
         let (_, body) = try await submitWrite(request)
-        return try AO3Client.parseBulkEditForm(from: body)
+        return try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseBulkEditForm") {
+            try AO3Client.parseBulkEditForm(from: body)
+        }
     }
 
     func loadDeleteImplications(
@@ -93,20 +106,22 @@ extension AO3AuthService {
         // those counts (the alert is AO3's caution, verbatim), so it was two requests for
         // every delete, and a delete that failed whenever that page could not be read,
         // which is the usual case for an unposted draft. Android never made the read.
-        return try AO3Client.parseDeleteImplications(
-            from: try await workFormHTML(at: AO3Client.workConfirmDeleteURL(workID: workID), using: client)
-        )
+        let html = try await workFormHTML(at: AO3Client.workConfirmDeleteURL(workID: workID), using: client)
+        return try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseDeleteImplications") {
+            try AO3Client.parseDeleteImplications(from: html)
+        }
     }
 
     func loadChapterDeleteImplications(
         workID: Int, chapterID: Int, using client: AO3Client = .shared
     ) async throws -> AO3DeleteImplications {
         try requireWorkSession()
-        return try AO3Client.parseDeleteImplications(
-            from: try await workFormHTML(
-                at: AO3Client.chapterConfirmDeleteURL(workID: workID, chapterID: chapterID), using: client
-            )
+        let html = try await workFormHTML(
+            at: AO3Client.chapterConfirmDeleteURL(workID: workID, chapterID: chapterID), using: client
         )
+        return try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseDeleteImplications") {
+            try AO3Client.parseDeleteImplications(from: html)
+        }
     }
 
     func loadDrafts(page: Int = 1) async throws -> AO3DraftsPage {
@@ -275,7 +290,9 @@ extension AO3AuthService {
     func createSeries(title: String, summary: String = "", notes: String = "") async throws -> String {
         try requireWorkSession()
         let html = try await workFormHTML(at: AO3Client.newSeriesURL())
-        let parsed = try AO3Client.parseSeriesForm(from: html)
+        let parsed = try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseSeriesForm") {
+            try AO3Client.parseSeriesForm(from: html)
+        }
         if parsed.openOnAO3ForCreate {
             throw AO3WorkWriteError.seriesCreateUnavailable
         }
@@ -306,8 +323,16 @@ extension AO3AuthService {
         let manageURL = AO3Client.seriesManageURL(seriesID: seriesID)
         let manageHTML = try await workFormHTML(at: manageURL, using: client)
         try requireSessionGeneration(expectedGeneration)
-        let csrf = try csrfToken(from: manageHTML)
-        let listed = try AO3Client.parseSeriesManagePage(from: manageHTML).map(\.serialWorkID)
+        let (csrfTokenValue, listed) = try await AO3Client.parseOffMainActor(
+            label: "AO3WorkActions.parseSeriesManagePage"
+        ) { () throws -> (String?, [Int]) in
+            let token = AO3Client.parseCSRFToken(from: manageHTML)
+            guard token != nil else { return (nil, []) }
+            let ids = try AO3Client.parseSeriesManagePage(from: manageHTML).map(\.serialWorkID)
+            return (token, ids)
+        }
+        try requireSessionGeneration(expectedGeneration)
+        guard let csrf = csrfTokenValue else { throw AO3WorkWriteError.noCSRFToken }
         guard listed.count == orderedSerialWorkIDs.count, Set(listed) == Set(orderedSerialWorkIDs) else {
             throw AO3WorkWriteError.rejected(
                 "The series changed on AO3 since this screen opened. Reopen it and try again."
@@ -350,8 +375,15 @@ extension AO3AuthService {
         let manageURL = AO3Client.seriesManageURL(seriesID: seriesID)
         let manageHTML = try await workFormHTML(at: manageURL, using: client)
         try requireSessionGeneration(expectedGeneration)
-        let csrf = try csrfToken(from: manageHTML)
-        let listed = ((try? AO3Client.parseSeriesManagePage(from: manageHTML)) ?? []).map(\.serialWorkID)
+        let (csrfTokenValue, listed) = await AO3Client.parseOffMainActor(
+            label: "AO3WorkActions.parseSeriesManagePage"
+        ) { () -> (String?, [Int]) in
+            let token = AO3Client.parseCSRFToken(from: manageHTML)
+            let ids = ((try? AO3Client.parseSeriesManagePage(from: manageHTML)) ?? []).map(\.serialWorkID)
+            return (token, ids)
+        }
+        try requireSessionGeneration(expectedGeneration)
+        guard let csrf = csrfTokenValue else { throw AO3WorkWriteError.noCSRFToken }
         guard listed.contains(serialWorkID) else {
             throw AO3WorkWriteError.rejected(
                 "The series changed on AO3 since this screen opened. Reopen it and try again."
@@ -390,7 +422,11 @@ extension AO3AuthService {
         guard let html = try? await workFormHTML(at: url, using: client),
               sessionGeneration == expectedGeneration
         else { return nil }
-        return try? AO3Client.parseSeriesManagePage(from: html)
+        let rows = try? await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseSeriesManagePage") {
+            try AO3Client.parseSeriesManagePage(from: html)
+        }
+        guard sessionGeneration == expectedGeneration else { return nil }
+        return rows
     }
 
     // MARK: Bulk edit
@@ -526,7 +562,9 @@ extension AO3AuthService {
             referer: form.actionURL,
             using: client
         )
-        return try AO3Client.parsePreviewHTML(from: body)
+        return try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parsePreviewHTML") {
+            try AO3Client.parsePreviewHTML(from: body)
+        }
     }
 
     func previewChapter(_ form: AO3ChapterForm, using client: AO3Client = .shared) async throws -> AO3PreviewHTML {
@@ -537,20 +575,29 @@ extension AO3AuthService {
             referer: form.actionURL,
             using: client
         )
-        return try AO3Client.parsePreviewHTML(from: body)
+        return try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parsePreviewHTML") {
+            try AO3Client.parsePreviewHTML(from: body)
+        }
     }
 
     // MARK: - Internals
 
     private func loadWorkForm(at url: URL) async throws -> AO3WorkForm {
         let html = try await workFormHTML(at: url)
-        var form = try AO3Client.parseWorkForm(from: html)
+        var form = try await AO3Client.parseOffMainActor(label: "AO3WorkActions.parseWorkForm") {
+            try AO3Client.parseWorkForm(from: html)
+        }
         if let username, let collectionsURL = AO3Client.collectionsURL(username: username, page: 1) {
             let request = try authenticatedRequest(for: collectionsURL)
-            if let offers = try? AO3Client.parseCollectionOffers(
-                from: try await AO3Client.shared.authenticatedPageHTML(for: request)
-            ), !offers.isEmpty {
-                form = form.applyingCollectionStates(offers)
+            if let offersHTML = try? await AO3Client.shared.authenticatedPageHTML(for: request) {
+                let offers = try? await AO3Client.parseOffMainActor(
+                    label: "AO3WorkActions.parseCollectionOffers"
+                ) {
+                    try AO3Client.parseCollectionOffers(from: offersHTML)
+                }
+                if let offers, !offers.isEmpty {
+                    form = form.applyingCollectionStates(offers)
+                }
             }
         }
         return form

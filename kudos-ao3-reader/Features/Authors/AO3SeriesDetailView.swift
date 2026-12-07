@@ -581,9 +581,16 @@ struct AO3SeriesDetailView: View {
                     bypassCache: bypassCache
                 )
             }
-            let result: AO3SearchPage
+            let seriesID = series.id
+            let isLoggedIn = auth.isLoggedIn
+            let parsed: ParsedPage
             do {
-                result = try AO3Client.parseAuthorWorksPage(cached.html, page: page)
+                parsed = try await Self.parseSeriesPage(
+                    cached.html,
+                    seriesID: seriesID,
+                    page: page,
+                    isLoggedIn: isLoggedIn
+                )
             } catch {
                 if let ao3Error = error as? AO3Error, case .parse = ao3Error {
                     await AO3AuthorProfileFetcher.invalidate(
@@ -598,6 +605,7 @@ struct AO3SeriesDetailView: View {
             guard authenticationScope == expectedAuthenticationScope,
                   auth.sessionGeneration == expectedSessionGeneration
             else { return }
+            let result = parsed.worksPage
             if replace {
                 works = result.works
             } else {
@@ -608,11 +616,8 @@ struct AO3SeriesDetailView: View {
             totalPages = result.totalPages
             var pageOneHeader: AO3ParsedSeries?
             if page == 1 {
-                subscribeModel.syncFromSeriesPage(html: cached.html, isLoggedIn: auth.isLoggedIn)
-                pageOneHeader = AO3ParsedSeries.parse(
-                    html: cached.html, ao3SeriesID: series.id,
-                    pageWorkIDs: works.map(\.id), isWholeList: currentPage >= totalPages
-                )
+                subscribeModel.applyParsedSubscription(parsed.isSubscribed, isLoggedIn: auth.isLoggedIn)
+                pageOneHeader = parsed.header
                 parsedHeader = pageOneHeader.map { ($0, expectedCacheScope) }
             }
             if !cached.isStale { recordSavedSeries(pageOneHeader: pageOneHeader) }
@@ -642,6 +647,50 @@ struct AO3SeriesDetailView: View {
             } else {
                 loadMoreError = message
             }
+        }
+    }
+
+    nonisolated struct ParsedPage: Sendable {
+        let worksPage: AO3SearchPage
+        let header: AO3ParsedSeries?
+        let isSubscribed: Bool?
+    }
+
+    nonisolated static func parseSeriesPageHTML(
+        _ html: String,
+        seriesID: Int,
+        page: Int,
+        includePageOneExtras: Bool,
+        isLoggedIn: Bool
+    ) throws -> ParsedPage {
+        let worksPage = try AO3Client.parseAuthorWorksPage(html, page: page)
+        guard includePageOneExtras else {
+            return ParsedPage(worksPage: worksPage, header: nil, isSubscribed: nil)
+        }
+        let isSubscribed = isLoggedIn ? AO3Client.parseSubscription(from: html).isSubscribed : nil
+        let header = AO3ParsedSeries.parse(
+            html: html,
+            ao3SeriesID: seriesID,
+            pageWorkIDs: worksPage.works.map(\.id),
+            isWholeList: worksPage.currentPage >= worksPage.totalPages
+        )
+        return ParsedPage(worksPage: worksPage, header: header, isSubscribed: isSubscribed)
+    }
+
+    static func parseSeriesPage(
+        _ html: String,
+        seriesID: Int,
+        page: Int,
+        isLoggedIn: Bool
+    ) async throws -> ParsedPage {
+        try await AO3Client.parseOffMainActor(label: "AO3SeriesDetailView.parseSeriesPage") {
+            try parseSeriesPageHTML(
+                html,
+                seriesID: seriesID,
+                page: page,
+                includePageOneExtras: page == 1,
+                isLoggedIn: isLoggedIn
+            )
         }
     }
 
@@ -696,6 +745,17 @@ final class AO3SeriesSubscribeModel {
             return
         }
         isSubscribed = AO3Client.parseSubscription(from: html).isSubscribed
+        hasSyncedSubscription = true
+    }
+
+    func applyParsedSubscription(_ subscribed: Bool?, isLoggedIn: Bool) {
+        guard !isWorking else { return }
+        guard isLoggedIn, let subscribed else {
+            isSubscribed = false
+            hasSyncedSubscription = false
+            return
+        }
+        isSubscribed = subscribed
         hasSyncedSubscription = true
     }
 
