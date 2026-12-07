@@ -805,6 +805,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
+            .padding(.top, -20)
             .accessibilityLabel(countText)
             .dashboardLeadingRegion()
         } else {
@@ -831,6 +832,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
+                .padding(.top, -20)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
