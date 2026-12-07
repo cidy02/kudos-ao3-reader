@@ -269,6 +269,24 @@ nonisolated struct AO3SearchFilters: Equatable, Codable, Sendable {
     var sort: Sort = .relevance
 
     var sortDirection: SortDirection = .descending
+    /// Extra AO3 Elasticsearch query-text filters (T-661). Stored as optional
+    /// and collapsed to `nil` when all options are off so untouched saved
+    /// searches stay lightweight-migratable in SwiftData and omit the key in
+    /// cross-platform backup manifests.
+    var extraFilters: AO3ExtraSearchFilters? {
+        didSet {
+            if extraFilters?.hasActiveFilters == false {
+                extraFilters = nil
+            }
+        }
+    }
+
+    /// Non-optional view over `extraFilters`; collapses back to `nil` when all
+    /// options are turned off.
+    var extra: AO3ExtraSearchFilters {
+        get { extraFilters ?? AO3ExtraSearchFilters() }
+        set { extraFilters = newValue.hasActiveFilters ? newValue : nil }
+    }
 
     // `SavedSearch` persists this struct via Codable (SwiftData). Synthesized
     // `Decodable` requires every key to be present, so a plain new stored property
@@ -282,7 +300,7 @@ nonisolated struct AO3SearchFilters: Equatable, Codable, Sendable {
             categories, excludedCategories, crossover, completion, chapterCount,
             wordsFrom, wordsTo, hitsFrom, hitsTo, kudosFrom, kudosTo,
             commentsFrom, commentsTo, bookmarksFrom, bookmarksTo,
-            updated, dateFrom, dateTo, language, sort, sortDirection
+            updated, dateFrom, dateTo, language, sort, sortDirection, extraFilters
     }
 
     init(
@@ -299,7 +317,8 @@ nonisolated struct AO3SearchFilters: Equatable, Codable, Sendable {
         bookmarksFrom: String = "", bookmarksTo: String = "",
         updated: Updated = .any, dateFrom: Date? = nil, dateTo: Date? = nil,
         language: Language = .any, sort: Sort = .relevance,
-        sortDirection: SortDirection = .descending
+        sortDirection: SortDirection = .descending,
+        extraFilters: AO3ExtraSearchFilters? = nil
     ) {
         self.query = query
         self.title = title
@@ -338,6 +357,7 @@ nonisolated struct AO3SearchFilters: Equatable, Codable, Sendable {
         self.language = language
         self.sort = sort
         self.sortDirection = sortDirection
+        self.extraFilters = extraFilters?.hasActiveFilters == true ? extraFilters : nil
     }
 
     init(from decoder: Decoder) throws {
@@ -392,6 +412,8 @@ nonisolated struct AO3SearchFilters: Equatable, Codable, Sendable {
         sort = try container.decodeIfPresent(Sort.self, forKey: .sort) ?? .relevance
         sortDirection = try container.decodeIfPresent(SortDirection.self, forKey: .sortDirection)
             ?? .descending
+        let decodedExtra = try container.decodeIfPresent(AO3ExtraSearchFilters.self, forKey: .extraFilters)
+        extraFilters = decodedExtra?.hasActiveFilters == true ? decodedExtra : nil
     }
 
     /// True when any filter beyond the plain query is set (drives the filter
@@ -414,6 +436,7 @@ nonisolated struct AO3SearchFilters: Equatable, Codable, Sendable {
             || updated != .any || dateFrom != nil || dateTo != nil
             || language != .any
             || sort != .relevance || sortDirection != .descending
+            || extra.hasActiveFilters
     }
 
     /// How many facets a **refine** surface is actually narrowing by — only the
@@ -586,7 +609,8 @@ nonisolated struct AO3SearchFilters: Equatable, Codable, Sendable {
     nonisolated var searchQuery: String {
         var clauses: [String] = []
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedQuery.isEmpty { clauses.append(trimmedQuery) }
+        let queryWithExtra = AO3ExtraSearchFilters.queryTerms(for: extra, userQuery: trimmedQuery)
+        if !queryWithExtra.isEmpty { clauses.append(queryWithExtra) }
         // Excluded *tags* are no longer folded in here — they go to AO3's own
         // `work_search[excluded_tag_names]` (see `excludedTagNames`). Warnings and
         // categories stay, because AO3 has no structured exclusion for those.

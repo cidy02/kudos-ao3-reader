@@ -38,19 +38,23 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// Replaces `Task.sleep` in tests so a generation change can land inside the
     /// pacing wait without waiting out the real interval. Production sleeps.
     let paceSleep: @Sendable (TimeInterval) async throws -> Void
+    private let clock: @Sendable () -> Date
 
     init(
         session: URLSession? = nil,
         nextAllowedRequestAt: Date = .distantPast,
-        paceSleep: (@Sendable (TimeInterval) async throws -> Void)? = nil
+        paceSleep: (@Sendable (TimeInterval) async throws -> Void)? = nil,
+        clock: (@Sendable () -> Date)? = nil
     ) {
         self.session = session ?? URLSession(
             configuration: Self.makeAnonymousSessionConfiguration()
         )
+        self.initialNextAllowedRequestAt = nextAllowedRequestAt
         self.nextAllowedRequestAt = nextAllowedRequestAt
         self.paceSleep = paceSleep ?? { wait in
             try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         }
+        self.clock = clock ?? { Date() }
     }
 
     /// The configuration for this client's one session (T-100). Cookie handling is
@@ -210,6 +214,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// claims the next slot synchronously, then sleeps out its own wait, so request
     /// *starts* are always at least `minRequestInterval` apart no matter how many
     /// callers are in flight.
+    private let initialNextAllowedRequestAt: Date
     private var nextAllowedRequestAt = Date.distantPast
     private var nextAllowedRankTop100RequestAt = Date.distantPast
     private var nextAllowedQueueSourceRequestAt = Date.distantPast
@@ -223,6 +228,20 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// backoff or status-page polling until maintenance windows prove to need it.
     static let maintenanceHold: TimeInterval = 60
     private let minRequestInterval: TimeInterval = 0.6
+    /// Rolling budget on top of the 0.6 s gap (arch review #3): at most 40 request starts in any 60 s,
+    /// i.e. ≤ 200 per 300 s, under otwarchive's default rack_attack throttle of 300 per 300 s per IP
+    /// (otwarchive@212662125 config/config.yml RATE_LIMIT_NUMBER/RATE_LIMIT_PERIOD, config/initializers/rack_attack.rb).
+    static let requestBudgetLimit = 40
+    static let requestBudgetWindow: TimeInterval = 60
+    /// Completed request starts still inside the rolling window, plus in-flight
+    /// `paceSleep` reservations keyed by id so cancelled/held waits roll back
+    /// cleanly without forgetting real in-window starts.
+    private var completedRequestStarts: [Date] = []
+    private var reservedRequestStarts: [UInt64: Date] = [:]
+    private var nextReservationID: UInt64 = 0
+    private var lastBudgetLogAt = Date.distantPast
+    /// Test seam: counts budget-wait notices emitted by `pace()`.
+    private(set) var budgetNoticeCount = 0
 
     func pace() async throws {
         // Before the claim: a cancelled caller must not book a slot it will never
@@ -230,21 +249,73 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         try Task.checkCancellation()
         // Before the slot claim too: a held request books no pacer time.
         try throwIfHeldForMaintenance()
-        let step = Self.paceStep(now: Date(), nextAllowed: nextAllowedRequestAt, minInterval: minRequestInterval)
-        nextAllowedRequestAt = step.nextAllowed
-        if step.wait > 5 {
-            Log.network.notice("Pacer backlog: waiting \(step.wait, privacy: .public)s")
+        let now = clock()
+        let expireBefore = now.addingTimeInterval(-Self.requestBudgetWindow)
+        completedRequestStarts.removeAll { $0 <= expireBefore }
+
+        let step = Self.paceStep(now: now, nextAllowed: nextAllowedRequestAt, minInterval: minRequestInterval)
+        let plannedStart = now.addingTimeInterval(max(0, step.wait))
+        let allStarts = completedRequestStarts + reservedRequestStarts.values
+        let budget = Self.budgetedStart(
+            plannedStart: plannedStart,
+            recentStarts: allStarts,
+            limit: Self.requestBudgetLimit,
+            window: Self.requestBudgetWindow
+        )
+        let wait = budget.start.timeIntervalSince(now)
+        if budget.start > plannedStart {
+            if now.timeIntervalSince(lastBudgetLogAt) >= Self.requestBudgetWindow {
+                lastBudgetLogAt = now
+                budgetNoticeCount += 1
+                let limit = Self.requestBudgetLimit
+                let window = Int(Self.requestBudgetWindow)
+                Log.network.notice(
+                    """
+                    Pacer budget: \(limit, privacy: .public) starts in \(window, privacy: .public)s \
+                    reached, waiting \(wait, privacy: .public)s
+                    """
+                )
+            }
+        } else if wait > 5 {
+            Log.network.notice("Pacer backlog: waiting \(wait, privacy: .public)s")
         }
-        if step.wait > 0 {
-            try await paceSleep(step.wait)
+
+        if wait <= 0 {
+            completedRequestStarts.append(budget.start)
+            nextAllowedRequestAt = budget.start.addingTimeInterval(minRequestInterval)
+            return
+        }
+
+        // Reserve the slot across `paceSleep` so concurrent callers cannot claim it;
+        // roll it back if the wait is cancelled or trips a maintenance hold.
+        nextReservationID &+= 1
+        let reservationID = nextReservationID
+        reservedRequestStarts[reservationID] = budget.start
+        // `step.nextAllowed` is plannedStart + gap; the budget can only move the start later.
+        nextAllowedRequestAt = budget.start.addingTimeInterval(minRequestInterval)
+        do {
+            try await paceSleep(wait)
+            try Task.checkCancellation()
             // A request that waited here must not go out after another one met
             // the maintenance page meanwhile.
             try throwIfHeldForMaintenance()
+        } catch {
+            reservedRequestStarts.removeValue(forKey: reservationID)
+            let latestStart = (completedRequestStarts + reservedRequestStarts.values).max()
+            nextAllowedRequestAt = max(
+                initialNextAllowedRequestAt,
+                latestStart?.addingTimeInterval(minRequestInterval) ?? .distantPast
+            )
+            throw error
         }
+        reservedRequestStarts.removeValue(forKey: reservationID)
+        let actualStart = max(budget.start, clock())
+        completedRequestStarts.append(actualStart)
+        nextAllowedRequestAt = max(nextAllowedRequestAt, actualStart.addingTimeInterval(minRequestInterval))
     }
 
     var isHeldForMaintenance: Bool {
-        if let until = maintenanceHoldUntil, Date() < until {
+        if let until = maintenanceHoldUntil, clock() < until {
             return true
         }
         return false
@@ -433,7 +504,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     }
 
     private func holdForMaintenance() {
-        maintenanceHoldUntil = Date().addingTimeInterval(Self.maintenanceHold)
+        maintenanceHoldUntil = clock().addingTimeInterval(Self.maintenanceHold)
         Log.network.notice("AO3 is down for maintenance; holding requests for \(Self.maintenanceHold, privacy: .public)s")
     }
 
