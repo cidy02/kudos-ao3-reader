@@ -214,6 +214,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     private var nextAllowedRankTop100RequestAt = Date.distantPast
     private var nextAllowedQueueSourceRequestAt = Date.distantPast
     private var nextAllowedFollowedTagRequestAt = Date.distantPast
+    private var nextAllowedUpdateCheckRequestAt = Date.distantPast
     /// While set and in the future, every request fails fast with `.maintenance`
     /// instead of reaching AO3 (batch refreshes would otherwise each knock on a
     /// site that just said it is down).
@@ -294,6 +295,17 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         try throwIfHeldForMaintenance()
     }
 
+    func paceUpdateCheck() async throws {
+        try Task.checkCancellation()
+        try throwIfHeldForMaintenance()
+        let step = Self.paceStep(
+            now: Date(), nextAllowed: nextAllowedUpdateCheckRequestAt, minInterval: 3
+        )
+        nextAllowedUpdateCheckRequestAt = step.nextAllowed
+        if step.wait > 0 { try await paceSleep(step.wait) }
+        try throwIfHeldForMaintenance()
+    }
+
     /// The slot-claiming computation behind `pace()`, pure so the politeness math
     /// is unit-testable (the actor state + sleep around it are not).
     static func paceStep(
@@ -312,12 +324,15 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// Internal (not private) so feature extensions in other files (e.g.
     /// `AO3Client+Comments`) fetch through the same coalesced/retried/paced GET
     /// pipeline instead of growing a second one.
-    func getHTML(_ url: URL) async throws -> String {
-        try await fetchHTMLWithURL(from: url).html
+    func getHTML(_ url: URL, feature: AO3AutomatedFeature? = nil) async throws -> String {
+        try await fetchHTMLWithURL(from: url, feature: feature).html
     }
 
-    private func fetchHTMLWithURL(from url: URL) async throws -> (html: String, finalURL: URL?) {
-        let (data, finalURL) = try await fetchDataWithURL(from: url)
+    private func fetchHTMLWithURL(
+        from url: URL,
+        feature: AO3AutomatedFeature? = nil
+    ) async throws -> (html: String, finalURL: URL?) {
+        let (data, finalURL) = try await fetchDataWithURL(from: url, feature: feature)
         return (Self.htmlString(from: data), finalURL)
     }
 
@@ -355,10 +370,13 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         try await fetchDataWithURL(from: url).data
     }
 
-    private func fetchDataWithURL(from url: URL) async throws -> (data: Data, finalURL: URL?) {
+    private func fetchDataWithURL(
+        from url: URL,
+        feature: AO3AutomatedFeature? = nil
+    ) async throws -> (data: Data, finalURL: URL?) {
         try Self.rejectIfUntrusted(url)
         return try await coalescer.shared(url) { [self] in
-            try await performFetch(from: url)
+            try await performFetch(from: url, feature: feature)
         }
     }
 
@@ -369,13 +387,31 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         }
     }
 
-    private func performFetch(from url: URL) async throws -> (Data, URL?) {
+    private func performFetch(
+        from url: URL,
+        feature: AO3AutomatedFeature? = nil
+    ) async throws -> (Data, URL?) {
         // An address says what is being read or searched for, and whose account it is: never
         // public text in the log (audit A21).
         Log.network.debug("GET \(url.absoluteString, privacy: .private)")
         return try await withRetry {
+            // Feature gap first, then the global slot (as Rank Top 100 does): the other order
+            // claims a 0.6 s slot and then sleeps past it, letting another request share it.
+            if feature == .updateChecks {
+                try await paceUpdateCheck()
+            }
             try await pace()
-            let (data, response) = try await session.data(from: url)
+            let (data, response): (Data, URLResponse)
+            if let feature {
+                var request = URLRequest(url: url)
+                request.setValue(
+                    AO3RequestDefaults.userAgent(feature: feature),
+                    forHTTPHeaderField: "User-Agent"
+                )
+                (data, response) = try await session.data(for: request)
+            } else {
+                (data, response) = try await session.data(from: url)
+            }
             // `defer`, not after `check`: a non-2xx response still completed a
             // round-trip and may have set a cookie, so the purge must run
             // regardless of whether the status throws.
@@ -1749,11 +1785,11 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// characters, freeform, warnings, categories — the rating is stored separately).
     /// `view_adult=true` clears the adult interstitial; works locked to registered
     /// users return no tags, which the caller treats as "leave the EPUB tags".
-    func workTags(workID: Int) async throws -> AO3WorkTagGroups {
+    func workTags(workID: Int, feature: AO3AutomatedFeature? = nil) async throws -> AO3WorkTagGroups {
         guard let url = URL(string: "\(base)/works/\(workID)?view_adult=true") else {
             throw AO3Error.network("Bad work URL.")
         }
-        let html = try await getHTML(url)
+        let html = try await getHTML(url, feature: feature)
         return try Self.parseWorkTags(from: html)
     }
 
