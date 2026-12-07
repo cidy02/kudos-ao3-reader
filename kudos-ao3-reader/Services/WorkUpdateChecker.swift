@@ -63,7 +63,7 @@ enum WorkUpdateChecker {
     /// unrevealed / hidden) or batches whose search failed fall back to the
     /// per-work fetch so nothing is lost.
     ///
-    /// `client`, `searchBatch`, `restrictedWorkIDs`, and `fetchTags` are test
+    /// `client`, `searchBatch`, `seenStoreDefaults`, and `fetchTags` are test
     /// seams; production reads AO3 through `AO3Client.shared.updateSearchPage`
     /// and falls back to `AO3Client.shared.workTags(workID:feature: .updateChecks)`.
     static func checkForUpdates(
@@ -72,7 +72,7 @@ enum WorkUpdateChecker {
         mailCoveredWorkIDs: () -> Set<Int> = { [] },
         client: AO3Client = .shared,
         searchBatch: (@Sendable (AO3WorkUpdateSearch.Batch, Int) async throws -> AO3SearchPage)? = nil,
-        restrictedWorkIDs: Set<Int>? = nil,
+        seenStoreDefaults: UserDefaults = .standard,
         fetchTags: (@Sendable (Int) async throws -> AO3WorkTagGroups)? = nil
     ) async {
         let due = dueWorks(among: works, mailCoveredWorkIDs: mailCoveredWorkIDs())
@@ -96,7 +96,7 @@ enum WorkUpdateChecker {
                 due,
                 in: context,
                 mailCoveredWorkIDs: mailCoveredWorkIDs,
-                persistFallbackStore: false,
+                seenStoreDefaults: seenStoreDefaults,
                 fetch: fetch
             )
             return
@@ -104,8 +104,7 @@ enum WorkUpdateChecker {
 
         let contextState = BatchCheckContext(
             worksByID: groupWorksByAO3ID(due),
-            searchCannotSee: restrictedWorkIDs ?? WorkUpdateSearchFallbackStore.load(),
-            persistFallbackStore: restrictedWorkIDs == nil,
+            seenStoreDefaults: seenStoreDefaults,
             modelContext: context
         )
         let candidates = due.compactMap { work in
@@ -128,8 +127,7 @@ enum WorkUpdateChecker {
 
     private struct BatchCheckContext {
         let worksByID: [Int: [SavedWork]]
-        let searchCannotSee: Set<Int>
-        let persistFallbackStore: Bool
+        let seenStoreDefaults: UserDefaults
         let modelContext: ModelContext
     }
 
@@ -170,7 +168,7 @@ enum WorkUpdateChecker {
                 fallbackWorks,
                 in: state.modelContext,
                 mailCoveredWorkIDs: mailCoveredWorkIDs,
-                persistFallbackStore: state.persistFallbackStore,
+                seenStoreDefaults: state.seenStoreDefaults,
                 fetch: fetch
             )
         case let .completed(results, isTruncated):
@@ -186,7 +184,7 @@ enum WorkUpdateChecker {
                 fallbackWorks,
                 in: state.modelContext,
                 mailCoveredWorkIDs: mailCoveredWorkIDs,
-                persistFallbackStore: state.persistFallbackStore,
+                seenStoreDefaults: state.seenStoreDefaults,
                 fetch: fetch
             )
         }
@@ -201,17 +199,19 @@ enum WorkUpdateChecker {
         let resolution = AO3WorkUpdateSearch.resolve(
             batch: batch,
             results: results,
-            searchCannotSee: state.searchCannotSee,
+            seenBySearch: WorkUpdateSearchSeenStore.load(defaults: state.seenStoreDefaults),
             isTruncated: isTruncated
         )
         let fallbackSet = Set(resolution.fallbackWorkIDs)
+        let unfiltered = AO3WorkUpdateSearch.filterDate(for: batch.sinceDate) == nil
+        var matchedSeenIDs: [Int] = []
         var fallbackIDs: [Int] = []
         for id in batch.workIDs {
             if let summary = resolution.matched[id] {
-                if state.persistFallbackStore { WorkUpdateSearchFallbackStore.clear(id) }
                 if summary.chapters.isEmpty {
                     fallbackIDs.append(id)
                 } else {
+                    matchedSeenIDs.append(id)
                     let postedDate = SubscriptionScanWorkFacts.parseUpdatedDate(summary.dateUpdated)
                     for work in state.worksByID[id] ?? [] {
                         applyChapterUpdate(
@@ -221,13 +221,16 @@ enum WorkUpdateChecker {
                     }
                 }
             } else if fallbackSet.contains(id) {
-                if state.persistFallbackStore, batch.sinceDate == nil, !isTruncated {
-                    WorkUpdateSearchFallbackStore.record(id)
+                if unfiltered, !isTruncated {
+                    WorkUpdateSearchSeenStore.clear(id, defaults: state.seenStoreDefaults)
                 }
                 fallbackIDs.append(id)
             } else {
                 stampUnchanged(state.worksByID[id] ?? [], in: state.modelContext)
             }
+        }
+        if !matchedSeenIDs.isEmpty {
+            WorkUpdateSearchSeenStore.record(matchedSeenIDs, defaults: state.seenStoreDefaults)
         }
         return fallbackIDs
     }
@@ -257,8 +260,9 @@ enum WorkUpdateChecker {
             var results = page1.works
             var isTruncated = false
             // Live AO3 serves 20 works/page while a batch holds up to 25 IDs;
-            // fetch page 2 only when more than one page actually matched.
-            if page1.totalPages > 1, batch.workIDs.count > page1.works.count {
+            // fetch page 2 only when more than one page matched and IDs remain unseen.
+            let matchedOnPage1 = Set(page1.works.map(\.id)).intersection(batch.workIDs)
+            if page1.totalPages > 1, matchedOnPage1.count < batch.workIDs.count {
                 do {
                     let page2 = try await search(batch, 2)
                     if Task.isCancelled { return .stop }
@@ -287,7 +291,7 @@ enum WorkUpdateChecker {
         _ works: [SavedWork],
         in context: ModelContext,
         mailCoveredWorkIDs: () -> Set<Int>,
-        persistFallbackStore: Bool,
+        seenStoreDefaults: UserDefaults,
         fetch: @Sendable (Int) async throws -> AO3WorkTagGroups
     ) async -> Bool {
         for work in works {
@@ -298,8 +302,8 @@ enum WorkUpdateChecker {
             if mailCoveredWorkIDs().contains(id) { continue }
             do {
                 let groups = try await fetch(id)
-                if groups.isEmpty, persistFallbackStore {
-                    WorkUpdateSearchFallbackStore.record(id)
+                if groups.isEmpty {
+                    WorkUpdateSearchSeenStore.clear(id, defaults: seenStoreDefaults)
                 }
                 guard !groups.isEmpty, !groups.chapters.isEmpty else { continue }
                 applyChapterUpdate(

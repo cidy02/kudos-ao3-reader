@@ -156,10 +156,12 @@ struct SubscriptionScanSnapshot: Codable, Equatable, Sendable, Identifiable {
     /// Posted count already turned into a Waiting row. A later check at the
     /// same count must not claim the chapter again.
     var lastReportedPosted: Int?
-    /// `true` when `/works/search` cannot see this work (restricted when unseen,
-    /// unrevealed, or hidden by admin) so future date-filtered scans fall back
-    /// to per-work fetch instead of treating absence as unchanged.
-    var requiresPerWorkCheck: Bool?
+    /// `true` once `/works/search` has actually returned this follow in a
+    /// results page. Nil/false on pre-T-660 snapshots and any work search has
+    /// never returned (hidden, unrevealed, or not yet seen) so absence from a
+    /// date-filtered search falls back to per-work fetch instead of stamping
+    /// unchanged.
+    var seenBySearch: Bool?
 
     var id: Int { workID }
 }
@@ -302,7 +304,7 @@ enum SubscriptionScanJudge {
             gone: true,
             checkedAt: now,
             lastReportedPosted: previous?.lastReportedPosted,
-            requiresPerWorkCheck: previous?.requiresPerWorkCheck
+            seenBySearch: nil
         )
     }
 
@@ -326,7 +328,7 @@ enum SubscriptionScanJudge {
             gone: gone,
             checkedAt: now,
             lastReportedPosted: previous?.lastReportedPosted,
-            requiresPerWorkCheck: previous?.requiresPerWorkCheck
+            seenBySearch: previous?.seenBySearch
         )
     }
 

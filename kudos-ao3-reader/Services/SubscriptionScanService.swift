@@ -348,7 +348,7 @@ final class SubscriptionScanService {
     private func checkOne(
         _ follow: SubscriptionScanFollow,
         fetcher: any SubscriptionScanFetching,
-        markRequiresPerWorkCheck: Bool = false,
+        clearSeenBySearch: Bool = false,
         token: SubscriptionScanRun
     ) async throws {
         let started = timing.now()
@@ -360,7 +360,7 @@ final class SubscriptionScanService {
             try recordFacts(
                 facts,
                 for: follow,
-                requiresPerWorkCheck: markRequiresPerWorkCheck ? true : nil,
+                seenBySearch: clearSeenBySearch ? false : nil,
                 token: token
             )
         } catch AO3Error.notFound {
@@ -505,7 +505,7 @@ private extension SubscriptionScanService {
     ) async throws {
         var followByID: [Int: SubscriptionScanFollow] = [:]
         var candidates: [AO3WorkUpdateSearch.Candidate] = []
-        var searchCannotSee = Set<Int>()
+        var seenBySearch = Set<Int>()
 
         for follow in follows {
             try await checkpoint(token)
@@ -517,8 +517,8 @@ private extension SubscriptionScanService {
             let previous = file.snapshot(for: follow.workID)
             let lastChecked: Date? = (previous != nil && previous?.gone == false) ? previous?.checkedAt : nil
             candidates.append(AO3WorkUpdateSearch.Candidate(workID: follow.workID, lastChecked: lastChecked))
-            if previous?.requiresPerWorkCheck == true || previous?.gone == true {
-                searchCannotSee.insert(follow.workID)
+            if previous?.seenBySearch == true, previous?.gone == false {
+                seenBySearch.insert(follow.workID)
             }
         }
         var remainingDue = candidates.count
@@ -529,7 +529,7 @@ private extension SubscriptionScanService {
             try await processBatch(
                 batch,
                 followByID: followByID,
-                searchCannotSee: searchCannotSee,
+                seenBySearch: seenBySearch,
                 remainingDue: &remainingDue,
                 fetcher: fetcher,
                 token: token
@@ -541,7 +541,7 @@ private extension SubscriptionScanService {
     func processBatch(
         _ batch: AO3WorkUpdateSearch.Batch,
         followByID: [Int: SubscriptionScanFollow],
-        searchCannotSee: Set<Int>,
+        seenBySearch: Set<Int>,
         remainingDue: inout Int,
         fetcher: any SubscriptionScanFetching,
         token: SubscriptionScanRun
@@ -557,7 +557,7 @@ private extension SubscriptionScanService {
             try await runFallbackChecks(
                 ids: batch.workIDs,
                 followByID: followByID,
-                markInvisible: false,
+                clearSeenBySearch: false,
                 remainingDue: &remainingDue,
                 fetcher: fetcher,
                 token: token
@@ -569,7 +569,7 @@ private extension SubscriptionScanService {
             AO3WorkUpdateSearch.resolve(
                 batch: batch,
                 results: batchSearch.results,
-                searchCannotSee: searchCannotSee,
+                seenBySearch: seenBySearch,
                 isTruncated: batchSearch.isTruncated
             ),
             batch: batch,
@@ -579,11 +579,11 @@ private extension SubscriptionScanService {
         )
         refreshRemaining(dueLeft: remainingDue)
 
-        let markInvisible = batch.sinceDate == nil && !batchSearch.isTruncated
+        let clearSeen = AO3WorkUpdateSearch.filterDate(for: batch.sinceDate) == nil && !batchSearch.isTruncated
         try await runFallbackChecks(
             ids: fallbackIDs,
             followByID: followByID,
-            markInvisible: markInvisible,
+            clearSeenBySearch: clearSeen,
             remainingDue: &remainingDue,
             fetcher: fetcher,
             token: token
@@ -606,7 +606,7 @@ private extension SubscriptionScanService {
                 if facts.chaptersPosted == nil {
                     if !fallbackIDs.contains(id) { fallbackIDs.append(id) }
                 } else {
-                    try recordFacts(facts, for: follow, requiresPerWorkCheck: false, token: token)
+                    try recordFacts(facts, for: follow, seenBySearch: true, token: token)
                     checked += 1
                     remainingDue -= 1
                 }
@@ -630,7 +630,7 @@ private extension SubscriptionScanService {
     func runFallbackChecks(
         ids: [Int],
         followByID: [Int: SubscriptionScanFollow],
-        markInvisible: Bool,
+        clearSeenBySearch: Bool,
         remainingDue: inout Int,
         fetcher: any SubscriptionScanFetching,
         token: SubscriptionScanRun
@@ -643,7 +643,7 @@ private extension SubscriptionScanService {
             try await checkOne(
                 follow,
                 fetcher: fetcher,
-                markRequiresPerWorkCheck: markInvisible,
+                clearSeenBySearch: clearSeenBySearch,
                 token: token
             )
             didRequest = true
@@ -673,8 +673,9 @@ private extension SubscriptionScanService {
         var results = page1.works
         var isTruncated = false
         // Live AO3 serves 20 works/page while a batch holds up to 25 IDs; fetch
-        // page 2 only when more than one page actually matched.
-        if page1.totalPages > 1, batch.workIDs.count > page1.works.count {
+        // page 2 only when more than one page matched and IDs remain unseen.
+        let matchedOnPage1 = Set(page1.works.map(\.id)).intersection(batch.workIDs)
+        if page1.totalPages > 1, matchedOnPage1.count < batch.workIDs.count {
             try await pauseBetween(token)
             try await checkpoint(token)
             let page2Started = timing.now()
@@ -709,7 +710,7 @@ private extension SubscriptionScanService {
     func recordFacts(
         _ facts: SubscriptionScanWorkFacts,
         for follow: SubscriptionScanFollow,
-        requiresPerWorkCheck: Bool?,
+        seenBySearch: Bool?,
         token: SubscriptionScanRun
     ) throws {
         let previous = file.snapshot(for: follow.workID)
@@ -721,8 +722,8 @@ private extension SubscriptionScanService {
             now: timing.now(),
             nextUpdateUID: file.nextUpdateUID
         )
-        if let requiresPerWorkCheck {
-            decision.snapshot.requiresPerWorkCheck = requiresPerWorkCheck ? true : nil
+        if let seenBySearch {
+            decision.snapshot.seenBySearch = seenBySearch ? true : nil
         }
         try ensure(token)
         file.upsert(decision.snapshot)

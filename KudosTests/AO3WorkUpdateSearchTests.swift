@@ -80,21 +80,21 @@ struct AO3WorkUpdateSearchTests {
         let nov20 = try utcDate(2026, 11, 20)
         let dec4 = try utcDate(2026, 12, 4)
 
-        // 1 ID → 1 batch
+        // 1 ID → 1 batch (1-day index-lag safety margin subtracted from UTC day)
         let oneBatches = AO3WorkUpdateSearch.batches(for: [42], sinceDate: dec1)
         try #require(oneBatches.count == 1)
         #expect(oneBatches[0].workIDs == [42])
-        #expect(AO3WorkUpdateSearch.queryString(for: oneBatches[0]) == "(id:42) AND revised_at:>=2026-12-01")
+        #expect(AO3WorkUpdateSearch.queryString(for: oneBatches[0]) == "(id:42) AND revised_at:>=2026-11-30")
         let oneURL = try #require(AO3WorkUpdateSearch.searchURL(for: oneBatches[0]))
         let oneParams = try queryItems(from: oneURL)
         #expect(oneURL.path == "/works/search")
-        #expect(oneParams["work_search[query]"] == "(id:42) AND revised_at:>=2026-12-01")
+        #expect(oneParams["work_search[query]"] == "(id:42) AND revised_at:>=2026-11-30")
         #expect(oneParams["work_search[sort_column]"] == "revised_at")
         #expect(oneParams["work_search[sort_direction]"] == "desc")
         #expect(oneParams["page"] == "1")
         #expect(oneParams["view_adult"] == nil)
 
-        // 25 IDs → 1 batch using the oldest last-checked day of the batch
+        // 25 IDs → 1 batch using the oldest last-checked day of the batch minus 1 day
         let twentyFiveCandidates = (1 ... 25).map { id in
             AO3WorkUpdateSearch.Candidate(
                 workID: id,
@@ -107,10 +107,10 @@ struct AO3WorkUpdateSearchTests {
         let expected25IDs = (1 ... 25).map { "id:\($0)" }.joined(separator: " OR ")
         #expect(
             AO3WorkUpdateSearch.queryString(for: twentyFiveBatches[0])
-                == "(\(expected25IDs)) AND revised_at:>=2026-11-20"
+                == "(\(expected25IDs)) AND revised_at:>=2026-11-19"
         )
 
-        // 26 IDs → 2 batches (25 + 1), each with its own oldest last-checked day
+        // 26 IDs → 2 batches (25 + 1), each with its own oldest last-checked day minus 1 day
         let twentySixCandidates = twentyFiveCandidates + [
             AO3WorkUpdateSearch.Candidate(workID: 26, lastChecked: dec4)
         ]
@@ -120,12 +120,36 @@ struct AO3WorkUpdateSearchTests {
         #expect(twentySixBatches[1].workIDs == [26])
         #expect(
             AO3WorkUpdateSearch.queryString(for: twentySixBatches[0])
-                == "(\(expected25IDs)) AND revised_at:>=2026-11-20"
+                == "(\(expected25IDs)) AND revised_at:>=2026-11-19"
         )
         #expect(
             AO3WorkUpdateSearch.queryString(for: twentySixBatches[1])
-                == "(id:26) AND revised_at:>=2026-12-04"
+                == "(id:26) AND revised_at:>=2026-12-03"
         )
+    }
+
+    @Test func indexLagSafetyMarginSubtractsOneUTCDayAcrossBoundaries() throws {
+        // Check stamped at 00:05 UTC on day D must filter >= D-1 so a chapter posted
+        // at D-1 23:50 UTC and indexed after midnight is never missed on the next check.
+        let justAfterMidnight = try utcDate(2026, 12, 1, hour: 0)
+        #expect(
+            AO3WorkUpdateSearch.queryString(for: [1001], sinceDate: justAfterMidnight)
+                == "(id:1001) AND revised_at:>=2026-11-30"
+        )
+
+        // Year boundary: 2026-01-01 → 2025-12-31.
+        let newYearsDay = try utcDate(2026, 1, 1, hour: 0)
+        #expect(
+            AO3WorkUpdateSearch.queryString(for: [1001], sinceDate: newYearsDay)
+                == "(id:1001) AND revised_at:>=2025-12-31"
+        )
+
+        // Epoch day minus 1 predates 1970-01-01 → omits revised_at consistently.
+        let epochDay = try utcDate(1970, 1, 1, hour: 12)
+        let epochBatches = AO3WorkUpdateSearch.batches(for: [1001], sinceDate: epochDay)
+        try #require(epochBatches.count == 1)
+        #expect(epochBatches[0].sinceDate == nil)
+        #expect(AO3WorkUpdateSearch.queryString(for: epochBatches[0]) == "(id:1001)")
     }
 
     @Test func neverCheckedOrDistantPastWorkOmitsRevisedAtClause() throws {
@@ -179,7 +203,7 @@ struct AO3WorkUpdateSearchTests {
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        #expect(cleaned == "(id:1001 OR id:1002 OR id:1003) AND revised_at:&gt;=2026-12-01")
+        #expect(cleaned == "(id:1001 OR id:1002 OR id:1003) AND revised_at:&gt;=2026-11-30")
 
         // 2. WorkSearchForm#clean_up_angle_brackets restores > before WorkQuery#general_query
         let restored = cleaned
@@ -188,7 +212,7 @@ struct AO3WorkUpdateSearchTests {
         // 3. WorkQuery#escape_slashes leaves no stray backslashes
         #expect(!restored.contains("/"))
         #expect(!restored.contains(" -"))
-        #expect(restored == "(id:1001 OR id:1002 OR id:1003) AND revised_at:>=2026-12-01")
+        #expect(restored == "(id:1001 OR id:1002 OR id:1003) AND revised_at:>=2026-11-30")
     }
 
     // MARK: - Fixture results page → changed set
@@ -199,16 +223,25 @@ struct AO3WorkUpdateSearchTests {
         let dec1 = try utcDate(2026, 12, 1)
         let batch = try #require(AO3WorkUpdateSearch.batches(for: [1001, 1002, 1003], sinceDate: dec1).first)
 
-        let resolution = AO3WorkUpdateSearch.resolve(batch: batch, results: page.works)
+        // Previously seen by search → missing 1003 is confirmed unchanged.
+        let seenResolution = AO3WorkUpdateSearch.resolve(
+            batch: batch,
+            results: page.works,
+            seenBySearch: [1001, 1002, 1003]
+        )
+        #expect(Set(seenResolution.matched.keys) == [1001, 1002])
+        #expect(seenResolution.matched[1001]?.chapters == "3/?")
+        #expect(seenResolution.matched[1001]?.isRestricted == false)
+        #expect(seenResolution.matched[1002]?.chapters == "8/8")
+        #expect(seenResolution.matched[1002]?.isComplete == true)
+        #expect(seenResolution.matched[1002]?.isRestricted == true)
+        #expect(seenResolution.unchangedWorkIDs == [1003])
+        #expect(seenResolution.fallbackWorkIDs.isEmpty)
 
-        #expect(Set(resolution.matched.keys) == [1001, 1002])
-        #expect(resolution.matched[1001]?.chapters == "3/?")
-        #expect(resolution.matched[1001]?.isRestricted == false)
-        #expect(resolution.matched[1002]?.chapters == "8/8")
-        #expect(resolution.matched[1002]?.isComplete == true)
-        #expect(resolution.matched[1002]?.isRestricted == true)
-        #expect(resolution.unchangedWorkIDs == [1003])
-        #expect(resolution.fallbackWorkIDs.isEmpty)
+        // Never seen by search → missing 1003 falls back per-work instead of stamping unchanged.
+        let unseenResolution = AO3WorkUpdateSearch.resolve(batch: batch, results: page.works)
+        #expect(unseenResolution.unchangedWorkIDs.isEmpty)
+        #expect(unseenResolution.fallbackWorkIDs == [1003])
     }
 
     @Test func parseUpdateSearchPageAcceptsEmptyResultsAndRejectsFlashErrorOrUnknownHTML() throws {
@@ -227,6 +260,9 @@ struct AO3WorkUpdateSearchTests {
 
     @Test func homeUpdateCheckUsesOneSearchRequestForBatchAndUpdatesFromFixture() async throws {
         let context = try makeContext()
+        let (defaults, cleanup) = try makeIsolatedDefaults()
+        defer { cleanup() }
+        WorkUpdateSearchSeenStore.record([1001, 1002, 1003], defaults: defaults)
         let oldCheck = try utcDate(2026, 12, 1)
         let work1001 = makeWIP(id: 1001, chapters: "2/?", lastChecked: oldCheck, in: context)
         let work1002 = makeWIP(id: 1002, chapters: "7/8", lastChecked: oldCheck, in: context)
@@ -244,20 +280,23 @@ struct AO3WorkUpdateSearchTests {
             among: [work1001, work1002, work1003],
             in: context,
             client: client,
-            restrictedWorkIDs: []
+            seenStoreDefaults: defaults
         )
 
         let requests = UpdateSearchStubProtocol.sent
         try #require(requests.count == 1)
         let searchRequest = requests[0]
         #expect(searchRequest.url?.path == "/works/search")
+        let searchURL = try #require(searchRequest.url)
+        let params = try queryItems(from: searchURL)
+        #expect(params["work_search[query]"]?.contains("revised_at:>=2026-11-30") == true)
         #expect(
             searchRequest.value(forHTTPHeaderField: "User-Agent")
                 == AO3RequestDefaults.userAgent(feature: .updateSearch)
         )
         #expect(searchRequest.value(forHTTPHeaderField: "User-Agent")?.contains("feature=update-search") == true)
 
-        // Works in fixture updated; work absent from fixture stamped unchanged without a per-work fetch.
+        // Works in fixture updated; previously-seen work absent from fixture stamped unchanged.
         #expect(work1001.chapters == "3/?")
         #expect(work1002.chapters == "8/8")
         #expect(work1003.chapters == "4/?")
@@ -266,8 +305,12 @@ struct AO3WorkUpdateSearchTests {
         #expect(work1003.lastUpdateCheck != oldCheck)
     }
 
-    @Test func homeUpdateCheckFallsBackPerWorkForMissingRestrictedWorkOnly() async throws {
+    @Test func homeUpdateCheckFallsBackPerWorkForNeverSeenWorkWithLastUpdateCheck() async throws {
         let context = try makeContext()
+        let (defaults, cleanup) = try makeIsolatedDefaults()
+        defer { cleanup() }
+        // Upgraded library: every work already has lastUpdateCheck, but search has never
+        // returned any of them yet. 1003 is restricted and absent from anonymous search.
         let oldCheck = try utcDate(2026, 12, 1)
         let work1001 = makeWIP(id: 1001, chapters: "2/?", lastChecked: oldCheck, in: context)
         let work1002 = makeWIP(id: 1002, chapters: "7/8", lastChecked: oldCheck, in: context)
@@ -289,7 +332,7 @@ struct AO3WorkUpdateSearchTests {
             among: [work1001, work1002, restricted1003],
             in: context,
             client: client,
-            restrictedWorkIDs: [1003]
+            seenStoreDefaults: defaults
         )
 
         let sent = UpdateSearchStubProtocol.sent
@@ -303,10 +346,83 @@ struct AO3WorkUpdateSearchTests {
             sent[1].value(forHTTPHeaderField: "User-Agent")
                 == AO3RequestDefaults.userAgent(feature: .updateChecks)
         )
+        // Search saw 1001 and 1002, never 1003.
+        #expect(WorkUpdateSearchSeenStore.load(defaults: defaults) == [1001, 1002])
+
+        // Second pass (all due again, nothing changed in search): 1001 is stamped unchanged,
+        // 1002 is now complete so skipped, and 1003 still falls back per-work.
+        work1001.lastUpdateCheck = oldCheck
+        restricted1003.lastUpdateCheck = oldCheck
+        let emptyData = Data(Self.emptySearchResultsHTML.utf8)
+        let updatedRestrictedHTML = Data(Self.minimalWorkHTML(id: 1003, chapters: "6/?", restricted: true).utf8)
+        let secondClient = makeStubClient { request in
+            if request.url?.path == "/works/search" {
+                return (200, emptyData)
+            }
+            if request.url?.path == "/works/1003" {
+                return (200, updatedRestrictedHTML)
+            }
+            return (500, Data())
+        }
+
+        await WorkUpdateChecker.checkForUpdates(
+            among: [work1001, work1002, restricted1003],
+            in: context,
+            client: secondClient,
+            seenStoreDefaults: defaults
+        )
+
+        #expect(UpdateSearchStubProtocol.sent.compactMap { $0.url?.path } == ["/works/search", "/works/1003"])
+        #expect(work1001.chapters == "3/?")
+        #expect(work1001.lastUpdateCheck != oldCheck)
+        #expect(restricted1003.chapters == "6/?")
+    }
+
+    @Test func seenStoreCapEvictionFailsTowardPerWorkFallback() async throws {
+        let context = try makeContext()
+        let (defaults, cleanup) = try makeIsolatedDefaults()
+        defer { cleanup() }
+
+        // Cap of 2 evicts the oldest seen ID (1003) while keeping 1001 and 1002.
+        WorkUpdateSearchSeenStore.record([1003, 1001, 1002], defaults: defaults, maxStoredIDs: 2)
+        #expect(WorkUpdateSearchSeenStore.load(defaults: defaults) == [1001, 1002])
+
+        let oldCheck = try utcDate(2026, 12, 1)
+        let work1001 = makeWIP(id: 1001, chapters: "2/?", lastChecked: oldCheck, in: context)
+        let work1002 = makeWIP(id: 1002, chapters: "4/?", lastChecked: oldCheck, in: context)
+        let evicted1003 = makeWIP(id: 1003, chapters: "4/?", lastChecked: oldCheck, in: context)
+        let emptyData = Data(Self.emptySearchResultsHTML.utf8)
+        let work1003HTML = Data(Self.minimalWorkHTML(id: 1003, chapters: "5/?").utf8)
+
+        let client = makeStubClient { request in
+            if request.url?.path == "/works/search" {
+                return (200, emptyData)
+            }
+            if request.url?.path == "/works/1003" {
+                return (200, work1003HTML)
+            }
+            return (500, Data())
+        }
+
+        await WorkUpdateChecker.checkForUpdates(
+            among: [work1001, work1002, evicted1003],
+            in: context,
+            client: client,
+            seenStoreDefaults: defaults
+        )
+
+        // Evicted ID 1003 falls back to per-work fetch; still-cached 1001 & 1002 are unchanged.
+        #expect(UpdateSearchStubProtocol.sent.compactMap { $0.url?.path } == ["/works/search", "/works/1003"])
+        #expect(evicted1003.chapters == "5/?")
+        #expect(work1001.lastUpdateCheck != oldCheck)
+        #expect(work1002.lastUpdateCheck != oldCheck)
     }
 
     @Test func homeUpdateCheckFallsBackToWholeBatchWhenSearchFails() async throws {
         let context = try makeContext()
+        let (defaults, cleanup) = try makeIsolatedDefaults()
+        defer { cleanup() }
+        WorkUpdateSearchSeenStore.record([1001, 1002, 1003], defaults: defaults)
         let oldCheck = try utcDate(2026, 12, 1)
         let work1001 = makeWIP(id: 1001, chapters: "2/?", lastChecked: oldCheck, in: context)
         let work1002 = makeWIP(id: 1002, chapters: "7/8", lastChecked: oldCheck, in: context)
@@ -327,7 +443,7 @@ struct AO3WorkUpdateSearchTests {
             among: [work1001, work1002, work1003],
             in: context,
             client: client,
-            restrictedWorkIDs: []
+            seenStoreDefaults: defaults
         )
 
         let paths = UpdateSearchStubProtocol.sent.compactMap { $0.url?.path }
@@ -336,9 +452,11 @@ struct AO3WorkUpdateSearchTests {
         #expect(work1002.chapters == "9/?")
         #expect(work1003.chapters == "9/?")
     }
+}
 
-    // MARK: - Subscriptions scan batched search
+// MARK: - Subscriptions scan batched search
 
+extension AO3WorkUpdateSearchTests {
     @Test func subscriptionScanUsesFixtureSearchPageAndRecordsUnchangedAndChangedWorks() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("t660-scan-\(UUID().uuidString)", isDirectory: true)
@@ -348,9 +466,9 @@ struct AO3WorkUpdateSearchTests {
         let page = try AO3Client.parseUpdateSearchPage(try loadSearchResultsFixture(), page: 1)
 
         var seed = SubscriptionScanFile.empty(scope: "signed-in:ada")
-        seed.upsert(makeSnapshot(workID: 1001, posted: 2, checkedAt: checkedAt))
-        seed.upsert(makeSnapshot(workID: 1002, posted: 8, checkedAt: checkedAt))
-        seed.upsert(makeSnapshot(workID: 1003, posted: 4, checkedAt: checkedAt))
+        seed.upsert(makeSnapshot(workID: 1001, posted: 2, checkedAt: checkedAt, seenBySearch: true))
+        seed.upsert(makeSnapshot(workID: 1002, posted: 8, checkedAt: checkedAt, seenBySearch: true))
+        seed.upsert(makeSnapshot(workID: 1003, posted: 4, checkedAt: checkedAt, seenBySearch: true))
         let store = SubscriptionScanStore(directoryURL: directory, authenticationScope: "signed-in:ada")
         try store.save(seed)
 
@@ -370,8 +488,12 @@ struct AO3WorkUpdateSearchTests {
         await service.run(username: "ada", fetcher: fetcher)
 
         #expect(service.phase == .finished)
-        #expect(fetcher.searchBatches.count == 1)
+        try #require(fetcher.searchBatches.count == 1)
         #expect(fetcher.searchBatches[0].workIDs == [1001, 1002, 1003])
+        #expect(
+            AO3WorkUpdateSearch.queryString(for: fetcher.searchBatches[0])
+                == "(id:1001 OR id:1002 OR id:1003) AND revised_at:>=2026-11-30"
+        )
         #expect(fetcher.perWorkRequestedIDs.isEmpty)
 
         // Work 1001 grew 2 → 3: Waiting update keeps the exact same shape & symbols.
@@ -382,23 +504,27 @@ struct AO3WorkUpdateSearchTests {
         #expect(update.rating == "Teen And Up Audiences")
         #expect(update.categories == ["F/M"])
         #expect(update.warnings == ["No Archive Warnings Apply"])
-        // Work 1003 was absent from date-filtered search → stamped checkedAt without a work page fetch.
+        // Work 1003 was previously seen by search and absent from date-filtered search → stamped unchanged.
         #expect(service.file.snapshot(for: 1003)?.checkedAt == now)
         #expect(service.file.snapshot(for: 1003)?.chaptersPosted == 4)
+        #expect(service.file.snapshot(for: 1003)?.seenBySearch == true)
     }
 
-    @Test func subscriptionScanFallsBackPerWorkForRestrictedFollowMissingFromSearch() async throws {
+    @Test func subscriptionScanFallsBackPerWorkForPreT660SnapshotNeverSeenBySearch() async throws {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("t660-scan-restricted-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("t660-scan-pre-t660-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let checkedAt = try utcDate(2026, 12, 1)
-        let now = try utcDate(2026, 12, 6)
+        let clock = MutableClock(try utcDate(2026, 12, 6))
         let page = try AO3Client.parseUpdateSearchPage(try loadSearchResultsFixture(), page: 1)
 
+        // Pre-T-660 snapshots have no `seenBySearch` key in JSON (decodes as `nil`).
         var seed = SubscriptionScanFile.empty(scope: "signed-in:ada")
         seed.upsert(makeSnapshot(workID: 1001, posted: 2, checkedAt: checkedAt))
         seed.upsert(makeSnapshot(workID: 1002, posted: 8, checkedAt: checkedAt))
-        seed.upsert(makeSnapshot(workID: 1003, posted: 4, checkedAt: checkedAt, requiresPerWorkCheck: true))
+        seed.upsert(makeSnapshot(workID: 1003, posted: 4, checkedAt: checkedAt))
+        let encodedSeed = try JSONEncoder().encode(seed)
+        #expect(String(data: encodedSeed, encoding: .utf8)?.contains("seenBySearch") == false)
         let store = SubscriptionScanStore(directoryURL: directory, authenticationScope: "signed-in:ada")
         try store.save(seed)
 
@@ -420,16 +546,43 @@ struct AO3WorkUpdateSearchTests {
         )
         let service = SubscriptionScanService(
             store: store,
-            timing: SubscriptionScanTiming(now: { now }, sleep: { _ in }, pause: .zero)
+            timing: SubscriptionScanTiming(now: { clock.now }, sleep: { _ in }, pause: .zero)
         )
 
+        #expect(service.file.snapshot(for: 1003)?.seenBySearch == nil)
         await service.run(username: "ada", fetcher: fetcher)
 
         #expect(service.phase == .finished)
         #expect(fetcher.searchBatches.count == 1)
+        // 1003 was never seen by search → falls back per-work instead of stamping unchanged.
         #expect(fetcher.perWorkRequestedIDs == [1003])
         #expect(Set(service.updates.map(\.workID)) == [1001, 1003])
+        #expect(service.file.snapshot(for: 1001)?.seenBySearch == true)
+        #expect(service.file.snapshot(for: 1002)?.seenBySearch == true)
         #expect(service.file.snapshot(for: 1003)?.chaptersPosted == 5)
+        #expect(service.file.snapshot(for: 1003)?.seenBySearch == nil)
+
+        // Next scan 7 hours later with empty search results: 1001 & 1002 are now seenBySearch
+        // so they stay unchanged without per-work fetches; 1003 still falls back per-work.
+        clock.advance(by: 7 * 3600)
+        let secondFetcher = BatchFakeSubscriptionFetcher(
+            follows: fetcher.follows,
+            searchHandler: { _, pageNum in AO3SearchPage(works: [], currentPage: pageNum, totalPages: 1) },
+            workFactsByID: [
+                1003: SubscriptionScanWorkFacts(
+                    title: "Hidden Room", author: "cora", chaptersPosted: 6, chaptersTotal: nil,
+                    words: 6_000, updatedText: "06 Dec 2026",
+                    updatedAt: SubscriptionScanWorkFacts.parseUpdatedDate("06 Dec 2026"),
+                    isComplete: false
+                )
+            ]
+        )
+        await service.run(username: "ada", fetcher: secondFetcher)
+
+        #expect(service.phase == .finished)
+        #expect(secondFetcher.searchBatches.count == 1)
+        #expect(secondFetcher.perWorkRequestedIDs == [1003])
+        #expect(service.file.snapshot(for: 1003)?.chaptersPosted == 6)
     }
 
     @Test func subscriptionScanFallsBackToWholeBatchWhenSearchFails() async throws {
@@ -482,7 +635,7 @@ struct AO3WorkUpdateSearchTests {
 
         var seed = SubscriptionScanFile.empty(scope: "signed-in:ada")
         let follows = (1 ... 26).map { id -> SubscriptionScanFollow in
-            seed.upsert(makeSnapshot(workID: id, posted: 1, checkedAt: checkedAt))
+            seed.upsert(makeSnapshot(workID: id, posted: 1, checkedAt: checkedAt, seenBySearch: true))
             return SubscriptionScanFollow(workID: id, title: "Work \(id)", author: "ada")
         }
         let store = SubscriptionScanStore(directoryURL: directory, authenticationScope: "signed-in:ada")
@@ -594,11 +747,17 @@ private extension AO3WorkUpdateSearchTests {
         )
     }
 
+    func makeIsolatedDefaults() throws -> (UserDefaults, () -> Void) {
+        let suite = "t660-seen-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        return (defaults, { defaults.removePersistentDomain(forName: suite) })
+    }
+
     func makeSnapshot(
         workID: Int,
         posted: Int,
         checkedAt: Date,
-        requiresPerWorkCheck: Bool? = nil
+        seenBySearch: Bool? = nil
     ) -> SubscriptionScanSnapshot {
         SubscriptionScanSnapshot(
             workID: workID,
@@ -613,7 +772,7 @@ private extension AO3WorkUpdateSearchTests {
             gone: false,
             checkedAt: checkedAt,
             lastReportedPosted: nil,
-            requiresPerWorkCheck: requiresPerWorkCheck
+            seenBySearch: seenBySearch
         )
     }
 }
@@ -653,5 +812,26 @@ private final class BatchFakeSubscriptionFetcher: SubscriptionScanFetching {
         perWorkRequestedIDs.append(workID)
         guard let facts = workFactsByID[workID] else { throw AO3Error.notFound }
         return facts
+    }
+}
+
+private final class MutableClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ initial: Date) {
+        current = initial
+    }
+
+    var now: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
+    }
+
+    func advance(by interval: TimeInterval) {
+        lock.lock()
+        current = current.addingTimeInterval(interval)
+        lock.unlock()
     }
 }

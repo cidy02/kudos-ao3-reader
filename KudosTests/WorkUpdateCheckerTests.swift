@@ -325,11 +325,15 @@ struct WorkUpdateCheckerTests {
         let waits = WaitRecorder()
         let client = makeStubClient(waits: waits)
 
+        let suite = "work-update-checker-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
         await WorkUpdateChecker.checkForUpdates(
             among: [second, first],
             in: context,
             client: client,
-            restrictedWorkIDs: []
+            seenStoreDefaults: defaults
         )
 
         // Probe answers every URL with `minimalWorkHTML` (not a search results page),
@@ -379,12 +383,16 @@ struct WorkUpdateCheckerTests {
             }
         })
 
+        let suite = "work-update-checker-cancel-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
         await Task {
             await WorkUpdateChecker.checkForUpdates(
                 among: [first, second],
                 in: context,
                 client: client,
-                restrictedWorkIDs: []
+                seenStoreDefaults: defaults
             )
         }.value
 
