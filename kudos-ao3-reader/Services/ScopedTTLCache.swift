@@ -125,7 +125,7 @@ nonisolated struct ScopedTTLCache<Key: Hashable, Value> {
     ) -> Value? {
         guard let entries = buckets[key],
               let entry = entries.first(where: {
-                  $0.scope == scope && $0.generation == generation
+                  $0.generation == generation
               }),
               now.timeIntervalSince(entry.storedAt) < window
         else { return nil }
