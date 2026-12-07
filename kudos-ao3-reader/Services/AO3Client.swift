@@ -712,6 +712,38 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return try Self.parseUpdateSearchPage(html, page: page)
     }
 
+    /// Batched `/works/search` read for Favorites → Authors newest-work prefetch
+    /// (T-662). Built via `AO3Client.searchURL`, tagged `feature=favorite-authors-search`,
+    /// paced through `AO3RequestCoordinator` + `AO3Client.pace()`, and validated
+    /// with `parseUpdateSearchPage` so `.flash.error` or unrecognized empty pages
+    /// trigger per-author fallback instead of hiding authors.
+    func favoriteAuthorsSearchPage(
+        for batch: AO3FavoriteAuthorSearch.Batch,
+        request: URLRequest? = nil
+    ) async throws -> AO3SearchPage {
+        guard let url = AO3FavoriteAuthorSearch.searchURL(for: batch, page: 1) else {
+            throw AO3Error.network("Bad favorite authors search URL.")
+        }
+        try Self.rejectIfUntrusted(url)
+        let html: String
+        if var authRequest = request {
+            authRequest.url = url
+            authRequest.setValue(
+                AO3RequestDefaults.userAgent(feature: .favoriteAuthorsSearch),
+                forHTTPHeaderField: "User-Agent"
+            )
+            let prepared = authRequest
+            html = try await AO3RequestCoordinator.shared.withSlot { [self] in
+                try await authenticatedHTML(for: prepared)
+            }
+        } else {
+            html = try await AO3RequestCoordinator.shared.withSlot { [self] in
+                try await getHTML(url, feature: .favoriteAuthorsSearch)
+            }
+        }
+        return try Self.parseUpdateSearchPage(html, page: 1)
+    }
+
     /// One Rank Top 100 page through the existing session, allow-list, pacer and
     /// global request coordinator. Lookahead deliberately does not use
     /// `withRetry`: its stricter policy stops the run on the first 429, 403,

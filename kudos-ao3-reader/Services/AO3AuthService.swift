@@ -278,6 +278,7 @@ nonisolated enum AO3AutomatedFeature: CaseIterable, Sendable {
     case updateChecks
     case updateSearch
     case hitCounts
+    case favoriteAuthorsSearch
 
     var token: String {
         switch self {
@@ -288,6 +289,7 @@ nonisolated enum AO3AutomatedFeature: CaseIterable, Sendable {
         case .updateChecks: "feature=update-checks"
         case .updateSearch: "feature=update-search"
         case .hitCounts: "feature=hit-counts"
+        case .favoriteAuthorsSearch: "feature=favorite-authors-search"
         }
     }
 
@@ -300,6 +302,7 @@ nonisolated enum AO3AutomatedFeature: CaseIterable, Sendable {
         case .updateChecks: "home foreground work update checks"
         case .updateSearch: "batched work update search"
         case .hitCounts: "work-open hit counts"
+        case .favoriteAuthorsSearch: "batched favorite-author newest-work search"
         }
     }
 }
