@@ -37,7 +37,7 @@ struct AO3ExtraSearchFiltersTests {
         OptionFixture(
             name: "series.skipLaterParts",
             extra: AO3ExtraSearchFilters(series: .skipLaterParts),
-            expectedTerm: "(series.position:1 OR -_exists_:series.id)"
+            expectedTerm: "(series.position:1 OR (*:* -_exists_:series.id))"
         ),
         OptionFixture(
             name: "series.firstPartsOnly",
