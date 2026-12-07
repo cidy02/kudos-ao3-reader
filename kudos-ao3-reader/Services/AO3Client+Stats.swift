@@ -251,17 +251,25 @@ extension AO3Client {
 
 extension AO3AuthService {
     /// One cancellable, foreground read of the signed-in account's stats page.
-    func loadUserStats(year: Int? = nil) async throws -> AO3UserStats {
+    func loadUserStats(
+        year: Int? = nil,
+        using client: AO3Client = .shared
+    ) async throws -> AO3UserStats {
         guard isLoggedIn, let username,
               let url = AO3Client.userStatsURL(username: username, year: year)
         else { throw AO3Error.authenticationRequired }
         let generation = sessionGeneration
         let request = try authenticatedRequest(for: url)
         let html = try await AO3RequestCoordinator.shared.withSlot {
-            try await AO3Client.shared.authenticatedPageHTML(for: request)
+            try await client.authenticatedPageHTML(for: request)
         }
         try Task.checkCancellation()
         guard generation == sessionGeneration else { throw CancellationError() }
-        return try AO3Client.parseUserStats(from: html)
+        let parsed = try await AO3Client.parseOffMainActor(label: "AO3AuthService.parseUserStats") {
+            try AO3Client.parseUserStats(from: html)
+        }
+        try Task.checkCancellation()
+        guard generation == sessionGeneration else { throw CancellationError() }
+        return parsed
     }
 }
