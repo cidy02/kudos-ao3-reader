@@ -162,8 +162,10 @@ nonisolated struct AO3ExtraSearchFilters: Equatable, Codable, Sendable {
         case .any:
             break
         case .skipLaterParts:
-            // Same fields as the two cases below: part 1 of a series, or no series at all.
-            result.append("(series.position:1 OR -_exists_:series.id)")
+            // Same fields as the two cases below: part 1 of a series, or no series at all. AO3 sends this text to an
+            // Elasticsearch query_string (otwarchive 212662125a app/models/search/work_query.rb:253-279), where
+            // `(a OR -b)` means "a AND NOT b" and matches nothing; the negative clause needs its own match-all group.
+            result.append("(series.position:1 OR (*:* -_exists_:series.id))")
         case .firstPartsOnly:
             // otwcode/otwarchive 212662125ae5d7e67b2c3e32f8c592848b54c740:
             // app/models/search/work_indexer.rb:49-51,108,126-134 (`series: { type: "object" }`,

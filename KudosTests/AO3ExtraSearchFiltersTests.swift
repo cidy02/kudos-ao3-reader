@@ -110,11 +110,11 @@ struct AO3ExtraSearchFiltersTests {
 
     @Test func seriesSkipLaterPartsKeepsPartOneAndStandaloneWorks() throws {
         let extra = AO3ExtraSearchFilters(series: .skipLaterParts)
-        let expected = "(series.position:1 OR -_exists_:series.id)"
+        // `(a OR -b)` is "a AND NOT b" in query_string; the standalone side must be its own match-all group.
+        let expected = "(series.position:1 OR (*:* -_exists_:series.id))"
         #expect(AO3ExtraSearchFilters.queryTerms(for: extra) == expected)
         // ANDed after a reader query, the group must stay intact.
-        #expect(AO3ExtraSearchFilters.queryTerms(for: extra, userQuery: "lighthouse") == "lighthouse " + expected
-            || AO3ExtraSearchFilters.queryTerms(for: extra, userQuery: "lighthouse").hasSuffix(expected))
+        #expect(AO3ExtraSearchFilters.queryTerms(for: extra, userQuery: "lighthouse") == "lighthouse " + expected)
         let url = try #require(AO3Client.searchURL(filters: AO3SearchFilters(extraFilters: extra), page: 1))
         #expect(try queryParam(in: url) == expected)
     }
