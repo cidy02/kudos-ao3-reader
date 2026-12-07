@@ -46,6 +46,7 @@ AO3 has no API; Kudos scrapes public HTML. Respectful access is a hard product r
   Only a present, structurally empty container is empty; login/interstitial or
   missing/unexpected markup throws instead of fabricating "No Comments Yet."
 - Subscription pages do the same. Works, series, and user indexes without `dl.subscription.index.group` are `AO3Error.parse`; the scan keeps the saved follow list and stops rather than storing parser drift per work.
+- Parser template pins live in `docs/OTWARCHIVE_PINS.tsv`. Run `Scripts/check-otwarchive-drift.sh` (talks to `github.com` only, never AO3; `--diff <area>` prints the full diff) to spot upstream template changes, and bump that area's pin after reading otwarchive source for a parser change (`.agents/skills/ao3-ground-truth/SKILL.md`).
 
 ## What agents must NOT implement
 
