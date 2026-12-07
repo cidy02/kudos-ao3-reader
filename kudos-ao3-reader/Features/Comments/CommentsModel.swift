@@ -1259,53 +1259,51 @@ final class CommentsPageCache {
         let page: Int
         let authenticationScope: String
         let sessionGeneration: Int
+
+        fileprivate var pageKey: PageKey { PageKey(workID: workID, chapterID: chapterID, page: page) }
     }
 
-    private var pages: [Key: AO3CommentsPage] = [:]
-    private var chapterIndexes: [ChapterKey: [AO3ChapterRef]] = [:]
-    private let ttl: TimeInterval
+    fileprivate struct PageKey: Hashable {
+        let workID: Int
+        let chapterID: Int?
+        let page: Int
+    }
+
+    private var pages: ScopedTTLCache<PageKey, AO3CommentsPage>
+    private var chapterIndexes = ScopedTTLCache<Int, [AO3ChapterRef]>(ttl: .infinity, staleWindow: .infinity)
 
     init(ttl: TimeInterval = 300) {
-        self.ttl = ttl
+        pages = ScopedTTLCache(ttl: ttl, staleWindow: .infinity)
     }
 
     /// Any cached entry, however old — for reads where a stale page beats no page.
     func page(for key: Key) -> AO3CommentsPage? {
-        pages[key]
+        pages.stale(key.pageKey, scope: key.authenticationScope, generation: key.sessionGeneration, now: Date())
     }
 
     /// A cached entry still inside the TTL, for the happy-path read: past it, the
     /// page re-fetches on the next visit rather than being served indefinitely.
     func freshPage(for key: Key) -> AO3CommentsPage? {
-        guard let cached = pages[key],
-              Date().timeIntervalSince(cached.fetchedAt) < ttl else { return nil }
-        return cached
+        pages.fresh(key.pageKey, scope: key.authenticationScope, generation: key.sessionGeneration, now: Date())
     }
 
     func store(_ page: AO3CommentsPage, for key: Key) {
-        pages[key] = page
-    }
-
-    private struct ChapterKey: Hashable {
-        let workID: Int
-        let authenticationScope: String
-        let sessionGeneration: Int
+        pages.insert(
+            page, for: key.pageKey,
+            scope: key.authenticationScope, generation: key.sessionGeneration, now: page.fetchedAt
+        )
     }
 
     /// Chapter titles can include owner-only drafts, so they are scoped exactly
     /// like comment pages (including same-account re-login generations).
     func chapters(forWork workID: Int, authenticationScope: String, sessionGeneration: Int) -> [AO3ChapterRef]? {
-        chapterIndexes[ChapterKey(
-            workID: workID, authenticationScope: authenticationScope, sessionGeneration: sessionGeneration
-        )]
+        chapterIndexes.fresh(workID, scope: authenticationScope, generation: sessionGeneration, now: Date())
     }
 
     func storeChapters(
         _ refs: [AO3ChapterRef], forWork workID: Int,
         authenticationScope: String, sessionGeneration: Int
     ) {
-        chapterIndexes[ChapterKey(
-            workID: workID, authenticationScope: authenticationScope, sessionGeneration: sessionGeneration
-        )] = refs
+        chapterIndexes.insert(refs, for: workID, scope: authenticationScope, generation: sessionGeneration, now: Date())
     }
 }

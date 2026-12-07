@@ -52,17 +52,26 @@ extension AO3AuthService {
             csrf: token, referer: referer, ajax: false
         )
         let (status, body) = try await submitWrite(request)
-        if let parsed = try? AO3Client.parseChallengeSignUpForm(body, slug: form.collectionSlug),
+        let slug = form.collectionSlug
+        let parsedResponse = await AO3Client.parseOffMainActor(
+            label: "AO3ChallengeActions.parseChallengeSignUpForm"
+        ) { () -> ChallengeSignUpResponseParse in
+            let parsedForm = try? AO3Client.parseChallengeSignUpForm(body, slug: slug)
+            let error = AO3Client.writeErrorMessage(in: body)
+            let success = AO3Client.writeSuccessMessage(in: body)
+            return ChallengeSignUpResponseParse(form: parsedForm, error: error, success: success)
+        }
+        if let parsed = parsedResponse.form,
            !parsed.generalErrors.isEmpty || !parsed.fieldErrors.isEmpty {
             return parsed
         }
-        if let error = AO3Client.writeErrorMessage(in: body) {
+        if let error = parsedResponse.error {
             var invalid = posted
             invalid.generalErrors = [error]
             return invalid
         }
-        if AO3Client.writeSuccessMessage(in: body) != nil || (300...399).contains(status) {
-            return (try? AO3Client.parseChallengeSignUpForm(body, slug: form.collectionSlug)) ?? posted
+        if parsedResponse.success != nil || (300...399).contains(status) {
+            return parsedResponse.form ?? posted
         }
         _ = html
         throw AO3ChallengeWriteError.unconfirmed
@@ -280,10 +289,18 @@ extension AO3AuthService {
             csrf: token, referer: referer, ajax: false
         )
         let (status, body) = try await submitWrite(request, using: client)
-        if let error = AO3Client.writeErrorMessage(in: body) {
-            var invalid = (try? AO3Client.parseChallengeSettingsForm(
-                body, slug: form.collectionSlug, kind: form.kind
-            )) ?? posted
+        let slug = form.collectionSlug
+        let kind = form.kind
+        let parsedResponse = await AO3Client.parseOffMainActor(
+            label: "AO3ChallengeActions.parseChallengeSettingsForm"
+        ) { () -> ChallengeSettingsResponseParse in
+            let error = AO3Client.writeErrorMessage(in: body)
+            let notice = error == nil ? AO3Client.writeSuccessMessage(in: body) : nil
+            let parsedForm = try? AO3Client.parseChallengeSettingsForm(body, slug: slug, kind: kind)
+            return ChallengeSettingsResponseParse(error: error, notice: notice, form: parsedForm)
+        }
+        if let error = parsedResponse.error {
+            var invalid = parsedResponse.form ?? posted
             invalid.generalErrors = [error] + invalid.generalErrors.filter { $0 != error }
             // Keep the caller's dates/limits if AO3 re-rendered blanks.
             invalid.settings.signupsOpenAt = posted.settings.signupsOpenAt
@@ -294,21 +311,17 @@ extension AO3AuthService {
             invalid.settings.limits = posted.settings.limits
             return .invalid(invalid)
         }
-        if let notice = AO3Client.writeSuccessMessage(in: body)
+        if let notice = parsedResponse.notice
             ?? (body.localizedCaseInsensitiveContains("successfully")
                 ? "Challenge was successfully updated." : nil) {
-            let parsed = (try? AO3Client.parseChallengeSettingsForm(
-                body, slug: form.collectionSlug, kind: form.kind
-            )) ?? posted
+            let parsed = parsedResponse.form ?? posted
             return .saved(message: notice, form: parsed)
         }
         if (300...399).contains(status) {
             return .saved(message: "Challenge updated.", form: posted)
         }
         if (200...299).contains(status),
-           let parsed = try? AO3Client.parseChallengeSettingsForm(
-            body, slug: form.collectionSlug, kind: form.kind
-           ),
+           let parsed = parsedResponse.form,
            !parsed.generalErrors.isEmpty || !parsed.fieldErrors.isEmpty {
             return .invalid(parsed)
         }
@@ -326,4 +339,16 @@ extension AO3AuthService {
         default: throw AO3ChallengeWriteError.rejected(fallback)
         }
     }
+}
+
+private nonisolated struct ChallengeSignUpResponseParse: Sendable {
+    let form: AO3ChallengeSignUpForm?
+    let error: String?
+    let success: String?
+}
+
+private nonisolated struct ChallengeSettingsResponseParse: Sendable {
+    let error: String?
+    let notice: String?
+    let form: AO3ChallengeSettingsForm?
 }

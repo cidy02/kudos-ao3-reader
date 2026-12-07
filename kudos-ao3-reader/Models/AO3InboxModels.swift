@@ -3,7 +3,7 @@ import Foundation
 /// One entry in the signed-in user's AO3 Inbox — a comment notification (a new
 /// comment on the user's work, or a reply to a comment they posted). Flatter than
 /// `AO3Comment` by design: the inbox lists notification summaries, not threads.
-nonisolated struct AO3InboxItem: Identifiable, Hashable {
+nonisolated struct AO3InboxItem: Identifiable, Hashable, Sendable {
     /// AO3's feedback-comment id (the `feedback_comment_<id>` DOM id) — also the
     /// id of the comment itself, so it can anchor a thread jump.
     let id: Int
@@ -110,7 +110,7 @@ nonisolated enum AO3InboxBulkAction: String, CaseIterable, Hashable, Sendable {
 
 /// AO3's `form#inbox-form`, parsed rather than reconstructed. Hidden inputs
 /// include Rails' method override and any server-side values the form requires.
-nonisolated struct AO3InboxBulkForm: Hashable {
+nonisolated struct AO3InboxBulkForm: Hashable, Sendable {
     let actionURL: URL
     let htmlMethod: String
     let httpMethodOverride: String?
@@ -167,7 +167,7 @@ nonisolated struct AO3InboxFilterField: Identifiable, Hashable, Sendable {
 
 /// AO3's GET filter form. Query names and allowed values are scraped from the
 /// form, so a markup change fails closed instead of creating guessed queries.
-nonisolated struct AO3InboxFilterForm: Hashable {
+nonisolated struct AO3InboxFilterForm: Hashable, Sendable {
     let actionURL: URL
     let hiddenFields: [AO3FormField]
     let fields: [AO3InboxFilterField]
@@ -381,7 +381,7 @@ nonisolated enum AO3InboxTimeLabel {
 
 /// One page of the AO3 Inbox, plus the exact totals AO3 prints in the page
 /// heading ("My Inbox (12 comments, 3 unread)") when they could be read.
-nonisolated struct AO3InboxPage {
+nonisolated struct AO3InboxPage: Sendable {
     var items: [AO3InboxItem]
     var currentPage: Int
     var totalPages: Int

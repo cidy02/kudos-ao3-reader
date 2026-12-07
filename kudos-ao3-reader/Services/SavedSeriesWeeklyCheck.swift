@@ -141,11 +141,19 @@ enum SavedSeriesWeeklyCheck {
             do {
                 let html = try await fetch(seriesID)
                 // The header alone is worth keeping; the works list only fills `partWorkIDs`.
-                let page = try? AO3Client.parseSearchPage(html, page: 1)
+                let (page, parsedHeader) = await AO3Client.parseOffMainActor(
+                    label: "SavedSeriesWeeklyCheck.parseSeriesPage"
+                ) { () -> (AO3SearchPage?, AO3ParsedSeries?) in
+                    let page = try? AO3Client.parseSearchPage(html, page: 1)
+                    let ids = page?.works.map(\.id) ?? []
+                    let header = AO3ParsedSeries.parse(
+                        html: html, ao3SeriesID: seriesID, pageWorkIDs: ids, isWholeList: false
+                    )
+                    return (page, header)
+                }
+                guard !Task.isCancelled, isScreenActive(), isEnabled(defaults) else { return }
                 let ids = page?.works.map(\.id) ?? []
-                guard var parsed = AO3ParsedSeries.parse(
-                    html: html, ao3SeriesID: seriesID, pageWorkIDs: ids, isWholeList: false
-                ), parsed.partCount >= saved.partCount else {
+                guard var parsed = parsedHeader, parsed.partCount >= saved.partCount else {
                     // An anonymous view can count fewer works (restricted ones are hidden); keep what we had.
                     saved.checkedAt = now()
                     continue

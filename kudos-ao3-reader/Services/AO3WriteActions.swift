@@ -158,12 +158,30 @@ extension AO3AuthService {
         // Public pages still return 200 with a guest CSRF meta when the session
         // has expired; fail before reading forms or POSTing instead of treating
         // a signed-out page as "not subscribed" or sending an unauthenticated write.
-        guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+        let parsedPage = await AO3Client.parseOffMainActor(
+            label: "AO3WriteActions.parseSubscriptionState"
+        ) { () -> SubscriptionPageParse in
+            guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+                return SubscriptionPageParse(
+                    isLoggedIn: false, isSubscribed: false, unsubscribePath: nil, hasSubscribeForm: false
+                )
+            }
+            let state = AO3Client.parseSubscription(from: html)
+            let hasForm = state.isSubscribed ? false : AO3Client.hasSubscribeForm(in: html)
+            return SubscriptionPageParse(
+                isLoggedIn: true,
+                isSubscribed: state.isSubscribed,
+                unsubscribePath: state.unsubscribePath,
+                hasSubscribeForm: hasForm
+            )
+        }
+        try Task.checkCancellation()
+        try requireSessionGeneration(expectedGeneration)
+        guard parsedPage.isLoggedIn else {
             throw AO3Error.authenticationRequired
         }
 
-        let state = AO3Client.parseSubscription(from: html)
-        let unsubscribeURL = state.unsubscribePath.flatMap { raw -> URL? in
+        let unsubscribeURL = parsedPage.unsubscribePath.flatMap { raw -> URL? in
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty,
                   let url = Self.absoluteURL(trimmed),
@@ -173,16 +191,16 @@ extension AO3AuthService {
         }
         // otwarchive@41d3878b subscriptions/_form.html.erb renders a create-or-delete form;
         // with neither recognised the state is unknown, and nothing is written or claimed.
-        let recognised = state.isSubscribed
+        let recognised = parsedPage.isSubscribed
             ? unsubscribeURL != nil
-            : AO3Client.hasSubscribeForm(in: html)
+            : parsedPage.hasSubscribeForm
         guard recognised else { throw AO3Error.parse }
         if let want {
-            if want == state.isSubscribed {
+            if want == parsedPage.isSubscribed {
                 return want ? "You're already subscribed." : "Unsubscribed."
             }
         }
-        if state.isSubscribed {
+        if parsedPage.isSubscribed {
             guard let url = unsubscribeURL else { throw AO3Error.parse }
             // AO3's unsubscribe form is a POST carrying `_method=delete`.
             let body = Self.formEncoded([("_method", "delete"), ("authenticity_token", token)])
@@ -261,14 +279,26 @@ extension AO3AuthService {
         let workURL = Self.workURL(workID)
         let pageRequest = try authenticatedRequest(for: workURL)
         let html = try await AO3Client.shared.authenticatedPageHTML(for: pageRequest)
-        guard let token = AO3Client.parseCSRFToken(from: html) else { throw AO3WriteError.noCSRFToken }
+        let parsed = await AO3Client.parseOffMainActor(
+            label: "AO3WriteActions.parseUnsubscribePage"
+        ) { () -> UnsubscribePageParse in
+            let token = AO3Client.parseCSRFToken(from: html)
+            let state = AO3Client.parseSubscription(from: html)
+            let loggedIn = state.isSubscribed ? true : LiveAO3SessionValidator.isLoggedIn(html: html)
+            return UnsubscribePageParse(
+                token: token,
+                isSubscribed: state.isSubscribed,
+                unsubscribePath: state.unsubscribePath,
+                isLoggedIn: loggedIn
+            )
+        }
+        guard let token = parsed.token else { throw AO3WriteError.noCSRFToken }
 
-        let state = AO3Client.parseSubscription(from: html)
-        guard state.isSubscribed,
-              let path = state.unsubscribePath,
+        guard parsed.isSubscribed,
+              let path = parsed.unsubscribePath,
               let url = Self.absoluteURL(path)
         else {
-            guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+            guard parsed.isLoggedIn else {
                 throw AO3WriteError.notSignedIn
             }
             return "You're not following this."
@@ -437,7 +467,7 @@ extension AO3AuthService {
     /// The fields of a new AO3 bookmark. `nonisolated` so the nonisolated
     /// work-page parser (`AO3Client.parseExistingBookmark`) can build the
     /// prefill without inheriting this service's MainActor isolation.
-    nonisolated struct BookmarkInput: Equatable {
+    nonisolated struct BookmarkInput: Equatable, Sendable {
         var notes = ""
         var tags = "" // comma-separated
         var isPrivate = false
@@ -453,13 +483,35 @@ extension AO3AuthService {
         let expectedGeneration = sessionGeneration
         let (html, _) = try await fetchCSRFPage(at: Self.workFormURL(workID: workID), using: client)
         try requireSessionGeneration(expectedGeneration)
-        guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+        let parsed = await AO3Client.parseOffMainActor(
+            label: "AO3WriteActions.parseWorkActionStates"
+        ) { () -> WorkActionStatesParse in
+            guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+                return WorkActionStatesParse(
+                    isLoggedIn: false, recognized: false, isSubscribed: false, existingBookmark: nil
+                )
+            }
+            let existingBookmark = AO3Client.parseExistingBookmark(from: html)
+            if existingBookmark == nil, !AO3Client.hasCreateBookmarkForm(in: html, workID: workID) {
+                return WorkActionStatesParse(
+                    isLoggedIn: true, recognized: false, isSubscribed: false, existingBookmark: nil
+                )
+            }
+            return WorkActionStatesParse(
+                isLoggedIn: true,
+                recognized: true,
+                isSubscribed: AO3Client.parseSubscription(from: html).isSubscribed,
+                existingBookmark: existingBookmark
+            )
+        }
+        try requireSessionGeneration(expectedGeneration)
+        guard parsed.isLoggedIn else {
             throw AO3Error.authenticationRequired
         }
-        let existingBookmark = AO3Client.parseExistingBookmark(from: html)
-        if existingBookmark == nil, !AO3Client.hasCreateBookmarkForm(in: html, workID: workID) {
+        guard parsed.recognized else {
             throw AO3Error.parse
         }
+        let existingBookmark = parsed.existingBookmark
         if let existingBookmark {
             recordInsightsAction(
                 .bookmark, workID: workID, account: account,
@@ -467,7 +519,7 @@ extension AO3AuthService {
             )
         }
         return AO3WorkActionStates(
-            isSubscribed: AO3Client.parseSubscription(from: html).isSubscribed,
+            isSubscribed: parsed.isSubscribed,
             existingBookmark: existingBookmark
         )
     }
@@ -492,14 +544,30 @@ extension AO3AuthService {
         let workURL = Self.workFormURL(workID: workID)
         let (html, token) = try await fetchCSRFPage(at: workURL, using: client)
         try requireSessionGeneration(expectedGeneration)
-        guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+        let preferredPseudName = preferredPostingPseudName
+        let parsed = await AO3Client.parseOffMainActor(
+            label: "AO3WriteActions.parseBookmarkPage"
+        ) { () -> BookmarkPageParse in
+            guard LiveAO3SessionValidator.isLoggedIn(html: html) else {
+                return BookmarkPageParse(isLoggedIn: false, recognized: false, existing: nil, pseud: nil)
+            }
+            let existing = AO3Client.parseExistingBookmark(from: html)
+            if existing == nil, !AO3Client.hasCreateBookmarkForm(in: html, workID: workID) {
+                return BookmarkPageParse(isLoggedIn: true, recognized: false, existing: nil, pseud: nil)
+            }
+            let pseud = Self.resolvePostingPseudID(
+                in: html, preferredName: preferredPseudName, field: "bookmark[pseud_id]"
+            )
+            return BookmarkPageParse(isLoggedIn: true, recognized: true, existing: existing, pseud: pseud)
+        }
+        try requireSessionGeneration(expectedGeneration)
+        guard parsed.isLoggedIn else {
             throw AO3Error.authenticationRequired
         }
-
-        let existing = AO3Client.parseExistingBookmark(from: html)
-        if existing == nil, !AO3Client.hasCreateBookmarkForm(in: html, workID: workID) {
+        guard parsed.recognized else {
             throw AO3Error.parse
         }
+        let existing = parsed.existing
         guard existing == expectedBookmark else { throw AO3BookmarkChanged(existing: existing) }
         var params: [(String, String)] = []
         if existing != nil { params.append(("_method", "put")) }
@@ -513,7 +581,7 @@ extension AO3AuthService {
             ("bookmark[private]", input.isPrivate ? "1" : "0"),
             ("bookmark[rec]", input.isRec ? "1" : "0")
         ])
-        if let pseud = resolvedPostingPseudID(from: html, field: "bookmark[pseud_id]") {
+        if let pseud = parsed.pseud {
             params.append(("bookmark[pseud_id]", pseud))
         }
         let endpoint = existing.flatMap { Self.absoluteURL($0.editPath) }
@@ -550,7 +618,12 @@ extension AO3AuthService {
     ) async throws -> (html: String, token: String) {
         let request = try authenticatedRequest(for: url)
         let html = try await client.authenticatedPageHTML(for: request)
-        guard let token = AO3Client.parseCSRFToken(from: html) else {
+        let parsedToken = await AO3Client.parseOffMainActor(
+            label: "AO3WriteActions.parseCSRFToken"
+        ) {
+            AO3Client.parseCSRFToken(from: html)
+        }
+        guard let token = parsedToken else {
             throw AO3WriteError.noCSRFToken
         }
         return (html, token)
@@ -665,7 +738,7 @@ extension AO3AuthService {
 
 /// The signed-in user's live state for a work's "On AO3" actions, scraped from
 /// one work-page read: subscription plus any existing bookmark.
-nonisolated struct AO3WorkActionStates: Equatable {
+nonisolated struct AO3WorkActionStates: Equatable, Sendable {
     var isSubscribed: Bool
     var existingBookmark: AO3ExistingBookmark?
 }
@@ -674,14 +747,14 @@ nonisolated struct AO3WorkActionStates: Equatable {
 /// `editPath` is that form's own action (`/bookmarks/<id>`); `collectionNames`
 /// rides along un-edited so an update never strips collection membership; the
 /// prefilled `input` lets the composer round-trip the current values.
-nonisolated struct AO3ExistingBookmark: Equatable {
+nonisolated struct AO3ExistingBookmark: Equatable, Sendable {
     var editPath: String
     var collectionNames: String
     var input: AO3AuthService.BookmarkInput
 }
 
 /// The submit-time GET saw a different bookmark than the composer showed.
-nonisolated struct AO3BookmarkChanged: Error {
+nonisolated struct AO3BookmarkChanged: Error, Sendable {
     let existing: AO3ExistingBookmark?
 }
 
@@ -718,4 +791,32 @@ enum AO3WriteError: LocalizedError, Equatable {
         case let .rejected(reason): reason
         }
     }
+}
+
+private nonisolated struct SubscriptionPageParse: Sendable {
+    let isLoggedIn: Bool
+    let isSubscribed: Bool
+    let unsubscribePath: String?
+    let hasSubscribeForm: Bool
+}
+
+private nonisolated struct UnsubscribePageParse: Sendable {
+    let token: String?
+    let isSubscribed: Bool
+    let unsubscribePath: String?
+    let isLoggedIn: Bool
+}
+
+private nonisolated struct WorkActionStatesParse: Sendable {
+    let isLoggedIn: Bool
+    let recognized: Bool
+    let isSubscribed: Bool
+    let existingBookmark: AO3ExistingBookmark?
+}
+
+private nonisolated struct BookmarkPageParse: Sendable {
+    let isLoggedIn: Bool
+    let recognized: Bool
+    let existing: AO3ExistingBookmark?
+    let pseud: String?
 }
