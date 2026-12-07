@@ -102,10 +102,21 @@ enum AuthorNewestWorkStore {
         case systemicFailure
     }
 
+    private struct PrefetchContext {
+        let auth: AO3AuthService
+        let scope: String
+        let visibilityScope: String
+        let invisible: Set<String>
+        let isCurrent: @MainActor () -> Bool
+        let userIDStoreDefaults: UserDefaults
+        let client: AO3Client
+    }
+
     private static func fetchAndStore(
         username: String,
         auth: AO3AuthService,
-        isCurrent: @escaping @MainActor () -> Bool
+        isCurrent: @escaping @MainActor () -> Bool,
+        client: AO3Client = .shared
     ) async -> FetchOutcome {
         let scope = AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
         guard let url = newestWorkURL(username: username) else {
@@ -117,7 +128,8 @@ enum AuthorNewestWorkStore {
                 at: url,
                 auth: auth,
                 cacheScope: scope,
-                isCurrent: isCurrent
+                isCurrent: isCurrent,
+                client: client
             )
             let html = page.html
             let parsed = try await AO3Client.parseOffMainActor(
@@ -139,44 +151,162 @@ enum AuthorNewestWorkStore {
     }
 
     /// Fetches every distinct author in the order presented by Favorites' Authors
-    /// scope. Sequential requests preserve AO3 pacing; callers enable a filter only
-    /// once every account has a cached answer, never from a partially loaded list.
+    /// scope. Authors with a passively recorded AO3 user ID (and not marked
+    /// search-invisible for this authentication scope) are queried first via one
+    /// paced `/works/search` request per ≤ 25 authors (`user_ids:(N1 OR N2 …)`,
+    /// sorted by `revised_at` descending, `feature=favorite-authors-search`).
     ///
-    /// **A dead byline no longer stalls the batch.** Stopping at the first *missing*
-    /// answer meant one deleted or renamed account disabled the whole filter for the
-    /// session — and deterministically, because leaving the scope and returning
-    /// re-ran the same batch into the same dead account. It now skips an
-    /// unresolvable byline (already cached as "no visible works", so it cannot match
-    /// "With new work") and stops only on a systemic failure, where continuing would
-    /// just multiply retries against an unwell AO3.
+    /// Any author with no recorded user ID, marked search-invisible, absent from
+    /// page 1 (including when `totalPages > 1` truncates results), or belonging
+    /// to a batch whose search failed falls back to today's sequential per-author
+    /// fetch. Maintenance, 403, 429, expired auth, and cancellation stop the
+    /// batch immediately without issuing per-author fallback traffic.
     ///
     /// Returns false after a systemic failure or cancellation.
     static func prefetch(
         usernames: [String],
         auth: AO3AuthService,
-        isCurrent: @escaping @MainActor () -> Bool = { true }
+        isCurrent: @escaping @MainActor () -> Bool = { true },
+        userIDStoreDefaults: UserDefaults = .standard,
+        client: AO3Client = .shared
     ) async -> Bool {
         let scope = AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
+        let visibilityScope = AO3AuthorUserIDStore.visibilityScope(isLoggedIn: auth.isLoggedIn)
         var distinctUsernames: [String] = []
         var seen = Set<String>()
         for username in usernames where seen.insert(username.lowercased()).inserted {
             distinctUsernames.append(username)
         }
 
-        for username in distinctUsernames {
+        let uncached = distinctUsernames.filter { cached(username: $0, scope: scope) == nil }
+        guard !uncached.isEmpty else {
+            return !Task.isCancelled && isCurrent()
+        }
+
+        let invisible = AO3AuthorUserIDStore.loadSearchInvisible(
+            visibilityScope: visibilityScope,
+            defaults: userIDStoreDefaults
+        )
+        let context = PrefetchContext(
+            auth: auth,
+            scope: scope,
+            visibilityScope: visibilityScope,
+            invisible: invisible,
+            isCurrent: isCurrent,
+            userIDStoreDefaults: userIDStoreDefaults,
+            client: client
+        )
+
+        var searchableTargets: [AO3FavoriteAuthorSearch.AuthorTarget] = []
+        var perAuthorUsernames: [String] = []
+        for username in uncached {
+            let key = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let recordedID = AO3AuthorUserIDStore.userID(forUsername: username, defaults: userIDStoreDefaults)
+            if let recordedID, recordedID > 0, !invisible.contains(key) {
+                searchableTargets.append(
+                    AO3FavoriteAuthorSearch.AuthorTarget(username: username, userID: recordedID)
+                )
+            } else {
+                perAuthorUsernames.append(username)
+            }
+        }
+
+        for batch in AO3FavoriteAuthorSearch.batches(for: searchableTargets) {
             guard !Task.isCancelled, isCurrent() else { return false }
-            // A fresh answer costs no request, so a re-run after a stop walks the
-            // cached prefix and resumes where the batch actually left off.
-            if cached(username: username, scope: scope) != nil { continue }
-            switch await fetchAndStore(username: username, auth: auth, isCurrent: isCurrent) {
+            if !(await runBatchedSearch(batch, context: context)) { return false }
+        }
+
+        guard await fetchPerAuthor(perAuthorUsernames, context: context) else { return false }
+
+        return !Task.isCancelled
+            && isCurrent()
+            && distinctUsernames.allSatisfy { cached(username: $0, scope: scope) != nil }
+    }
+
+    private static func runBatchedSearch(
+        _ batch: AO3FavoriteAuthorSearch.Batch,
+        context: PrefetchContext
+    ) async -> Bool {
+        guard let url = AO3FavoriteAuthorSearch.searchURL(for: batch, page: 1) else {
+            return await fetchPerAuthor(batch.authors.map(\.username), context: context)
+        }
+        let request: URLRequest?
+        if context.auth.isLoggedIn {
+            // Never silently downgrade a signed-in reader to anonymous search:
+            // anonymous search hides restricted works and could surface a stale "newest".
+            guard let authenticated = try? context.auth.authenticatedRequest(for: url) else {
+                return false
+            }
+            request = authenticated
+        } else {
+            request = nil
+        }
+
+        do {
+            let page = try await context.client.favoriteAuthorsSearchPage(for: batch, request: request)
+            guard !Task.isCancelled, context.isCurrent() else { return false }
+            let resolution = AO3FavoriteAuthorSearch.resolve(
+                batch: batch,
+                page: page,
+                invisibleUsernames: context.invisible
+            )
+            for (usernameKey, work) in resolution.newestByUsername {
+                store(work, username: usernameKey, scope: context.scope)
+            }
+            for fallbackUsername in resolution.fallbackUsernames {
+                guard !Task.isCancelled, context.isCurrent() else { return false }
+                if cached(username: fallbackUsername, scope: context.scope) != nil { continue }
+                switch await fetchAndStore(
+                    username: fallbackUsername,
+                    auth: context.auth,
+                    isCurrent: context.isCurrent,
+                    client: context.client
+                ) {
+                case .answered:
+                    // Absent from an untruncated search yet visible on the author's own
+                    // works page → remember search-invisibility so future passes skip search.
+                    if page.totalPages <= 1, (cached(username: fallbackUsername, scope: context.scope) ?? nil) != nil {
+                        AO3AuthorUserIDStore.recordSearchInvisible(
+                            username: fallbackUsername,
+                            visibilityScope: context.visibilityScope,
+                            defaults: context.userIDStoreDefaults
+                        )
+                    }
+                case .unresolvable:
+                    continue
+                case .systemicFailure:
+                    return false
+                }
+            }
+            return true
+        } catch is CancellationError {
+            return false
+        } catch AO3Error.maintenance, AO3Error.forbidden, AO3Error.rateLimited, AO3Error.authenticationRequired {
+            return false
+        } catch {
+            return await fetchPerAuthor(batch.authors.map(\.username), context: context)
+        }
+    }
+
+    private static func fetchPerAuthor(
+        _ usernames: [String],
+        context: PrefetchContext
+    ) async -> Bool {
+        for username in usernames {
+            guard !Task.isCancelled, context.isCurrent() else { return false }
+            if cached(username: username, scope: context.scope) != nil { continue }
+            switch await fetchAndStore(
+                username: username,
+                auth: context.auth,
+                isCurrent: context.isCurrent,
+                client: context.client
+            ) {
             case .answered, .unresolvable:
                 continue
             case .systemicFailure:
                 return false
             }
         }
-        return !Task.isCancelled
-            && isCurrent()
-            && distinctUsernames.allSatisfy { cached(username: $0, scope: scope) != nil }
+        return true
     }
 }

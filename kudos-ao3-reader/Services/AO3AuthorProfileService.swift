@@ -56,7 +56,8 @@ enum AO3AuthorProfileFetcher {
         auth: AO3AuthService,
         cacheScope: String? = nil,
         isCurrent: @escaping @MainActor () -> Bool = { true },
-        bypassCache: Bool = false
+        bypassCache: Bool = false,
+        client: AO3Client = .shared
     ) async throws -> Page {
         let key = AO3AuthorPageCache.Key(
             url: url,
@@ -76,9 +77,9 @@ enum AO3AuthorProfileFetcher {
         do {
             let html = try await AO3RequestCoordinator.shared.withSlot {
                 if let request {
-                    try await AO3Client.shared.authenticatedPageHTML(for: request)
+                    try await client.authenticatedPageHTML(for: request)
                 } else {
-                    try await AO3Client.shared.getHTML(url)
+                    try await client.getHTML(url)
                 }
             }
             guard isCurrent() else { throw CancellationError() }
@@ -238,6 +239,7 @@ final class AO3AuthorProfileModel {
     private var servedPreloadedWorks = false
     private let onWorksPageOneLoaded: (@MainActor () -> Void)?
     private var didNotifyWorksPageOneLoaded = false
+    private let userIDStoreDefaults: UserDefaults
 
     init(
         route: AO3AuthorRoute,
@@ -248,7 +250,8 @@ final class AO3AuthorProfileModel {
         moderationSubmitter: ModerationSubmitter? = nil,
         // After the closures above so existing trailing-closure callers still bind `pageLoader`.
         preloadedWorksHTML: String? = nil,
-        onWorksPageOneLoaded: (@MainActor () -> Void)? = nil
+        onWorksPageOneLoaded: (@MainActor () -> Void)? = nil,
+        userIDStoreDefaults: UserDefaults = .standard
     ) {
         self.route = route
         self.dashboardOnly = dashboardOnly
@@ -256,6 +259,7 @@ final class AO3AuthorProfileModel {
         self.reloadsHeaderAfterModeration = reloadsHeaderAfterModeration
         pendingPreloadedWorksHTML = preloadedWorksHTML
         self.onWorksPageOneLoaded = onWorksPageOneLoaded
+        self.userIDStoreDefaults = userIDStoreDefaults
         self.moderationSubmitter = moderationSubmitter ?? { form, auth in
             try await auth.submitAuthorModeration(form)
         }
@@ -854,6 +858,13 @@ final class AO3AuthorProfileModel {
                   auth.sessionGeneration == expectedSessionGeneration
             else { return }
             header = page.value
+            if let userID = page.value.identity.userID, userID > 0 {
+                AO3AuthorUserIDStore.record(
+                    userID,
+                    forUsername: expectedRoute.username,
+                    defaults: userIDStoreDefaults
+                )
+            }
             // The dashboard nav just parsed carries the account's own list sizes.
             // Only for the signed-in user's own account page: another user's
             // numbers are not theirs, and a pseud sub-route's are the pseud's.
@@ -1130,6 +1141,13 @@ final class AO3AuthorProfileModel {
             }
             try Task.checkCancellation()
             about = cached.value
+            if let userID = cached.value.userID, userID > 0 {
+                AO3AuthorUserIDStore.record(
+                    userID,
+                    forUsername: expectedRoute.username,
+                    defaults: userIDStoreDefaults
+                )
+            }
             mergeAboutPseudsIntoHeader(cached.value.pseuds)
             loadedTabs.insert(.about)
             isShowingStaleCache = isShowingStaleCache || cached.isStale

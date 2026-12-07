@@ -479,9 +479,33 @@ extension AO3Client {
         return ""
     }
 
+    /// Extracts the numeric AO3 user ID from an already-fetched author page.
+    /// Ground truth (otwcode/otwarchive `212662125ae5d7e67b2c3e32f8c592848b54c740`):
+    /// - `users/show.html.erb`, `pseuds/show.html.erb`, and `profile/show.html.erb`
+    ///   render `subscriptions/_form.html.erb` via `users/_header_navigation.html.erb`
+    ///   when signed in, carrying hidden `subscription[subscribable_type]="User"`
+    ///   and `subscription[subscribable_id]="<user.id>"` (for both Subscribe and
+    ///   Unsubscribe).
+    /// - `profile/show.html.erb` also prints `<dt>My user ID is:</dt><dd><id></dd>`
+    ///   even when signed out.
     private static func parseUserID(from doc: Document) -> Int? {
+        if let forms = try? doc.select("form").array() {
+            for form in forms {
+                let type = (try? form.select("input[name='subscription[subscribable_type]']").first()?.attr("value"))
+                    ?? ""
+                guard type.trimmingCharacters(in: .whitespacesAndNewlines) == "User" else { continue }
+                let rawID = (try? form.select("input[name='subscription[subscribable_id]']").first()?.attr("value"))
+                    ?? ""
+                let trimmed = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, trimmed.allSatisfy(\.isNumber), let id = Int(trimmed), id > 0 {
+                    return id
+                }
+            }
+        }
         let value = metadataValue(in: doc, labelContaining: "user id")
-        return Int(value.filter(\.isNumber))
+        let digits = value.filter(\.isNumber)
+        guard !digits.isEmpty, let id = Int(digits), id > 0 else { return nil }
+        return id
     }
 
     private static func appendRuns(
