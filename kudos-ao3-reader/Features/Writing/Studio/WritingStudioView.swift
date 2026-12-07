@@ -250,7 +250,7 @@ struct WritingStudioView: View {
             )
         }
         .padding(.horizontal, SubjectMetrics.accountGutter)
-        .padding(.top, 2)
+        .padding(.top, -8)   // T-672: the line under the title sits where Home's stats line does
         .padding(.bottom, 6)
     }
 
