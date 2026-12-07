@@ -17,6 +17,9 @@ nonisolated struct AO3ExtraSearchFilters: Equatable, Codable, Sendable {
     /// Series membership constraint.
     nonisolated enum SeriesFilter: String, CaseIterable, Identifiable, Codable, Sendable {
         case any
+        /// Part 1 of a series, or not in a series: hides later parts only (owner 2026-12-07).
+        case skipLaterParts
+        /// Part 1 of a series only; standalone works are hidden too.
         case firstPartsOnly
         case notInSeries
 
@@ -158,6 +161,9 @@ nonisolated struct AO3ExtraSearchFilters: Equatable, Codable, Sendable {
         switch filters.series {
         case .any:
             break
+        case .skipLaterParts:
+            // Same fields as the two cases below: part 1 of a series, or no series at all.
+            result.append("(series.position:1 OR -_exists_:series.id)")
         case .firstPartsOnly:
             // otwcode/otwarchive 212662125ae5d7e67b2c3e32f8c592848b54c740:
             // app/models/search/work_indexer.rb:49-51,108,126-134 (`series: { type: "object" }`,

@@ -35,6 +35,11 @@ struct AO3ExtraSearchFiltersTests {
             expectedTerm: "_exists_:expected_number_of_chapters"
         ),
         OptionFixture(
+            name: "series.skipLaterParts",
+            extra: AO3ExtraSearchFilters(series: .skipLaterParts),
+            expectedTerm: "(series.position:1 OR -_exists_:series.id)"
+        ),
+        OptionFixture(
             name: "series.firstPartsOnly",
             extra: AO3ExtraSearchFilters(series: .firstPartsOnly),
             expectedTerm: "series.position:1"
@@ -101,6 +106,17 @@ struct AO3ExtraSearchFiltersTests {
         #expect(AO3ExtraSearchFilters.queryTerms(for: extra) == "series.position:1")
         let url = try #require(AO3Client.searchURL(filters: AO3SearchFilters(extraFilters: extra), page: 1))
         #expect(try queryParam(in: url) == "series.position:1")
+    }
+
+    @Test func seriesSkipLaterPartsKeepsPartOneAndStandaloneWorks() throws {
+        let extra = AO3ExtraSearchFilters(series: .skipLaterParts)
+        let expected = "(series.position:1 OR -_exists_:series.id)"
+        #expect(AO3ExtraSearchFilters.queryTerms(for: extra) == expected)
+        // ANDed after a reader query, the group must stay intact.
+        #expect(AO3ExtraSearchFilters.queryTerms(for: extra, userQuery: "lighthouse") == "lighthouse " + expected
+            || AO3ExtraSearchFilters.queryTerms(for: extra, userQuery: "lighthouse").hasSuffix(expected))
+        let url = try #require(AO3Client.searchURL(filters: AO3SearchFilters(extraFilters: extra), page: 1))
+        #expect(try queryParam(in: url) == expected)
     }
 
     @Test func seriesNotInSeriesGeneratesNegatedSeriesExistsTerm() throws {
