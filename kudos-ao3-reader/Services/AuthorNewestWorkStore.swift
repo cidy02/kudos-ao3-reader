@@ -119,7 +119,13 @@ enum AuthorNewestWorkStore {
                 cacheScope: scope,
                 isCurrent: isCurrent
             )
-            let parsed = try AO3Client.parseAuthorWorksPage(page.html, page: 1)
+            let html = page.html
+            let parsed = try await AO3Client.parseOffMainActor(
+                label: "AuthorNewestWorkStore.parseAuthorWorksPage"
+            ) {
+                try AO3Client.parseAuthorWorksPage(html, page: 1)
+            }
+            try Task.checkCancellation()
             guard isCurrent() else { return .systemicFailure }
             store(parsed.works.first, username: username, scope: scope)
             return .answered

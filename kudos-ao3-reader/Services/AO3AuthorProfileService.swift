@@ -39,10 +39,13 @@ enum AO3AuthorProfileFetcher {
                 url: route.dashboardURL,
                 authenticationScope: scope
             )
-            guard let html = await AO3AuthorPageCache.shared.staleValue(for: key),
-                  let header = try? AO3Client.parseAuthorDashboard(html, route: route),
-                  let avatarURL = header.identity.avatarURL
-            else { continue }
+            guard let html = await AO3AuthorPageCache.shared.staleValue(for: key) else { continue }
+            let header = try? await AO3Client.parseOffMainActor(
+                label: "AO3AuthorProfileFetcher.parseAuthorDashboard"
+            ) {
+                try AO3Client.parseAuthorDashboard(html, route: route)
+            }
+            guard let avatarURL = header?.identity.avatarURL else { continue }
             return avatarURL
         }
         return nil
@@ -458,7 +461,9 @@ final class AO3AuthorProfileModel {
               let url = AO3Client.userStatsURL(username: route.username)
         else { return }
         let expectedRoute = route
-        let loaded = try? await parsedPage(at: url, auth: auth, bypassCache: false) {
+        let loaded = try? await parsedPage(
+            at: url, auth: auth, bypassCache: false, label: "AO3AuthorProfileModel.parseUserStats"
+        ) {
             try AO3Client.parseUserStats(from: $0)
         }
         guard let loaded, route == expectedRoute, !loaded.value.isEmpty else { return }
@@ -586,12 +591,20 @@ final class AO3AuthorProfileModel {
         defer { isPerformingModeration = false }
         await performFencedAuthorAction(auth: auth) { actionRoute, _ in
             let page = try await pageLoader(action.url, auth, true)
-            return try AO3Client.parseAuthorModerationForm(
-                page.html,
-                referer: action.url,
-                webKind: action.kind,
-                targetUsername: actionRoute.username
-            )
+            let html = page.html
+            let referer = action.url
+            let webKind = action.kind
+            let targetUsername = actionRoute.username
+            return try await AO3Client.parseOffMainActor(
+                label: "AO3AuthorProfileModel.parseAuthorModerationForm"
+            ) {
+                try AO3Client.parseAuthorModerationForm(
+                    html,
+                    referer: referer,
+                    webKind: webKind,
+                    targetUsername: targetUsername
+                )
+            }
         } onSuccess: { form in
             // Keep a submit snapshot; the alert binding may clear `pending` on dismiss.
             moderationFormForSubmit = form
@@ -831,7 +844,8 @@ final class AO3AuthorProfileModel {
             let page = try await parsedPage(
                 at: expectedRoute.dashboardURL,
                 auth: auth,
-                bypassCache: bypassCache
+                bypassCache: bypassCache,
+                label: "AO3AuthorProfileModel.parseAuthorDashboard"
             ) {
                 try AO3Client.parseAuthorDashboard($0, route: expectedRoute)
             }
@@ -942,13 +956,19 @@ final class AO3AuthorProfileModel {
         if isDefaultFirstWorksPage, !bypassCache, auth.status == .signedOut,
            let preloadedHTML = pendingPreloadedWorksHTML {
             pendingPreloadedWorksHTML = nil
-            let parsed = try AO3Client.parseAuthorWorksPage(preloadedHTML, page: 1)
+            let parsed = try await AO3Client.parseOffMainActor(
+                label: "AO3AuthorProfileModel.parseAuthorWorksPage.preloaded"
+            ) {
+                try AO3Client.parseAuthorWorksPage(preloadedHTML, page: 1)
+            }
             servedPreloadedWorks = true
             cached = (parsed, false)
         } else {
             pendingPreloadedWorksHTML = nil
             let url = Self.pageURL(worksBaseURL, page: page)
-            cached = try await parsedPage(at: url, auth: auth, bypassCache: bypassCache) {
+            cached = try await parsedPage(
+                at: url, auth: auth, bypassCache: bypassCache, label: "AO3AuthorProfileModel.parseAuthorWorksPage"
+            ) {
                 try AO3Client.parseAuthorWorksPage($0, page: page)
             }
         }
@@ -970,9 +990,10 @@ final class AO3AuthorProfileModel {
         let expectedRoute = route
         do {
             let url = expectedRoute.contentURL(.works, sort: .mostKudos)
-            let cached = try await parsedPage(at: url, auth: auth, bypassCache: bypassCache) {
-                try AO3Client.parseAuthorWorksPage($0, page: 1)
-            }
+            let cached = try await parsedPage(
+                at: url, auth: auth, bypassCache: bypassCache,
+                label: "AO3AuthorProfileModel.parseAuthorWorksPage.popular"
+            ) { try AO3Client.parseAuthorWorksPage($0, page: 1) }
             try Task.checkCancellation()
             guard route == expectedRoute else { return }
             popularWorks = cached.value.works
@@ -1025,7 +1046,9 @@ final class AO3AuthorProfileModel {
         bypassCache: Bool = false
     ) async throws {
         let url = route.contentURL(.series, page: page)
-        let cached = try await parsedPage(at: url, auth: auth, bypassCache: bypassCache) {
+        let cached = try await parsedPage(
+            at: url, auth: auth, bypassCache: bypassCache, label: "AO3AuthorProfileModel.parseAuthorSeriesPage"
+        ) {
             try AO3Client.parseAuthorSeriesPage($0, page: page)
         }
         try Task.checkCancellation()
@@ -1075,7 +1098,9 @@ final class AO3AuthorProfileModel {
         bypassCache: Bool = false
     ) async throws {
         let url = route.contentURL(.bookmarks, page: page)
-        let cached = try await parsedPage(at: url, auth: auth, bypassCache: bypassCache) {
+        let cached = try await parsedPage(
+            at: url, auth: auth, bypassCache: bypassCache, label: "AO3AuthorProfileModel.parseAuthorBookmarksPage"
+        ) {
             try AO3Client.parseAuthorBookmarksPage($0, page: page)
         }
         try Task.checkCancellation()
@@ -1093,13 +1118,15 @@ final class AO3AuthorProfileModel {
     ) async {
         contentPhase = about == nil ? .loading : .loaded
         do {
-            let profileURL = route.profileURL
+            let expectedRoute = route
+            let profileURL = expectedRoute.profileURL
             let cached = try await parsedPage(
                 at: profileURL,
                 auth: auth,
-                bypassCache: bypassCache
+                bypassCache: bypassCache,
+                label: "AO3AuthorProfileModel.parseAuthorAbout"
             ) {
-                try AO3Client.parseAuthorAbout($0, route: route)
+                try AO3Client.parseAuthorAbout($0, route: expectedRoute)
             }
             try Task.checkCancellation()
             about = cached.value
@@ -1161,8 +1188,10 @@ final class AO3AuthorProfileModel {
         loadMoreError = nil
         loadedTabs = keepingAbout && about != nil ? [.about] : []
     }
+}
 
-    private static func appendingUnique<Value, ID: Hashable>(
+private extension AO3AuthorProfileModel {
+    static func appendingUnique<Value, ID: Hashable>(
         _ current: [Value],
         _ incoming: [Value],
         id: KeyPath<Value, ID>
@@ -1171,15 +1200,20 @@ final class AO3AuthorProfileModel {
         return current + incoming.filter { seen.insert($0[keyPath: id]).inserted }
     }
 
-    private func parsedPage<Value>(
+    func parsedPage<Value: Sendable>(
         at url: URL,
         auth: AO3AuthService,
         bypassCache: Bool,
-        parse: (String) throws -> Value
+        label: String,
+        parse: @escaping @Sendable (String) throws -> Value
     ) async throws -> (value: Value, isStale: Bool) {
         let page = try await pageLoader(url, auth, bypassCache)
         do {
-            return (try parse(page.html), page.isStale)
+            let html = page.html
+            let value = try await AO3Client.parseOffMainActor(label: label) {
+                try parse(html)
+            }
+            return (value, page.isStale)
         } catch {
             if let ao3Error = error as? AO3Error, case .parse = ao3Error {
                 await AO3AuthorProfileFetcher.invalidate(
@@ -1191,7 +1225,7 @@ final class AO3AuthorProfileModel {
         }
     }
 
-    private static func pageURL(_ url: URL, page: Int) -> URL {
+    static func pageURL(_ url: URL, page: Int) -> URL {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return url
         }
@@ -1201,7 +1235,7 @@ final class AO3AuthorProfileModel {
         return components.url ?? url
     }
 
-    private static func message(for error: Error) -> String {
+    static func message(for error: Error) -> String {
         if let ao3 = error as? AO3Error, let description = ao3.errorDescription {
             return description
         }
@@ -1269,7 +1303,12 @@ extension AO3AuthService {
             ajax: false
         )
         let (status, body) = try await submitWrite(request)
-        if let error = AO3Client.writeErrorMessage(in: body) {
+        let writeError = await AO3Client.parseOffMainActor(
+            label: "AO3AuthService.submitScrapedHTMLForm.writeErrorMessage"
+        ) {
+            AO3Client.writeErrorMessage(in: body)
+        }
+        if let error = writeError {
             throw AO3WriteError.rejected(error)
         }
         guard (200 ... 399).contains(status) else {

@@ -151,14 +151,37 @@ struct LiveAO3SessionValidator: AO3SessionValidating {
         // expired" — that path wipes the stored cookies and forces a re-login.
         // Only `body.logged-in` / `body.logged-out` count as a real AO3 page;
         // generic `#main` shells are too common on interstitials.
-        guard Self.looksLikeAO3Page(html: html) else {
+        let inspection = await Self.inspectSessionHTML(html)
+        guard inspection.isAO3Page else {
             throw URLError(.cannotParseResponse)
         }
         // Logged-out AO3 markup is the only definitive expiry signal here.
-        guard Self.isLoggedIn(html: html) else { return .expired }
-        let username = Self.username(in: html) ?? storedSession.username
+        guard inspection.isLoggedIn else { return .expired }
+        let username = inspection.username ?? storedSession.username
         let refreshed = Self.responseCookies(from: http, url: url)
         return .valid(Self.merging(refreshed, into: storedSession, username: username))
+    }
+
+    nonisolated struct SessionHTMLInspection: Sendable {
+        let isAO3Page: Bool
+        let isLoggedIn: Bool
+        let username: String?
+    }
+
+    static func inspectSessionHTML(_ html: String) async -> SessionHTMLInspection {
+        await AO3Client.parseOffMainActor(label: "LiveAO3SessionValidator.inspectHTML") {
+            guard Self.looksLikeAO3Page(html: html) else {
+                return SessionHTMLInspection(isAO3Page: false, isLoggedIn: false, username: nil)
+            }
+            guard Self.isLoggedIn(html: html) else {
+                return SessionHTMLInspection(isAO3Page: true, isLoggedIn: false, username: nil)
+            }
+            return SessionHTMLInspection(
+                isAO3Page: true,
+                isLoggedIn: true,
+                username: Self.username(in: html)
+            )
+        }
     }
 
     /// The only credential-bearing URLSession call on this type. Always
@@ -171,7 +194,7 @@ struct LiveAO3SessionValidator: AO3SessionValidating {
     /// True when the HTML is a real AO3 document (logged-in or logged-out body).
     /// Challenge walls, empty error pages, and pages that merely share `#main`
     /// return false so callers keep the session instead of wiping it.
-    static func looksLikeAO3Page(html: String) -> Bool {
+    nonisolated static func looksLikeAO3Page(html: String) -> Bool {
         guard let document = try? SwiftSoup.parse(html),
               let body = document.body()
         else { return false }
@@ -182,7 +205,7 @@ struct LiveAO3SessionValidator: AO3SessionValidating {
     /// `AO3WebLoginCoordinator.inspectPage()`. One runs here over URLSession-fetched
     /// HTML (SwiftSoup); the other runs inside the live WKWebView page. Keep the
     /// selectors in sync when AO3's markup changes.
-    static func isLoggedIn(html: String) -> Bool {
+    nonisolated static func isLoggedIn(html: String) -> Bool {
         guard let document = try? SwiftSoup.parse(html) else { return false }
         // AO3 declares the session in its application layout (otwarchive@452391b6).
         // A link in user HTML can look like the fallback on an explicitly guest page.
@@ -191,7 +214,7 @@ struct LiveAO3SessionValidator: AO3SessionValidating {
         return (try? document.select("a[href='/users/logout'], form[action='/users/logout']").first()) != nil
     }
 
-    static func username(in html: String) -> String? {
+    nonisolated static func username(in html: String) -> String? {
         guard let document = try? SwiftSoup.parse(html),
               let links = try? document.select("#greeting a[href^='/users/']").array()
         else { return nil }
@@ -496,7 +519,7 @@ final class AO3AuthService {
     /// Pure resolution (unit-tested): preferred-name match against the select's
     /// options wins, else the form's own default (`parseDefaultPseudID`: hidden
     /// input first, then the select).
-    static func resolvePostingPseudID(
+    nonisolated static func resolvePostingPseudID(
         in html: String,
         preferredName: String?,
         field: String = "comment[pseud_id]"

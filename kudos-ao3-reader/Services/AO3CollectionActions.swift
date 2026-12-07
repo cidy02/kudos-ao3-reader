@@ -186,7 +186,11 @@ extension AO3AuthService {
     /// never coalesced, never parallel; each POST takes a coordinator slot.
     /// Unexercised against a live AO3 session — a release gate, not a reason this
     /// endpoint is unbuilt.
-    func updateCollectionItems(slug: String, drafts: [AO3CollectionItemDraft]) async throws {
+    func updateCollectionItems(
+        slug: String,
+        drafts: [AO3CollectionItemDraft],
+        using client: AO3Client = .shared
+    ) async throws {
         guard isLoggedIn else { throw AO3CollectionWriteError.notSignedIn }
         guard !drafts.isEmpty else { return }
         // Captured once and rechecked after the CSRF GET and before each item.
@@ -196,9 +200,14 @@ extension AO3AuthService {
         // Same seams as `updateUserCollectionItems`.
         let expectedSessionGeneration = sessionGeneration
         let referer = AO3CollectionURL.items(slug: slug, tab: .unreviewed, page: 1)
-        let (html, token) = try await fetchCSRFPage(at: referer)
+        let (html, token) = try await fetchCSRFPage(at: referer, using: client)
         try requireSessionGeneration(expectedSessionGeneration)
-        let page = try AO3Client.parseCollectionItemsPage(html, slug: slug, tab: .unreviewed, page: 1)
+        let page = try await AO3Client.parseOffMainActor(
+            label: "AO3CollectionActions.parseCollectionItemsPage"
+        ) {
+            try AO3Client.parseCollectionItemsPage(html, slug: slug, tab: .unreviewed, page: 1)
+        }
+        try requireSessionGeneration(expectedSessionGeneration)
         for draft in drafts {
             try Task.checkCancellation()
             try requireSessionGeneration(expectedSessionGeneration)
@@ -213,7 +222,7 @@ extension AO3AuthService {
                 ajax: false
             )
             let (status, body) = try await AO3RequestCoordinator.shared.withSlot {
-                try await submitWrite(request)
+                try await submitWrite(request, using: client)
             }
             try throwIfCollectionWriteFailed(
                 status: status, body: body, fallback: "AO3 couldn't update that collection item."
@@ -245,9 +254,14 @@ extension AO3AuthService {
         }
         let (html, token) = try await fetchCSRFPage(at: referer)
         try requireSessionGeneration(expectedSessionGeneration)
-        let parsed = try? AO3Client.parseCollectionItemsPage(
-            html, slug: "", tab: .invited, page: 1, fallbackAction: fallbackAction
-        )
+        let parsed = try? await AO3Client.parseOffMainActor(
+            label: "AO3CollectionActions.parseCollectionItemsPage"
+        ) {
+            try AO3Client.parseCollectionItemsPage(
+                html, slug: "", tab: .invited, page: 1, fallbackAction: fallbackAction
+            )
+        }
+        try requireSessionGeneration(expectedSessionGeneration)
         let action = parsed?.actionURL ?? fallbackAction
         let method = parsed?.httpMethodOverride ?? "patch"
         for draft in drafts {
@@ -435,26 +449,35 @@ extension AO3AuthService {
             ajax: false
         )
         let (status, body) = try await submitWrite(request, using: client)
-        if let error = AO3Client.writeErrorMessage(in: body) {
-            var invalid = (try? AO3Client.parseCollectionForm(body, slug: form.collectionSlug)) ?? form
+        let slug = form.collectionSlug
+        let parsedResponse = await AO3Client.parseOffMainActor(
+            label: "AO3CollectionActions.parseCollectionForm"
+        ) { () -> CollectionFormResponseParse in
+            let error = AO3Client.writeErrorMessage(in: body)
+            let notice = error == nil ? AO3Client.writeSuccessMessage(in: body) : nil
+            let parsedForm = try? AO3Client.parseCollectionForm(body, slug: slug)
+            return CollectionFormResponseParse(error: error, notice: notice, form: parsedForm)
+        }
+        if let error = parsedResponse.error {
+            var invalid = parsedResponse.form ?? form
             invalid.generalErrors = [error] + invalid.generalErrors.filter { $0 != error }
             return .invalid(invalid)
         }
-        if let notice = AO3Client.writeSuccessMessage(in: body)
+        if let notice = parsedResponse.notice
             ?? (body.localizedCaseInsensitiveContains("successfully created")
                 ? "Collection was successfully created."
                 : nil)
             ?? (body.localizedCaseInsensitiveContains("successfully updated")
                 ? "Collection was successfully updated."
                 : nil) {
-            let parsed = (try? AO3Client.parseCollectionForm(body, slug: form.collectionSlug)) ?? form
+            let parsed = parsedResponse.form ?? form
             return .saved(message: notice, form: parsed)
         }
         if (300...399).contains(status) {
             return .saved(message: form.isNew ? "Collection created." : "Collection updated.", form: form)
         }
         if (200...299).contains(status),
-           let parsed = try? AO3Client.parseCollectionForm(body, slug: form.collectionSlug),
+           let parsed = parsedResponse.form,
            !parsed.generalErrors.isEmpty || !parsed.fieldErrors.isEmpty {
             return .invalid(parsed)
         }
@@ -493,4 +516,10 @@ extension AO3AuthService {
         }
         return .unconfirmed
     }
+}
+
+private nonisolated struct CollectionFormResponseParse: Sendable {
+    let error: String?
+    let notice: String?
+    let form: AO3CollectionForm?
 }
