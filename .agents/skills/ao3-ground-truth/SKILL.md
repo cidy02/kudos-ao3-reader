@@ -22,6 +22,9 @@ Before you change a parser, a selector, a POST body, or a fixture:
 2. **Cite the commit you read**, as `docs/COMMENTS_AO3_API_AUDIT.md` does (it pins
    `otwcode/otwarchive master 41d3878b…`, 2026-07-14). A claim about AO3 without a citation is a guess.
 3. Only then write the code, and make the fixture match what the source says the page contains.
+4. **Bump the pin in `docs/OTWARCHIVE_PINS.tsv`** for that parser area to the commit you read (and add any
+   newly read `app/views/**`, `app/helpers/**`, or controller paths). Run `Scripts/check-otwarchive-drift.sh`
+   (or `--diff <area>`) to watch `github.com/otwcode/otwarchive` for template drift since the last pin.
 
 ## Why this rule exists
 
