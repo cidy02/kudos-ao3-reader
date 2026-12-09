@@ -422,9 +422,20 @@ nonisolated enum StudioAO3Freshness {
 
 /// Process cache so leaving Documents (S1 destroys the view) or opening a work
 /// does not hit AO3 again while the last load is still fresh.
+///
+/// No TTL inside the cache: an entry is shown however old and the caller
+/// decides from `loadedAt` (`StudioAO3Freshness`) whether to reload behind it.
+/// Documents are scoped to the username (case-insensitive) and session
+/// generation and hold one account at a time; chapter indexes are scoped to the
+/// session generation, which bumps on every sign-in, sign-out and expiry, so no
+/// other account can share it. A store for a new session drops the old one's.
 @MainActor
 final class StudioAO3LoadCache {
     static let shared = StudioAO3LoadCache()
+
+    private enum DocumentsSlot: Hashable { case documents }
+    /// Chapter indexes carry no username of their own; the generation is the scope.
+    private static let chaptersScope = "session"
 
     struct DocumentsEntry {
         var sessionGeneration: Int
@@ -442,15 +453,19 @@ final class StudioAO3LoadCache {
         var error: String?
     }
 
-    private var documentsEntry: DocumentsEntry?
-    private var chapterEntries: [String: ChaptersEntry] = [:]
+    private var documentsEntries = ScopedTTLCache<DocumentsSlot, DocumentsEntry>(
+        ttl: .infinity, staleWindow: .infinity
+    )
+    private var chapterEntries = ScopedTTLCache<Int, ChaptersEntry>(ttl: .infinity, staleWindow: .infinity)
+
+    private static func documentsScope(_ username: String) -> String {
+        "signed-in:\(username.lowercased())"
+    }
 
     func documents(session: Int, username: String) -> DocumentsEntry? {
-        guard let documentsEntry,
-              documentsEntry.sessionGeneration == session,
-              documentsEntry.username.localizedCaseInsensitiveCompare(username) == .orderedSame
-        else { return nil }
-        return documentsEntry
+        documentsEntries.fresh(
+            .documents, scope: Self.documentsScope(username), generation: session, now: Date()
+        )
     }
 
     /// `posted == nil` keeps the previous successful list. `draftsLoaded == false`
@@ -465,18 +480,23 @@ final class StudioAO3LoadCache {
         loadedAt: Date
     ) {
         let previous = documents(session: session, username: username)
-        documentsEntry = DocumentsEntry(
-            sessionGeneration: session,
-            username: username,
-            posted: posted ?? previous?.posted ?? [],
-            drafts: draftsLoaded ? drafts : previous?.drafts,
-            loadedAt: loadedAt,
-            error: error
+        let scope = Self.documentsScope(username)
+        documentsEntries.retainOnly(scope: scope, generation: session)
+        documentsEntries.insert(
+            DocumentsEntry(
+                sessionGeneration: session,
+                username: username,
+                posted: posted ?? previous?.posted ?? [],
+                drafts: draftsLoaded ? drafts : previous?.drafts,
+                loadedAt: loadedAt,
+                error: error
+            ),
+            for: .documents, scope: scope, generation: session, now: loadedAt
         )
     }
 
     func chapters(workID: Int, session: Int) -> ChaptersEntry? {
-        chapterEntries["\(session)|\(workID)"]
+        chapterEntries.fresh(workID, scope: Self.chaptersScope, generation: session, now: Date())
     }
 
     /// `chapters == nil` keeps the previous index.
@@ -487,18 +507,21 @@ final class StudioAO3LoadCache {
         error: String?,
         loadedAt: Date
     ) {
-        let key = "\(session)|\(workID)"
-        let previous = chapterEntries[key]
-        chapterEntries[key] = ChaptersEntry(
-            sessionGeneration: session,
-            chapters: chapters ?? previous?.chapters ?? [],
-            loadedAt: loadedAt,
-            error: error
+        let previous = self.chapters(workID: workID, session: session)
+        chapterEntries.retainOnly(scope: Self.chaptersScope, generation: session)
+        chapterEntries.insert(
+            ChaptersEntry(
+                sessionGeneration: session,
+                chapters: chapters ?? previous?.chapters ?? [],
+                loadedAt: loadedAt,
+                error: error
+            ),
+            for: workID, scope: Self.chaptersScope, generation: session, now: loadedAt
         )
     }
 
     func clear() {
-        documentsEntry = nil
+        documentsEntries.removeAll()
         chapterEntries.removeAll()
     }
 }

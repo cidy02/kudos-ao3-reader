@@ -56,3 +56,58 @@ struct AccountWorksInlineSectionCacheTests {
         #expect(cache.snapshot(for: key("alice", 3), now: muchLater)?.works.map(\.id) == [7])
     }
 }
+
+@MainActor
+struct StudioAO3LoadCacheScopeTests {
+    private static let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func storeAda(_ cache: StudioAO3LoadCache, session: Int = 1) {
+        cache.storeDocuments(
+            session: session, username: "ada",
+            posted: [AO3WorkSummary.subscription(id: 9, title: "Ada's", authors: [])],
+            drafts: nil, draftsLoaded: true, error: nil, loadedAt: Self.t0
+        )
+    }
+
+    @Test func documentsForOneAccountAreNotServedToAnotherOrAfterSignOut() {
+        let cache = StudioAO3LoadCache()
+        storeAda(cache)
+        #expect(cache.documents(session: 1, username: "Ada")?.posted.map(\.id) == [9])
+        #expect(cache.documents(session: 1, username: "bea") == nil)
+        // Sign-out and sign-in again (even as Ada) bump the generation.
+        #expect(cache.documents(session: 2, username: "ada") == nil)
+        #expect(cache.documents(session: 3, username: "bea") == nil)
+    }
+
+    @Test func anotherAccountsStoreReplacesTheDocumentsAndNeverMergesThem() {
+        let cache = StudioAO3LoadCache()
+        storeAda(cache)
+        // Bea's failed first load keeps "the previous list" only from her own entry.
+        cache.storeDocuments(
+            session: 3, username: "bea", posted: nil, drafts: nil,
+            draftsLoaded: false, error: "offline", loadedAt: Self.t0
+        )
+        #expect(cache.documents(session: 3, username: "bea")?.posted.isEmpty == true)
+        #expect(cache.documents(session: 1, username: "ada") == nil)
+    }
+
+    @Test func chapterIndexesStayWithTheirSignInAndANewOneDropsThem() {
+        let cache = StudioAO3LoadCache()
+        let chapter = AO3ChapterRef(id: 3, position: 1, title: "Draft", dateText: "2026-01-01")
+        cache.storeChapters(workID: 9, session: 1, chapters: [chapter], error: nil, loadedAt: Self.t0)
+        #expect(cache.chapters(workID: 9, session: 2) == nil)
+        cache.storeChapters(workID: 10, session: 2, chapters: nil, error: "offline", loadedAt: Self.t0)
+        #expect(cache.chapters(workID: 9, session: 1) == nil)
+        // A failed load under the new session never inherits the old session's index.
+        #expect(cache.chapters(workID: 10, session: 2)?.chapters.isEmpty == true)
+    }
+
+    @Test func entriesAreServedHoweverOldAndTheCallerJudgesFreshness() {
+        let cache = StudioAO3LoadCache()
+        storeAda(cache)
+        let entry = cache.documents(session: 1, username: "ada")
+        #expect(entry?.loadedAt == Self.t0)
+        #expect(StudioAO3Freshness.isStale(entry?.loadedAt, now: Self.t0.addingTimeInterval(15 * 60)))
+        #expect(!StudioAO3Freshness.isStale(entry?.loadedAt, now: Self.t0.addingTimeInterval(15 * 60 - 1)))
+    }
+}
