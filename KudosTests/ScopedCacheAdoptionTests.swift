@@ -179,3 +179,57 @@ struct StudioAO3LoadCacheScopeTests {
         #expect(!StudioAO3Freshness.isStale(entry?.loadedAt, now: Self.t0.addingTimeInterval(15 * 60 - 1)))
     }
 }
+
+@MainActor
+struct StudioStatsPageCacheScopeTests {
+    private static let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func stats(kudos: Int) -> AO3UserStats {
+        AO3UserStats(
+            wordCount: 100, kudos: kudos, hits: 1, bookmarks: 0, commentThreads: 0, subscriptions: 0,
+            fandomGroups: []
+        )
+    }
+
+    private typealias Key = StudioStatsPageCache.Key
+
+    @Test func aPageForOneAccountIsNeverServedToAnotherOrAfterSignOut() {
+        StudioStatsPageCache.removeAll()
+        defer { StudioStatsPageCache.removeAll() }
+        StudioStatsPageCache.store(stats(kudos: 5), for: Key(account: "ada", sessionGeneration: 2, year: 2026), at: Self.t0)
+        StudioStatsPageCache.store(stats(kudos: 6), for: Key(account: "ada", sessionGeneration: 2, year: nil), at: Self.t0)
+
+        #expect(StudioStatsPageCache.entry(for: Key(account: "Ada", sessionGeneration: 2, year: 2026))?.stats.kudos == 5)
+        #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 2, year: nil))?.stats.kudos == 6)
+        #expect(StudioStatsPageCache.entry(for: Key(account: "bea", sessionGeneration: 2, year: 2026)) == nil)
+        #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 3, year: 2026)) == nil)
+
+        // The Stats view's signed-out branch empties the cache.
+        StudioStatsPageCache.removeAll()
+        #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 2, year: nil)) == nil)
+    }
+
+    @Test func aNewSignInsStoreDropsEveryYearOfTheOldOne() {
+        StudioStatsPageCache.removeAll()
+        defer { StudioStatsPageCache.removeAll() }
+        StudioStatsPageCache.store(stats(kudos: 5), for: Key(account: "ada", sessionGeneration: 2, year: 2026), at: Self.t0)
+        StudioStatsPageCache.store(stats(kudos: 6), for: Key(account: "ada", sessionGeneration: 2, year: nil), at: Self.t0)
+        StudioStatsPageCache.store(stats(kudos: 7), for: Key(account: "ada", sessionGeneration: 4, year: nil), at: Self.t0)
+
+        #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 2, year: 2026)) == nil)
+        #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 2, year: nil)) == nil)
+        #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 4, year: nil))?.stats.kudos == 7)
+    }
+
+    @Test func aPageIsKeptHoweverOldAndFreshnessIsJudgedFromFetchedAt() {
+        StudioStatsPageCache.removeAll()
+        defer { StudioStatsPageCache.removeAll() }
+        let key = Key(account: "ada", sessionGeneration: 2, year: nil)
+        StudioStatsPageCache.store(stats(kudos: 5), for: key, at: Self.t0)
+        let entry = StudioStatsPageCache.entry(for: key)
+        #expect(entry?.fetchedAt == Self.t0)
+        #expect(StudioStatsFreshness.shouldFetch(
+            fetchedAt: entry?.fetchedAt, force: false, now: Self.t0.addingTimeInterval(15 * 60), lastSnapshot: nil
+        ))
+    }
+}

@@ -238,21 +238,27 @@ enum StudioStatsPageCache {
         var fetchedAt: Date
     }
 
-    private static var entries: [Key: Entry] = [:]
+    /// Keyed by year filter, scoped to the account (lowercased) and sign-in. No
+    /// TTL inside: `StudioStatsFreshness` judges `fetchedAt`.
+    private static var entries = ScopedTTLCache<Int?, Entry>(ttl: .infinity, staleWindow: .infinity)
     /// The year chip the reader picked, per account. The Stats view is created
     /// again each time the section is shown, and forgetting this would load
     /// All Years and ask AO3. Nil means All Years. Not written to disk.
     private static var selectedYears: [String: Int] = [:]
 
-    static func entry(for key: Key) -> Entry? { entries[normalized(key)] }
+    static func entry(for key: Key) -> Entry? {
+        let key = normalized(key)
+        return entries.fresh(key.year, scope: key.account, generation: key.sessionGeneration, now: Date())
+    }
 
     static func store(_ stats: AO3UserStats, for key: Key, at date: Date) {
         let key = normalized(key)
-        entries = entries.filter {
-            $0.key.account == key.account && $0.key.sessionGeneration == key.sessionGeneration
-        }
+        entries.retainOnly(scope: key.account, generation: key.sessionGeneration)
         selectedYears = selectedYears.filter { $0.key == key.account }
-        entries[key] = Entry(stats: stats, fetchedAt: date)
+        entries.insert(
+            Entry(stats: stats, fetchedAt: date),
+            for: key.year, scope: key.account, generation: key.sessionGeneration, now: date
+        )
     }
 
     static func removeAll() {
