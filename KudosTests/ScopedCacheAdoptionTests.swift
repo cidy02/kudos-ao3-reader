@@ -18,8 +18,12 @@ struct AccountWorksInlineSectionCacheTests {
         )
     }
 
+    private func key(_ user: String, _ generation: Int) -> AccountWorksInlineSectionCache.Key {
+        key(.history, user, generation)
+    }
+
     private func key(
-        _ kind: AO3AccountWorksList.Kind = .history, _ user: String, _ generation: Int
+        _ kind: AO3AccountWorksList.Kind, _ user: String, _ generation: Int
     ) -> AccountWorksInlineSectionCache.Key {
         .init(kind: kind, sessionUsername: user, sessionGeneration: generation)
     }
