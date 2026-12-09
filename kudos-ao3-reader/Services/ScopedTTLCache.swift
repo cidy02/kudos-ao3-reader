@@ -116,6 +116,16 @@ nonisolated struct ScopedTTLCache<Key: Hashable, Value> {
         entryCount = 0
     }
 
+    /// Drops every entry not stored under exactly this scope and generation.
+    /// For an owner that only ever serves the current session: a sign-out,
+    /// account switch or generation bump then frees the old session's values
+    /// even when the TTL is infinite and expiry would never purge them.
+    mutating func retainOnly(scope: String, generation: Int? = nil) {
+        removeAllEntries { _, entry in
+            entry.scope != scope || entry.generation != generation
+        }
+    }
+
     private func value(
         for key: Key,
         scope: String,

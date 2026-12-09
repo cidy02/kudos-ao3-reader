@@ -629,8 +629,11 @@ enum AccountWorksLayout: Equatable {
 /// a different subsection and back) silently snapped the list back to page 1
 /// and lost its scroll position. Session-scoped, in-memory only, matching the
 /// pattern of `AO3AccountListCountsCache`/`AO3AuthorPageCache` elsewhere.
+/// No TTL (a restore only puts back the page the user was on; pull to refresh
+/// still reloads), scoped to the username and session generation, and a store
+/// for a new session drops every older session's snapshots.
 @MainActor
-private final class AccountWorksInlineSectionCache {
+final class AccountWorksInlineSectionCache {
     static let shared = AccountWorksInlineSectionCache()
 
     struct Key: Hashable {
@@ -648,10 +651,21 @@ private final class AccountWorksInlineSectionCache {
         var totalPages: Int
     }
 
-    private var snapshots: [Key: Snapshot] = [:]
+    private var snapshots = ScopedTTLCache<AO3AccountWorksList.Kind, Snapshot>(
+        ttl: .infinity, staleWindow: .infinity
+    )
 
-    func snapshot(for key: Key) -> Snapshot? { snapshots[key] }
-    func store(_ snapshot: Snapshot, for key: Key) { snapshots[key] = snapshot }
+    func snapshot(for key: Key, now: Date = Date()) -> Snapshot? {
+        snapshots.fresh(key.kind, scope: key.sessionUsername, generation: key.sessionGeneration, now: now)
+    }
+
+    func store(_ snapshot: Snapshot, for key: Key, now: Date = Date()) {
+        snapshots.retainOnly(scope: key.sessionUsername, generation: key.sessionGeneration)
+        snapshots.insert(
+            snapshot, for: key.kind,
+            scope: key.sessionUsername, generation: key.sessionGeneration, now: now
+        )
+    }
 }
 
 /// An account works list (AO3 History / Marked for Later) embeddable as rows in
