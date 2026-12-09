@@ -58,6 +58,74 @@ struct AccountWorksInlineSectionCacheTests {
 }
 
 @MainActor
+private func makeSignedInAuth(username: String) async -> AO3AuthService {
+    let session = AO3Session(
+        username: username,
+        cookies: [
+            AO3StoredCookie(
+                name: AO3RequestDefaults.sessionCookieName,
+                value: "signed-in-token",
+                domain: ".archiveofourown.org",
+                path: "/",
+                expiresDate: Date().addingTimeInterval(3600),
+                isSecure: true,
+                isHTTPOnly: true
+            )
+        ]
+    )
+    let auth = AO3AuthService(
+        vault: MemoryAO3SessionVault(session: session),
+        validator: MockAO3SessionValidator(result: .valid(session)),
+        loginPerformer: MockAO3LoginPerformer(result: .success(session)),
+        cookieManager: MockAO3CookieManager(),
+        sessionHintStore: MemoryAO3SessionHintStore(username: username),
+        removalTracker: MemoryAO3SessionRemovalTracker()
+    )
+    await auth.restoreSession()
+    return auth
+}
+
+@MainActor
+struct AO3AccountListCountsCacheScopeTests {
+    private static let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    /// The scope every screen records and reads counts under.
+    private func scope(_ auth: AO3AuthService) -> String {
+        AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
+    }
+
+    @Test func aCountRecordedForOneAccountIsGoneForAnotherAndAfterSignOut() async {
+        let cache = AO3AccountListCountsCache()
+        let alice = await makeSignedInAuth(username: "alice")
+        let bob = await makeSignedInAuth(username: "bob")
+        let aliceScope = scope(alice)
+        cache.record(AO3AccountListCount(exact: 12), kind: .myWorks, authenticationScope: aliceScope, now: Self.t0)
+
+        #expect(cache.count(for: .myWorks, authenticationScope: aliceScope, now: Self.t0)?.exact == 12)
+        #expect(cache.count(for: .myWorks, authenticationScope: scope(bob), now: Self.t0) == nil)
+
+        await alice.logout()
+        #expect(cache.count(for: .myWorks, authenticationScope: scope(alice), now: Self.t0) == nil)
+    }
+
+    @Test func theTTLStillExpiresACountAndARecordPurgesIt() {
+        let cache = AO3AccountListCountsCache(ttl: 60)
+        cache.record(AO3AccountListCount(exact: 4), kind: .drafts, authenticationScope: "a#session-1", now: Self.t0)
+        #expect(cache.count(for: .drafts, authenticationScope: "a#session-1", now: Self.t0.addingTimeInterval(59))?.exact == 4)
+        #expect(cache.count(for: .drafts, authenticationScope: "a#session-1", now: Self.t0.addingTimeInterval(60)) == nil)
+        // An expired exact count no longer outranks a fresh lower bound.
+        cache.record(
+            AO3AccountListCount(itemsOnPage: 1, totalPages: 2),
+            kind: .drafts, authenticationScope: "a#session-1", now: Self.t0.addingTimeInterval(61)
+        )
+        #expect(
+            cache.count(for: .drafts, authenticationScope: "a#session-1", now: Self.t0.addingTimeInterval(61))?
+                .lowerBound == 1
+        )
+    }
+}
+
+@MainActor
 struct StudioAO3LoadCacheScopeTests {
     private static let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
