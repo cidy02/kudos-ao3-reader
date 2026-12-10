@@ -365,16 +365,17 @@ struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
         let second = await makeSignedInAuth(username: "bob658", windows: windows)
         let alice = WindowSession(first)
         let bob = WindowSession(second)
+        // Documents and Stats hold one account at a time (as before T-658c), so
+        // alice fills last: all five of hers are cached when she leaves, and her
+        // fill replaced bob's two there, leaving his other three.
+        fillSharedCaches(for: bob)
         fillSharedCaches(for: alice)
         #expect(cachedCount(for: alice) == 5)
-        // Documents and Stats hold one account at a time (as before T-658c), so
-        // bob's fill replaces alice's two there; her other three stay until she leaves.
-        fillSharedCaches(for: bob)
-        #expect(cachedCount(for: bob) == 5)
+        #expect(cachedCount(for: bob) == 3)
 
         await first.logout()
         #expect(cachedCount(for: alice) == 0)
-        #expect(cachedCount(for: bob) == 5)
+        #expect(cachedCount(for: bob) == 3)
 
         // Bob then reloads the same work through Work Files' own call: nothing
         // of the signed-out account's index is left beside his.
@@ -385,6 +386,8 @@ struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
             workID: 9, session: alice.generation, username: alice.username
         ) == nil)
 
+        fillSharedCaches(for: bob)
+        #expect(cachedCount(for: bob) == 5)
         await second.logout()
         #expect(cachedCount(for: bob) == 0)
     }
@@ -395,13 +398,18 @@ struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
         let second = await makeSignedInAuth(username: "bob658", windows: windows)
         let alice = WindowSession(first)
         let bob = WindowSession(second)
-        fillSharedCaches(for: alice)
+        // Alice fills last so her Documents and Stats entries are cached when she expires.
         fillSharedCaches(for: bob)
+        fillSharedCaches(for: alice)
+        #expect(cachedCount(for: alice) == 5)
+        #expect(cachedCount(for: bob) == 3)
 
         let expired = await first.sessionDidExpire(expectedGeneration: first.sessionGeneration)
         #expect(expired)
         #expect(second.isLoggedIn)
         #expect(cachedCount(for: alice) == 0)
+        #expect(cachedCount(for: bob) == 3)
+        fillSharedCaches(for: bob)
         #expect(cachedCount(for: bob) == 5)
         await second.logout()
         #expect(cachedCount(for: bob) == 0)
