@@ -7,7 +7,7 @@ import Foundation
 /// (`nil` is its own distinct value, never a wildcard), and timestamp it was
 /// stored under. Lookups with any other scope or generation return `nil`.
 nonisolated struct ScopedTTLCache<Key: Hashable, Value> {
-    private struct Entry {
+    fileprivate struct Entry {
         var value: Value
         let scope: String
         let generation: Int?
@@ -188,3 +188,6 @@ nonisolated struct ScopedTTLCache<Key: Hashable, Value> {
 }
 
 extension ScopedTTLCache: Sendable where Key: Sendable, Value: Sendable {}
+// The stored entries are Sendable exactly when their value is, which the cache's own
+// conditional conformance above relies on (T-659).
+extension ScopedTTLCache.Entry: Sendable where Value: Sendable {}
