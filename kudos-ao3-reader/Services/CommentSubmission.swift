@@ -102,14 +102,17 @@ final class UnresolvedCommentSubmissionStore {
     /// (`CommentSubmissionGuard`'s default) so runs never share state.
     static let shared = UnresolvedCommentSubmissionStore()
 
-    private var entriesByIdentity: [String: [CommentSubmissionKey: Entry]] = [:]
+    private var entriesByIdentity: [String: [CommentSubmissionKey: Entry]]
     private let maxAge: TimeInterval
     private let now: () -> Date
 
     // Default-constructible from a non-isolated context (e.g. as another
     // MainActor type's default parameter value) — every other member stays
     // actor-isolated, so this only defers, never bypasses, the isolation check.
+    // `entriesByIdentity` is set here, not by a default value: a main-actor property's
+    // default does not run in a nonisolated init under strict concurrency (T-659).
     nonisolated init(maxAge: TimeInterval = 3600, now: @escaping () -> Date = Date.init) {
+        self.entriesByIdentity = [:]
         self.maxAge = maxAge
         self.now = now
     }
