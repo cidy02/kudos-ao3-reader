@@ -1229,13 +1229,20 @@ final class AO3AuthService {
     }
 
     /// Frees the ending session's cached AO3 lists. Their scopes already stop
-    /// another sign-in reading them; this drops them from memory too. Skipped
-    /// while another Mac window is signed in: the caches are shared and keyed by
-    /// sign-in generation, not window, so emptying them would reset its pages and
-    /// make it ask AO3 again. Called before any await, so a late continuation
-    /// can't empty a newer session's.
+    /// another sign-in reading them; this drops them from memory too. While
+    /// another Mac window is signed in, only that window's sessions are kept:
+    /// emptying everything would reset its pages and make it ask AO3 again, and
+    /// keeping everything would leave this account's lists in memory. Called
+    /// before any await, so a late continuation can't empty a newer session's.
     private func purgeAccountCaches() {
-        guard !windows.hasSignedInWindow(besides: self) else { return }
+        let others = windows.signedInWindows(besides: self)
+        guard others.isEmpty else {
+            AccountWorksInlineSectionCache.shared.retainOnly(sessionsOf: others)
+            StudioAO3LoadCache.shared.retainOnly(sessionsOf: others)
+            AO3AccountListCountsCache.shared.retainOnly(sessionsOf: others)
+            StudioStatsPageCache.retainOnly(sessionsOf: others)
+            return
+        }
         AccountWorksInlineSectionCache.shared.removeAll()
         StudioAO3LoadCache.shared.clear()
         AO3AccountListCountsCache.shared.removeAll()
@@ -1296,7 +1303,10 @@ final class AO3AuthWindows {
         windows.append(Window(auth: auth))
     }
 
-    func hasSignedInWindow(besides auth: AO3AuthService) -> Bool {
-        windows.contains { $0.auth !== auth && $0.auth?.isLoggedIn == true }
+    func signedInWindows(besides auth: AO3AuthService) -> [AO3AuthService] {
+        windows.compactMap { window in
+            guard let other = window.auth, other !== auth, other.isLoggedIn else { return nil }
+            return other
+        }
     }
 }

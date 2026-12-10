@@ -266,6 +266,19 @@ enum StudioStatsPageCache {
         selectedYears.removeAll()
     }
 
+    /// A sign-out while other windows stay signed in: keeps only their sessions'
+    /// pages and year choices.
+    static func retainOnly(sessionsOf live: [AO3AuthService]) {
+        let accounts = Set(live.compactMap { $0.username?.lowercased() })
+        let kept = Set(live.compactMap { auth in
+            auth.username.map { "\($0.lowercased())#\(auth.sessionGeneration)" }
+        })
+        entries.retainOnly { scope, generation in
+            generation.map { kept.contains("\(scope)#\($0)") } ?? false
+        }
+        selectedYears = selectedYears.filter { accounts.contains($0.key) }
+    }
+
     static func rememberYear(_ year: Int?, account: String) {
         let account = account.lowercased()
         if let year {

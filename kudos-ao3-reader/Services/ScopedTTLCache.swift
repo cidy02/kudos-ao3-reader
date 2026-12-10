@@ -126,6 +126,13 @@ nonisolated struct ScopedTTLCache<Key: Hashable, Value> {
         }
     }
 
+    /// Keeps only the entries whose scope and generation `shouldBeKept` accepts.
+    /// For an owner shared by several live sessions (one per Mac window): when
+    /// one ends, the others' entries stay and every other one goes.
+    mutating func retainOnly(where shouldBeKept: (_ scope: String, _ generation: Int?) -> Bool) {
+        removeAllEntries { _, entry in !shouldBeKept(entry.scope, entry.generation) }
+    }
+
     private func value(
         for key: Key,
         scope: String,

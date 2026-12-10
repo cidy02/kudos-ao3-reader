@@ -543,6 +543,17 @@ final class StudioAO3LoadCache {
         documentsEntries.removeAll()
         chapterEntries.removeAll()
     }
+
+    /// A sign-out while other windows stay signed in: keeps only their sessions'
+    /// documents and chapter indexes; the departing account's go.
+    func retainOnly(sessionsOf live: [AO3AuthService]) {
+        let kept = Set(live.map { "\(Self.accountScope($0.username ?? ""))#\($0.sessionGeneration)" })
+        let keep: (String, Int?) -> Bool = { scope, generation in
+            generation.map { kept.contains("\(scope)#\($0)") } ?? false
+        }
+        documentsEntries.retainOnly(where: keep)
+        chapterEntries.retainOnly(where: keep)
+    }
 }
 
 /// Where Add Chapter should land. Looks up an existing local work before creating

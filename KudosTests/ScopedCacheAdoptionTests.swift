@@ -274,90 +274,134 @@ struct StudioStatsPageCacheScopeTests {
 }
 
 /// The caches are emptied when the sign-in ends, not merely hidden by the next
-/// scope: each read below uses the outgoing session's own key.
+/// scope: each read below uses the outgoing session's own key, built the way
+/// the screens build it from that window's `AO3AuthService`.
 @MainActor
+@Suite(.serialized)
 struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
-    private static let inlineKey = AccountWorksInlineSectionCache.Key(
-        kind: .history, sessionUsername: "alice", sessionGeneration: 1
-    )
-    private static let statsKey = StudioStatsPageCache.Key(account: "alice", sessionGeneration: 1, year: nil)
-    private static let countScope = "signed-in:alice#session-1"
+    @MainActor
+    private struct WindowSession {
+        let username: String
+        let generation: Int
+        let countScope: String
 
-    private func fillSharedCaches() {
+        init(_ auth: AO3AuthService) {
+            username = auth.username ?? ""
+            generation = auth.sessionGeneration
+            countScope = AO3AuthorProfileFetcher.sessionScopedCacheScope(for: auth)
+        }
+
+        var inlineKey: AccountWorksInlineSectionCache.Key {
+            .init(kind: .history, sessionUsername: username, sessionGeneration: generation)
+        }
+
+        var statsKey: StudioStatsPageCache.Key {
+            .init(account: username, sessionGeneration: generation, year: nil)
+        }
+    }
+
+    private func fillSharedCaches(for session: WindowSession) {
         AccountWorksInlineSectionCache.shared.store(
-            .init(works: [], currentPage: 2, totalPages: 4), for: Self.inlineKey
+            .init(works: [], currentPage: 2, totalPages: 4), for: session.inlineKey
         )
         StudioAO3LoadCache.shared.storeDocuments(
-            session: 1, username: "alice", posted: [], drafts: nil,
+            session: session.generation, username: session.username, posted: [], drafts: nil,
             draftsLoaded: true, error: nil, loadedAt: Date()
         )
         StudioAO3LoadCache.shared.storeChapters(
-            workID: 9, session: 1, username: "alice", chapters: [], error: nil, loadedAt: Date()
+            workID: 9, session: session.generation, username: session.username,
+            chapters: [], error: nil, loadedAt: Date()
         )
         AO3AccountListCountsCache.shared.record(
-            AO3AccountListCount(exact: 12), kind: .bookmarks, authenticationScope: Self.countScope
+            AO3AccountListCount(exact: 12), kind: .bookmarks, authenticationScope: session.countScope
         )
         StudioStatsPageCache.store(
             AO3UserStats(
                 wordCount: 1, kudos: 1, hits: 1, bookmarks: 0, commentThreads: 0, subscriptions: 0,
                 fandomGroups: []
             ),
-            for: Self.statsKey, at: Date()
+            for: session.statsKey, at: Date()
         )
     }
 
-    private var cachedCount: Int {
+    private func cachedCount(for session: WindowSession) -> Int {
         [
-            AccountWorksInlineSectionCache.shared.snapshot(for: Self.inlineKey) != nil,
-            StudioAO3LoadCache.shared.documents(session: 1, username: "alice") != nil,
-            StudioAO3LoadCache.shared.chapters(workID: 9, session: 1, username: "alice") != nil,
-            AO3AccountListCountsCache.shared.count(for: .bookmarks, authenticationScope: Self.countScope) != nil,
-            StudioStatsPageCache.entry(for: Self.statsKey) != nil
+            AccountWorksInlineSectionCache.shared.snapshot(for: session.inlineKey) != nil,
+            StudioAO3LoadCache.shared.documents(session: session.generation, username: session.username) != nil,
+            StudioAO3LoadCache.shared.chapters(
+                workID: 9, session: session.generation, username: session.username
+            ) != nil,
+            AO3AccountListCountsCache.shared.count(
+                for: .bookmarks, authenticationScope: session.countScope
+            ) != nil,
+            StudioStatsPageCache.entry(for: session.statsKey) != nil
         ].filter { $0 }.count
     }
 
     @Test func signingOutEmptiesEveryAccountCache() async {
-        let auth = await makeSignedInAuth(username: "alice")
-        fillSharedCaches()
-        #expect(cachedCount == 5)
+        let auth = await makeSignedInAuth(username: "alice658")
+        let alice = WindowSession(auth)
+        fillSharedCaches(for: alice)
+        #expect(cachedCount(for: alice) == 5)
 
         await auth.logout()
-        #expect(cachedCount == 0)
+        #expect(cachedCount(for: alice) == 0)
     }
 
     @Test func anExpiredSessionEmptiesEveryAccountCache() async {
-        let auth = await makeSignedInAuth(username: "alice")
-        fillSharedCaches()
-        #expect(cachedCount == 5)
+        let auth = await makeSignedInAuth(username: "alice658")
+        let alice = WindowSession(auth)
+        fillSharedCaches(for: alice)
+        #expect(cachedCount(for: alice) == 5)
 
         let expired = await auth.sessionDidExpire(expectedGeneration: auth.sessionGeneration)
         #expect(expired)
-        #expect(cachedCount == 0)
+        #expect(cachedCount(for: alice) == 0)
     }
 
-    @Test func anotherSignedInWindowKeepsItsCachesUntilItSignsOutToo() async {
+    @Test func aSignOutDropsItsOwnEntriesAndKeepsTheOtherSignedInWindows() async {
         let windows = AO3AuthWindows()
-        let first = await makeSignedInAuth(username: "alice", windows: windows)
-        let second = await makeSignedInAuth(username: "alice", windows: windows)
-        fillSharedCaches()
+        let first = await makeSignedInAuth(username: "alice658", windows: windows)
+        let second = await makeSignedInAuth(username: "bob658", windows: windows)
+        let alice = WindowSession(first)
+        let bob = WindowSession(second)
+        fillSharedCaches(for: alice)
+        fillSharedCaches(for: bob)
+        #expect(cachedCount(for: alice) == 5)
+        #expect(cachedCount(for: bob) == 5)
 
         await first.logout()
-        #expect(cachedCount == 5)
+        #expect(cachedCount(for: alice) == 0)
+        #expect(cachedCount(for: bob) == 5)
+
+        // Bob then reloads the same work through Work Files' own call: nothing
+        // of the signed-out account's index is left beside his.
+        StudioAO3LoadCache.shared.storeChapters(
+            workID: 9, auth: second, chapters: [], error: nil, loadedAt: Date()
+        )
+        #expect(StudioAO3LoadCache.shared.chapters(
+            workID: 9, session: alice.generation, username: alice.username
+        ) == nil)
+
         await second.logout()
-        #expect(cachedCount == 0)
+        #expect(cachedCount(for: bob) == 0)
     }
 
-    @Test func anExpiryInOneWindowLeavesTheOtherSignedInWindowsCaches() async {
+    @Test func anExpiryInOneWindowDropsItsEntriesAndKeepsTheOtherWindows() async {
         let windows = AO3AuthWindows()
-        let first = await makeSignedInAuth(username: "alice", windows: windows)
-        let second = await makeSignedInAuth(username: "alice", windows: windows)
-        fillSharedCaches()
+        let first = await makeSignedInAuth(username: "alice658", windows: windows)
+        let second = await makeSignedInAuth(username: "bob658", windows: windows)
+        let alice = WindowSession(first)
+        let bob = WindowSession(second)
+        fillSharedCaches(for: alice)
+        fillSharedCaches(for: bob)
 
         let expired = await first.sessionDidExpire(expectedGeneration: first.sessionGeneration)
         #expect(expired)
         #expect(second.isLoggedIn)
-        #expect(cachedCount == 5)
+        #expect(cachedCount(for: alice) == 0)
+        #expect(cachedCount(for: bob) == 5)
         await second.logout()
-        #expect(cachedCount == 0)
+        #expect(cachedCount(for: bob) == 0)
     }
 }

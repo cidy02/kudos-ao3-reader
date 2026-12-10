@@ -670,6 +670,15 @@ final class AccountWorksInlineSectionCache {
     func removeAll() {
         snapshots.removeAll()
     }
+
+    /// A sign-out while other windows stay signed in: keeps only their sessions,
+    /// under the scope the section stores with (`auth.username ?? ""`).
+    func retainOnly(sessionsOf live: [AO3AuthService]) {
+        let kept = Set(live.map { "\($0.username ?? "")#\($0.sessionGeneration)" })
+        snapshots.retainOnly { scope, generation in
+            generation.map { kept.contains("\(scope)#\($0)") } ?? false
+        }
+    }
 }
 
 /// An account works list (AO3 History / Marked for Later) embeddable as rows in

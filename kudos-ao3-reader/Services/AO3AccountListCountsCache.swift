@@ -131,6 +131,13 @@ final class AO3AccountListCountsCache {
         entries.removeAll()
     }
 
+    /// A sign-out while other windows stay signed in: keeps only the counts
+    /// filed under their sessions' scopes.
+    func retainOnly(sessionsOf live: [AO3AuthService]) {
+        let kept = Set(live.map { AO3AuthorProfileFetcher.sessionScopedCacheScope(for: $0) })
+        entries.retainOnly { scope, _ in kept.contains(scope) }
+    }
+
     /// Seeds the lists whose exact size AO3 prints in the dashboard nav of the
     /// very page the profile header is parsed from — "Works (535)",
     /// "Bookmarks (22)", "Collections (33)".
