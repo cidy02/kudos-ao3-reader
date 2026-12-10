@@ -11,7 +11,7 @@ enum SavedSeriesWeeklyCheck {
     static let spacing: TimeInterval = 3
     /// Home must stay open this long before the first request, so a launch never fetches.
     static let settleDelay: TimeInterval = 30
-    static let minimumAge: TimeInterval = 6 * 86_400
+    nonisolated static let minimumAge: TimeInterval = 6 * 86_400
 
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: enabledKey) as? Bool ?? true
