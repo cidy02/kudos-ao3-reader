@@ -126,7 +126,7 @@ final class AO3AccountListCountsCache {
         }
     }
 
-    /// Sign-out and expiry: no account's numbers stay in memory.
+    /// Sign-out and expiry, once no window is signed in.
     func removeAll() {
         entries.removeAll()
     }

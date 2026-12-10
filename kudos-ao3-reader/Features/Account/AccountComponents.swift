@@ -632,7 +632,7 @@ enum AccountWorksLayout: Equatable {
 /// No TTL (a restore only puts back the page the user was on; pull to refresh
 /// still reloads), scoped to the username and session generation. A store never
 /// evicts another session's snapshots (each Mac window has its own sign-in
-/// generation); sign-out and expiry clear them all.
+/// generation); sign-out and expiry clear them all once no window is signed in.
 @MainActor
 final class AccountWorksInlineSectionCache {
     static let shared = AccountWorksInlineSectionCache()

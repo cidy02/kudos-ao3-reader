@@ -60,7 +60,9 @@ struct AccountWorksInlineSectionCacheTests {
 }
 
 @MainActor
-private func makeSignedInAuth(username: String) async -> AO3AuthService {
+private func makeSignedInAuth(
+    username: String, windows: AO3AuthWindows? = nil
+) async -> AO3AuthService {
     let session = AO3Session(
         username: username,
         cookies: [
@@ -81,7 +83,8 @@ private func makeSignedInAuth(username: String) async -> AO3AuthService {
         loginPerformer: MockAO3LoginPerformer(result: .success(session)),
         cookieManager: MockAO3CookieManager(),
         sessionHintStore: MemoryAO3SessionHintStore(username: username),
-        removalTracker: MemoryAO3SessionRemovalTracker()
+        removalTracker: MemoryAO3SessionRemovalTracker(),
+        windows: windows ?? AO3AuthWindows()
     )
     await auth.restoreSession()
     return auth
@@ -183,6 +186,22 @@ struct StudioAO3LoadCacheScopeTests {
             workID: 9, session: 1, username: "bea", chapters: nil, error: "offline", loadedAt: Self.t0
         )
         #expect(cache.chapters(workID: 9, session: 1, username: "bea")?.chapters.isEmpty == true)
+    }
+
+    /// Through the calls Work Files makes: two accounts at the same generation.
+    @Test func workFilesNeverReadsAnotherAccountsChapterIndex() async {
+        let cache = StudioAO3LoadCache()
+        let alice = await makeSignedInAuth(username: "alice")
+        let bob = await makeSignedInAuth(username: "bob")
+        #expect(alice.sessionGeneration == bob.sessionGeneration)
+        cache.storeChapters(
+            workID: 9, auth: alice,
+            chapters: [AO3ChapterRef(id: 3, position: 1, title: "Alice's", dateText: "2026-01-01")],
+            error: nil, loadedAt: Self.t0
+        )
+
+        #expect(cache.chapters(workID: 9, auth: alice)?.chapters.map(\.id) == [3])
+        #expect(cache.chapters(workID: 9, auth: bob) == nil)
     }
 
     @Test func anotherWindowsLoadLeavesTheFirstWindowsChapterIndex() {
@@ -313,6 +332,32 @@ struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
 
         let expired = await auth.sessionDidExpire(expectedGeneration: auth.sessionGeneration)
         #expect(expired)
+        #expect(cachedCount == 0)
+    }
+
+    @Test func anotherSignedInWindowKeepsItsCachesUntilItSignsOutToo() async {
+        let windows = AO3AuthWindows()
+        let first = await makeSignedInAuth(username: "alice", windows: windows)
+        let second = await makeSignedInAuth(username: "alice", windows: windows)
+        fillSharedCaches()
+
+        await first.logout()
+        #expect(cachedCount == 5)
+        await second.logout()
+        #expect(cachedCount == 0)
+    }
+
+    @Test func anExpiryInOneWindowLeavesTheOtherSignedInWindowsCaches() async {
+        let windows = AO3AuthWindows()
+        let first = await makeSignedInAuth(username: "alice", windows: windows)
+        let second = await makeSignedInAuth(username: "alice", windows: windows)
+        fillSharedCaches()
+
+        let expired = await first.sessionDidExpire(expectedGeneration: first.sessionGeneration)
+        #expect(expired)
+        #expect(second.isLoggedIn)
+        #expect(cachedCount == 5)
+        await second.logout()
         #expect(cachedCount == 0)
     }
 }

@@ -455,6 +455,7 @@ final class AO3AuthService {
     private let sessionHintStore: AO3SessionHintPersisting
     private let postingPseudStore: AO3PostingPseudPersisting
     private let removalTracker: AO3SessionRemovalTracking
+    private let windows: AO3AuthWindows
     private var currentSession: AO3Session?
     private var didRestore = false
     /// WebKit's cookie store is global and its set/delete callbacks suspend. All
@@ -469,7 +470,8 @@ final class AO3AuthService {
         cookieManager: AO3CookieManaging? = nil,
         sessionHintStore: AO3SessionHintPersisting? = nil,
         postingPseudStore: AO3PostingPseudPersisting? = nil,
-        removalTracker: AO3SessionRemovalTracking? = nil
+        removalTracker: AO3SessionRemovalTracking? = nil,
+        windows: AO3AuthWindows? = nil
     ) {
         // Cascading vault: Keychain when available, plus an app-container file so
         // Simulator / unsigned builds still restore after relaunch (WebKit cookie
@@ -481,6 +483,8 @@ final class AO3AuthService {
         self.sessionHintStore = sessionHintStore ?? UserDefaultsAO3SessionHintStore()
         self.postingPseudStore = postingPseudStore ?? UserDefaultsAO3PostingPseudStore()
         self.removalTracker = removalTracker ?? UserDefaultsAO3SessionRemovalTracker()
+        self.windows = windows ?? .shared
+        self.windows.add(self)
 
         // Legacy-jar cleanup (A5-F1 upgrade gap), deliberately here and not in
         // `restoreSession()`: that method only runs from the root view's `.task`,
@@ -1225,9 +1229,13 @@ final class AO3AuthService {
     }
 
     /// Frees the ending session's cached AO3 lists. Their scopes already stop
-    /// another sign-in reading them; this drops them from memory too. Called
-    /// before any await, so a late continuation can't empty a newer session's.
+    /// another sign-in reading them; this drops them from memory too. Skipped
+    /// while another Mac window is signed in: the caches are shared and keyed by
+    /// sign-in generation, not window, so emptying them would reset its pages and
+    /// make it ask AO3 again. Called before any await, so a late continuation
+    /// can't empty a newer session's.
     private func purgeAccountCaches() {
+        guard !windows.hasSignedInWindow(besides: self) else { return }
         AccountWorksInlineSectionCache.shared.removeAll()
         StudioAO3LoadCache.shared.clear()
         AO3AccountListCountsCache.shared.removeAll()
@@ -1271,5 +1279,24 @@ final class AO3AuthService {
         enqueueCookieMutation(expectedGeneration: expectedGeneration) { [weak self] in
             await self?.cookieManager.install(session)
         }
+    }
+}
+
+/// The live auth services, one per window, held weakly. Tests pass their own so
+/// a service from another suite can't count as a second window.
+@MainActor
+final class AO3AuthWindows {
+    static let shared = AO3AuthWindows()
+
+    private struct Window { weak var auth: AO3AuthService? }
+    private var windows: [Window] = []
+
+    func add(_ auth: AO3AuthService) {
+        windows.removeAll { $0.auth == nil }
+        windows.append(Window(auth: auth))
+    }
+
+    func hasSignedInWindow(besides auth: AO3AuthService) -> Bool {
+        windows.contains { $0.auth !== auth && $0.auth?.isLoggedIn == true }
     }
 }

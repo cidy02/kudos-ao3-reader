@@ -428,7 +428,8 @@ nonisolated enum StudioAO3Freshness {
 /// Everything is scoped to the username (case-insensitive) and session
 /// generation. Documents hold one session at a time. Chapter indexes keep every
 /// session's, because each Mac window has its own sign-in generation and one
-/// window's load must not evict another's. Sign-out and expiry clear both.
+/// window's load must not evict another's. Sign-out and expiry clear both once no
+/// window is signed in.
 @MainActor
 final class StudioAO3LoadCache {
     static let shared = StudioAO3LoadCache()
@@ -490,6 +491,26 @@ final class StudioAO3LoadCache {
                 error: error
             ),
             for: .documents, scope: scope, generation: session, now: loadedAt
+        )
+    }
+
+    /// What Work Files calls: the scope is the signed-in account, taken here so
+    /// the screen has none of its own to get wrong.
+    func chapters(workID: Int, auth: AO3AuthService) -> ChaptersEntry? {
+        chapters(workID: workID, session: auth.sessionGeneration, username: auth.username ?? "")
+    }
+
+    /// The caller has checked that `auth` is still the session that asked.
+    func storeChapters(
+        workID: Int,
+        auth: AO3AuthService,
+        chapters: [AO3ChapterRef]?,
+        error: String?,
+        loadedAt: Date
+    ) {
+        storeChapters(
+            workID: workID, session: auth.sessionGeneration, username: auth.username ?? "",
+            chapters: chapters, error: error, loadedAt: loadedAt
         )
     }
 
