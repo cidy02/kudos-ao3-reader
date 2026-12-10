@@ -1265,6 +1265,11 @@ enum ReadingQueueService {
         }
 
         let temp = try await downloadEPUB(summary.id)
+        // Typed, not `allowsWork.map { … }`: map infers a `@Sendable` result, and `allowsWork` is not one.
+        var canImport: (@MainActor () -> Bool)?
+        if let allowsWork {
+            canImport = { allowsWork(existingWork(for: summary, in: context)) }
+        }
         let saved = try await importEPUB(
             temp,
             source: summary.workURL,
@@ -1273,9 +1278,7 @@ enum ReadingQueueService {
             knownChapterCount: SavedWork.postedChapterCount(from: summary.chapters),
             importSource: importSource,
             statsAtSave: WorkStatsAtSave(summary: summary, origin: origin),
-            canImport: allowsWork.map { allowsWork in
-                { allowsWork(existingWork(for: summary, in: context)) }
-            },
+            canImport: canImport,
             using: batch,
             into: context
         )

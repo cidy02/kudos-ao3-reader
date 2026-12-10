@@ -25,7 +25,7 @@ extension UTType {
     /// which requires the declaration and aborts without it): if the injection
     /// phase is ever skipped, falling back to the extension-derived type keeps
     /// the app running with the old behaviour instead of crashing on launch.
-    static let kudosBackup = UTType("com.cidy02.Kudos.backup")
+    nonisolated static let kudosBackup = UTType("com.cidy02.Kudos.backup")
         ?? UTType(filenameExtension: "kudosbackup")!
 }
 

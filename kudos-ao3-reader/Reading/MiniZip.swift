@@ -547,7 +547,7 @@ nonisolated struct MiniZip {
 
 // MARK: - Minimal ZIP writer
 
-extension MiniZip {
+nonisolated extension MiniZip {
     /// Incremental stored-entry ZIP writer. Each appended entry's local header
     /// and payload go straight to the sink; only the (small) central-directory
     /// records stay in memory until `finish()`, so an archive of any size can

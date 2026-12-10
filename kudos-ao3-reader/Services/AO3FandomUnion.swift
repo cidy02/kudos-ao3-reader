@@ -97,7 +97,7 @@ nonisolated enum AO3FandomUnion {
     }
 }
 
-private extension Array where Element == Int {
+private nonisolated extension Array where Element == Int {
     /// Order-preserving, because the query string is a cache key: the same
     /// family must always produce the same URL.
     func uniqued() -> [Int] {

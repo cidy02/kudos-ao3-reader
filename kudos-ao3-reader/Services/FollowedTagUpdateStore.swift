@@ -195,8 +195,10 @@ final class FollowedTagUpdateStore {
             try await Task.sleep(nanoseconds: UInt64(max(seconds, 0) * 1_000_000_000))
         }
         let client = self.client
+        // Safe: UserDefaults is documented thread-safe; Foundation just does not mark it Sendable.
+        nonisolated(unsafe) let feedDefaults = defaults
         let feedFetcher = fetch ?? { tag in
-            try await client.followedTagFeed(tagID: tag.ao3TagID, defaults: defaults, now: now)
+            try await client.followedTagFeed(tagID: tag.ao3TagID, defaults: feedDefaults, now: now)
         }
 
         await FollowedTagChecks.run(

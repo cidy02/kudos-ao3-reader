@@ -656,7 +656,7 @@ nonisolated enum PDFWorkConverter {
 
 // MARK: - Visual unnumbered chapter headings
 
-private extension PDFWorkConverter {
+private nonisolated extension PDFWorkConverter {
     static let nonHeadingLabels: Set<String> = [
         "the end", "end", "fin", "chapter list", "(back to chapter list)", "table of contents"
     ]

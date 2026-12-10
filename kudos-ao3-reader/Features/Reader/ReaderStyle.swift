@@ -31,7 +31,7 @@ enum ReaderPageTurnStyle: String, CaseIterable, Identifiable {
     case fade
     case curl
 
-    static let storageKey = "readerPageTurn"
+    nonisolated static let storageKey = "readerPageTurn"
     /// Used when the key is absent or the stored string is not a case.
     static let defaultStyle = ReaderPageTurnStyle.slide
     /// None, Slide, Fast Fade, Curl. The order is the picker order.
