@@ -126,6 +126,11 @@ final class AO3AccountListCountsCache {
         }
     }
 
+    /// Sign-out and expiry: no account's numbers stay in memory.
+    func removeAll() {
+        entries.removeAll()
+    }
+
     /// Seeds the lists whose exact size AO3 prints in the dashboard nav of the
     /// very page the profile header is parsed from — "Works (535)",
     /// "Bookmarks (22)", "Collections (33)".

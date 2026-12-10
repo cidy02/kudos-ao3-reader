@@ -334,8 +334,9 @@ extension StudioWorkFilesView {
         ao3ChapterLoadID += 1
         let loadID = ao3ChapterLoadID
         let session = auth.sessionGeneration
+        let username = auth.username ?? ""
         let cache = StudioAO3LoadCache.shared
-        if let cached = cache.chapters(workID: ao3WorkID, session: session) {
+        if let cached = cache.chapters(workID: ao3WorkID, session: session, username: username) {
             ao3Chapters = cached.chapters
             ao3ChaptersError = cached.chapters.isEmpty ? cached.error : nil
             if !force && !StudioAO3Freshness.isStale(cached.loadedAt) {
@@ -357,6 +358,7 @@ extension StudioWorkFilesView {
             cache.storeChapters(
                 workID: ao3WorkID,
                 session: session,
+                username: username,
                 chapters: loaded,
                 error: nil,
                 loadedAt: Date()
@@ -373,6 +375,7 @@ extension StudioWorkFilesView {
             cache.storeChapters(
                 workID: ao3WorkID,
                 session: session,
+                username: username,
                 chapters: ao3Chapters.isEmpty ? [] : nil,
                 error: ao3Chapters.isEmpty ? message : nil,
                 loadedAt: Date()

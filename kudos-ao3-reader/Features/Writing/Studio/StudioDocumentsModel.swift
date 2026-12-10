@@ -425,17 +425,15 @@ nonisolated enum StudioAO3Freshness {
 ///
 /// No TTL inside the cache: an entry is shown however old and the caller
 /// decides from `loadedAt` (`StudioAO3Freshness`) whether to reload behind it.
-/// Documents are scoped to the username (case-insensitive) and session
-/// generation and hold one account at a time; chapter indexes are scoped to the
-/// session generation, which bumps on every sign-in, sign-out and expiry, so no
-/// other account can share it. A store for a new session drops the old one's.
+/// Everything is scoped to the username (case-insensitive) and session
+/// generation. Documents hold one session at a time. Chapter indexes keep every
+/// session's, because each Mac window has its own sign-in generation and one
+/// window's load must not evict another's. Sign-out and expiry clear both.
 @MainActor
 final class StudioAO3LoadCache {
     static let shared = StudioAO3LoadCache()
 
     private enum DocumentsSlot: Hashable { case documents }
-    /// Chapter indexes carry no username of their own; the generation is the scope.
-    private static let chaptersScope = "session"
 
     struct DocumentsEntry {
         var sessionGeneration: Int
@@ -458,13 +456,13 @@ final class StudioAO3LoadCache {
     )
     private var chapterEntries = ScopedTTLCache<Int, ChaptersEntry>(ttl: .infinity, staleWindow: .infinity)
 
-    private static func documentsScope(_ username: String) -> String {
+    private static func accountScope(_ username: String) -> String {
         "signed-in:\(username.lowercased())"
     }
 
     func documents(session: Int, username: String) -> DocumentsEntry? {
         documentsEntries.fresh(
-            .documents, scope: Self.documentsScope(username), generation: session, now: Date()
+            .documents, scope: Self.accountScope(username), generation: session, now: Date()
         )
     }
 
@@ -480,7 +478,7 @@ final class StudioAO3LoadCache {
         loadedAt: Date
     ) {
         let previous = documents(session: session, username: username)
-        let scope = Self.documentsScope(username)
+        let scope = Self.accountScope(username)
         documentsEntries.retainOnly(scope: scope, generation: session)
         documentsEntries.insert(
             DocumentsEntry(
@@ -495,20 +493,20 @@ final class StudioAO3LoadCache {
         )
     }
 
-    func chapters(workID: Int, session: Int) -> ChaptersEntry? {
-        chapterEntries.fresh(workID, scope: Self.chaptersScope, generation: session, now: Date())
+    func chapters(workID: Int, session: Int, username: String = "") -> ChaptersEntry? {
+        chapterEntries.fresh(workID, scope: Self.accountScope(username), generation: session, now: Date())
     }
 
     /// `chapters == nil` keeps the previous index.
     func storeChapters(
         workID: Int,
         session: Int,
+        username: String = "",
         chapters: [AO3ChapterRef]?,
         error: String?,
         loadedAt: Date
     ) {
-        let previous = self.chapters(workID: workID, session: session)
-        chapterEntries.retainOnly(scope: Self.chaptersScope, generation: session)
+        let previous = self.chapters(workID: workID, session: session, username: username)
         chapterEntries.insert(
             ChaptersEntry(
                 sessionGeneration: session,
@@ -516,7 +514,7 @@ final class StudioAO3LoadCache {
                 loadedAt: loadedAt,
                 error: error
             ),
-            for: workID, scope: Self.chaptersScope, generation: session, now: loadedAt
+            for: workID, scope: Self.accountScope(username), generation: session, now: loadedAt
         )
     }
 

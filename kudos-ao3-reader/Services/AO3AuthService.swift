@@ -706,6 +706,7 @@ final class AO3AuthService {
         loginPerformer.cancel()
         let loggedOutUsername = currentSession?.username
         currentSession = nil
+        purgeAccountCaches()
         errorMessage = nil
         fallbackMessage = nil
         // Soft/live state is always cleared, regardless of whether the durable delete
@@ -1168,6 +1169,7 @@ final class AO3AuthService {
         let clearingGeneration = advanceSessionGeneration()
         let clearedUsername = currentSession?.username
         currentSession = nil
+        purgeAccountCaches()
         status = .signedOut
         sessionHealth = .unknown
         do {
@@ -1220,6 +1222,16 @@ final class AO3AuthService {
                 "We'll keep retrying; you are not signed in."
             return false
         }
+    }
+
+    /// Frees the ending session's cached AO3 lists. Their scopes already stop
+    /// another sign-in reading them; this drops them from memory too. Called
+    /// before any await, so a late continuation can't empty a newer session's.
+    private func purgeAccountCaches() {
+        AccountWorksInlineSectionCache.shared.removeAll()
+        StudioAO3LoadCache.shared.clear()
+        AO3AccountListCountsCache.shared.removeAll()
+        StudioStatsPageCache.removeAll()
     }
 
     @discardableResult

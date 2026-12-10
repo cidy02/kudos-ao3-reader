@@ -630,8 +630,9 @@ enum AccountWorksLayout: Equatable {
 /// and lost its scroll position. Session-scoped, in-memory only, matching the
 /// pattern of `AO3AccountListCountsCache`/`AO3AuthorPageCache` elsewhere.
 /// No TTL (a restore only puts back the page the user was on; pull to refresh
-/// still reloads), scoped to the username and session generation, and a store
-/// for a new session drops every older session's snapshots.
+/// still reloads), scoped to the username and session generation. A store never
+/// evicts another session's snapshots (each Mac window has its own sign-in
+/// generation); sign-out and expiry clear them all.
 @MainActor
 final class AccountWorksInlineSectionCache {
     static let shared = AccountWorksInlineSectionCache()
@@ -660,11 +661,14 @@ final class AccountWorksInlineSectionCache {
     }
 
     func store(_ snapshot: Snapshot, for key: Key, now: Date = Date()) {
-        snapshots.retainOnly(scope: key.sessionUsername, generation: key.sessionGeneration)
         snapshots.insert(
             snapshot, for: key.kind,
             scope: key.sessionUsername, generation: key.sessionGeneration, now: now
         )
+    }
+
+    func removeAll() {
+        snapshots.removeAll()
     }
 }
 

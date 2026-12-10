@@ -42,15 +42,13 @@ struct AccountWorksInlineSectionCacheTests {
         #expect(cache.snapshot(for: key(.markedForLater, "alice", 3), now: Self.t0) == nil)
     }
 
-    @Test func aStoreForANewSignInDropsTheOldSessionsSnapshots() {
+    @Test func anotherSignInsStoreLeavesTheFirstWindowsSnapshot() {
         let cache = AccountWorksInlineSectionCache()
-        cache.store(snapshot(1), for: key(.history, "alice", 3), now: Self.t0)
-        cache.store(snapshot(2), for: key(.markedForLater, "alice", 3), now: Self.t0)
-        cache.store(snapshot(3), for: key(.history, "bob", 5), now: Self.t0)
+        cache.store(snapshot(1), for: key("alice", 3), now: Self.t0)
+        cache.store(snapshot(2), for: key("alice", 5), now: Self.t0)
 
-        #expect(cache.snapshot(for: key(.history, "alice", 3), now: Self.t0) == nil)
-        #expect(cache.snapshot(for: key(.markedForLater, "alice", 3), now: Self.t0) == nil)
-        #expect(cache.snapshot(for: key(.history, "bob", 5), now: Self.t0)?.works.map(\.id) == [3])
+        #expect(cache.snapshot(for: key("alice", 3), now: Self.t0)?.works.map(\.id) == [1])
+        #expect(cache.snapshot(for: key("alice", 5), now: Self.t0)?.works.map(\.id) == [2])
     }
 
     @Test func aSnapshotHasNoTTLAsBefore() {
@@ -163,15 +161,37 @@ struct StudioAO3LoadCacheScopeTests {
         #expect(cache.documents(session: 1, username: "ada") == nil)
     }
 
-    @Test func chapterIndexesStayWithTheirSignInAndANewOneDropsThem() {
+    private func storeChapter(
+        _ cache: StudioAO3LoadCache, workID: Int, session: Int, username: String
+    ) {
+        cache.storeChapters(
+            workID: workID, session: session, username: username,
+            chapters: [AO3ChapterRef(id: workID, position: 1, title: "Draft", dateText: "2026-01-01")],
+            error: nil, loadedAt: Self.t0
+        )
+    }
+
+    @Test func aChapterIndexIsNotServedToAnotherAccountEvenAtTheSameGeneration() {
         let cache = StudioAO3LoadCache()
-        let chapter = AO3ChapterRef(id: 3, position: 1, title: "Draft", dateText: "2026-01-01")
-        cache.storeChapters(workID: 9, session: 1, chapters: [chapter], error: nil, loadedAt: Self.t0)
-        #expect(cache.chapters(workID: 9, session: 2) == nil)
-        cache.storeChapters(workID: 10, session: 2, chapters: nil, error: "offline", loadedAt: Self.t0)
-        #expect(cache.chapters(workID: 9, session: 1) == nil)
-        // A failed load under the new session never inherits the old session's index.
-        #expect(cache.chapters(workID: 10, session: 2)?.chapters.isEmpty == true)
+        storeChapter(cache, workID: 9, session: 1, username: "ada")
+
+        #expect(cache.chapters(workID: 9, session: 1, username: "Ada")?.chapters.map(\.id) == [9])
+        #expect(cache.chapters(workID: 9, session: 1, username: "bea") == nil)
+        #expect(cache.chapters(workID: 9, session: 2, username: "ada") == nil)
+        // Bea's failed load never inherits Ada's index.
+        cache.storeChapters(
+            workID: 9, session: 1, username: "bea", chapters: nil, error: "offline", loadedAt: Self.t0
+        )
+        #expect(cache.chapters(workID: 9, session: 1, username: "bea")?.chapters.isEmpty == true)
+    }
+
+    @Test func anotherWindowsLoadLeavesTheFirstWindowsChapterIndex() {
+        let cache = StudioAO3LoadCache()
+        storeChapter(cache, workID: 9, session: 1, username: "ada")
+        storeChapter(cache, workID: 10, session: 2, username: "ada")
+
+        #expect(cache.chapters(workID: 9, session: 1, username: "ada")?.chapters.map(\.id) == [9])
+        #expect(cache.chapters(workID: 10, session: 2, username: "ada")?.chapters.map(\.id) == [10])
     }
 
     @Test func entriesAreServedHoweverOldAndTheCallerJudgesFreshness() {
@@ -207,10 +227,6 @@ struct StudioStatsPageCacheScopeTests {
         #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 2, year: nil))?.stats.kudos == 6)
         #expect(StudioStatsPageCache.entry(for: Key(account: "bea", sessionGeneration: 2, year: 2026)) == nil)
         #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 3, year: 2026)) == nil)
-
-        // The Stats view's signed-out branch empties the cache.
-        StudioStatsPageCache.removeAll()
-        #expect(StudioStatsPageCache.entry(for: Key(account: "ada", sessionGeneration: 2, year: nil)) == nil)
     }
 
     @Test func aNewSignInsStoreDropsEveryYearOfTheOldOne() {
@@ -235,5 +251,68 @@ struct StudioStatsPageCacheScopeTests {
         #expect(StudioStatsFreshness.shouldFetch(
             fetchedAt: entry?.fetchedAt, force: false, now: Self.t0.addingTimeInterval(15 * 60), lastSnapshot: nil
         ))
+    }
+}
+
+/// The caches are emptied when the sign-in ends, not merely hidden by the next
+/// scope: each read below uses the outgoing session's own key.
+@MainActor
+struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
+    private static let inlineKey = AccountWorksInlineSectionCache.Key(
+        kind: .history, sessionUsername: "alice", sessionGeneration: 1
+    )
+    private static let statsKey = StudioStatsPageCache.Key(account: "alice", sessionGeneration: 1, year: nil)
+    private static let countScope = "signed-in:alice#session-1"
+
+    private func fillSharedCaches() {
+        AccountWorksInlineSectionCache.shared.store(
+            .init(works: [], currentPage: 2, totalPages: 4), for: Self.inlineKey
+        )
+        StudioAO3LoadCache.shared.storeDocuments(
+            session: 1, username: "alice", posted: [], drafts: nil,
+            draftsLoaded: true, error: nil, loadedAt: Date()
+        )
+        StudioAO3LoadCache.shared.storeChapters(
+            workID: 9, session: 1, username: "alice", chapters: [], error: nil, loadedAt: Date()
+        )
+        AO3AccountListCountsCache.shared.record(
+            AO3AccountListCount(exact: 12), kind: .bookmarks, authenticationScope: Self.countScope
+        )
+        StudioStatsPageCache.store(
+            AO3UserStats(
+                wordCount: 1, kudos: 1, hits: 1, bookmarks: 0, commentThreads: 0, subscriptions: 0,
+                fandomGroups: []
+            ),
+            for: Self.statsKey, at: Date()
+        )
+    }
+
+    private var cachedCount: Int {
+        [
+            AccountWorksInlineSectionCache.shared.snapshot(for: Self.inlineKey) != nil,
+            StudioAO3LoadCache.shared.documents(session: 1, username: "alice") != nil,
+            StudioAO3LoadCache.shared.chapters(workID: 9, session: 1, username: "alice") != nil,
+            AO3AccountListCountsCache.shared.count(for: .bookmarks, authenticationScope: Self.countScope) != nil,
+            StudioStatsPageCache.entry(for: Self.statsKey) != nil
+        ].filter { $0 }.count
+    }
+
+    @Test func signingOutEmptiesEveryAccountCache() async {
+        let auth = await makeSignedInAuth(username: "alice")
+        fillSharedCaches()
+        #expect(cachedCount == 5)
+
+        await auth.logout()
+        #expect(cachedCount == 0)
+    }
+
+    @Test func anExpiredSessionEmptiesEveryAccountCache() async {
+        let auth = await makeSignedInAuth(username: "alice")
+        fillSharedCaches()
+        #expect(cachedCount == 5)
+
+        let expired = await auth.sessionDidExpire(expectedGeneration: auth.sessionGeneration)
+        #expect(expired)
+        #expect(cachedCount == 0)
     }
 }
