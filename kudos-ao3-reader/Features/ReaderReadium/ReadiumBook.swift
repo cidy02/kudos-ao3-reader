@@ -800,7 +800,9 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
 
     func go(to link: ReadiumShared.Link) {
         speechNavigation.noteUserNavigation()
-        jump { [weak self] in _ = await self?.navigator?.go(to: link) }
+        // Explicit options: the navigator's own main-actor method, not Readium's `@concurrent`
+        // protocol-extension default (which only forwards `NavigatorGoOptions()` to it).
+        jump { [weak self] in _ = await self?.navigator?.go(to: link, options: NavigatorGoOptions()) }
     }
 
     /// Navigates directly to a `Locator` — the position card, search, and
