@@ -359,23 +359,28 @@ struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
         #expect(cachedCount(for: alice) == 0)
     }
 
-    @Test func aSignOutDropsItsOwnEntriesAndKeepsTheOtherSignedInWindows() async {
+    /// Documents and Stats hold one account at a time (as before T-658c), so one
+    /// fill order cannot show both halves: each two-window test runs once with
+    /// alice filling last (all five of hers are there to lose) and once with bob
+    /// filling last (all five of his are there to keep).
+    @Test(arguments: [true, false])
+    func aSignOutDropsItsOwnEntriesAndKeepsTheOtherSignedInWindows(departingFillsLast: Bool) async {
         let windows = AO3AuthWindows()
         let first = await makeSignedInAuth(username: "alice658", windows: windows)
         let second = await makeSignedInAuth(username: "bob658", windows: windows)
         let alice = WindowSession(first)
         let bob = WindowSession(second)
-        // Documents and Stats hold one account at a time (as before T-658c), so
-        // alice fills last: all five of hers are cached when she leaves, and her
-        // fill replaced bob's two there, leaving his other three.
-        fillSharedCaches(for: bob)
-        fillSharedCaches(for: alice)
-        #expect(cachedCount(for: alice) == 5)
-        #expect(cachedCount(for: bob) == 3)
+        for session in departingFillsLast ? [bob, alice] : [alice, bob] {
+            fillSharedCaches(for: session)
+        }
+        // Whoever filled first has lost Documents and Stats to the other's fill.
+        let bobKeeps = departingFillsLast ? 3 : 5
+        #expect(cachedCount(for: alice) == (departingFillsLast ? 5 : 3))
+        #expect(cachedCount(for: bob) == bobKeeps)
 
         await first.logout()
         #expect(cachedCount(for: alice) == 0)
-        #expect(cachedCount(for: bob) == 3)
+        #expect(cachedCount(for: bob) == bobKeeps)
 
         // Bob then reloads the same work through Work Files' own call: nothing
         // of the signed-out account's index is left beside his.
@@ -392,23 +397,25 @@ struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
         #expect(cachedCount(for: bob) == 0)
     }
 
-    @Test func anExpiryInOneWindowDropsItsEntriesAndKeepsTheOtherWindows() async {
+    @Test(arguments: [true, false])
+    func anExpiryInOneWindowDropsItsEntriesAndKeepsTheOtherWindows(departingFillsLast: Bool) async {
         let windows = AO3AuthWindows()
         let first = await makeSignedInAuth(username: "alice658", windows: windows)
         let second = await makeSignedInAuth(username: "bob658", windows: windows)
         let alice = WindowSession(first)
         let bob = WindowSession(second)
-        // Alice fills last so her Documents and Stats entries are cached when she expires.
-        fillSharedCaches(for: bob)
-        fillSharedCaches(for: alice)
-        #expect(cachedCount(for: alice) == 5)
-        #expect(cachedCount(for: bob) == 3)
+        for session in departingFillsLast ? [bob, alice] : [alice, bob] {
+            fillSharedCaches(for: session)
+        }
+        let bobKeeps = departingFillsLast ? 3 : 5
+        #expect(cachedCount(for: alice) == (departingFillsLast ? 5 : 3))
+        #expect(cachedCount(for: bob) == bobKeeps)
 
         let expired = await first.sessionDidExpire(expectedGeneration: first.sessionGeneration)
         #expect(expired)
         #expect(second.isLoggedIn)
         #expect(cachedCount(for: alice) == 0)
-        #expect(cachedCount(for: bob) == 3)
+        #expect(cachedCount(for: bob) == bobKeeps)
         fillSharedCaches(for: bob)
         #expect(cachedCount(for: bob) == 5)
         await second.logout()
