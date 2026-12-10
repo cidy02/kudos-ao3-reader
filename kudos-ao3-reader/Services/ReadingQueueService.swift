@@ -1231,6 +1231,13 @@ enum ReadingQueueService {
                                    using: nil, in: context, allowsWork: allowsWork)
     }
 
+    /// `resolveLocalWork`'s default download. Named rather than a closure literal: under
+    /// strict concurrency a default-argument closure that calls the `AO3Client` actor is
+    /// inferred as actor-isolated, which a main-actor function may not take (T-659).
+    static func liveDownloadEPUB(_ workID: Int) async throws -> URL {
+        try await AO3Client.shared.downloadEPUB(workID: workID)
+    }
+
     static func resolveLocalWork(
         for summary: AO3WorkSummary,
         importSource: WorkImportSource?,
@@ -1238,7 +1245,7 @@ enum ReadingQueueService {
         using batch: WorkIdentityBatch?,
         in context: ModelContext,
         allowsWork: (@MainActor (SavedWork?) -> Bool)? = nil,
-        downloadEPUB: (Int) async throws -> URL = { try await AO3Client.shared.downloadEPUB(workID: $0) }
+        downloadEPUB: (Int) async throws -> URL = ReadingQueueService.liveDownloadEPUB
     ) async throws -> SavedWork {
         let match: SavedWork?
         if let batch {

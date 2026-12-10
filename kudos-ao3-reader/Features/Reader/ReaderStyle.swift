@@ -317,7 +317,7 @@ struct ReaderTextStyle: Equatable {
     static let defaultLineHeight = 1.65
     /// Comfortable horizontal breathing room from the screen edges (px). Now that the
     /// reader injects a device-width viewport, this renders at its true size.
-    static let defaultMargin: Double = 28
+    nonisolated static let defaultMargin: Double = 28
 
     // Slider bounds, kept here so the reader CSS and the Customize sheet agree.
     static let defaultFontSizePt: Double = 18
