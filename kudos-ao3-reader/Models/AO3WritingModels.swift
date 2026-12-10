@@ -7,7 +7,8 @@ import Foundation
 /// `app/views/works/_standard_form.html.erb`, `_work_form_tags.html.erb`,
 /// `_chapter_form.html.erb`, `series/edit.html.erb`, and
 /// `works/edit_multiple.html.erb`.
-enum AO3WorkFormField {
+/// `nonisolated`: string constants only, read from the `AO3Client` actor when it builds a POST.
+nonisolated enum AO3WorkFormField {
     static let authenticityToken = "authenticity_token"
     static let methodOverride = "_method"
 
@@ -215,7 +216,8 @@ nonisolated struct AO3WorkTagDiff: Equatable, Sendable {
     }
 }
 
-enum AO3TagListDiff {
+/// `nonisolated`: pure functions over string arrays, used by the `AO3Client` actor and value types.
+nonisolated enum AO3TagListDiff {
     static func added(from current: [String], to desired: [String]) -> [String] {
         let have = Set(current.map(normalize))
         return desired.filter { !have.contains(normalize($0)) }
