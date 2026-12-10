@@ -54,7 +54,8 @@ public final class SystemTTSService: TTSService {
     private let delegateProxy = DelegateProxy()
     private var activeTask: Task<Void, Never>?
     private var playbackGeneration: UInt64 = 0
-    private var interruptionObserver: NSObjectProtocol?
+    // Safe: set once from `init` (main actor) and read only by `deinit`, when nothing else holds the service.
+    nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
     private var utteranceWaiter: CheckedContinuation<Void, Never>?
     private var pauseWaiters: [CheckedContinuation<Void, Never>] = []
     private var activeUtteranceID: ObjectIdentifier?

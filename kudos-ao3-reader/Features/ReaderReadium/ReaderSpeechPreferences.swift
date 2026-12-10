@@ -106,14 +106,14 @@ extension ReaderSpeechPreferences {
     /// content and trigger warnings, and someone listening with the screen off
     /// would never see one that had been silently skipped. Opting out is a
     /// choice the reader makes, not one made for them.
-    static var readAuthorNotes: Bool {
+    nonisolated static var readAuthorNotes: Bool {
         get { UserDefaults.standard.object(forKey: readAuthorNotesKey) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: readAuthorNotesKey) }
     }
 
     /// Empty means Automatic. Unknown values intentionally also resolve as
     /// Automatic, keeping a future removed engine from blocking read-aloud.
-    static var engineIdentifier: String {
+    nonisolated static var engineIdentifier: String {
         get { UserDefaults.standard.string(forKey: engineKey) ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: engineKey) }
     }

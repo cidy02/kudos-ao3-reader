@@ -12,7 +12,7 @@ private typealias PlatformColor = NSColor
 
 extension Color {
     /// Creates a colour from a `#RRGGBB` (or `RRGGBB`) hex string; nil if malformed.
-    init?(hex: String) {
+    nonisolated init?(hex: String) {
         var string = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         if string.hasPrefix("#") { string.removeFirst() }
         guard string.count == 6, let value = UInt64(string, radix: 16) else { return nil }
