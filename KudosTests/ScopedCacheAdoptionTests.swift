@@ -366,8 +366,10 @@ struct AccountCachesAreEmptiedWhenTheSessionEndsTests {
         let alice = WindowSession(first)
         let bob = WindowSession(second)
         fillSharedCaches(for: alice)
-        fillSharedCaches(for: bob)
         #expect(cachedCount(for: alice) == 5)
+        // Documents and Stats hold one account at a time (as before T-658c), so
+        // bob's fill replaces alice's two there; her other three stay until she leaves.
+        fillSharedCaches(for: bob)
         #expect(cachedCount(for: bob) == 5)
 
         await first.logout()
