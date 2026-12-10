@@ -85,13 +85,16 @@ nonisolated enum WritingDocumentPaths {
 nonisolated enum WritingDocumentIO {
     private static let codingLock = NSLock()
 
-    private static let fractionalFormatter: ISO8601DateFormatter = {
+    // nonisolated(unsafe): read only by the encoder/decoder date strategies, which run inside
+    // `locked`, and ISO8601DateFormatter is documented thread-safe (T-659).
+    private nonisolated(unsafe) static let fractionalFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
 
-    private static let wholeSecondFormatter: ISO8601DateFormatter = {
+    // nonisolated(unsafe): same as `fractionalFormatter` — decode-only, inside `locked`.
+    private nonisolated(unsafe) static let wholeSecondFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter

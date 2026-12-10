@@ -26,7 +26,9 @@ enum CommentSubmissionPhase: Equatable {
 
 /// Identity of one attempted submission: where it's going plus the normalized
 /// body. Two taps producing the same key are the same comment.
-struct CommentSubmissionKey: Hashable {
+/// `nonisolated` value (T-659), like its `AO3CommentContext`: the store's nonisolated init
+/// builds a dictionary keyed by it, which needs a nonisolated `Hashable`.
+nonisolated struct CommentSubmissionKey: Hashable, Sendable {
     /// Chapter-stripped (see `dedupContext`) — not necessarily the exact
     /// `AO3CommentContext` the composer is showing; verification and draft
     /// storage must keep using their own live context, not this one.
@@ -104,14 +106,15 @@ final class UnresolvedCommentSubmissionStore {
 
     private var entriesByIdentity: [String: [CommentSubmissionKey: Entry]]
     private let maxAge: TimeInterval
-    private let now: () -> Date
+    /// `@Sendable` so the nonisolated init may store it (T-659).
+    private let now: @Sendable () -> Date
 
     // Default-constructible from a non-isolated context (e.g. as another
     // MainActor type's default parameter value) — every other member stays
     // actor-isolated, so this only defers, never bypasses, the isolation check.
     // `entriesByIdentity` is set here, not by a default value: a main-actor property's
     // default does not run in a nonisolated init under strict concurrency (T-659).
-    nonisolated init(maxAge: TimeInterval = 3600, now: @escaping () -> Date = Date.init) {
+    nonisolated init(maxAge: TimeInterval = 3600, now: @escaping @Sendable () -> Date = Date.init) {
         self.entriesByIdentity = [:]
         self.maxAge = maxAge
         self.now = now
