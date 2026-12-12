@@ -1,5 +1,7 @@
 # AO3 HTML download facts
 
+Design that these facts feed: [DESIGN.md](DESIGN.md).
+
 Snapshot: otwarchive `212662125ae5d7e67b2c3e32f8c592848b54c740` (2026-11-21). Every AO3 claim below is that commit, cited `file:line`. Nothing here was fetched from archiveofourown.org. Production overrides live in an undeclared `local.yml` (`config/config.yml:1-3`); they are not in git. Committed branding, which the fixtures use, is `APP_NAME` `Example Archive`, `APP_HOST` `archiveofourown.org`, `APP_URL` `http://www.example.org` (`config/config.yml:61-64`). A parser must not key off the archive's name.
 
 The downloads pin in `docs/OTWARCHIVE_PINS.tsv` is already this commit. This lane does not edit the TSV. Paths read that are not on that row are listed at the end, for the lane that changes a parser.
