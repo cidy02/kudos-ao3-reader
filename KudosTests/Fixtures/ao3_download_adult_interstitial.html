@@ -1,0 +1,27 @@
+<!-- Adult interstitial. app/views/works/_adult.html.erb and
+     works_controller.rb:187-192 at otwarchive 212662125.
+     Copy from config/locales/views/en.yml works.adult (:3626-3633).
+     No work navigation, so no download menu. The blurb at
+     _adult.html.erb:29 is omitted; app/views/works/_work_blurb.html.erb
+     has no download list. Continue is current_path_with(view_adult: true).
+     "No, Go Back" is link_to :back; the javascript href is Rails' helper,
+     not a string in the erb. The logged-in preferences link is omitted.
+     This page is not work metadata: it has no title, tag, words or chapters. -->
+<h2 class="landmark heading">Adult Content Warning</h2>
+
+<p class="caution notice">
+  This work could have adult content. If you continue, you have agreed that you are willing to see such content.
+</p>
+
+<ul class="actions">
+  <li>
+    <a href="/works/900000001?view_adult=true">Yes, Continue</a>
+  </li>
+  <li>
+    <a href="javascript:history.back()">No, Go Back</a>
+  </li>
+</ul>
+
+<p class="message footnote">
+  If you accept cookies from our site and you choose "Yes, Continue", you will not be asked again during this session (that is, until you close your browser). If you log in you can store your preference and never be asked again.
+</p>
