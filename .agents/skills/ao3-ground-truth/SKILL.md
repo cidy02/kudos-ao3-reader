@@ -39,12 +39,18 @@ at one moment, not about the site.
 
 ## What this does NOT license
 
-Reading otwarchive's source is free. Talking to AO3 is not:
+Reading otwarchive's source is free and comes first. Talking to AO3 has rules (owner, 2026-12-12):
 
 - `docs/AO3_NETWORKING_POLICY.md`'s "must not implement" list is binding, and its rules on pacing,
   user-agent and page budgets apply to every request.
-- **Never hit live AO3 to find out how something behaves.** Read the source, then test against a fixture.
-- No AO3 writes except against fixtures. No sign-in.
+- **Live reads are allowed, but only through the app's own code**: `AO3Client` (from a test, a script that
+  links the app's networking, or the app itself), so AO3's pacing, Retry-After and 429 cooldowns and the Kudos
+  User-Agent with a `feature=` tag all apply. Never contact AO3 from the model directly: no curl, WebFetch,
+  browser, or raw `URLSession`.
+- Use a live read to confirm or settle what the source can't, then still capture the result as a fixture and
+  cite the source. Tests stay offline.
+- **Never write to a signed-in account**: no kudos, comments, bookmarks, subscriptions, mark-as-read, hit
+  reports or any other POST. Writes are tested against fixtures only.
 
 If the source and a fixture disagree, the source wins and the fixture is wrong — fix the fixture and say so
 in your handback.

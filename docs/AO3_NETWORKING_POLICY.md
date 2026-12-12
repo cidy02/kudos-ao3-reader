@@ -67,6 +67,13 @@ AO3 has no API; Kudos scrapes public HTML. Respectful access is a hard product r
 - Followed-tag feed checks are likewise foreground-only (only while Subscriptions or Home is visible on screen, with Home scoped to `showOnHome` tags), anonymous (`feature=followed-tag-feeds`), sequential with ≥ 3 s spacing, capped at 20 tags and a 6-hour per-tag cooldown; never run on launch alone, never poll in the background or on a timer, never request page 2 or per-work pages, and never retry 429/403/5xx/maintenance.
 - Never delete/modify local works in any network error path (grep-audited invariant — keep it grep-clean: no `softDelete`/`hardDelete` reachable from a `catch`).
 
+## Agents reading live AO3 (owner, 2026-12-12)
+
+- Allowed for reads, only by running the app's own networking (`AO3Client` and `AO3RequestCoordinator`), so every rule in this file applies: pacing, Retry-After and 429/503 cooldowns, and the contact User-Agent with a `feature=` tag.
+- Never from a model or tool directly (curl, WebFetch, a browser, raw `URLSession`).
+- Never a write to a signed-in account (kudos, comments, bookmarks, subscriptions, mark-as-read, hit reports, any POST). The write actions below stay unverified until the release gate.
+- otwarchive source remains the first reference; capture what a live read shows as a cited fixture. Tests stay offline.
+
 ## Still unverified (be honest about it)
 
 - Write actions (`AO3WriteActions`, and as of T-214 also `AO3CollectionActions`, `AO3ChallengeActions`, `AO3WorkActions`, and as of T-575 also `AO3WritingRequestActions`, and as of T-663 also `AO3HitReporter`) have never been exercised against a live AO3 session — a release gate item, not an agent task.
