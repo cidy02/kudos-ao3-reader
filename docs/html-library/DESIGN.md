@@ -170,7 +170,7 @@ Tests call the production function. This lane adds fixtures only. T-677 is two r
 | T-678 HTML reader | L | high | T-677 release B | `Features/ReaderHTML/`, `WorkDetailView.read`, `WorkCardActions.prepareForReading`, the branch inside `ReadiumReaderView`'s privacy boundary, `ReaderSpeechController.prepare(htmlSource:)` | Offline Read from detail and from the card opens the HTML view and does not call `restoreReadableEPUB`. JS off, read access is the one file, remote load cancelled, theme stylesheet applied, progress in the HTML fields only. Speech source speaks the fixture chapter and advances. Both copies: switching format does not clear the other position. Gaps filed, not implemented: pagination, sentence karaoke, work skin, chapter-end card, macOS. |
 | T-679 updates | M | medium | T-674, T-677 release B, T-678 | the Save/update caller, annotation remap next to `ReadingAnnotation` | Same integer does not replace that format's file and does not rewrite the other format. A new integer does, after validation. Remap keeps a highlight when the hash or the flanked quote is unique, including a repeated title, a generated "Chapter N", an inserted chapter, and a repeated sentence that is not unique (that one stays unresolved). |
 | T-680 import | M | high | T-676, T-677 release B | Files import beside `HTMLWorkConverter`, `UserDocumentImport.swift`, `ExternalFileImport.swift` | `AO3HTMLDocument.assess` on a real download fixture stores `hasHTML` and the original bytes. Preface rating General Audiences, no verified metadata: concealed, `importRatingUnverified`, VoiceOver and the confirmation omit the title. No work URL: still concealed. Existing concealed record keeps its rating. Truncated, login, maintenance and the skeleton are rejected and do not reach `wholeBodyChapter`. A non-AO3 HTML file still becomes an EPUB. Deleting the original install or the unverified flag fails it. |
-| T-681 backup, Folder Sync, Preservation | L | high, two-family | T-677 release B, and the owner decision | `KudosBackup.swift`, `KudosBackupExport.swift`, `FolderSyncService.swift`, Preservation's use of the plan | Does not land until the owner picks. Then: v8 backup restores; streamed Settings export of HTML-only and dual-format restores into an empty library with the same bytes; version 10 throws `unsupportedVersion`; HTML digest replaces an equal-size file; pending and missing files are not pruned early; two HTML highlights and a note survive backup and a second sync with no tombstone; concealment and `importRatingUnverified` survive restore. Preservation uses the paced plan. |
+| T-681 backup, Folder Sync, Preservation | L | high, two-family | T-677 release B, and the owner decision | `KudosBackup.swift`, `KudosBackupExport.swift`, `FolderSyncService.swift`, Preservation's use of the plan | T-681's shared-sync HTML path is gated on T-685; the rest of T-681 can land, with a test that a shared Folder Sync tree gets no HTML file and no v9 manifest while the gate is off. v8 backup restores; streamed Settings export of HTML-only and dual-format restores into an empty library with the same bytes; version 10 throws `unsupportedVersion`; HTML digest replaces an equal-size file; pending and missing files are not pruned early; two HTML highlights and a note survive backup and a second sync with no tombstone; concealment and `importRatingUnverified` survive restore. Preservation uses the paced plan. |
 | T-682 wording | S | low | the behavior it names | the new Save, reader, import and error strings | A concealed work's new confirmation and VoiceOver label do not include the title. "Sign in" and "downloads are off" are different strings. Copy review, not a second writer. |
 
 ## Pre-existing bugs found in review
@@ -184,13 +184,15 @@ Not fixed here. Each needs its own lane.
 
 ### 1. Folder Sync with Android
 
-T-681 cannot land until this is picked. Evidence is the Backups section. Today's Android Folder Sync skips a v9 manifest and then deletes files it does not know.
+Decided 2026-12-12: option (a). Android task T-685 (Android lane) is fixed first. An unsupported or unreadable manifest stops export and pruning, and pruning never deletes files it did not write or does not recognise.
 
-- (a) Android learns to keep entries it does not know, and to refuse a v9 manifest without exporting or pruning, before iOS writes HTML into a shared folder. Recommended. It is the property the folder needs. A ZIP the user opens already refuses. Folder Sync does not.
-- (b) Android ships that behavior first, and iOS keeps HTML out of Folder Sync until it has shipped.
-- (c) iOS detects an Android peer and blocks.
+Until T-685 ships, iOS never writes HTML copies or a v9 manifest into a shared Folder Sync tree. HTML copies stay in the app's own library and in device and Settings backups meanwhile.
 
-(a) names the behavior. (b) is the schedule for (a). (c) misses a peer that syncs later, and a folder that was last written by Android.
+Evidence is the Backups section. Today's Android Folder Sync skips a v9 manifest and then deletes files it does not know.
+
+- (a) Decided. Android learns to keep entries it does not know, and to refuse a v9 manifest without exporting or pruning, before iOS writes HTML into a shared folder. T-685 is that fix. It is the property the folder needs. A ZIP the user opens already refuses. Folder Sync does not.
+- (b) Android ships that behavior first, and iOS keeps HTML out of Folder Sync until it has shipped. That is the schedule for (a). The iOS guard above is that schedule until T-685 ships.
+- (c) iOS detects an Android peer and blocks. This misses a peer that syncs later, and a folder that was last written by Android.
 
 ### 2. Images inside an HTML download
 
