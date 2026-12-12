@@ -1,0 +1,27 @@
+<!-- Derived variant, not a production capture.
+     Same template as ao3_work_download_menu.html
+     (_work_header_navigation.html.erb:113-115 @ 212662125) with the format
+     loop given ['html'] only. The snapshot's committed array is all five
+     (config/config.yml:250). spec/controllers/downloads_controller_spec.rb:9-22
+     shows that a shorter DOWNLOAD_FORMATS drops the missing link and still
+     returns 200 for a listed format. That production used exactly ['html']
+     on 2026-12-04 is an inference; this file is the template under that array. -->
+<div class="work">
+  <h3 class="landmark heading">Actions</h3>
+  <ul class="work navigation actions">
+    <li class="download"><noscript><h4 class="heading">Download</h4></noscript><button class="hidden">Download</button>
+      <ul class="expandable secondary">
+        <li><a href="/downloads/900000001/Sodium_Lamp.html?updated_at=1712016000">HTML</a></li>
+      </ul>
+    </li>
+  </ul>
+
+  <div id="work-skin" class="wrapper">
+    <div id="workskin">
+      <div id="chapters" role="article">
+        <h3 class="landmark heading" id="work">Work Text:</h3>
+        <div class="userstuff"><p>The lamp at the end of the pier stayed lit after the town went dark.</p></div>
+      </div>
+    </div>
+  </div>
+</div>
