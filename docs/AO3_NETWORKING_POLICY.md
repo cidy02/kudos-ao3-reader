@@ -72,7 +72,7 @@ AO3 has no API; Kudos scrapes public HTML. Respectful access is a hard product r
 - Allowed for reads, only by running the app's own networking (`AO3Client` and `AO3RequestCoordinator`), so every rule in this file applies: pacing, Retry-After and 429/503 cooldowns, and the contact User-Agent with a `feature=` tag.
 - Never from a model or tool directly (curl, WebFetch, a browser, raw `URLSession`).
 - Never a write to a signed-in account (kudos, comments, bookmarks, subscriptions, mark-as-read, hit reports, any POST). The write actions below stay unverified until the release gate.
-- otwarchive source remains the first reference; capture what a live read shows as a cited fixture. Tests stay offline.
+- otwarchive source remains the first reference. Live pages are kept local and unmodified, never committed; committed fixtures are still built from the source and cited. Tests stay offline.
 
 ## Still unverified (be honest about it)
 

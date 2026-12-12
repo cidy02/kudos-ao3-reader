@@ -47,8 +47,9 @@ Reading otwarchive's source is free and comes first. Talking to AO3 has rules (o
   links the app's networking, or the app itself), so AO3's pacing, Retry-After and 429 cooldowns and the Kudos
   User-Agent with a `feature=` tag all apply. Never contact AO3 from the model directly: no curl, WebFetch,
   browser, or raw `URLSession`.
-- Use a live read to confirm or settle what the source can't, then still capture the result as a fixture and
-  cite the source. Tests stay offline.
+- Use a live read to confirm or settle what the source can't. Live pages are kept local and unmodified
+  (never committed, never edited or redacted); committed fixtures are still built from the source and cited.
+  Tests stay offline.
 - **Never write to a signed-in account**: no kudos, comments, bookmarks, subscriptions, mark-as-read, hit
   reports or any other POST. Writes are tested against fixtures only.
 
