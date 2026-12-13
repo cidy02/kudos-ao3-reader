@@ -6839,7 +6839,10 @@ enum KudosBackupService {
         mergeProvenance(archived, into: work, mode: mode)
         let coverPinReconciled = work.reconcileCoverMetadata(notifySync: false)
         work.workTagsFetched = work.workTagsFetched || archived.workTagsFetched
-        work.ao3Unavailable = work.ao3Unavailable || archived.ao3Unavailable
+        work.ao3Unavailable = mergedAvailabilityFlag(
+            local: work.ao3Unavailable, localCheck: work.lastAvailabilityCheck,
+            incoming: archived.ao3Unavailable, incomingCheck: archived.lastAvailabilityCheck
+        )
         work.isQueuedForLater = work.isQueuedForLater || archived.isQueuedForLater
 
         // Preservation is monotonic under merge: an archive may promote a work to
@@ -6873,6 +6876,30 @@ enum KudosBackupService {
         )
         work.lastAvailabilityCheck = newest(work.lastAvailabilityCheck, archived.lastAvailabilityCheck)
         return coverPinReconciled
+    }
+
+    /// T-684: the Last Copy flag follows the newer availability check, so a device that
+    /// saw a work come back clears the flag on every device. A plain OR re-set a flag
+    /// that a newer check had cleared. When only one side has a check, that side knows
+    /// more. Records from builds that flagged without stamping a check (neither side has
+    /// one) keep the old OR rule, so nothing those builds flagged is lost.
+    static func mergedAvailabilityFlag(
+        local: Bool, localCheck: Date?, incoming: Bool, incomingCheck: Date?, now: Date = Date()
+    ) -> Bool {
+        let localStamp = localCheck.map { KudosBackupContents.clampedArchiveDate($0, now: now) }
+        let incomingStamp = incomingCheck.map { KudosBackupContents.clampedArchiveDate($0, now: now) }
+        switch (localStamp, incomingStamp) {
+        case let (localDate?, incomingDate?):
+            if localDate > incomingDate { return local }
+            if incomingDate > localDate { return incoming }
+            return local || incoming
+        case (.some, nil):
+            return local
+        case (nil, .some):
+            return incoming
+        case (nil, nil):
+            return local || incoming
+        }
     }
 
     private static func applyArchivedProgress(

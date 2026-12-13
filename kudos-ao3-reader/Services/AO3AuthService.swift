@@ -1303,6 +1303,12 @@ final class AO3AuthWindows {
         windows.append(Window(auth: auth))
     }
 
+    /// Any window's signed-in service, so a background check can see a restricted
+    /// work the way the user does. `nil` when no window is signed in.
+    func anySignedIn() -> AO3AuthService? {
+        windows.lazy.compactMap(\.auth).first { $0.isLoggedIn }
+    }
+
     func signedInWindows(besides auth: AO3AuthService) -> [AO3AuthService] {
         windows.compactMap { window in
             guard let other = window.auth, other !== auth, other.isLoggedIn else { return nil }

@@ -763,11 +763,12 @@ enum ReadingQueueService {
         origin: ReadingQueueMembershipOrigin? = nil,
         importSource: WorkImportSource? = nil,
         in context: ModelContext,
-        downloadEPUB: ((Int) async throws -> URL)? = nil
+        downloadEPUB: ((Int) async throws -> URL)? = nil,
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil
     ) async throws -> SavedWork {
         try await addToSavedForLater(
             summary, state: state, origin: origin, importSource: importSource, in: context,
-            downloadEPUB: downloadEPUB, using: nil
+            downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata, using: nil
         )
     }
 
@@ -778,6 +779,7 @@ enum ReadingQueueService {
         importSource: WorkImportSource? = nil,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)?,
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
         using batch: RemoteSaveForLaterBatch?
     ) async throws -> SavedWork {
         let saved: SavedWork
@@ -823,7 +825,7 @@ enum ReadingQueueService {
             _ = add(saved, to: queue, state: state, origin: origin, in: context)
             try context.save()
         }
-        try await preserve(saved, in: context, downloadEPUB: downloadEPUB)
+        try await preserve(saved, in: context, downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata)
         return saved
     }
 
@@ -902,6 +904,11 @@ enum ReadingQueueService {
             work.epubPreservationStatus = .preserved
             work.preservedAt = Date()
             work.lastAvailabilityCheck = Date()
+            // A download that succeeded proves the work is on AO3.
+            if work.ao3Unavailable {
+                work.ao3Unavailable = false
+                work.markModified()
+            }
             await AO3EPUBChapterWordCounter.populate(for: work, force: true)
             try context.save()
             guard work.modelContext != nil, allowsWork(work) else { return .preserved }
@@ -925,6 +932,12 @@ enum ReadingQueueService {
                 await WorkAvailability.confirm(work, in: context, fetchMetadata: fetchMetadata)
             }
             guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
+            if Task.isCancelled {
+                // Same state the cancellation branch above leaves.
+                work.epubPreservationStatus = .queued
+                try context.save()
+                throw CancellationError()
+            }
             work.epubPreservationStatus = .failed
             switch verdict {
             case .deleted:
@@ -935,6 +948,8 @@ enum ReadingQueueService {
                 Log.library.notice(
                     "AO3 served no EPUB for \(work.id.uuidString, privacy: .public), whose page loads; keeping it available"
                 )
+                // An earlier 404 read as "deleted" marked the metadata failed; the page loads.
+                if work.metadataSyncStatus == .failed { work.metadataSyncStatus = .incomplete }
                 try context.save()
                 return .downloadUnavailable
             case .inconclusive, .unchecked:

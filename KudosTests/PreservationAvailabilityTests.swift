@@ -250,4 +250,53 @@ struct PreservationAvailabilityTests {
         #expect(result.summaryParts(verb: "preserved") == ["1 not downloadable from AO3"])
         #expect(pageFetches.count == 1)
     }
+
+    // MARK: Phone-build review round 1 (added unrun)
+
+    @Test func syncKeepsTheNewerAvailabilityCheck() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let older = now.addingTimeInterval(-3600)
+        // A newer "present" check on this device clears a flag an older device set.
+        #expect(!KudosBackupService.mergedAvailabilityFlag(
+            local: false, localCheck: now, incoming: true, incomingCheck: older, now: now
+        ))
+        // A newer "deleted" check from another device sets it.
+        #expect(KudosBackupService.mergedAvailabilityFlag(
+            local: false, localCheck: older, incoming: true, incomingCheck: now, now: now
+        ))
+        // Only one side has a check: that side wins.
+        #expect(!KudosBackupService.mergedAvailabilityFlag(
+            local: true, localCheck: nil, incoming: false, incomingCheck: older, now: now
+        ))
+        // Old builds flagged without stamping: keep the old OR rule.
+        #expect(KudosBackupService.mergedAvailabilityFlag(
+            local: false, localCheck: nil, incoming: true, incomingCheck: nil, now: now
+        ))
+    }
+
+    @Test func aFutureCheckStampIsNotARecentCheck() {
+        let work = SavedWork(title: "Clock", author: "Writer", sourceURL: "https://archiveofourown.org/works/68499")
+        let now = Date()
+        work.lastAvailabilityCheck = now.addingTimeInterval(3600)
+        #expect(!WorkAvailability.wasRecentlyConfirmedPresent(work, now: now))
+        work.lastAvailabilityCheck = now.addingTimeInterval(-60)
+        #expect(WorkAvailability.wasRecentlyConfirmedPresent(work, now: now))
+    }
+
+    @Test func aSuccessfulDownloadClearsTheLastCopyFlag() async throws {
+        let context = try makeContext()
+        let work = queuedWork(68_498, in: context)
+        fullyPopulated(work)
+        work.ao3Unavailable = true
+        let temp = try copySampleEPUB()
+
+        let outcome = try await ReadingQueueService.preserve(
+            work, in: context,
+            downloadEPUB: { _ in temp },
+            fetchMetadata: { _ in throw AO3Error.rateLimited(retryAfter: nil) }
+        )
+
+        #expect(outcome == .preserved)
+        #expect(!work.ao3Unavailable)
+    }
 }

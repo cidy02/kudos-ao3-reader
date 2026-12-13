@@ -197,6 +197,11 @@ extension PersistenceGateSuites {
             let origin = ReadingQueueMembershipOrigin(kind: .search, searchID: nil, label: "Scale")
             let queue = ReadingQueueService.ensureSavedForLaterQueue(in: context)
             var downloads: [Int] = []
+            // T-684: a download 404 now asks the work page before recording anything.
+            // Stubbed so the test never reaches AO3; inconclusive records nothing.
+            let offlinePageCheck: WorkAvailability.MetadataFetch = { _ in
+                throw AO3Error.rateLimited(retryAfter: nil)
+            }
             let download: (Int) async throws -> URL = { id in
                 downloads.append(id)
                 if id == 4701 {
@@ -207,12 +212,15 @@ extension PersistenceGateSuites {
                 throw AO3Error.notFound
             }
             if batched {
-                let error = await bulkSaveForLaterRemote(summaries, origin: origin, in: context, downloadEPUB: download)
+                let error = await bulkSaveForLaterRemote(
+                    summaries, origin: origin, in: context, downloadEPUB: download, fetchMetadata: offlinePageCheck
+                )
                 #expect(error == nil)
             } else {
                 for summary in summaries {
                     _ = try await ReadingQueueService.addToSavedForLater(
-                        summary, state: .new, origin: origin, in: context, downloadEPUB: download
+                        summary, state: .new, origin: origin, in: context, downloadEPUB: download,
+                        fetchMetadata: offlinePageCheck
                     )
                 }
             }

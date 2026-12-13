@@ -233,12 +233,18 @@ extension PersistenceGateSuites {
             })
             var downloadRequests = 0
             let started = ContinuousClock.now
-            let error = await bulkSaveForLaterRemote(summaries, in: context) { _ in
-                downloadRequests += 1
-                // A failed stub download retains the queued record and bypasses
-                // preserve's subsequent live AO3 metadata refresh.
-                throw AO3Error.notFound
-            }
+            // T-684: a download 404 now asks the work page before recording anything.
+            // Stubbed so the benchmark never reaches AO3; inconclusive records nothing.
+            let error = await bulkSaveForLaterRemote(
+                summaries, in: context,
+                downloadEPUB: { _ in
+                    downloadRequests += 1
+                    // A failed stub download retains the queued record and bypasses
+                    // preserve's subsequent live AO3 metadata refresh.
+                    throw AO3Error.notFound
+                },
+                fetchMetadata: { _ in throw AO3Error.rateLimited(retryAfter: nil) }
+            )
             let seconds = benchmarkSeconds(since: started)
             try #require(error == nil && downloadRequests == summaries.count)
             let inputIDs = Set(summaries.map(\.id))

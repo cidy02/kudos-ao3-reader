@@ -21,8 +21,15 @@ enum WorkAvailability {
     /// `ReadingQueueService.preserve` uses for its EPUB download.
     typealias MetadataFetch = @Sendable (Int) async throws -> AO3WorkMetadata
 
+    /// Signed in, the check goes through the user's session: a restricted work
+    /// login-walls (or 404s) an anonymous fetch, so an anonymous check could neither
+    /// clear its flag nor tell it apart from a deleted one. Signed out, it falls back to
+    /// the anonymous fetch the tag refresh already uses.
     private static let liveFetch: MetadataFetch = { workID in
-        try await AO3Client.shared.workMetadata(workID: workID)
+        if let auth = await MainActor.run(body: { AO3AuthWindows.shared.anySignedIn() }) {
+            return try await WorkMetadataRefresh.remoteMetadata(workID: workID, auth: auth)
+        }
+        return try await AO3Client.shared.workMetadata(workID: workID)
     }
 
     /// Checks the work and records the answer. Never throws: a work that could not be
@@ -87,6 +94,9 @@ enum WorkAvailability {
             guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             record(.present, on: work, in: context)
             return .present
+        } catch is CancellationError {
+            // A cancelled check proves nothing either way.
+            return .unchecked
         } catch AO3Error.notFound {
             guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             Log.library.info("AO3 no longer has work \(id, privacy: .private(mask: .hash)); marking the local copy as the last one")
@@ -110,7 +120,9 @@ enum WorkAvailability {
     /// True when this work's page was proven present within `recentCheckWindow`.
     static func wasRecentlyConfirmedPresent(_ work: SavedWork, now: Date = Date()) -> Bool {
         guard !work.ao3Unavailable, let checked = work.lastAvailabilityCheck else { return false }
-        return now.timeIntervalSince(checked) < recentCheckWindow
+        // A stamp from a fast clock (or another device's) is no recent check.
+        let age = now.timeIntervalSince(checked)
+        return age >= 0 && age < recentCheckWindow
     }
 
     enum Outcome {
