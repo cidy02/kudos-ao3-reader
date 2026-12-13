@@ -1,0 +1,42 @@
+{
+ "pages": [
+  {
+   "error": 0,
+   "blocks": [
+    {
+     "text": "She whispered the name and then she shouted it, and the harbour gave back both in turn, which nobody expected, least of all the gulls, who rose in one grey sheet and settled again on the far wall.",
+     "italic": [
+      "whispered",
+      "both"
+     ],
+     "bold": [
+      "shouted",
+      "both"
+     ],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "Faked styles come next: drawn bold and then slanted words to close a line that runs to the margin.",
+     "italic": [
+      "slanted words"
+     ],
+     "bold": [
+      "drawn bold"
+     ],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "The last paragraph keeps one phrase in italics across a wrapped line: the tide came in over the slipway while the two of them argued about lanterns and the long evening.",
+     "italic": [
+      "the tide came in over the slipway"
+     ],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    }
+   ]
+  }
+ ]
+}

@@ -3,8 +3,8 @@
 #
 #   Scripts/notarize-macos.sh
 #
-# arm64 only — this project does not support Intel Macs (Vendor/MuPDF.xcframework
-# has no x86_64 slice for macOS, and that's expected, not a bug).
+# arm64 only — this project does not support Intel Macs. (Vendor/PDFium.xcframework
+# does ship an x86_64 macOS slice, but the app is not built or tested for Intel.)
 #
 # Four real Apple steps, and they are NOT interchangeable or reorderable:
 #

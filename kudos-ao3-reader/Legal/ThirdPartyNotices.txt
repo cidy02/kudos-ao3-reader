@@ -1,10 +1,10 @@
 Kudos — Third-Party Notices
 ============================
 
-Kudos is free software released under the GNU General Public License v3.0
-(see LICENSE.txt in this same bundle location, or the repository's LICENSE
-file). Kudos is distributed with the following third-party Swift packages,
-each under its own license, reproduced below in full.
+Kudos is free software released under the GNU Affero General Public License
+v3.0 only (see LICENSE.txt in this same bundle location, or the repository's LICENSE
+file). Kudos is distributed with the following third-party Swift packages
+and vendored libraries, each under its own license, reproduced below in full.
 
 This file is checked in at kudos-ao3-reader/Legal/ThirdPartyNotices.txt and
 must be kept in sync with
@@ -535,51 +535,43 @@ fails the build if any pinned package identity has no entry here.
 
 ------------------------------------------------------------------------------
 
-MuPDF (vendored binary, not a Swift package)
+PDFium (vendored binary, not a Swift package)
 
-   https://mupdf.com — https://github.com/ArtifexSoftware/mupdf
-   Built from source by Scripts/build-mupdf.sh; see docs/PDF_ENGINE_MUPDF.md.
-   License: GNU Affero General Public License, version 3 or later (AGPL-3.0+)
+   https://pdfium.googlesource.com/pdfium/
+   Version: PDFium 161.0.8206.0, prebuilt by pdfium-binaries tag chromium/8206
+   (https://github.com/bblanchon/pdfium-binaries). Fetched and checksummed by
+   Scripts/fetch-pdfium.sh; see docs/PDF_ENGINE_PDFIUM.md.
+   License: BSD 3-Clause
 
-   Copyright (C) 2004-2025 Artifex Software, Inc.
+   Copyright 2014 The PDFium Authors
 
-   MuPDF is free software: you can redistribute it and/or modify it under the
-   terms of the GNU Affero General Public License as published by the Free
-   Software Foundation, either version 3 of the License, or (at your option)
-   any later version.
+   The full licence texts of PDFium and of every component built into it ship
+   inside the app, in PDFium.framework (LICENSE and the licenses/ folder).
+   The components and their licences are:
 
-   MuPDF is distributed in the hope that it will be useful, but WITHOUT ANY
-   WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
-   FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for
-   more details.
+     abseil (Apache-2.0), Anti-Grain Geometry 2.3 (BSD-style), dragonbox
+     (Apache-2.0 with LLVM exception, or Boost 1.0), fast_float (MIT),
+     FreeType (FreeType Project License), HarfBuzz (Old MIT), Highway
+     (Apache-2.0), ICU (Unicode License v3), Little CMS (MIT), libjpeg-turbo
+     (IJG and BSD 3-Clause), OpenJPEG (BSD 2-Clause), libpng (libpng
+     licence), LLVM libc (Apache-2.0 with LLVM exception), simdutf (MIT or
+     Apache-2.0), zlib (zlib licence).
 
-   You should have received a copy of the GNU Affero General Public License
-   along with MuPDF. If not, see <https://www.gnu.org/licenses/>.
+   Portions of this software are copyright (C) The FreeType Project
+   (https://freetype.org). All rights reserved.
 
-   WHAT THIS MEANS FOR KUDOS
-   -------------------------
-   Kudos is GPL-3.0. GPL-3 section 13 expressly permits combining GPL-3 work
-   with AGPL-3 work, so this combination is allowed — but the resulting
-   binary as a whole is governed by the AGPL's terms, including the
-   obligation to make the complete corresponding source available to anyone
-   who receives it. That source is this repository plus the unmodified MuPDF
-   revision the build script fetches.
+   This software is based in part on the work of the Independent JPEG Group.
 
-   MuPDF is not modified. It is built from an unmodified upstream checkout
-   with feature flags that only *omit* components (bundled CJK fonts, and the
-   XPS/SVG/HTML/EPUB/JavaScript/OCR handlers Kudos never uses).
-
-   Artifex also sells a commercial licence for projects that cannot accept
-   the AGPL. Kudos does not need it, being AGPL-compatible already.
+   pdfium-binaries build scripts: Copyright 2014-2025 Benoit Blanchon,
+   MIT License (text reproduced under ONNX Runtime in this file).
 
    WHY IT IS HERE
    --------------
-   PDF import needs paragraph structure, and Apple's PDFKit exposes a text
-   API rather than a layout one: it does not guarantee reading order and
-   returns unusable glyph geometry often enough to relocate prose silently.
-   MuPDF's structured text provides ordered paragraph blocks. Verified on a
-   171-page reference PDF: 493,826 non-whitespace characters, identical to
-   PDFKit's character-by-character count, but correctly ordered and grouped.
+   PDF import needs paragraph structure. PDFium gives each character with its
+   font, size, weight and position; Kudos's own clean-room code
+   (Reading/KudosPDFLayout.c, KudosPDFParagraphs.c, KudosPDFText.m) builds
+   lines, paragraphs, scene breaks and italic/bold runs from that. It replaced
+   MuPDF (AGPL-3.0) in December 2026.
 
 ------------------------------------------------------------------------------
 
@@ -626,6 +618,6 @@ MuPDF (vendored binary, not a Swift package)
    SOFTWARE.
 
 Kudos itself is copyright its contributors and licensed under the GNU
-General Public License v3.0 (see LICENSE.txt). Kudos is an unofficial,
+Affero General Public License v3.0 only (see LICENSE.txt). Kudos is an unofficial,
 personal project. It is not affiliated with or endorsed by the
 Organization for Transformative Works or Archive of Our Own.

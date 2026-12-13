@@ -88,7 +88,7 @@ A red run means the branch does not compile: this workflow doubles as the build
 gate, so a missing IPA is a real signal rather than a flake.
 
 To build one locally instead: `Scripts/build-unsigned-ipa.sh` (needs Xcode,
-plus `Scripts/build-mupdf.sh` and `Scripts/fetch-fluidaudio.sh` once).
+plus `Scripts/fetch-pdfium.sh` and `Scripts/fetch-fluidaudio.sh` once).
 
 ### Releases
 

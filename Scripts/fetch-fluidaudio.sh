@@ -2,7 +2,7 @@
 # Materialise Packages/FluidAudio — the patched FluidAudio the Core ML Kokoro
 # TTS engine builds against.
 #
-# `Packages/` is gitignored, exactly like `Vendor/` (MuPDF) and the sherpa-onnx
+# `Packages/` is gitignored, exactly like `Vendor/` (PDFium) and the sherpa-onnx
 # fetch: a 6.4 MB third-party source tree does not belong in this repo's
 # history, and a fork pinned by revision plus a reviewable patch is both
 # smaller and easier to re-apply when upstream moves.

@@ -60,7 +60,7 @@ on:
 # silently skipped. A per-SHA group has no such collision.
 #
 # The cost is real: runs go in parallel rather than in a queue, and each is
-# several minutes of a macOS runner. The MuPDF cache keeps that to the app build
+# several minutes of a macOS runner. The PDFium cache keeps that to the app build
 # alone after the first run. If the minutes matter more than per-commit
 # artifacts, move back to `${{ github.ref }}` with cancel-in-progress false and
 # accept that only the newest commit of a burst is built.
@@ -85,38 +85,21 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos || true
 
-      # Both prerequisites are gitignored: MuPDF is ~48 MB of built binaries and
-      # FluidAudio is a patched checkout of a pinned upstream revision. Cache the
-      # expensive one; the other is a clone plus a 106-line patch.
-      - name: Cache MuPDF xcframework
-        id: mupdf-cache
+      # Both prerequisites are gitignored: PDFium is a set of pinned prebuilt
+      # binaries (checksums in the script) and FluidAudio is a patched checkout of
+      # a pinned upstream revision. Cache PDFium so a run skips the download.
+      - name: Cache PDFium xcframework
+        id: pdfium-cache
         uses: actions/cache@v4
         with:
-          path: Vendor/MuPDF.xcframework
-          key: mupdf-${{ runner.os }}-${{ hashFiles('Scripts/build-mupdf.sh') }}-xcode26
+          path: |
+            Vendor/PDFium.xcframework
+            Vendor/PDFium
+          key: pdfium-${{ runner.os }}-${{ hashFiles('Scripts/fetch-pdfium.sh') }}
 
-      # build-mupdf.sh writes to build-mupdf/ and deliberately does not install
-      # anywhere — it is normally run by hand. The project links the framework
-      # from Vendor/, so the copy is this workflow's job.
-      - name: Build MuPDF
-        if: steps.mupdf-cache.outputs.cache-hit != 'true'
-        run: |
-          Scripts/build-mupdf.sh
-          mkdir -p Vendor
-          rm -rf Vendor/MuPDF.xcframework
-          cp -R build-mupdf/MuPDF.xcframework Vendor/
-
-      # Each slice's compiler output is redirected to its own log file, so a
-      # failure above prints nothing but an exit code. Surface the tail of every
-      # log — without this the only signal is "exit code 2".
-      - name: MuPDF build logs
-        if: failure()
-        run: |
-          for log in build-mupdf/*.log; do
-            [ -f "$log" ] || continue
-            echo "===== $log (last 80 lines) ====="
-            tail -80 "$log"
-          done
+      - name: Fetch PDFium
+        if: steps.pdfium-cache.outputs.cache-hit != 'true'
+        run: Scripts/fetch-pdfium.sh
 
       - name: Fetch FluidAudio
         run: Scripts/fetch-fluidaudio.sh
@@ -208,9 +191,9 @@ jobs:
         if: failure()
         run: |
           echo "This job failed. Which step went red decides where to look:"
-          echo "  Build MuPDF        - upstream drift, or a runner without the SDK."
-          echo "                       MUPDF_REF in Scripts/build-mupdf.sh pins the tag."
+          echo "  Fetch PDFium       - a download failed or a checksum changed upstream."
+          echo "                       Scripts/fetch-pdfium.sh pins the release and checksums."
           echo "  Build unsigned IPA - a real compile error in the diff, or a missing"
-          echo "                       Vendor/MuPDF.xcframework / Packages/FluidAudio."
+          echo "                       Vendor/PDFium.xcframework / Packages/FluidAudio."
           echo "  Publish to Releases- the app built fine and only publishing failed."
           echo "                       The artifact from this run is still usable."

@@ -1,83 +1,175 @@
+// Kudos original code, written from a behaviour specification (clean-room). Contains no otwarchive code.
+//
+// Counts words the way AO3 reports them after posting, per docs/clean-room/word-counter-spec.md.
+// Process record: docs/cleanroom/wordcounter-process-record.md.
+
 import Foundation
 import SwiftSoup
 
-/// AO3's own word count (OD3, E2), so the number a writer sees in the editor is
-/// the number AO3 prints once the chapter is posted.
-///
-/// otwarchive's `WordCounter` (`lib/word_counter.rb`, scripts from
-/// `config/config.yml:894`), as docs/WRITING_EDITOR_ARCHITECTURE.md §3.6 records:
-/// 1. text nodes only (tags, attributes and comments are not words);
-/// 2. `--` becomes `—`;
-/// 3. `'`, `’`, `‘` and `-` are removed, so "don't" and "well-known" are one word;
-/// 4. each Han, Hiragana, Katakana or Thai character is one word;
-/// 5. each other run of word characters is one word. Ruby's Unicode
-///    `[[:word:]]` is Alphabetic + marks + decimal digits + connector
-///    punctuation — checked against Ruby itself: Ⓐ and Ⅷ are word characters,
-///    ² and ① are not. The joiners ZWNJ and ZWJ are word characters too (Unicode's \w
-///    includes Join_Control): Ruby 3.4 scans "a\u{200C}b" with `[[:word:]]+` as one
-///    word, so Persian "نمی‌دانم" is one word on AO3. (`\w` without `(?u)` splits it,
-///    which is what an earlier check here measured.) Goldens from otwarchive's own
-///    WordCounter: `editor-core/test/golden/words.golden.json`.
-///
-/// Counted per text node, as AO3 does: `<b>foo</b>bar` is two words there too.
-/// O(n) in the HTML; callers with a whole chapter run it off the main thread.
 nonisolated enum AO3WordCounter {
-    struct Breakdown: Equatable, Sendable {
+    nonisolated struct Breakdown: Equatable, Sendable {
         let total: Int
         let scriptCharacters: Int
     }
 
+    /// Words in an HTML fragment: `measure(html).total`.
     static func count(_ html: String) -> Int {
         measure(html).total
     }
 
-    /// Single-pass word/character count alongside how many tokens came from
-    /// no-space scripts (`CHARACTER_COUNT_SCRIPTS`), so unit detection does not
-    /// have to re-walk the DOM.
+    /// Words in an HTML fragment. Only text nodes count, each on its own; tags, attributes,
+    /// comments and `script`/`style` data do not. If SwiftSoup can't parse the input, the raw
+    /// string is counted as plain text.
     static func measure(_ html: String) -> Breakdown {
-        guard !html.isEmpty else { return Breakdown(total: 0, scriptCharacters: 0) }
-        guard let document = try? SwiftSoup.parseBodyFragment(html),
-              let body = document.body()
-        else { return measureText(html) }
-        var total = 0
-        var scriptCharacters = 0
-        var pending: [Node] = [body]
-        while let node = pending.popLast() {
+        if html.isEmpty { return Breakdown(total: 0, scriptCharacters: 0) }
+        let document: Document
+        do {
+            document = try SwiftSoup.parseBodyFragment(html)
+        } catch {
+            return measureText(html)
+        }
+        var tally = Tally()
+        // Iterative walk, so a deeply nested chapter can't overflow the stack. Order doesn't
+        // matter: node counts are simply added.
+        var stack: [Node] = [document.body() ?? document]
+        while let node = stack.popLast() {
             if let text = node as? TextNode {
-                let measured = measureText(text.getWholeText())
-                total += measured.total
-                scriptCharacters += measured.scriptCharacters
-            } else if !(node is Comment) {
-                pending.append(contentsOf: node.getChildNodes())
+                tally.add(text.getWholeText())
+                continue
+            }
+            // DataNode (script/style contents) and Comment are not text and have no children.
+            for index in 0..<node.childNodeSize() {
+                stack.append(node.childNode(index))
             }
         }
-        return Breakdown(total: total, scriptCharacters: scriptCharacters)
+        return tally.breakdown
     }
 
-    /// Steps 2–5 over one text node's text.
+    /// Words in plain text: `measureText(text).total`.
     static func countText(_ text: String) -> Int {
         measureText(text).total
     }
 
+    /// Words in plain text.
+    ///
+    /// - `--` is a dash and separates words; any other `-` is dropped, as are `'`, `’` and `‘`,
+    ///   so "don't" and "well-known" are one word each.
+    /// - Each Han, Hiragana, Katakana or Thai character is a word on its own.
+    /// - Each maximal run of other word characters (Alphabetic, marks, decimal digits,
+    ///   connector punctuation, ZWNJ/ZWJ) is one word.
+    /// - Everything else separates words.
     static func measureText(_ text: String) -> Breakdown {
-        let normalized = text
-            .replacingOccurrences(of: "--", with: "—")
-            .replacingOccurrences(of: #"['’‘-]"#, with: "", options: .regularExpression)
-        let range = NSRange(normalized.startIndex..., in: normalized)
-        guard let wordPattern else { return Breakdown(total: 0, scriptCharacters: 0) }
-        let matches = wordPattern.matches(in: normalized, range: range)
-        let scriptCount = scriptPattern?.numberOfMatches(in: normalized, range: range) ?? 0
-        return Breakdown(total: matches.count, scriptCharacters: scriptCount)
+        var tally = Tally()
+        tally.add(text)
+        return tally.breakdown
     }
 
-    /// `CHARACTER_COUNT_SCRIPTS`: one word per character.
-    private static let scripts = #"\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}"#
+    // MARK: - Scanning
 
-    private static let scriptPattern = try? NSRegularExpression(pattern: "[\(scripts)]")
+    /// Running totals across one or more text nodes. Each `add` starts fresh, so a word never
+    /// continues from one text node into the next.
+    nonisolated private struct Tally {
+        var total = 0
+        var scriptCharacters = 0
 
-    /// AO3's `[scripts]|((?!scripts)[[:word:]])+`. A constant pattern, so it
-    /// either always compiles or never does; the fixtures would catch never.
-    private static let wordPattern = try? NSRegularExpression(
-        pattern: "[\(scripts)]|(?:(?![\(scripts)])[\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{Join_Control}])+"
-    )
+        var breakdown: Breakdown { Breakdown(total: total, scriptCharacters: scriptCharacters) }
+
+        mutating func add(_ text: String) {
+            var inWord = false
+            // An unpaired "-" was just seen. A second one makes "--", a dash (a separator).
+            // Anything else means the first was a lone hyphen, which is simply dropped.
+            var pendingHyphen = false
+
+            for scalar in text.unicodeScalars {
+                if scalar == "-" {
+                    if pendingHyphen {
+                        pendingHyphen = false
+                        inWord = false
+                    } else {
+                        pendingHyphen = true
+                    }
+                    continue
+                }
+                pendingHyphen = false
+
+                switch scalar {
+                case "'", "\u{2019}", "\u{2018}":
+                    continue  // dropped: joins its neighbours
+                default:
+                    break
+                }
+
+                if AO3WordCounter.isCountedScript(scalar) {
+                    total += 1
+                    scriptCharacters += 1
+                    inWord = false
+                } else if AO3WordCounter.isWordCharacter(scalar) {
+                    if !inWord {
+                        total += 1
+                        inWord = true
+                    }
+                } else {
+                    inWord = false
+                }
+            }
+        }
+    }
+
+    // MARK: - Character classes
+
+    /// Alphabetic, any mark (Mn, Mc, Me), decimal digit, connector punctuation, or a joiner.
+    private static func isWordCharacter(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        if value < 0x80 {
+            // ASCII fast path: letters, digits and "_".
+            return (value >= 0x61 && value <= 0x7A) || (value >= 0x41 && value <= 0x5A)
+                || (value >= 0x30 && value <= 0x39) || value == 0x5F
+        }
+        let properties = scalar.properties
+        if properties.isAlphabetic || properties.isJoinControl { return true }
+        switch properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Script is Han, Hiragana, Katakana or Thai.
+    private static func isCountedScript(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        if value < 0x0E01 { return false }
+        var low = 0
+        var high = countedScriptRanges.count - 1
+        while low <= high {
+            let mid = (low + high) / 2
+            let range = countedScriptRanges[mid]
+            if value < range.lowerBound {
+                high = mid - 1
+            } else if value > range.upperBound {
+                low = mid + 1
+            } else {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Code points whose Unicode Script property (Unicode 15.0.0) is Han, Hiragana, Katakana or
+    /// Thai, sorted. Generated by docs/cleanroom/wordcounter-tools/script_ranges.rb, which asks
+    /// Ruby's regex engine for `\p{Han}`, `\p{Hiragana}`, `\p{Katakana}` and `\p{Thai}`.
+    /// Characters with Script=Common or Inherited (such as "ー", "、" and U+3099) are not here.
+    private static let countedScriptRanges: [ClosedRange<UInt32>] = [
+        0xE01...0xE3A, 0xE40...0xE5B, 0x2E80...0x2E99, 0x2E9B...0x2EF3,
+        0x2F00...0x2FD5, 0x3005...0x3005, 0x3007...0x3007, 0x3021...0x3029,
+        0x3038...0x303B, 0x3041...0x3096, 0x309D...0x309F, 0x30A1...0x30FA,
+        0x30FD...0x30FF, 0x31F0...0x31FF, 0x32D0...0x32FE, 0x3300...0x3357,
+        0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFA6D, 0xFA70...0xFAD9,
+        0xFF66...0xFF6F, 0xFF71...0xFF9D, 0x16FE2...0x16FE3, 0x16FF0...0x16FF1,
+        0x1AFF0...0x1AFF3, 0x1AFF5...0x1AFFB, 0x1AFFD...0x1AFFE, 0x1B000...0x1B122,
+        0x1B132...0x1B132, 0x1B150...0x1B152, 0x1B155...0x1B155, 0x1B164...0x1B167,
+        0x1F200...0x1F200, 0x20000...0x2A6DF, 0x2A700...0x2B739, 0x2B740...0x2B81D,
+        0x2B820...0x2CEA1, 0x2CEB0...0x2EBE0, 0x2F800...0x2FA1D, 0x30000...0x3134A,
+        0x31350...0x323AF,
+    ]
 }

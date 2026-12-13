@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import Kudos
 
-/// Tests end-to-end preservation of italic and bold runs from MuPDF extraction through
+/// Tests end-to-end preservation of italic and bold runs from PDF text extraction through
 /// `PDFParagraphRepair`, `PlainTextWorkConverter`, and `HTMLWorkSanitizer`.
 struct PDFStyledTextTests {
     private enum FontStyle {
@@ -288,8 +288,8 @@ struct PDFStyledTextTests {
         let url = try makeStyledRulePDF()
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let styledPages = try #require(KudosMuPDF.styledParagraphsPerPage(forPDFAtPath: url.path))
-        let plainPages = try #require(KudosMuPDF.paragraphsPerPage(forPDFAtPath: url.path))
+        let styledPages = try #require(KudosPDFText.styledParagraphsPerPage(forPDFAtPath: url.path))
+        let plainPages = try #require(KudosPDFText.paragraphsPerPage(forPDFAtPath: url.path))
         #expect(styledPages.count == 1)
         #expect(styledPages[0].map(\.text) == plainPages[0])
 

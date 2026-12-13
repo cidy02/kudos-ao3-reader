@@ -14,16 +14,14 @@ if [ -z "$SIMULATOR_UDID" ]; then
     exit 64
 fi
 
-# Vendor/ is gitignored (~48 MB of built binaries), so a fresh clone or a new
-# git worktree has none — and without it the run dies four minutes in, at the
+# Vendor/ is gitignored (downloaded binaries), so a fresh clone or a new git
+# worktree has none — and without it the run dies four minutes in, at the
 # test build, with "There is no XCFramework found at ...", which reads like a
 # project misconfiguration rather than a missing prerequisite. Fail up front
 # with the command that fixes it instead.
-if [ ! -d "$ROOT/Vendor/MuPDF.xcframework" ]; then
-    echo "verify: missing Vendor/MuPDF.xcframework (gitignored — it is built, not cloned)." >&2
-    echo "        Build it once with:  Scripts/build-mupdf.sh" >&2
-    echo "        Or, if another worktree already has one, symlink it:" >&2
-    echo "        mkdir -p '$ROOT/Vendor' && ln -s /path/to/other/Vendor/MuPDF.xcframework '$ROOT/Vendor/'" >&2
+if [ ! -d "$ROOT/Vendor/PDFium.xcframework" ] || [ ! -d "$ROOT/Vendor/PDFium/include" ]; then
+    echo "verify: missing Vendor/PDFium.xcframework (gitignored — it is downloaded, not cloned)." >&2
+    echo "        Fetch it once with:  Scripts/fetch-pdfium.sh" >&2
     exit 1
 fi
 

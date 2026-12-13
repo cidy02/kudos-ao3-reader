@@ -47,10 +47,10 @@ artifacts/
 *.log
 scratch/
 tmp/
-# MuPDF build output (see Scripts/build-mupdf.sh) — ~190 MB, never committed.
-build-mupdf/
+# PDFium download/work folder (see Scripts/fetch-pdfium.sh), never committed.
+build-pdfium/
 
-# Vendored MuPDF binaries — build with Scripts/build-mupdf.sh (~48 MB).
+# Vendored PDFium binaries — fetch with Scripts/fetch-pdfium.sh.
 Vendor/
 
 # Local signing override (paid Apple Developer team ID). Copy

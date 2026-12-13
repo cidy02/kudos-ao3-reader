@@ -1,0 +1,140 @@
+// Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
+//
+// KudosPDFLayout: reads a PDF with PDFium and returns, page by page, a layout model that the paragraph rules in
+// KudosPDFParagraphs run over:
+//   - characters in the order the PDF's text stream gives them, each with its code point, a box, its size and
+//     its style (italic, bold, drawn bold);
+//   - lines (characters sharing a baseline in one run of reading order) and blocks (what a reader sees as one
+//     paragraph), both built here from geometry, never by reordering text;
+//   - vector drawings as boxes, marked when they are a plain rectangle or straight axis-aligned stroke.
+// Coordinates are points with the origin at the page's top left and y growing downward.
+//
+// Portable C11 with no Apple frameworks, so an Android build can call it through JNI. All PDFium calls are
+// serialized by an internal lock, because PDFium is not thread-safe.
+
+#ifndef KUDOS_PDF_LAYOUT_H
+#define KUDOS_PDF_LAYOUT_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    float x0;
+    float y0;
+    float x1;
+    float y1;
+} KPLRect;
+
+/// Error codes. KPL_OK is zero; everything else is a failure the caller can show.
+typedef enum {
+    KPL_OK = 0,
+    KPL_ERR_FILE = 1,      // file missing or unreadable
+    KPL_ERR_FORMAT = 2,    // not a PDF, or damaged beyond repair
+    KPL_ERR_PASSWORD = 3,  // needs a password
+    KPL_ERR_SECURITY = 4,  // unsupported encryption
+    KPL_ERR_PAGE = 5,      // a page could not be loaded (the page comes back empty)
+    KPL_ERR_MEMORY = 6,
+    KPL_ERR_ARGUMENT = 7,
+    KPL_ERR_UNKNOWN = 8
+} KPLError;
+
+/// Character flags.
+enum {
+    KPL_CHAR_ITALIC = 1u << 0,      // font is italic (descriptor flag, font name, or slanted by its matrix)
+    KPL_CHAR_BOLD = 1u << 1,        // font is bold (descriptor flag, weight, or font name)
+    KPL_CHAR_DRAWN_BOLD = 1u << 2,  // text faked bold by being filled and stroked
+    KPL_CHAR_GENERATED = 1u << 3,   // a space PDFium or this layer inserted between words; not in the PDF
+    KPL_CHAR_BOX_REPAIRED = 1u << 4 // the glyph's own box was degenerate; `box` was rebuilt from other data
+};
+
+typedef struct {
+    uint32_t code;    // Unicode scalar value (U+FFFD when the PDF gives none)
+    uint32_t flags;   // KPL_CHAR_*
+    KPLRect box;      // horizontal extent of the glyph, vertical extent of its font (not its ink)
+    float size;       // effective font size in points
+    float baseline;   // y of the baseline
+    int32_t font;     // index into KPLPage.fonts, or -1
+} KPLChar;
+
+typedef struct {
+    char *name;       // font name as the PDF gives it (UTF-8), may include a subset prefix
+    int pdfFlags;     // font descriptor flags (PDF 1.7, 5.7.1)
+    int weight;       // font weight, or -1 when unknown
+    int italic;       // classified italic
+    int bold;         // classified bold
+} KPLFont;
+
+typedef struct {
+    KPLRect box;
+    float baseline;
+    float size;          // typical (median) character size on the line
+    size_t firstChar;    // index into KPLPage.chars
+    size_t charCount;
+    int whitespaceOnly;  // every character is whitespace
+} KPLLine;
+
+typedef struct {
+    KPLRect box;
+    size_t firstLine;    // index into KPLPage.lines
+    size_t lineCount;
+} KPLBlock;
+
+typedef struct {
+    KPLRect box;
+    int isRectangle;     // an axis-aligned rectangle, or a single straight axis-aligned stroke
+} KPLVector;
+
+typedef struct {
+    KPLRect pageBox;     // (0, 0, width, height) after the page's crop box and rotation
+    KPLChar *chars;
+    size_t charCount;
+    KPLLine *lines;
+    size_t lineCount;
+    KPLBlock *blocks;
+    size_t blockCount;
+    KPLVector *vectors;
+    size_t vectorCount;
+    KPLFont *fonts;
+    size_t fontCount;
+    KPLError error;      // KPL_OK, or why this page is empty
+} KPLPage;
+
+typedef struct KPLDocument KPLDocument;
+
+/// Opens a PDF. On failure returns NULL and, when `error` is non-NULL, sets it.
+KPLDocument *kpl_document_open(const char *path, KPLError *error);
+
+/// Number of pages.
+size_t kpl_document_page_count(const KPLDocument *document);
+
+/// Reads one page. Always returns a page (never NULL unless out of memory); a page PDFium cannot read comes back
+/// empty with `error` set, so one bad page never fails the document. Free with kpl_page_free.
+KPLPage *kpl_document_load_page(KPLDocument *document, size_t pageIndex);
+
+/// The ratio of line pitch to font size that this document uses inside a paragraph, estimated from a sample of its
+/// pages. Line and block building uses it on pages that have too few lines to measure their own.
+float kpl_document_line_pitch(KPLDocument *document);
+
+void kpl_document_close(KPLDocument *document);
+void kpl_page_free(KPLPage *page);
+
+/// Builds `lines` and `blocks` for a page whose `chars`, `vectors` and `pageBox` are filled in. Called by
+/// kpl_document_load_page; exposed so tests can run it over made-up characters. `documentPitch` is the
+/// in-paragraph pitch ratio to fall back on (0 for "unknown"). Returns KPL_OK or KPL_ERR_MEMORY.
+KPLError kpl_build_layout(KPLPage *page, float documentPitch);
+
+/// Appends a character to a page that is being filled by hand (tests only). Returns KPL_OK or KPL_ERR_MEMORY.
+KPLError kpl_page_append_char(KPLPage *page, const KPLChar *ch);
+
+/// True for space, tab, CR, LF and no-break space.
+int kpl_is_whitespace(uint32_t code);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

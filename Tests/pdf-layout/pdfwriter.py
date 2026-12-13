@@ -1,0 +1,134 @@
+# Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
+"""A tiny PDF writer for the layout tests: base-14 fonts, two Type 3 fonts with odd glyph boxes, raw content streams.
+
+Every string these tests draw is invented example text."""
+
+BASE14 = {
+    "F1": "Times-Roman",
+    "F2": "Times-Italic",
+    "F3": "Times-Bold",
+    "F4": "Times-BoldItalic",
+    "F5": "Helvetica",
+}
+
+# Type 3 fonts cover these characters. Glyph names are the standard ones, so PDFium's Unicode mapping is exact;
+# a ToUnicode map is added as well.
+T3_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ .,"
+T3_NAMES = {" ": "space", ".": "period", ",": "comma"}
+
+
+def _glyph_name(ch):
+    return T3_NAMES.get(ch, ch)
+
+
+def _escape(text):
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def text(txt, x, y, font="F1", size=12, extra=""):
+    """One text object drawing `txt` with its baseline start at (x, y) in PDF user space (origin bottom left)."""
+    return f"BT /{font} {size} Tf {extra} {x} {y} Td ({_escape(txt)}) Tj ET\n"
+
+
+def runs(pieces, x, y, size=12):
+    """One text object drawing several (font, text) runs one after another on one baseline."""
+    body = " ".join(f"/{font} {size} Tf ({_escape(t)}) Tj" for font, t in pieces)
+    return f"BT {x} {y} Td {body} ET\n"
+
+
+def hline(x0, x1, y, width=1.0):
+    return f"{width} w {x0} {y} m {x1} {y} l S\n"
+
+
+def rect(x, y, w, h, fill=True):
+    return f"{x} {y} {w} {h} re {'f' if fill else 'S'}\n"
+
+
+def paragraph(lines, x, top, size=12, pitch=14, font="F1"):
+    """Draws `lines` with baselines `pitch` apart; returns (content, baseline of the last line)."""
+    out = []
+    y = top
+    for line in lines:
+        out.append(text(line, x, y, font, size))
+        y -= pitch
+    return "".join(out), y + pitch
+
+
+class Page:
+    def __init__(self, content, mediabox=(0, 0, 612, 792), rotate=None, cropbox=None, raw_contents=None):
+        self.content = content
+        self.mediabox = mediabox
+        self.rotate = rotate
+        self.cropbox = cropbox
+        self.raw_contents = raw_contents  # e.g. "99 0 R" for a reference to a missing object
+
+
+def _type3_font(add, glyph_d1):
+    """A Type 3 font whose every glyph has advance 500/1000 em and the d1 box `glyph_d1` (llx lly urx ury)."""
+    names = [_glyph_name(c) for c in T3_CHARS]
+    procs = {}
+    for name in names:
+        body = f"500 0 {glyph_d1}\nd1\n".encode("latin-1")
+        procs[name] = add(f"<< /Length {len(body)} >>\nstream\n".encode("latin-1") + body + b"\nendstream")
+    codes = list(range(32, 32 + len(T3_CHARS)))
+    differences = " ".join(f"{code} /{name}" for code, name in zip(codes, names))
+    cmap_lines = "\n".join(f"<{code:02X}> <{ord(ch):04X}>" for code, ch in zip(codes, T3_CHARS))
+    cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+            "/CMapName /KudosTest def /CMapType 2 def\n1 begincodespacerange <00> <FF> endcodespacerange\n"
+            f"{len(codes)} beginbfchar\n{cmap_lines}\nendbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end\n")
+    cmap_bytes = cmap.encode("latin-1")
+    to_unicode = add(f"<< /Length {len(cmap_bytes)} >>\nstream\n".encode("latin-1") + cmap_bytes + b"\nendstream")
+    charprocs = " ".join(f"/{name} {procs[name]} 0 R" for name in names)
+    widths = " ".join("500" for _ in codes)
+    return add(f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [0.001 0 0 0.001 0 0] "
+               f"/CharProcs << {charprocs} >> /Encoding << /Type /Encoding /Differences [{differences}] >> "
+               f"/FirstChar {codes[0]} /LastChar {codes[-1]} /Widths [{widths}] /ToUnicode {to_unicode} 0 R >>")
+
+
+def type3_encode(txt):
+    """Maps text to the Type 3 fonts' codes (32 + index in T3_CHARS)."""
+    return "".join(chr(32 + T3_CHARS.index(c)) for c in txt)
+
+
+def write_pdf(pages, path):
+    objs = []
+
+    def add(obj):
+        objs.append(obj)
+        return len(objs)
+
+    font_ids = {k: add(f"<< /Type /Font /Subtype /Type1 /BaseFont /{v} /Encoding /WinAnsiEncoding >>")
+                for k, v in BASE14.items()}
+    font_ids["Z"] = _type3_font(add, "0 0 0 0")          # every glyph box has zero size
+    font_ids["R"] = _type3_font(add, "450 -200 50 700")  # every glyph box has right < left
+    resources = "<< /Font << " + " ".join(f"/{k} {v} 0 R" for k, v in font_ids.items()) + " >> >>"
+    pages_index = len(objs) + 1 + 2 * len(pages)
+    kids = []
+    for page in pages:
+        body = page.content.encode("latin-1")
+        content_id = add(f"<< /Length {len(body)} >>\nstream\n".encode("latin-1") + body + b"\nendstream")
+        contents = page.raw_contents or f"{content_id} 0 R"
+        extra = ""
+        if page.rotate:
+            extra += f" /Rotate {page.rotate}"
+        if page.cropbox:
+            extra += " /CropBox [%s]" % " ".join(str(v) for v in page.cropbox)
+        mediabox = " ".join(str(v) for v in page.mediabox)
+        kids.append(add(f"<< /Type /Page /Parent {pages_index} 0 R /MediaBox [{mediabox}]{extra} "
+                        f"/Resources {resources} /Contents {contents} >>"))
+    add(f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {len(kids)} >>")
+    catalog = add(f"<< /Type /Catalog /Pages {pages_index} 0 R >>")
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = []
+    for index, obj in enumerate(objs):
+        offsets.append(len(out))
+        if isinstance(obj, str):
+            obj = obj.encode("latin-1")
+        out += f"{index + 1} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root {catalog} 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    with open(path, "wb") as handle:
+        handle.write(out)

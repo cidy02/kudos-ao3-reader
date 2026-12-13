@@ -129,7 +129,7 @@ nonisolated struct PDFStyledBlock: Equatable, Sendable {
 
 /// Cleans per-page PDF paragraph blocks before chapter assembly.
 ///
-/// MuPDF extracts one array of paragraph blocks per page, so a paragraph that wraps
+/// The PDF text layer (KudosPDFText) gives one array of paragraph blocks per page, so a paragraph that wraps
 /// across a page break — or changes spacing or italics mid-paragraph — arrives split
 /// into two blocks. Scene breaks that happen to land at a page edge were also caught
 /// by the running-header filter and deleted across the whole document.
@@ -280,7 +280,7 @@ nonisolated enum PDFParagraphRepair {
     // MARK: - Paragraph joining & separator normalisation
 
     /// Normalises scene-break blocks to `* * *` and joins a paragraph that a page break cut in two: only the first block
-    /// of a page joins the block before it. Within a page MuPDF's separate blocks are real paragraph gaps; joining there
+    /// of a page joins the block before it. Within a page the extractor's separate blocks are real paragraph gaps; joining there
     /// merged the author's own unpunctuated paragraphs ("…against Elsa's" / "She smiled…", 8 in the owner's PDF) and
     /// fixed one split in 3,476 blocks. Preserves page count for outline slicing.
     static func joinBrokenParagraphs(_ pages: [[String]]) -> [[String]] {

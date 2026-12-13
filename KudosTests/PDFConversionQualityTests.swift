@@ -59,7 +59,7 @@ struct PDFConversionQualityTests {
     }
 
     /// Ensures synthetic fixtures exceed `PDFWorkConverter`'s 200-character text-layer threshold
-    /// so tests exercise MuPDF rather than the Vision OCR fallback (LESSONS T3).
+    /// so tests exercise the PDF text layer rather than the Vision OCR fallback (LESSONS T3).
     private func drawFillerPage(in context: CGContext, box: inout CGRect) {
         context.beginPage(mediaBox: &box)
         context.setFillColor(gray: 0, alpha: 1)
@@ -368,7 +368,7 @@ struct PDFConversionQualityTests {
 }
 
 /// T-579e round 2: a page number printed on its own line right under the last line of a paragraph at the bottom of a
-/// page (14 pt below it, same left edge, inside the bottom margin band) lands in that paragraph's MuPDF block. It is page
+/// page (14 pt below it, same left edge, inside the bottom margin band) lands in that paragraph's text block. It is page
 /// chrome, not a verse line kept inside the paragraph (Sonnet's review: the first version drew the number far below
 /// the paragraph, in a block of its own, so it never tested this).
 struct PDFPageNumberLineTests {
@@ -396,7 +396,7 @@ struct PDFPageNumberLineTests {
         }
         context.closePDF()
 
-        let pages = try #require(KudosMuPDF.paragraphsPerPage(forPDFAtPath: url.path))
+        let pages = try #require(KudosPDFText.paragraphsPerPage(forPDFAtPath: url.path))
         let text = pages.flatMap { $0 }.joined(separator: "\n")
         #expect(text.contains("nobody spoke until the bridge."))
         #expect(!text.contains("bridge.\n1") && !text.contains("bridge.\n2"))

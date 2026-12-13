@@ -1,11 +1,11 @@
 # editor-core
 
 The shared JavaScript package behind Kudos's Rich Text mode (`docs/WRITING_EDITOR_ARCHITECTURE.md`, D5, E2).
-It turns an AO3 field's HTML into a ProseMirror document and back, with AO3's own cleaning rules ported exactly.
+It turns an AO3 field's HTML into a ProseMirror document and back, with AO3's cleaning reproduced exactly (Kudos's own clean-room code; see NOTICE).
 Parsing uses parse5 only, never a platform `DOMParser`, so Apple, Android and Node CI parse identically.
 
 **Part 2b (T-576a2) is the editor page and the JavaScript side of the bridge; see "The editor page" below.**
-**This is part 1 (T-576a).** Done: loading pipeline, AO3 cleaning port, tiers, schema, serializer (S1 to S16), loss report,
+**This is part 1 (T-576a).** Done: loading pipeline, AO3 cleaning, tiers, schema, serializer (S1 to S16), loss report,
 caret maps, golden harness, property tests, the 510,000-character fixture. Part 2 (T-576b): the paste cleaner (6.8), the
 AO3 word counter (3.6), the editor page and the JS side of the bridge (7.2), and the bundle for the apps. `npm run build`
 already bundles `src/index.ts` with esbuild, but nothing consumes it yet.
@@ -64,7 +64,7 @@ snapshot(loaded, doc, { head? }): { html, headOffset }      // the bridge's `sna
 activate(loaded, htmlOffsetUtf16): { pos, caretFound }      // the bridge's `activate` caret step (7.5)
 lint(html, variant): LossReport                             // the bridge's `lint`
 
-sanitizeValue(variant, html, { appUrl?, report? }): string  // HtmlCleaner#sanitize_value exactly; throws like Ruby does
+sanitizeValue(variant, html, { appUrl?, report? }): string  // same output as AO3's cleaning; throws where AO3 does
 schema, SCHEMA_VERSION                                      // ProseMirror schema (6.3 to 6.5)
 ```
 
@@ -87,14 +87,14 @@ schema, SCHEMA_VERSION                                      // ProseMirror schem
 
 ## How a load works (6.1)
 
-`sanitizeValue` (string in, string out, a port of `HtmlCleaner#sanitize_value`: strip, `fix_bad_characters`, ParagraphMaker,
-`Sanitize.clean` with the field's transformers, re-serialize with Nokogiri's HTML5 writer rules) then parse5 again with source
-locations, then `build.ts` makes the ProseMirror document. The port runs the same parse/serialize round trips AO3 does, because
-those round trips are observable (a one-off run of 6,000 further fuzz inputs, seed 9001, also matched Ruby in all three variants; that run is not committed).
+`sanitizeValue` (string in, string out, Kudos's clean-room reimplementation of AO3's field cleaning, matched to the goldens:
+strip, fix bad characters, add paragraphs, sanitize for the field, re-serialize with Nokogiri's HTML5 writer rules) then parse5 again with source
+locations, then `build.ts` makes the ProseMirror document. It runs the same parse/serialize round trips AO3 does, because
+those round trips are observable.
 
 Files: `html5.ts` (parse5 to a small DOM; Nokogiri-compatible serializer), `dom.ts` (libxml2-like sibling and text-merge
-rules), `paragraph-maker.ts`, `sanitize.ts` (Sanitize 6.1.0 and otwarchive's transformers), `addressable.ts` (the URI
-behaviour those transformers use), `clean.ts`, `schema.ts`, `build.ts`, `serialize.ts`, `sources.ts` (S16 and caret maps),
+rules), `paragraph-maker.ts`, `sanitize.ts` (Sanitize 6.1.0 behaviour and AO3's extra rules), `addressable.ts` (the URI
+behaviour those rules use), `clean.ts`, `schema.ts`, `build.ts`, `serialize.ts`, `sources.ts` (S16 and caret maps),
 `decode.ts` (character-reference walker), `load.ts`, `index.ts`.
 
 ## Departures from the spec, and why
@@ -110,7 +110,7 @@ See the "Departures" list in the part 1 report and the commit messages; the ones
 7. **Scope of the Preserved tier:** also orphan `li`, `dd`, `dt`, `summary`, and anything the schema has no home for (a block inside `p` or a heading keeps that whole container).
 8. **Locality (S16)** cuts slices only where a one-chunk-one-block alignment is verified by reloading the chunk; anything else falls back to canonical output for that block. A blank paragraph between blank lines is written from source only when both neighbours are too.
 9. **Caret mapping (7.5)** aligns decoded text characters (ignoring whitespace) between the original parse and the document, instead of carrying source ranges through the cleaner, because the cleaner re-parses its own output. It is exact for text outside Preserved atoms; whitespace-only positions snap to the nearest text. Documents containing `____spacer____` or lone surrogates get no caret map (offsets are not modelled across those edits).
-10. **Gumbo versus parse5.** Nokogiri parses with Gumbo; the port parses with parse5 (scripting disabled to match Gumbo's `noscript`). The corpus shows no difference in cleaned output. One known difference below the cleaner: Gumbo keeps `<![CDATA[..]]>` inside `<svg>` as a node, parse5 as text; the svg is removed with its contents either way.
+10. **Gumbo versus parse5.** Nokogiri parses with Gumbo; editor-core parses with parse5 (scripting disabled to match Gumbo's `noscript`). The corpus shows no difference in cleaned output. One known difference below the cleaner: Gumbo keeps `<![CDATA[..]]>` inside `<svg>` as a node, parse5 as text; the svg is removed with its contents either way.
 11. **IDNA** for non-ASCII embed hosts is approximated (`addressable.ts`); allow-list outcomes are unaffected.
 
 ## Known limits

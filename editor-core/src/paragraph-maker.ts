@@ -1,175 +1,218 @@
-// Derived from otwarchive (Organization for Transformative Works), GPL-2.0-or-later; see editor-core/NOTICE.
-// Port of otwarchive's lib/paragraph_maker.rb (452391b6), function for function, on the dom.ts tree.
+// Kudos original code, written from a behaviour specification (clean-room). Contains no otwarchive code.
+// Adding paragraphs to user HTML the way AO3 stores it (spec section B). Works on the small DOM of dom.ts.
 import { Kind, N } from './dom.ts';
-import { parseIn, toHtml } from './html5.ts';
-import { POSIX_SPACE, lstrip, rstrip } from './ruby.ts';
+import { childrenToHtml, parseIn } from './html5.ts';
+import { lstrip, rstrip } from './ruby.ts';
 
-const INLINE_INVALID_TAGS = ['button', 'input', 'label', 'map', 'select', 'textarea'];
-const BLOCK_INVALID_TAGS = ['fieldset', 'form'];
-/** Sanitize::Config::ARCHIVE[:remove_contents] */
+/** Elements that are dropped together with everything inside them. */
 export const REMOVE_CONTENTS = ['iframe', 'math', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'style', 'svg', 'xmp'];
 
-const TAG_NAMES_TO_SKIP = new Set([
-  'a', 'abbr', 'acronym', 'address', 'audio', 'dl', 'embed', 'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'img', 'ol',
-  'object', 'p', 'pre', 'source', 'summary', 'table', 'track', 'video', 'ul', ...INLINE_INVALID_TAGS, ...REMOVE_CONTENTS,
+const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+
+/** Rule 1: left exactly as they are, inside and out. */
+const UNTOUCHED = new Set([
+  'a', 'abbr', 'acronym', 'address', 'audio', 'dl', 'embed', 'figure', ...HEADINGS, 'hr', 'img', 'ol', 'object', 'p', 'pre',
+  'source', 'summary', 'table', 'track', 'video', 'ul', 'button', 'input', 'label', 'map', 'select', 'textarea', ...REMOVE_CONTENTS,
 ]);
-const TAG_NAMES_TO_WRAP = new Set([
+
+/** Rule 2: text next to these (as sibling or parent) loses its ASCII whitespace on that side. */
+const TRIM_NEXT_TO = new Set([
+  'audio', 'blockquote', 'br', 'center', 'details', 'dl', 'div', 'figure', 'figcaption', ...HEADINGS, 'hr', 'ol', 'p', 'pre',
+  'source', 'summary', 'table', 'track', 'ul', 'video', 'fieldset', 'form', ...REMOVE_CONTENTS,
+]);
+
+/** Rule 5: what a paragraph is made of. */
+const INLINE = new Set([
   'a', 'abbr', 'acronym', 'b', 'big', 'br', 'cite', 'code', 'del', 'dfn', 'em', 'i', 'img', 'ins', 'kbd', 'q', 'rp', 'rt', 'ruby',
-  's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'tt', 'u', 'var', ...INLINE_INVALID_TAGS,
-]);
-const TAG_NAMES_TO_UNWRAP = new Set([
-  'audio', 'details', 'dl', 'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'ol', 'p', 'pre', 'source', 'summary', 'table', 'track', 'ul', 'video',
-]);
-const TAG_NAMES_STRIP_WHITESPACE = new Set([
-  'audio', 'blockquote', 'br', 'center', 'details', 'dl', 'div', 'figure', 'figcaption', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'ol',
-  'p', 'pre', 'source', 'summary', 'table', 'track', 'ul', 'video', ...BLOCK_INVALID_TAGS, ...REMOVE_CONTENTS,
+  's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'tt', 'u', 'var', 'button', 'input', 'label', 'map', 'select', 'textarea',
 ]);
 
-/** What the loss report counts as "normalized": edits ParagraphMaker made that change bytes, not meaning. */
-export type PmStats = { stripped: number; splits: number; wraps: number; unwraps: number; emptyDeleted: number };
+/** Elements whose text the HTML parser keeps as text (a boundary marker written there stays literal text). */
+const TEXT_ONLY = new Set(['title']);
 
-function traverse(node: N, cb: (n: N) => void): void {
-  cb(node);
-  if (TAG_NAMES_TO_SKIP.has(node.name)) return;
-  for (const c of node.children()) traverse(c, cb);
+/** The marker element for a paragraph boundary. A `long` attribute marks the kind with an empty paragraph. */
+const MARK = 'split';
+
+/** Whitespace that goes with a newline. A no-break space is not part of it (the goldens keep it as text). */
+const NEWLINE_GROUP = new RegExp('[\\t-\\r \\u0085\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+', 'g');
+
+export type ParagraphResult = { html: string; changes: number };
+
+const isEl = (n: N | null, set: Set<string>): boolean => !!n && n.kind === Kind.Element && set.has(n.name);
+const isMark = (n: N): boolean => n.kind === Kind.Element && n.name === MARK;
+
+function marker(long: boolean): N {
+  const m = N.element(MARK);
+  if (long) m.attrs.push({ name: 'long', value: '' });
+  return m;
 }
 
-function inParagraph(node: N): boolean {
-  if (!node.parent) return false;
-  if (node.parent.name === 'p') return true;
-  return inParagraph(node.parent);
-}
+class Paragrapher {
+  changes = 0;
 
-function stripWhitespace(root: N, st: PmStats): void {
-  traverse(root, (node) => {
-    if (!node.isText) return;
-    const before = node.text;
-    const prevName = node.prev ? node.prev.name : node.parent?.name;
-    if (prevName !== undefined && TAG_NAMES_STRIP_WHITESPACE.has(prevName)) node.text = lstrip(node.text);
-    const nextName = node.next ? node.next.name : node.parent?.name;
-    if (nextName !== undefined && TAG_NAMES_STRIP_WHITESPACE.has(nextName)) node.text = rstrip(node.text);
-    if (node.text !== before) st.stripped++;
-    if (node.text === '') node.unlink();
-  });
-}
-
-const NEWLINE_SPLIT = new RegExp(`([${POSIX_SPACE}]*\\n[${POSIX_SPACE}]*)`);
-
-/** `node.add_previous_sibling("<html string>")`: parsed in the context of node's parent, inserted in order before node. */
-function addBeforeHtml(node: N, html: string): void {
-  const frag = parseIn(node.parent!.name, html);
-  for (const c of frag.children()) node.insertBefore(c);
-}
-
-function splitTextAtNewlines(root: N, st: PmStats): void {
-  traverse(root, (node) => {
-    if (!node.isText) return;
-    // Ruby: node.to_s is the escaped serialization, and each piece is re-parsed as HTML.
-    const pieces = toHtml(node).split(NEWLINE_SPLIT);
-    if (pieces.length <= 1) return;
-    for (const piece of pieces) {
-      if (piece === '') continue;
-      const newlines = piece.split('\n').length - 1;
-      if (newlines === 0) addBeforeHtml(node, piece);
-      else if (newlines === 1) addBeforeHtml(node, '<br>\n');
-      else if (newlines === 2) addBeforeHtml(node, '<split>');
-      else addBeforeHtml(node, '<split long>');
+  /** Rules 2, 3 and 4 on the children of `parent`, then on every element below that is not left alone. */
+  normalize(parent: N): void {
+    // Rule 2: trim text next to block-like elements. Uses the neighbours as they were before any trimming.
+    const texts = parent.children().filter((c) => c.kind === Kind.Text);
+    const parentTrims = isEl(parent, TRIM_NEXT_TO);
+    for (const t of texts) {
+      const before = t.text;
+      let s = before;
+      if (t.prev ? isEl(t.prev, TRIM_NEXT_TO) : parentTrims) s = lstrip(s);
+      if (t.next ? isEl(t.next, TRIM_NEXT_TO) : parentTrims) s = rstrip(s);
+      if (s !== before) {
+        this.changes++;
+        if (s === '') t.unlink(); else t.text = s;
+      }
     }
-    st.splits++;
-    node.unlink();
-  });
-}
-
-function replaceWithHtml(node: N, html: string): void {
-  const frag = parseIn(node.parent!.name, html);
-  for (const c of frag.children()) node.insertBefore(c);
-  node.unlink();
-}
-
-function mergeBrTags(root: N, st: PmStats): void {
-  traverse(root, (node) => {
-    if (!(node.name === 'br' && node.next?.name !== 'br' && node.prev?.name === 'br')) return;
-    let breakCount = 1;
-    while (node.prev && node.prev.name === 'br') { node.prev.unlink(); breakCount++; }
-    st.splits++;
-    replaceWithHtml(node, breakCount === 2 ? '<split>' : '<split long>');
-  });
-}
-
-function wrapAll(root: N, st: PmStats): void {
-  if (TAG_NAMES_TO_SKIP.has(root.name) || inParagraph(root) || root.name === 'p') return;
-  const chunks: { wrap: boolean; nodes: N[] }[] = [];
-  for (const node of root.children()) {
-    const wrap = node.isText || TAG_NAMES_TO_WRAP.has(node.name);
-    const last = chunks[chunks.length - 1];
-    if (last && last.wrap === wrap) last.nodes.push(node); else chunks.push({ wrap, nodes: [node] });
-  }
-  for (const { wrap, nodes } of chunks) {
-    if (wrap) {
-      const p = N.element('p');
-      nodes[0]!.insertBefore(p);
-      for (const n of nodes) p.appendChild(n);
-      st.wraps++;
-    } else {
-      for (const n of nodes) wrapAll(n, st);
+    // Rule 3: newlines in text.
+    for (const t of parent.children()) if (t.kind === Kind.Text) this.newlines(t);
+    // Rule 4: runs of adjacent <br>.
+    for (let c = parent.first; c; c = c.next) {
+      if (!isBr(c)) continue;
+      let end = c;
+      let count = 1;
+      while (end.next && isBr(end.next)) { end = end.next; count++; }
+      if (count >= 2) {
+        const m = marker(count >= 3);
+        c.insertBefore(m);
+        for (let x: N | null = c, stop = end.next; x && x !== stop;) { const nx: N | null = x.next; x.unlink(); x = nx; }
+        this.changes++;
+        c = m;
+      } else c = end;
+    }
+    for (const c of parent.children()) {
+      if (c.kind === Kind.Element && !UNTOUCHED.has(c.name) && !generated.has(c)) this.normalize(c);
     }
   }
-}
 
-function splitParent(node: N): void {
-  const parent = node.parent!;
-  if (!node.prev) { parent.insertBefore(node); return; }
-  if (!node.next) { parent.insertAfter(node); return; }
-  const np = N.element(parent.name, parent.ns);
-  for (const a of parent.attrs) np.setAttr(a.name, a.value);
-  parent.insertAfter(np);
-  while (node.next) np.appendChild(node.next);
-  parent.insertAfter(node);
-}
+  /** Replaces one text node by text, line breaks and boundary markers. */
+  private newlines(t: N): void {
+    const s = t.text;
+    if (!s.includes('\n')) return;
+    const parts: (string | 'br' | 'short' | 'long')[] = [];
+    let last = 0;
+    let changed = false;
+    for (const m of s.matchAll(NEWLINE_GROUP)) {
+      const nl = countNewlines(m[0]);
+      if (nl === 0) continue;
+      parts.push(s.slice(last, m.index));
+      parts.push(nl === 1 ? 'br' : nl === 2 ? 'short' : 'long');
+      last = m.index + m[0].length;
+      changed = true;
+      this.changes++;
+    }
+    if (!changed) return;
+    parts.push(s.slice(last));
+    const parent = t.parent!;
+    if (isEl(parent, TEXT_ONLY)) {
+      // The parser would read the markers back as text here.
+      t.text = parts.map((p) => (p === 'br' ? '<br>\n' : p === 'short' ? `<${MARK}>` : p === 'long' ? `<${MARK} long>` : p)).join('');
+      return;
+    }
+    const nodes: N[] = [];
+    for (const p of parts) {
+      if (p === 'br') { nodes.push(N.element('br'), N.text('\n')); }
+      else if (p === 'short' || p === 'long') { const m = marker(p === 'long'); generated.add(m); nodes.push(m); }
+      else if (p !== '') nodes.push(N.text(p));
+    }
+    for (const n of nodes) t.insertBefore(n);
+    t.unlink();
+  }
 
-function extractFromParagraph(node: N): void {
-  while (inParagraph(node)) splitParent(node);
-}
+  /** Rules 5 and 8 on the children of a container, then inside non-inline children. */
+  wrap(container: N): void {
+    let c = container.first;
+    while (c) {
+      const next: N | null = c.next;
+      if (c.kind === Kind.Element && c.name === 'p' && !c.first) { c.unlink(); this.changes++; c = next; continue; }
+      if (isInline(c)) {
+        const p = N.element('p');
+        c.insertBefore(p);
+        let x: N | null = c;
+        while (x && isInline(x)) { const nx: N | null = x.next; p.appendChild(x); x = nx; }
+        this.changes++;
+        c = x;
+        continue;
+      }
+      if (c.kind === Kind.Element && !UNTOUCHED.has(c.name) && !isMark(c)) this.wrap(c);
+      c = next;
+    }
+  }
 
-function unwrapAll(root: N, st: PmStats): void {
-  traverse(root, (node) => {
-    if (TAG_NAMES_TO_UNWRAP.has(node.name) && inParagraph(node)) { extractFromParagraph(node); st.unwraps++; }
-  });
-}
-
-function replaceSplits(root: N): void {
-  for (const node of root.descendants((n) => n.kind === Kind.Element && n.name === 'split')) {
-    extractFromParagraph(node);
-    replaceWithHtml(node, node.hasAttr('long') ? '\n<p>&nbsp;</p>\n' : '\n');
+  /** Rule 7: every boundary marker splits the paragraph around it, then becomes newlines. */
+  boundaries(root: N): void {
+    for (const m of root.descendants(isMark)) {
+      if (!isUnder(m, root)) continue; // inside a marker already replaced
+      // The paragraph that is split is the outermost one around the marker.
+      let p: N | null = null;
+      for (let x = m.parent; x && x !== root; x = x.parent) if (x.kind === Kind.Element && x.name === 'p') p = x;
+      if (p) splitUpTo(m, p);
+      const long = m.hasAttr('long');
+      m.insertBefore(N.text('\n'));
+      if (long) {
+        const e = N.element('p');
+        e.appendChild(N.text('\u00a0'));
+        m.insertBefore(e);
+        m.insertBefore(N.text('\n'));
+      }
+      m.unlink();
+    }
   }
 }
 
-function deleteEmptyParagraphs(root: N, st: PmStats): void {
-  traverse(root, (node) => {
-    if (node.name === 'p' && !node.first) { node.unlink(); st.emptyDeleted++; }
-  });
+const generated = new WeakSet<N>();
+
+const isBr = (n: N): boolean => n.kind === Kind.Element && n.name === 'br';
+const isInline = (n: N): boolean => n.kind === Kind.Text || (n.kind === Kind.Element && INLINE.has(n.name));
+
+function countNewlines(s: string): number {
+  let n = 0;
+  for (const ch of s) if (ch === '\n') n++;
+  return n;
 }
 
-export function process(root: N): PmStats {
-  const st: PmStats = { stripped: 0, splits: 0, wraps: 0, unwraps: 0, emptyDeleted: 0 };
-  stripWhitespace(root, st);
-  splitTextAtNewlines(root, st);
-  mergeBrTags(root, st);
-  wrapAll(root, st);
-  unwrapAll(root, st);
-  replaceSplits(root);
-  deleteEmptyParagraphs(root, st);
-  return st;
+function isUnder(n: N, root: N): boolean {
+  for (let x: N | null = n; x; x = x.parent) if (x === root) return true;
+  return false;
 }
 
-/** HtmlCleaner#add_paragraphs_to_text */
-export function addParagraphsToText(text: string, stats?: PmStats[]): string {
-  const doc = parseIn('body', `<myroot>${text}</myroot>`);
-  const myroot = doc.first;
-  if (!myroot) return '';
-  const st = process(myroot);
-  stats?.push(st);
-  let out = '';
-  for (let c = myroot.first; c; c = c.next) out += toHtml(c);
-  return out;
+function copyOf(e: N): N {
+  const c = N.element(e.name, e.ns);
+  for (const a of e.attrs) c.attrs.push({ name: a.name, value: a.value });
+  return c;
+}
+
+/**
+ * Moves `node` out of every ancestor up to and including `top`. At each level: a node that comes first goes before its
+ * parent, one that comes last goes after it, and one in the middle splits the parent in two (the second half is a copy).
+ * A parent left with nothing in it stays where it is.
+ */
+function splitUpTo(node: N, top: N): void {
+  for (;;) {
+    const parent = node.parent!;
+    if (!node.prev) parent.insertBefore(node);
+    else if (!node.next) parent.insertAfter(node);
+    else {
+      const copy = copyOf(parent);
+      while (node.next) copy.appendChild(node.next);
+      parent.insertAfter(copy);
+      parent.insertAfter(node);
+    }
+    if (parent === top) {
+      if (!top.first) top.unlink(); // rule 8: a paragraph left empty goes
+      return;
+    }
+  }
+}
+
+/** The paragraph stage: input HTML in, paragraphed HTML out, with the number of changes made. */
+export function makeParagraphs(html: string): ParagraphResult {
+  const frag = parseIn('body', `<myroot>${html}</myroot>`);
+  const root = frag.first && frag.first.kind === Kind.Element && frag.first.name === 'myroot' ? frag.first : frag;
+  const work = new Paragrapher();
+  work.normalize(root);
+  work.wrap(root);
+  work.boundaries(root);
+  return { html: childrenToHtml(root), changes: work.changes };
 }

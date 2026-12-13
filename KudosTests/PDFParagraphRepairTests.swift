@@ -17,7 +17,7 @@ struct PDFParagraphRepairTests {
         #expect(repaired[1] == ["A fresh paragraph began below."])
     }
 
-    /// Within a page, MuPDF's separate blocks are real paragraph gaps: in the owner's 171-page PDF, joining them merged
+    /// Within a page, the extractor's separate blocks are real paragraph gaps: in the owner's 171-page PDF, joining them merged
     /// 8 of the author's own unpunctuated paragraphs and repaired 1 split, so only page breaks join (T-579b).
     @Test func twoBlocksOnTheSamePageStayApartEvenWithoutPunctuation() {
         let pages = [[

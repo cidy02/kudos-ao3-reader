@@ -1,307 +1,432 @@
-// Derived from otwarchive (Organization for Transformative Works), GPL-2.0-or-later; see editor-core/NOTICE.
-// Port of Sanitize.clean (sanitize 6.1.0) as configured by otwarchive's sanitizer_config.rb, plus otwarchive's
-// transformers: details/open, relative image paths, UserClassSanitizer, EmbedSanitizer and MediaSanitizer (452391b6).
+// Kudos original code, written from a behaviour specification (clean-room). Contains no otwarchive code.
+//
+// The sanitizing stage (spec D). It reproduces the published behaviour of the Sanitize gem 6.1.0 (MIT) over an
+// HTML5 fragment: a top-down walk where each node passes through the custom transformers and then the element,
+// comment and doctype cleaners, with the allowlists and extra rules that the spec lists for each variant.
+
 import { Kind, N } from './dom.ts';
 import { childrenToHtml, parseIn } from './html5.ts';
+import { strip } from './ruby.ts';
+import { InvalidUriError, joinUrl, normalizeUrl, parseUrl } from './addressable.ts';
 import { REMOVE_CONTENTS } from './paragraph-maker.ts';
-import { RB_S, isBlank, strip } from './ruby.ts';
-import * as uri from './addressable.ts';
 
-/** What the sanitizer removed or changed; feeds the loss report (spec 6.9). */
-export type SanitizeReport = {
-  elements: Record<string, number>;
-  attributes: Record<string, number>;
-  normalized: number;
-};
+export type SanitizeReport = { elements: Record<string, number>; attributes: Record<string, number>; normalized: number };
 export const newReport = (): SanitizeReport => ({ elements: {}, attributes: {}, normalized: 0 });
-const bump = (r: Record<string, number>, k: string) => { r[k] = (r[k] ?? 0) + 1; };
-
 export type Variant = 'content' | 'notes' | 'summary';
 export type CleanOptions = { appUrl?: string; report?: SanitizeReport };
 export const DEFAULT_APP_URL = 'https://archiveofourown.org';
 
-type Protocols = Record<string, Record<string, (string | ':relative')[]>>;
+/** Raised where the cleaning cannot continue (spec D.4); the caller gets it unchanged. */
+export class SanitizerFailure extends Error {
+  constructor(message = 'sanitizer failure') {
+    super(message);
+    this.name = 'SanitizerFailure';
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Configuration (spec D.1, D.3, D.4)
+// ---------------------------------------------------------------------------------------------------------
+
+const RELATIVE = ':relative';
+
 type Config = {
   elements: Set<string>;
-  attributes: Record<string, string[]>; // key "all" is the global list
-  addAttributes: Record<string, Record<string, string>>;
-  protocols: Protocols;
-  removeContents?: Set<string>;
+  /** Allowed attributes per element, already merged with the attributes allowed on every element. */
+  attributes: Map<string, Set<string>>;
+  all: Set<string>;
+  protocols: Map<string, Map<string, Set<string>>>;
+  addAttributes: Map<string, [string, string][]>;
+  removeContents: Set<string>;
+  whitespace: Set<string>;
 };
 
-const ARCHIVE_ELEMENTS = 'a abbr acronym address b big blockquote br caption center cite code col colgroup details figcaption figure dd del dfn div dl dt em h1 h2 h3 h4 h5 h6 hr i img ins kbd li ol p pre q rp rt ruby s samp small span strike strong sub summary sup table tbody td tfoot th thead tr tt u ul var'.split(' ');
-const ARCHIVE: Config = {
-  elements: new Set(ARCHIVE_ELEMENTS),
-  attributes: {
+const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+
+const ELEMENTS = [
+  'a', 'abbr', 'acronym', 'address', 'b', 'big', 'blockquote', 'br', 'caption', 'center', 'cite', 'code', 'col',
+  'colgroup', 'dd', 'del', 'details', 'dfn', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', ...HEADINGS, 'hr', 'i',
+  'img', 'ins', 'kbd', 'li', 'ol', 'p', 'pre', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span', 'strike',
+  'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'tt', 'u', 'ul', 'var',
+];
+
+const ELEMENT_ATTRIBUTES: Record<string, string[]> = {
+  a: ['href', 'name'],
+  blockquote: ['cite'],
+  col: ['span', 'width'],
+  colgroup: ['span', 'width'],
+  details: ['open'],
+  hr: ['align', 'width'],
+  img: ['align', 'alt', 'border', 'height', 'src', 'width'],
+  ol: ['start', 'type'],
+  q: ['cite'],
+  table: ['border', 'summary', 'width'],
+  td: ['abbr', 'axis', 'colspan', 'height', 'rowspan', 'width'],
+  th: ['abbr', 'axis', 'colspan', 'height', 'rowspan', 'scope', 'width'],
+  ul: ['type'],
+};
+
+const MEDIA_ATTRIBUTES: Record<string, string[]> = {
+  audio: ['class', 'controls', 'crossorigin', 'dir', 'loop', 'muted', 'preload', 'src', 'title'],
+  video: ['class', 'controls', 'crossorigin', 'dir', 'height', 'loop', 'muted', 'playsinline', 'poster', 'preload', 'src', 'title', 'width'],
+  source: ['src', 'type'],
+  track: ['default', 'kind', 'label', 'src', 'srclang'],
+};
+
+const WEB = ['http', 'https'];
+const PROTOCOLS: Record<string, Record<string, string[]>> = {
+  a: { href: ['ftp', 'http', 'https', 'mailto', RELATIVE] },
+  blockquote: { cite: ['http', 'https', RELATIVE] },
+  q: { cite: ['http', 'https', RELATIVE] },
+  img: { src: WEB },
+};
+const MEDIA_PROTOCOLS: Record<string, Record<string, string[]>> = {
+  audio: { src: WEB },
+  video: { src: WEB, poster: WEB },
+  source: { src: WEB },
+  track: { src: WEB },
+};
+
+const WHITESPACE = [
+  'address', 'article', 'aside', 'blockquote', 'br', 'dd', 'div', 'dl', 'dt', 'footer', ...HEADINGS, 'header',
+  'hgroup', 'hr', 'li', 'nav', 'ol', 'p', 'pre', 'section', 'ul',
+];
+
+function makeConfig(c: {
+  elements: string[];
+  all?: string[];
+  attributes?: Record<string, string[]>;
+  protocols?: Record<string, Record<string, string[]>>;
+  add?: Record<string, [string, string][]>;
+  removeContents?: string[];
+  whitespace?: string[];
+}): Config {
+  const all = new Set(c.all ?? []);
+  const attributes = new Map<string, Set<string>>();
+  for (const [el, list] of Object.entries(c.attributes ?? {})) attributes.set(el, new Set([...list, ...all]));
+  const protocols = new Map<string, Map<string, Set<string>>>();
+  for (const [el, byAttr] of Object.entries(c.protocols ?? {})) {
+    protocols.set(el, new Map(Object.entries(byAttr).map(([a, list]) => [a, new Set(list)])));
+  }
+  return {
+    elements: new Set(c.elements),
+    attributes,
+    all,
+    protocols,
+    addAttributes: new Map(Object.entries(c.add ?? {})),
+    removeContents: new Set(c.removeContents ?? []),
+    whitespace: new Set(c.whitespace ?? []),
+  };
+}
+
+const MEDIA_ADD: Record<string, [string, string][]> = {
+  audio: [['controls', 'controls'], ['crossorigin', 'anonymous'], ['preload', 'metadata']],
+  video: [['controls', 'controls'], ['playsinline', 'playsinline'], ['crossorigin', 'anonymous'], ['preload', 'metadata']],
+};
+
+const CONFIGS: Record<Variant, Config> = {
+  content: makeConfig({
+    elements: [...ELEMENTS, 'audio', 'video', 'source', 'track'],
+    all: ['align', 'dir', 'lang', 'title', 'class'],
+    attributes: { ...ELEMENT_ATTRIBUTES, ...MEDIA_ATTRIBUTES },
+    protocols: { ...PROTOCOLS, ...MEDIA_PROTOCOLS },
+    add: { a: [['rel', 'nofollow']], ...MEDIA_ADD },
+    removeContents: REMOVE_CONTENTS,
+    whitespace: WHITESPACE,
+  }),
+  notes: makeConfig({
+    elements: ELEMENTS,
+    all: ['align', 'dir', 'lang', 'title', 'class'],
+    attributes: ELEMENT_ATTRIBUTES,
+    protocols: PROTOCOLS,
+    add: { a: [['rel', 'nofollow']] },
+    removeContents: REMOVE_CONTENTS,
+    whitespace: WHITESPACE,
+  }),
+  summary: makeConfig({
+    elements: ELEMENTS,
     all: ['align', 'dir', 'lang', 'title'],
-    a: ['href', 'name'], blockquote: ['cite'], col: ['span', 'width'], colgroup: ['span', 'width'], details: ['open'],
-    hr: ['align', 'width'], img: ['align', 'alt', 'border', 'height', 'src', 'width'], ol: ['start', 'type'], q: ['cite'],
-    table: ['border', 'summary', 'width'], td: ['abbr', 'axis', 'colspan', 'height', 'rowspan', 'width'],
-    th: ['abbr', 'axis', 'colspan', 'height', 'rowspan', 'scope', 'width'], ul: ['type'],
-  },
-  addAttributes: { a: { rel: 'nofollow' } },
-  protocols: {
-    a: { href: ['ftp', 'http', 'https', 'mailto', ':relative'] },
-    blockquote: { cite: ['http', 'https', ':relative'] },
-    img: { src: ['http', 'https'] },
-    q: { cite: ['http', 'https', ':relative'] },
-  },
+    attributes: ELEMENT_ATTRIBUTES,
+    protocols: PROTOCOLS,
+    add: { a: [['rel', 'nofollow']] },
+    removeContents: REMOVE_CONTENTS,
+    whitespace: WHITESPACE,
+  }),
 };
-const CSS_ALLOWED: Config = { ...ARCHIVE, attributes: { ...ARCHIVE.attributes, all: [...ARCHIVE.attributes.all!, 'class'] } };
 
-// Sanitize::Config::DEFAULT whitespace_elements (before and after are a single space)
-const WHITESPACE_ELEMENTS = new Set('address article aside blockquote br dd div dl dt footer h1 h2 h3 h4 h5 h6 header hgroup hr li nav ol p pre section ul'.split(' '));
+// Embedded players (D.3). Each source: its name, the start the normalized URL must have, and whether it may pass
+// player settings (flashvars).
+type EmbedSource = { name: string; starts: string[]; flashvars: boolean };
+const EMBED_SOURCES: EmbedSource[] = [
+  { name: '4shared', starts: ['4shared.com/web/embed'], flashvars: false },
+  { name: 'audio.com', starts: ['audio.com/embed/audio/'], flashvars: false },
+  { name: 'archive.org', starts: ['archive.org/embed/'], flashvars: false },
+  { name: 'bilibili', starts: ['bilibili.com/', 'player.bilibili.com/'], flashvars: false },
+  { name: 'criticalcommons', starts: ['criticalcommons.org/'], flashvars: true },
+  { name: 'podfic', starts: ['podfic.com/'], flashvars: true },
+  { name: 'soundcloud', starts: ['soundcloud.com/', 'w.soundcloud.com/'], flashvars: true },
+  { name: 'spotify', starts: ['spotify.com/', 'open.spotify.com/'], flashvars: true },
+  { name: 'vidders.net', starts: ['vidders.net/'], flashvars: true },
+  { name: 'viddertube', starts: ['viddertube.com/'], flashvars: false },
+  { name: 'vimeo', starts: ['vimeo.com/', 'player.vimeo.com/'], flashvars: false },
+  { name: 'youtube', starts: ['youtube.com/', 'youtube-nocookie.com/'], flashvars: false },
+];
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+const EMBED_MATCHERS = EMBED_SOURCES.map((s) => ({
+  source: s,
+  re: new RegExp(`(?:^|(?<=\\n))(?:${s.starts.map(escapeRe).join('|')})`),
+}));
 
-type Env = { node: N; name: string; isAllowlisted: boolean; allowlist: Set<N>; ctx: Ctx };
-type Transformer = (env: Env) => void | { allowlist: N[] };
-type Ctx = { appUrl: string; report: SanitizeReport | undefined };
+const IFRAME_CONFIG = makeConfig({
+  elements: ['iframe'],
+  attributes: { iframe: ['allow', 'allowfullscreen', 'frameborder', 'height', 'src', 'title', 'class', 'type', 'width'] },
+});
+const embedConfig = (flashvars: boolean) => makeConfig({
+  elements: ['embed'],
+  attributes: { embed: ['allowfullscreen', 'height', 'src', 'type', 'width', ...(flashvars ? ['wmode', 'flashvars'] : [])] },
+  add: {
+    embed: [
+      ['allowscriptaccess', 'never'],
+      ['allownetworking', 'internal'],
+      ...(flashvars ? [] : [['flashvars', '']] as [string, string][]),
+    ],
+  },
+});
+const EMBED_CONFIGS = { true: embedConfig(true), false: embedConfig(false) };
 
-const REGEX_UNSUITABLE_CHARS = new RegExp(
-  '[\\u0001-\\u0008\\u000b\\u000e-\\u001f\\u007f-\\u009f]+|[\\ufdd0-\\ufdef\\ufffe\\uffff]+|' +
-  '(?:[\\u{1fffe}\\u{1ffff}\\u{2fffe}\\u{2ffff}\\u{3fffe}\\u{3ffff}\\u{4fffe}\\u{4ffff}\\u{5fffe}\\u{5ffff}\\u{6fffe}\\u{6ffff}\\u{7fffe}\\u{7ffff}\\u{8fffe}\\u{8ffff}\\u{9fffe}\\u{9ffff}\\u{afffe}\\u{affff}\\u{bfffe}\\u{bffff}\\u{cfffe}\\u{cffff}\\u{dfffe}\\u{dffff}\\u{efffe}\\u{effff}\\u{ffffe}\\u{fffff}\\u{10fffe}\\u{10ffff}])+', 'gu');
+/** The source an embed URL comes from, or null (D.3). */
+function embedSource(url: string): EmbedSource | null {
+  const bare = url.replace(/(?:^|(?<=\n))(?:https?:)?\/\/(?:www\.)?/i, '');
+  let normalized: string;
+  try {
+    normalized = normalizeUrl(bare);
+  } catch (e) {
+    if (e instanceof InvalidUriError) return null;
+    throw e;
+  }
+  for (const m of EMBED_MATCHERS) if (m.re.test(normalized)) return m.source;
+  return null;
+}
 
-const REGEX_PROTOCOL = new RegExp(`^${RB_S}*([^/#]*?)(?::|&#0*58|&#x0*3a)`, 'i');
+// ---------------------------------------------------------------------------------------------------------
+// The walk and the cleaners
+// ---------------------------------------------------------------------------------------------------------
 
-function cleanElementFor(cfg: Config): Transformer {
-  const attrs = new Map<string, Set<string>>();
-  const all = cfg.attributes.all ? new Set(cfg.attributes.all) : undefined;
-  for (const [el, list] of Object.entries(cfg.attributes)) if (el !== 'all') attrs.set(el, new Set([...list, ...(all ?? [])]));
-  const removeContents = cfg.removeContents ?? new Set(REMOVE_CONTENTS);
-  return (env) => {
-    const node = env.node;
-    if (node.kind !== Kind.Element || env.isAllowlisted) return;
-    const name = env.name;
-    const rep = env.ctx.report;
-    if (!cfg.elements.has(name) && node.parent) {
-      if (WHITESPACE_ELEMENTS.has(name)) {
+// Sanitize's REGEX_PROTOCOL: Ruby's \s is ASCII whitespace.
+const PROTOCOL = /^[ \t\r\n\f\v]*([^/#]*?)(?::|&#0*58|&#x0*3a)/i;
+const UNSAFE_ESCAPES: Record<string, string> = { ' ': '%20', '"': '%22' };
+
+type Env = { node: N; name: string; allowlisted: boolean };
+type Transformer = (env: Env) => void;
+
+const bump = (counts: Record<string, number>, key: string) => {
+  counts[key] = (counts[key] ?? 0) + 1;
+};
+
+class Sanitizer {
+  readonly allowlist = new Set<N>();
+  private readonly config: Config;
+  private readonly transformers: Transformer[];
+  private readonly report: SanitizeReport | undefined;
+
+  constructor(config: Config, transformers: Transformer[], report: SanitizeReport | undefined) {
+    this.config = config;
+    this.transformers = transformers;
+    this.report = report;
+  }
+
+  run(root: N): void {
+    this.traverse(root);
+  }
+
+  private traverse(node: N): void {
+    this.transform(node);
+    let child = node.first;
+    while (child) {
+      const prev = child.prev;
+      this.traverse(child);
+      if (child.parent === node) child = child.next;
+      else child = prev ? prev.next : node.first;
+    }
+  }
+
+  private transform(node: N): void {
+    for (const t of this.transformers) {
+      t({ node, name: node.name.toLowerCase(), allowlisted: this.allowlist.has(node) });
+    }
+    this.cleanElement({ node, name: node.name.toLowerCase(), allowlisted: this.allowlist.has(node) });
+    if ((node.kind === Kind.Comment || node.kind === Kind.Doctype) && node.parent) {
+      if (node.kind === Kind.Comment) this.countElement('#comment');
+      node.unlink();
+    }
+  }
+
+  private countElement(name: string): void {
+    if (this.report) bump(this.report.elements, name);
+  }
+
+  private removeAttribute(node: N, name: string): void {
+    node.removeAttr(name);
+    if (this.report) bump(this.report.attributes, name);
+  }
+
+  private cleanElement(env: Env): void {
+    const { node, name } = env;
+    if (node.kind !== Kind.Element || env.allowlisted) return;
+    const c = this.config;
+    if (!c.elements.has(name)) {
+      if (!node.parent) return;
+      if (c.whitespace.has(name)) {
         node.insertBefore(N.text(' '));
         if (node.first) node.insertAfter(N.text(' '));
       }
-      if (node.first && !removeContents.has(name)) for (const c of node.children()) node.insertBefore(c);
-      if (rep) bump(rep.elements, name);
+      if (node.first && !c.removeContents.has(name)) {
+        for (const kid of node.children()) node.insertBefore(kid);
+      }
       node.unlink();
+      this.countElement(name);
       return;
     }
-    const allow = attrs.get(name) ?? all;
-    if (!allow) {
-      for (const a of node.attrs) if (rep) bump(rep.attributes, a.name);
-      node.attrs = [];
-    } else {
-      for (const attr of [...node.attrs]) {
-        const an = attr.name.toLowerCase();
-        const drop = () => { node.attrs = node.attrs.filter((x) => x !== attr); if (rep) bump(rep.attributes, an); };
-        if (!allow.has(an)) { drop(); continue; }
-        const pr = cfg.protocols[name]?.[an];
-        if (pr) {
-          const m = REGEX_PROTOCOL.exec(attr.value);
-          if (m) { if (!pr.includes(m[1]!.toLowerCase())) { drop(); continue; } }
-          else if (!pr.includes(':relative')) { drop(); continue; }
-          attr.value = strip(attr.value);
+    const allowed = c.attributes.get(name) ?? c.all;
+    const protocols = c.protocols.get(name);
+    for (const attr of [...node.attrs]) {
+      const attrName = attr.name.toLowerCase();
+      if (!allowed.has(attrName)) {
+        this.removeAttribute(node, attr.name);
+        continue;
+      }
+      const list = protocols?.get(attrName);
+      if (list) {
+        const m = PROTOCOL.exec(attr.value);
+        if (m ? !list.has(m[1].toLowerCase()) : !list.has(RELATIVE)) {
+          this.removeAttribute(node, attr.name);
+          continue;
         }
-        if (an === 'action' || an === 'href' || an === 'src' || (name === 'a' && an === 'name')) {
-          attr.value = attr.value.replace(/[ "]/g, (c) => (c === ' ' ? '%20' : '%22'));
-        }
+        attr.value = strip(attr.value);
+      }
+      if (attrName === 'action' || attrName === 'href' || attrName === 'src' || (name === 'a' && attrName === 'name')) {
+        attr.value = attr.value.replace(/[ "]/g, (ch) => UNSAFE_ESCAPES[ch]);
       }
     }
-    const add = cfg.addAttributes[name];
-    if (add) for (const [k, v] of Object.entries(add)) node.setAttr(k, v);
-    if (name === 'iframe') for (const c of node.children()) c.unlink();
-    else if (name === 'noscript') node.unlink();
+    for (const [key, value] of c.addAttributes.get(name) ?? []) node.setAttr(key, value);
+    if (name === 'iframe') {
+      for (const kid of node.children()) kid.unlink();
+    } else if (name === 'noscript') {
+      node.unlink();
+    }
+  }
+}
+
+/** Sanitize.node! on one subtree with its own configuration (used for embedded players). */
+function cleanSubtree(node: N, config: Config, report: SanitizeReport | undefined): void {
+  new Sanitizer(config, [], report).run(node);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Custom transformers (D.2, D.3, D.4)
+// ---------------------------------------------------------------------------------------------------------
+
+const CLASS_TOKEN = /^[A-Za-z][A-Za-z0-9_-]+$/;
+
+function classTransformer(report: SanitizeReport | undefined): Transformer {
+  return ({ node }) => {
+    if (node.kind !== Kind.Element) return;
+    const value = node.attr('class');
+    if (value === undefined || /^[\s\u0085]*$/.test(value)) return;
+    const tokens = value.split(/[ \t\n\v\f\r\0]+/).filter((t) => t !== '');
+    const kept = tokens.filter((t) => CLASS_TOKEN.test(t));
+    node.setAttr('class', kept.join(' '));
+    if (kept.length < tokens.length && report) bump(report.attributes, 'class');
   };
 }
 
-const cleanComment: Transformer = (env) => {
-  if (env.node.kind === Kind.Comment && !env.isAllowlisted) { if (env.ctx.report) bump(env.ctx.report.elements, '#comment'); env.node.unlink(); }
+const detailsTransformer: Transformer = ({ node, name }) => {
+  if (node.kind === Kind.Element && name === 'details' && node.hasAttr('open')) node.setAttr('open', 'open');
 };
-const cleanDoctype: Transformer = (env) => { if (!env.isAllowlisted && env.node.kind === Kind.Doctype) env.node.unlink(); };
 
-function traverse(node: N, cb: (n: N) => void): void {
-  cb(node);
-  let child = node.first;
-  while (child) {
-    const prev = child.prev;
-    traverse(child, cb);
-    if (child.parent === node) child = child.next;
-    else child = prev ? prev.next : node.first;
-  }
-}
-
-/** Sanitize#node!: run the transformers over node and its descendants, parents first. */
-function sanitizeNode(node: N, transformers: Transformer[], ctx: Ctx): void {
-  const allowlist = new Set<N>();
-  traverse(node, (n) => {
-    for (const t of transformers) {
-      const res = t({ node: n, name: n.name.toLowerCase(), isAllowlisted: allowlist.has(n), allowlist, ctx });
-      if (res) for (const a of res.allowlist) allowlist.add(a);
+function imageTransformer(appUrl: string, report: SanitizeReport | undefined): Transformer {
+  return ({ node, name }) => {
+    if (node.kind !== Kind.Element || name !== 'img') return;
+    const src = node.attr('src');
+    if (src === undefined) return;
+    let joined: string;
+    try {
+      joined = joinUrl(appUrl, src);
+    } catch (e) {
+      if (e instanceof InvalidUriError) return;
+      throw e;
     }
-  });
-}
-
-const baseTransformers = (cfg: Config): Transformer[] => [cleanElementFor(cfg), cleanComment, cleanDoctype];
-
-// ---- otwarchive transformers ------------------------------------------------------------------------------
-
-const openAttribute: Transformer = (env) => {
-  if (env.name === 'details' && env.node.hasAttr('open')) env.node.setAttr('open', 'open');
-};
-
-const relativeImagePath: Transformer = (env) => {
-  const n = env.node;
-  if (!(env.name === 'img' && n.kind === Kind.Element)) return;
-  const src = n.attr('src');
-  if (src === undefined) return;
-  try {
-    const abs = uri.uriJoin(env.ctx.appUrl, src);
-    if (abs !== src && env.ctx.report) env.ctx.report.normalized++;
-    n.setAttr('src', abs);
-  } catch (e) { if (!(e instanceof uri.UriError)) throw e; }
-};
-
-const userClass: Transformer = (env) => {
-  const n = env.node;
-  const v = n.kind === Kind.Element ? n.attr('class') : undefined;
-  if (v === undefined || isBlank(v)) return;
-  const names = v.split(new RegExp(`[ \\t\\n\\v\\f\\r]+`)).filter((c) => c !== ''); // Ruby split(" ")
-  const ok = names.filter((c) => /^[a-zA-Z][\w-]+$/.test(c));
-  if (ok.length !== names.length && env.ctx.report) bump(env.ctx.report.attributes, 'class');
-  n.setAttr('class', ok.join(' '));
-};
-
-// EmbedSanitizer
-const EMBED_HOSTS: Record<string, RegExp> = {
-  '4shared': /^4shared\.com\/web\/embed/m, audiocom: /^audio\.com\/embed\/audio\//m, archiveorg: /^archive\.org\/embed\//m,
-  bilibili: /^(player\.)?bilibili\.com\//m, criticalcommons: /^criticalcommons\.org\//m, podfic: /^podfic\.com\//m,
-  soundcloud: /^(w\.)?soundcloud\.com\//m, spotify: /^(open\.)?spotify\.com\//m, viddersnet: /^vidders\.net\//m,
-  viddertube: /^viddertube\.com\//m, vimeo: /^(player\.)?vimeo\.com\//m, youtube: /^youtube(-nocookie)?\.com\//m,
-};
-const ALLOWS_FLASHVARS = new Set(['criticalcommons', 'eighttracks', 'podfic', 'soundcloud', 'spotify', 'viddersnet']);
-const SUPPORTS_HTTPS = new Set(['4shared', 'audiocom', 'archiveorg', 'bilibili', 'eighttracks', 'podfic', 'soundcloud', 'spotify', 'viddersnet', 'viddertube', 'vimeo', 'youtube']);
-
-function standardizeUrl(url: string | undefined): string | null {
-  if (url === undefined) return null;
-  const stripped = url.replace(new RegExp(`^(?:https?:)?//(?:www\\.)?`, 'i'), '');
-  try { return uri.normalize(stripped); } catch (e) { if (e instanceof uri.UriError) return null; throw e; }
-}
-
-function nestedClean(node: N, cfg: Config, ctx: Ctx): void {
-  sanitizeNode(node, baseTransformers(cfg), ctx);
-}
-
-const embedSanitizer: Transformer = (env) => {
-  if (env.isAllowlisted) return;
-  const node = env.node;
-  if (node.kind !== Kind.Element) return;
-  const name = node.name.toLowerCase();
-  const parentName = node.parent && node.parent.kind === Kind.Element ? node.parent.name.toLowerCase() : undefined;
-  const isEmbed = (name === 'param' && parentName === 'object') || name === 'embed' || name === 'iframe';
-  if (!isEmbed) return;
-  let url: string | undefined;
-  if (name === 'param') {
-    const movie = node.parent!.descendants((n) => n.kind === Kind.Element && n.name === 'param' && n.attr('name') === 'movie')[0];
-    if (!movie) return;
-    url = movie.attr('value');
-  } else url = node.attr('src');
-  const sourceUrl = standardizeUrl(url);
-  if (sourceUrl === null) return;
-  let source: string | undefined;
-  for (const [k, re] of Object.entries(EMBED_HOSTS)) if (re.test(sourceUrl)) { source = k; break; }
-  if (!source) return;
-  const allowsFlash = ALLOWS_FLASHVARS.has(source);
-  if (SUPPORTS_HTTPS.has(source) && node.attr('src')) {
-    node.setAttr('src', node.attr('src')!.replaceAll('http:', 'https:'));
-    const fv = node.attr('flashvars');
-    if (allowsFlash && fv) node.setAttr('flashvars', fv.replaceAll('http:', 'https:').replaceAll('http%3A', 'https%3A'));
-  }
-  const disableScripts = (e: N) => {
-    e.setAttr('allowscriptaccess', 'never');
-    e.setAttr('allownetworking', 'internal');
-    for (const p of e.descendants((n) => n.kind === Kind.Element && n.name === 'param')) {
-      const pn = (p.attr('name') ?? '').toLowerCase();
-      if (pn === 'allowscriptaccess' || pn === 'allownetworking') p.unlink();
+    if (joined !== src) {
+      node.setAttr('src', joined);
+      if (report) report.normalized += 1;
     }
   };
-  if (parentName === 'object') {
-    const parent = node.parent!;
-    nestedClean(parent, {
-      elements: new Set(['embed', 'object', 'param']),
-      attributes: { embed: ['allowfullscreen', 'height', 'src', 'type', 'width'], object: ['height', 'width'], param: ['name', 'value'] },
-      addAttributes: {}, protocols: {},
-    }, env.ctx);
-    disableScripts(parent);
-    return { allowlist: [node, parent] };
-  }
-  nestedClean(node, {
-    elements: new Set(['embed', 'iframe']),
-    attributes: {
-      embed: ['allowfullscreen', 'height', 'src', 'type', 'width', ...(allowsFlash ? ['wmode', 'flashvars'] : [])],
-      iframe: ['allow', 'allowfullscreen', 'frameborder', 'height', 'src', 'title', 'class', 'type', 'width'],
-    },
-    addAttributes: {}, protocols: {},
-  }, env.ctx);
-  if (name === 'embed') {
-    disableScripts(node);
-    if (!allowsFlash) node.setAttr('flashvars', '');
-  }
-  if (name === 'iframe') {
-    const allow = node.attr('allow');
-    if (allow !== undefined && !isBlank(allow)) {
-      if (allow.split(/[ \t\r\n\f\v;,]+/).includes('fullscreen')) node.setAttr('allow', 'fullscreen'); else node.removeAttr('allow');
+}
+
+function embedTransformer(allowlist: () => Set<N>, report: SanitizeReport | undefined): Transformer {
+  return ({ node, name }) => {
+    if (node.kind !== Kind.Element || (name !== 'iframe' && name !== 'embed')) return;
+    const src = node.attr('src');
+    if (src === undefined) return;
+    const source = embedSource(src);
+    if (!source) return;
+    const https = source.name !== 'criticalcommons';
+    if (https) node.setAttr('src', src.replace(/^http:/, 'https:'));
+    if (name === 'iframe') {
+      const allow = node.attr('allow');
+      if (allow !== undefined && allow !== '') {
+        if (allow.split(/[\s;,]+/).includes('fullscreen')) node.setAttr('allow', 'fullscreen');
+        else {
+          node.removeAttr('allow');
+          if (report) bump(report.attributes, 'allow');
+        }
+      }
+      cleanSubtree(node, IFRAME_CONFIG, report);
+    } else {
+      const flashvars = node.attr('flashvars');
+      if (source.flashvars && https && flashvars !== undefined) {
+        node.setAttr('flashvars', flashvars.replace(/http:/g, 'https:').replace(/http%3A/g, 'https%3A'));
+      }
+      cleanSubtree(node, EMBED_CONFIGS[source.flashvars ? 'true' : 'false'], report);
+    }
+    allowlist().add(node);
+  };
+}
+
+const OWN_NAME_VALUES = ['default', 'loop', 'muted'];
+
+const mediaTransformer: Transformer = ({ node, name }) => {
+  if (node.kind !== Kind.Element || !(name in MEDIA_ATTRIBUTES)) return;
+  const src = name === 'audio' || name === 'video' ? node.attr('src') : undefined;
+  if (src !== undefined && src !== '') {
+    const url = /^http/.test(src) ? src : 'https://' + src;
+    try {
+      parseUrl(url);
+    } catch (e) {
+      if (e instanceof InvalidUriError) throw new SanitizerFailure(`invalid media URL: ${e.message}`);
+      throw e;
     }
   }
-  return { allowlist: [node] };
+  for (const a of OWN_NAME_VALUES) if (node.hasAttr(a)) node.setAttr(a, a);
 };
 
-// MediaSanitizer
-const MEDIA_CFG: Config = {
-  elements: new Set(['audio', 'video', 'source', 'track', ...ARCHIVE_ELEMENTS]),
-  attributes: {
-    ...ARCHIVE.attributes,
-    audio: ['class', 'controls', 'crossorigin', 'dir', 'loop', 'muted', 'preload', 'src', 'title'],
-    video: ['class', 'controls', 'crossorigin', 'dir', 'height', 'loop', 'muted', 'playsinline', 'poster', 'preload', 'src', 'title', 'width'],
-    source: ['src', 'type'],
-    track: ['default', 'kind', 'label', 'src', 'srclang'],
-  },
-  addAttributes: {
-    ...ARCHIVE.addAttributes,
-    audio: { controls: 'controls', crossorigin: 'anonymous', preload: 'metadata' },
-    video: { controls: 'controls', playsinline: 'playsinline', crossorigin: 'anonymous', preload: 'metadata' },
-  },
-  protocols: {
-    ...ARCHIVE.protocols,
-    audio: { src: ['http', 'https'] }, video: { poster: ['http', 'https'], src: ['http', 'https'] },
-    source: { src: ['http', 'https'] }, track: { src: ['http', 'https'] },
-  },
-};
+// ---------------------------------------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------------------------------------
 
-export class SanitizerFailure extends Error {}
+// U+0001-0008, 000B, 000E-001F, 007F-009F, FDD0-FDEF, FFFE-FFFF and the last two code points of every
+// supplementary plane (written as surrogate pairs).
+const UNSUITABLE = /[\u0001-\u0008\u000b\u000e-\u001f\u007f-\u009f\ufdd0-\ufdef\ufffe\uffff]|[\ud83f\ud87f\ud8bf\ud8ff\ud93f\ud97f\ud9bf\ud9ff\uda3f\uda7f\udabf\udaff\udb3f\udb7f\udbbf\udbff][\udffe\udfff]/g;
 
-const mediaSanitizer: Transformer = (env) => {
-  if (env.isAllowlisted) return;
-  const node = env.node;
-  if (node.kind !== Kind.Element) return;
-  const name = node.name.toLowerCase();
-  if (!['audio', 'video', 'source', 'track'].includes(name)) return;
-  // Ruby computes the source host (and raises on an unparseable URL) even though BANNED_MULTIMEDIA_SRCS is empty.
-  const src = node.attr('src') ?? '';
-  if (src !== '') {
-    try { uri.normalizedHost(/http/.test(src) ? src : 'https://' + src); }
-    catch (e) { if (e instanceof uri.UriError) throw new SanitizerFailure('Addressable::URI::InvalidURIError'); throw e; }
-  }
-  nestedClean(node, MEDIA_CFG, env.ctx);
-  for (const k of ['default', 'loop', 'muted']) if (node.hasAttr(k)) node.setAttr(k, k);
-  return { allowlist: [node] };
-};
-
-/** Sanitize.clean(html, config) with otwarchive's transformers for the variant. Returns the serialized fragment. */
-export function sanitizeClean(html: string, variant: Variant, ctx: Ctx): string {
-  const cfg = variant === 'summary' ? ARCHIVE : CSS_ALLOWED;
-  const transformers: Transformer[] = [openAttribute, relativeImagePath];
-  if (variant === 'content') transformers.push(embedSanitizer, mediaSanitizer);
-  if (variant !== 'summary') transformers.push(userClass);
-  transformers.push(...baseTransformers(cfg));
-  const frag = parseIn('body', html.replace(REGEX_UNSUITABLE_CHARS, ''));
-  sanitizeNode(frag, transformers, ctx);
+/** Sanitizes an already-paragraphed HTML string for one variant (spec D). */
+export function sanitizeHtml(variant: Variant, html: string, appUrl: string, report?: SanitizeReport): string {
+  const frag = parseIn('body', html.replace(UNSUITABLE, ''));
+  const transformers: Transformer[] = [];
+  let sanitizer: Sanitizer | null = null;
+  if (variant !== 'summary') transformers.push(classTransformer(report));
+  transformers.push(detailsTransformer, imageTransformer(appUrl, report));
+  if (variant === 'content') transformers.push(embedTransformer(() => sanitizer!.allowlist, report), mediaTransformer);
+  sanitizer = new Sanitizer(CONFIGS[variant], transformers, report);
+  sanitizer.run(frag);
   return childrenToHtml(frag, true);
 }
-
-export type { Ctx };

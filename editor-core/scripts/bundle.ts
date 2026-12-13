@@ -46,7 +46,7 @@ for (const input of Object.keys(result.metafile.inputs)) {
 }
 const notices: string[] = [
   `editor.js ${bundleVersion} bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.`,
-  `editor-core's port of otwarchive's cleaning code: see editor-core/NOTICE in the Kudos repository.`,
+  `editor-core's AO3 cleaning code is Kudos's own clean-room code: see editor-core/NOTICE in the Kudos repository.`,
 ];
 for (const name of [...packages].sort()) {
   const dir = join(root, 'node_modules', name);

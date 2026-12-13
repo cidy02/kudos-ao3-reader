@@ -17,7 +17,7 @@
 # pbxproj, and this script never writes it.
 #
 # Prerequisites, both gitignored and both fetched/built by their own scripts:
-#   Vendor/MuPDF.xcframework   → Scripts/build-mupdf.sh
+#   Vendor/PDFium.xcframework  → Scripts/fetch-pdfium.sh
 #   Packages/FluidAudio        → Scripts/fetch-fluidaudio.sh
 set -eu
 
@@ -32,9 +32,9 @@ if ! command -v xcodebuild >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ ! -d "$ROOT/Vendor/MuPDF.xcframework" ]; then
-  echo "build-unsigned-ipa: missing Vendor/MuPDF.xcframework (gitignored — it is built, not cloned)." >&2
-  echo "                    Build it once with:  Scripts/build-mupdf.sh" >&2
+if [ ! -d "$ROOT/Vendor/PDFium.xcframework" ]; then
+  echo "build-unsigned-ipa: missing Vendor/PDFium.xcframework (gitignored — it is fetched, not cloned)." >&2
+  echo "                    Fetch it once with:  Scripts/fetch-pdfium.sh" >&2
   exit 1
 fi
 

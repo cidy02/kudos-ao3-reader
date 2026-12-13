@@ -1,57 +1,70 @@
-// Derived from otwarchive (Organization for Transformative Works), GPL-2.0-or-later; see editor-core/NOTICE
-// AO3's word count (spec 3.6, OD3): a port of otwarchive's lib/word_counter.rb (452391b6). The text is parsed as a
-// whole HTML5 document, as Nokogiri::HTML5.parse does, and only text nodes under <body> count: a leading <title> or
-// <style> lands in <head> and is not counted; <script>, <textarea> and <template> text in the body is.
-// Each text node is counted on its own: `--` becomes `—`, apostrophes and hyphens are removed, then each Han,
-// Hiragana, Katakana or Thai character is a word and each other run of word characters is a word. Goldens from the
-// Ruby itself: test/golden/words.golden.json (the Swift counter is tested against the same file).
-import type { Node as PMNode } from 'prosemirror-model';
+// Kudos original code, written from a behaviour specification (clean-room). Contains no otwarchive code.
+// Word counting (spec section E): text, HTML (parsed with parse5) and editor documents.
 import { parse } from 'parse5';
+import type { DefaultTreeAdapterTypes } from 'parse5';
+import type { Node as PMNode } from 'prosemirror-model';
 
-const SCRIPTS = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}';
-// Ruby's `[[:word:]]` (Onigmo, Unicode strings, as Unicode's \w): Alphabetic, marks, decimal digits, connector
-// punctuation and Join_Control. So ZWNJ and ZWJ are word characters: "a\u200Cb" is one word on AO3.
-const WORD = new RegExp(`[${SCRIPTS}]|(?:(?![${SCRIPTS}])[\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{Join_Control}])+`, 'gu');
+/** Characters that count one word each, whatever surrounds them. */
+const SINGLE = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}';
+/** Characters that make up words. */
+const WORD = '\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{Join_Control}';
+const TOKEN = new RegExp(`[${SINGLE}]|(?:(?![${SINGLE}])[${WORD}])+`, 'gu');
+const IGNORED = /['\u2019\u2018-]/g;
 
-/** Steps 2 to 5 over one text node's text. */
+/** Number of words in plain text. */
 export function countText(text: string): number {
-  const normalized = text.replaceAll('--', '—').replace(/['’‘-]/g, '');
+  if (text === '') return 0;
+  // A double hyphen is a dash, which separates words; single hyphens and apostrophes join them.
+  const t = text.replace(/--/g, '\u2014').replace(IGNORED, '');
   let n = 0;
-  WORD.lastIndex = 0;
-  while (WORD.exec(normalized)) n++;
+  TOKEN.lastIndex = 0;
+  while (TOKEN.exec(t) !== null) n++;
   return n;
 }
 
-type P5 = { nodeName: string; value?: string; childNodes?: P5[]; tagName?: string; content?: P5 };
+type P5Node = DefaultTreeAdapterTypes.Node;
 
-// Gumbo keeps <![CDATA[…]]> in <svg> or <math> as a CDATA node, which is not text; parse5 reads it as text (part 1,
-// departure 10). An empty comment in its place behaves as Gumbo's node does. shortcut: also rewrites a CDATA that is
-// literal text inside a <textarea> or <script> of the same field; AO3's cleaner removes <svg> and <math> before it
-// counts a saved chapter, so this only matters for raw HTML-mode text.
-const FOREIGN = /<(?:svg|math)[\s>/]/i;
-const CDATA = /<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/g;
+/** In foreign content, a CDATA section (to its terminator or the end of input) becomes an empty comment. */
+function blankCdata(html: string): string {
+  if (!/<(?:svg|math)[\s>/]/i.test(html)) return html;
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const at = html.indexOf('<![CDATA[', i);
+    if (at < 0) return out + html.slice(i);
+    out += html.slice(i, at) + '<!---->';
+    const end = html.indexOf(']]>', at + 9);
+    if (end < 0) return out;
+    i = end + 3;
+  }
+}
 
-/** AO3's count for an HTML string (a whole field, or a preserved slice). */
+function sumText(node: P5Node): number {
+  let n = 0;
+  const stack: P5Node[] = [node];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (cur.nodeName === '#text') { n += countText((cur as DefaultTreeAdapterTypes.TextNode).value); continue; }
+    const content = (cur as { content?: P5Node }).content;
+    if (content) stack.push(content);
+    const kids = (cur as { childNodes?: P5Node[] }).childNodes;
+    if (kids) for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]!);
+  }
+  return n;
+}
+
+/** Number of words in the text of an HTML string's body (each text node counted on its own). */
 export function countWords(html: string): number {
-  if (!html) return 0;
-  const doc = parse(FOREIGN.test(html) ? html.replace(CDATA, '<!---->') : html, { scriptingEnabled: false }) as unknown as P5;
-  const root = doc.childNodes?.find((c) => c.tagName === 'html');
-  const body = root?.childNodes?.find((c) => c.tagName === 'body');
-  let n = 0;
-  const walk = (node: P5): void => {
-    if (node.nodeName === '#text') n += countText(node.value ?? '');
-    else {
-      for (const c of node.childNodes ?? []) walk(c);
-      if (node.content) walk(node.content); // a <template>'s children live in its content (Nokogiri traverses them)
-    }
-  };
-  if (body) walk(body);
-  return n;
+  if (html === '') return 0;
+  const doc = parse(blankCdata(html), { scriptingEnabled: false });
+  const root = doc.childNodes.find((c) => c.nodeName === 'html') as DefaultTreeAdapterTypes.Element | undefined;
+  const body = root?.childNodes.find((c) => c.nodeName === 'body');
+  return body ? sumText(body) : 0;
 }
 
-/** Words in one node of the editor's document: each ProseMirror text node is one AO3 text node. */
+/** Number of words in an editor document node. */
 export function countNode(node: PMNode): number {
-  if (node.isText) return countText(node.text!);
+  if (node.isText) return countText(node.text ?? '');
   const name = node.type.name;
   if (name === 'raw_block' || name === 'raw_inline') return countWords(String(node.attrs.source ?? ''));
   let n = 0;

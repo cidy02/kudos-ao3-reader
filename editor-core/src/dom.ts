@@ -1,5 +1,5 @@
 // A small mutable DOM with the sibling and text-merging behaviour of the libxml2 tree that Nokogiri exposes.
-// The AO3 cleaning port (paragraph-maker.ts, sanitize.ts) is written against it, one Ruby call at a time.
+// The AO3 cleaning code (paragraph-maker.ts, sanitize.ts) is written against it.
 // parse5 only parses; nothing else here touches a platform DOM.
 
 export const Kind = { Element: 1, Text: 3, Comment: 8, Doctype: 10, Fragment: 11 } as const;
