@@ -53,5 +53,20 @@ Reading otwarchive's source is free and comes first. Talking to AO3 has rules (o
 - **Never write to a signed-in account**: no kudos, comments, bookmarks, subscriptions, mark-as-read, hit
   reports or any other POST. Writes are tested against fixtures only.
 
+## Capturing a page when the source can't settle it
+
+When otwarchive's source can't settle a page's shape (what a live page actually renders for a case the views
+leave open), capture the page with `Scripts/ao3-capture.sh` and nothing else:
+
+    Scripts/ao3-capture.sh work-123 https://archiveofourown.org/works/123 [<name> <url> ...]
+
+- It runs only `KudosTests/AO3LiveCaptureTests`, signed out, through `AO3Client` (`feature=fixture-capture`):
+  GET only, `archiveofourown.org` only, no account or write paths, at most 10 pages, one at a time, and the first
+  429 or 503 stops the run. It needs a simulator UDID in `KUDOS_AO3_CAPTURE_SIMULATOR_UDID`.
+- Pages land unmodified in `~/Kudos_App/ao3-captures/<name>.html`, with `<name>.json` beside each (URL, date,
+  status, final URL, content type, Retry-After, feature tag, otwarchive pin). Never move them into the repo,
+  edit or redact them; build committed fixtures from the source as before.
+- Still cite the otwarchive source you read, and mention each capture's path and date in your handback.
+
 If the source and a fixture disagree, the source wins and the fixture is wrong — fix the fixture and say so
 in your handback.
