@@ -79,7 +79,12 @@ struct AO3HTMLDownloadSanitizerTests {
             chaptersInnerHTML: """
             <div class="meta group"><h2 class="heading">Chapter 1</h2></div>
             <div class="userstuff" onclick="steal()" style="background: url(https://evil.example/inline.png)">
-              <p onmouseover="hover()" style="color: red; list-style-image: URL('https://evil.example/bullet.gif')">Kept prose.</p>
+              <p id="kept" class="kept" dir="ltr" color="fuchsia" bgcolor="white"
+                onmouseover="hover()"
+                style="color: red; list-style-image: URL('https://evil.example/bullet.gif')">Kept <em>prose</em>.</p>
+              <a id="archive" href="https://archiveofourown.org/works/900000001">Archive link</a>
+              <font color="red">font text</font>
+              <article>article text</article>
               <script>window.location = 'https://evil.example/script';</script>
               <style>@import url("https://evil.example/body.css");</style>
               <svg><style>rect { fill: url(https://evil.example/svg.png); }</style><text>svg text</text></svg>
@@ -102,7 +107,8 @@ struct AO3HTMLDownloadSanitizerTests {
         let sanitized = try AO3HTMLDownloadSanitizer.sanitize(hostile)
         let doc = try SwiftSoup.parse(sanitized)
 
-        #expect(sanitized.contains("Kept prose."))
+        #expect(sanitized.contains("Kept"))
+        #expect(sanitized.contains("prose."))
         #expect(!sanitized.lowercased().contains("evil.example"))
         #expect(!sanitized.lowercased().contains("tracker.example"))
         #expect(!sanitized.lowercased().contains("url("))
@@ -120,8 +126,35 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(try doc.select(forbiddenSelector).isEmpty())
         #expect(try doc.select("[style]").isEmpty())
 
-        let cspMeta = try #require(doc.select("meta[http-equiv=Content-Security-Policy]").first())
-        #expect(try cspMeta.attr("content") == AO3HTMLDownloadSanitizer.contentSecurityPolicy)
+        let kept = try #require(doc.select("p#kept").first())
+        #expect(try kept.attr("class") == "kept")
+        #expect(try kept.attr("dir") == "ltr")
+        #expect(try kept.attr("id") == "kept")
+        #expect(!kept.hasAttr("color"))
+        #expect(!kept.hasAttr("bgcolor"))
+        #expect(try kept.select("em").first()?.text() == "prose")
+        let archiveLink = try #require(doc.select("a#archive").first())
+        #expect(try archiveLink.attr("href") == "https://archiveofourown.org/works/900000001")
+        #expect(try doc.select("font").isEmpty())
+        #expect(try doc.select("article").isEmpty())
+
+        // The literal from DESIGN.md. Comparing to `contentSecurityPolicy` stays
+        // green when that constant, and the meta that copies it, are both weakened.
+        let requiredPolicy = [
+            "default-src 'none'",
+            "base-uri 'none'",
+            "form-action 'none'",
+            "style-src 'unsafe-inline'",
+            "font-src data:",
+            "img-src 'none'",
+            "media-src 'none'",
+            "frame-src 'none'",
+            "connect-src 'none'",
+            "script-src 'none'"
+        ].joined(separator: "; ")
+        let policies = try doc.select("meta[http-equiv=Content-Security-Policy]").array()
+        try #require(policies.count == 1)
+        #expect(try policies[0].attr("content") == requiredPolicy)
     }
 
     @Test func replacesDocumentTitleWithNeutralTitleWithoutExposingWorkMetadata() throws {
@@ -180,6 +213,68 @@ struct AO3HTMLDownloadSanitizerTests {
         let spans = try mixedDoc.select("span.kudos-missing-image").array()
         try #require(spans.count == 1)
         #expect(try spans[0].text() == "Diagram <1> & <script>alert(1)</script>")
+        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitizedMixed) == sanitizedMixed)
+    }
+
+    @Test func authoredMissingImageClassStaysInTheChapterHash() throws {
+        let raw = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Class Collision</h2>
+            <div class="userstuff">
+              <p class="kudos-missing-image">Genuine authored prose stays.</p>
+              <div class="kudos-missing-image story">Nested <em>sentence</em> stays.</div>
+              <span class="kudos-missing-image" id="authored">Span prose stays.</span>
+              <p><img src="https://cdn.example.org/x.png" alt="Only the alt is a placeholder" /></p>
+            </div>
+            """
+        )
+        let sanitized = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitized) == sanitized)
+        let doc = try SwiftSoup.parse(sanitized)
+        #expect(try doc.select("p.kudos-missing-image").isEmpty())
+        #expect(try doc.select("div.kudos-missing-image").isEmpty())
+        #expect(try doc.select("span#authored.kudos-missing-image").isEmpty())
+        #expect(try doc.select("span#authored").first()?.text() == "Span prose stays.")
+        #expect(try doc.select("div.story").first()?.text() == "Nested sentence stays.")
+        let placeholders = try doc.select("span.kudos-missing-image").array()
+        try #require(placeholders.count == 1)
+        #expect(try placeholders[0].text() == "Only the alt is a placeholder")
+
+        let chapters = try AO3HTMLDownloadParser.chapters(in: sanitized)
+        try #require(chapters.count == 1)
+        #expect(chapters[0].proseText.contains("Genuine authored prose stays."))
+        #expect(chapters[0].proseText.contains("Nested sentence stays."))
+        #expect(chapters[0].proseText.contains("Span prose stays."))
+        #expect(!chapters[0].proseText.contains("Only the alt is a placeholder"))
+        #expect(chapters[0].missingImageAltTexts == ["Only the alt is a placeholder"])
+    }
+
+    @Test func deeplyNestedMarkupUnderTheByteCapIsRejectedBeforeSerialization() throws {
+        let shallowOpen = String(repeating: "<div>", count: 4)
+        let shallowClose = String(repeating: "</div>", count: 4)
+        let shallow = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Nested</h2>
+            <div class="userstuff">\(shallowOpen)<p>Shallow prose.</p>\(shallowClose)</div>
+            """
+        )
+        let sanitizedShallow = try AO3HTMLDownloadSanitizer.sanitize(shallow)
+        #expect(sanitizedShallow.contains("Shallow prose."))
+
+        let extra = AO3HTMLDownloadSanitizer.maxMarkupDepth
+        let deepOpen = String(repeating: "<div>", count: extra)
+        let deepClose = String(repeating: "</div>", count: extra)
+        let deep = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Nested</h2>
+            <div class="userstuff">\(deepOpen)<p>Deep prose.</p>\(deepClose)</div>
+            """
+        )
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(
+            depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
+        )) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(deep)
+        }
     }
 
     @Test func enforcesLinkProtocolAndRelativeHrefRulesWhileKeepingLinkText() throws {

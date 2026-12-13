@@ -117,7 +117,16 @@ nonisolated enum AO3HTMLDownloadCommit {
         var mutableStagedURL = stagedURL
         try mutableStagedURL.setResourceValues(durableValues)
 
-        if fileManager.fileExists(atPath: destinationURL.path) {
+        let hadPrevious = fileManager.fileExists(atPath: destinationURL.path)
+        // Kept until the backup-inclusion flag is confirmed on the installed file.
+        // A metadata failure after replaceItemAt must not report a failed commit
+        // while the previous bytes are already gone.
+        let rollbackURL = replacementDirectory.appendingPathComponent("previous.html")
+        if hadPrevious {
+            try fileManager.copyItem(at: destinationURL, to: rollbackURL)
+        }
+
+        if hadPrevious {
             _ = try fileManager.replaceItemAt(
                 destinationURL,
                 withItemAt: stagedURL,
@@ -128,7 +137,40 @@ nonisolated enum AO3HTMLDownloadCommit {
             try fileManager.moveItem(at: stagedURL, to: destinationURL)
         }
 
+        do {
+            try confirmIncludedInBackup(destinationURL, values: durableValues)
+        } catch {
+            try restorePreviousHTMLFile(
+                hadPrevious: hadPrevious,
+                rollbackURL: rollbackURL,
+                destinationURL: destinationURL
+            )
+            throw error
+        }
+    }
+
+    private static func confirmIncludedInBackup(_ destinationURL: URL, values: URLResourceValues) throws {
         var mutableDestination = destinationURL
-        try mutableDestination.setResourceValues(durableValues)
+        let current = try mutableDestination.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        if current.isExcludedFromBackup != false {
+            try mutableDestination.setResourceValues(values)
+        }
+    }
+
+    private static func restorePreviousHTMLFile(
+        hadPrevious: Bool,
+        rollbackURL: URL,
+        destinationURL: URL
+    ) throws {
+        let fileManager = FileManager.default
+        if hadPrevious {
+            if fileManager.fileExists(atPath: destinationURL.path) {
+                _ = try fileManager.replaceItemAt(destinationURL, withItemAt: rollbackURL)
+            } else {
+                try fileManager.moveItem(at: rollbackURL, to: destinationURL)
+            }
+        } else if fileManager.fileExists(atPath: destinationURL.path) {
+            try fileManager.removeItem(at: destinationURL)
+        }
     }
 }

@@ -182,9 +182,14 @@ nonisolated enum AO3HTMLDownloadParser {
             return BodyExtraction(proseText: "", missingImageAltTexts: [])
         }
 
+        // Only the text-only span the sanitiser emits for an image alt. An
+        // authored `p.kudos-missing-image` (or a span that wraps elements) is prose.
         let missingImageSpans = try userstuff
-            .select(".\(AO3HTMLDownloadSanitizer.missingImageClass)")
+            .select("span.\(AO3HTMLDownloadSanitizer.missingImageClass)")
             .array()
+            .filter { span in
+                !span.getChildNodes().contains { !($0 is TextNode) }
+            }
         var altTexts: [String] = []
         for span in missingImageSpans {
             let text = (try span.text()).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -318,10 +323,14 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
             let current = directChildren[cursor]
             if cursor + 1 < directChildren.count {
                 let next = directChildren[cursor + 1]
+                // `div#endnotes` / `div#endnotesN` are notes (`_download_chapter.html.erb`,
+                // `_download_afterword.html.erb`). Class `meta group` plus a following
+                // `div.userstuff` is not enough when either id is an endnote.
                 let nextIsBody = next.tag == "div"
                     && next.classes.contains("userstuff")
                     && !next.classes.contains("meta")
-                if nextIsBody {
+                    && !isEndnoteIdentifier(next.id)
+                if nextIsBody, !isEndnoteIdentifier(current.id) {
                     if current.tag == "div",
                        current.classes.contains("meta"),
                        current.classes.contains("group") {
@@ -340,6 +349,13 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
             cursor += 1
         }
         return regions
+    }
+
+    /// `endnotes` or `endnotes` plus digits. `endnotes1` is chapter 1's end notes;
+    /// `endnotes` is the work's. `endnotes-extra` is not.
+    static func isEndnoteIdentifier(_ id: String) -> Bool {
+        guard id.hasPrefix("endnotes") else { return false }
+        return id.dropFirst("endnotes".count).allSatisfy(\.isNumber)
     }
 
     // MARK: - Scanner State & Transitions

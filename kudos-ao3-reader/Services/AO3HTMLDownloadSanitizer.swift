@@ -11,6 +11,10 @@ import SwiftSoup
 nonisolated enum AO3HTMLDownloadSanitizer {
     static let maxDocumentBytes = 64 * 1024 * 1024
     static let maxRegionBytes = 16 * 1024 * 1024
+    /// SwiftSoup serializes with recursion (`Node.outerHtmlFast`). A region under
+    /// the byte cap can still be tens of thousands of nested tags. Reject before
+    /// the DOM is built; real chapters are far shallower than this.
+    static let maxMarkupDepth = 64
     static let neutralDocumentTitle = "Kudos"
     static let missingImageClass = "kudos-missing-image"
     static let contentSecurityPolicy =
@@ -22,6 +26,7 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         case emptyDocument
         case documentTooLarge(byteCount: Int, limit: Int)
         case regionTooLarge(byteCount: Int, limit: Int)
+        case markupTooDeep(depthLimit: Int)
         case invalidUTF8
         case invalidDocumentShape
 
@@ -33,6 +38,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                 "The HTML download exceeds the 64 MiB limit."
             case .regionTooLarge:
                 "A chapter or section in the HTML download exceeds the 16 MiB limit."
+            case .markupTooDeep:
+                "The HTML download nests markup too deeply."
             case .invalidUTF8:
                 "The HTML download is not valid UTF-8 text."
             case .invalidDocumentShape:
@@ -137,18 +144,17 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         guard let sliceString = String(bytes: bytes[range], encoding: .utf8) else {
             throw SanitizeError.invalidUTF8
         }
+        guard !markupNestingExceedsLimit(sliceString) else {
+            throw SanitizeError.markupTooDeep(depthLimit: maxMarkupDepth)
+        }
         let dirtyDocument = try SwiftSoup.parseBodyFragment(sliceString)
         guard let dirtyBody = dirtyDocument.body() else { return "" }
 
         let cleanDocument = Document.createShell("")
-        cleanDocument.outputSettings()
-            .syntax(syntax: .xml)
-            .escapeMode(.xhtml)
-            .prettyPrint(pretty: false)
         guard let cleanBody = cleanDocument.body() else { return "" }
 
         try copyAllowlistedTree(from: dirtyBody, into: cleanBody, reservedRootID: reservedRootID)
-        return try cleanBody.html().trimmingCharacters(in: .whitespacesAndNewlines)
+        return serializedFragment(cleanBody).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func assembleDocument(
@@ -178,6 +184,153 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         </body>
         </html>
         """
+    }
+
+    /// Iterative XHTML so a deep but in-cap region cannot recurse through
+    /// SwiftSoup's `outerHtmlFast`.
+    private static func serializedFragment(_ root: Element) -> String {
+        struct Frame {
+            let node: Node
+            let close: Element?
+        }
+        var output = ""
+        var stack: [Frame] = []
+        for child in root.getChildNodes().reversed() {
+            stack.append(Frame(node: child, close: nil))
+        }
+        while let frame = stack.popLast() {
+            if let close = frame.close {
+                output.append("</")
+                output.append(close.tagName())
+                output.append(">")
+                continue
+            }
+            if let text = frame.node as? TextNode {
+                appendEscaped(text.getWholeText(), into: &output, attribute: false)
+                continue
+            }
+            guard let element = frame.node as? Element else { continue }
+            let tag = element.tagName()
+            output.append("<")
+            output.append(tag)
+            if let attributes = element.getAttributes() {
+                var pairs: [(String, String)] = []
+                for attribute in attributes {
+                    pairs.append((attribute.getKey(), attribute.getValue()))
+                }
+                pairs.sort { $0.0 < $1.0 }
+                for pair in pairs {
+                    output.append(" ")
+                    output.append(pair.0)
+                    output.append("=\"")
+                    appendEscaped(pair.1, into: &output, attribute: true)
+                    output.append("\"")
+                }
+            }
+            let children = element.getChildNodes()
+            if children.isEmpty && voidTags.contains(tag) {
+                output.append(" />")
+                continue
+            }
+            output.append(">")
+            stack.append(Frame(node: element, close: element))
+            for child in children.reversed() {
+                stack.append(Frame(node: child, close: nil))
+            }
+        }
+        return output
+    }
+
+    private static let voidTags: Set<String> = ["br", "col", "hr"]
+
+    private static func appendEscaped(_ value: String, into output: inout String, attribute: Bool) {
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "&":
+                output.append("&amp;")
+            case "<":
+                output.append("&lt;")
+            case ">":
+                output.append("&gt;")
+            case "\"" where attribute:
+                output.append("&quot;")
+            case "\u{00A0}":
+                output.append("&#xa0;")
+            default:
+                output.append(Character(scalar))
+            }
+        }
+    }
+
+    /// True when the slice's open tags nest deeper than `maxMarkupDepth`.
+    /// Runs on the bytes, before `parseBodyFragment`, so the DOM and the
+    /// serializer are never built for that input.
+    private static func markupNestingExceedsLimit(_ html: String) -> Bool {
+        let bytes = Array(html.utf8)
+        let count = bytes.count
+        var depth = 0
+        var index = 0
+        while index < count {
+            guard bytes[index] == 0x3C, index + 1 < count else {
+                index += 1
+                continue
+            }
+            let marker = bytes[index + 1]
+            if marker == 0x21 || marker == 0x3F {
+                index += 2
+                continue
+            }
+            let closing = marker == 0x2F
+            var nameStart = index + (closing ? 2 : 1)
+            guard nameStart < count, isASCIIAlpha(bytes[nameStart]) else {
+                index += 1
+                continue
+            }
+            var nameEnd = nameStart + 1
+            while nameEnd < count, isTagNameByte(bytes[nameEnd]) {
+                nameEnd += 1
+            }
+            let rawName = String(bytes: bytes[nameStart..<nameEnd], encoding: .utf8) ?? ""
+            let name = rawName.lowercased()
+            var cursor = nameEnd
+            var quote: UInt8 = 0
+            var lastNonSpace: UInt8 = 0
+            while cursor < count {
+                let byte = bytes[cursor]
+                if quote != 0 {
+                    if byte == quote { quote = 0 }
+                } else if byte == 0x22 || byte == 0x27 {
+                    quote = byte
+                } else if byte == 0x3E {
+                    cursor += 1
+                    break
+                } else if byte != 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D && byte != 0x0C {
+                    lastNonSpace = byte
+                }
+                cursor += 1
+            }
+            if closing {
+                if depth > 0 { depth -= 1 }
+            } else if lastNonSpace != 0x2F && !depthVoidTags.contains(name) {
+                depth += 1
+                if depth > maxMarkupDepth { return true }
+            }
+            index = cursor
+        }
+        return false
+    }
+
+    private static let depthVoidTags: Set<String> = [
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+        "meta", "source", "track", "wbr"
+    ]
+
+    private static func isASCIIAlpha(_ byte: UInt8) -> Bool {
+        (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+    }
+
+    private static func isTagNameByte(_ byte: UInt8) -> Bool {
+        isASCIIAlpha(byte) || (byte >= 0x30 && byte <= 0x39) || byte == 0x2D || byte == 0x3A
     }
 
     // MARK: - Iterative Allowlist Walk
@@ -232,7 +385,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                 let cleanAttributes = try buildSortedAttributes(
                     for: element,
                     tag: tag,
-                    allowedReservedID: allowedRootID
+                    allowedReservedID: allowedRootID,
+                    preserveMissingImageClass: isPreservedMissingImageSpan(element)
                 )
                 let cleanElement = Element(try SwiftSoup.Tag.valueOf(tag), [], cleanAttributes)
                 try destination.appendChild(cleanElement)
@@ -245,7 +399,11 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                         isTopLevelSlice: false
                     ))
                 }
-            } else {
+            } else if !isTopLevel {
+                // Unknown tags inside an allowlisted parent unwrap so `<font>` keeps
+                // its text. At the slice root, unwrapping would hoist a nested
+                // `div.meta.group` + `div.userstuff` into `#chapters` and let `decide`
+                // replace a previous copy.
                 let children = element.getChildNodes()
                 if !children.isEmpty {
                     stack.append(WalkFrame(
@@ -325,7 +483,8 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     fileprivate static func buildSortedAttributes(
         for element: Element,
         tag: String,
-        allowedReservedID: String?
+        allowedReservedID: String?,
+        preserveMissingImageClass: Bool = false
     ) throws -> Attributes {
         guard let sourceAttributes = element.getAttributes() else {
             return Attributes()
@@ -344,7 +503,8 @@ nonisolated extension AO3HTMLDownloadSanitizer {
             if let sanitizedValue = sanitizeAttributeValue(
                 key: key,
                 rawValue: attribute.getValue(),
-                allowedReservedID: allowedReservedID
+                allowedReservedID: allowedReservedID,
+                preserveMissingImageClass: preserveMissingImageClass
             ) {
                 accepted.append((key: key, value: sanitizedValue))
             }
@@ -361,10 +521,12 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     private static func sanitizeAttributeValue(
         key: String,
         rawValue: String,
-        allowedReservedID: String?
+        allowedReservedID: String?,
+        preserveMissingImageClass: Bool
     ) -> String? {
         switch key {
         case "class":
+            if preserveMissingImageClass { return missingImageClass }
             return sanitizeClassList(rawValue)
         case "id":
             let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -390,12 +552,36 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     }
 
     /// `UserClassSanitizer#valid_class?` (`user_class_sanitizer.rb:30-38` @ 212662125).
+    /// `kudos-missing-image` is a legal author class. Keeping it would drop that
+    /// prose from the chapter hash and from a later recount. Only the span this
+    /// sanitiser emits for an image alt keeps the token.
     private static func sanitizeClassList(_ rawValue: String) -> String? {
         let validTokens = rawValue
             .split(whereSeparator: \.isWhitespace)
             .map(String.init)
-            .filter(isValidIdentifier)
+            .filter { isValidIdentifier($0) && $0 != missingImageClass }
         return validTokens.isEmpty ? nil : validTokens.joined(separator: " ")
+    }
+
+    /// A span we already emitted: only `class="kudos-missing-image"` and text.
+    /// Re-sanitising the saved file must keep that span. Any other element that
+    /// merely wears the class is authored prose.
+    private static func isPreservedMissingImageSpan(_ element: Element) -> Bool {
+        guard element.tagName().lowercased() == "span",
+              let attributes = element.getAttributes()
+        else { return false }
+        var sawClass = false
+        for attribute in attributes {
+            guard attribute.getKey().lowercased() == "class" else { return false }
+            sawClass = true
+            let tokens = attribute.getValue().split(whereSeparator: \.isWhitespace).map(String.init)
+            guard tokens == [missingImageClass] else { return false }
+        }
+        guard sawClass else { return false }
+        let children = element.getChildNodes()
+        guard !children.isEmpty, children.allSatisfy({ $0 is TextNode }) else { return false }
+        let text = children.compactMap { ($0 as? TextNode)?.getWholeText() }.joined()
+        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private static func sanitizeRelTokens(_ rawValue: String) -> String? {

@@ -79,6 +79,10 @@ struct AO3HTMLDownloadCommitTests {
             return
         }
         let previousBytes = try Data(contentsOf: existingDestination)
+        let oneChapterRaw = try rawFixtureData("ao3_download_one_chapter")
+        let sanitizedOneChapter = try AO3HTMLDownloadSanitizer.sanitize(oneChapterRaw)
+        #expect(previousBytes == sanitizedOneChapter)
+        #expect(previousBytes != oneChapterRaw)
         #expect(initialCommit.updatedAt == 1_712_016_000)
 
         let replaceAttempt = try AO3HTMLDownloadCommit.commit(
@@ -160,9 +164,61 @@ struct AO3HTMLDownloadCommitTests {
         #expect(committed.chapterIndex == accepted.chapterIndex)
         #expect(!committed.digest.isEmpty)
         #expect(committed.digest == Storage.fileDigest(at: destination))
+        let installed = try Data(contentsOf: destination)
+        #expect(installed == sanitized)
+        #expect(installed != raw)
         #expect(!FileManager.default.fileExists(atPath: tempRaw.path))
 
         let resourceValues = try destination.resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(resourceValues.isExcludedFromBackup == false)
+    }
+
+    @Test func unsupportedWrapperDoesNotBecomeAChapterOrReplacePreviousFile() throws {
+        let dir = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let destination = dir.appendingPathComponent("work.html")
+        let initial = try AO3HTMLDownloadCommit.commit(
+            rawHTMLData: try rawFixtureData("ao3_download_one_chapter"),
+            destinationURL: destination,
+            updatedAt: 1_712_016_000,
+            previousUpdatedAt: 0
+        )
+        guard case .committed = initial else {
+            Issue.record("Expected the one-chapter fixture to commit")
+            return
+        }
+        let previousBytes = try Data(contentsOf: destination)
+
+        let wrapped = """
+        <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+        <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>Wrapped - Author - Fandom</title></head>
+        <body>
+        <div id="preface"><h2 class="toc-heading">Preface</h2><p class="message">Preface.</p></div>
+        <div id="chapters" class="userstuff">
+          <article>
+            <div class="meta group"><h2 class="heading">Chapter 1</h2></div>
+            <div class="userstuff"><p>Promoted prose must not replace the previous copy.</p></div>
+          </article>
+        </div>
+        <div id="afterword"><h2 class="toc-heading">Afterword</h2><p class="message">After.</p></div>
+        </body>
+        </html>
+        """
+        let raw = Data(wrapped.utf8)
+        let sanitized = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        let chapters = try AO3HTMLDownloadParser.chapters(in: sanitized)
+        #expect(chapters.isEmpty)
+        #expect(try AO3HTMLDownloadCommit.decide(sanitizedData: sanitized) == .reject(.noReadableChapters))
+
+        let outcome = try AO3HTMLDownloadCommit.commit(
+            rawHTMLData: raw,
+            destinationURL: destination,
+            updatedAt: 1_730_000_000,
+            previousUpdatedAt: 1_712_016_000
+        )
+        #expect(outcome == .rejected(.noReadableChapters, preservedUpdatedAt: 1_712_016_000))
+        #expect(try Data(contentsOf: destination) == previousBytes)
     }
 }
