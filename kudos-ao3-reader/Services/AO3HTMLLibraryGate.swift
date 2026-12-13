@@ -8,6 +8,6 @@ import Foundation
 /// in the build. This branch turns it on so the owner can try HTML downloads on a
 /// phone. It must not merge with `true`: a copy made here is not in Settings backups
 /// or Folder Sync yet, and its reading position stays on this device.
-enum AO3HTMLLibraryGate {
+nonisolated enum AO3HTMLLibraryGate {
     static let isEnabled = true
 }

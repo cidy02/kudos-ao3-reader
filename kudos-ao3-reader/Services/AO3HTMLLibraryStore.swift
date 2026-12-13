@@ -95,6 +95,12 @@ enum AO3HTMLLibraryStore {
     nonisolated private static func progressKey(_ id: UUID) -> String { "htmlReader.progress.\(id.uuidString)" }
     static let fontScaleKey = "htmlReader.fontScale"
 
+    /// True when the HTML reader kept a place for this work on this device. Off with
+    /// the gate, so release builds read nothing new.
+    nonisolated static func hasProgress(forWorkID id: UUID) -> Bool {
+        AO3HTMLLibraryGate.isEnabled && UserDefaults.standard.object(forKey: progressKey(id)) != nil
+    }
+
     static func progress(forWorkID id: UUID) -> Progress? {
         guard let data = UserDefaults.standard.data(forKey: progressKey(id)) else { return nil }
         return try? JSONDecoder().decode(Progress.self, from: data)

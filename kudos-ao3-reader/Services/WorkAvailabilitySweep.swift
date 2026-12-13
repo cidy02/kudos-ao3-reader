@@ -87,7 +87,9 @@ enum WorkAvailabilitySweep {
         spacing: Duration = requestSpacing,
         now: Date = Date(),
         progress: (_ completed: Int, _ total: Int) -> Void = { _, _ in },
-        verify: (SavedWork) async -> Void = { await WorkAvailability.verify($0, in: $0.modelContext!) }
+        verify: (SavedWork) async -> Void = {
+            await WorkAvailability.verify($0, in: $0.modelContext!, signedIn: false)
+        }
     ) async -> Summary {
         var summary = Summary()
         let all = (try? context.fetch(FetchDescriptor<SavedWork>())) ?? []

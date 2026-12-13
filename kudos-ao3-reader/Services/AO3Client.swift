@@ -231,8 +231,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// every caller of this client. Kept separate from the maintenance hold, and not
     /// cleared by a pull to refresh: AO3 asked us to wait.
     private var rateLimitHoldUntil: Date?
-    /// Hold when a 429 carries no Retry-After, and the most any Retry-After can ask.
-    static let defaultRateLimitHold: TimeInterval = 120
+    /// Hold when a 429 carries no Retry-After, and the most this hold will honour (a
+    /// longer Retry-After is still passed to the caller in the error).
+    /// 300 s is otwarchive's default rack_attack period, so the wait outlasts it.
+    static let defaultRateLimitHold: TimeInterval = 300
     static let maxRateLimitHold: TimeInterval = 3600
     private let minRequestInterval: TimeInterval = 0.6
     /// Rolling budget on top of the 0.6 s gap (arch review #3): at most 40 request starts in any 60 s,
@@ -334,6 +336,22 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         if isHeldForMaintenance {
             throw AO3Error.maintenance
         }
+    }
+
+    /// A redirect URLSession followed inside one paced GET is a second request to
+    /// AO3. DESIGN.md: every hop is counted. Book it as a start now, so the next
+    /// request waits its gap and the 40-per-60 s budget sees it.
+    func countFollowedRedirect() {
+        let now = clock()
+        completedRequestStarts.append(now)
+        nextAllowedRequestAt = max(nextAllowedRequestAt, now.addingTimeInterval(minRequestInterval))
+    }
+
+    /// True when the final URL is not the one asked for, so a redirect was followed.
+    nonisolated static func wasRedirected(from requested: URL, to final: URL?) -> Bool {
+        guard let final else { return false }
+        return final.host?.lowercased() != requested.host?.lowercased()
+            || final.path != requested.path
     }
 
     /// Seconds left on the shared 429 hold, or nil when there is none.
@@ -610,7 +628,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     private static func retryAfter(from http: HTTPURLResponse) -> TimeInterval? {
         guard let value = http.value(forHTTPHeaderField: "Retry-After")?
             .trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
-        if let seconds = TimeInterval(value) { return seconds }
+        if let seconds = TimeInterval(value) {
+            // `Double("nan")` and `"inf"` parse; a wait built from them traps.
+            return seconds.isFinite ? min(max(seconds, 0), 86_400) : nil
+        }
         if let date = retryAfterDateFormatter.date(from: value) { return max(0, date.timeIntervalSinceNow) }
         return nil
     }
@@ -648,6 +669,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
                 throw CancellationError()
             } catch {
                 attempt += 1
+                // While the shared 429 hold runs, surface the 429 at once: sleeping it
+                // out here would leave the reader on a spinner for minutes, and every
+                // waiting caller would wake together and spend the budget in a burst.
+                if case AO3Error.rateLimited = error, rateLimitHoldRemaining != nil { throw error }
                 guard attempt <= maxRetries,
                       let delay = Self.retryDelay(for: error, attempt: attempt)
                 else { throw error }
@@ -1454,7 +1479,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             throw AO3Error.maintenance
         }
         if http.statusCode == 429 {
-            throw AO3Error.rateLimited(retryAfter: Self.retryAfter(from: http))
+            let retryAfter = Self.retryAfter(from: http)
+            holdForRateLimit(retryAfter: retryAfter)
+            throw AO3Error.rateLimited(retryAfter: retryAfter)
         }
         // AO3 asked for the write to be sent again elsewhere; the relay did not
         // (T-417). Never a success: the write may or may not have landed.
@@ -2008,11 +2035,17 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         url: URL, request: URLRequest? = nil
     ) async throws -> (html: String, finalURL: URL?) {
         try Self.rejectIfUntrusted(url)
+        let page: (html: String, finalURL: URL?)
         if var request {
             request.url = url
-            return try await authenticatedHTMLWithURL(for: request)
+            page = try await authenticatedHTMLWithURL(for: request)
+        } else {
+            page = try await fetchHTMLWithURL(from: url)
         }
-        return try await fetchHTMLWithURL(from: url)
+        // A chaptered work answers with a redirect to chapter 1, followed in the
+        // same paced GET.
+        if Self.wasRedirected(from: url, to: page.finalURL) { countFollowedRedirect() }
+        return page
     }
 
     /// T-674 (phone test build). One paced, retried GET of an HTML download link,
@@ -2038,6 +2071,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
                 (data, response) = try await session.data(from: url)
                 Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url)
             }
+            // The download link goes through a /downloads redirect; that hop is a
+            // second request in this paced slot.
+            if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
             try checkStatus(response) { data }
             guard let http = response as? HTTPURLResponse else {
                 throw AO3Error.network("No HTTP response.")

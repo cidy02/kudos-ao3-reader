@@ -42,8 +42,8 @@ struct HTMLReaderView: View {
             #endif
             .toolbar { if isRevealed, let sections { toolbarItems(sections) } }
             .task(id: work.id) { await load() }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { saveProgress(stampShelf: true) } }
-            .onDisappear { saveProgress(stampShelf: true) }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { saveProgress() } }
+            .onDisappear { saveProgress() }
             .keepScreenAwakeWhileReading()
             .workPrivacyBoundary(privacyTarget)
     }
@@ -58,6 +58,7 @@ struct HTMLReaderView: View {
                     HTMLReaderTextBuilder.attributedText(for: sections[index], scale: fontScale, page: page)
                 },
                 identity: identity,
+                currentFraction: fraction,
                 restoreFraction: restoreFraction,
                 onScroll: { fraction = $0 },
                 onRestored: { restoreFraction = nil }
@@ -156,20 +157,26 @@ struct HTMLReaderView: View {
         UserDefaults.standard.set(clamped, forKey: AO3HTMLLibraryStore.fontScaleKey)
     }
 
-    /// `stampShelf` also moves the work to the front of Continue Reading, as the
-    /// EPUB reader does on open and on leaving.
-    private func saveProgress(stampShelf: Bool = false) {
+    /// The place stays on this device. It never touches `lastReadDate` or
+    /// `progressModifiedAt`: sync uses those to pick whose EPUB place wins, and an
+    /// HTML stamp would replace the other device's EPUB place with an empty one.
+    /// Reading Now still lists the work, because `hasStartedReading` counts an HTML
+    /// place.
+    private func saveProgress() {
         guard sections != nil else { return }
         AO3HTMLLibraryStore.setProgress(
             .init(chapter: index, fraction: min(max(fraction, 0), 1)), forWorkID: work.id
         )
-        if stampShelf { stampContinueReading() }
     }
 
-    private func stampContinueReading() {
-        guard let context = work.modelContext, !work.isPendingDeletion else { return }
-        work.markProgressModified()
-        context.saveBestEffort(reason: "Saving the HTML reader's place failed")
+    /// Opening a work again brings it back to History if the reader hid it (1ah),
+    /// as the EPUB reader does, without a progress stamp.
+    private func returnToHistory() {
+        guard work.hiddenFromHistoryAt != nil,
+              let context = work.modelContext, !work.isPendingDeletion else { return }
+        work.hiddenFromHistoryAt = nil
+        work.markModified()
+        context.saveBestEffort(reason: "Returning an HTML work to History failed")
     }
 
     private func load() async {
@@ -187,7 +194,8 @@ struct HTMLReaderView: View {
             fraction = saved?.chapter == start ? (saved?.fraction ?? 0) : 0
             restoreFraction = fraction
             sections = loaded
-            stampContinueReading()
+            saveProgress()
+            returnToHistory()
         case let .failure(error):
             loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
         }
@@ -321,14 +329,23 @@ struct HTMLChapterTextView: UIViewRepresentable {
     let text: NSAttributedString
     /// Changes when the chapter, text size or page colour changes.
     let identity: String
+    /// The place the reader is at now. Seeds a new coordinator, so a view SwiftUI
+    /// rebuilds (after an app switch, say) does not jump to the top.
+    let currentFraction: Double
     let restoreFraction: Double?
     let onScroll: (Double) -> Void
     let onRestored: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator {
+        let coordinator = Coordinator()
+        coordinator.lastFraction = currentFraction
+        return coordinator
+    }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        // TextKit 1, so `ensureLayout` gives the whole chapter's height before a
+        // restore; TextKit 2 estimates it and a long chapter lands in the wrong place.
+        let view = UITextView(usingTextLayoutManager: false)
         view.isEditable = false
         view.isSelectable = true
         view.dataDetectorTypes = []
@@ -393,6 +410,7 @@ struct HTMLChapterTextView: UIViewRepresentable {
                     done()
                 }
                 guard let view else { return }
+                view.layoutManager.ensureLayout(for: view.textContainer)
                 view.layoutIfNeeded()
                 let range = max(Self.scrollRange(view), 0)
                 let target = -view.adjustedContentInset.top + range * min(max(lastFraction, 0), 1)

@@ -21,11 +21,16 @@ Every added test is unrun until a Mac runs the suite.
   `view_adult=true` on that chapter URL once), signed in when an account is signed
   in, reads the trusted `ul.work.navigation.actions` outside `#workskin`/`#chapters`,
   takes EPUB when listed, otherwise one paced HTML GET judged by `AO3DownloadGuard`.
-- Shared 429 hold in `AO3Client`: any 429 holds every later request on the client
-  for `Retry-After` (120 s when absent, 3600 s at most); bulk Download stops on a
-  429 or maintenance.
+  When the EPUB download fails for any reason but a cancel, 429, maintenance or
+  403, and the menu also lists HTML, one HTML GET follows.
+- Shared 429 hold in `AO3Client`: any 429, on a read or a write, holds every later
+  request on the client for `Retry-After` (300 s when absent, 3600 s at most). While
+  the hold runs, `withRetry` surfaces the 429 instead of sleeping it out.
 - `AO3Client.workPageForDownload` and `AO3Client.downloadHTML`: both go through
-  `pace()`, `withRetry` and `checkStatus`.
+  `pace()`, `withRetry` and `checkStatus`. A redirect followed inside one GET is
+  booked as a second request start, so the gap and the 40-per-60 s budget see it.
+- Bulk Download: anonymous, 2 s between works, stops on a 429, maintenance, 403,
+  5xx or the phone being offline; skips a work that is missing or has downloads off.
 - `AO3HTMLLibraryStore` (T-677, minimal): `Works/<work uuid>.html`, installed by
   `AO3HTMLDownloadCommit`; reading place and text size in `UserDefaults`. No
   SwiftData schema change, so the build installs over a normal build and back.
@@ -33,10 +38,14 @@ Every added test is unrun until a Mac runs the suite.
   `UITextView`. No web view, no `NSAttributedString(html:)`, no data detectors,
   links coloured only, missing images shown as `[Image: alt]`.
 - Wiring: Library open, remote card open, the remote card's Read and Download,
-  Work Detail Read and bulk Download go through the plan when no EPUB is on the
-  device. Delete removes the HTML copy and its place. An HTML copy counts as a
-  local copy for Reading Now, Continue Reading, Download state and Clear Reading
-  History (`SavedWork.hasLocalCopy`).
+  Work Detail Read and Download, every Download button and bulk Download go through
+  the plan when no EPUB is on the device. Delete Permanently removes the HTML copy
+  and its place. An HTML copy counts as a local copy for Download state and Clear
+  Reading History (`SavedWork.hasLocalCopy`).
+- The HTML reading place stays on this device. It never writes `lastReadDate` or
+  `progressModifiedAt`, which sync uses to pick whose EPUB place wins. A work with
+  an HTML place shows in Reading Now (`hasStartedReading`), but opening it does not
+  move it to the front of Continue Reading. Clear Reading Positions clears it.
 - `AO3HTMLLibraryGate.isEnabled = true` in this branch only.
 
 ## Not in this build
@@ -46,7 +55,9 @@ Every added test is unrun until a Mac runs the suite.
   saves its HTML copy.
 - Read Aloud and the EPUB chapter panel do not apply to an HTML copy.
 - No backup, Folder Sync or iCloud of the HTML copy or its reading place.
-- No update check for an HTML copy (a new chapter needs Delete and open again).
+- No update check for an HTML copy. For a new chapter: Delete the work, then
+  Delete Permanently in Recently Deleted, then open it again (a plain Delete keeps
+  the file so it can be undone).
 
 ## Round 1 (2026-12-13)
 
@@ -157,7 +168,8 @@ Four new reviewers, each fresh, none from round 1.
 - The EPUB branch uses the fixed `/downloads/<id>/work.epub` path, not the menu's
   link, and is anonymous.
 - No per-work guard against two opens downloading at once.
-- Clearing all local data does not yet remove HTML copies' reading places.
+- Clearing all local data does not yet remove HTML copies' reading places (Clear
+  Reading Positions does, from round 3).
 - A newly made metadata stub is not discarded when an open fails.
 
 ### Added tests (unrun)
@@ -166,6 +178,57 @@ Four new reviewers, each fresh, none from round 1.
 `anAdultNoticeOnTheChapterHopRepeatsViewAdultOnThatChapterOnly`,
 `noRepeatWhenTheChapterAlreadyHadViewAdultOrIsTheWorkPage`,
 `a429HoldsEveryLaterRequestOnThisClient`.
+
+## Round 3 (2026-12-13)
+
+Four new reviewers, each fresh, none from rounds 1 or 2.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| Phone flow and UI | 0 | 5 |
+| Compile check | 0 | 1 |
+| Races and data safety | 1 | 1 |
+| AO3 politeness and security | 1 | 2 |
+
+### P0 and P1 findings and fixes
+
+1. Data (P0): the HTML reader stamped `lastReadDate` and `progressModifiedAt`, so
+   sync exported an empty EPUB place as newer and wiped another device's place.
+   Fixed: the HTML place never touches either; opening only clears a History hide.
+2. Pacing (P0): a redirect followed inside a GET (work page to chapter 1, download
+   link) was an unpaced extra request. Fixed: it is booked as a request start, and
+   bulk Download waits 2 s between works.
+3. Pacing: bulk Download kept going after a 403, 5xx or going offline. Fixed.
+4. Pacing: bulk Download and the availability sweep used the signed-in session for
+   every work. Fixed: both are anonymous. (A restricted work is skipped by bulk
+   Download; open it on its own.)
+5. Pacing: `withRetry` slept out a 429 hold, then every caller woke at once; no
+   `Retry-After` meant only 120 s; `Retry-After: nan` would trap; a write's 429
+   started no hold. Fixed.
+6. Reader: after an app switch SwiftUI could rebuild the text view and jump to the
+   top. Fixed: a new coordinator starts at the current place.
+7. Reader: TextKit 2 estimated a long chapter's height, so a restored place landed
+   wrong. Fixed: TextKit 1 with `ensureLayout` before the restore.
+8. Wiring: the Download buttons and Work Detail's Download still went to the
+   EPUB-only queue. Fixed: they go through the plan (the ring shows it).
+9. Wiring: a work whose menu lists EPUB, which AO3 then refuses, never fell back to
+   HTML. Fixed as above.
+10. Docs: "Delete and open again" reopened the kept file. Fixed wording above.
+11. Compile: `AO3HTMLLibraryGate` is read from nonisolated code. Fixed: the enum
+    is `nonisolated`.
+
+### P2 findings left
+
+- Opening an HTML work does not move it up Continue Reading (the price of item 1).
+- A failed Download from a button shows no message; open the work to see why.
+- The reader hides no tab bar and keeps the system colour scheme.
+- A newly made metadata stub is not discarded when an open fails.
+
+### Added tests (unrun)
+
+`aRefusedEPUBFallsBackToTheListedHTMLOnce`, `aRateLimitedEPUBDoesNotTryHTML`,
+`bulkDownloadStopsOnAO3PushbackAndSkipsOneBadWork`,
+`aFollowedRedirectIsSeenByItsPathNotItsQuery`.
 
 ## Mac needs
 

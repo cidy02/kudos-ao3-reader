@@ -32,6 +32,12 @@ enum WorkAvailability {
         return try await AO3Client.shared.workMetadata(workID: workID)
     }
 
+    /// The check without the user's session, for runs over many works (the
+    /// background sweep), so a long run is never made from their account.
+    static let anonymousFetch: MetadataFetch = { workID in
+        try await AO3Client.shared.workMetadata(workID: workID)
+    }
+
     /// Checks the work and records the answer. Never throws: a work that could not be
     /// checked is left exactly as it was.
     ///
@@ -41,7 +47,8 @@ enum WorkAvailability {
     static func verify(
         _ work: SavedWork,
         in context: ModelContext,
-        fetchMetadata: MetadataFetch? = nil
+        fetchMetadata: MetadataFetch? = nil,
+        signedIn: Bool = true
     ) async {
         // The caller fires this as a detached task, so the work can be deleted (or its
         // container torn down in tests) before it runs. Same liveness guard the tag
@@ -59,7 +66,7 @@ enum WorkAvailability {
             return
         }
 
-        await confirm(work, in: context, fetchMetadata: fetchMetadata)
+        await confirm(work, in: context, fetchMetadata: fetchMetadata ?? (signedIn ? nil : anonymousFetch))
     }
 
     /// What one work-page fetch said. `inconclusive` covers a timeout, a 429, AO3

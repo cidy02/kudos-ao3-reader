@@ -51,10 +51,16 @@ nonisolated enum AO3DownloadPlan {
     /// chapter index (`ul#chapter_index`) is not read. A link is used only when it is
     /// this work's `/downloads/<id>/<name>.<ext>?updated_at=<digits>` on the archive.
     static func readMenu(html: String, workID: Int) -> Menu {
+        readMenuLinks(html: html, workID: workID).menu
+    }
+
+    /// `readMenu`, plus the HTML link when the menu also lists one, so a failed
+    /// EPUB download can fall back to it.
+    static func readMenuLinks(html: String, workID: Int) -> (menu: Menu, htmlLink: URL?) {
         guard let document = try? SwiftSoup.parse(html, "https://\(archiveHost)/"),
               let candidates = try? document.select("div.work ul.work.navigation.actions").array()
-        else { return .notAMenu }
-        guard let menu = candidates.first(where: { !isInsideWorkText($0) }) else { return .notAMenu }
+        else { return (.notAMenu, nil) }
+        guard let menu = candidates.first(where: { !isInsideWorkText($0) }) else { return (.notAMenu, nil) }
 
         var epubLink: URL?
         var htmlLink: URL?
@@ -71,9 +77,9 @@ nonisolated enum AO3DownloadPlan {
                 }
             }
         }
-        if let epubLink { return .epub(epubLink) }
-        if let htmlLink { return .html(htmlLink) }
-        return .noDownloads
+        if let epubLink { return (.epub(epubLink), htmlLink) }
+        if let htmlLink { return (.html(htmlLink), htmlLink) }
+        return (.noDownloads, nil)
     }
 
     private static func isInsideWorkText(_ element: Element) -> Bool {
@@ -151,7 +157,7 @@ nonisolated enum AO3DownloadPlan {
         let workPageRequest = auth.flatMap { auth in
             URL(string: "https://\(archiveHost)/works/\(workID)").flatMap { try? auth.authenticatedRequest(for: $0) }
         }
-        func fetchMenu(_ url: URL) async throws -> (menu: Menu, finalURL: URL?) {
+        func fetchMenu(_ url: URL) async throws -> (menu: Menu, htmlLink: URL?, finalURL: URL?) {
             let page = if let fetchWorkPage {
                 try await fetchWorkPage(url, workPageRequest)
             } else {
@@ -162,36 +168,13 @@ nonisolated enum AO3DownloadPlan {
             // A work page with a long first chapter can run to megabytes; parse it off
             // the main actor.
             let html = page.html
-            let menu = await Task.detached(priority: .userInitiated) {
-                readMenu(html: html, workID: workID)
+            let links = await Task.detached(priority: .userInitiated) {
+                readMenuLinks(html: html, workID: workID)
             }.value
             try Task.checkCancellation()
-            return (menu, page.finalURL)
+            return (links.menu, links.htmlLink, page.finalURL)
         }
-
-        // DESIGN.md: the work page with `view_adult=true`, no `view_full_work`. A
-        // chaptered work redirects to its first chapter, and the menu is read there.
-        guard let workPageURL = workPageURL(workID: workID) else { throw PlanError.notAWorkPage }
-        var (menu, finalURL) = try await fetchMenu(workPageURL)
-        // Signed in, an adult work can land on the chapter's adult notice when the
-        // redirect drops `view_adult`. One more counted GET repeats it on that
-        // chapter URL only.
-        if menu == .notAMenu, let hop = adultRepeatURL(after: finalURL, workID: workID) {
-            (menu, _) = try await fetchMenu(hop)
-        }
-        switch menu {
-        case .notAMenu:
-            throw PlanError.notAWorkPage
-        case .noDownloads:
-            throw PlanError.downloadsOff
-        case .epub:
-            let temp = if let downloadEPUB {
-                try await downloadEPUB(workID)
-            } else {
-                try await AO3Client.shared.downloadEPUB(workID: workID)
-            }
-            return .epub(temp)
-        case let .html(link):
+        func fetchHTML(_ link: URL) async throws -> Acquired {
             let downloadRequest = auth.flatMap { try? $0.authenticatedRequest(for: link) }
             let result = if let downloadHTML {
                 try await downloadHTML(link, workID, downloadRequest)
@@ -200,6 +183,52 @@ nonisolated enum AO3DownloadPlan {
             }
             if let failure = result.assessment.failure { throw PlanError.refused(failure) }
             return .html(result.data, updatedAt: result.assessment.downloadUpdatedAt ?? 0)
+        }
+
+        // DESIGN.md: the work page with `view_adult=true`, no `view_full_work`. A
+        // chaptered work redirects to its first chapter, and the menu is read there.
+        guard let workPageURL = workPageURL(workID: workID) else { throw PlanError.notAWorkPage }
+        let first = try await fetchMenu(workPageURL)
+        var (menu, htmlLink) = (first.menu, first.htmlLink)
+        // Signed in, an adult work can land on the chapter's adult notice when the
+        // redirect drops `view_adult`. One more counted GET repeats it on that
+        // chapter URL only.
+        if menu == .notAMenu, let hop = adultRepeatURL(after: first.finalURL, workID: workID) {
+            let repeated = try await fetchMenu(hop)
+            (menu, htmlLink) = (repeated.menu, repeated.htmlLink)
+        }
+        switch menu {
+        case .notAMenu:
+            throw PlanError.notAWorkPage
+        case .noDownloads:
+            throw PlanError.downloadsOff
+        case .epub:
+            do {
+                let temp = if let downloadEPUB {
+                    try await downloadEPUB(workID)
+                } else {
+                    try await AO3Client.shared.downloadEPUB(workID: workID)
+                }
+                return .epub(temp)
+            } catch {
+                // AO3 may list EPUB and still refuse it (EPUB downloads off since
+                // 2026-12-04 answer with a redirect to /404). One HTML GET then, unless
+                // AO3 asked us to stop or the user cancelled.
+                guard let htmlLink, Self.mayFallBackToHTML(after: error) else { throw error }
+                return try await fetchHTML(htmlLink)
+            }
+        case let .html(link):
+            return try await fetchHTML(link)
+        }
+    }
+
+    /// False for a cancel, a 429, maintenance or a 403: those stop, never retry
+    /// another format.
+    nonisolated static func mayFallBackToHTML(after error: Error) -> Bool {
+        if error is CancellationError { return false }
+        switch error as? AO3Error {
+        case .rateLimited, .maintenance, .forbidden, .untrustedHost: return false
+        default: return true
         }
     }
 }

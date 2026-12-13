@@ -1338,7 +1338,20 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         guard !isWorkConcealed else { return }
         resolveExistingIfNeeded()
         guard let work = localWork else {
-            withLocalWork(requireEPUB: true) { WorkLifecycle.setSaved($0, true, in: context) }
+            guard AO3HTMLLibraryGate.isEnabled else {
+                withLocalWork(requireEPUB: true) { WorkLifecycle.setSaved($0, true, in: context) }
+                return
+            }
+            // Phone test build: save the metadata now, then fetch EPUB or HTML from
+            // the work's download menu (the EPUB-only path fails while AO3 has EPUB off).
+            withLocalWork(requireEPUB: false) { saved in
+                Task {
+                    try? await WorkDownload.perform(
+                        .download, on: saved, in: context, queue: downloadQueue,
+                        allowsWork: { $0.modelContext != nil && !isWorkConcealed }
+                    )
+                }
+            }
             return
         }
         if work.isPendingDeletion { PreservedWorkService.restore(work, in: context) }

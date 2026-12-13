@@ -74,6 +74,18 @@ enum WorkDownload {
                 queue?.showInstantDownload(for: work)
                 return
             }
+            // Phone test build: the queue only knows EPUB, which AO3 has turned
+            // off, so Download reads the work's download menu instead. The ring
+            // shows it as an update download; a second tap while it runs does nothing.
+            if AO3HTMLLibraryGate.isEnabled {
+                let token = UUID()
+                if let queue, !queue.beginUpdateDownload(for: work.id, token: token) { return }
+                defer { queue?.endUpdateDownload(for: work.id, token: token) }
+                try await WorkReaderPreparation.restoreReadableEPUB(
+                    for: work, in: context, allowsWork: { allowsWork?($0) ?? true }
+                )
+                return
+            }
             if let queue {
                 enqueue([work], in: context, queue: queue, allowsWork: allowsWork)
                 return

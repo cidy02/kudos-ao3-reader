@@ -254,6 +254,71 @@ struct AO3HTMLPhoneBuildTests {
         }
     }
 
+    @MainActor
+    @Test func aRefusedEPUBFallsBackToTheListedHTMLOnce() async throws {
+        let page = try Self.fixture("ao3_download_work_menu")
+        let calls = Calls()
+        let acquired = try await AO3DownloadPlan.acquire(
+            workID: 900_000_001,
+            fetchWorkPage: { _, _ in
+                await calls.page()
+                return (page, URL(string: "https://archiveofourown.org/works/900000001"))
+            },
+            downloadHTML: { url, _, _ in
+                await calls.htmlCall(url)
+                return (Data("<p>Invented text.</p>".utf8), AO3DownloadGuard.Assessment(
+                    failure: nil, replacesStoredFile: true, updatesDownloadTimestamp: true, downloadUpdatedAt: 7
+                ))
+            },
+            downloadEPUB: { _ in
+                await calls.epubCall()
+                throw AO3Error.notFound
+            }
+        )
+        guard case .html = acquired else { Issue.record("expected HTML"); return }
+        #expect(await calls.epub == 1)
+        #expect(await calls.html.map(\.lastPathComponent) == ["Sodium_Lamp.html"])
+    }
+
+    @MainActor
+    @Test func aRateLimitedEPUBDoesNotTryHTML() async throws {
+        let page = try Self.fixture("ao3_download_work_menu")
+        let calls = Calls()
+        await #expect(throws: AO3Error.rateLimited(retryAfter: 60)) {
+            _ = try await AO3DownloadPlan.acquire(
+                workID: 900_000_001,
+                fetchWorkPage: { _, _ in (page, URL(string: "https://archiveofourown.org/works/900000001")) },
+                downloadHTML: { url, _, _ in
+                    await calls.htmlCall(url)
+                    throw AO3Error.notFound
+                },
+                downloadEPUB: { _ in throw AO3Error.rateLimited(retryAfter: 60) }
+            )
+        }
+        #expect(await calls.html.isEmpty)
+    }
+
+    @Test func bulkDownloadStopsOnAO3PushbackAndSkipsOneBadWork() {
+        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3Error.rateLimited(retryAfter: nil)))
+        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3Error.forbidden))
+        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3Error.server(status: 503)))
+        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: URLError(.notConnectedToInternet)))
+        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: CancellationError()))
+        #expect(ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3Error.notFound))
+        #expect(ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3DownloadPlan.PlanError.downloadsOff))
+    }
+
+    @Test func aFollowedRedirectIsSeenByItsPathNotItsQuery() {
+        #expect(AO3Client.wasRedirected(
+            from: URL(string: "https://archiveofourown.org/works/1?view_adult=true")!,
+            to: URL(string: "https://archiveofourown.org/works/1/chapters/2")
+        ))
+        #expect(!AO3Client.wasRedirected(
+            from: URL(string: "https://archiveofourown.org/works/1?view_adult=true")!,
+            to: URL(string: "https://archiveofourown.org/works/1?view_adult=true")
+        ))
+    }
+
     // MARK: Shared 429 hold
 
     @Test func a429HoldsEveryLaterRequestOnThisClient() async throws {

@@ -698,6 +698,7 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     var hasStartedReading: Bool {
         lastReadDate != nil || !readiumLocator.isEmpty
             || lastSpineIndex > 0 || lastScrollFraction > 0
+            || AO3HTMLLibraryStore.hasProgress(forWorkID: id)
     }
 
     /// The single reading-lifecycle state, folding `isFinished` / `hasEPUB` /

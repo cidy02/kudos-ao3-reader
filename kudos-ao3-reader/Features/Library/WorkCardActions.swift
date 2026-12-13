@@ -328,6 +328,7 @@ enum WorkReaderPreparation {
         for work: SavedWork,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
+        signedIn: Bool = true,
         allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async throws {
         guard allowsWork(work) else { throw CancellationError() }
@@ -339,8 +340,9 @@ enum WorkReaderPreparation {
         // injected `downloadEPUB` (tests) keeps the EPUB-only path and never reaches AO3.
         if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
             if AO3HTMLLibraryStore.hasReadableHTML(for: work) { return }
+            // `signedIn: false` (bulk) keeps a run of many works off the account.
             let acquired = try await AO3DownloadPlan.acquire(
-                workID: id, auth: AO3AuthWindows.shared.anySignedIn()
+                workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil
             )
             guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
                 if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }

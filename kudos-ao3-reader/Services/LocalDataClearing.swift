@@ -56,6 +56,7 @@ enum LocalDataClearing {
     static func hasReadingPosition(_ work: SavedWork) -> Bool {
         !work.readiumLocator.isEmpty || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
             || work.legacyReaderProgress != nil
+            || AO3HTMLLibraryStore.hasProgress(forWorkID: work.id)
     }
 
     static func selectReadingPositions(from works: [SavedWork]) -> [SavedWork] {
@@ -72,6 +73,11 @@ enum LocalDataClearing {
     static func clearReadingPositions(from works: [SavedWork], in context: ModelContext) -> Int {
         let positioned = selectReadingPositions(from: works)
         for work in positioned {
+            // The HTML reader's place lives on this device only (T-678).
+            AO3HTMLLibraryStore.setProgress(nil, forWorkID: work.id)
+            let hadSyncedPlace = !work.readiumLocator.isEmpty || work.lastSpineIndex > 0
+                || work.lastScrollFraction > 0 || work.legacyReaderProgress != nil
+            guard hadSyncedPlace else { continue }
             work.readiumLocator = ""
             work.lastSpineIndex = 0
             work.lastScrollFraction = 0

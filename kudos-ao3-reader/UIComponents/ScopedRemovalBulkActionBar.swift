@@ -281,17 +281,49 @@ struct ScopedRemovalBulkActionBar: View {
         guard !isDownloading else { return }
         isDownloading = true
         defer { isDownloading = false }
+        var isFirst = true
         for work in missingCopies {
             guard allows(work) else { continue }
-            do {
-                try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context, allowsWork: allows)
-            } catch is CancellationError {
-                return
-            } catch AO3Error.rateLimited, AO3Error.maintenance {
-                return
-            } catch {
-                continue
+            // A gap between works, as the queue's preservation runs keep, so a long
+            // selection does not spend AO3's request budget in one burst.
+            if !isFirst {
+                do {
+                    try await Task.sleep(nanoseconds: ReadingQueueService.preservationRequestPauseNanos)
+                } catch {
+                    return
+                }
             }
+            isFirst = false
+            do {
+                try await WorkReaderPreparation.restoreReadableEPUB(
+                    for: work, in: context, signedIn: false, allowsWork: allows
+                )
+            } catch {
+                guard Self.bulkDownloadContinues(after: error) else { return }
+            }
+        }
+    }
+
+    /// A problem with one work skips that work. AO3 asking us to slow down, being
+    /// down, refusing us, or the phone being offline stops the whole run.
+    nonisolated static func bulkDownloadContinues(after error: Error) -> Bool {
+        switch error {
+        case is CancellationError:
+            return false
+        case let ao3 as AO3Error:
+            switch ao3 {
+            case .rateLimited, .maintenance, .forbidden, .server, .network, .untrustedHost: return false
+            case .notFound, .http, .parse, .authenticationRequired: return true
+            }
+        case let url as URLError:
+            let stops: Set<URLError.Code> = [
+                .notConnectedToInternet, .networkConnectionLost, .timedOut,
+                .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed,
+                .internationalRoamingOff, .cancelled
+            ]
+            return !stops.contains(url.code)
+        default:
+            return true
         }
     }
 
