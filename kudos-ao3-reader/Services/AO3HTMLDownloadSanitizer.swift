@@ -234,7 +234,7 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                     tag: tag,
                     allowedReservedID: allowedRootID
                 )
-                let cleanElement = try Element(Tag.valueOf(tag), "", cleanAttributes)
+                let cleanElement = Element(try SwiftSoup.Tag.valueOf(tag), [], cleanAttributes)
                 try destination.appendChild(cleanElement)
                 let children = element.getChildNodes()
                 if !children.isEmpty {
@@ -265,7 +265,7 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         guard !trimmedAlt.isEmpty else { return }
         let attributes = Attributes()
         try attributes.put("class", missingImageClass)
-        let span = try Element(Tag.valueOf("span"), "", attributes)
+        let span = Element(try SwiftSoup.Tag.valueOf("span"), [], attributes)
         _ = try span.text(trimmedAlt)
         try destination.appendChild(span)
     }

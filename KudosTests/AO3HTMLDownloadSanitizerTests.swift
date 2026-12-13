@@ -174,6 +174,8 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(try mixedDoc.select("img").isEmpty())
         #expect(try mixedDoc.select("script").isEmpty())
         #expect(!sanitizedMixed.contains("cdn.example.org"))
+        #expect(!sanitizedMixed.contains("<script>"))
+        #expect(sanitizedMixed.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
 
         let spans = try mixedDoc.select("span.kudos-missing-image").array()
         try #require(spans.count == 1)

@@ -241,24 +241,24 @@ nonisolated struct AO3HTMLDownloadDocumentLayout: Equatable, Sendable {
 }
 
 nonisolated enum AO3HTMLDownloadRegionScanner {
-    private enum LandmarkKind {
+    fileprivate enum LandmarkKind {
         case preface, chapters, afterword
     }
 
-    private struct OpenTagEntry {
+    fileprivate struct OpenTagEntry {
         let tag: String
         let id: String
         let classes: [String]
         let startOffset: Int
     }
 
-    private struct ActiveLandmark {
+    fileprivate struct ActiveLandmark {
         let kind: LandmarkKind
         let depth: Int
         let startOffset: Int
     }
 
-    private struct ParsedOpenTag {
+    fileprivate struct ParsedOpenTag {
         let tag: String
         let id: String
         let classes: [String]
@@ -272,11 +272,8 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
         let count = bytes.count
         var index = 0
 
-        while index < count {
-            guard bytes[index] == 0x3C else {
-                index += 1
-                continue
-            }
+        while let ltIndex = bytes[index..<count].firstIndex(of: 0x3C) {
+            index = ltIndex
             if let commentEnd = skipCommentOrSpecial(in: bytes, from: index) {
                 index = commentEnd
                 continue
@@ -511,15 +508,15 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
 
 // MARK: - Low-Level Tag Tokenising
 
-private nonisolated extension AO3HTMLDownloadRegionScanner {
-    struct AttributeStep {
+nonisolated extension AO3HTMLDownloadRegionScanner {
+    private struct AttributeStep {
         let name: String
         let value: String?
         let lastNonSpaceByte: UInt8
         let nextCursor: Int
     }
 
-    static func skipCommentOrSpecial(in bytes: [UInt8], from start: Int) -> Int? {
+    fileprivate static func skipCommentOrSpecial(in bytes: [UInt8], from start: Int) -> Int? {
         let count = bytes.count
         guard start + 1 < count else { return nil }
         if bytes[start + 1] == 0x3F {
@@ -554,14 +551,16 @@ private nonisolated extension AO3HTMLDownloadRegionScanner {
         return scanToTagClose(in: bytes, from: start + 2)
     }
 
-    static func skipRawTextElement(tag: String, in bytes: [UInt8], from contentStart: Int) -> Int {
+    fileprivate static func skipRawTextElement(tag: String, in bytes: [UInt8], from contentStart: Int) -> Int {
         let count = bytes.count
         if tag == "plaintext" { return count }
         let pattern = Array(tag.utf8)
+        let limit = count - (2 + pattern.count)
+        guard contentStart < limit else { return count }
         var cursor = contentStart
-        while cursor + 2 + pattern.count < count {
-            if bytes[cursor] == 0x3C,
-               bytes[cursor + 1] == 0x2F,
+        while cursor < limit, let ltIndex = bytes[cursor..<limit].firstIndex(of: 0x3C) {
+            cursor = ltIndex
+            if bytes[cursor + 1] == 0x2F,
                matchesCaseInsensitiveASCII(bytes, at: cursor + 2, pattern: pattern) {
                 let afterName = cursor + 2 + pattern.count
                 let nextByte = bytes[afterName]
@@ -574,7 +573,7 @@ private nonisolated extension AO3HTMLDownloadRegionScanner {
         return count
     }
 
-    static func parseOpeningTag(in bytes: [UInt8], from start: Int) -> ParsedOpenTag? {
+    fileprivate static func parseOpeningTag(in bytes: [UInt8], from start: Int) -> ParsedOpenTag? {
         let count = bytes.count
         guard start + 1 < count, isASCIIAlpha(bytes[start + 1]) else { return nil }
 
@@ -625,7 +624,7 @@ private nonisolated extension AO3HTMLDownloadRegionScanner {
         return nil
     }
 
-    static func readNextAttribute(in bytes: [UInt8], from start: Int) -> AttributeStep {
+    private static func readNextAttribute(in bytes: [UInt8], from start: Int) -> AttributeStep {
         let count = bytes.count
         var cursor = start
         var lastByte: UInt8 = bytes[start]
@@ -670,7 +669,7 @@ private nonisolated extension AO3HTMLDownloadRegionScanner {
         return AttributeStep(name: attrName, value: value, lastNonSpaceByte: lastByte, nextCursor: cursor)
     }
 
-    static func skipWhitespace(in bytes: [UInt8], from start: Int) -> Int {
+    private static func skipWhitespace(in bytes: [UInt8], from start: Int) -> Int {
         var cursor = start
         while cursor < bytes.count, isASCIIWhitespace(bytes[cursor]) {
             cursor += 1
@@ -678,7 +677,7 @@ private nonisolated extension AO3HTMLDownloadRegionScanner {
         return cursor
     }
 
-    static func scanToTagClose(in bytes: [UInt8], from start: Int) -> Int {
+    fileprivate static func scanToTagClose(in bytes: [UInt8], from start: Int) -> Int {
         let count = bytes.count
         var cursor = start
         var activeQuote: UInt8 = 0
@@ -696,19 +695,19 @@ private nonisolated extension AO3HTMLDownloadRegionScanner {
         return count
     }
 
-    static func isASCIIAlpha(_ byte: UInt8) -> Bool {
+    fileprivate static func isASCIIAlpha(_ byte: UInt8) -> Bool {
         (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
     }
 
-    static func isTagNameByte(_ byte: UInt8) -> Bool {
+    fileprivate static func isTagNameByte(_ byte: UInt8) -> Bool {
         isASCIIAlpha(byte) || (byte >= 0x30 && byte <= 0x39) || byte == 0x2D || byte == 0x3A || byte == 0x5F
     }
 
-    static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+    fileprivate static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
         byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D || byte == 0x0C
     }
 
-    static func lowercasedASCII(_ slice: ArraySlice<UInt8>) -> String {
+    fileprivate static func lowercasedASCII(_ slice: ArraySlice<UInt8>) -> String {
         var lowered: [UInt8] = []
         lowered.reserveCapacity(slice.count)
         for byte in slice {
@@ -717,7 +716,7 @@ private nonisolated extension AO3HTMLDownloadRegionScanner {
         return String(bytes: lowered, encoding: .utf8) ?? ""
     }
 
-    static func matchesCaseInsensitiveASCII(_ bytes: [UInt8], at offset: Int, pattern: [UInt8]) -> Bool {
+    private static func matchesCaseInsensitiveASCII(_ bytes: [UInt8], at offset: Int, pattern: [UInt8]) -> Bool {
         guard offset + pattern.count <= bytes.count else { return false }
         for index in 0..<pattern.count {
             let candidate = bytes[offset + index]
