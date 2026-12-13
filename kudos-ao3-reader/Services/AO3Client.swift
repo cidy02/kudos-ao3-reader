@@ -227,6 +227,13 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// ponytail: one fixed 60 s hold, then the next request probes again; no
     /// backoff or status-page polling until maintenance windows prove to need it.
     static let maintenanceHold: TimeInterval = 60
+    /// T-674 shared 429 hold: after any 429, no request starts until this passes, for
+    /// every caller of this client. Kept separate from the maintenance hold, and not
+    /// cleared by a pull to refresh: AO3 asked us to wait.
+    private var rateLimitHoldUntil: Date?
+    /// Hold when a 429 carries no Retry-After, and the most any Retry-After can ask.
+    static let defaultRateLimitHold: TimeInterval = 120
+    static let maxRateLimitHold: TimeInterval = 3600
     private let minRequestInterval: TimeInterval = 0.6
     /// Rolling budget on top of the 0.6 s gap (arch review #3): at most 40 request starts in any 60 s,
     /// i.e. ≤ 200 per 300 s, under otwarchive's default rack_attack throttle of 300 per 300 s per IP
@@ -249,6 +256,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         try Task.checkCancellation()
         // Before the slot claim too: a held request books no pacer time.
         try throwIfHeldForMaintenance()
+        try throwIfHeldForRateLimit()
         let now = clock()
         let expireBefore = now.addingTimeInterval(-Self.requestBudgetWindow)
         completedRequestStarts.removeAll { $0 <= expireBefore }
@@ -297,8 +305,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             try await paceSleep(wait)
             try Task.checkCancellation()
             // A request that waited here must not go out after another one met
-            // the maintenance page meanwhile.
+            // the maintenance page or a 429 meanwhile.
             try throwIfHeldForMaintenance()
+            try throwIfHeldForRateLimit()
         } catch {
             reservedRequestStarts.removeValue(forKey: reservationID)
             let latestStart = (completedRequestStarts + reservedRequestStarts.values).max()
@@ -325,6 +334,31 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         if isHeldForMaintenance {
             throw AO3Error.maintenance
         }
+    }
+
+    /// Seconds left on the shared 429 hold, or nil when there is none.
+    var rateLimitHoldRemaining: TimeInterval? {
+        guard let until = rateLimitHoldUntil else { return nil }
+        let remaining = until.timeIntervalSince(clock())
+        return remaining > 0 ? remaining : nil
+    }
+
+    func throwIfHeldForRateLimit() throws {
+        if let remaining = rateLimitHoldRemaining {
+            throw AO3Error.rateLimited(retryAfter: remaining)
+        }
+    }
+
+    /// Starts or lengthens the shared 429 hold. A shorter deadline never cuts a longer
+    /// one that is already running.
+    func holdForRateLimit(retryAfter: TimeInterval?) {
+        // `Retry-After: 0` asks for no wait, so it starts no hold.
+        let seconds = min(retryAfter ?? Self.defaultRateLimitHold, Self.maxRateLimitHold)
+        guard seconds > 0 else { return }
+        let until = clock().addingTimeInterval(seconds)
+        if let current = rateLimitHoldUntil, current >= until { return }
+        rateLimitHoldUntil = until
+        Log.network.notice("AO3 answered 429; holding requests for \(seconds, privacy: .public)s")
     }
 
     /// Rank Top 100's stricter start-to-start floor. This runs after the normal
@@ -500,6 +534,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         } catch AO3Error.maintenance {
             holdForMaintenance()
             throw AO3Error.maintenance
+        } catch let AO3Error.rateLimited(retryAfter) {
+            holdForRateLimit(retryAfter: retryAfter)
+            throw AO3Error.rateLimited(retryAfter: retryAfter)
         }
     }
 
@@ -1962,17 +1999,15 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return destination
     }
 
-    /// T-674 (phone test build). One paced GET of the work page, full-work view, for
-    /// its download menu. `view_full_work=true` keeps a chaptered work on this page
-    /// instead of redirecting to chapter 1 (`works_controller.rb:195-204`), so the
-    /// menu costs one start. `request` carries the signed-in session (a restricted
-    /// work); nil is the anonymous client.
+    /// T-674 (phone test build). One paced GET of a work page (or one of its chapter
+    /// pages) for its download menu. `AO3DownloadPlan` builds the URL: `view_adult=true`
+    /// and never `view_full_work` (DESIGN.md). A chaptered work redirects to its first
+    /// chapter and the menu is read there. `request` carries the signed-in session (a
+    /// restricted work); nil is the anonymous client.
     func workPageForDownload(
-        workID: Int, request: URLRequest? = nil
+        url: URL, request: URLRequest? = nil
     ) async throws -> (html: String, finalURL: URL?) {
-        guard let url = URL(string: "\(base)/works/\(workID)?view_adult=true&view_full_work=true") else {
-            throw AO3Error.network("Bad work URL.")
-        }
+        try Self.rejectIfUntrusted(url)
         if var request {
             request.url = url
             return try await authenticatedHTMLWithURL(for: request)

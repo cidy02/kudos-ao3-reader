@@ -15,10 +15,15 @@ Every added test is unrun until a Mac runs the suite.
 
 ## What the build adds (outside the merged lanes)
 
-- `AO3DownloadPlan` (T-674, minimal): one paced work-page GET
-  (`view_adult=true&view_full_work=true`), signed in when an account is signed in,
-  reads the trusted `ul.work.navigation.actions` outside `#workskin`/`#chapters`,
+- `AO3DownloadPlan` (T-674, minimal): one paced work-page GET (`view_adult=true`,
+  no `view_full_work`; a chaptered work's redirect to chapter 1 is followed and the
+  menu read there; signed in, an adult notice on that chapter repeats
+  `view_adult=true` on that chapter URL once), signed in when an account is signed
+  in, reads the trusted `ul.work.navigation.actions` outside `#workskin`/`#chapters`,
   takes EPUB when listed, otherwise one paced HTML GET judged by `AO3DownloadGuard`.
+- Shared 429 hold in `AO3Client`: any 429 holds every later request on the client
+  for `Retry-After` (120 s when absent, 3600 s at most); bulk Download stops on a
+  429 or maintenance.
 - `AO3Client.workPageForDownload` and `AO3Client.downloadHTML`: both go through
   `pace()`, `withRetry` and `checkStatus`.
 - `AO3HTMLLibraryStore` (T-677, minimal): `Works/<work uuid>.html`, installed by
@@ -27,14 +32,19 @@ Every added test is unrun until a Mac runs the suite.
 - `HTMLReaderView` and `HTMLReaderDocument` (T-678, minimal): a read-only
   `UITextView`. No web view, no `NSAttributedString(html:)`, no data detectors,
   links coloured only, missing images shown as `[Image: alt]`.
-- Wiring: Library open, remote card open and Work Detail Read go through the plan
-  when no EPUB is on the device. Delete removes the HTML copy and its place.
+- Wiring: Library open, remote card open, the remote card's Read and Download,
+  Work Detail Read and bulk Download go through the plan when no EPUB is on the
+  device. Delete removes the HTML copy and its place. An HTML copy counts as a
+  local copy for Reading Now, Continue Reading, Download state and Clear Reading
+  History (`SavedWork.hasLocalCopy`).
 - `AO3HTMLLibraryGate.isEnabled = true` in this branch only.
 
 ## Not in this build
 
-- Download, Want to Read preservation, Keep Offline, bulk save and series preserve
-  still use the EPUB path. Opening a work is what saves its HTML copy.
+- The download queue, Want to Read preservation, Keep Offline and series preserve
+  still use the EPUB path. Opening a work, or Download from a remote card, is what
+  saves its HTML copy.
+- Read Aloud and the EPUB chapter panel do not apply to an HTML copy.
 - No backup, Folder Sync or iCloud of the HTML copy or its reading place.
 - No update check for an HTML copy (a new chapter needs Delete and open again).
 
@@ -92,8 +102,75 @@ Three reviewers, each fresh.
   `swappedWorkFileKeepsThePreviousCopy`, which proves nothing about the caller.
 - Keep Offline loops two requests per work with no pause; series repair miscount.
 
+## Round 2 (2026-12-13)
+
+Four new reviewers, each fresh, none from round 1.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| HTML reader security and robustness | 0 | 4 |
+| Storage and app wiring | 0 | 5 |
+| AO3 pacing and request budget | 0 | 3 |
+| Compile check and tests | 1 | 1 |
+
+### P0 and P1 findings and fixes
+
+1. Compile: `FileAttributes.read` passed `URLFileProtection` where
+   `FileProtectionType` is stored. Fixed by converting the raw value. The
+   sanitizer's SwiftSoup calls (`TextNode([UInt8], [UInt8]?)`, `getWholeTextUTF8`,
+   `Element(Tag, [UInt8], Attributes)`, iterating `Attributes`) were checked against
+   SwiftSoup 2.13.5's source and exist.
+2. Reader: `<ol start>` near `Int.max` crashed on `+= 1`. Fixed: start clamped to
+   ±1,000,000 and `&+=`.
+3. Reader: each text node copied the whole block (quadratic). Fixed: runs are
+   mutated in place.
+4. Reader: the whole file (up to 64 MiB) was one DOM. Fixed: the region scanner
+   finds preface, chapter and afterword regions and each is parsed on its own; a
+   file that is not laid out like a sanitised download is read whole only up to
+   2 MiB.
+5. Reader: a new `UIFont` per run on the main actor. Fixed: one font per size and
+   style per chapter.
+6. Reader: after a page colour change the view ignored scrolls for good. Fixed:
+   new text with no place asked for restores the last place and clears the flag.
+7. Pacing: the menu GET used `view_full_work`, which DESIGN.md forbids. Fixed as
+   above, with the adult chapter repeat.
+8. Pacing: no shared 429 hold, and bulk Download kept going after a 429. Fixed as
+   above.
+9. Wiring: the remote card's Read and Download still needed an EPUB and opened the
+   EPUB reader. Fixed: they go through the plan and open the HTML reader.
+10. Wiring: HTML-only works never showed in Reading Now or Continue Reading, read
+    as freed history (and could be cleared as history), and the Download toggle
+    stuck. Fixed with `hasLocalCopy` and a Continue Reading stamp on open and leave.
+11. Wiring: an HTML install on a queued work set the EPUB preservation status,
+    which normalisation then flipped to missing. Fixed: the status is left alone.
+12. Test: `endTagsThatCloseNothingCannotHideDepth` left its region unbalanced, so a
+    different check could trip first. Fixed: the extra `<div>`s are closed.
+
+### P2 findings fixed
+
+- An HTML install re-checks that the work still exists and removes the copy if not;
+  both install paths record the work as present on AO3.
+- Writing Tools off on the reader text view; non-breaking spaces kept.
+
+### P2 findings left
+
+- The EPUB branch uses the fixed `/downloads/<id>/work.epub` path, not the menu's
+  link, and is anonymous.
+- No per-work guard against two opens downloading at once.
+- Clearing all local data does not yet remove HTML copies' reading places.
+- A newly made metadata stub is not discarded when an open fails.
+
+### Added tests (unrun)
+
+`theWorkPageGETIsViewAdultWithoutFullWork`,
+`anAdultNoticeOnTheChapterHopRepeatsViewAdultOnThatChapterOnly`,
+`noRepeatWhenTheChapterAlreadyHadViewAdultOrIsTheWorkPage`,
+`a429HoldsEveryLaterRequestOnThisClient`.
+
 ## Mac needs
 
-- Run `Scripts/build-check.sh` (regenerates the lint baseline merged by union).
-- Run the unit tests, including the unrun ones listed in each round.
-- Install on the phone from Xcode.
+- `Scripts/lint.sh` (the lint baseline was merged by union).
+- `KUDOS_CASEFOLD_SIMULATOR_UDID=<udid> Scripts/test.sh` for the unit tests,
+  including the unrun ones listed in each round (or `Scripts/verify.sh <udid>` for
+  the whole gate). Both need `Vendor/MuPDF.xcframework`.
+- Install on the phone from Xcode with a local signing team (not committed).

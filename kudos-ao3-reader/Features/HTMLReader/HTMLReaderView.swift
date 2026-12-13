@@ -42,8 +42,8 @@ struct HTMLReaderView: View {
             #endif
             .toolbar { if isRevealed, let sections { toolbarItems(sections) } }
             .task(id: work.id) { await load() }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { saveProgress() } }
-            .onDisappear { saveProgress() }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { saveProgress(stampShelf: true) } }
+            .onDisappear { saveProgress(stampShelf: true) }
             .keepScreenAwakeWhileReading()
             .workPrivacyBoundary(privacyTarget)
     }
@@ -156,11 +156,20 @@ struct HTMLReaderView: View {
         UserDefaults.standard.set(clamped, forKey: AO3HTMLLibraryStore.fontScaleKey)
     }
 
-    private func saveProgress() {
+    /// `stampShelf` also moves the work to the front of Continue Reading, as the
+    /// EPUB reader does on open and on leaving.
+    private func saveProgress(stampShelf: Bool = false) {
         guard sections != nil else { return }
         AO3HTMLLibraryStore.setProgress(
             .init(chapter: index, fraction: min(max(fraction, 0), 1)), forWorkID: work.id
         )
+        if stampShelf { stampContinueReading() }
+    }
+
+    private func stampContinueReading() {
+        guard let context = work.modelContext, !work.isPendingDeletion else { return }
+        work.markProgressModified()
+        context.saveBestEffort(reason: "Saving the HTML reader's place failed")
     }
 
     private func load() async {
@@ -178,6 +187,7 @@ struct HTMLReaderView: View {
             fraction = saved?.chapter == start ? (saved?.fraction ?? 0) : 0
             restoreFraction = fraction
             sections = loaded
+            stampContinueReading()
         case let .failure(error):
             loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
         }
@@ -210,16 +220,44 @@ enum HTMLReaderTextBuilder {
         let baseSize = UIFont.preferredFont(forTextStyle: .body).pointSize * scale
         let textColor = UIColor(page.text)
         let linkColor = Color(hex: page.linkHex).map { UIColor($0) } ?? textColor
+        let fonts = FontCache()
         let output = NSMutableAttributedString()
         for (position, block) in section.blocks.enumerated() {
             if position > 0 { output.append(NSAttributedString(string: "\n")) }
-            output.append(attributedBlock(block, baseSize: baseSize, textColor: textColor, linkColor: linkColor))
+            output.append(attributedBlock(
+                block, baseSize: baseSize, textColor: textColor, linkColor: linkColor, fonts: fonts
+            ))
         }
         return output
     }
 
+    /// One font per size and style for the whole chapter, not one per run: a long
+    /// chapter has tens of thousands of runs and only a handful of distinct fonts.
+    private final class FontCache {
+        private struct Key: Hashable {
+            let size: CGFloat
+            let bold: Bool
+            let italic: Bool
+            let monospace: Bool
+        }
+        private var fonts: [Key: UIFont] = [:]
+
+        func font(size: CGFloat, run: HTMLReaderDocument.Run?) -> UIFont {
+            let key = Key(
+                size: size, bold: run?.bold == true, italic: run?.italic == true, monospace: run?.monospace == true
+            )
+            if let cached = fonts[key] { return cached }
+            let made = HTMLReaderTextBuilder.makeFont(
+                size: size, bold: key.bold, italic: key.italic, monospace: key.monospace
+            )
+            fonts[key] = made
+            return made
+        }
+    }
+
     private static func attributedBlock(
-        _ block: HTMLReaderDocument.Block, baseSize: CGFloat, textColor: UIColor, linkColor: UIColor
+        _ block: HTMLReaderDocument.Block, baseSize: CGFloat, textColor: UIColor, linkColor: UIColor,
+        fonts: FontCache
     ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         let indent = CGFloat(min(block.indent, 6)) * baseSize * 1.2
@@ -236,7 +274,7 @@ enum HTMLReaderTextBuilder {
         case .rule:
             paragraph.alignment = .center
             return NSAttributedString(string: "\u{2022} \u{2022} \u{2022}", attributes: [
-                .font: font(size: baseSize, run: nil), .foregroundColor: textColor, .paragraphStyle: paragraph
+                .font: fonts.font(size: baseSize, run: nil), .foregroundColor: textColor, .paragraphStyle: paragraph
             ])
         case .preformatted, .paragraph:
             break
@@ -245,12 +283,12 @@ enum HTMLReaderTextBuilder {
         let result = NSMutableAttributedString()
         if !block.prefix.isEmpty {
             result.append(NSAttributedString(string: block.prefix, attributes: [
-                .font: font(size: size, run: nil), .foregroundColor: textColor, .paragraphStyle: paragraph
+                .font: fonts.font(size: size, run: nil), .foregroundColor: textColor, .paragraphStyle: paragraph
             ]))
         }
         for run in block.runs {
             var attributes: [NSAttributedString.Key: Any] = [
-                .font: font(size: run.superscript || run.subscriptText ? size * 0.75 : size, run: run),
+                .font: fonts.font(size: run.superscript || run.subscriptText ? size * 0.75 : size, run: run),
                 .foregroundColor: run.link ? linkColor : textColor,
                 .paragraphStyle: paragraph
             ]
@@ -263,15 +301,15 @@ enum HTMLReaderTextBuilder {
         return result
     }
 
-    private static func font(size: CGFloat, run: HTMLReaderDocument.Run?) -> UIFont {
-        if run?.monospace == true {
-            return UIFont.monospacedSystemFont(ofSize: size * 0.92, weight: run?.bold == true ? .bold : .regular)
+    fileprivate static func makeFont(size: CGFloat, bold: Bool, italic: Bool, monospace: Bool) -> UIFont {
+        if monospace {
+            return UIFont.monospacedSystemFont(ofSize: size * 0.92, weight: bold ? .bold : .regular)
         }
         var descriptor = UIFont.systemFont(ofSize: size).fontDescriptor
         descriptor = descriptor.withDesign(.serif) ?? descriptor
         var traits: UIFontDescriptor.SymbolicTraits = []
-        if run?.bold == true { traits.insert(.traitBold) }
-        if run?.italic == true { traits.insert(.traitItalic) }
+        if bold { traits.insert(.traitBold) }
+        if italic { traits.insert(.traitItalic) }
         if !traits.isEmpty { descriptor = descriptor.withSymbolicTraits(traits) ?? descriptor }
         return UIFont(descriptor: descriptor, size: size)
     }
@@ -294,6 +332,7 @@ struct HTMLChapterTextView: UIViewRepresentable {
         view.isEditable = false
         view.isSelectable = true
         view.dataDetectorTypes = []
+        view.writingToolsBehavior = .none
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: 20, left: 18, bottom: 40, right: 18)
         view.alwaysBounceVertical = true
@@ -302,21 +341,32 @@ struct HTMLChapterTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        context.coordinator.onScroll = onScroll
-        if context.coordinator.identity != identity {
-            context.coordinator.identity = identity
-            context.coordinator.isRestoring = true
+        let coordinator = context.coordinator
+        coordinator.onScroll = onScroll
+        let isNewText = coordinator.identity != identity
+        if isNewText {
+            coordinator.identity = identity
+            coordinator.isRestoring = true
             view.attributedText = text
         }
         if let restoreFraction {
-            context.coordinator.isRestoring = true
-            context.coordinator.restore(view, to: restoreFraction, attemptsLeft: 10, then: onRestored)
+            coordinator.lastFraction = restoreFraction
+            if !coordinator.restorePending {
+                coordinator.restore(view, then: onRestored)
+            }
+        } else if isNewText, !coordinator.restorePending {
+            // New text with no place asked for (a page colour change): keep the
+            // place the reader was at, and stop ignoring scrolls once it is set.
+            coordinator.restore(view, then: {})
         }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var identity = ""
         var isRestoring = false
+        var restorePending = false
+        /// The last place read or asked for; a pending restore goes to this.
+        var lastFraction: Double = 0
         var onScroll: (Double) -> Void = { _ in }
 
         /// Scroll range from the top inset to the bottom inset.
@@ -327,19 +377,26 @@ struct HTMLChapterTextView: UIViewRepresentable {
 
         /// Waits for a first layout (bounds are zero until the view is on screen),
         /// then scrolls to the fraction, clamped to the content.
-        func restore(_ view: UITextView, to fraction: Double, attemptsLeft: Int, then done: @escaping () -> Void) {
-            DispatchQueue.main.async { [weak self, weak view] in
-                guard let self, let view else { return }
-                view.layoutIfNeeded()
-                if view.bounds.height == 0, attemptsLeft > 0 {
-                    restore(view, to: fraction, attemptsLeft: attemptsLeft - 1, then: done)
-                    return
+        func restore(_ view: UITextView, then done: @escaping @MainActor () -> Void) {
+            isRestoring = true
+            restorePending = true
+            Task { @MainActor [weak self, weak view] in
+                var attemptsLeft = 10
+                while let view, view.bounds.height == 0, attemptsLeft > 0 {
+                    attemptsLeft -= 1
+                    try? await Task.sleep(for: .milliseconds(30))
                 }
+                guard let self else { return }
+                defer {
+                    isRestoring = false
+                    restorePending = false
+                    done()
+                }
+                guard let view else { return }
+                view.layoutIfNeeded()
                 let range = max(Self.scrollRange(view), 0)
-                let target = -view.adjustedContentInset.top + range * min(max(fraction, 0), 1)
+                let target = -view.adjustedContentInset.top + range * min(max(lastFraction, 0), 1)
                 view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
-                isRestoring = false
-                done()
             }
         }
 
@@ -348,7 +405,9 @@ struct HTMLChapterTextView: UIViewRepresentable {
             let range = Self.scrollRange(scrollView)
             guard range > 0 else { return }
             let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-            onScroll(min(max(offset / range, 0), 1))
+            let fraction = min(max(offset / range, 0), 1)
+            lastFraction = fraction
+            onScroll(fraction)
         }
     }
 }

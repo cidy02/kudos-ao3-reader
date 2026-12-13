@@ -269,20 +269,29 @@ struct ScopedRemovalBulkActionBar: View {
     /// Re-fetching a work that already has one would reset its reading position
     /// for no gain.
     private var missingCopies: [SavedWork] {
-        works.filter { !WorkReaderPreparation.hasReadableEPUB(for: $0) }
+        works.filter { !WorkReaderPreparation.hasReadableCopy(for: $0) }
     }
 
     /// Sequential, not concurrent: this is the same AO3 endpoint per work, and a
     /// parallel burst over a large selection is the kind of thing that gets an
     /// app rate-limited. A failure on one work does not stop the rest — the work
-    /// simply still has no copy, which is the state it was already in.
+    /// simply still has no copy, which is the state it was already in — except AO3
+    /// asking us to wait (429) or being down: then the rest are not asked for.
     private func bulkDownload() async {
         guard !isDownloading else { return }
         isDownloading = true
         defer { isDownloading = false }
         for work in missingCopies {
             guard allows(work) else { continue }
-            try? await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context, allowsWork: allows)
+            do {
+                try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context, allowsWork: allows)
+            } catch is CancellationError {
+                return
+            } catch AO3Error.rateLimited, AO3Error.maintenance {
+                return
+            } catch {
+                continue
+            }
         }
     }
 

@@ -106,7 +106,7 @@ nonisolated enum AO3HTMLDownloadCommit {
             let values = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileProtectionKey])
             return FileAttributes(
                 isExcludedFromBackup: values?.isExcludedFromBackup,
-                fileProtection: values?.fileProtection
+                fileProtection: values?.fileProtection.map { FileProtectionType(rawValue: $0.rawValue) }
             )
         }
 

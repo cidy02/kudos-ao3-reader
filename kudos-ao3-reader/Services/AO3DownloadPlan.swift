@@ -113,7 +113,25 @@ nonisolated enum AO3DownloadPlan {
         return segments.count == 2 || (segments.count == 4 && segments[2] == "chapters")
     }
 
-    typealias WorkPageFetch = @Sendable (_ workID: Int, _ request: URLRequest?) async throws
+    static func workPageURL(workID: Int) -> URL? {
+        URL(string: "https://\(archiveHost)/works/\(workID)?view_adult=true")
+    }
+
+    /// The chapter page a redirect landed on, with `view_adult=true`, when that page
+    /// is one of this work's chapters and was reached without it. Nil otherwise.
+    static func adultRepeatURL(after finalURL: URL?, workID: Int) -> URL? {
+        guard let finalURL, isThisWorksPage(finalURL, workID: workID),
+              finalURL.pathComponents.count == 5,
+              var components = URLComponents(url: finalURL, resolvingAgainstBaseURL: false)
+        else { return nil }
+        let items = components.queryItems ?? []
+        guard !items.contains(where: { $0.name == "view_adult" && $0.value == "true" }) else { return nil }
+        components.queryItems = [URLQueryItem(name: "view_adult", value: "true")]
+        components.fragment = nil
+        return components.url
+    }
+
+    typealias WorkPageFetch = @Sendable (_ url: URL, _ request: URLRequest?) async throws
         -> (html: String, finalURL: URL?)
     typealias HTMLDownload = @Sendable (_ url: URL, _ workID: Int, _ request: URLRequest?) async throws
         -> (data: Data, assessment: AO3DownloadGuard.Assessment)
@@ -133,20 +151,34 @@ nonisolated enum AO3DownloadPlan {
         let workPageRequest = auth.flatMap { auth in
             URL(string: "https://\(archiveHost)/works/\(workID)").flatMap { try? auth.authenticatedRequest(for: $0) }
         }
-        let page = if let fetchWorkPage {
-            try await fetchWorkPage(workID, workPageRequest)
-        } else {
-            try await AO3Client.shared.workPageForDownload(workID: workID, request: workPageRequest)
+        func fetchMenu(_ url: URL) async throws -> (menu: Menu, finalURL: URL?) {
+            let page = if let fetchWorkPage {
+                try await fetchWorkPage(url, workPageRequest)
+            } else {
+                try await AO3Client.shared.workPageForDownload(url: url, request: workPageRequest)
+            }
+            try Task.checkCancellation()
+            guard isThisWorksPage(page.finalURL, workID: workID) else { throw PlanError.notAWorkPage }
+            // A work page with a long first chapter can run to megabytes; parse it off
+            // the main actor.
+            let html = page.html
+            let menu = await Task.detached(priority: .userInitiated) {
+                readMenu(html: html, workID: workID)
+            }.value
+            try Task.checkCancellation()
+            return (menu, page.finalURL)
         }
-        try Task.checkCancellation()
-        guard isThisWorksPage(page.finalURL, workID: workID) else { throw PlanError.notAWorkPage }
 
-        // A full-work page can run to megabytes; parse it off the main actor.
-        let html = page.html
-        let menu = await Task.detached(priority: .userInitiated) {
-            readMenu(html: html, workID: workID)
-        }.value
-        try Task.checkCancellation()
+        // DESIGN.md: the work page with `view_adult=true`, no `view_full_work`. A
+        // chaptered work redirects to its first chapter, and the menu is read there.
+        guard let workPageURL = workPageURL(workID: workID) else { throw PlanError.notAWorkPage }
+        var (menu, finalURL) = try await fetchMenu(workPageURL)
+        // Signed in, an adult work can land on the chapter's adult notice when the
+        // redirect drops `view_adult`. One more counted GET repeats it on that
+        // chapter URL only.
+        if menu == .notAMenu, let hop = adultRepeatURL(after: finalURL, workID: workID) {
+            (menu, _) = try await fetchMenu(hop)
+        }
         switch menu {
         case .notAMenu:
             throw PlanError.notAWorkPage

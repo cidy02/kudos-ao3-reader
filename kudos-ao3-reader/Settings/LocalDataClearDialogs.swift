@@ -24,7 +24,7 @@ struct LocalDataClearDialogs: ViewModifier {
     /// `isProtected`: saved, favourited, imported and AO3-404'd works are not
     /// history and the dialog promises they stay.
     static func freedHistory(from works: [SavedWork]) -> [SavedWork] {
-        works.filter { !$0.hasEPUB && !$0.isProtected }
+        works.filter { !$0.hasLocalCopy && !$0.isProtected }
     }
 
     private var freedHistory: [SavedWork] { Self.freedHistory(from: works) }

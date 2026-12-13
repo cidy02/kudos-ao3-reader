@@ -58,16 +58,110 @@ nonisolated enum HTMLReaderDocument {
     static func load(_ url: URL) throws -> [Section] {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard data.count <= AO3HTMLDownloadSanitizer.maxDocumentBytes,
-              let html = String(data: data, encoding: .utf8)
+              String(data: data, encoding: .utf8) != nil
         else { throw LoadError.unreadable }
-        let sections = try sections(fromHTML: html)
+        let sections = try sections(fromBytes: Array(data))
         guard sections.contains(where: { $0.blocks.contains { !$0.isBlank } }) else { throw LoadError.noText }
         return sections
     }
 
-    /// Preface, then one section per chapter (a `div.meta.group` or `h2.toc-heading`
-    /// starts one; the body and end notes after it belong to it), then the afterword.
     static func sections(fromHTML html: String) throws -> [Section] {
+        try sections(fromBytes: Array(html.utf8))
+    }
+
+    /// A stored copy that isn't laid out like a sanitised download is only read whole
+    /// up to this size. Anything larger is refused rather than parsed in one piece.
+    static let maxWholeDocumentBytes = 2 * 1024 * 1024
+
+    /// Preface, then one section per chapter, then the afterword. A stored copy is the
+    /// sanitiser's own output, so the same lexical scan that sanitised it finds its
+    /// regions, and each region is parsed on its own: no DOM of the whole file, which
+    /// can be up to `AO3HTMLDownloadSanitizer.maxDocumentBytes`.
+    static func sections(fromBytes bytes: [UInt8]) throws -> [Section] {
+        guard let layout = try? AO3HTMLDownloadRegionScanner.scanDocument(bytes) else {
+            guard bytes.count <= maxWholeDocumentBytes else { throw LoadError.unreadable }
+            return try sectionsFromWholeDocument(String(decoding: bytes, as: UTF8.self))
+        }
+        var sections: [Section] = []
+
+        if let preface = rootElement(of: bytes, range: layout.prefaceRange) {
+            let blocks = render([preface], skippingFirstHeading: true)
+            if blocks.contains(where: { !$0.isBlank }) {
+                sections.append(Section(title: "About This Work", isChapter: false, blocks: blocks))
+            }
+        }
+
+        var chapters = ChapterCollector()
+        for region in layout.chapterRegions {
+            switch region {
+            case let .postedChapter(header, body), let .singleChapter(header, body):
+                guard let headerElement = rootElement(of: bytes, range: header.range) else { continue }
+                chapters.start(title: chapterTitle(of: headerElement))
+                chapters.add(headerElement)
+                if let bodyElement = rootElement(of: bytes, range: body.range) { chapters.add(bodyElement) }
+            case let .auxiliary(child):
+                if let element = rootElement(of: bytes, range: child.range) { chapters.add(element) }
+            }
+            chapters.renderPending()
+        }
+        chapters.finish()
+        sections.append(contentsOf: chapters.sections)
+
+        if let afterword = rootElement(of: bytes, range: layout.afterwordRange) {
+            let blocks = render([afterword], skippingFirstHeading: false)
+            if blocks.contains(where: { !$0.isBlank }) {
+                sections.append(Section(title: "Afterword", isChapter: false, blocks: blocks))
+            }
+        }
+        return sections
+    }
+
+    /// Collects chapter members and renders them as soon as they are added, so only one
+    /// region's DOM is alive at a time. End notes and other loose children belong to the
+    /// chapter before them.
+    private struct ChapterCollector {
+        var sections: [Section] = []
+        private var title: String?
+        private var blocks: [Block] = []
+        private var pending: [Element] = []
+        private var hasContent = false
+
+        mutating func start(title newTitle: String) {
+            finish()
+            title = newTitle
+            hasContent = true
+        }
+
+        mutating func add(_ element: Element) {
+            pending.append(element)
+            hasContent = true
+        }
+
+        mutating func renderPending() {
+            guard !pending.isEmpty else { return }
+            blocks.append(contentsOf: HTMLReaderDocument.render(pending, skippingFirstHeading: false))
+            pending = []
+        }
+
+        mutating func finish() {
+            renderPending()
+            guard hasContent else { return }
+            let name = title.flatMap { $0.isEmpty ? nil : $0 } ?? "Chapter \(sections.count + 1)"
+            sections.append(Section(title: name, isChapter: true, blocks: blocks))
+            title = nil
+            blocks = []
+            hasContent = false
+        }
+    }
+
+    private static func rootElement(of bytes: [UInt8], range: Range<Int>) -> Element? {
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= bytes.count else { return nil }
+        let fragment = String(decoding: bytes[range], as: UTF8.self)
+        guard let body = try? SwiftSoup.parseBodyFragment(fragment).body() else { return nil }
+        return body.children().first()
+    }
+
+    private static func sectionsFromWholeDocument(_ html: String) throws -> [Section] {
         guard let document = try? SwiftSoup.parse(html), let body = document.body() else {
             throw LoadError.unreadable
         }
@@ -80,29 +174,16 @@ nonisolated enum HTMLReaderDocument {
             }
         }
 
-        if let chapters = try? body.getElementById("chapters") {
-            var title: String?
-            var members: [Element] = []
-            var chapterCount = 0
-            func flush() {
-                guard title != nil || !members.isEmpty else { return }
-                chapterCount += 1
-                let name = title.flatMap { $0.isEmpty ? nil : $0 } ?? "Chapter \(chapterCount)"
-                let blocks = render(members, skippingFirstHeading: false)
-                sections.append(Section(title: name, isChapter: true, blocks: blocks))
-                title = nil
-                members = []
-            }
-            for child in chapters.children().array() {
+        if let chapterRoot = try? body.getElementById("chapters") {
+            var chapters = ChapterCollector()
+            for child in chapterRoot.children().array() {
                 let startsChapter = (child.tagName() == "div" && child.hasClass("meta") && child.hasClass("group"))
                     || (child.tagName() == "h2" && child.hasClass("toc-heading"))
-                if startsChapter {
-                    flush()
-                    title = chapterTitle(of: child)
-                }
-                members.append(child)
+                if startsChapter { chapters.start(title: chapterTitle(of: child)) }
+                chapters.add(child)
             }
-            flush()
+            chapters.finish()
+            sections.append(contentsOf: chapters.sections)
         }
 
         if let afterword = try? body.getElementById("afterword") {
@@ -181,13 +262,14 @@ nonisolated enum HTMLReaderDocument {
                 strike: style.strike, monospace: style.monospace, link: style.link,
                 superscript: style.superscript, subscriptText: style.subscriptText
             )
-            guard var block = current else { return }
-            if let last = block.runs.last, sameStyle(last, run) {
-                block.runs[block.runs.count - 1].text += piece
+            // Mutate in place: copying the block out and back would copy its runs on
+            // every text node, which is quadratic over a long chapter.
+            let lastIndex = (current?.runs.count ?? 0) - 1
+            if lastIndex >= 0, let last = current?.runs[lastIndex], sameStyle(last, run) {
+                current?.runs[lastIndex].text += piece
             } else {
-                block.runs.append(run)
+                current?.runs.append(run)
             }
-            current = block
         }
 
         private func sameStyle(_ lhs: Run, _ rhs: Run) -> Bool {
@@ -261,7 +343,7 @@ nonisolated enum HTMLReaderDocument {
             builder.indent -= 1
         case "ul", "ol":
             builder.flush()
-            let start = Int((try? element.attr("start")) ?? "") ?? 1
+            let start = min(max(Int((try? element.attr("start")) ?? "") ?? 1, -1_000_000), 1_000_000)
             builder.lists.append(ListFrame(ordered: tag == "ol", next: start))
             builder.indent += 1
             walkChildren()
@@ -272,7 +354,7 @@ nonisolated enum HTMLReaderDocument {
             var prefix = "\u{2022} "
             if let frame = builder.lists.last, frame.ordered {
                 prefix = "\(frame.next). "
-                builder.lists[builder.lists.count - 1].next += 1
+                builder.lists[builder.lists.count - 1].next &+= 1
             }
             builder.open(.paragraph, prefix: prefix)
             walkChildren()
@@ -294,17 +376,7 @@ nonisolated enum HTMLReaderDocument {
             image.italic = true
             builder.append("[Image: " + collapseWhitespace((try? element.text()) ?? "") + "]", style: image)
         default:
-            switch tag {
-            case "b", "strong": style.bold = true
-            case "i", "em", "cite", "dfn", "var": style.italic = true
-            case "u", "ins": style.underline = true
-            case "s", "strike", "del": style.strike = true
-            case "code", "kbd", "samp", "tt": style.monospace = true
-            case "a": style.link = true
-            case "sup": style.superscript = true
-            case "sub": style.subscriptText = true
-            default: break
-            }
+            style = inlineStyle(for: tag, inside: style)
             if blockTags.contains(tag) {
                 builder.flush()
                 walkChildren()
@@ -315,12 +387,28 @@ nonisolated enum HTMLReaderDocument {
         }
     }
 
+    private static func inlineStyle(for tag: String, inside base: Style) -> Style {
+        var style = base
+        switch tag {
+        case "b", "strong": style.bold = true
+        case "i", "em", "cite", "dfn", "var": style.italic = true
+        case "u", "ins": style.underline = true
+        case "s", "strike", "del": style.strike = true
+        case "code", "kbd", "samp", "tt": style.monospace = true
+        case "a": style.link = true
+        case "sup": style.superscript = true
+        case "sub": style.subscriptText = true
+        default: break
+        }
+        return style
+    }
+
     static func collapseWhitespace(_ text: String) -> String {
         var output = ""
         output.reserveCapacity(text.count)
         var lastWasSpace = false
         for character in text {
-            if character.isWhitespace {
+            if character.isWhitespace, character != "\u{00A0}" {
                 if !lastWasSpace { output.append(" ") }
                 lastWasSpace = true
             } else {

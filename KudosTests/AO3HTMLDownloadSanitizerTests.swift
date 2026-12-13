@@ -391,11 +391,15 @@ struct AO3HTMLDownloadSanitizerTests {
 
     @Test func endTagsThatCloseNothingCannotHideDepth() throws {
         // `</span>` closes nothing here, so SwiftSoup keeps every `<div>` open.
-        let pairs = String(repeating: "<div></span>", count: AO3HTMLDownloadSanitizer.maxMarkupDepth + 1)
+        // Each `<div>` is closed after the prose, so the region is balanced and only
+        // its depth can trip the check.
+        let count = AO3HTMLDownloadSanitizer.maxMarkupDepth + 1
+        let pairs = String(repeating: "<div></span>", count: count)
+        let closers = String(repeating: "</div>", count: count)
         let html = wrapDownload(
             chaptersInnerHTML: """
             <h2 class="toc-heading">Nested</h2>
-            <div class="userstuff">\(pairs)<p>Deep prose.</p></div>
+            <div class="userstuff">\(pairs)<p>Deep prose.</p>\(closers)</div>
             """
         )
         #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(

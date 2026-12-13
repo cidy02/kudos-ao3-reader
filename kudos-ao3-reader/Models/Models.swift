@@ -612,7 +612,13 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// AO3 id: it has nowhere else to come from). A copy fetched only so a work
     /// could be read is bookkeeping, and nothing in the UI calls it downloaded.
     var isDownloaded: Bool {
-        hasEPUB && (isSaved || isKeptOffline || ao3WorkID == nil)
+        hasLocalCopy && (isSaved || isKeptOffline || ao3WorkID == nil)
+    }
+
+    /// The EPUB, or on the phone test build an HTML download (`AO3HTMLLibraryStore`,
+    /// which has no schema field). Without the test build this is `hasEPUB`.
+    var hasLocalCopy: Bool {
+        hasEPUB || AO3HTMLLibraryStore.hasCopy(forWorkID: id)
     }
 
     /// T-276: a queue with Keep downloaded on (or never asked, as queues always
@@ -718,7 +724,7 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
 
     var readingState: ReadingState {
         if isFinished { return .finished }
-        if !hasEPUB { return .freedHistory }
+        if !hasLocalCopy { return .freedHistory }
         return hasStartedReading ? .inProgress : .unread
     }
 

@@ -351,16 +351,19 @@ enum WorkReaderPreparation {
                 try await installRestoredEPUB(temp, for: work, in: context)
             case let .html(data, updatedAt):
                 try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
-                // A trusted download menu means the work is on AO3.
-                work.ao3Unavailable = false
-                work.isFinished = false
-                if work.isQueuedForLater {
-                    work.epubPreservationStatus = .preserved
-                    work.preservedAt = Date()
+                // Deleted or hidden while the file was written: take the copy back out.
+                guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
+                    AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+                    throw CancellationError()
                 }
+                work.isFinished = false
+                // The queue's preservation status stays as it is: it describes the
+                // EPUB, and this build adds no HTML state to the store.
                 work.markModified()
                 try context.save()
             }
+            // A trusted download menu means the work is on AO3.
+            WorkAvailability.record(.present, on: work, in: context)
             return
         }
 
@@ -1160,7 +1163,13 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             // Neutral, not the ambient accent (red) — matches WorkListMoreMenu /
             // LocalWorkContextMenuModifier. Delete keeps its system red regardless.
             .tint(Color.primary)
-            .navigationDestination(item: $readerWork) { BookReaderView(work: $0, remote: work) }
+            .navigationDestination(item: $readerWork) { saved in
+                if !WorkReaderPreparation.hasReadableEPUB(for: saved), AO3HTMLLibraryStore.hasReadableHTML(for: saved) {
+                    HTMLReaderView(work: saved, remote: work)
+                } else {
+                    BookReaderView(work: saved, remote: work)
+                }
+            }
             .sheet(item: $queueWork) {
                 AddToQueueView(
                     work: $0,
@@ -1207,7 +1216,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
     private func read() {
         // Read still needs a real EPUB — only this path waits on download/import.
         performRemoteAction(requireEPUB: true) { saved in
-            if !WorkReaderPreparation.hasReadableEPUB(for: saved) {
+            if !WorkReaderPreparation.hasReadableCopy(for: saved) {
                 try await WorkReaderPreparation.restoreReadableEPUB(for: saved, in: context)
             }
             readerWork = saved
@@ -1218,7 +1227,7 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
     /// keep flag on a metadata row and download nothing.
     private func save() {
         performRemoteAction(requireEPUB: true) { saved in
-            if !WorkReaderPreparation.hasReadableEPUB(for: saved) {
+            if !WorkReaderPreparation.hasReadableCopy(for: saved) {
                 try await WorkReaderPreparation.restoreReadableEPUB(for: saved, in: context, allowsWork: {
                     allowsAction(on: $0)
                 })
@@ -1311,7 +1320,9 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
 
             do {
                 let saved: SavedWork
-                if requireEPUB {
+                // Phone test build: AO3's EPUB downloads are off, so the copy comes from
+                // `restoreReadableEPUB`'s download plan in the action, not from here.
+                if requireEPUB, !AO3HTMLLibraryGate.isEnabled {
                     saved = try await ReadingQueueService.resolveLocalWork(
                         for: work, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin,
                         in: context, allowsWork: allowsAction(on:)

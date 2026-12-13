@@ -32,6 +32,36 @@ enum AO3HTMLLibraryStore {
         AO3HTMLLibraryGate.isEnabled && FileManager.default.fileExists(atPath: htmlURL(for: work).path)
     }
 
+    // MARK: Copy index
+
+    /// Which works have a copy, read from the folder once and kept in step by
+    /// `install` and `removeCopy`, so model properties a list reads for every row
+    /// (`readingState`, `isDownloaded`) can ask without touching the disk.
+    nonisolated private static let indexLock = NSLock()
+    nonisolated(unsafe) private static var indexedCopies: Set<UUID>?
+
+    nonisolated static func hasCopy(forWorkID id: UUID) -> Bool {
+        guard AO3HTMLLibraryGate.isEnabled else { return false }
+        indexLock.lock()
+        defer { indexLock.unlock() }
+        if indexedCopies == nil { indexedCopies = scanCopies() }
+        return indexedCopies?.contains(id) == true
+    }
+
+    nonisolated private static func setIndexed(_ id: UUID, _ present: Bool) {
+        indexLock.lock()
+        defer { indexLock.unlock() }
+        if indexedCopies == nil { indexedCopies = scanCopies() }
+        if present { indexedCopies?.insert(id) } else { indexedCopies?.remove(id) }
+    }
+
+    nonisolated private static func scanCopies() -> Set<UUID> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: Storage.worksDirectory.path)) ?? []
+        return Set(names.compactMap { name in
+            name.hasSuffix(".html") ? UUID(uuidString: String(name.dropLast(5))) : nil
+        })
+    }
+
     // MARK: Install
 
     /// Sanitises and atomically installs `data` as this work's copy. The sanitiser
@@ -46,6 +76,7 @@ enum AO3HTMLLibraryStore {
             )
         }.value
         if case .rejected = outcome { throw InstallError.noReadableChapters }
+        setIndexed(work.id, true)
         setProgress(nil, forWorkID: work.id)
     }
 
@@ -55,6 +86,7 @@ enum AO3HTMLLibraryStore {
     /// there is no copy.
     nonisolated static func removeCopy(forWorkID id: UUID) {
         try? FileManager.default.removeItem(at: htmlURL(forWorkID: id))
+        setIndexed(id, false)
         UserDefaults.standard.removeObject(forKey: progressKey(id))
     }
 

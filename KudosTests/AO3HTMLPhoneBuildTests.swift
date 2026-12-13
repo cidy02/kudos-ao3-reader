@@ -134,6 +134,70 @@ struct AO3HTMLPhoneBuildTests {
         #expect(await calls.epub == 0)
     }
 
+    private actor PageURLs {
+        var urls: [URL] = []
+        func add(_ url: URL) { urls.append(url) }
+    }
+
+    @MainActor
+    @Test func theWorkPageGETIsViewAdultWithoutFullWork() async throws {
+        let page = try Self.fixture("ao3_download_work_menu_html_only")
+        let seen = PageURLs()
+        _ = try await AO3DownloadPlan.acquire(
+            workID: 900_000_001,
+            fetchWorkPage: { url, _ in
+                await seen.add(url)
+                return (page, URL(string: "https://archiveofourown.org/works/900000001?view_adult=true"))
+            },
+            downloadHTML: { _, _, _ in
+                (Data(), AO3DownloadGuard.Assessment(
+                    failure: nil, replacesStoredFile: true, updatesDownloadTimestamp: true, downloadUpdatedAt: nil
+                ))
+            },
+            downloadEPUB: { _ in throw AO3Error.notFound }
+        )
+        let urls = await seen.urls
+        #expect(urls.map(\.absoluteString) == ["https://archiveofourown.org/works/900000001?view_adult=true"])
+    }
+
+    @MainActor
+    @Test func anAdultNoticeOnTheChapterHopRepeatsViewAdultOnThatChapterOnly() async throws {
+        let notice = try Self.fixture("ao3_download_adult_interstitial")
+        let chapter = try Self.fixture("ao3_download_chapter_page")
+        let seen = PageURLs()
+        let acquired = try await AO3DownloadPlan.acquire(
+            workID: 900_000_002,
+            fetchWorkPage: { url, _ in
+                await seen.add(url)
+                if url.path.contains("/chapters/") {
+                    return (chapter, url)
+                }
+                return (notice, URL(string: "https://archiveofourown.org/works/900000002/chapters/900000201"))
+            },
+            downloadHTML: { _, _, _ in throw AO3Error.notFound },
+            downloadEPUB: { _ in URL(fileURLWithPath: "/dev/null") }
+        )
+        guard case .epub = acquired else { Issue.record("expected EPUB"); return }
+        let urls = await seen.urls.map(\.absoluteString)
+        #expect(urls == [
+            "https://archiveofourown.org/works/900000002?view_adult=true",
+            "https://archiveofourown.org/works/900000002/chapters/900000201?view_adult=true"
+        ])
+    }
+
+    @Test func noRepeatWhenTheChapterAlreadyHadViewAdultOrIsTheWorkPage() {
+        let workID = 900_000_002
+        #expect(AO3DownloadPlan.adultRepeatURL(
+            after: URL(string: "https://archiveofourown.org/works/900000002/chapters/9?view_adult=true"), workID: workID
+        ) == nil)
+        #expect(AO3DownloadPlan.adultRepeatURL(
+            after: URL(string: "https://archiveofourown.org/works/900000002?view_adult=true"), workID: workID
+        ) == nil)
+        #expect(AO3DownloadPlan.adultRepeatURL(
+            after: URL(string: "https://archiveofourown.org/works/900000003/chapters/9"), workID: workID
+        ) == nil)
+    }
+
     @MainActor
     @Test func noDownloadsWritesNothingAndMakesNoSecondGET() async throws {
         let page = try Self.fixture("ao3_download_work_menu_unavailable")
@@ -190,6 +254,33 @@ struct AO3HTMLPhoneBuildTests {
         }
     }
 
+    // MARK: Shared 429 hold
+
+    @Test func a429HoldsEveryLaterRequestOnThisClient() async throws {
+        RateLimitHoldProbe.reset()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RateLimitHoldProbe.self]
+        let client = AO3Client(session: URLSession(configuration: config), paceSleep: { _ in })
+        var request = URLRequest(url: try #require(URL(string: "https://archiveofourown.org/works/1?view_adult=true")))
+        request.setValue("test=1", forHTTPHeaderField: "Cookie")
+
+        await #expect(throws: AO3Error.self) {
+            _ = try await client.workMetadata(workID: 1, request: request, retryTransientFailures: false)
+        }
+        #expect(RateLimitHoldProbe.hits == 1)
+        #expect(await (client.rateLimitHoldRemaining ?? 0) > 100)
+
+        do {
+            _ = try await client.workMetadata(workID: 2, request: request, retryTransientFailures: false)
+            Issue.record("Expected the 429 hold")
+        } catch let AO3Error.rateLimited(retryAfter) {
+            #expect((retryAfter ?? 0) > 100)
+        } catch {
+            Issue.record("Expected rateLimited, got \(error)")
+        }
+        #expect(RateLimitHoldProbe.hits == 1)
+    }
+
     // MARK: Reader text model
 
     @Test func multiChapterDownloadReadsAsPrefaceChaptersAndAfterword() throws {
@@ -234,4 +325,47 @@ struct AO3HTMLPhoneBuildTests {
         let text = sections.flatMap(\.blocks).flatMap(\.runs).map(\.text).joined()
         #expect(text.contains("bottom"))
     }
+}
+
+/// Answers every request with 429 and `Retry-After: 120`, and counts what was sent.
+private final class RateLimitHoldProbe: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    private static var hitCount = 0
+
+    static var hits: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return hitCount
+    }
+
+    static func reset() {
+        lock.lock()
+        hitCount = 0
+        lock.unlock()
+    }
+
+    // swiftlint:disable:next static_over_final_class
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    // swiftlint:disable:next static_over_final_class
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        Self.hitCount += 1
+        Self.lock.unlock()
+        guard let url = request.url,
+              let response = HTTPURLResponse(
+                url: url, statusCode: 429, httpVersion: "HTTP/1.1", headerFields: ["Retry-After": "120"]
+              )
+        else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data())
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
