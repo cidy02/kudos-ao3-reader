@@ -108,7 +108,9 @@ struct AO3HTMLDownloadSanitizerTests {
         let doc = try SwiftSoup.parse(sanitized)
 
         #expect(sanitized.contains("Kept"))
-        #expect(sanitized.contains("prose."))
+        // The period is a text node after `</em>`, so the saved bytes are
+        // `prose</em>.`, not the contiguous string `prose.`.
+        #expect(sanitized.contains("<em>prose</em>."))
         #expect(!sanitized.lowercased().contains("evil.example"))
         #expect(!sanitized.lowercased().contains("tracker.example"))
         #expect(!sanitized.lowercased().contains("url("))
@@ -133,6 +135,7 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(!kept.hasAttr("color"))
         #expect(!kept.hasAttr("bgcolor"))
         #expect(try kept.select("em").first()?.text() == "prose")
+        #expect(try kept.text() == "Kept prose.")
         let archiveLink = try #require(doc.select("a#archive").first())
         #expect(try archiveLink.attr("href") == "https://archiveofourown.org/works/900000001")
         #expect(try doc.select("font").isEmpty())
