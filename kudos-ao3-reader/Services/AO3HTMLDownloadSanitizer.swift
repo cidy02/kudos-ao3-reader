@@ -107,17 +107,27 @@ nonisolated enum AO3HTMLDownloadSanitizer {
             }
             switch region {
             case let .postedChapter(header, body):
-                let cleanHeader = try sanitizeFragmentSlice(bytes: bytes, range: header.range, reservedRootID: nil)
-                let cleanBody = try sanitizeFragmentSlice(bytes: bytes, range: body.range, reservedRootID: nil)
+                let cleanHeader = try sanitizeFragmentSlice(
+                    bytes: bytes, range: header.range, expectedRootTag: header.tag, reservedRootID: nil
+                )
+                let cleanBody = try sanitizeFragmentSlice(
+                    bytes: bytes, range: body.range, expectedRootTag: body.tag, reservedRootID: nil
+                )
                 if !cleanHeader.isEmpty { chunks.append(cleanHeader) }
                 if !cleanBody.isEmpty { chunks.append(cleanBody) }
             case let .singleChapter(heading, body):
-                let cleanHeading = try sanitizeFragmentSlice(bytes: bytes, range: heading.range, reservedRootID: nil)
-                let cleanBody = try sanitizeFragmentSlice(bytes: bytes, range: body.range, reservedRootID: nil)
+                let cleanHeading = try sanitizeFragmentSlice(
+                    bytes: bytes, range: heading.range, expectedRootTag: heading.tag, reservedRootID: nil
+                )
+                let cleanBody = try sanitizeFragmentSlice(
+                    bytes: bytes, range: body.range, expectedRootTag: body.tag, reservedRootID: nil
+                )
                 if !cleanHeading.isEmpty { chunks.append(cleanHeading) }
                 if !cleanBody.isEmpty { chunks.append(cleanBody) }
             case let .auxiliary(child):
-                let cleanAux = try sanitizeFragmentSlice(bytes: bytes, range: child.range, reservedRootID: nil)
+                let cleanAux = try sanitizeFragmentSlice(
+                    bytes: bytes, range: child.range, expectedRootTag: child.tag, reservedRootID: nil
+                )
                 if !cleanAux.isEmpty { chunks.append(cleanAux) }
             }
         }
@@ -133,22 +143,26 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         guard byteCount <= maxRegionBytes else {
             throw SanitizeError.regionTooLarge(byteCount: byteCount, limit: maxRegionBytes)
         }
-        return try sanitizeFragmentSlice(bytes: bytes, range: range, reservedRootID: reservedRootID)
+        return try sanitizeFragmentSlice(
+            bytes: bytes, range: range, expectedRootTag: "div", reservedRootID: reservedRootID
+        )
     }
 
     private static func sanitizeFragmentSlice(
         bytes: [UInt8],
         range: Range<Int>,
+        expectedRootTag: String,
         reservedRootID: String?
     ) throws -> String {
         guard let sliceString = String(bytes: bytes[range], encoding: .utf8) else {
             throw SanitizeError.invalidUTF8
         }
-        guard !markupNestingExceedsLimit(sliceString) else {
+        guard !AO3HTMLDownloadRegionScanner.nestingExceeds(Array(bytes[range]), limit: maxMarkupDepth) else {
             throw SanitizeError.markupTooDeep(depthLimit: maxMarkupDepth)
         }
         let dirtyDocument = try SwiftSoup.parseBodyFragment(sliceString)
         guard let dirtyBody = dirtyDocument.body() else { return "" }
+        try requireSingleRoot(dirtyBody, expectedTag: expectedRootTag)
 
         let cleanDocument = Document.createShell("")
         guard let cleanBody = cleanDocument.body() else { return "" }
@@ -262,76 +276,22 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         }
     }
 
-    /// True when the slice's open tags nest deeper than `maxMarkupDepth`.
-    /// Runs on the bytes, before `parseBodyFragment`, so the DOM and the
-    /// serializer are never built for that input.
-    private static func markupNestingExceedsLimit(_ html: String) -> Bool {
-        let bytes = Array(html.utf8)
-        let count = bytes.count
-        var depth = 0
-        var index = 0
-        while index < count {
-            guard bytes[index] == 0x3C, index + 1 < count else {
-                index += 1
-                continue
-            }
-            let marker = bytes[index + 1]
-            if marker == 0x21 || marker == 0x3F {
-                index += 2
-                continue
-            }
-            let closing = marker == 0x2F
-            var nameStart = index + (closing ? 2 : 1)
-            guard nameStart < count, isASCIIAlpha(bytes[nameStart]) else {
-                index += 1
-                continue
-            }
-            var nameEnd = nameStart + 1
-            while nameEnd < count, isTagNameByte(bytes[nameEnd]) {
-                nameEnd += 1
-            }
-            let rawName = String(bytes: bytes[nameStart..<nameEnd], encoding: .utf8) ?? ""
-            let name = rawName.lowercased()
-            var cursor = nameEnd
-            var quote: UInt8 = 0
-            var lastNonSpace: UInt8 = 0
-            while cursor < count {
-                let byte = bytes[cursor]
-                if quote != 0 {
-                    if byte == quote { quote = 0 }
-                } else if byte == 0x22 || byte == 0x27 {
-                    quote = byte
-                } else if byte == 0x3E {
-                    cursor += 1
-                    break
-                } else if byte != 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D && byte != 0x0C {
-                    lastNonSpace = byte
-                }
-                cursor += 1
-            }
-            if closing {
-                if depth > 0 { depth -= 1 }
-            } else if lastNonSpace != 0x2F && !depthVoidTags.contains(name) {
-                depth += 1
-                if depth > maxMarkupDepth { return true }
-            }
-            index = cursor
+    /// The scanner cut this slice as one element. If SwiftSoup reads it as anything
+    /// else (two siblings, stray text, a different element), the scanner and the parser
+    /// disagree about the file's structure, and content could move between regions, so
+    /// the file is refused.
+    private static func requireSingleRoot(_ body: Element, expectedTag: String) throws {
+        let roots = body.children()
+        guard roots.size() == 1, let root = roots.first(), root.tagName().lowercased() == expectedTag else {
+            throw SanitizeError.invalidDocumentShape
         }
-        return false
+        for node in body.getChildNodes() {
+            if let text = node as? TextNode, !text.text().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw SanitizeError.invalidDocumentShape
+            }
+        }
     }
 
-    private static let depthVoidTags: Set<String> = [
-        "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
-        "meta", "source", "track", "wbr"
-    ]
-
-    private static func isASCIIAlpha(_ byte: UInt8) -> Bool {
-        (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
-    }
-
-    private static func isTagNameByte(_ byte: UInt8) -> Bool {
-        isASCIIAlpha(byte) || (byte >= 0x30 && byte <= 0x39) || byte == 0x2D || byte == 0x3A
-    }
 
     // MARK: - Iterative Allowlist Walk
 

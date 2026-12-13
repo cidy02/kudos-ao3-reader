@@ -169,8 +169,39 @@ struct AO3HTMLDownloadCommitTests {
         #expect(installed != raw)
         #expect(!FileManager.default.fileExists(atPath: tempRaw.path))
 
-        let resourceValues = try destination.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        #expect(resourceValues.isExcludedFromBackup == false)
+        // DESIGN.md "Storage": no literal. With no EPUB beside it, the file gets what a
+        // new file written straight into that folder gets.
+        let plain = dir.appendingPathComponent("plain.bin")
+        try Data("x".utf8).write(to: plain)
+        #expect(AO3HTMLDownloadCommit.FileAttributes.read(destination)?.isExcludedFromBackup
+            == AO3HTMLDownloadCommit.FileAttributes.read(plain)?.isExcludedFromBackup)
+    }
+
+    /// Added in the phone-build review (unrun). The HTML copies the sibling EPUB's
+    /// backup flag, whatever it is, so the two formats move together.
+    @Test func installedFileCopiesTheSiblingEPUBsBackupFlag() throws {
+        let dir = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sibling = dir.appendingPathComponent("work.epub")
+        try Data("epub".utf8).write(to: sibling)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutableSibling = sibling
+        try mutableSibling.setResourceValues(values)
+
+        let destination = dir.appendingPathComponent("work.html")
+        let outcome = try AO3HTMLDownloadCommit.commit(
+            rawHTMLData: try rawFixtureData("ao3_download_one_chapter"),
+            destinationURL: destination,
+            updatedAt: 1_712_016_000,
+            attributeSibling: sibling
+        )
+        guard case .committed = outcome else {
+            Issue.record("Expected the one-chapter fixture to commit")
+            return
+        }
+        #expect(AO3HTMLDownloadCommit.FileAttributes.read(destination)
+            == AO3HTMLDownloadCommit.FileAttributes.read(sibling))
     }
 
     @Test func unsupportedWrapperDoesNotBecomeAChapterOrReplacePreviousFile() throws {

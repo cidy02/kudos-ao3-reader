@@ -291,6 +291,9 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
                 index = try handleOpeningTag(openTag, in: bytes, tagStart: index, state: &state)
                 continue
             }
+            // A tag start whose tag never closes runs to the end of the file (the
+            // tokenizer drops it). Stop here instead of rescanning every later `<`.
+            if index + 1 < count, isTagStartByte(bytes[index + 1]) { break }
             index += 1
         }
 
@@ -355,7 +358,7 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
     /// `endnotes` is the work's. `endnotes-extra` is not.
     static func isEndnoteIdentifier(_ id: String) -> Bool {
         guard id.hasPrefix("endnotes") else { return false }
-        return id.dropFirst("endnotes".count).allSatisfy(\.isNumber)
+        return id.utf8.dropFirst("endnotes".utf8.count).allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
     }
 
     // MARK: - Scanner State & Transitions
@@ -372,15 +375,19 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
         var chapterChildren: [AO3HTMLDownloadChildSlice] = []
     }
 
-    private static let voidTags: Set<String> = [
+    fileprivate static let voidTags: Set<String> = [
         "area", "base", "basefont", "bgsound", "br", "col", "command", "embed",
         "frame", "hr", "img", "input", "keygen", "link", "meta", "param",
         "source", "track", "wbr"
     ]
 
-    private static let rawTextTags: Set<String> = [
-        "plaintext", "script", "style", "textarea", "title", "xmp"
+    fileprivate static let rawTextTags: Set<String> = [
+        "iframe", "noembed", "noframes", "plaintext", "script", "style", "textarea", "title", "xmp"
     ]
+
+    /// Open-element cap for the whole-file scan. Far above any AO3 download; it bounds
+    /// the stack walk in `findMatchingOpenTag`.
+    static let maxScannerStackDepth = 512
 
     private static func handleOpeningTag(
         _ openTag: ParsedOpenTag,
@@ -412,6 +419,9 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
 
         if !isLeaf, rawTextTags.contains(openTag.tag) {
             let afterRaw = skipRawTextElement(tag: openTag.tag, in: bytes, from: openTag.endOffset)
+            if scriptHasEscapedText(tag: openTag.tag, in: bytes, contentStart: openTag.endOffset, end: afterRaw) {
+                throw AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape
+            }
             appendDirectChapterChildIfAtRoot(openTag, range: tagStart..<afterRaw, state: &state)
             return afterRaw
         }
@@ -424,6 +434,9 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
         state.stack.append(OpenTagEntry(
             tag: openTag.tag, id: openTag.id, classes: openTag.classes, startOffset: tagStart
         ))
+        if state.stack.count > maxScannerStackDepth {
+            throw AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(depthLimit: maxScannerStackDepth)
+        }
         return openTag.endOffset
     }
 
@@ -447,17 +460,16 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
         state: inout ScannerState
     ) throws -> Int? {
         let count = bytes.count
-        guard start + 2 < count,
-              bytes[start + 1] == 0x2F,
-              isASCIIAlpha(bytes[start + 2])
-        else { return nil }
-
-        var cursor = start + 2
-        while cursor < count, isTagNameByte(bytes[cursor]) {
-            cursor += 1
+        guard start + 1 < count, bytes[start + 1] == 0x2F else { return nil }
+        guard start + 2 < count else { return count }
+        if bytes[start + 2] == 0x3E { return start + 3 }
+        guard isTagStartByte(bytes[start + 2]) else {
+            // `</` then anything else is a bogus comment up to the first `>`.
+            return firstTagClose(in: bytes, from: start + 2)
         }
-        let closedTag = lowercasedASCII(bytes[(start + 2)..<cursor])
-        let tagEnd = scanToTagClose(in: bytes, from: cursor)
+        guard let parsed = parseTagBody(in: bytes, nameStart: start + 2) else { return count }
+        let closedTag = parsed.tag
+        let tagEnd = parsed.endOffset
 
         if closedTag == "html" { state.sawClosingHTML = true }
         guard let matchIndex = findMatchingOpenTag(closedTag, in: state.stack) else {
@@ -522,6 +534,76 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
     }
 }
 
+// MARK: - Nesting Guard
+
+nonisolated extension AO3HTMLDownloadRegionScanner {
+    /// End tags SwiftSoup closes on the way to a matching ancestor without a fuss.
+    private static let impliedEndTags: Set<String> = [
+        "dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"
+    ]
+
+    /// True when one slice could nest deeper than `limit` once SwiftSoup builds it.
+    ///
+    /// Runs on the bytes, before any DOM exists: a very deep DOM can overflow the stack
+    /// while it is copied, serialised or freed. The count errs high. An end tag pops only
+    /// when it closes the innermost open element, or closes an ancestor across nothing
+    /// but implied-end elements (`p`, `li`, …). Any other end tag (a stray one, one inside
+    /// a table, a misnested formatting tag that SwiftSoup's adoption steps may re-open)
+    /// pops nothing. AO3's own markup is well formed, so it never comes near the limit;
+    /// hostile markup cannot hide depth behind end tags that don't really close.
+    static func nestingExceeds(_ bytes: [UInt8], limit: Int) -> Bool {
+        let count = bytes.count
+        var stack: [String] = []
+        var index = 0
+        while index < count, let lt = bytes[index...].firstIndex(of: 0x3C) {
+            index = lt
+            guard index + 1 < count else { break }
+            if let end = skipCommentOrSpecial(in: bytes, from: index) {
+                index = end
+                continue
+            }
+            if bytes[index + 1] == 0x2F {
+                guard index + 2 < count else { break }
+                if bytes[index + 2] == 0x3E {
+                    index += 3
+                    continue
+                }
+                guard isTagStartByte(bytes[index + 2]) else {
+                    index = firstTagClose(in: bytes, from: index + 2)
+                    continue
+                }
+                guard let closing = parseTagBody(in: bytes, nameStart: index + 2) else { break }
+                if stack.last == closing.tag {
+                    stack.removeLast()
+                } else if let match = stack.lastIndex(of: closing.tag),
+                          stack[(match + 1)...].allSatisfy(impliedEndTags.contains) {
+                    stack.removeSubrange(match...)
+                }
+                index = closing.endOffset
+                continue
+            }
+            guard isTagStartByte(bytes[index + 1]) else {
+                index += 1
+                continue
+            }
+            guard let open = parseTagBody(in: bytes, nameStart: index + 1) else { break }
+            index = open.endOffset
+            if open.isSelfClosing || voidTags.contains(open.tag) { continue }
+            if rawTextTags.contains(open.tag) {
+                let afterRaw = skipRawTextElement(tag: open.tag, in: bytes, from: open.endOffset)
+                if scriptHasEscapedText(tag: open.tag, in: bytes, contentStart: open.endOffset, end: afterRaw) {
+                    return true
+                }
+                index = afterRaw
+                continue
+            }
+            stack.append(open.tag)
+            if stack.count > limit { return true }
+        }
+        return false
+    }
+}
+
 // MARK: - Low-Level Tag Tokenising
 
 nonisolated extension AO3HTMLDownloadRegionScanner {
@@ -532,28 +614,38 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
         let nextCursor: Int
     }
 
+    /// Comments and other markup declarations, ended the way the HTML tokenizer (and
+    /// SwiftSoup) ends them, so the scanner and the parser agree on what is markup.
     fileprivate static func skipCommentOrSpecial(in bytes: [UInt8], from start: Int) -> Int? {
         let count = bytes.count
         guard start + 1 < count else { return nil }
         if bytes[start + 1] == 0x3F {
-            return scanToTagClose(in: bytes, from: start + 2)
+            // `<?…>` is a bogus comment: it ends at the first `>`, quotes or not.
+            return firstTagClose(in: bytes, from: start + 2)
         }
         guard bytes[start + 1] == 0x21 else { return nil }
 
         if start + 3 < count, bytes[start + 2] == 0x2D, bytes[start + 3] == 0x2D {
-            var cursor = start + 4
+            let body = start + 4
+            // `<!-->` and `<!--->` are complete (empty) comments.
+            if body < count, bytes[body] == 0x3E { return body + 1 }
+            if body + 1 < count, bytes[body] == 0x2D, bytes[body + 1] == 0x3E { return body + 2 }
+            var cursor = body
             while cursor + 2 < count {
-                if bytes[cursor] == 0x2D, bytes[cursor + 1] == 0x2D, bytes[cursor + 2] == 0x3E {
-                    return cursor + 3
+                if bytes[cursor] == 0x2D, bytes[cursor + 1] == 0x2D {
+                    if bytes[cursor + 2] == 0x3E { return cursor + 3 }
+                    if bytes[cursor + 2] == 0x21, cursor + 3 < count, bytes[cursor + 3] == 0x3E {
+                        return cursor + 4
+                    }
                 }
                 cursor += 1
             }
             return count
         }
 
-        let cdataPrefix: [UInt8] = [0x5B, 0x43, 0x44, 0x41, 0x54, 0x41, 0x5B]
+        let cdataPrefix: [UInt8] = Array("[CDATA[".utf8)
         if start + 2 + cdataPrefix.count <= count,
-           matchesCaseInsensitiveASCII(bytes, at: start + 2, pattern: cdataPrefix) {
+           Array(bytes[(start + 2)..<(start + 2 + cdataPrefix.count)]) == cdataPrefix {
             var cursor = start + 2 + cdataPrefix.count
             while cursor + 2 < count {
                 if bytes[cursor] == 0x5D, bytes[cursor + 1] == 0x5D, bytes[cursor + 2] == 0x3E {
@@ -564,7 +656,31 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
             return count
         }
 
-        return scanToTagClose(in: bytes, from: start + 2)
+        if matchesCaseInsensitiveASCII(bytes, at: start + 2, pattern: Array("doctype".utf8)) {
+            return scanToTagClose(in: bytes, from: start + 2)
+        }
+        // Any other `<!…>` is a bogus comment: first `>`, quotes or not.
+        return firstTagClose(in: bytes, from: start + 2)
+    }
+
+    fileprivate static func firstTagClose(in bytes: [UInt8], from start: Int) -> Int {
+        guard start < bytes.count else { return bytes.count }
+        if let close = bytes[start...].firstIndex(of: 0x3E) { return close + 1 }
+        return bytes.count
+    }
+
+    /// A script whose text holds `<!--` enters the tokenizer's escaped script states,
+    /// where `</script>` may not end it. AO3 never sends script; such a file is refused
+    /// rather than guessed at.
+    fileprivate static func scriptHasEscapedText(tag: String, in bytes: [UInt8], contentStart: Int, end: Int) -> Bool {
+        guard tag == "script", contentStart < end else { return false }
+        let pattern: [UInt8] = [0x3C, 0x21, 0x2D, 0x2D]
+        var cursor = contentStart
+        while cursor + pattern.count <= end {
+            if bytes[cursor] == 0x3C, Array(bytes[cursor..<(cursor + pattern.count)]) == pattern { return true }
+            cursor += 1
+        }
+        return false
     }
 
     fileprivate static func skipRawTextElement(tag: String, in bytes: [UInt8], from contentStart: Int) -> Int {
@@ -581,7 +697,7 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
                 let afterName = cursor + 2 + pattern.count
                 let nextByte = bytes[afterName]
                 if nextByte == 0x3E || nextByte == 0x2F || isASCIIWhitespace(nextByte) {
-                    return scanToTagClose(in: bytes, from: afterName)
+                    return parseTagBody(in: bytes, nameStart: cursor + 2)?.endOffset ?? count
                 }
             }
             cursor += 1
@@ -590,20 +706,27 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
     }
 
     fileprivate static func parseOpeningTag(in bytes: [UInt8], from start: Int) -> ParsedOpenTag? {
-        let count = bytes.count
-        guard start + 1 < count, isASCIIAlpha(bytes[start + 1]) else { return nil }
+        guard start + 1 < bytes.count, isTagStartByte(bytes[start + 1]) else { return nil }
+        return parseTagBody(in: bytes, nameStart: start + 1)
+    }
 
-        var cursor = start + 1
-        while cursor < count, isTagNameByte(bytes[cursor]) {
+    /// Reads a tag from its name to its `>` the way the HTML tokenizer does: the name
+    /// runs to whitespace, `/` or `>`; quotes matter only around an attribute value;
+    /// the tag is self-closing only when `/` comes right before `>`. `nil` when the
+    /// file ends inside the tag. Used for start and end tags alike.
+    fileprivate static func parseTagBody(in bytes: [UInt8], nameStart: Int) -> ParsedOpenTag? {
+        let count = bytes.count
+        var cursor = nameStart
+        while cursor < count, !isASCIIWhitespace(bytes[cursor]), bytes[cursor] != 0x2F, bytes[cursor] != 0x3E {
             cursor += 1
         }
-        let tagName = lowercasedASCII(bytes[(start + 1)..<cursor])
+        let tagName = lowercasedASCII(bytes[nameStart..<cursor])
 
         var idValue = ""
         var classTokens: [String] = []
         var langValue: String?
         var xmlLangValue: String?
-        var lastNonSpaceBeforeClose: UInt8 = 0
+        var selfClosing = false
 
         while cursor < count {
             cursor = skipWhitespace(in: bytes, from: cursor)
@@ -614,18 +737,18 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
                     id: idValue,
                     classes: classTokens,
                     lang: langValue ?? xmlLangValue,
-                    isSelfClosing: lastNonSpaceBeforeClose == 0x2F,
+                    isSelfClosing: selfClosing,
                     endOffset: cursor + 1
                 )
             }
             if bytes[cursor] == 0x2F {
-                lastNonSpaceBeforeClose = 0x2F
+                selfClosing = cursor + 1 < count && bytes[cursor + 1] == 0x3E
                 cursor += 1
                 continue
             }
+            selfClosing = false
 
             let step = readNextAttribute(in: bytes, from: cursor)
-            lastNonSpaceBeforeClose = step.lastNonSpaceByte
             cursor = step.nextCursor
             guard let attrValue = step.value else { continue }
 
@@ -644,6 +767,8 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
         let count = bytes.count
         var cursor = start
         var lastByte: UInt8 = bytes[start]
+        // The tokenizer keeps a leading `=` in the attribute name.
+        if bytes[cursor] == 0x3D { cursor += 1 }
 
         while cursor < count,
               !isASCIIWhitespace(bytes[cursor]),
@@ -715,8 +840,10 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
         (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
     }
 
-    fileprivate static func isTagNameByte(_ byte: UInt8) -> Bool {
-        isASCIIAlpha(byte) || (byte >= 0x30 && byte <= 0x39) || byte == 0x2D || byte == 0x3A || byte == 0x5F
+    /// What may follow `<` to start a tag. SwiftSoup takes any letter, not only ASCII;
+    /// a non-ASCII byte is counted as a start so the scanner never misses one.
+    fileprivate static func isTagStartByte(_ byte: UInt8) -> Bool {
+        isASCIIAlpha(byte) || byte >= 0x80
     }
 
     fileprivate static func isASCIIWhitespace(_ byte: UInt8) -> Bool {

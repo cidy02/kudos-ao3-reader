@@ -64,7 +64,8 @@ nonisolated enum AO3HTMLDownloadCommit {
         destinationURL: URL,
         updatedAt: Int64,
         previousUpdatedAt: Int64 = 0,
-        rawSourceToDiscard: URL? = nil
+        rawSourceToDiscard: URL? = nil,
+        attributeSibling: URL? = nil
     ) throws -> CommitOutcome {
         let sanitizedData = try AO3HTMLDownloadSanitizer.sanitize(rawHTMLData)
         let decision = try decide(sanitizedData: sanitizedData)
@@ -74,7 +75,7 @@ nonisolated enum AO3HTMLDownloadCommit {
             return .rejected(reason, preservedUpdatedAt: previousUpdatedAt)
 
         case let .commit(accepted):
-            try installDurableHTMLFile(sanitizedData, at: destinationURL)
+            try installDurableHTMLFile(sanitizedData, at: destinationURL, attributeSibling: attributeSibling)
             if let rawSourceToDiscard,
                rawSourceToDiscard.standardizedFileURL != destinationURL.standardizedFileURL {
                 try? FileManager.default.removeItem(at: rawSourceToDiscard)
@@ -91,7 +92,38 @@ nonisolated enum AO3HTMLDownloadCommit {
 
     // MARK: - Atomic Durable File Installation
 
-    private static func installDurableHTMLFile(_ data: Data, at destinationURL: URL) throws {
+    /// `DESIGN.md` "Storage": until RM-63 picks a protection class, the HTML file carries
+    /// the same `isExcludedFromBackup` and file-protection values as the EPUB beside it,
+    /// read off that EPUB. With no EPUB beside it, nothing is set, so the file gets what
+    /// `ReadingQueueService.replaceEPUB` gives a new EPUB in the same folder: the folder's
+    /// defaults. Only the scratch directory is excluded from backup.
+    struct FileAttributes: Equatable, Sendable {
+        let isExcludedFromBackup: Bool?
+        let fileProtection: FileProtectionType?
+
+        static func read(_ url: URL) -> FileAttributes? {
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            let values = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey, .fileProtectionKey])
+            return FileAttributes(
+                isExcludedFromBackup: values?.isExcludedFromBackup,
+                fileProtection: values?.fileProtection
+            )
+        }
+
+        func apply(to url: URL) throws {
+            var values = URLResourceValues()
+            if let isExcludedFromBackup { values.isExcludedFromBackup = isExcludedFromBackup }
+            var mutableURL = url
+            try mutableURL.setResourceValues(values)
+            if let fileProtection {
+                try FileManager.default.setAttributes(
+                    [.protectionKey: fileProtection], ofItemAtPath: url.path
+                )
+            }
+        }
+    }
+
+    private static func installDurableHTMLFile(_ data: Data, at destinationURL: URL, attributeSibling: URL?) throws {
         let fileManager = FileManager.default
         let parentDirectory = destinationURL.deletingLastPathComponent()
         try fileManager.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
@@ -112,15 +144,12 @@ nonisolated enum AO3HTMLDownloadCommit {
         let stagedURL = replacementDirectory.appendingPathComponent(destinationURL.lastPathComponent)
         try data.write(to: stagedURL, options: .withoutOverwriting)
 
-        var durableValues = URLResourceValues()
-        durableValues.isExcludedFromBackup = false
-        var mutableStagedURL = stagedURL
-        try mutableStagedURL.setResourceValues(durableValues)
+        let siblingAttributes = attributeSibling.flatMap(FileAttributes.read)
 
         let hadPrevious = fileManager.fileExists(atPath: destinationURL.path)
-        // Kept until the backup-inclusion flag is confirmed on the installed file.
-        // A metadata failure after replaceItemAt must not report a failed commit
-        // while the previous bytes are already gone.
+        // Kept until the attributes are confirmed on the installed file. A metadata
+        // failure after replaceItemAt must not report a failed commit while the
+        // previous bytes are already gone.
         let rollbackURL = replacementDirectory.appendingPathComponent("previous.html")
         if hadPrevious {
             try fileManager.copyItem(at: destinationURL, to: rollbackURL)
@@ -138,7 +167,19 @@ nonisolated enum AO3HTMLDownloadCommit {
         }
 
         do {
-            try confirmIncludedInBackup(destinationURL, values: durableValues)
+            if let siblingAttributes {
+                try siblingAttributes.apply(to: destinationURL)
+            } else {
+                // The staged file was written inside the excluded scratch directory;
+                // make sure the installed file did not keep a scratch value.
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = false
+                var mutableDestination = destinationURL
+                if (try? mutableDestination.resourceValues(forKeys: [.isExcludedFromBackupKey]))?
+                    .isExcludedFromBackup == true {
+                    try mutableDestination.setResourceValues(values)
+                }
+            }
         } catch {
             try restorePreviousHTMLFile(
                 hadPrevious: hadPrevious,
@@ -146,14 +187,6 @@ nonisolated enum AO3HTMLDownloadCommit {
                 destinationURL: destinationURL
             )
             throw error
-        }
-    }
-
-    private static func confirmIncludedInBackup(_ destinationURL: URL, values: URLResourceValues) throws {
-        var mutableDestination = destinationURL
-        let current = try mutableDestination.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        if current.isExcludedFromBackup != false {
-            try mutableDestination.setResourceValues(values)
         }
     }
 

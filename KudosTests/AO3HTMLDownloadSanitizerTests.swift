@@ -386,4 +386,68 @@ struct AO3HTMLDownloadSanitizerTests {
         let legacyOutput = try HTMLWorkSanitizer.fragment(of: body)
         #expect(legacyOutput == "<p>Community copy prose.</p>")
     }
+
+    // MARK: Phone-build review round 1 (added unrun)
+
+    @Test func endTagsThatCloseNothingCannotHideDepth() throws {
+        // `</span>` closes nothing here, so SwiftSoup keeps every `<div>` open.
+        let pairs = String(repeating: "<div></span>", count: AO3HTMLDownloadSanitizer.maxMarkupDepth + 1)
+        let html = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Nested</h2>
+            <div class="userstuff">\(pairs)<p>Deep prose.</p></div>
+            """
+        )
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(
+            depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
+        )) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(html)
+        }
+    }
+
+    @Test func aSliceThatParsesAsTwoElementsIsRefused() throws {
+        // SwiftSoup closes the `<p>` at the `<div>`, so this one child becomes three.
+        let html = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">One</h2>
+            <div class="userstuff"><p>Real prose.</p></div>
+            <p><div class="meta group"><h2 class="heading">Fake chapter</h2></div></p>
+            <div class="userstuff"><p>Fake prose.</p></div>
+            """
+        )
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(html)
+        }
+    }
+
+    @Test func shortCommentsEndWhereTheParserEndsThem() throws {
+        // `<!-->` is a whole comment. Read as an open one, it would hide the end of the
+        // first body and let the next markup look like a chapter of its own.
+        let html = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">One</h2>
+            <div class="userstuff"><p>Before <!--> after.</p></div>
+            """
+        )
+        let sanitized = try AO3HTMLDownloadSanitizer.sanitize(html)
+        #expect(sanitized.contains("after."))
+        let chapters = try AO3HTMLDownloadParser.chapters(in: sanitized)
+        #expect(chapters.count == 1)
+    }
+
+    @Test func anUnclosedTagAtTheEndIsRefusedQuickly() throws {
+        let manyBrackets = String(repeating: "<", count: 200_000)
+        let html = "<html><body><div id=\"preface\"></div><a title=\"\(manyBrackets)"
+        let started = ContinuousClock.now
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(html)
+        }
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    @Test func endnoteIdentifiersUseASCIIDigitsOnly() {
+        #expect(AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes12"))
+        #expect(!AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes\u{0663}"))
+        #expect(!AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes-extra"))
+    }
 }
