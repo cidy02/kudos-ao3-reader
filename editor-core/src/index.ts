@@ -1,4 +1,4 @@
-// editor-core public API (part 1): load, serialize, loss report, caret maps, the AO3 cleaning port.
+// editor-core public API (part 1): load, serialize, loss report, caret maps, the AO3 cleaning code.
 import type { Node as PMNode } from 'prosemirror-model';
 import { load } from './load.ts';
 import type { LoadResult, LossReport } from './load.ts';

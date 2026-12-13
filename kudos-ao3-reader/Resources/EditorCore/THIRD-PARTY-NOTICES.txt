@@ -1,5 +1,5 @@
-editor.js 0.1.0+345da9f5da28 bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
-editor-core's port of otwarchive's cleaning code: see editor-core/NOTICE in the Kudos repository.
+editor.js 0.1.0+7b449091ddd2 bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
+editor-core's AO3 cleaning code is Kudos's own clean-room code: see editor-core/NOTICE in the Kudos repository.
 
 ==============================================================================
 entities 9.0.0 (BSD-2-Clause)
