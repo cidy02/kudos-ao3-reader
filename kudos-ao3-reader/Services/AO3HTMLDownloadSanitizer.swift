@@ -48,15 +48,18 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         }
     }
 
-    static func sanitize(_ rawHTML: String) throws -> String {
-        let outputData = try sanitize(Data(rawHTML.utf8))
+    /// `storedCopy` is true only when re-checking a file this sanitiser already wrote.
+    /// Raw AO3 input never keeps a `kudos-missing-image` span: an author could use one
+    /// to pass prose off as an image placeholder.
+    static func sanitize(_ rawHTML: String, storedCopy: Bool = false) throws -> String {
+        let outputData = try sanitize(Data(rawHTML.utf8), storedCopy: storedCopy)
         guard let output = String(data: outputData, encoding: .utf8) else {
             throw SanitizeError.invalidUTF8
         }
         return output
     }
 
-    static func sanitize(_ rawData: Data) throws -> Data {
+    static func sanitize(_ rawData: Data, storedCopy: Bool = false) throws -> Data {
         guard !rawData.isEmpty else { throw SanitizeError.emptyDocument }
         guard rawData.count <= maxDocumentBytes else {
             throw SanitizeError.documentTooLarge(byteCount: rawData.count, limit: maxDocumentBytes)
@@ -66,21 +69,29 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         }
 
         let bytes = Array(rawData)
+        // The scanner and SwiftSoup must agree on where every tag starts. They differ
+        // on `<` before a non-ASCII byte, and AO3 always escapes a literal `<`.
+        guard !AO3HTMLDownloadRegionScanner.hasNonASCIITagStart(bytes) else {
+            throw SanitizeError.invalidDocumentShape
+        }
         let layout = try AO3HTMLDownloadRegionScanner.scanDocument(bytes)
 
         let sanitizedPreface = try sanitizeSingleSlice(
             bytes: bytes,
             range: layout.prefaceRange,
-            reservedRootID: "preface"
+            reservedRootID: "preface",
+            storedCopy: storedCopy
         )
         let sanitizedChapters = try sanitizeChapterRegions(
             bytes: bytes,
-            regions: layout.chapterRegions
+            regions: layout.chapterRegions,
+            storedCopy: storedCopy
         )
         let sanitizedAfterword = try sanitizeSingleSlice(
             bytes: bytes,
             range: layout.afterwordRange,
-            reservedRootID: "afterword"
+            reservedRootID: "afterword",
+            storedCopy: storedCopy
         )
 
         let assembled = assembleDocument(
@@ -96,7 +107,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
 
     private static func sanitizeChapterRegions(
         bytes: [UInt8],
-        regions: [AO3HTMLDownloadChapterRegion]
+        regions: [AO3HTMLDownloadChapterRegion],
+        storedCopy: Bool
     ) throws -> [String] {
         var chunks: [String] = []
         chunks.reserveCapacity(regions.count * 2)
@@ -108,25 +120,30 @@ nonisolated enum AO3HTMLDownloadSanitizer {
             switch region {
             case let .postedChapter(header, body):
                 let cleanHeader = try sanitizeFragmentSlice(
-                    bytes: bytes, range: header.range, expectedRootTag: header.tag, reservedRootID: nil
+                    bytes: bytes, range: header.range, expectedRootTag: header.tag, reservedRootID: nil,
+                    storedCopy: storedCopy
                 )
                 let cleanBody = try sanitizeFragmentSlice(
-                    bytes: bytes, range: body.range, expectedRootTag: body.tag, reservedRootID: nil
+                    bytes: bytes, range: body.range, expectedRootTag: body.tag, reservedRootID: nil,
+                    storedCopy: storedCopy
                 )
                 if !cleanHeader.isEmpty { chunks.append(cleanHeader) }
                 if !cleanBody.isEmpty { chunks.append(cleanBody) }
             case let .singleChapter(heading, body):
                 let cleanHeading = try sanitizeFragmentSlice(
-                    bytes: bytes, range: heading.range, expectedRootTag: heading.tag, reservedRootID: nil
+                    bytes: bytes, range: heading.range, expectedRootTag: heading.tag, reservedRootID: nil,
+                    storedCopy: storedCopy
                 )
                 let cleanBody = try sanitizeFragmentSlice(
-                    bytes: bytes, range: body.range, expectedRootTag: body.tag, reservedRootID: nil
+                    bytes: bytes, range: body.range, expectedRootTag: body.tag, reservedRootID: nil,
+                    storedCopy: storedCopy
                 )
                 if !cleanHeading.isEmpty { chunks.append(cleanHeading) }
                 if !cleanBody.isEmpty { chunks.append(cleanBody) }
             case let .auxiliary(child):
                 let cleanAux = try sanitizeFragmentSlice(
-                    bytes: bytes, range: child.range, expectedRootTag: child.tag, reservedRootID: nil
+                    bytes: bytes, range: child.range, expectedRootTag: child.tag, reservedRootID: nil,
+                    storedCopy: storedCopy
                 )
                 if !cleanAux.isEmpty { chunks.append(cleanAux) }
             }
@@ -137,14 +154,16 @@ nonisolated enum AO3HTMLDownloadSanitizer {
     private static func sanitizeSingleSlice(
         bytes: [UInt8],
         range: Range<Int>,
-        reservedRootID: String?
+        reservedRootID: String?,
+        storedCopy: Bool
     ) throws -> String {
         let byteCount = range.count
         guard byteCount <= maxRegionBytes else {
             throw SanitizeError.regionTooLarge(byteCount: byteCount, limit: maxRegionBytes)
         }
         return try sanitizeFragmentSlice(
-            bytes: bytes, range: range, expectedRootTag: "div", reservedRootID: reservedRootID
+            bytes: bytes, range: range, expectedRootTag: "div", reservedRootID: reservedRootID,
+            storedCopy: storedCopy
         )
     }
 
@@ -152,7 +171,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         bytes: [UInt8],
         range: Range<Int>,
         expectedRootTag: String,
-        reservedRootID: String?
+        reservedRootID: String?,
+        storedCopy: Bool
     ) throws -> String {
         guard let sliceString = String(bytes: bytes[range], encoding: .utf8) else {
             throw SanitizeError.invalidUTF8
@@ -167,7 +187,9 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         let cleanDocument = Document.createShell("")
         guard let cleanBody = cleanDocument.body() else { return "" }
 
-        try copyAllowlistedTree(from: dirtyBody, into: cleanBody, reservedRootID: reservedRootID)
+        try copyAllowlistedTree(
+            from: dirtyBody, into: cleanBody, reservedRootID: reservedRootID, storedCopy: storedCopy
+        )
         return serializedFragment(cleanBody).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -305,7 +327,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
     private static func copyAllowlistedTree(
         from dirtyRoot: Element,
         into cleanRoot: Element,
-        reservedRootID: String?
+        reservedRootID: String?,
+        storedCopy: Bool
     ) throws {
         var stack: [WalkFrame] = [
             WalkFrame(
@@ -346,7 +369,7 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                     for: element,
                     tag: tag,
                     allowedReservedID: allowedRootID,
-                    preserveMissingImageClass: isPreservedMissingImageSpan(element)
+                    preserveMissingImageClass: storedCopy && isPreservedMissingImageSpan(element)
                 )
                 let cleanElement = Element(try SwiftSoup.Tag.valueOf(tag), [], cleanAttributes)
                 try destination.appendChild(cleanElement)

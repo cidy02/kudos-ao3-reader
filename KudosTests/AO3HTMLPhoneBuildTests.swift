@@ -299,13 +299,15 @@ struct AO3HTMLPhoneBuildTests {
     }
 
     @Test func bulkDownloadStopsOnAO3PushbackAndSkipsOneBadWork() {
-        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3Error.rateLimited(retryAfter: nil)))
-        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3Error.forbidden))
-        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3Error.server(status: 503)))
-        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: URLError(.notConnectedToInternet)))
-        #expect(!ScopedRemovalBulkActionBar.bulkDownloadContinues(after: CancellationError()))
-        #expect(ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3Error.notFound))
-        #expect(ScopedRemovalBulkActionBar.bulkDownloadContinues(after: AO3DownloadPlan.PlanError.downloadsOff))
+        #expect(!WorkDownload.bulkDownloadContinues(after: AO3Error.rateLimited(retryAfter: nil)))
+        #expect(!WorkDownload.bulkDownloadContinues(after: AO3Error.forbidden))
+        #expect(!WorkDownload.bulkDownloadContinues(after: AO3Error.server(status: 503)))
+        #expect(!WorkDownload.bulkDownloadContinues(after: URLError(.notConnectedToInternet)))
+        #expect(!WorkDownload.bulkDownloadContinues(after: CancellationError()))
+        #expect(WorkDownload.bulkDownloadContinues(after: AO3Error.notFound))
+        #expect(WorkDownload.bulkDownloadContinues(after: AO3DownloadPlan.PlanError.downloadsOff))
+        // A challenge page is not a work page: stop rather than ask again.
+        #expect(!WorkDownload.bulkDownloadContinues(after: AO3DownloadPlan.PlanError.notAWorkPage))
     }
 
     @Test func aFollowedRedirectIsSeenByItsPathNotItsQuery() {

@@ -17,7 +17,13 @@ struct HTMLReaderView: View {
     @State private var sections: [HTMLReaderDocument.Section]?
     @State private var loadError: String?
     @State private var index = 0
-    @State private var fraction: Double = 0
+    /// The scroll place. A plain reference, not observed state: a scroll changes it
+    /// many times a second and must not redraw the toolbar and its Contents menu.
+    @State private var place = HTMLReadingPlace()
+    private var fraction: Double {
+        get { place.fraction }
+        nonmutating set { place.fraction = newValue }
+    }
     @State private var restoreFraction: Double?
     @State private var fontScale: Double = HTMLReaderView.storedFontScale()
     #if canImport(UIKit)
@@ -165,7 +171,7 @@ struct HTMLReaderView: View {
     private func saveProgress() {
         guard sections != nil else { return }
         AO3HTMLLibraryStore.setProgress(
-            .init(chapter: index, fraction: min(max(fraction, 0), 1)), forWorkID: work.id
+            .init(chapter: index, fraction: min(max(fraction, 0), 1), readAt: Date()), forWorkID: work.id
         )
     }
 
@@ -200,6 +206,11 @@ struct HTMLReaderView: View {
             loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
         }
     }
+}
+
+/// `HTMLReaderView`'s scroll place; see its `place`.
+final class HTMLReadingPlace {
+    var fraction: Double = 0
 }
 
 #if canImport(UIKit)
@@ -349,7 +360,9 @@ struct HTMLChapterTextView: UIViewRepresentable {
         view.isEditable = false
         view.isSelectable = true
         view.dataDetectorTypes = []
+        #if !os(visionOS)
         view.writingToolsBehavior = .none
+        #endif
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: 20, left: 18, bottom: 40, right: 18)
         view.alwaysBounceVertical = true

@@ -163,7 +163,18 @@ nonisolated enum AO3HTMLDownloadCommit {
                 options: .usingNewMetadataOnly
             )
         } else {
-            try fileManager.moveItem(at: stagedURL, to: destinationURL)
+            do {
+                try fileManager.moveItem(at: stagedURL, to: destinationURL)
+            } catch CocoaError.fileWriteFileExists {
+                // Another download of the same work landed first. Its copy goes;
+                // the newer bytes win, as they would with a previous file.
+                _ = try fileManager.replaceItemAt(
+                    destinationURL,
+                    withItemAt: stagedURL,
+                    backupItemName: nil,
+                    options: .usingNewMetadataOnly
+                )
+            }
         }
 
         do {

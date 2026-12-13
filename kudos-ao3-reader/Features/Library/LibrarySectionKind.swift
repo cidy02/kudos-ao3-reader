@@ -126,7 +126,7 @@ enum LibrarySectionKind: String, Identifiable, Hashable, CaseIterable {
         case .finished:
             works
                 .filter { $0.readingState == .finished && !$0.isQueueOnlyWork && visible($0) }
-                .sorted { ($0.lastReadDate ?? .distantPast) > ($1.lastReadDate ?? .distantPast) }
+                .sorted { ($0.shelfLastReadDate ?? .distantPast) > ($1.shelfLastReadDate ?? .distantPast) }
         case .collections:
             []
         case .downloaded:
@@ -165,7 +165,7 @@ enum LibrarySectionKind: String, Identifiable, Hashable, CaseIterable {
     }
 
     private func recency(_ work: SavedWork) -> Date {
-        work.lastReadDate ?? work.dateAdded
+        work.shelfLastReadDate ?? work.dateAdded
     }
 }
 

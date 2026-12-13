@@ -73,7 +73,8 @@ final class DownloadQueue {
             try await AO3Client.shared.downloadEPUB(workID: workID, onProgress: onProgress)
         },
         verifyAvailability: @escaping AvailabilityVerifier = { work, context in
-            await WorkAvailability.verify(work, in: context)
+            // Anonymous: the queue runs over many works (DESIGN.md).
+            await WorkAvailability.verify(work, in: context, signedIn: false)
         },
         now: @escaping Clock = { Date() },
         sleep: @escaping Sleeper = { seconds in

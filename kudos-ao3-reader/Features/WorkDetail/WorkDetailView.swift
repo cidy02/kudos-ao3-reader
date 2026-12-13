@@ -1345,12 +1345,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             // Phone test build: save the metadata now, then fetch EPUB or HTML from
             // the work's download menu (the EPUB-only path fails while AO3 has EPUB off).
             withLocalWork(requireEPUB: false) { saved in
-                Task {
-                    try? await WorkDownload.perform(
-                        .download, on: saved, in: context, queue: downloadQueue,
-                        allowsWork: { $0.modelContext != nil && !isWorkConcealed }
-                    )
-                }
+                Task { await performDownload(.download, on: saved) }
             }
             return
         }
@@ -1358,9 +1353,20 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         guard let action = WorkDownload.action(for: work) else { return }
         Task {
             guard work.modelContext != nil, !work.isPendingDeletion else { return }
-            try? await WorkDownload.perform(action, on: work, in: context, queue: downloadQueue, allowsWork: {
+            await performDownload(action, on: work)
+        }
+    }
+
+    /// Phone test build: a failed download says why in the status section, since
+    /// the gate skips the queue's banner.
+    private func performDownload(_ action: WorkDownload.Action, on work: SavedWork) async {
+        do {
+            try await WorkDownload.perform(action, on: work, in: context, queue: downloadQueue, allowsWork: {
                 $0.modelContext != nil && !isWorkConcealed
             })
+        } catch is CancellationError {
+        } catch {
+            loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
         }
     }
 

@@ -527,11 +527,20 @@ enum ReadingQueueService {
     /// nothing polls.
     static func preserveMissingWorks(in queue: ReadingQueue, context: ModelContext) {
         guard queue.kind != .smart else { return }
-        let missing = orderedWorks(in: queue).filter { !$0.hasEPUB && !$0.isPendingDeletion }
+        let missing = orderedWorks(in: queue).filter { !$0.hasLocalCopy && !$0.isPendingDeletion }
         guard !missing.isEmpty else { return }
         Task {
-            for work in missing {
-                try? await preserve(work, in: context)
+            // A gap between works, and a stop when AO3 pushes back, as every run
+            // over many works keeps (DESIGN.md).
+            for (offset, work) in missing.enumerated() {
+                if offset > 0 {
+                    do { try await Task.sleep(nanoseconds: preservationRequestPauseNanos) } catch { return }
+                }
+                do {
+                    _ = try await preserve(work, in: context)
+                } catch {
+                    guard WorkDownload.bulkDownloadContinues(after: error) else { return }
+                }
             }
         }
     }
@@ -929,7 +938,10 @@ enum ReadingQueueService {
             let verdict: WorkAvailability.Verdict = if WorkAvailability.wasRecentlyConfirmedPresent(work) {
                 .present
             } else {
-                await WorkAvailability.confirm(work, in: context, fetchMetadata: fetchMetadata)
+                // Anonymous: preservation runs over many works (DESIGN.md).
+                await WorkAvailability.confirm(
+                    work, in: context, fetchMetadata: fetchMetadata ?? WorkAvailability.anonymousFetch
+                )
             }
             guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
             if Task.isCancelled {
@@ -1069,7 +1081,9 @@ enum ReadingQueueService {
                 // A page that loads clears the flag (`WorkAvailability.record(.present…)`)
                 // and the work is processed as normal; a 404 or no answer keeps the skip.
                 if existing.ao3Unavailable {
-                    let verdict = await WorkAvailability.confirm(existing, in: context, fetchMetadata: fetchMetadata)
+                    let verdict = await WorkAvailability.confirm(
+                        existing, in: context, fetchMetadata: fetchMetadata ?? WorkAvailability.anonymousFetch
+                    )
                     if verdict != .present {
                         result.unavailable += 1
                         progress?(result)

@@ -212,8 +212,7 @@ nonisolated enum AO3DownloadPlan {
                 return .epub(temp)
             } catch {
                 // AO3 may list EPUB and still refuse it (EPUB downloads off since
-                // 2026-12-04 answer with a redirect to /404). One HTML GET then, unless
-                // AO3 asked us to stop or the user cancelled.
+                // 2026-12-04 answer with a redirect to /404). One HTML GET then.
                 guard let htmlLink, Self.mayFallBackToHTML(after: error) else { throw error }
                 return try await fetchHTML(htmlLink)
             }
@@ -222,13 +221,13 @@ nonisolated enum AO3DownloadPlan {
         }
     }
 
-    /// False for a cancel, a 429, maintenance or a 403: those stop, never retry
-    /// another format.
+    /// Only when AO3 answered that the EPUB is not there (EPUB off answers with a
+    /// redirect to /404). A 5xx, timeout, 429, 403 or cancel stops: trying another
+    /// format would only send AO3 more requests while it is struggling.
     nonisolated static func mayFallBackToHTML(after error: Error) -> Bool {
-        if error is CancellationError { return false }
         switch error as? AO3Error {
-        case .rateLimited, .maintenance, .forbidden, .untrustedHost: return false
-        default: return true
+        case .notFound, .http: return true
+        default: return false
         }
     }
 }

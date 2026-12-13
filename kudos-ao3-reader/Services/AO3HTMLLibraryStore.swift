@@ -7,9 +7,12 @@ import Foundation
 /// the footprint sweep only touch `.epub` names, so they leave these files alone;
 /// the copy and its place stay on this device.
 enum AO3HTMLLibraryStore {
-    struct Progress: Codable, Equatable, Sendable {
+    nonisolated struct Progress: Codable, Equatable, Sendable {
         var chapter: Int
         var fraction: Double
+        /// When this device last read the copy. Orders the shelves for an HTML work
+        /// without writing the synced `lastReadDate`.
+        var readAt: Date?
     }
 
     enum InstallError: LocalizedError, Equatable {
@@ -99,6 +102,13 @@ enum AO3HTMLLibraryStore {
     /// the gate, so release builds read nothing new.
     nonisolated static func hasProgress(forWorkID id: UUID) -> Bool {
         AO3HTMLLibraryGate.isEnabled && UserDefaults.standard.object(forKey: progressKey(id)) != nil
+    }
+
+    /// When the HTML reader last read this work on this device. Off with the gate.
+    nonisolated static func lastRead(forWorkID id: UUID) -> Date? {
+        guard AO3HTMLLibraryGate.isEnabled,
+              let data = UserDefaults.standard.data(forKey: progressKey(id)) else { return nil }
+        return (try? JSONDecoder().decode(Progress.self, from: data))?.readAt
     }
 
     static func progress(forWorkID id: UUID) -> Progress? {

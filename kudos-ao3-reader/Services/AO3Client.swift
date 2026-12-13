@@ -231,10 +231,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// every caller of this client. Kept separate from the maintenance hold, and not
     /// cleared by a pull to refresh: AO3 asked us to wait.
     private var rateLimitHoldUntil: Date?
-    /// Hold when a 429 carries no Retry-After, and the most this hold will honour (a
+    /// Hold when a 429's Retry-After is missing, unparsable or not positive (DESIGN.md:
+    /// the floor Rank Top 100 already uses), and the most this hold will honour (a
     /// longer Retry-After is still passed to the caller in the error).
-    /// 300 s is otwarchive's default rack_attack period, so the wait outlasts it.
-    static let defaultRateLimitHold: TimeInterval = 300
+    static let defaultRateLimitHold: TimeInterval = 120
     static let maxRateLimitHold: TimeInterval = 3600
     private let minRequestInterval: TimeInterval = 0.6
     /// Rolling budget on top of the 0.6 s gap (arch review #3): at most 40 request starts in any 60 s,
@@ -370,9 +370,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
     /// Starts or lengthens the shared 429 hold. A shorter deadline never cuts a longer
     /// one that is already running.
     func holdForRateLimit(retryAfter: TimeInterval?) {
-        // `Retry-After: 0` asks for no wait, so it starts no hold.
-        let seconds = min(retryAfter ?? Self.defaultRateLimitHold, Self.maxRateLimitHold)
-        guard seconds > 0 else { return }
+        // DESIGN.md: a missing or non-positive value holds for the default.
+        let asked = retryAfter.flatMap { $0 > 0 ? $0 : nil } ?? Self.defaultRateLimitHold
+        let seconds = min(asked, Self.maxRateLimitHold)
         let until = clock().addingTimeInterval(seconds)
         if let current = rateLimitHoldUntil, current >= until { return }
         rateLimitHoldUntil = until
@@ -394,6 +394,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         if step.wait > 0 {
             try await paceSleep(step.wait)
         }
+        try throwIfHeldForRateLimit()
     }
 
     private func paceQueueSource() async throws {
@@ -405,6 +406,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         nextAllowedQueueSourceRequestAt = step.nextAllowed
         if step.wait > 0 { try await paceSleep(step.wait) }
         try throwIfHeldForMaintenance()
+        try throwIfHeldForRateLimit()
     }
 
     func paceFollowedTag() async throws {
@@ -416,6 +418,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         nextAllowedFollowedTagRequestAt = step.nextAllowed
         if step.wait > 0 { try await paceSleep(step.wait) }
         try throwIfHeldForMaintenance()
+        try throwIfHeldForRateLimit()
     }
 
     func paceUpdateCheck() async throws {
@@ -427,6 +430,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         nextAllowedUpdateCheckRequestAt = step.nextAllowed
         if step.wait > 0 { try await paceSleep(step.wait) }
         try throwIfHeldForMaintenance()
+        try throwIfHeldForRateLimit()
     }
 
     /// The slot-claiming computation behind `pace()`, pure so the politeness math
@@ -2017,6 +2021,8 @@ actor AO3Client { // swiftlint:disable:this type_body_length
                 from: url, delegate: onProgress.map(DownloadProgressDelegate.init)
             )
             defer { Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url) }
+            // While AO3 has EPUB downloads off this redirects to /404: a second request.
+            if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
             try checkStatus(response) { try? Data(contentsOf: tempURL) }
             return tempURL
         }
@@ -2067,13 +2073,16 @@ actor AO3Client { // swiftlint:disable:this type_body_length
                 authenticated.httpShouldHandleCookies = false
                 (data, response) = try await session.data(for: authenticated, delegate: redirectCookieRelay)
                 evictFromSharedCache(authenticated, responseURL: response.url)
+                // The relay keeps the cookie on AO3 only; the hop is counted here.
+                if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
             } else {
-                (data, response) = try await session.data(from: url)
+                // Counts each hop as a request start, also when the GET then fails,
+                // and refuses any hop off https AO3 or past three hops.
+                let hops = AO3DownloadHopGuard()
+                defer { for _ in 0..<hops.hops { countFollowedRedirect() } }
+                (data, response) = try await session.data(for: URLRequest(url: url), delegate: hops)
                 Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url)
             }
-            // The download link goes through a /downloads redirect; that hop is a
-            // second request in this paced slot.
-            if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
             try checkStatus(response) { data }
             guard let http = response as? HTTPURLResponse else {
                 throw AO3Error.network("No HTTP response.")

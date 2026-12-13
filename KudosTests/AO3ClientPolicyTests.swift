@@ -115,7 +115,9 @@ struct AO3ClientPolicyTests {
         ScanRateLimitProbe.reset()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ScanRateLimitProbe.self]
-        let client = AO3Client(session: URLSession(configuration: config))
+        // T-674: any 429 now holds every later request on its client (120 s for
+        // `Retry-After: 0`), so each read gets a fresh client.
+        var client = AO3Client(session: URLSession(configuration: config))
         var request = URLRequest(url: URL(string: "https://archiveofourown.org/users/ada/subscriptions?type=works")!)
         request.setValue("test=1", forHTTPHeaderField: "Cookie")
 
@@ -130,6 +132,7 @@ struct AO3ClientPolicyTests {
         #expect(ScanRateLimitProbe.hits == 1)
 
         ScanRateLimitProbe.reset()
+        client = AO3Client(session: URLSession(configuration: config))
         var work = URLRequest(url: URL(string: "https://archiveofourown.org/works/1?view_adult=true")!)
         work.setValue("test=1", forHTTPHeaderField: "Cookie")
         do {
@@ -143,6 +146,7 @@ struct AO3ClientPolicyTests {
         #expect(ScanRateLimitProbe.hits == 1)
 
         ScanRateLimitProbe.reset()
+        client = AO3Client(session: URLSession(configuration: config))
         let batch = try #require(AO3WorkUpdateSearch.batches(for: [1, 2], sinceDate: nil).first)
         var search = URLRequest(url: try #require(AO3WorkUpdateSearch.searchURL(for: batch)))
         search.setValue("test=1", forHTTPHeaderField: "Cookie")

@@ -274,7 +274,11 @@ enum PersistenceMigrationService {
                 if work.lastModifiedAt < work.createdAt {
                     work.lastModifiedAt = max(work.lastReadDate ?? work.createdAt, work.createdAt)
                 }
-                if work.hasStartedReading, work.progressModifiedAt == nil {
+                // Synced reading evidence only: an HTML place (phone test build) stays
+                // on this device and must not start a sync progress clock.
+                let hasSyncedProgress = work.lastReadDate != nil || !work.readiumLocator.isEmpty
+                    || work.lastSpineIndex > 0 || work.lastScrollFraction > 0
+                if hasSyncedProgress, work.progressModifiedAt == nil {
                     work.progressModifiedAt = work.lastReadDate ?? work.lastModifiedAt
                 }
                 if work.syncStatus == .localOnly {

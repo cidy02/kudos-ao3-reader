@@ -329,6 +329,7 @@ enum WorkReaderPreparation {
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
         signedIn: Bool = true,
+        forReading: Bool = true,
         allowsWork: (SavedWork) -> Bool = { _ in true }
     ) async throws {
         guard allowsWork(work) else { throw CancellationError() }
@@ -350,7 +351,7 @@ enum WorkReaderPreparation {
             }
             switch acquired {
             case let .epub(temp):
-                try await installRestoredEPUB(temp, for: work, in: context)
+                try await installRestoredEPUB(temp, for: work, in: context, forReading: forReading)
             case let .html(data, updatedAt):
                 try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
                 // Deleted or hidden while the file was written: take the copy back out.
@@ -358,7 +359,8 @@ enum WorkReaderPreparation {
                     AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
                     throw CancellationError()
                 }
-                work.isFinished = false
+                // Download (not Read) leaves Finished as it is.
+                if forReading { work.isFinished = false }
                 // The queue's preservation status stays as it is: it describes the
                 // EPUB, and this build adds no HTML state to the store.
                 work.markModified()
@@ -378,7 +380,9 @@ enum WorkReaderPreparation {
     }
 
     @MainActor
-    private static func installRestoredEPUB(_ temp: URL, for work: SavedWork, in context: ModelContext) async throws {
+    private static func installRestoredEPUB(
+        _ temp: URL, for work: SavedWork, in context: ModelContext, forReading: Bool = true
+    ) async throws {
         do {
             try ReadingQueueService.replaceEPUB(for: work, with: temp)
         } catch {
@@ -386,7 +390,7 @@ enum WorkReaderPreparation {
             throw error
         }
         work.hasEPUB = true
-        work.isFinished = false
+        if forReading { work.isFinished = false }
         if work.isQueuedForLater {
             work.epubPreservationStatus = .preserved
             work.preservedAt = Date()

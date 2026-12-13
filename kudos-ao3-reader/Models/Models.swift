@@ -695,6 +695,14 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// The user has opened this work in either reader. The Readium reader records a
     /// `readiumLocator`; the legacy reader records a spine index / scroll fraction.
     /// Both stamp `lastReadDate`, which also covers works restored from a backup.
+    /// `lastReadDate`, or a later read in the HTML reader on this device (phone test
+    /// build), which never writes the synced date. For shelf order only.
+    var shelfLastReadDate: Date? {
+        guard let html = AO3HTMLLibraryStore.lastRead(forWorkID: id) else { return lastReadDate }
+        guard let synced = lastReadDate else { return html }
+        return max(synced, html)
+    }
+
     var hasStartedReading: Bool {
         lastReadDate != nil || !readiumLocator.isEmpty
             || lastSpineIndex > 0 || lastScrollFraction > 0

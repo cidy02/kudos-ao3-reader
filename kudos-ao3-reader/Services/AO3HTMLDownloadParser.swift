@@ -388,6 +388,9 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
     /// Open-element cap for the whole-file scan. Far above any AO3 download; it bounds
     /// the stack walk in `findMatchingOpenTag`.
     static let maxScannerStackDepth = 512
+    /// Direct children of `#chapters`: two or three per chapter. Far above any real
+    /// work, and low enough that a file of bare `<br>` tags can't fill memory with them.
+    static let maxChapterChildren = 60_000
 
     private static func handleOpeningTag(
         _ openTag: ParsedOpenTag,
@@ -422,12 +425,12 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
             if scriptHasEscapedText(tag: openTag.tag, in: bytes, contentStart: openTag.endOffset, end: afterRaw) {
                 throw AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape
             }
-            appendDirectChapterChildIfAtRoot(openTag, range: tagStart..<afterRaw, state: &state)
+            try appendDirectChapterChildIfAtRoot(openTag, range: tagStart..<afterRaw, state: &state)
             return afterRaw
         }
 
         if isLeaf {
-            appendDirectChapterChildIfAtRoot(openTag, range: tagStart..<openTag.endOffset, state: &state)
+            try appendDirectChapterChildIfAtRoot(openTag, range: tagStart..<openTag.endOffset, state: &state)
             return openTag.endOffset
         }
 
@@ -444,14 +447,21 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
         _ openTag: ParsedOpenTag,
         range: Range<Int>,
         state: inout ScannerState
-    ) {
+    ) throws {
         guard let landmark = state.activeLandmark,
               landmark.kind == .chapters,
               state.stack.count == landmark.depth + 1
         else { return }
-        state.chapterChildren.append(AO3HTMLDownloadChildSlice(
+        try appendChapterChild(AO3HTMLDownloadChildSlice(
             tag: openTag.tag, id: openTag.id, classes: openTag.classes, range: range
-        ))
+        ), state: &state)
+    }
+
+    private static func appendChapterChild(_ child: AO3HTMLDownloadChildSlice, state: inout ScannerState) throws {
+        guard state.chapterChildren.count < maxChapterChildren else {
+            throw AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape
+        }
+        state.chapterChildren.append(child)
     }
 
     private static func handleClosingTag(
@@ -481,9 +491,9 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
 
         if let landmark = state.activeLandmark {
             if landmark.kind == .chapters, state.stack.count == landmark.depth + 1 {
-                state.chapterChildren.append(AO3HTMLDownloadChildSlice(
+                try appendChapterChild(AO3HTMLDownloadChildSlice(
                     tag: popped.tag, id: popped.id, classes: popped.classes, range: popped.startOffset..<tagEnd
-                ))
+                ), state: &state)
             } else if state.stack.count == landmark.depth {
                 recordLandmark(landmark.kind, range: landmark.startOffset..<tagEnd, state: &state)
                 state.activeLandmark = nil
@@ -656,10 +666,8 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
             return count
         }
 
-        if matchesCaseInsensitiveASCII(bytes, at: start + 2, pattern: Array("doctype".utf8)) {
-            return scanToTagClose(in: bytes, from: start + 2)
-        }
-        // Any other `<!…>` is a bogus comment: first `>`, quotes or not.
+        // A doctype ends at its first `>`, even inside a quoted identifier, as the
+        // tokenizer ends it. So does any other `<!…>`, a bogus comment.
         return firstTagClose(in: bytes, from: start + 2)
     }
 
@@ -818,26 +826,23 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
         return cursor
     }
 
-    fileprivate static func scanToTagClose(in bytes: [UInt8], from start: Int) -> Int {
-        let count = bytes.count
-        var cursor = start
-        var activeQuote: UInt8 = 0
-        while cursor < count {
-            let byte = bytes[cursor]
-            if activeQuote != 0 {
-                if byte == activeQuote { activeQuote = 0 }
-            } else if byte == 0x22 || byte == 0x27 {
-                activeQuote = byte
-            } else if byte == 0x3E {
-                return cursor + 1
-            }
-            cursor += 1
-        }
-        return count
-    }
-
     fileprivate static func isASCIIAlpha(_ byte: UInt8) -> Bool {
         (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+    }
+
+    /// True when `<` or `</` is followed by a byte of 0x80 or more anywhere in the file.
+    /// SwiftSoup reads such a `<` as a tag only when the character is a letter; the
+    /// scanner can't tell letters apart without decoding, so the file is refused.
+    static func hasNonASCIITagStart(_ bytes: [UInt8]) -> Bool {
+        let count = bytes.count
+        var index = 0
+        while index < count, let lt = bytes[index...].firstIndex(of: 0x3C) {
+            var next = lt + 1
+            if next < count, bytes[next] == 0x2F { next += 1 }
+            if next < count, bytes[next] >= 0x80 { return true }
+            index = lt + 1
+        }
+        return false
     }
 
     /// What may follow `<` to start a tag. SwiftSoup takes any letter, not only ASCII;

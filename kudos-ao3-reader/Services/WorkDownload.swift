@@ -67,23 +67,21 @@ enum WorkDownload {
         switch action {
         case .download:
             let hasFile = WorkReaderPreparation.hasReadableCopy(for: work)
+            // Phone test build: the queue only knows EPUB, which AO3 has turned
+            // off, so Download reads the work's download menu instead, and marks the
+            // work saved only once the copy is in.
+            if AO3HTMLLibraryGate.isEnabled, !hasFile {
+                try await downloadCopy(
+                    for: work, in: context, queue: queue, marksSaved: true,
+                    allowsWork: { allowsWork?($0) ?? true }
+                )
+                return
+            }
             WorkLifecycle.setSaved(work, true, in: context)
             if hasFile {
                 // Nothing to fetch; the ring still shows a short fill so the tap
                 // reads as a download (owner, 2026-10-01: 0.7 s).
                 queue?.showInstantDownload(for: work)
-                return
-            }
-            // Phone test build: the queue only knows EPUB, which AO3 has turned
-            // off, so Download reads the work's download menu instead. The ring
-            // shows it as an update download; a second tap while it runs does nothing.
-            if AO3HTMLLibraryGate.isEnabled {
-                let token = UUID()
-                if let queue, !queue.beginUpdateDownload(for: work.id, token: token) { return }
-                defer { queue?.endUpdateDownload(for: work.id, token: token) }
-                try await WorkReaderPreparation.restoreReadableEPUB(
-                    for: work, in: context, allowsWork: { allowsWork?($0) ?? true }
-                )
                 return
             }
             if let queue {
@@ -134,12 +132,106 @@ enum WorkDownload {
         action == .removeDownload ? ("Remove Downloads", label(action).systemImage) : label(action)
     }
 
+    // MARK: Phone test build (gate on)
+
+    /// One work's copy, from its download menu. Download leaves Finished and the
+    /// shelf as they were. The ring shows it as an update download; a second tap
+    /// while it runs does nothing. `marksSaved` saves the work once the copy is in.
+    @MainActor
+    static func downloadCopy(
+        for work: SavedWork, in context: ModelContext, queue: DownloadQueue?,
+        signedIn: Bool = true, marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool
+    ) async throws {
+        let token = UUID()
+        if let queue, !queue.beginUpdateDownload(for: work.id, token: token) { return }
+        defer { queue?.endUpdateDownload(for: work.id, token: token) }
+        try await WorkReaderPreparation.restoreReadableEPUB(
+            for: work, in: context, signedIn: signedIn, forReading: false, allowsWork: allowsWork
+        )
+        guard marksSaved, work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else { return }
+        WorkLifecycle.setSaved(work, true, in: context)
+    }
+
+    /// A run over many works (DESIGN.md: no new bulk exception): anonymous, 2 s
+    /// between works, and it stops when AO3 pushes back or the phone is offline.
+    /// Returns how many copies were saved and whether the run stopped early.
+    @MainActor
+    @discardableResult
+    static func downloadCopies(
+        _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue?,
+        marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool
+    ) async -> (saved: Int, stoppedBy: Error?) {
+        var saved = 0
+        var isFirst = true
+        for work in works {
+            guard allowsWork(work), work.modelContext != nil, !work.isPendingDeletion,
+                  !WorkReaderPreparation.hasReadableCopy(for: work) else { continue }
+            if !isFirst {
+                do {
+                    try await Task.sleep(nanoseconds: ReadingQueueService.preservationRequestPauseNanos)
+                } catch {
+                    return (saved, CancellationError())
+                }
+            }
+            isFirst = false
+            do {
+                try await downloadCopy(
+                    for: work, in: context, queue: queue, signedIn: false, marksSaved: marksSaved,
+                    allowsWork: allowsWork
+                )
+                if WorkReaderPreparation.hasReadableCopy(for: work) { saved += 1 }
+            } catch {
+                guard bulkDownloadContinues(after: error) else { return (saved, error) }
+            }
+        }
+        return (saved, nil)
+    }
+
+    /// A problem with one work skips that work. AO3 asking us to slow down, being
+    /// down, refusing us (including a challenge page that is not a work page), or
+    /// the phone being offline stops the whole run.
+    nonisolated static func bulkDownloadContinues(after error: Error) -> Bool {
+        switch error {
+        case is CancellationError:
+            return false
+        case let ao3 as AO3Error:
+            switch ao3 {
+            case .rateLimited, .maintenance, .forbidden, .server, .network, .untrustedHost: return false
+            case .notFound, .http, .parse, .authenticationRequired: return true
+            }
+        case let plan as AO3DownloadPlan.PlanError:
+            return plan != .notAWorkPage
+        case let url as URLError:
+            let stops: Set<URLError.Code> = [
+                .notConnectedToInternet, .networkConnectionLost, .timedOut,
+                .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed,
+                .internationalRoamingOff, .cancelled
+            ]
+            return !stops.contains(url.code)
+        default:
+            return true
+        }
+    }
+
     /// One at a time: the same AO3 endpoint per work, never a burst.
     @MainActor
     static func performBulk(
         _ action: Action, on works: [SavedWork], in context: ModelContext, queue: DownloadQueue? = nil,
         allowsWork: ((SavedWork) -> Bool)? = nil
     ) async {
+        if AO3HTMLLibraryGate.isEnabled, action == .download {
+            let allowed: (SavedWork) -> Bool = { allowsWork?($0) ?? true }
+            var toFetch: [SavedWork] = []
+            for work in works where allowed(work) {
+                if case .download = self.action(for: work), !WorkReaderPreparation.hasReadableCopy(for: work) {
+                    toFetch.append(work)
+                } else if self.action(for: work) != nil {
+                    WorkLifecycle.setSaved(work, true, in: context)
+                }
+            }
+            await downloadCopies(toFetch, in: context, queue: queue, marksSaved: true, allowsWork: allowed)
+            return
+        }
         for work in works {
             guard allowsWork?(work) ?? true, let own = self.action(for: work) else { continue }
             switch (action, own) {

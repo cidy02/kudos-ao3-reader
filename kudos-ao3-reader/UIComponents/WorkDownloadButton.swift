@@ -9,6 +9,8 @@ struct WorkDownloadButton: View {
     var allowsAction: () -> Bool = { true }
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
+    /// Phone test build: the gate skips the queue's banner, so a failure is shown here.
+    @State private var failure: String?
 
     var body: some View {
         if let action = WorkDownload.action(for: work) {
@@ -19,17 +21,31 @@ struct WorkDownloadButton: View {
                 // Through the queue, so the download banner shows it — and a failure.
                 Task {
                     guard work.modelContext != nil, !work.isPendingDeletion else { return }
-                    try? await WorkDownload.perform(
-                        action, on: work, in: context, queue: downloadQueue, allowsWork: {
-                            $0.modelContext != nil && !$0.isPendingDeletion && allowsAction()
-                        }
-                    )
+                    do {
+                        try await WorkDownload.perform(
+                            action, on: work, in: context, queue: downloadQueue, allowsWork: {
+                                $0.modelContext != nil && !$0.isPendingDeletion && allowsAction()
+                            }
+                        )
+                    } catch is CancellationError {
+                    } catch {
+                        failure = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+                    }
                 }
             } label: {
                 Label(label.title, systemImage: label.systemImage)
             }
             .disabled(action.isInformational)
             .tint(.blue)
+            .alert(
+                "Couldn't Download",
+                isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
+                presenting: failure
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
         }
     }
 }

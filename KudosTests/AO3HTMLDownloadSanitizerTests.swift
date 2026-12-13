@@ -48,7 +48,7 @@ struct AO3HTMLDownloadSanitizerTests {
         let raw = try fixture("ao3_download_multi_chapter")
         let first = try AO3HTMLDownloadSanitizer.sanitize(raw)
         let second = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        let idempotent = try AO3HTMLDownloadSanitizer.sanitize(first)
+        let idempotent = try AO3HTMLDownloadSanitizer.sanitize(first, storedCopy: true)
         #expect(first == second)
         #expect(idempotent == first)
 
@@ -216,7 +216,7 @@ struct AO3HTMLDownloadSanitizerTests {
         let spans = try mixedDoc.select("span.kudos-missing-image").array()
         try #require(spans.count == 1)
         #expect(try spans[0].text() == "Diagram <1> & <script>alert(1)</script>")
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitizedMixed) == sanitizedMixed)
+        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitizedMixed, storedCopy: true) == sanitizedMixed)
     }
 
     @Test func authoredMissingImageClassStaysInTheChapterHash() throws {
@@ -232,7 +232,7 @@ struct AO3HTMLDownloadSanitizerTests {
             """
         )
         let sanitized = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitized) == sanitized)
+        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitized, storedCopy: true) == sanitized)
         let doc = try SwiftSoup.parse(sanitized)
         #expect(try doc.select("p.kudos-missing-image").isEmpty())
         #expect(try doc.select("div.kudos-missing-image").isEmpty())
@@ -453,5 +453,46 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes12"))
         #expect(!AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes\u{0663}"))
         #expect(!AO3HTMLDownloadRegionScanner.isEndnoteIdentifier("endnotes-extra"))
+    }
+    // Round 4: raw AO3 input never keeps a placeholder span; only a stored copy does.
+    @Test func rawInputDropsAPlaceholderSpanAStoredCopyKeepsIt() throws {
+        let raw = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Pretend Image</h2>
+            <div class="userstuff"><p>Before.</p><span class="kudos-missing-image">a painted gate</span></div>
+            """
+        )
+        let fromAO3 = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        #expect(try SwiftSoup.parse(fromAO3).select("span.kudos-missing-image").isEmpty())
+        #expect(fromAO3.contains("a painted gate"))
+
+        let imaged = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Real Image</h2>
+            <div class="userstuff"><p><img src="https://cdn.example.org/g.png" alt="a painted gate" /></p></div>
+            """
+        )
+        let stored = try AO3HTMLDownloadSanitizer.sanitize(imaged)
+        let again = try AO3HTMLDownloadSanitizer.sanitize(stored, storedCopy: true)
+        #expect(try SwiftSoup.parse(again).select("span.kudos-missing-image").count == 1)
+    }
+
+    // Round 4: the scanner and SwiftSoup disagree on `<` before a non-ASCII byte.
+    @Test func aTagStartBeforeANonASCIIByteIsRefused() {
+        let openTag = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Odd</h2><div class="userstuff"><p>a <\u{00E9}tag> b</p></div>
+            """
+        )
+        let endTag = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Odd</h2><div class="userstuff"><p>a </\u{00E9}> b</p></div>
+            """
+        )
+        for html in [openTag, endTag] {
+            #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
+                try AO3HTMLDownloadSanitizer.sanitize(html)
+            }
+        }
     }
 }
