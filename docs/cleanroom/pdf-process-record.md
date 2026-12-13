@@ -31,6 +31,8 @@ From the coordinator's brief and `docs/clean-room/pdf-pdfium-spec.md`:
 | 03:36 | `Scripts/verify.sh`, `.github/workflows/unsigned-ipa.yml`, `Legal/ThirdPartyNotices.txt`, `Settings/AboutView.swift` on the inputs branch | build scripts to update, notices to list |
 | 03:37 | First lines of each licence file in the PDFium package (`LICENSE`, `licenses/*`), and the GPL passage in `licenses/icu.txt` | notice list |
 
+| 03:38 | `git push` of `claude/cleanroom-pdf-work` to the same repository (push access granted to the session first; the writer did not clone or fetch any other branch to do it) | delivery |
+
 Nothing else was opened: no other branch or commit, no MuPDF material of any kind, no web search, no project notes.
 The only programs used besides the pinned PDFium were the container's own tools (clang, gcc, python3, make,
 LibreOffice for one optional test, llvm-lipo/llvm-install-name-tool/llvm-otool to test the framework script).
