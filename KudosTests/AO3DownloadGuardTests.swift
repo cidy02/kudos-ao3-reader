@@ -157,6 +157,20 @@ struct AO3DownloadGuardTests {
         expectKept(result, .host)
     }
 
+    /// Added in the phone-build review (unrun). Plain http, another port, or a user
+    /// part is not the archive the session talks to.
+    @Test func httpAnotherPortOrAUserPartIsRejected() throws {
+        let path = "/downloads/900000001/Sodium_Lamp.html?updated_at=1712016000"
+        for url in [
+            "http://archiveofourown.org" + path,
+            "https://archiveofourown.org:8443" + path,
+            "https://someone@archiveofourown.org" + path
+        ] {
+            let result = try assess(body: fixture("ao3_download_one_chapter"), url: url)
+            expectKept(result, .host)
+        }
+    }
+
     /// `pathFailure` / `downloadUpdatedAt`. Final URL is the work page, which is
     /// where a refused download redirects (`downloads_controller.rb`).
     @Test func workPagePathIsRejected() throws {

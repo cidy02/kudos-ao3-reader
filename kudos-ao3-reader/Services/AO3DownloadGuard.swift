@@ -116,7 +116,9 @@ nonisolated enum AO3DownloadGuard {
     private static func hostFailure(url: URL?, archiveHost: String) -> Failure? {
         guard let url,
               url.scheme?.lowercased() == "https",
-              url.host?.lowercased() == archiveHost.lowercased()
+              url.host?.lowercased() == archiveHost.lowercased(),
+              url.port == nil || url.port == 443,
+              url.user == nil, url.password == nil
         else { return .host }
         return nil
     }
