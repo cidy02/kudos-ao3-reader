@@ -455,6 +455,7 @@ final class AO3AuthService {
     private let sessionHintStore: AO3SessionHintPersisting
     private let postingPseudStore: AO3PostingPseudPersisting
     private let removalTracker: AO3SessionRemovalTracking
+    private let windows: AO3AuthWindows
     private var currentSession: AO3Session?
     private var didRestore = false
     /// WebKit's cookie store is global and its set/delete callbacks suspend. All
@@ -469,7 +470,8 @@ final class AO3AuthService {
         cookieManager: AO3CookieManaging? = nil,
         sessionHintStore: AO3SessionHintPersisting? = nil,
         postingPseudStore: AO3PostingPseudPersisting? = nil,
-        removalTracker: AO3SessionRemovalTracking? = nil
+        removalTracker: AO3SessionRemovalTracking? = nil,
+        windows: AO3AuthWindows? = nil
     ) {
         // Cascading vault: Keychain when available, plus an app-container file so
         // Simulator / unsigned builds still restore after relaunch (WebKit cookie
@@ -481,6 +483,8 @@ final class AO3AuthService {
         self.sessionHintStore = sessionHintStore ?? UserDefaultsAO3SessionHintStore()
         self.postingPseudStore = postingPseudStore ?? UserDefaultsAO3PostingPseudStore()
         self.removalTracker = removalTracker ?? UserDefaultsAO3SessionRemovalTracker()
+        self.windows = windows ?? .shared
+        self.windows.add(self)
 
         // Legacy-jar cleanup (A5-F1 upgrade gap), deliberately here and not in
         // `restoreSession()`: that method only runs from the root view's `.task`,
@@ -706,6 +710,7 @@ final class AO3AuthService {
         loginPerformer.cancel()
         let loggedOutUsername = currentSession?.username
         currentSession = nil
+        purgeAccountCaches()
         errorMessage = nil
         fallbackMessage = nil
         // Soft/live state is always cleared, regardless of whether the durable delete
@@ -1168,6 +1173,7 @@ final class AO3AuthService {
         let clearingGeneration = advanceSessionGeneration()
         let clearedUsername = currentSession?.username
         currentSession = nil
+        purgeAccountCaches()
         status = .signedOut
         sessionHealth = .unknown
         do {
@@ -1222,6 +1228,27 @@ final class AO3AuthService {
         }
     }
 
+    /// Frees the ending session's cached AO3 lists. Their scopes already stop
+    /// another sign-in reading them; this drops them from memory too. While
+    /// another Mac window is signed in, only that window's sessions are kept:
+    /// emptying everything would reset its pages and make it ask AO3 again, and
+    /// keeping everything would leave this account's lists in memory. Called
+    /// before any await, so a late continuation can't empty a newer session's.
+    private func purgeAccountCaches() {
+        let others = windows.signedInWindows(besides: self)
+        guard others.isEmpty else {
+            AccountWorksInlineSectionCache.shared.retainOnly(sessionsOf: others)
+            StudioAO3LoadCache.shared.retainOnly(sessionsOf: others)
+            AO3AccountListCountsCache.shared.retainOnly(sessionsOf: others)
+            StudioStatsPageCache.retainOnly(sessionsOf: others)
+            return
+        }
+        AccountWorksInlineSectionCache.shared.removeAll()
+        StudioAO3LoadCache.shared.clear()
+        AO3AccountListCountsCache.shared.removeAll()
+        StudioStatsPageCache.removeAll()
+    }
+
     @discardableResult
     private func advanceSessionGeneration() -> Int {
         sessionGeneration += 1
@@ -1258,6 +1285,28 @@ final class AO3AuthService {
     ) -> Task<Void, Never> {
         enqueueCookieMutation(expectedGeneration: expectedGeneration) { [weak self] in
             await self?.cookieManager.install(session)
+        }
+    }
+}
+
+/// The live auth services, one per window, held weakly. Tests pass their own so
+/// a service from another suite can't count as a second window.
+@MainActor
+final class AO3AuthWindows {
+    static let shared = AO3AuthWindows()
+
+    private struct Window { weak var auth: AO3AuthService? }
+    private var windows: [Window] = []
+
+    func add(_ auth: AO3AuthService) {
+        windows.removeAll { $0.auth == nil }
+        windows.append(Window(auth: auth))
+    }
+
+    func signedInWindows(besides auth: AO3AuthService) -> [AO3AuthService] {
+        windows.compactMap { window in
+            guard let other = window.auth, other !== auth, other.isLoggedIn else { return nil }
+            return other
         }
     }
 }

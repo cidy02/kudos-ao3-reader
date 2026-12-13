@@ -629,8 +629,12 @@ enum AccountWorksLayout: Equatable {
 /// a different subsection and back) silently snapped the list back to page 1
 /// and lost its scroll position. Session-scoped, in-memory only, matching the
 /// pattern of `AO3AccountListCountsCache`/`AO3AuthorPageCache` elsewhere.
+/// No TTL (a restore only puts back the page the user was on; pull to refresh
+/// still reloads), scoped to the username and session generation. A store never
+/// evicts another session's snapshots (each Mac window has its own sign-in
+/// generation); sign-out and expiry clear them all once no window is signed in.
 @MainActor
-private final class AccountWorksInlineSectionCache {
+final class AccountWorksInlineSectionCache {
     static let shared = AccountWorksInlineSectionCache()
 
     struct Key: Hashable {
@@ -648,10 +652,33 @@ private final class AccountWorksInlineSectionCache {
         var totalPages: Int
     }
 
-    private var snapshots: [Key: Snapshot] = [:]
+    private var snapshots = ScopedTTLCache<AO3AccountWorksList.Kind, Snapshot>(
+        ttl: .infinity, staleWindow: .infinity
+    )
 
-    func snapshot(for key: Key) -> Snapshot? { snapshots[key] }
-    func store(_ snapshot: Snapshot, for key: Key) { snapshots[key] = snapshot }
+    func snapshot(for key: Key, now: Date = Date()) -> Snapshot? {
+        snapshots.fresh(key.kind, scope: key.sessionUsername, generation: key.sessionGeneration, now: now)
+    }
+
+    func store(_ snapshot: Snapshot, for key: Key, now: Date = Date()) {
+        snapshots.insert(
+            snapshot, for: key.kind,
+            scope: key.sessionUsername, generation: key.sessionGeneration, now: now
+        )
+    }
+
+    func removeAll() {
+        snapshots.removeAll()
+    }
+
+    /// A sign-out while other windows stay signed in: keeps only their sessions,
+    /// under the scope the section stores with (`auth.username ?? ""`).
+    func retainOnly(sessionsOf live: [AO3AuthService]) {
+        let kept = Set(live.map { "\($0.username ?? "")#\($0.sessionGeneration)" })
+        snapshots.retainOnly { scope, generation in
+            generation.map { kept.contains("\(scope)#\($0)") } ?? false
+        }
+    }
 }
 
 /// An account works list (AO3 History / Marked for Later) embeddable as rows in
