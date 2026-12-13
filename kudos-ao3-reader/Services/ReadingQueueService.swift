@@ -1315,6 +1315,7 @@ enum ReadingQueueService {
               !work.isFavorite,
               !work.isFinished,
               !work.hasEPUB,
+              !AO3HTMLLibraryStore.hasReadableHTML(for: work),
               work.queueMemberships.isEmpty,
               work.collections.isEmpty,
               work.lastReadDate == nil,

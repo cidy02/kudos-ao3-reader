@@ -294,11 +294,15 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         // macOS — so the unified detail opens the right reader on this branch. Kept
         // outside the conceal switch so locking in the background lets BookReaderView
         // conceal itself rather than tearing the pushed reader down.
-        .navigationDestination(item: $readerWork) {
-            BookReaderView(
-                work: $0, startsReadAloud: readerStartsReadAloud, initialSpineIndex: readerInitialSpineIndex,
-                remote: privacyRemote
-            )
+        .navigationDestination(item: $readerWork) { work in
+            if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+                HTMLReaderView(work: work, remote: privacyRemote)
+            } else {
+                BookReaderView(
+                    work: work, startsReadAloud: readerStartsReadAloud, initialSpineIndex: readerInitialSpineIndex,
+                    remote: privacyRemote
+                )
+            }
         }
     }
 
@@ -1621,6 +1625,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             return
         }
         withLocalWork { work in
+            if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+                readerWork = work
+                return
+            }
             if WorkReaderPreparation.hasReadableEPUB(for: work) {
                 if linkedChapterID != nil {
                     Task { await openLinkedChapter(in: work, openingContents: openingContents) }
@@ -1638,7 +1646,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 do {
                     try await WorkReaderPreparation.restoreReadableEPUB(for: work, in: context)
                     working = false
-                    if linkedChapterID != nil {
+                    if linkedChapterID != nil, WorkReaderPreparation.hasReadableEPUB(for: work) {
                         await openLinkedChapter(in: work, openingContents: openingContents)
                     } else {
                         if openingContents { router.panel = .readerChapters }

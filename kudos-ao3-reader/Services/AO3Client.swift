@@ -1962,6 +1962,61 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return destination
     }
 
+    /// T-674 (phone test build). One paced GET of the work page, full-work view, for
+    /// its download menu. `view_full_work=true` keeps a chaptered work on this page
+    /// instead of redirecting to chapter 1 (`works_controller.rb:195-204`), so the
+    /// menu costs one start. `request` carries the signed-in session (a restricted
+    /// work); nil is the anonymous client.
+    func workPageForDownload(
+        workID: Int, request: URLRequest? = nil
+    ) async throws -> (html: String, finalURL: URL?) {
+        guard let url = URL(string: "\(base)/works/\(workID)?view_adult=true&view_full_work=true") else {
+            throw AO3Error.network("Bad work URL.")
+        }
+        if var request {
+            request.url = url
+            return try await authenticatedHTMLWithURL(for: request)
+        }
+        return try await fetchHTMLWithURL(from: url)
+    }
+
+    /// T-674 (phone test build). One paced, retried GET of an HTML download link,
+    /// judged by `AO3DownloadGuard` here, where the response is still in hand. The link
+    /// must be an AO3 address (M6). `request` carries the signed-in session; nil
+    /// downloads anonymously. A login page is `authenticationRequired`.
+    func downloadHTML(
+        from url: URL, workID: Int, request: URLRequest? = nil
+    ) async throws -> (data: Data, assessment: AO3DownloadGuard.Assessment) {
+        try Self.rejectIfUntrusted(url)
+        let archiveHost = URL(string: base)?.host ?? "archiveofourown.org"
+        Log.network.info("Downloading HTML for work \(workID, privacy: .private(mask: .hash))")
+        return try await withRetry {
+            try await pace()
+            let data: Data
+            let response: URLResponse
+            if var authenticated = request {
+                authenticated.url = url
+                authenticated.httpShouldHandleCookies = false
+                (data, response) = try await session.data(for: authenticated, delegate: redirectCookieRelay)
+                evictFromSharedCache(authenticated, responseURL: response.url)
+            } else {
+                (data, response) = try await session.data(from: url)
+                Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url)
+            }
+            try checkStatus(response) { data }
+            guard let http = response as? HTTPURLResponse else {
+                throw AO3Error.network("No HTTP response.")
+            }
+            if Self.isLoginRedirect(path: http.url?.path) {
+                throw AO3Error.authenticationRequired
+            }
+            let assessment = AO3DownloadGuard.assess(
+                body: data, response: http, format: .html, workID: workID, archiveHost: archiveHost
+            )
+            return (data, assessment)
+        }
+    }
+
     /// Fetches a work's canonical tags from its AO3 page (fandoms, relationships,
     /// characters, freeform, warnings, categories — the rating is stored separately).
     /// `view_adult=true` clears the adult interstitial; works locked to registered

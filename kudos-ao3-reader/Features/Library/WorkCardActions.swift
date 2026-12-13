@@ -102,6 +102,9 @@ private struct LocalWorkReaderDestination: View {
             if WorkReaderPreparation.hasReadableEPUB(for: work) {
                 BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
                     .onAppear { onOpen(work) }
+            } else if AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+                HTMLReaderView(work: work, remote: remote)
+                    .onAppear { onOpen(work) }
             } else {
                 restorationView.workPrivacyBoundary(.work(CanonicalWork(local: work, remote: remote)))
             }
@@ -139,6 +142,9 @@ private struct LocalWorkReaderDestination: View {
         guard !didPrepare else { return }
         didPrepare = true
         onOpen(work)
+        if AO3HTMLLibraryStore.hasReadableHTML(for: work), !WorkReaderPreparation.hasReadableEPUB(for: work) {
+            return
+        }
         guard !WorkReaderPreparation.hasReadableEPUB(for: work) else {
             if work.chapterWordCountsJSON.isEmpty {
                 Task {
@@ -226,6 +232,14 @@ struct RemoteWorkReaderDestination: View {
             // Reuses the queue's importer, so a work opened this way is indexed,
             // deduplicated against an existing copy, and preserved exactly like one
             // added through any other path.
+            if AO3HTMLLibraryGate.isEnabled {
+                // Phone test build: make the library record from the listing, then let
+                // the reader destination read AO3's download menu and save EPUB or HTML.
+                resolved = try ReadingQueueService.ensureLocalMetadata(
+                    for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
+                )
+                return
+            }
             resolved = try await ReadingQueueService.resolveLocalWork(
                 for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
             )
@@ -303,6 +317,12 @@ enum WorkReaderPreparation {
         work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
     }
 
+    /// An EPUB, or (phone test build, gate on) a saved HTML download.
+    @MainActor
+    static func hasReadableCopy(for work: SavedWork) -> Bool {
+        hasReadableEPUB(for: work) || AO3HTMLLibraryStore.hasReadableHTML(for: work)
+    }
+
     @MainActor
     static func restoreReadableEPUB(
         for work: SavedWork,
@@ -315,12 +335,51 @@ enum WorkReaderPreparation {
             throw WorkReaderPreparationError.missingAO3ID
         }
 
+        // Phone test build: read AO3's download menu and take EPUB or HTML. An
+        // injected `downloadEPUB` (tests) keeps the EPUB-only path and never reaches AO3.
+        if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
+            if AO3HTMLLibraryStore.hasReadableHTML(for: work) { return }
+            let acquired = try await AO3DownloadPlan.acquire(
+                workID: id, auth: AO3AuthWindows.shared.anySignedIn()
+            )
+            guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
+                if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }
+                throw CancellationError()
+            }
+            switch acquired {
+            case let .epub(temp):
+                try await installRestoredEPUB(temp, for: work, in: context)
+            case let .html(data, updatedAt):
+                try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
+                // A trusted download menu means the work is on AO3.
+                work.ao3Unavailable = false
+                work.isFinished = false
+                if work.isQueuedForLater {
+                    work.epubPreservationStatus = .preserved
+                    work.preservedAt = Date()
+                }
+                work.markModified()
+                try context.save()
+            }
+            return
+        }
+
         let temp = try await fetchedEPUB(id, downloadEPUB: downloadEPUB, onProgress: nil)
         guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
             try? FileManager.default.removeItem(at: temp)
             throw CancellationError()
         }
-        try ReadingQueueService.replaceEPUB(for: work, with: temp)
+        try await installRestoredEPUB(temp, for: work, in: context)
+    }
+
+    @MainActor
+    private static func installRestoredEPUB(_ temp: URL, for work: SavedWork, in context: ModelContext) async throws {
+        do {
+            try ReadingQueueService.replaceEPUB(for: work, with: temp)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
         work.hasEPUB = true
         work.isFinished = false
         if work.isQueuedForLater {

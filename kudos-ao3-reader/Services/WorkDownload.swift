@@ -23,7 +23,7 @@ enum WorkDownload {
     /// fetch, and always kept), or one not on the device with no AO3 id.
     @MainActor
     static func action(for work: SavedWork) -> Action? {
-        let hasFile = WorkReaderPreparation.hasReadableEPUB(for: work)
+        let hasFile = WorkReaderPreparation.hasReadableCopy(for: work)
         if work.ao3WorkID == nil, hasFile { return nil }
         if hasFile {
             if let holder = keeper(of: work) { return .keptBy(holder) }
@@ -66,7 +66,7 @@ enum WorkDownload {
         guard allowsWork?(work) ?? true else { return }
         switch action {
         case .download:
-            let hasFile = WorkReaderPreparation.hasReadableEPUB(for: work)
+            let hasFile = WorkReaderPreparation.hasReadableCopy(for: work)
             WorkLifecycle.setSaved(work, true, in: context)
             if hasFile {
                 // Nothing to fetch; the ring still shows a short fill so the tap

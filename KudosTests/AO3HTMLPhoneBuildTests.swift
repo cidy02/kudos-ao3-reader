@@ -1,0 +1,237 @@
+import Foundation
+import Testing
+@testable import Kudos
+
+/// Phone test build: the download menu, the paced acquire with stubbed GETs, and the
+/// HTML reader's text model. All example content is invented. Unrun until a Mac
+/// runs the suite.
+struct AO3HTMLPhoneBuildTests {
+    private final class BundleAnchor {}
+
+    private static func fixture(_ name: String) throws -> String {
+        let url = try #require(Bundle(for: BundleAnchor.self).url(forResource: name, withExtension: "html"))
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    private static func fixtureData(_ name: String) throws -> Data {
+        let url = try #require(Bundle(for: BundleAnchor.self).url(forResource: name, withExtension: "html"))
+        return try Data(contentsOf: url)
+    }
+
+    // MARK: Menu
+
+    @Test func epubWinsWhenTheMenuListsIt() throws {
+        let menu = AO3DownloadPlan.readMenu(html: try Self.fixture("ao3_download_work_menu"), workID: 900_000_001)
+        guard case let .epub(url) = menu else { Issue.record("expected EPUB, got \(menu)"); return }
+        #expect(url.path == "/downloads/900000001/Sodium_Lamp.epub")
+        #expect(url.host == "archiveofourown.org")
+    }
+
+    @Test func htmlOnlyMenuIgnoresTheEPUBTreeInsideTheChapterText() throws {
+        let menu = AO3DownloadPlan.readMenu(
+            html: try Self.fixture("ao3_download_work_menu_html_only"), workID: 900_000_001
+        )
+        guard case let .html(url) = menu else { Issue.record("expected HTML, got \(menu)"); return }
+        #expect(url.path == "/downloads/900000001/Sodium_Lamp.html")
+    }
+
+    @Test func menuWithoutDownloadsIsDownloadsOffAndIgnoresTheDecoy() throws {
+        let menu = AO3DownloadPlan.readMenu(
+            html: try Self.fixture("ao3_download_work_menu_unavailable"), workID: 900_000_001
+        )
+        #expect(menu == .noDownloads)
+    }
+
+    @Test func adultInterstitialIsNotAMenu() throws {
+        let menu = AO3DownloadPlan.readMenu(
+            html: try Self.fixture("ao3_download_adult_interstitial"), workID: 900_000_001
+        )
+        #expect(menu == .notAMenu)
+    }
+
+    @Test func chapterPageMenuIsRead() throws {
+        let menu = AO3DownloadPlan.readMenu(html: try Self.fixture("ao3_download_chapter_page"), workID: 900_000_002)
+        guard case .epub = menu else { Issue.record("expected EPUB, got \(menu)"); return }
+    }
+
+    @Test func anotherWorksMenuIsNotThisWorksDownload() throws {
+        let menu = AO3DownloadPlan.readMenu(html: try Self.fixture("ao3_download_work_menu"), workID: 900_000_009)
+        #expect(menu == .noDownloads)
+    }
+
+    @Test func downloadLinksMustBeThisWorksArchiveLinks() throws {
+        let good = try #require(URL(string: "https://archiveofourown.org/downloads/7/Sea_Glass.html?updated_at=12"))
+        #expect(AO3DownloadPlan.downloadFormat(of: good, workID: 7) == "html")
+        let rejects = [
+            "http://archiveofourown.org/downloads/7/Sea_Glass.html?updated_at=12",
+            "https://archiveofourown.org:8443/downloads/7/Sea_Glass.html?updated_at=12",
+            "https://someone@archiveofourown.org/downloads/7/Sea_Glass.html?updated_at=12",
+            "https://archive.example/downloads/7/Sea_Glass.html?updated_at=12",
+            "https://archiveofourown.org/downloads/8/Sea_Glass.html?updated_at=12",
+            "https://archiveofourown.org/downloads/7/Sea_Glass.pdf?updated_at=12",
+            "https://archiveofourown.org/downloads/7/.html?updated_at=12",
+            "https://archiveofourown.org/downloads/7/Sea_Glass.html",
+            "https://archiveofourown.org/downloads/7/Sea_Glass.html?updated_at=-12",
+            "https://archiveofourown.org/downloads/7/x/Sea_Glass.html?updated_at=12",
+            "https://archiveofourown.org/downloads/7/Sea%2FGlass.html?updated_at=12"
+        ]
+        for raw in rejects {
+            let url = try #require(URL(string: raw))
+            #expect(AO3DownloadPlan.downloadFormat(of: url, workID: 7) == nil, "\(raw)")
+        }
+    }
+
+    @Test func finalURLMustStillBeThisWork() throws {
+        let works = "https://archiveofourown.org/works"
+        #expect(AO3DownloadPlan.isThisWorksPage(URL(string: "\(works)/7?view_adult=true"), workID: 7))
+        #expect(AO3DownloadPlan.isThisWorksPage(URL(string: "\(works)/7/chapters/99"), workID: 7))
+        #expect(!AO3DownloadPlan.isThisWorksPage(URL(string: "https://archiveofourown.org/users/login"), workID: 7))
+        #expect(!AO3DownloadPlan.isThisWorksPage(URL(string: "https://archiveofourown.org/works/8"), workID: 7))
+        #expect(!AO3DownloadPlan.isThisWorksPage(URL(string: "https://archiveofourown.org/404"), workID: 7))
+        #expect(!AO3DownloadPlan.isThisWorksPage(nil, workID: 7))
+    }
+
+    // MARK: Acquire (stubbed GETs; never reaches AO3)
+
+    private actor Calls {
+        var pages = 0
+        var html: [URL] = []
+        var epub = 0
+        func page() { pages += 1 }
+        func htmlCall(_ url: URL) { html.append(url) }
+        func epubCall() { epub += 1 }
+    }
+
+    @MainActor
+    @Test func htmlOnlyMenuMakesOnePageGETAndOneDownloadGET() async throws {
+        let page = try Self.fixture("ao3_download_work_menu_html_only")
+        let body = try Self.fixtureData("ao3_download_one_chapter")
+        let calls = Calls()
+        let acquired = try await AO3DownloadPlan.acquire(
+            workID: 900_000_001,
+            fetchWorkPage: { _, request in
+                #expect(request == nil)
+                await calls.page()
+                return (page, URL(string: "https://archiveofourown.org/works/900000001?view_adult=true"))
+            },
+            downloadHTML: { url, _, _ in
+                await calls.htmlCall(url)
+                return (body, AO3DownloadGuard.Assessment(
+                    failure: nil, replacesStoredFile: true, updatesDownloadTimestamp: true,
+                    downloadUpdatedAt: 1_712_016_000
+                ))
+            },
+            downloadEPUB: { _ in
+                await calls.epubCall()
+                throw AO3Error.notFound
+            }
+        )
+        guard case let .html(data, updatedAt) = acquired else { Issue.record("expected HTML"); return }
+        #expect(data == body)
+        #expect(updatedAt == 1_712_016_000)
+        #expect(await calls.pages == 1)
+        #expect(await calls.html.count == 1)
+        #expect(await calls.epub == 0)
+    }
+
+    @MainActor
+    @Test func noDownloadsWritesNothingAndMakesNoSecondGET() async throws {
+        let page = try Self.fixture("ao3_download_work_menu_unavailable")
+        let calls = Calls()
+        await #expect(throws: AO3DownloadPlan.PlanError.downloadsOff) {
+            _ = try await AO3DownloadPlan.acquire(
+                workID: 900_000_001,
+                fetchWorkPage: { _, _ in
+                    await calls.page()
+                    return (page, URL(string: "https://archiveofourown.org/works/900000001"))
+                },
+                downloadHTML: { url, _, _ in
+                    await calls.htmlCall(url)
+                    throw AO3Error.notFound
+                },
+                downloadEPUB: { _ in
+                    await calls.epubCall()
+                    throw AO3Error.notFound
+                }
+            )
+        }
+        #expect(await calls.html.isEmpty)
+        #expect(await calls.epub == 0)
+    }
+
+    @MainActor
+    @Test func aLoginRedirectIsNotAWorkPage() async throws {
+        let page = try Self.fixture("ao3_download_work_menu")
+        await #expect(throws: AO3DownloadPlan.PlanError.notAWorkPage) {
+            _ = try await AO3DownloadPlan.acquire(
+                workID: 900_000_001,
+                fetchWorkPage: { _, _ in (page, URL(string: "https://archiveofourown.org/users/login")) },
+                downloadHTML: { _, _, _ in throw AO3Error.notFound },
+                downloadEPUB: { _ in throw AO3Error.notFound }
+            )
+        }
+    }
+
+    @MainActor
+    @Test func aRefusedHTMLDownloadIsAnErrorNotData() async throws {
+        let page = try Self.fixture("ao3_download_work_menu_html_only")
+        await #expect(throws: AO3DownloadPlan.PlanError.refused(.shape)) {
+            _ = try await AO3DownloadPlan.acquire(
+                workID: 900_000_001,
+                fetchWorkPage: { _, _ in (page, URL(string: "https://archiveofourown.org/works/900000001")) },
+                downloadHTML: { _, _, _ in
+                    (Data("<p>not it</p>".utf8), AO3DownloadGuard.Assessment(
+                        failure: .shape, replacesStoredFile: false, updatesDownloadTimestamp: false,
+                        downloadUpdatedAt: nil
+                    ))
+                },
+                downloadEPUB: { _ in throw AO3Error.notFound }
+            )
+        }
+    }
+
+    // MARK: Reader text model
+
+    @Test func multiChapterDownloadReadsAsPrefaceChaptersAndAfterword() throws {
+        let sanitized = try AO3HTMLDownloadSanitizer.sanitize(try Self.fixture("ao3_download_multi_chapter"))
+        let sections = try HTMLReaderDocument.sections(fromHTML: sanitized)
+        let chapters = sections.filter(\.isChapter)
+        #expect(chapters.count == 2)
+        #expect(chapters.first?.title == "Chapter 1: The First Night")
+        #expect(sections.first?.isChapter == false)
+        let chapterOneText = chapters.first?.blocks.flatMap(\.runs).map(\.text).joined() ?? ""
+        #expect(chapterOneText.contains("the lamp hummed"))
+        #expect(chapterOneText.contains("The step was still there in the morning."))
+        #expect(!chapterOneText.contains("By morning the lamp was cold"))
+    }
+
+    @Test func readerTextHasNoMarkupAndScriptStaysText() throws {
+        let html = """
+        <html><body><div id="preface"><h2 class="toc-heading">Preface</h2></div>
+        <div id="chapters" class="userstuff"><h2 class="toc-heading">Sea Glass</h2>
+        <div class="userstuff"><p>One <b>bold</b> line<br/>and
+        <a href="https://archiveofourown.org/works/1">a link</a>.</p>
+        <p>&lt;script&gt;alert(1)&lt;/script&gt;</p><span class="kudos-missing-image">a green bottle</span></div></div>
+        <div id="afterword"></div></body></html>
+        """
+        let sections = try HTMLReaderDocument.sections(fromHTML: html)
+        let chapter = try #require(sections.first(where: \.isChapter))
+        let runs = chapter.blocks.flatMap(\.runs)
+        let text = runs.map(\.text).joined()
+        #expect(text.contains("<script>alert(1)</script>"))
+        #expect(text.contains("[Image: a green bottle]"))
+        #expect(runs.contains { $0.bold && $0.text == "bold" })
+        #expect(runs.contains { $0.link && $0.text == "a link" })
+        #expect(!text.contains("href"))
+    }
+
+    @Test func deepMarkupIsReadAsTextWithoutUnboundedRecursion() throws {
+        let depth = 1_000
+        let html = "<html><body><div id=\"chapters\"><h2 class=\"toc-heading\">Deep</h2><div class=\"userstuff\">"
+            + String(repeating: "<span>", count: depth) + "bottom" + String(repeating: "</span>", count: depth)
+            + "</div></div></body></html>"
+        let sections = try HTMLReaderDocument.sections(fromHTML: html)
+        let text = sections.flatMap(\.blocks).flatMap(\.runs).map(\.text).joined()
+        #expect(text.contains("bottom"))
+    }
+}
