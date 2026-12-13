@@ -1,0 +1,533 @@
+import Foundation
+import SwiftSoup
+
+/// Sanitises an AO3 HTML download one region at a time without parsing the full
+/// file into a single DOM (`docs/html-library/DESIGN.md`, "Sanitiser and chapter index").
+///
+/// Template contract: otwcode/otwarchive @ 212662125 `app/views/layouts/barebones.html.erb`,
+/// `app/views/downloads/show.html.erb`, `_download_preface.html.erb`,
+/// `_download_chapter.html.erb`, `_download_afterword.html.erb`, and
+/// `config/initializers/gem-plugin_config/sanitizer_config.rb`.
+nonisolated enum AO3HTMLDownloadSanitizer {
+    static let maxDocumentBytes = 64 * 1024 * 1024
+    static let maxRegionBytes = 16 * 1024 * 1024
+    static let neutralDocumentTitle = "Kudos"
+    static let missingImageClass = "kudos-missing-image"
+    static let contentSecurityPolicy =
+        "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; "
+        + "font-src data:; img-src 'none'; media-src 'none'; frame-src 'none'; "
+        + "connect-src 'none'; script-src 'none'"
+
+    enum SanitizeError: LocalizedError, Equatable, Sendable {
+        case emptyDocument
+        case documentTooLarge(byteCount: Int, limit: Int)
+        case regionTooLarge(byteCount: Int, limit: Int)
+        case invalidUTF8
+        case invalidDocumentShape
+
+        var errorDescription: String? {
+            switch self {
+            case .emptyDocument:
+                "The HTML download is empty."
+            case .documentTooLarge:
+                "The HTML download exceeds the 64 MiB limit."
+            case .regionTooLarge:
+                "A chapter or section in the HTML download exceeds the 16 MiB limit."
+            case .invalidUTF8:
+                "The HTML download is not valid UTF-8 text."
+            case .invalidDocumentShape:
+                "The file does not have the structure of an AO3 HTML download."
+            }
+        }
+    }
+
+    static func sanitize(_ rawHTML: String) throws -> String {
+        let outputData = try sanitize(Data(rawHTML.utf8))
+        guard let output = String(data: outputData, encoding: .utf8) else {
+            throw SanitizeError.invalidUTF8
+        }
+        return output
+    }
+
+    static func sanitize(_ rawData: Data) throws -> Data {
+        guard !rawData.isEmpty else { throw SanitizeError.emptyDocument }
+        guard rawData.count <= maxDocumentBytes else {
+            throw SanitizeError.documentTooLarge(byteCount: rawData.count, limit: maxDocumentBytes)
+        }
+        guard String(data: rawData, encoding: .utf8) != nil else {
+            throw SanitizeError.invalidUTF8
+        }
+
+        let bytes = Array(rawData)
+        let layout = try AO3HTMLDownloadRegionScanner.scanDocument(bytes)
+
+        let sanitizedPreface = try sanitizeSingleSlice(
+            bytes: bytes,
+            range: layout.prefaceRange,
+            reservedRootID: "preface"
+        )
+        let sanitizedChapters = try sanitizeChapterRegions(
+            bytes: bytes,
+            regions: layout.chapterRegions
+        )
+        let sanitizedAfterword = try sanitizeSingleSlice(
+            bytes: bytes,
+            range: layout.afterwordRange,
+            reservedRootID: "afterword"
+        )
+
+        let assembled = assembleDocument(
+            language: sanitizeLanguageTag(layout.documentLanguage),
+            prefaceXHTML: sanitizedPreface,
+            chapterRegionsXHTML: sanitizedChapters,
+            afterwordXHTML: sanitizedAfterword
+        )
+        return Data(assembled.utf8)
+    }
+
+    // MARK: - Region Sanitising
+
+    private static func sanitizeChapterRegions(
+        bytes: [UInt8],
+        regions: [AO3HTMLDownloadChapterRegion]
+    ) throws -> [String] {
+        var chunks: [String] = []
+        chunks.reserveCapacity(regions.count * 2)
+        for region in regions {
+            let regionByteCount = region.totalByteCount
+            guard regionByteCount <= maxRegionBytes else {
+                throw SanitizeError.regionTooLarge(byteCount: regionByteCount, limit: maxRegionBytes)
+            }
+            switch region {
+            case let .postedChapter(header, body):
+                let cleanHeader = try sanitizeFragmentSlice(bytes: bytes, range: header.range, reservedRootID: nil)
+                let cleanBody = try sanitizeFragmentSlice(bytes: bytes, range: body.range, reservedRootID: nil)
+                if !cleanHeader.isEmpty { chunks.append(cleanHeader) }
+                if !cleanBody.isEmpty { chunks.append(cleanBody) }
+            case let .singleChapter(heading, body):
+                let cleanHeading = try sanitizeFragmentSlice(bytes: bytes, range: heading.range, reservedRootID: nil)
+                let cleanBody = try sanitizeFragmentSlice(bytes: bytes, range: body.range, reservedRootID: nil)
+                if !cleanHeading.isEmpty { chunks.append(cleanHeading) }
+                if !cleanBody.isEmpty { chunks.append(cleanBody) }
+            case let .auxiliary(child):
+                let cleanAux = try sanitizeFragmentSlice(bytes: bytes, range: child.range, reservedRootID: nil)
+                if !cleanAux.isEmpty { chunks.append(cleanAux) }
+            }
+        }
+        return chunks
+    }
+
+    private static func sanitizeSingleSlice(
+        bytes: [UInt8],
+        range: Range<Int>,
+        reservedRootID: String?
+    ) throws -> String {
+        let byteCount = range.count
+        guard byteCount <= maxRegionBytes else {
+            throw SanitizeError.regionTooLarge(byteCount: byteCount, limit: maxRegionBytes)
+        }
+        return try sanitizeFragmentSlice(bytes: bytes, range: range, reservedRootID: reservedRootID)
+    }
+
+    private static func sanitizeFragmentSlice(
+        bytes: [UInt8],
+        range: Range<Int>,
+        reservedRootID: String?
+    ) throws -> String {
+        guard let sliceString = String(bytes: bytes[range], encoding: .utf8) else {
+            throw SanitizeError.invalidUTF8
+        }
+        let dirtyDocument = try SwiftSoup.parseBodyFragment(sliceString)
+        guard let dirtyBody = dirtyDocument.body() else { return "" }
+
+        let cleanDocument = Document.createShell("")
+        cleanDocument.outputSettings()
+            .syntax(syntax: .xml)
+            .escapeMode(.xhtml)
+            .prettyPrint(pretty: false)
+        guard let cleanBody = cleanDocument.body() else { return "" }
+
+        try copyAllowlistedTree(from: dirtyBody, into: cleanBody, reservedRootID: reservedRootID)
+        return try cleanBody.html().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func assembleDocument(
+        language: String?,
+        prefaceXHTML: String,
+        chapterRegionsXHTML: [String],
+        afterwordXHTML: String
+    ) -> String {
+        let langAttributes = language.map { " lang=\"\($0)\" xml:lang=\"\($0)\"" } ?? ""
+        let chaptersBody = chapterRegionsXHTML.joined(separator: "\n")
+        let chaptersBlock = chaptersBody.isEmpty
+            ? "<div class=\"userstuff\" id=\"chapters\"></div>"
+            : "<div class=\"userstuff\" id=\"chapters\">\n\(chaptersBody)\n</div>"
+
+        return """
+        <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+        <html xmlns="http://www.w3.org/1999/xhtml"\(langAttributes)>
+        <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Security-Policy" content="\(contentSecurityPolicy)" />
+        <title>\(neutralDocumentTitle)</title>
+        </head>
+        <body>
+        \(prefaceXHTML)
+        \(chaptersBlock)
+        \(afterwordXHTML)
+        </body>
+        </html>
+        """
+    }
+
+    // MARK: - Iterative Allowlist Walk
+
+    private struct WalkFrame {
+        let sourceChildren: [Node]
+        var nextIndex: Int
+        let destination: Element
+        let isTopLevelSlice: Bool
+    }
+
+    private static func copyAllowlistedTree(
+        from dirtyRoot: Element,
+        into cleanRoot: Element,
+        reservedRootID: String?
+    ) throws {
+        var stack: [WalkFrame] = [
+            WalkFrame(
+                sourceChildren: dirtyRoot.getChildNodes(),
+                nextIndex: 0,
+                destination: cleanRoot,
+                isTopLevelSlice: true
+            )
+        ]
+
+        while !stack.isEmpty {
+            let topIndex = stack.count - 1
+            guard stack[topIndex].nextIndex < stack[topIndex].sourceChildren.count else {
+                stack.removeLast()
+                continue
+            }
+            let node = stack[topIndex].sourceChildren[stack[topIndex].nextIndex]
+            stack[topIndex].nextIndex += 1
+            let destination = stack[topIndex].destination
+            let isTopLevel = stack[topIndex].isTopLevelSlice
+
+            if let textNode = node as? TextNode {
+                try destination.appendChild(TextNode(textNode.getWholeTextUTF8(), []))
+                continue
+            }
+
+            guard let element = node as? Element else { continue }
+            let tag = element.tagName().lowercased()
+
+            if droppedSubtreeTags.contains(tag) { continue }
+            if tag == "img" {
+                try appendReplacementForImage(element, into: destination)
+                continue
+            }
+            if allowedTags.contains(tag) {
+                let allowedRootID = isTopLevel ? reservedRootID : nil
+                let cleanAttributes = try buildSortedAttributes(
+                    for: element,
+                    tag: tag,
+                    allowedReservedID: allowedRootID
+                )
+                let cleanElement = try Element(Tag.valueOf(tag), "", cleanAttributes)
+                try destination.appendChild(cleanElement)
+                let children = element.getChildNodes()
+                if !children.isEmpty {
+                    stack.append(WalkFrame(
+                        sourceChildren: children,
+                        nextIndex: 0,
+                        destination: cleanElement,
+                        isTopLevelSlice: false
+                    ))
+                }
+            } else {
+                let children = element.getChildNodes()
+                if !children.isEmpty {
+                    stack.append(WalkFrame(
+                        sourceChildren: children,
+                        nextIndex: 0,
+                        destination: destination,
+                        isTopLevelSlice: false
+                    ))
+                }
+            }
+        }
+    }
+
+    private static func appendReplacementForImage(_ image: Element, into destination: Element) throws {
+        let rawAlt = (try? image.attr("alt")) ?? ""
+        let trimmedAlt = rawAlt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedAlt.isEmpty else { return }
+        let attributes = Attributes()
+        try attributes.put("class", missingImageClass)
+        let span = try Element(Tag.valueOf("span"), "", attributes)
+        _ = try span.text(trimmedAlt)
+        try destination.appendChild(span)
+    }
+
+    // MARK: - Element & Attribute Allowlists
+
+    /// `Sanitize::Config::ARCHIVE[:elements]` minus `img` (`sanitizer_config.rb:6-11` @ 212662125).
+    private static let allowedTags: Set<String> = [
+        "a", "abbr", "acronym", "address", "b", "big", "blockquote", "br", "caption",
+        "center", "cite", "code", "col", "colgroup", "dd", "del", "details", "dfn",
+        "div", "dl", "dt", "em", "figcaption", "figure", "h1", "h2", "h3", "h4", "h5",
+        "h6", "hr", "i", "ins", "kbd", "li", "ol", "p", "pre", "q", "rp", "rt", "ruby",
+        "s", "samp", "small", "span", "strike", "strong", "sub", "summary", "sup",
+        "table", "tbody", "td", "tfoot", "th", "thead", "tr", "tt", "u", "ul", "var"
+    ]
+
+    /// Non-prose / active / form / media / foreign-content elements dropped with all children.
+    private static let droppedSubtreeTags: Set<String> = [
+        "applet", "audio", "base", "button", "canvas", "datalist", "embed", "form",
+        "frame", "frameset", "head", "iframe", "input", "link", "marquee", "math",
+        "meta", "noembed", "noframes", "noscript", "object", "optgroup", "option",
+        "output", "plaintext", "portal", "script", "select", "source", "style", "svg",
+        "template", "textarea", "title", "track", "video", "xmp"
+    ]
+
+    private static let globalAttributes: Set<String> = [
+        "align", "class", "dir", "id", "lang", "title"
+    ]
+
+    private static let tagAttributes: [String: Set<String>] = [
+        "a": ["href", "name", "rel"],
+        "blockquote": ["cite"],
+        "col": ["span", "width"],
+        "colgroup": ["span", "width"],
+        "details": ["open"],
+        "hr": ["align", "width"],
+        "ol": ["start", "type"],
+        "q": ["cite"],
+        "table": ["border", "summary", "width"],
+        "td": ["abbr", "axis", "colspan", "height", "rowspan", "width"],
+        "th": ["abbr", "axis", "colspan", "height", "rowspan", "scope", "width"],
+        "ul": ["type"]
+    ]
+
+    private static let reservedTopLevelIDs: Set<String> = ["preface", "chapters", "afterword"]
+
+    fileprivate static let archiveRoutePrefixes: Set<String> = [
+        "admin_posts", "bookmarks", "chapters", "collections", "comments",
+        "external_works", "fandoms", "gifts", "languages", "media", "people",
+        "series", "skins", "tag_sets", "tags", "users", "works"
+    ]
+}
+
+// MARK: - Attribute & Link Policy
+
+nonisolated extension AO3HTMLDownloadSanitizer {
+    fileprivate static func buildSortedAttributes(
+        for element: Element,
+        tag: String,
+        allowedReservedID: String?
+    ) throws -> Attributes {
+        guard let sourceAttributes = element.getAttributes() else {
+            return Attributes()
+        }
+        let perTag = tagAttributes[tag] ?? []
+        var accepted: [(key: String, value: String)] = []
+
+        for attribute in sourceAttributes {
+            let key = attribute.getKey().lowercased()
+            guard !key.hasPrefix("on"),
+                  key != "style",
+                  !key.hasPrefix("data-"),
+                  globalAttributes.contains(key) || perTag.contains(key)
+            else { continue }
+
+            if let sanitizedValue = sanitizeAttributeValue(
+                key: key,
+                rawValue: attribute.getValue(),
+                allowedReservedID: allowedReservedID
+            ) {
+                accepted.append((key: key, value: sanitizedValue))
+            }
+        }
+
+        accepted.sort { $0.key < $1.key }
+        let destination = Attributes()
+        for pair in accepted {
+            try destination.put(pair.key, pair.value)
+        }
+        return destination
+    }
+
+    private static func sanitizeAttributeValue(
+        key: String,
+        rawValue: String,
+        allowedReservedID: String?
+    ) -> String? {
+        switch key {
+        case "class":
+            return sanitizeClassList(rawValue)
+        case "id":
+            let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isValidIdentifier(trimmed) else { return nil }
+            if reservedTopLevelIDs.contains(trimmed.lowercased()), trimmed != allowedReservedID {
+                return nil
+            }
+            return trimmed
+        case "name":
+            let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            return isValidIdentifier(trimmed) ? trimmed : nil
+        case "href", "cite":
+            return sanitizeLinkTarget(rawValue)
+        case "open":
+            return "open"
+        case "rel":
+            return sanitizeRelTokens(rawValue)
+        case "lang":
+            return sanitizeLanguageTag(rawValue)
+        default:
+            return stripControlCharacters(rawValue)
+        }
+    }
+
+    /// `UserClassSanitizer#valid_class?` (`user_class_sanitizer.rb:30-38` @ 212662125).
+    private static func sanitizeClassList(_ rawValue: String) -> String? {
+        let validTokens = rawValue
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+            .filter(isValidIdentifier)
+        return validTokens.isEmpty ? nil : validTokens.joined(separator: " ")
+    }
+
+    private static func sanitizeRelTokens(_ rawValue: String) -> String? {
+        let tokens = rawValue
+            .split(whereSeparator: \.isWhitespace)
+            .map { $0.lowercased() }
+            .filter { token in
+                !token.isEmpty && token.utf8.allSatisfy { byte in
+                    (byte >= 0x61 && byte <= 0x7A) || byte == 0x2D
+                }
+            }
+        return tokens.isEmpty ? nil : tokens.joined(separator: " ")
+    }
+
+    fileprivate static func sanitizeLanguageTag(_ rawValue: String?) -> String? {
+        guard let rawValue else { return nil }
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 35 else { return nil }
+        let parts = trimmed.split(separator: "-", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, let first = parts.first,
+              (2...8).contains(first.count),
+              first.utf8.allSatisfy({ ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) })
+        else { return nil }
+        for subtag in parts.dropFirst() {
+            guard (1...8).contains(subtag.count),
+                  subtag.utf8.allSatisfy({ byte in
+                      (byte >= 0x41 && byte <= 0x5A)
+                          || (byte >= 0x61 && byte <= 0x7A)
+                          || (byte >= 0x30 && byte <= 0x39)
+                  })
+            else { return nil }
+        }
+        return trimmed
+    }
+
+    private static func isValidIdentifier(_ value: String) -> Bool {
+        var iterator = value.utf8.makeIterator()
+        guard let first = iterator.next(),
+              (first >= 0x41 && first <= 0x5A) || (first >= 0x61 && first <= 0x7A)
+        else { return false }
+        while let byte = iterator.next() {
+            let isAllowed = (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || (byte >= 0x30 && byte <= 0x39)
+                || byte == 0x5F
+                || byte == 0x2D
+            if !isAllowed { return false }
+        }
+        return true
+    }
+
+    private static func stripControlCharacters(_ rawValue: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(rawValue.unicodeScalars.count)
+        for scalar in rawValue.unicodeScalars {
+            if scalar.value >= 0x20 && scalar.value != 0x7F {
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars)
+    }
+
+    static func sanitizeLinkTarget(_ rawValue: String) -> String? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value != 0x7F })
+        else { return nil }
+
+        if trimmed.hasPrefix("#") {
+            return trimmed.count >= 2 ? trimmed : nil
+        }
+
+        if let scheme = extractURIScheme(from: trimmed) {
+            guard scheme == "http" || scheme == "https",
+                  let components = URLComponents(string: trimmed),
+                  let host = components.host,
+                  !host.isEmpty
+            else { return nil }
+            return trimmed
+        }
+
+        return isAllowedArchivePath(trimmed) ? trimmed : nil
+    }
+
+    private static func extractURIScheme(from value: String) -> String? {
+        var schemeBytes: [UInt8] = []
+        for byte in value.utf8 {
+            if byte == 0x3A { // ':'
+                guard !schemeBytes.isEmpty,
+                      let rawScheme = String(bytes: schemeBytes, encoding: .utf8)
+                else { return nil }
+                return rawScheme.lowercased()
+            }
+            if byte == 0x2F || byte == 0x3F || byte == 0x23 {
+                return nil
+            }
+            let isAlpha = (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
+            let isContinuation = isAlpha || (byte >= 0x30 && byte <= 0x39)
+                || byte == 0x2B || byte == 0x2D || byte == 0x2E
+            if schemeBytes.isEmpty ? !isAlpha : !isContinuation {
+                return nil
+            }
+            schemeBytes.append(byte)
+        }
+        return nil
+    }
+
+    private static func isAllowedArchivePath(_ value: String) -> Bool {
+        guard value.hasPrefix("/"),
+              !value.hasPrefix("//"),
+              !value.contains("\\"),
+              let components = URLComponents(string: value),
+              components.scheme == nil,
+              components.host == nil
+        else { return false }
+
+        let rawSegments = components.path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+        var nonEmptySegments: [String] = []
+        for segmentSlice in rawSegments {
+            let rawSegment = String(segmentSlice)
+            if rawSegment == "." || rawSegment == ".." { return false }
+            let decoded = rawSegment.removingPercentEncoding ?? rawSegment
+            if decoded == "." || decoded == ".." || decoded.contains("/") || decoded.contains("\\") {
+                return false
+            }
+            if !rawSegment.isEmpty {
+                nonEmptySegments.append(rawSegment)
+            }
+        }
+        guard let first = nonEmptySegments.first,
+              archiveRoutePrefixes.contains(first)
+        else { return false }
+        return nonEmptySegments.count >= 2 || components.query != nil
+    }
+}
