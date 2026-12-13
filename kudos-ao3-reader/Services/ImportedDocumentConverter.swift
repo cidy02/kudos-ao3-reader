@@ -49,7 +49,10 @@ nonisolated enum ImportedDocumentConverter {
     ///       longer read as a heading (`.txt` imports share the heading rules). Not bumped when it landed,
     ///       so the reader's Rebuild pill and Work Details treated every converted work as current.
     /// - 11 — short, capitalized chapter titles with multiple sentences are kept in PDF and plain-text imports (T-579g).
-    static let converterVersion = 11
+    /// - 12 — PDF text now comes from PDFium, grouped into lines and paragraphs by Kudos's own code
+    ///       (KudosPDFLayout/KudosPDFParagraphs) instead of MuPDF; the paragraph rules are unchanged, but line and
+    ///       block grouping is new, so converted PDFs can differ.
+    static let converterVersion = 12
 
     enum ConversionError: LocalizedError, Equatable {
         /// A format a later task in this series will handle.

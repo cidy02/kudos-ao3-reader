@@ -1,0 +1,216 @@
+# Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
+"""Runs the paragraph tests: builds the test PDFs, runs kpl_dump on each, compares with expected/*.json, and checks
+the behaviour each requirement asks for (so a wrong expected file cannot hide a regression).
+
+usage: python3 run_tests.py KPL_DUMP BUILD_DIR [--update]"""
+
+import json
+import os
+import subprocess
+import sys
+import textwrap
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import make_test_pdfs as m  # noqa: E402
+
+MARKER = "* * *"
+failures = []
+
+
+def check(condition, message):
+    if not condition:
+        failures.append(message)
+
+
+def texts(page):
+    return [block["text"] for block in page["blocks"]]
+
+
+def dump(tool, mode, path):
+    result = subprocess.run([tool, mode, path], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
+
+
+def check_req1(doc):
+    pages = doc["pages"]
+    check([len(p["blocks"]) for p in pages] == [3, 3, 3, 4], "req1: paragraph counts per page")
+    for index, page in enumerate(pages):
+        count = 4 if index == 3 else 3
+        check(texts(page) == m.PROSE[0:count], f"req1: page {index + 1} paragraphs are not the drawn paragraphs")
+
+
+def check_req1_lines(doc):
+    page = doc["pages"][0]
+    expected = [line for para in m.PROSE[0:3] for line in m.wrap(para)]
+    check(texts(page) == expected, "req1: lines of page 1 are not the drawn lines")
+
+
+def check_req2(doc):
+    blocks = texts(doc["pages"][0])
+    check(len(blocks) == 2, "req2: expected two paragraphs")
+    expected = " ".join(m.wrap(m.PROSE[0])[:2] + [
+        "these words are drawn with glyphs that report no size at all, yet they still",
+        "count as text and belong to this same paragraph like any other line does",
+        "and so does this ordinary closing line, written in a plain font with ordinary glyph boxes."])
+    check(blocks and blocks[0] == expected, "req2: letters lost or reordered in the zero-size paragraph")
+    check(len(blocks) > 1 and blocks[1].startswith("A hidden line"), "req2: invisible text lost")
+
+
+def check_req3(doc):
+    blocks = texts(doc["pages"][0])
+    check(len(blocks) == 2, f"req3: expected 2 paragraphs, got {len(blocks)}")
+    check(len(blocks) == 2 and blocks[1] == m.PROSE[1], "req3: second paragraph wrong")
+    check(blocks and blocks[0].startswith("ÉMILE") and blocks[0].endswith("perfectly ordinary one."),
+          "req3: first paragraph split by ink")
+
+
+def check_req4(doc):
+    blocks = texts(doc["pages"][0])
+    check(len(blocks) == 3, f"req4: expected 3 paragraphs, got {len(blocks)}")
+    if len(blocks) == 3:
+        check("\n" not in blocks[0], "req4: prose with a bad box lost its page measure (kept line breaks)")
+        check("every glyph box reversed" in blocks[0], "req4: reversed-box line lost")
+        check(blocks[1] == "\n".join(m.VERSE), "req4: verse line breaks not kept")
+        check(blocks[2] == m.PROSE[3], "req4: last paragraph wrong")
+
+
+def check_req5(doc):
+    page1, page2 = doc["pages"][0], doc["pages"][1]
+    blocks = texts(page1)
+    left = " ".join(textwrap.wrap(m.PROSE[0], 40)).split()
+    right = " ".join(textwrap.wrap(m.PROSE[1], 40)).split()
+    check(len(blocks) == 2, f"req5: expected 2 column blocks, got {len(blocks)}")
+    if len(blocks) == 2:
+        check(blocks[0].split() == left, "req5: left column glued or reordered")
+        check(blocks[1].split() == right, "req5: right column glued or reordered")
+    blocks = texts(page2)
+    check(len(blocks) == 3, f"req5: page 2 expected 3 blocks, got {len(blocks)}")
+    if len(blocks) == 3:
+        check(blocks[0].startswith("A note set in the footer"), "req5: footer drawn first was moved")
+        check("note mark1 after the word" in blocks[1], "req5: superscript note mark left its line")
+        check(blocks[2] == m.PROSE[3], "req5: tightly set paragraph wrong")
+
+
+def check_drawn_rule(doc):
+    blocks = texts(doc["pages"][0])
+    check(blocks.count(MARKER) == 1 and len(blocks) > 1 and blocks[1] == MARKER,
+          f"rule: expected one scene break after the first paragraph, got {blocks}")
+
+
+def check_gap(doc):
+    blocks = texts(doc["pages"][0])
+    check(blocks.count(MARKER) == 1 and len(blocks) > 3 and blocks[3] == MARKER,
+          "gap: expected one scene break in the large gap")
+
+
+def check_edge_blank(doc):
+    page1, page2 = texts(doc["pages"][0]), texts(doc["pages"][1])
+    check(page1 and page1[-1] == MARKER and page1.count(MARKER) == 1, "edge blank: no scene break at page bottom")
+    check(MARKER not in page2, "edge blank: stray scene break on page 2")
+
+
+def check_margin_numbers(doc):
+    for page in doc["pages"]:
+        blocks = texts(page)
+        check(not any(b.strip("- ") in ("11", "12") for b in blocks), "margins: page number kept")
+        check("1952" in blocks, "margins: number in the body dropped")
+
+
+def check_verse(doc):
+    blocks = texts(doc["pages"][0])
+    check(len(blocks) == 2 and blocks[0] == "\n".join(m.VERSE), "verse: line breaks not kept")
+    check(len(blocks) == 2 and "some- thing" in blocks[1] and "\n" not in blocks[1],
+          "hyphen: hyphenated line end not joined")
+
+
+def check_styles(doc):
+    blocks = doc["pages"][0]["blocks"]
+    check(len(blocks) == 3, "styles: expected 3 paragraphs")
+    if len(blocks) == 3:
+        check(blocks[0]["italic"] == ["whispered", "both"] and blocks[0]["bold"] == ["shouted", "both"],
+              "styles: font styles lost")
+        check(blocks[1]["bold"] == ["drawn bold"] and blocks[1]["italic"] == ["slanted words"],
+              "styles: faked styles lost")
+        check(blocks[2]["italic"] == ["the tide came in over the slipway"], "styles: run across line join lost")
+
+
+def check_heading(doc):
+    blocks = doc["pages"][0]["blocks"]
+    check(len(blocks) == 5, "heading: expected 5 blocks")
+    if len(blocks) == 5:
+        check(blocks[0]["centered"] and blocks[0]["larger"] and blocks[0]["bold"] == ["Chapter Two"],
+              "heading: chapter heading flags")
+        check(blocks[1]["centered"] and blocks[1]["larger"], "heading: subtitle flags")
+        check(not any(b["larger"] or b["centered"] for b in blocks[2:]), "heading: body flagged")
+
+
+def check_rotated(doc):
+    pages = doc["pages"]
+    check(len(pages) == 2 and texts(pages[0]) == m.PROSE[0:2], "rotation: landscape page wrong")
+    check(len(pages) == 2 and texts(pages[1]) == m.PROSE[2:4], "crop box: page wrong")
+
+
+def check_bad_page(doc):
+    pages = doc["pages"]
+    check(len(pages) == 4, "bad page: page count")
+    if len(pages) == 4:
+        check(texts(pages[0]) == m.PROSE[0:1], "bad page: page 1")
+        check(texts(pages[1]) == [], "bad page: page 2 not empty")
+        check(m.PROSE[1] in texts(pages[2]), "bad page: page 3")
+        check(texts(pages[3]) == m.PROSE[2:3], "bad page: page 4")
+
+
+CHECKS = {
+    "req1_paragraph_lines_one_block": check_req1,
+    "req2_no_letters_lost": check_req2,
+    "req3_baselines_not_ink": check_req3,
+    "req4_bad_box": check_req4,
+    "req5_reading_order": check_req5,
+    "drawn_rule_scene_break": check_drawn_rule,
+    "gap_scene_break": check_gap,
+    "edge_blank_scene_break": check_edge_blank,
+    "margin_page_numbers": check_margin_numbers,
+    "verse_and_hyphen": check_verse,
+    "styled_runs": check_styles,
+    "centered_heading": check_heading,
+    "rotated_and_cropped": check_rotated,
+    "bad_page": check_bad_page,
+}
+
+
+def main():
+    tool, build = sys.argv[1], sys.argv[2]
+    update = "--update" in sys.argv[3:]
+    pdf_dir = os.path.join(build, "pdfs")
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "make_test_pdfs.py"), pdf_dir], check=True)
+    expected_dir = os.path.join(HERE, "expected")
+    os.makedirs(expected_dir, exist_ok=True)
+    outputs = {name: dump(tool, "paragraphs", os.path.join(pdf_dir, name + ".pdf")) for name in m.CASES}
+    outputs["req1_paragraph_lines_one_block.lines"] = dump(
+        tool, "lines", os.path.join(pdf_dir, "req1_paragraph_lines_one_block.pdf"))
+    for name, doc in outputs.items():
+        path = os.path.join(expected_dir, name + ".json")
+        if update:
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(doc, handle, indent=1, ensure_ascii=False)
+                handle.write("\n")
+        else:
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    check(json.load(handle) == doc, f"{name}: output differs from expected/{name}.json")
+            except FileNotFoundError:
+                check(False, f"{name}: expected/{name}.json missing (run with --update)")
+    for name, check_case in CHECKS.items():
+        check_case(outputs[name])
+    check_req1_lines(outputs["req1_paragraph_lines_one_block.lines"])
+    check(dump(tool, "paragraphs", os.path.join(pdf_dir, "no_such_file.pdf")) == {"error": 1}, "missing file error")
+    check(dump(tool, "paragraphs", os.path.join(pdf_dir, "not_a_pdf.pdf")) == {"error": 2}, "not-a-PDF error")
+    for failure in failures:
+        print("FAIL", failure)
+    print(f"{len(CHECKS) + 3} cases, {len(failures)} failures")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

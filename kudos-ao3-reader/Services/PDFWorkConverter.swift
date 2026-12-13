@@ -54,7 +54,7 @@ nonisolated enum PDFWorkConverter {
         // through paragraph reflow, which merges this page's short ragged label lines
         // into one blob — and the parser then read `Storylink:` as part of `Story:`'s
         // value and produced junk like a rating of "MStatus: Complete".
-        let rawFirstPage = KudosMuPDF.linesPerPage(forPDFAtPath: url.path)?.first
+        let rawFirstPage = KudosPDFText.linesPerPage(forPDFAtPath: url.path)?.first
             ?? lines(of: document.page(at: 0)?.string ?? "")
         let front = CalibreMetadataPage.parse(lines: rawFirstPage)
 
@@ -115,25 +115,23 @@ nonisolated enum PDFWorkConverter {
     /// printed line is whatever shares a baseline.
     /// Paragraph blocks per page, ready to become `<p>` elements.
     ///
-    /// MuPDF's structured text does the layout analysis: one *block* is one paragraph,
-    /// and its lines are wrapped display lines. This replaced ~250 lines of geometry
-    /// heuristics built on `PDFPage.string` + `characterBounds`, which is a text API
-    /// rather than a layout one — it guarantees no reading order and returns
-    /// unusable glyph boxes often enough to have produced five separate defects,
-    /// the last of which silently moved prose into the wrong paragraph.
-    ///
-    /// Verified on a 171-page reference PDF: 493,826 non-whitespace characters,
-    /// matching PDFKit's count for every single character (4,395 commas either way),
-    /// but correctly ordered and grouped. See docs/PDF_ENGINE_MUPDF.md.
+    /// `KudosPDFText` does the layout analysis: PDFium reads characters in content-stream
+    /// order with their positions, and Kudos's own C code (KudosPDFLayout, KudosPDFParagraphs)
+    /// groups them into lines and blocks by baseline and font size; one *block* is one
+    /// paragraph, and its lines are wrapped display lines. `PDFPage.string` +
+    /// `characterBounds` is a text API rather than a layout one — it guarantees no reading
+    /// order and returns unusable glyph boxes often enough to have produced five separate
+    /// defects, the last of which silently moved prose into the wrong paragraph. Each of
+    /// those defects has a test PDF in Tests/pdf-layout.
     ///
     /// PDFKit is still used for two things it is good at: document attributes, and
     /// rasterizing pages for the OCR fallback.
     private static func pageBlocks(of document: PDFDocument, path: String) throws -> [[PDFStyledBlock]] {
-        guard let extracted = KudosMuPDF.styledParagraphsPerPage(forPDFAtPath: path), !extracted.isEmpty else {
-            // MuPDF could not open it at all. PDFKit already opened it (the caller
-            // checked), so the document exists but has no text MuPDF can reach —
+        guard let extracted = KudosPDFText.styledParagraphsPerPage(forPDFAtPath: path), !extracted.isEmpty else {
+            // PDFium could not open it at all. PDFKit already opened it (the caller
+            // checked), so the document exists but has no text PDFium can reach —
             // treat it as a scan and let OCR decide.
-            Log.library.notice("MuPDF returned no pages; falling back to OCR")
+            Log.library.notice("PDFium returned no pages; falling back to OCR")
             let recognized = try ocrPages(of: document)
             guard !recognized.isEmpty else {
                 throw ImportedDocumentConverter.ConversionError.pdfHasNoExtractableText
@@ -287,7 +285,7 @@ nonisolated enum PDFWorkConverter {
 
     /// Joins OCR'd lines into paragraphs.
     ///
-    /// Only the OCR path needs this now. MuPDF hands over real paragraph blocks, but
+    /// Only the OCR path needs this now. KudosPDFText hands over real paragraph blocks, but
     /// Vision returns bare lines with no block structure, so a width heuristic is
     /// still the best available signal *there*: recognized body lines fill the
     /// measure, and a noticeably shorter line ends its paragraph.
@@ -439,7 +437,7 @@ nonisolated enum PDFWorkConverter {
     }
 
     /// Converts literal newlines carried inside `<p>...</p>` blocks (verse/lyrics line
-    /// breaks preserved by `KudosMuPDF`) into XHTML `<br/>` elements while leaving the
+    /// breaks preserved by `KudosPDFText`) into XHTML `<br/>` elements while leaving the
     /// top-level newlines between block elements intact.
     static func replacingInternalNewlinesWithBreaks(_ xhtml: String) -> String {
         guard xhtml.contains("\n") else { return xhtml }

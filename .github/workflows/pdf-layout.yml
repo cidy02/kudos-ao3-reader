@@ -1,0 +1,29 @@
+name: PDF layout tests
+
+# Linux tests for the PDF text layer (kudos-ao3-reader/Reading/KudosPDFLayout.c, KudosPDFParagraphs.c) against
+# PDFium's prebuilt Linux library. See Tests/pdf-layout/Makefile.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    paths:
+      - 'kudos-ao3-reader/Reading/KudosPDFLayout.*'
+      - 'kudos-ao3-reader/Reading/KudosPDFParagraphs.*'
+      - 'Tests/pdf-layout/**'
+      - '.github/workflows/pdf-layout.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Run tests
+        run: make -C Tests/pdf-layout test
+      - name: LibreOffice check (when available)
+        run: make -C Tests/pdf-layout libreoffice

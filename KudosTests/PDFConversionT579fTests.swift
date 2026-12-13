@@ -290,7 +290,7 @@ struct PDFConversionT579fTests {
         )
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let pages = try #require(KudosMuPDF.paragraphsPerPage(forPDFAtPath: url.path))
+        let pages = try #require(KudosPDFText.paragraphsPerPage(forPDFAtPath: url.path))
         let page0 = try #require(pages.first)
         try #require(page0.count >= 4)
         #expect(page0[0] == "After the Rain")

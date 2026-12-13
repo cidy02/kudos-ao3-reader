@@ -1,0 +1,279 @@
+// Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
+//
+// Unit tests for KudosPDFLayout's line and block building and for KudosPDFParagraphs, run over pages built by hand
+// (no PDF involved), so each requirement can be pinned to exact character boxes.
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "KudosPDFLayout.h"
+#include "KudosPDFParagraphs.h"
+
+static int failures = 0;
+static int checks = 0;
+
+#define CHECK(condition, ...)                                   \
+    do {                                                        \
+        checks++;                                               \
+        if (!(condition)) {                                     \
+            failures++;                                         \
+            fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+            fprintf(stderr, __VA_ARGS__);                       \
+            fputc('\n', stderr);                                \
+        }                                                       \
+    } while (0)
+
+static KPLPage *new_page(void) {
+    KPLPage *page = calloc(1, sizeof(KPLPage));
+    if (page == NULL) {
+        abort();
+    }
+    page->pageBox.x1 = 612.0f;
+    page->pageBox.y1 = 792.0f;
+    return page;
+}
+
+/// Appends `word` one character at a time, each 0.5 em wide, starting at x with the given baseline. Returns the x
+/// after the last character.
+static float add_text(KPLPage *page, const char *word, float x, float baseline, float size, uint32_t flags) {
+    for (const char *cursor = word; *cursor != '\0'; cursor++) {
+        KPLChar ch;
+        memset(&ch, 0, sizeof(ch));
+        ch.code = (uint32_t)(unsigned char)*cursor;
+        ch.flags = flags;
+        ch.size = size;
+        ch.baseline = baseline;
+        ch.font = -1;
+        ch.box.x0 = x;
+        ch.box.x1 = x + size * 0.5f;
+        ch.box.y0 = baseline - size * 0.88f;
+        ch.box.y1 = baseline + size * 0.25f;
+        if (kpl_page_append_char(page, &ch) != KPL_OK) {
+            abort();
+        }
+        x += size * 0.5f;
+    }
+    return x;
+}
+
+static void add_char(KPLPage *page, uint32_t code, KPLRect box, float baseline, float size, uint32_t flags) {
+    KPLChar ch;
+    memset(&ch, 0, sizeof(ch));
+    ch.code = code;
+    ch.flags = flags;
+    ch.size = size;
+    ch.baseline = baseline;
+    ch.font = -1;
+    ch.box = box;
+    if (kpl_page_append_char(page, &ch) != KPL_OK) {
+        abort();
+    }
+}
+
+/// Text of line `index` as ASCII (non-ASCII as '?').
+static void line_text(const KPLPage *page, size_t index, char *out, size_t capacity) {
+    const KPLLine *line = &page->lines[index];
+    size_t length = 0;
+    for (size_t c = 0; c < line->charCount && length + 1 < capacity; c++) {
+        uint32_t code = page->chars[line->firstChar + c].code;
+        out[length++] = code < 0x80 ? (char)code : '?';
+    }
+    out[length] = '\0';
+}
+
+/// A long prose line of about 460 pt (92 characters at 10 pt advance... 0.5 em of 12 pt = 6 pt each, 77 chars).
+static const char *const kProse[] = {
+    "the boats came in late that evening and the harbour master counted them twice to be sure",
+    "of the number, because the fog had rolled over the breakwater and the far lamps were dim",
+    "and nobody could see past the second buoy, which bobbed and rang and would not be quiet",
+    "while the gulls sat in rows along the railing and watched the water with a great patience",
+};
+
+static void test_bad_box_keeps_line_and_measure(void) {
+    // Requirement 4: one character whose box has right < left must not wreck the page.
+    KPLPage *page = new_page();
+    float baseline = 100.0f;
+    for (int line = 0; line < 4; line++) {
+        float x = add_text(page, kProse[line], 72.0f, baseline, 12.0f, 0);
+        if (line == 1) {
+            KPLRect bad = { x + 3000.0f, baseline - 10.0f, x - 2000.0f, baseline + 3.0f };
+            add_char(page, 'Q', bad, baseline, 12.0f, 0);
+        }
+        baseline += 14.0f;
+    }
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    CHECK(page->lineCount == 4, "expected 4 lines, got %zu", page->lineCount);
+    CHECK(page->blockCount == 1, "expected 1 block, got %zu", page->blockCount);
+    if (page->lineCount == 4) {
+        const KPLLine *line = &page->lines[1];
+        CHECK(line->charCount == strlen(kProse[1]) + 1, "the bad character was dropped");
+        CHECK(line->box.x1 - line->box.x0 < 612.0f, "the bad box stretched the line to %.1f",
+              (double)(line->box.x1 - line->box.x0));
+        const KPLChar *bad = &page->chars[line->firstChar + line->charCount - 1];
+        CHECK(bad->box.x1 >= bad->box.x0, "the bad box was not repaired");
+    }
+    kpl_page_free(page);
+}
+
+static void test_zero_size_boxes_count(void) {
+    // Requirement 2: glyphs whose boxes have no size still belong to their line.
+    KPLPage *page = new_page();
+    add_text(page, kProse[0], 72.0f, 100.0f, 12.0f, 0);
+    float x = 72.0f;
+    for (const char *cursor = "zero sized"; *cursor != '\0'; cursor++) {
+        KPLRect empty = { x, 114.0f, x, 114.0f };
+        add_char(page, (uint32_t)(unsigned char)*cursor, empty, 114.0f, 12.0f, 0);
+        x += 6.0f;
+    }
+    add_text(page, kProse[2], 72.0f, 128.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    char text[256];
+    CHECK(page->lineCount == 3, "expected 3 lines, got %zu", page->lineCount);
+    CHECK(page->blockCount == 1, "expected 1 block, got %zu", page->blockCount);
+    if (page->lineCount == 3) {
+        line_text(page, 1, text, sizeof(text));
+        CHECK(strcmp(text, "zero sized") == 0, "middle line was \"%s\"", text);
+    }
+    kpl_page_free(page);
+}
+
+static void test_close_baselines_not_glued(void) {
+    // Requirement 5: two text runs whose baselines are 2 pt apart but which the stream draws one after the other at
+    // the left margin are two lines, in stream order, never one.
+    KPLPage *page = new_page();
+    add_text(page, "first run of words at the margin", 72.0f, 100.0f, 12.0f, 0);
+    add_text(page, "second run drawn just below it", 72.0f, 102.0f, 12.0f, 0);
+    // A line drawn later but placed higher on the page stays after them.
+    add_text(page, "a line drawn last but placed at the top", 72.0f, 40.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    CHECK(page->lineCount == 3, "expected 3 lines, got %zu", page->lineCount);
+    char text[256];
+    if (page->lineCount == 3) {
+        line_text(page, 0, text, sizeof(text));
+        CHECK(strncmp(text, "first", 5) == 0, "line 0 was \"%s\"", text);
+        line_text(page, 1, text, sizeof(text));
+        CHECK(strncmp(text, "second", 6) == 0, "line 1 was \"%s\"", text);
+        line_text(page, 2, text, sizeof(text));
+        CHECK(strncmp(text, "a line drawn last", 17) == 0, "line 2 was \"%s\"", text);
+    }
+    kpl_page_free(page);
+}
+
+static void test_superscript_stays_in_line(void) {
+    KPLPage *page = new_page();
+    float x = add_text(page, "a word with a note", 72.0f, 100.0f, 12.0f, 0);
+    x = add_text(page, "2", x, 95.0f, 7.0f, 0);
+    add_text(page, " and more words after it", x, 100.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    CHECK(page->lineCount == 1, "expected 1 line, got %zu", page->lineCount);
+    if (page->lineCount >= 1) {
+        CHECK(fabsf(page->lines[0].baseline - 100.0f) < 0.01f, "baseline moved to %.2f",
+              (double)page->lines[0].baseline);
+    }
+    kpl_page_free(page);
+}
+
+static void test_generated_space_is_a_hint(void) {
+    // Two words with a real gap but no space character: a space is inserted. A generated line break between two
+    // runs on the same baseline with no gap is ignored.
+    KPLPage *page = new_page();
+    float x = add_text(page, "left", 72.0f, 100.0f, 12.0f, 0);
+    x = add_text(page, "right", x + 5.0f, 100.0f, 12.0f, 0);
+    KPLRect none = { x, 100.0f, x, 100.0f };
+    add_char(page, '\r', none, 100.0f, 12.0f, KPL_CHAR_GENERATED);
+    add_char(page, '\n', none, 100.0f, 12.0f, KPL_CHAR_GENERATED);
+    add_text(page, "side", x, 100.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    CHECK(page->lineCount == 1, "expected 1 line, got %zu", page->lineCount);
+    char text[256];
+    if (page->lineCount == 1) {
+        line_text(page, 0, text, sizeof(text));
+        CHECK(strcmp(text, "left rightside") == 0, "line was \"%s\"", text);
+    }
+    kpl_page_free(page);
+}
+
+static void test_paragraph_boundaries_from_baselines(void) {
+    // Requirement 1 and 3: evenly spaced baselines are one block whatever the glyph boxes say; a larger baseline
+    // step starts a new block.
+    KPLPage *page = new_page();
+    float baseline = 100.0f;
+    for (int line = 0; line < 4; line++) {
+        float x = 72.0f;
+        for (const char *cursor = kProse[line]; *cursor != '\0'; cursor++) {
+            // Ink-like boxes that vary wildly from line to line.
+            float top = (line % 2) ? baseline - 4.0f : baseline - 16.0f;
+            float bottom = (line % 2) ? baseline + 6.0f : baseline;
+            KPLRect box = { x, top, x + 6.0f, bottom };
+            add_char(page, (uint32_t)(unsigned char)*cursor, box, baseline, 12.0f, 0);
+            x += 6.0f;
+        }
+        baseline += (line == 1) ? 28.0f : 14.0f;
+    }
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    CHECK(page->lineCount == 4, "expected 4 lines, got %zu", page->lineCount);
+    CHECK(page->blockCount == 2, "expected 2 blocks, got %zu", page->blockCount);
+    if (page->blockCount == 2) {
+        CHECK(page->blocks[0].lineCount == 2 && page->blocks[1].lineCount == 2, "blocks split %zu/%zu",
+              page->blocks[0].lineCount, page->blocks[1].lineCount);
+    }
+    kpl_page_free(page);
+}
+
+static void test_empty_page(void) {
+    KPLPage *page = new_page();
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    CHECK(page->lineCount == 0 && page->blockCount == 0, "empty page grew lines");
+    KPPBuilder *builder = kpp_builder_new();
+    CHECK(kpp_builder_add_page(builder, page) == KPL_OK, "add failed");
+    KPPDocument *document = kpp_builder_finish(builder);
+    CHECK(document != NULL && document->pageCount == 1 && document->pages[0].count == 0, "empty page gave blocks");
+    kpp_document_free(document);
+    kpl_page_free(page);
+}
+
+static void test_utf16_ranges_and_page_numbers(void) {
+    // Paragraph text is UTF-16, and style ranges count UTF-16 units: a character outside the BMP is two units.
+    KPLPage *page = new_page();
+    float x = add_text(page, "smile ", 72.0f, 100.0f, 12.0f, 0);
+    KPLRect box = { x, 90.0f, x + 12.0f, 103.0f };
+    add_char(page, 0x1F600, box, 100.0f, 12.0f, 0);
+    x += 12.0f;
+    x = add_text(page, " then ", x, 100.0f, 12.0f, 0);
+    add_text(page, "slanted", x, 100.0f, 12.0f, KPL_CHAR_ITALIC);
+    add_text(page, "37", 300.0f, 770.0f, 9.0f, 0);   // a page number in the bottom margin band
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    KPPBuilder *builder = kpp_builder_new();
+    CHECK(kpp_builder_add_page(builder, page) == KPL_OK, "add failed");
+    KPPDocument *document = kpp_builder_finish(builder);
+    CHECK(document != NULL && document->pageCount == 1, "no document");
+    if (document != NULL && document->pageCount == 1) {
+        const KPPPage *out = &document->pages[0];
+        CHECK(out->count == 1, "expected 1 paragraph (page number skipped), got %zu", out->count);
+        if (out->count >= 1) {
+            const KPPBlock *block = &out->blocks[0];
+            // "smile " (6) + surrogate pair (2) + " then " (6) + "slanted" (7) = 21 units
+            CHECK(block->length == 21, "length %zu", block->length);
+            CHECK(block->length >= 8 && block->text[6] == 0xD83D && block->text[7] == 0xDE00, "surrogates wrong");
+            CHECK(block->italicCount == 1 && block->italic[0].location == 14 && block->italic[0].length == 7,
+                  "italic range wrong");
+        }
+    }
+    kpp_document_free(document);
+    kpl_page_free(page);
+}
+
+int main(void) {
+    test_bad_box_keeps_line_and_measure();
+    test_zero_size_boxes_count();
+    test_close_baselines_not_glued();
+    test_superscript_stays_in_line();
+    test_generated_space_is_a_hint();
+    test_paragraph_boundaries_from_baselines();
+    test_empty_page();
+    test_utf16_ranges_and_page_numbers();
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

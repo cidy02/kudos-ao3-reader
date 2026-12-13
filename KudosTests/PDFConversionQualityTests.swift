@@ -396,7 +396,7 @@ struct PDFPageNumberLineTests {
         }
         context.closePDF()
 
-        let pages = try #require(KudosMuPDF.paragraphsPerPage(forPDFAtPath: url.path))
+        let pages = try #require(KudosPDFText.paragraphsPerPage(forPDFAtPath: url.path))
         let text = pages.flatMap { $0 }.joined(separator: "\n")
         #expect(text.contains("nobody spoke until the bridge."))
         #expect(!text.contains("bridge.\n1") && !text.contains("bridge.\n2"))
