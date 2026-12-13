@@ -1,0 +1,91 @@
+<!-- Chapter page a chaptered work show redirects to.
+     works_controller.rb:195-204 redirects unless view_full_work or the
+     signed-in full-work preference. chapters/show.html.erb:25-42 renders
+     the same navigation and meta. The landmark <p> and #chapters without
+     role="article" are this template (:26, :41), not works/show.
+     Work 900000002, the multi-chapter download's work. Chapter 1 of 2,
+     so the trusted menu renders Entire Work, Next Chapter, and the
+     chapter index before the download list
+     (_work_header_navigation.html.erb:15-41, then :110-116).
+     Previous Chapter is omitted: @previous_chapter is nil on chapter 1.
+     Chapter ids 900000021 and 900000022 are example integers, the same
+     kind of stand-in as updated_at=1724025600. Titles are the download's
+     "The First Night" and "Morning". abbreviated_display_title is
+     "N. Title" (chapter.rb:135-140) and is under 50 characters.
+     The index form's action is the current chapter: url_for at :31
+     recalls params[:id]. The option for that id is selected (:34).
+     The arrow in Next Chapter is the template's &#8594; (:24).
+     Guest. Author, bookmark and subscription branches are false.
+     Chrome omitted. otwarchive 212662125. -->
+<div class="work">
+  <p class="landmark"><a name="top">&nbsp;</a></p>
+  <h3 class="landmark heading">Actions</h3>
+  <ul class="work navigation actions">
+    <li class="chapter entire"><a href="/works/900000002?view_full_work=true">Entire Work</a></li>
+    <li class="chapter next"><a href="/works/900000002/chapters/900000022#workskin">Next Chapter &#8594;</a></li>
+    <li class="chapter"><noscript><a href="/works/900000002/navigate">Chapter Index</a></noscript><button class="hidden">Chapter Index</button>
+      <ul id="chapter_index" class="expandable secondary hidden">
+        <li>
+          <form action="/works/900000002/chapters/900000021" accept-charset="UTF-8" method="get">
+            <p>
+              <select name="selected_id" id="selected_id">
+                <option selected="selected" value="900000021">1. The First Night</option>
+                <option value="900000022">2. Morning</option>
+              </select>
+              <span class="submit actions"><input type="submit" name="commit" value="Go" data-disable-with="Go" /></span>
+            </p>
+          </form>
+        </li>
+        <li><a href="/works/900000002/navigate">Full-Page Index</a></li>
+      </ul>
+    </li>
+    <li class="comments" id="show_comments_link_top"><a href="#comments">Comments</a></li>
+    <li class="share hidden"><a class=" modal" title="Share Work" href="/works/900000002/share">Share</a></li>
+    <li class="download"><noscript><h4 class="heading">Download</h4></noscript><button class="hidden">Download</button>
+      <ul class="expandable secondary">
+        <li><a href="/downloads/900000002/Two_Nights.azw3?updated_at=1724025600">AZW3</a></li>
+        <li><a href="/downloads/900000002/Two_Nights.epub?updated_at=1724025600">EPUB</a></li>
+        <li><a href="/downloads/900000002/Two_Nights.mobi?updated_at=1724025600">MOBI</a></li>
+        <li><a href="/downloads/900000002/Two_Nights.pdf?updated_at=1724025600">PDF</a></li>
+        <li><a href="/downloads/900000002/Two_Nights.html?updated_at=1724025600">HTML</a></li>
+      </ul>
+    </li>
+  </ul>
+
+  <h3 class="landmark heading">Work Header</h3>
+  <div class="wrapper">
+    <dl class="work meta group">
+      <dt class="rating tags">Rating:</dt>
+      <dd class="rating tags"><ul class="commas"><li><a class="tag" href="/tags/Teen%20And%20Up%20Audiences/works">Teen And Up Audiences</a></li></ul></dd>
+      <dt class="warning tags">Archive Warnings:</dt>
+      <dd class="warning tags"><ul class="commas"><li><a class="tag" href="/tags/No%20Archive%20Warnings%20Apply/works">No Archive Warnings Apply</a></li><li><a class="tag" href="/tags/Graphic%20Depictions%20Of%20Violence/works">Graphic Depictions Of Violence</a></li></ul></dd>
+      <dt class="fandom tags">Fandom:</dt>
+      <dd class="fandom tags"><ul class="commas"><li><a class="tag" href="/tags/Original%20Work/works">Original Work</a></li></ul></dd>
+      <dt class="language">Language:</dt>
+      <dd class="language" lang="en">English</dd>
+      <dt class="stats">Stats:</dt>
+      <dd class="stats">
+        <dl class="stats">
+          <dt class="published">Published:</dt><dd class="published">2023-11-02</dd>
+          <dt class="status">Completed:</dt><dd class="status">2024-08-19</dd>
+          <dt class="words">Words:</dt><dd class="words">41</dd>
+          <dt class="chapters">Chapters:</dt><dd class="chapters">2/2</dd>
+          <dt class="hits">Hits:</dt><dd class="hits">0</dd>
+        </dl>
+      </dd>
+    </dl>
+  </div>
+
+  <div id="work-skin" class="wrapper">
+    <div id="workskin">
+      <div class="preface group">
+        <h2 class="title heading">Two Nights</h2>
+        <h3 class="byline heading"><a rel="author" href="/users/riley/pseuds/Riley">Riley (riley)</a></h3>
+      </div>
+      <div id="chapters">
+        <h3 class="landmark heading" id="work">Chapter 1</h3>
+        <div class="userstuff"><p>The first night the lamp stayed lit.</p></div>
+      </div>
+    </div>
+  </div>
+</div>
