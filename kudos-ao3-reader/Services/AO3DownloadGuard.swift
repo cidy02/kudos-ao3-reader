@@ -8,11 +8,13 @@ import Foundation
 /// bytes still have to be sanitised. Nothing here logs or stores a title,
 /// author, or fandom.
 ///
-/// HTML shape is the XHTML 1.0 Strict doctype, `id="preface"`, `id="afterword"`,
-/// and `</html>` (`barebones.html.erb`, download partials). `#chapters` is not
-/// enough: the work page has it (`works/show.html.erb:44`). The preface work
-/// link is `work_url` in `_download_preface.html.erb:4-9`. EPUB is
-/// `application/epub` (`mime_types.rb:5-6`), ZIP magic, then
+/// HTML shape is the XHTML 1.0 Strict doctype at the start of the document,
+/// `id="preface"`, `id="afterword"`, and a final `</html>` (`barebones.html.erb`,
+/// download partials). A container that merely contains those bytes is not a
+/// download. `#chapters` is not enough: the work page has it
+/// (`works/show.html.erb:44`). The work id is the `work_url` inside the preface's
+/// `p.message` (`_download_preface.html.erb:4-9`), not a link in the summary.
+/// EPUB is `application/epub` (`mime_types.rb:5-6`), ZIP magic on the body, then
 /// `EPUBDocument.inspectPackage` — the same call `ReadingQueueService.replaceEPUB`
 /// makes. The 64 MiB cap is HTML only.
 nonisolated enum AO3DownloadGuard {
@@ -130,12 +132,22 @@ nonisolated enum AO3DownloadGuard {
         return nil
     }
 
+    /// The route is exactly three non-empty segments. `url.path` drops a trailing
+    /// slash, and `split`'s default drops empty segments, so
+    /// `/downloads/<id>/<file>.html/` and `/downloads/<id>//<file>.html` look like
+    /// the route. The percent-encoded path keeps both. The extension is the final
+    /// dot-segment, exactly the lowercase format that was requested (`.HTML` is
+    /// not `html`). A `%2f` inside the file segment is a different path.
     private static func downloadUpdatedAt(url: URL, workID: Int, format: Format) -> Int64? {
-        let parts = url.path.split(separator: "/", omittingEmptySubsequences: true)
-        guard parts.count == 3, parts[0] == "downloads", parts[1] == String(workID) else { return nil }
-        let file = String(parts[2])
-        let ext = format.rawValue
-        guard file.lowercased().hasSuffix(".\(ext)"), file.count > ext.count + 1 else { return nil }
+        let encoded = url.path(percentEncoded: true)
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map(String.init)
+        // Four segments, the first empty because the path starts with `/`:
+        // "", "downloads", id, file. A trailing slash or a doubled slash adds
+        // another segment. `url.path` would hide both.
+        guard encoded.count == 4, encoded[0].isEmpty, encoded[1] == "downloads" else { return nil }
+        guard let id = encoded[2].removingPercentEncoding, id == String(workID) else { return nil }
+        guard downloadFileName(encoded[3], format: format) else { return nil }
         guard let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?
             .first(where: { $0.name == "updated_at" })?
@@ -147,18 +159,30 @@ nonisolated enum AO3DownloadGuard {
         return updated
     }
 
+    /// True when `encodedSegment` is `<title>.<ext>` for the requested format.
+    /// Decoding happens first so `%2f` cannot hide another path inside a name
+    /// that still ends in `.html`.
+    private static func downloadFileName(_ encodedSegment: String, format: Format) -> Bool {
+        guard let file = encodedSegment.removingPercentEncoding,
+              !file.contains("/"),
+              !file.contains("\0"),
+              let dot = file.lastIndex(of: "."),
+              dot != file.startIndex
+        else { return false }
+        return file[file.index(after: dot)...] == format.rawValue
+    }
+
     // MARK: - HTML
 
     private static func htmlFailure(body: Data, response: HTTPURLResponse, workID: Int) -> Failure? {
         if body.count > htmlByteCap { return .tooLarge }
         guard mediaType(of: response) == "text/html" else { return .contentType }
-        let markers = htmlDownloadMarkersHold(body)
         // A page that is not a download fails here only. The live maintenance
         // fixture has no `</html>`; nomaintenance.html has one. Neither is a
         // chopped download, and neither has this work's preface link.
-        if !markers { return .shape }
-        if markers && !htmlIsClosed(body) { return .truncated }
-        if markers && prefaceWorkID(in: body) != workID as Int? { return .prefaceMismatch }
+        if !htmlDownloadMarkersHold(body) { return .shape }
+        if !htmlIsClosed(body) { return .truncated }
+        if prefaceWorkID(in: body) != workID as Int? { return .prefaceMismatch }
         return nil
     }
 
@@ -178,42 +202,71 @@ nonisolated enum AO3DownloadGuard {
     private static let chaptersMarker = Data(#"id="chapters""#.utf8)
     private static let closingHTML = Data("</html>".utf8)
 
+    /// The doctype is the start of the document, not a byte string in the first
+    /// 512 bytes. A ZIP local header plus a download, or any other container,
+    /// fails here. Each marker is its own guard: a file missing only one of them
+    /// is not a download.
     private static func htmlDownloadMarkersHold(_ body: Data) -> Bool {
-        guard body.prefix(512).range(of: xhtmlStrictDoctype) != nil else { return false }
+        guard htmlStartsWithStrictDoctype(body) else { return false }
         guard body.range(of: prefaceMarker) != nil else { return false }
         guard body.range(of: afterwordMarker) != nil else { return false }
         return true
     }
 
-    private static func htmlIsClosed(_ body: Data) -> Bool {
-        body.range(of: closingHTML) != nil
+    private static func htmlStartsWithStrictDoctype(_ body: Data) -> Bool {
+        body.starts(with: xhtmlStrictDoctype)
     }
 
-    /// The first `href` inside `#preface` whose path is `/works/<id>` and
-    /// nothing after it except a query or fragment. The posted-on link is that
-    /// href (`_download_preface.html.erb:4-9`). The afterword's comments URL
-    /// is `/works/<id>/comments/new` and sits outside this region.
+    /// The document's last non-whitespace bytes. A `</html>` inside the chapter
+    /// does not close the file, and a file cut off after that string is truncated.
+    private static func htmlIsClosed(_ body: Data) -> Bool {
+        var end = body.endIndex
+        while end > body.startIndex {
+            let previous = body.index(before: end)
+            if isASCIISpace(body[previous]) {
+                end = previous
+                continue
+            }
+            break
+        }
+        guard body.distance(from: body.startIndex, to: end) >= closingHTML.count else { return false }
+        let start = body.index(end, offsetBy: -closingHTML.count)
+        return body[start..<end] == closingHTML
+    }
+
+    private static func isASCIISpace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+    }
+
+    /// The work id in the preface's posted-on paragraph
+    /// (`_download_preface.html.erb:4-9`, `<p class="message">`). The summary
+    /// and the notes are later in `#preface` and may link to some other work.
+    /// A missing or non-work href here is not replaced by those links. The
+    /// afterword's comment link is another `p.message`, after `#chapters`.
     private static func prefaceWorkID(in body: Data) -> Int? {
-        guard let prefaceAt = body.range(of: prefaceMarker)?.upperBound else { return nil }
-        let end = prefaceRegionEnd(in: body, from: prefaceAt)
+        let message = Data(#"<p class="message">"#.utf8)
+        guard let open = body.range(of: message) else { return nil }
+        if let chapters = body.range(of: chaptersMarker), open.lowerBound >= chapters.lowerBound {
+            return nil
+        }
+        let paragraphClose = Data("</p>".utf8)
+        guard let close = body.range(of: paragraphClose, in: open.upperBound..<body.endIndex) else { return nil }
+        return firstWorkID(in: body, range: open.upperBound..<close.lowerBound)
+    }
+
+    private static func firstWorkID(in body: Data, range: Range<Data.Index>) -> Int? {
         let href = Data("href=\"".utf8)
         let quote = Data("\"".utf8)
-        var cursor = prefaceAt
-        while cursor < end, let found = body.range(of: href, in: cursor ..< end) {
+        var cursor = range.lowerBound
+        while cursor < range.upperBound, let found = body.range(of: href, in: cursor..<range.upperBound) {
             let valueStart = found.upperBound
-            guard let closing = body.range(of: quote, in: valueStart ..< end) else { return nil }
-            if let id = workID(inHref: body[valueStart ..< closing.lowerBound]) {
+            guard let closing = body.range(of: quote, in: valueStart..<range.upperBound) else { return nil }
+            if let id = workID(inHref: body[valueStart..<closing.lowerBound]) {
                 return id
             }
             cursor = closing.upperBound
         }
         return nil
-    }
-
-    private static func prefaceRegionEnd(in body: Data, from start: Data.Index) -> Data.Index {
-        let chapter = body.range(of: chaptersMarker, in: start ..< body.endIndex)?.lowerBound
-        let afterword = body.range(of: afterwordMarker, in: start ..< body.endIndex)?.lowerBound
-        return [chapter, afterword].compactMap { $0 }.min() ?? body.endIndex
     }
 
     private static func workID(inHref href: Data) -> Int? {
@@ -251,18 +304,13 @@ nonisolated enum AO3DownloadGuard {
 
     // MARK: - EPUB
 
+    private static let zipMagic = Data([0x50, 0x4B, 0x03, 0x04])
+
     private static func epubFailure(body: Data, response: HTTPURLResponse, tempFile: URL?) -> Failure? {
         guard mediaType(of: response) == "application/epub" else { return .contentType }
-        guard epubArmHolds(body: body, tempFile: tempFile) else { return .notEPUB }
+        guard body.starts(with: zipMagic) else { return .notEPUB }
+        guard let tempFile, (try? EPUBDocument.inspectPackage(ofEPUBAt: tempFile)) != nil else { return .notEPUB }
         return nil
-    }
-
-    /// ZIP local-header magic and a package `inspectPackage` will open.
-    /// One arm: HTML bytes labelled `application/epub` fail it.
-    private static func epubArmHolds(body: Data, tempFile: URL?) -> Bool {
-        let zipMagic = Data([0x50, 0x4B, 0x03, 0x04])
-        guard body.starts(with: zipMagic), let tempFile else { return false }
-        return (try? EPUBDocument.inspectPackage(ofEPUBAt: tempFile)) != nil
     }
 
     // MARK: - Rejection

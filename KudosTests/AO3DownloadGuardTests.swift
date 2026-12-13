@@ -71,6 +71,37 @@ struct AO3DownloadGuardTests {
         return out
     }
 
+    /// Replaces the only occurrence. A second copy means the edit hit the wrong one.
+    private func replacing(_ body: Data, _ target: String, with replacement: String) throws -> Data {
+        let needle = Data(target.utf8)
+        let range = try #require(body.range(of: needle))
+        try #require(body.range(of: needle, in: range.upperBound..<body.endIndex) == nil)
+        return try splice(body, range, replacement)
+    }
+
+    private func replacingFirst(_ body: Data, _ target: String, with replacement: String) throws -> Data {
+        let needle = Data(target.utf8)
+        let range = try #require(body.range(of: needle))
+        return try splice(body, range, replacement)
+    }
+
+    private func splice(_ body: Data, _ range: Range<Data.Index>, _ replacement: String) throws -> Data {
+        var out = Data()
+        out.reserveCapacity(body.count + replacement.utf8.count)
+        out.append(body[..<range.lowerBound])
+        out.append(Data(replacement.utf8))
+        out.append(body[range.upperBound...])
+        return out
+    }
+
+    private func withSummaryLink(_ body: Data, href: String) throws -> Data {
+        try replacing(
+            body,
+            "<blockquote class=\"userstuff\"><p>A lamp stays lit after the town goes dark.</p></blockquote>",
+            with: "<blockquote class=\"userstuff\"><p>See <a href=\"\(href)\">another work</a>.</p></blockquote>"
+        )
+    }
+
     private func expectKept(
         _ result: AO3DownloadGuard.Assessment,
         _ failure: AO3DownloadGuard.Failure,
@@ -136,6 +167,58 @@ struct AO3DownloadGuardTests {
         expectKept(result, .path)
     }
 
+    /// `downloadUpdatedAt`'s `id == String(workID)`. The body is work 900000001.
+    /// Deleting the id compare accepts this URL.
+    @Test func wrongWorkIDInTheDownloadPathIsRejected() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000003/Sodium_Lamp.html?updated_at=1712016000")
+    }
+
+    /// `downloadFileName`'s extension compare. Format is html. Deleting it accepts.
+    @Test func wrongExtensionInTheDownloadPathIsRejected() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.epub?updated_at=1712016000")
+    }
+
+    /// The `updated_at` query. Deleting that guard accepts the same path.
+    @Test func downloadPathWithoutUpdatedAtIsRejected() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html")
+    }
+
+    /// `encoded.count == 4`. `url.path` drops this slash and the old split accepts it.
+    @Test func trailingSlashIsNotTheDownloadRoute() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html/?updated_at=1712016000")
+    }
+
+    /// Empty segments stay. `split`'s default drops them and the route appears to match.
+    @Test func doubledSlashIsNotTheDownloadRoute() throws {
+        try expectPath("https://archiveofourown.org/downloads//900000001/Sodium_Lamp.html?updated_at=1712016000")
+        try expectPath("https://archiveofourown.org/downloads/900000001//Sodium_Lamp.html?updated_at=1712016000")
+    }
+
+    /// `encoded[1] == "downloads"`. Four segments, so the count check would pass.
+    @Test func pathOutsideDownloadsIsRejected() throws {
+        try expectPath("https://archiveofourown.org/not-a-download/900000001/Sodium_Lamp.html?updated_at=1712016000")
+    }
+
+    /// The extension is the lowercase format, not `hasSuffix` after case folding.
+    @Test func upperCaseExtensionIsNotTheDownloadRoute() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.HTML?updated_at=1712016000")
+    }
+
+    /// `downloadFileName` rejects a decoded `/`. The encoded segment still ends in `.html`.
+    @Test func encodedSlashIsNotTheDownloadRoute() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/foo%2f..%2fSodium_Lamp.html?updated_at=1712016000")
+    }
+
+    /// A null in the title still leaves the extension `html`.
+    @Test func nullInTheFileNameIsNotTheDownloadRoute() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodi%00um_Lamp.html?updated_at=1712016000")
+    }
+
+    /// `dot != file.startIndex`. The route's download title is missing.
+    @Test func emptyDownloadTitleIsNotTheDownloadRoute() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/.html?updated_at=1712016000")
+    }
+
     /// `mediaType` on the HTML arm.
     @Test func plainTextMIMEIsRejected() throws {
         let result = try assess(body: fixture("ao3_download_one_chapter"), mime: "text/plain")
@@ -149,6 +232,58 @@ struct AO3DownloadGuardTests {
         body.removeSubrange(closing)
         let result = try assess(body: body)
         expectKept(result, .truncated)
+    }
+
+    /// `htmlStartsWithStrictDoctype`. A short doctype is not the XHTML 1.0 Strict one.
+    /// Deleting that guard accepts the file: the ids, the close, and the preface link remain.
+    @Test func xhtmlStrictDoctypeIsRequired() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            #"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN""#,
+            with: "<!DOCTYPE html>"
+        )
+        expectKept(try assess(body: body), .shape)
+    }
+
+    /// The doctype has to be the start of the document. These four bytes keep it
+    /// inside the first 512, which a substring search accepts.
+    @Test func doctypeMustBeTheStartOfTheDocument() throws {
+        var body = Data([0x50, 0x4B, 0x03, 0x04])
+        body.append(try fixture("ao3_download_one_chapter"))
+        expectKept(try assess(body: body), .shape)
+    }
+
+    /// `htmlDownloadMarkersHold`'s `id="preface"` guard.
+    @Test func prefaceIdIsRequired() throws {
+        let body = try replacing(fixture("ao3_download_one_chapter"), #"id="preface""#, with: #"id="intro""#)
+        expectKept(try assess(body: body), .shape)
+    }
+
+    /// `htmlDownloadMarkersHold`'s `id="afterword"` guard.
+    @Test func afterwordIdIsRequired() throws {
+        let body = try replacing(fixture("ao3_download_one_chapter"), #"id="afterword""#, with: #"id="closing""#)
+        expectKept(try assess(body: body), .shape)
+    }
+
+    /// `htmlIsClosed` is the end of the document. The chapter contains `</html>`
+    /// and the real close is gone. A substring search accepts this.
+    @Test func closingTagInsideTheChapterDoesNotFinishACutOffFile() throws {
+        var body = try fixture("ao3_download_one_chapter")
+        let spot = try #require(body.range(of: Data("twelve boats".utf8)))
+        body.insert(contentsOf: Data("</html>".utf8), at: spot.lowerBound)
+        let closing = try #require(body.range(of: Data("</html>".utf8), options: .backwards))
+        body.removeSubrange(closing)
+        expectKept(try assess(body: body), .truncated)
+    }
+
+    /// The same end check. A chapter may quote `</html>` when the document still ends with it.
+    @Test func chapterThatQuotesClosingHTMLStillPasses() throws {
+        var body = try fixture("ao3_download_one_chapter")
+        let spot = try #require(body.range(of: Data("twelve boats".utf8)))
+        body.insert(contentsOf: Data("</html>".utf8), at: spot.lowerBound)
+        let result = try assess(body: body)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
     }
 
     /// `prefaceWorkID` compared with the requested id. The file is work
@@ -182,6 +317,65 @@ struct AO3DownloadGuardTests {
         #expect(after == keptDate)
     }
 
+    private func expectPath(_ url: String) throws {
+        let result = try assess(body: fixture("ao3_download_one_chapter"), url: url)
+        expectKept(result, .path)
+    }
+
+    /// `prefaceWorkID` reads only the posted-on `<p class="message">`
+    /// (`_download_preface.html.erb:4-9`). The summary link is the requested id.
+    /// An invalid href, and a missing anchor, both stay `.prefaceMismatch`.
+    @Test func summaryLinkDoesNotReplaceThePrefaceWorkLink() throws {
+        let original = try fixture("ao3_download_one_chapter")
+        let summary = "https://archiveofourown.org/works/900000001"
+        let invalidHref = try withSummaryLink(
+            replacing(
+                original,
+                "href=\"https://archiveofourown.org/works/900000001\"",
+                with: "href=\"https://archiveofourown.org/works/900000001/chapters/1\""
+            ),
+            href: summary
+        )
+        let missingAnchor = try withSummaryLink(
+            replacing(
+                original,
+                "<a href=\"https://archiveofourown.org/works/900000001\">https://archiveofourown.org/works/900000001</a>",
+                with: "https://archiveofourown.org/works/900000001"
+            ),
+            href: summary
+        )
+        expectKept(try assess(body: invalidHref), .prefaceMismatch)
+        expectKept(try assess(body: missingAnchor), .prefaceMismatch)
+    }
+
+    /// The same paragraph bound. A summary may link to a different work.
+    /// Taking the last `/works/<id>` in `#preface` would reject this file.
+    @Test func summaryLinkToAnotherWorkStillPasses() throws {
+        let body = try withSummaryLink(
+            fixture("ao3_download_one_chapter"),
+            href: "https://archiveofourown.org/works/900000003"
+        )
+        let result = try assess(body: body)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
+    }
+
+    /// `prefaceWorkID`'s `#chapters` bound. The preface paragraph is renamed, and
+    /// the first `<p class="message">` is after `id="chapters"` with this work's URL.
+    @Test func messageAfterChaptersDoesNotSupplyTheWorkID() throws {
+        let renamed = try replacingFirst(
+            fixture("ao3_download_one_chapter"),
+            "<p class=\"message\">",
+            with: "<p class=\"posted\">"
+        )
+        let body = try replacing(
+            renamed,
+            "<div id=\"chapters\" class=\"userstuff\">",
+            with: "<div id=\"chapters\" class=\"userstuff\"><p class=\"message\"><a href=\"https://archiveofourown.org/works/900000001\">other</a></p>"
+        )
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
     // MARK: - Size
 
     /// `htmlFailure`'s `body.count > htmlByteCap` does not fire at equality.
@@ -203,7 +397,7 @@ struct AO3DownloadGuardTests {
 
     /// EPUB does not use the HTML cap. The payload is 65 MiB, under
     /// `MiniZip.Limits.epub` (200 MB per entry, 500 MB aggregate), and
-    /// `epubArmHolds` still has to accept it.
+    /// `epubFailure` still has to accept it: ZIP magic and `inspectPackage`.
     @Test func largeEPUBUnderPackageLimitsPasses() throws {
         var entries = HostileZipFixture.minimalValidEPUBEntries
         entries.append(HostileZipFixture.Entry(name: "OEBPS/pad.txt", payload: Data(count: 65 * 1024 * 1024)))
@@ -216,15 +410,15 @@ struct AO3DownloadGuardTests {
 
     // MARK: - EPUB arm
 
-    /// `epubFailure`'s content type `application/epub` and `epubArmHolds`
-    /// (ZIP magic `PK\x03\x04` plus `EPUBDocument.inspectPackage`).
+    /// `epubFailure`: content type `application/epub`, ZIP magic `PK\x03\x04`,
+    /// and `EPUBDocument.inspectPackage`.
     @Test func epubMagicAndPackagePass() throws {
         let result = try assessEPUB(HostileZipFixture.build(HostileZipFixture.minimalValidEPUBEntries))
         #expect(result.accepted)
         #expect(result.failure == nil)
     }
 
-    /// `epubArmHolds`. The content type is the EPUB type; the bytes are HTML.
+    /// `epubFailure`'s magic and package guards. The content type is the EPUB type; the bytes are HTML.
     @Test func htmlLabelledEPUBIsRejected() throws {
         let body = try fixture("ao3_download_one_chapter")
         let root = try temporaryDirectory()
@@ -246,6 +440,64 @@ struct AO3DownloadGuardTests {
         let body = HostileZipFixture.build(HostileZipFixture.minimalValidEPUBEntries)
         let result = try assess(body: body, mime: "text/html")
         expectKept(result, .shape)
+    }
+
+    /// `epubFailure`'s `body.starts(with: zipMagic)`. The file on disk is a real EPUB,
+    /// so deleting the magic compare accepts the body.
+    @Test func zipMagicIsRequiredOnTheBody() throws {
+        let epub = HostileZipFixture.build(HostileZipFixture.minimalValidEPUBEntries)
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let temp = root.appendingPathComponent("download.epub")
+        try epub.write(to: temp)
+        var body = epub
+        body[0] = 0
+        let result = try assess(
+            body: body,
+            url: Self.epubURL,
+            mime: "application/epub",
+            format: .epub,
+            tempFile: temp
+        )
+        expectKept(result, .notEPUB)
+    }
+
+    /// `EPUBDocument.inspectPackage`. The body is a ZIP, so deleting the magic
+    /// compare still rejects it. Deleting the package call accepts it.
+    @Test func packageInspectionIsRequired() throws {
+        let zip = HostileZipFixture.build([
+            HostileZipFixture.Entry(name: "readme.txt", payload: Data("hi".utf8))
+        ])
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let temp = root.appendingPathComponent("download.epub")
+        try zip.write(to: temp)
+        let result = try assess(
+            body: zip,
+            url: Self.epubURL,
+            mime: "application/epub",
+            format: .epub,
+            tempFile: temp
+        )
+        expectKept(result, .notEPUB)
+    }
+
+    /// `epubFailure`'s `mediaType == "application/epub"`. `application/epub+zip` is not it.
+    /// Deleting the compare accepts this package.
+    @Test func epubContentTypeMustBeApplicationEpub() throws {
+        let body = HostileZipFixture.build(HostileZipFixture.minimalValidEPUBEntries)
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let temp = root.appendingPathComponent("download.epub")
+        try body.write(to: temp)
+        let result = try assess(
+            body: body,
+            url: Self.epubURL,
+            mime: "application/epub+zip",
+            format: .epub,
+            tempFile: temp
+        )
+        expectKept(result, .contentType)
     }
 
     // MARK: - Maintenance
