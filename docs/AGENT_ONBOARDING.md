@@ -30,7 +30,7 @@ Native SwiftUI + SwiftData reader for Archive of Our Own (iOS/iPadOS/macOS, AGPL
 - `merge-test` = integration branch (linear chain of every feature since T-65). Features stack on the tip that `TASKS.md`'s newest rows name.
 - One focused branch per feature/fix pass; a `TASKS.md` row (T-xx) per branch with verification evidence; adversarial review before merge.
 - **UI approval gate** (TASKS.md, "UI Consistency & Density Audit"): UI changes need human screenshot review before merging to `main`. Do not merge to `main` yourself.
-- `kudos-ao3-reader-android` is a separate product line — never merge it.
+- **Android** (owner rule, 2026-12-13): Android code lives in `android/` on the iOS integration branch `claude/kudos-iphone-redesign-74f213`, on `claude/android-parity-<area>` branches cut from its tip. `kudos-ao3-reader-android` is a frozen record — never merge into it, rewrite or delete it. See AGENTS.md › Branches.
 
 ## Common pitfalls (each cost a real debugging session)
 

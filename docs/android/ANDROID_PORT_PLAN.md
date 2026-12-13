@@ -8,6 +8,18 @@
 
 ---
 
+## Branch Policy Update — 2026-12-13 (owner rule)
+
+**This replaces every statement in this plan that Android work happens on `kudos-ao3-reader-android`** (the revision note below, §28.0, Phase 0, §33.0, §33.3 and the Phase 0/1 prompts in the appendix, which are kept as history).
+
+- All Android code lives in **`android/` on the iOS integration branch `claude/kudos-iphone-redesign-74f213`**.
+- Cut each Android working branch from that branch's newest commit and name it `claude/android-parity-<area>`. Push only those branches.
+- Never push to `main`, `merge-test`, `claude/kudos-iphone-redesign-74f213` or `kudos-ao3-reader-android`; never force-push; never open or merge a pull request. The owner lands Android work after review.
+- `kudos-ao3-reader-android` is a frozen record: never merge into it, rewrite its history or delete it until the owner retires it. Its unique Android work was consolidated into `android/` on `claude/android-parity-consolidate` (2026-12-13).
+- The iOS app on the integration branch is the source of truth for Android parity, except where iOS has a clear bug (report it; don't copy it) or Android has a feature iOS lacks (keep it; list it for the owner).
+
+---
+
 ## Revision Notes — Claude Review Integration
 
 This revision incorporates the technical review notes from Claude and tightens the plan in the areas most likely to cause cross-platform drift.
@@ -2442,7 +2454,7 @@ Do not commit:
 
 Phase 1 must not start until Phase 0 records these repo-specific corrections in the repo docs/tasks:
 
-- Approved Android branch: `kudos-ao3-reader-android`.
+- Approved Android branch: ~~`kudos-ao3-reader-android`~~ — superseded 2026-12-13: `android/` on `claude/kudos-iphone-redesign-74f213` (see Branch Policy Update at the top).
 - Actual Apple source root: `kudos-ao3-reader/...`.
 - Current v1 backup facts and v2 additions.
 - Current Apple `WorkCollection` and `SavedSearch` field names.
@@ -2457,7 +2469,7 @@ Goal: prepare the repo for a safe Android port.
 Tasks:
 
 - Inspect branch strategy.
-- Create/use `kudos-ao3-reader-android`.
+- ~~Create/use `kudos-ao3-reader-android`.~~ Superseded 2026-12-13: work in `android/` on `claude/android-parity-<area>` branches cut from `claude/kudos-iphone-redesign-74f213`.
 - Update `TASKS.md`.
 - Add `docs/android/ANDROID_PORT_PLAN.md`.
 - Add contract doc skeletons.
@@ -3097,21 +3109,21 @@ This project is large enough that Claude and Codex can help, but only if they wo
 
 ### 33.0 Approved Android Branch Policy
 
-The human-approved Android port branch is:
+*(Rewritten 2026-12-13 by owner rule; the earlier policy named `kudos-ao3-reader-android`.)*
+
+Android code lives in:
 
 ```text
-kudos-ao3-reader-android
+android/  on  claude/kudos-iphone-redesign-74f213
 ```
-
-This overrides the generic `AGENTS.md` guidance that normal work happens on `main` for this specific Android effort. `main` remains the protected Apple/reference branch unless the human explicitly approves a merge.
 
 Rules:
 
-- Claude and Codex must perform Android-port work on `kudos-ao3-reader-android` or on short-lived branches/worktrees based from it.
-- No Android port implementation should be committed directly to `main`.
-- If an agent sees that it is on `main`, it must stop before editing and either switch to `kudos-ao3-reader-android` or ask the human.
+- Cut every Android working branch from the newest commit of `claude/kudos-iphone-redesign-74f213` and name it `claude/android-parity-<area>`. Push only those branches.
+- Never push to `main`, `merge-test`, `claude/kudos-iphone-redesign-74f213` or `kudos-ao3-reader-android`; never force-push; never open or merge a pull request. The owner lands the work after review.
+- `kudos-ao3-reader-android` is a frozen record: no merges into it, no history rewrites, no deletion until the owner retires it.
+- Don't touch iOS code (Swift, the Xcode project, `KudosShared`, `KudosTests`, `KudosWidgets`) from Android work; write up any iOS change parity needs for the owner instead.
 - Handoffs must include the branch name and base commit.
-- Merge back to `main` requires human review.
 
 ### 33.1 Collaboration Model
 
@@ -3145,13 +3157,15 @@ Only one AI should own a task at a time. The other AI can review, write tests, o
 
 ### 33.3 Branch and Worktree Rules
 
-Use the approved Android branch and short-lived task branches/worktrees to prevent accidental overwrite.
+Use short-lived task branches/worktrees to prevent accidental overwrite.
 
-Approved base branch:
+Approved base branch *(since 2026-12-13)*:
 
 ```text
-kudos-ao3-reader-android
+claude/kudos-iphone-redesign-74f213   (Android code in android/)
 ```
+
+Task branch naming for Android parity work: `claude/android-parity-<area>`. The older `ai/<agent>/…` names below are history.
 
 Optional short-lived task branch naming:
 

@@ -48,7 +48,15 @@ contribution is measured against.
 - **Feature work**: one focused branch per task, created from the current tip of the
   stack (check `TASKS.md`'s newest rows for the tip), with its own T-xx row,
   verification evidence, and an adversarial review before merging.
-- **`kudos-ao3-reader-android`** is a separate product line — never merge or delete it.
+- **Android** *(owner rule, 2026-12-13; replaces "Android work happens on `kudos-ao3-reader-android`")*:
+  all Android code lives in **`android/` on the iOS integration branch
+  `claude/kudos-iphone-redesign-74f213`**. Cut each Android working branch from that
+  branch's newest commit and name it `claude/android-parity-<area>`; never push to the
+  integration branch, `main`, `merge-test` or `kudos-ao3-reader-android` directly, and
+  never open or merge a pull request (the owner lands Android work after review).
+  **`kudos-ao3-reader-android`** is now a frozen record: never merge into it, rewrite
+  its history or delete it until the owner retires it. Its last unique Android work
+  (the Home resume cards) moved into `android/` on `claude/android-parity-consolidate`.
 
 **Reader (per-platform, one codebase):** `BookReaderView` routes **iOS → Readium**
 (`Features/ReaderReadium/`, the Readium Swift Toolkit) and **macOS → the legacy
