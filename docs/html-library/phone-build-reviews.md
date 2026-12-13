@@ -21,16 +21,25 @@ Every added test is unrun until a Mac runs the suite.
   `view_adult=true` on that chapter URL once), signed in when an account is signed
   in, reads the trusted `ul.work.navigation.actions` outside `#workskin`/`#chapters`,
   takes EPUB when listed, otherwise one paced HTML GET judged by `AO3DownloadGuard`.
-  When the EPUB download fails for any reason but a cancel, 429, maintenance or
-  403, and the menu also lists HTML, one HTML GET follows.
+  When AO3 answers the EPUB download with a 404 or another plain HTTP error, and
+  the menu also lists HTML, one HTML GET follows. Any other failure stops there.
 - Shared 429 hold in `AO3Client`: any 429, on a read or a write, holds every later
-  request on the client for `Retry-After` (300 s when absent, 3600 s at most). While
-  the hold runs, `withRetry` surfaces the 429 instead of sleeping it out.
+  request on the client for `Retry-After` (120 s when absent, zero, negative or not
+  a number, as DESIGN.md says; 3600 s at most). While the hold runs, `withRetry`
+  surfaces the 429 instead of sleeping it out, and the paced background loops
+  (rankings, queue sources, followed tags, update checks) check it after each sleep.
 - `AO3Client.workPageForDownload` and `AO3Client.downloadHTML`: both go through
   `pace()`, `withRetry` and `checkStatus`. A redirect followed inside one GET is
-  booked as a second request start, so the gap and the 40-per-60 s budget see it.
-- Bulk Download: anonymous, 2 s between works, stops on a 429, maintenance, 403,
-  5xx or the phone being offline; skips a work that is missing or has downloads off.
+  booked as a request start, so the gap and the 40-per-60 s budget see it. An
+  anonymous HTML download follows at most 3 redirects, each to https on the archive
+  host only (`AO3DownloadHopGuard`); a signed-in one keeps the cookie relay.
+- Bulk downloads (the library's Download Missing Copies, bulk Save, Want to Read
+  preservation): anonymous, 2 s between works, skip works that already have a
+  copy, stop on a cancel, 429, maintenance, 403, 5xx, a non-work page or the phone
+  being offline; skip a work that is missing or has downloads off. Availability
+  checks run anonymous too.
+- Download on one work keeps it Finished if it was, saves it to the library only
+  once the copy lands, and shows an alert when it fails.
 - `AO3HTMLLibraryStore` (T-677, minimal): `Works/<work uuid>.html`, installed by
   `AO3HTMLDownloadCommit`; reading place and text size in `UserDefaults`. No
   SwiftData schema change, so the build installs over a normal build and back.
@@ -44,14 +53,15 @@ Every added test is unrun until a Mac runs the suite.
   Reading History (`SavedWork.hasLocalCopy`).
 - The HTML reading place stays on this device. It never writes `lastReadDate` or
   `progressModifiedAt`, which sync uses to pick whose EPUB place wins. A work with
-  an HTML place shows in Reading Now (`hasStartedReading`), but opening it does not
-  move it to the front of Continue Reading. Clear Reading Positions clears it.
+  an HTML place shows in Reading Now (`hasStartedReading`). The place keeps its own
+  local read time, which orders the shelves on this device (`shelfLastReadDate`),
+  so reading an HTML copy moves it up Continue Reading here only. Clear Reading
+  Positions clears it.
 - `AO3HTMLLibraryGate.isEnabled = true` in this branch only.
 
 ## Not in this build
 
-- The download queue, Want to Read preservation, Keep Offline and series preserve
-  still use the EPUB path. Opening a work, or Download from a remote card, is what
+- The download queue, Keep Offline and series preserve still use the EPUB path. Opening a work, or Download from a remote card, is what
   saves its HTML copy.
 - Read Aloud and the EPUB chapter panel do not apply to an HTML copy.
 - No backup, Folder Sync or iCloud of the HTML copy or its reading place.
@@ -229,6 +239,77 @@ Four new reviewers, each fresh, none from rounds 1 or 2.
 `aRefusedEPUBFallsBackToTheListedHTMLOnce`, `aRateLimitedEPUBDoesNotTryHTML`,
 `bulkDownloadStopsOnAO3PushbackAndSkipsOneBadWork`,
 `aFollowedRedirectIsSeenByItsPathNotItsQuery`.
+
+## Round 4 (2026-12-13)
+
+Four new reviewers, each fresh, none from rounds 1 to 3.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| Phone journey | 0 | 4 |
+| Compile check | 0 | 1 (unsure) |
+| AO3 request accounting | 1 | 8 |
+| Hostile HTML files | 1 | 2 |
+
+### P0 and P1 findings and fixes
+
+1. Reader file (P0): the region scanner and SwiftSoup disagreed on where a tag
+   starts after `<` and a non-ASCII byte, and on where a doctype with a quoted `>`
+   ends, so a crafted file could make them split chapters differently. Fixed: such
+   a tag start refuses the file, and a doctype ends at its first `>`.
+2. Pacing (P0): Download Missing Copies, bulk Save and Want to Read preservation
+   still ran one paced request after another with no pause, signed in, and kept
+   going after AO3 pushed back. Fixed: one shared anonymous loop, 2 s apart, that
+   stops on pushback.
+3. Pacing: a redirect inside the anonymous HTML download, and the EPUB download's
+   redirect, were not booked. Fixed, and anonymous hops are capped at 3 on AO3 only.
+4. Pacing: a missing or bad `Retry-After` held 300 s, not DESIGN's 120 s, and zero
+   or negative held nothing. Fixed.
+5. Pacing: background loops kept starting requests during a 429 hold. Fixed.
+6. Pacing: an EPUB failure from a timeout or a 5xx still tried HTML. Fixed: only a
+   404 or plain HTTP error falls back.
+7. Pacing: the availability check and the queue's confirm step used the signed-in
+   session. Fixed: anonymous.
+8. Phone: Download marked a finished work unfinished and marked it saved before
+   any copy existed. Fixed.
+9. Phone: a failed Download from Work Detail or a Download button said nothing.
+   Fixed: Work Detail shows the error, the button an alert.
+10. Phone: reading an HTML copy never moved it up the shelves. Fixed with a local
+    read time.
+11. Phone: the scroll place lived in view state that a rebuild could reset.
+    Fixed: it lives in a small reference object.
+12. Compile (unsure): `writingToolsBehavior` is not on visionOS. Fixed: wrapped.
+13. Reader file: no cap on chapter children, so a file of bare tags could fill
+    memory. Fixed: 60,000 at most.
+14. Reader file: raw AO3 input kept a `kudos-missing-image` span, so an author
+    could pass prose off as an image placeholder. Fixed: only a stored copy keeps it.
+
+### P2 findings fixed
+
+- Two downloads of the same work finishing together failed with "file exists";
+  the second now replaces the first.
+- The sync migration counted an HTML place as an EPUB place; it no longer does.
+
+### P2 findings left
+
+- A Download button's alert may not show when the button sits inside a menu.
+- The work-page redirect is booked only after a GET that succeeds.
+- AO3's static maintenance page (a 503) is not recognised as maintenance.
+- The EPUB download uses the fixed `/downloads/<id>/work.epub` path with no hop cap.
+- The reading-progress label ignores the HTML place.
+- Download Missing Copies gives no summary when it stops.
+- A very long chapter is laid out on the main thread when it opens.
+- The whole file is buffered before the 64 MiB check.
+- Works nested deeper than 64 elements are refused.
+
+### Added and changed tests (unrun)
+
+Added `rawInputDropsAPlaceholderSpanAStoredCopyKeepsIt` and
+`aTagStartBeforeANonASCIIByteIsRefused`; `bulkDownloadContinues` tests now call
+`WorkDownload` and expect a non-work page to stop the run. Changed
+`scanReadsSurface429WithoutTheClientRetry` to use a fresh client per case, since a
+429 now holds the client, and the sanitiser idempotence checks to pass
+`storedCopy: true`.
 
 ## Mac needs
 
