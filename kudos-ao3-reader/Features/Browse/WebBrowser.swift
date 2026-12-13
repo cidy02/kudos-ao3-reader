@@ -406,11 +406,14 @@ final class BrowserModel: NSObject {
 
 // MARK: - Navigation & download handling
 
+// Every WebKit handler below is typed exactly as WebKit declares it (`WK_SWIFT_UI_ACTOR`,
+// i.e. `@MainActor @Sendable`). Under strict concurrency a plain closure type stops
+// witnessing the optional requirements, so they would silently never be called (T-659).
 extension BrowserModel: WKNavigationDelegate, WKDownloadDelegate {
     func webView(
         _: WKWebView,
         decidePolicyFor navigationResponse: WKNavigationResponse,
-        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
     ) {
         let response = navigationResponse.response
         let isEPUB = response.mimeType == "application/epub+zip"
@@ -425,7 +428,7 @@ extension BrowserModel: WKNavigationDelegate, WKDownloadDelegate {
     func webView(
         _: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
         decisionHandler(BrowserThemeStyle.decide(navigationAction))
     }
@@ -471,7 +474,7 @@ extension BrowserModel: WKNavigationDelegate, WKDownloadDelegate {
         _ download: WKDownload,
         decideDestinationUsing _: URLResponse,
         suggestedFilename: String,
-        completionHandler: @escaping (URL?) -> Void
+        completionHandler: @escaping @MainActor @Sendable (URL?) -> Void
     ) {
         let destination = Storage.tempDownloadURL(suggestedName: suggestedFilename)
         try? FileManager.default.removeItem(at: destination)

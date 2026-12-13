@@ -364,7 +364,7 @@ public final class SherpaKokoroTTSService: TTSService {
     /// A built ONNX session, handed back from `synthesisQueue`. The wrapper is only
     /// ever used by one request at a time (sherpa serialises generation on the
     /// same queue), as before.
-    private struct LoadedWrapper: @unchecked Sendable {
+    private nonisolated struct LoadedWrapper: @unchecked Sendable {
         let wrapper: SherpaOnnxOfflineTtsWrapper
         let usedProvider: KokoroExecutionProvider
     }
@@ -557,14 +557,14 @@ public final class SherpaKokoroTTSService: TTSService {
         #endif
     }
 
-    private struct GeneratedChunk: Sendable {
+    private nonisolated struct GeneratedChunk: Sendable {
         let samples: [Float]
         let energyEnvelope: [Double]
 
         static let empty = GeneratedChunk(samples: [], energyEnvelope: [])
     }
 
-    private struct SynthesisRequest: @unchecked Sendable {
+    private nonisolated struct SynthesisRequest: @unchecked Sendable {
         let tts: SherpaOnnxOfflineTtsWrapper
         let sid: Int
         let speed: Float

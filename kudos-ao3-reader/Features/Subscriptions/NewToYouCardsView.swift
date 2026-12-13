@@ -11,7 +11,8 @@ struct NewToYouCardsView: View {
     /// Not for me. Throw to leave the card in the deck.
     var onDismiss: (NewToYouCard) throws -> Void = { _ in }
     /// Save. Throw — including `AO3Error.maintenance` — to leave the card in the deck.
-    var onSave: (NewToYouCard) async throws -> Void = { _ in }
+    // Isolation spelled out: see `UpdateSourcesView.onConnectMail` (T-659).
+    var onSave: nonisolated(nonsending) (NewToYouCard) async throws -> Void = { _ in }
     var onFinished: () -> Void = {}
     /// A parent with more specific source state can supply its own honest empty view.
     var showsEmptyState = true

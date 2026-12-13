@@ -81,7 +81,7 @@ struct ReaderPageBoxGeometry: Equatable {
     /// vertical-bar column (`8 + 64 + 12`, `Duo-Open-Reader`). The system's own
     /// inset there comes and goes with the status bar, so the page holds this
     /// instead and showing the controls never reflows the text (T-562a).
-    static let verticalBarReserve: CGFloat = 84
+    nonisolated static let verticalBarReserve: CGFloat = 84
 
     /// Fallback top status-bar clearance for `.foldTopBar` (Duo upright) when
     /// rotated there with bars hidden before its status bar has ever shown.
