@@ -1,0 +1,218 @@
+// Kudos original code, written from a behaviour specification (clean-room). Contains no otwarchive code.
+// Adding paragraphs to user HTML the way AO3 stores it (spec section B). Works on the small DOM of dom.ts.
+import { Kind, N } from './dom.ts';
+import { childrenToHtml, parseIn } from './html5.ts';
+import { lstrip, rstrip } from './ruby.ts';
+
+/** Elements that are dropped together with everything inside them. */
+export const REMOVE_CONTENTS = ['iframe', 'math', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'style', 'svg', 'xmp'];
+
+const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+
+/** Rule 1: left exactly as they are, inside and out. */
+const UNTOUCHED = new Set([
+  'a', 'abbr', 'acronym', 'address', 'audio', 'dl', 'embed', 'figure', ...HEADINGS, 'hr', 'img', 'ol', 'object', 'p', 'pre',
+  'source', 'summary', 'table', 'track', 'video', 'ul', 'button', 'input', 'label', 'map', 'select', 'textarea', ...REMOVE_CONTENTS,
+]);
+
+/** Rule 2: text next to these (as sibling or parent) loses its ASCII whitespace on that side. */
+const TRIM_NEXT_TO = new Set([
+  'audio', 'blockquote', 'br', 'center', 'details', 'dl', 'div', 'figure', 'figcaption', ...HEADINGS, 'hr', 'ol', 'p', 'pre',
+  'source', 'summary', 'table', 'track', 'ul', 'video', 'fieldset', 'form', ...REMOVE_CONTENTS,
+]);
+
+/** Rule 5: what a paragraph is made of. */
+const INLINE = new Set([
+  'a', 'abbr', 'acronym', 'b', 'big', 'br', 'cite', 'code', 'del', 'dfn', 'em', 'i', 'img', 'ins', 'kbd', 'q', 'rp', 'rt', 'ruby',
+  's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'tt', 'u', 'var', 'button', 'input', 'label', 'map', 'select', 'textarea',
+]);
+
+/** Elements whose text the HTML parser keeps as text (a boundary marker written there stays literal text). */
+const TEXT_ONLY = new Set(['title']);
+
+/** The marker element for a paragraph boundary. A `long` attribute marks the kind with an empty paragraph. */
+const MARK = 'split';
+
+/** Whitespace that goes with a newline. A no-break space is not part of it (the goldens keep it as text). */
+const NEWLINE_GROUP = new RegExp('[\\t-\\r \\u0085\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+', 'g');
+
+export type ParagraphResult = { html: string; changes: number };
+
+const isEl = (n: N | null, set: Set<string>): boolean => !!n && n.kind === Kind.Element && set.has(n.name);
+const isMark = (n: N): boolean => n.kind === Kind.Element && n.name === MARK;
+
+function marker(long: boolean): N {
+  const m = N.element(MARK);
+  if (long) m.attrs.push({ name: 'long', value: '' });
+  return m;
+}
+
+class Paragrapher {
+  changes = 0;
+
+  /** Rules 2, 3 and 4 on the children of `parent`, then on every element below that is not left alone. */
+  normalize(parent: N): void {
+    // Rule 2: trim text next to block-like elements. Uses the neighbours as they were before any trimming.
+    const texts = parent.children().filter((c) => c.kind === Kind.Text);
+    const parentTrims = isEl(parent, TRIM_NEXT_TO);
+    for (const t of texts) {
+      const before = t.text;
+      let s = before;
+      if (t.prev ? isEl(t.prev, TRIM_NEXT_TO) : parentTrims) s = lstrip(s);
+      if (t.next ? isEl(t.next, TRIM_NEXT_TO) : parentTrims) s = rstrip(s);
+      if (s !== before) {
+        this.changes++;
+        if (s === '') t.unlink(); else t.text = s;
+      }
+    }
+    // Rule 3: newlines in text.
+    for (const t of parent.children()) if (t.kind === Kind.Text) this.newlines(t);
+    // Rule 4: runs of adjacent <br>.
+    for (let c = parent.first; c; c = c.next) {
+      if (!isBr(c)) continue;
+      let end = c;
+      let count = 1;
+      while (end.next && isBr(end.next)) { end = end.next; count++; }
+      if (count >= 2) {
+        const m = marker(count >= 3);
+        c.insertBefore(m);
+        for (let x: N | null = c, stop = end.next; x && x !== stop;) { const nx: N | null = x.next; x.unlink(); x = nx; }
+        this.changes++;
+        c = m;
+      } else c = end;
+    }
+    for (const c of parent.children()) {
+      if (c.kind === Kind.Element && !UNTOUCHED.has(c.name) && !generated.has(c)) this.normalize(c);
+    }
+  }
+
+  /** Replaces one text node by text, line breaks and boundary markers. */
+  private newlines(t: N): void {
+    const s = t.text;
+    if (!s.includes('\n')) return;
+    const parts: (string | 'br' | 'short' | 'long')[] = [];
+    let last = 0;
+    let changed = false;
+    for (const m of s.matchAll(NEWLINE_GROUP)) {
+      const nl = countNewlines(m[0]);
+      if (nl === 0) continue;
+      parts.push(s.slice(last, m.index));
+      parts.push(nl === 1 ? 'br' : nl === 2 ? 'short' : 'long');
+      last = m.index + m[0].length;
+      changed = true;
+      this.changes++;
+    }
+    if (!changed) return;
+    parts.push(s.slice(last));
+    const parent = t.parent!;
+    if (isEl(parent, TEXT_ONLY)) {
+      // The parser would read the markers back as text here.
+      t.text = parts.map((p) => (p === 'br' ? '<br>\n' : p === 'short' ? `<${MARK}>` : p === 'long' ? `<${MARK} long>` : p)).join('');
+      return;
+    }
+    const nodes: N[] = [];
+    for (const p of parts) {
+      if (p === 'br') { nodes.push(N.element('br'), N.text('\n')); }
+      else if (p === 'short' || p === 'long') { const m = marker(p === 'long'); generated.add(m); nodes.push(m); }
+      else if (p !== '') nodes.push(N.text(p));
+    }
+    for (const n of nodes) t.insertBefore(n);
+    t.unlink();
+  }
+
+  /** Rules 5 and 8 on the children of a container, then inside non-inline children. */
+  wrap(container: N): void {
+    let c = container.first;
+    while (c) {
+      const next: N | null = c.next;
+      if (c.kind === Kind.Element && c.name === 'p' && !c.first) { c.unlink(); this.changes++; c = next; continue; }
+      if (isInline(c)) {
+        const p = N.element('p');
+        c.insertBefore(p);
+        let x: N | null = c;
+        while (x && isInline(x)) { const nx: N | null = x.next; p.appendChild(x); x = nx; }
+        this.changes++;
+        c = x;
+        continue;
+      }
+      if (c.kind === Kind.Element && !UNTOUCHED.has(c.name) && !isMark(c)) this.wrap(c);
+      c = next;
+    }
+  }
+
+  /** Rule 7: every boundary marker splits the paragraph around it, then becomes newlines. */
+  boundaries(root: N): void {
+    for (const m of root.descendants(isMark)) {
+      if (!isUnder(m, root)) continue; // inside a marker already replaced
+      // The paragraph that is split is the outermost one around the marker.
+      let p: N | null = null;
+      for (let x = m.parent; x && x !== root; x = x.parent) if (x.kind === Kind.Element && x.name === 'p') p = x;
+      if (p) splitUpTo(m, p);
+      const long = m.hasAttr('long');
+      m.insertBefore(N.text('\n'));
+      if (long) {
+        const e = N.element('p');
+        e.appendChild(N.text('\u00a0'));
+        m.insertBefore(e);
+        m.insertBefore(N.text('\n'));
+      }
+      m.unlink();
+    }
+  }
+}
+
+const generated = new WeakSet<N>();
+
+const isBr = (n: N): boolean => n.kind === Kind.Element && n.name === 'br';
+const isInline = (n: N): boolean => n.kind === Kind.Text || (n.kind === Kind.Element && INLINE.has(n.name));
+
+function countNewlines(s: string): number {
+  let n = 0;
+  for (const ch of s) if (ch === '\n') n++;
+  return n;
+}
+
+function isUnder(n: N, root: N): boolean {
+  for (let x: N | null = n; x; x = x.parent) if (x === root) return true;
+  return false;
+}
+
+function copyOf(e: N): N {
+  const c = N.element(e.name, e.ns);
+  for (const a of e.attrs) c.attrs.push({ name: a.name, value: a.value });
+  return c;
+}
+
+/**
+ * Moves `node` out of every ancestor up to and including `top`. At each level: a node that comes first goes before its
+ * parent, one that comes last goes after it, and one in the middle splits the parent in two (the second half is a copy).
+ * A parent left with nothing in it stays where it is.
+ */
+function splitUpTo(node: N, top: N): void {
+  for (;;) {
+    const parent = node.parent!;
+    if (!node.prev) parent.insertBefore(node);
+    else if (!node.next) parent.insertAfter(node);
+    else {
+      const copy = copyOf(parent);
+      while (node.next) copy.appendChild(node.next);
+      parent.insertAfter(copy);
+      parent.insertAfter(node);
+    }
+    if (parent === top) {
+      if (!top.first) top.unlink(); // rule 8: a paragraph left empty goes
+      return;
+    }
+  }
+}
+
+/** The paragraph stage: input HTML in, paragraphed HTML out, with the number of changes made. */
+export function makeParagraphs(html: string): ParagraphResult {
+  const frag = parseIn('body', `<myroot>${html}</myroot>`);
+  const root = frag.first && frag.first.kind === Kind.Element && frag.first.name === 'myroot' ? frag.first : frag;
+  const work = new Paragrapher();
+  work.normalize(root);
+  work.wrap(root);
+  work.boundaries(root);
+  return { html: childrenToHtml(root), changes: work.changes };
+}
