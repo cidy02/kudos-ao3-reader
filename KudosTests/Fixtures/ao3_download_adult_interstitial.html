@@ -1,12 +1,37 @@
 <!-- Adult interstitial. app/views/works/_adult.html.erb and
-     works_controller.rb:187-192 at otwarchive 212662125.
+     works_controller.rb:187-192 at otwarchive 212662125. The chapters
+     controller renders the same partial (chapters_controller.rb:57-60).
      Copy from config/locales/views/en.yml works.adult (:3626-3633).
-     No work navigation, so no download menu. The blurb list at
-     _adult.html.erb:27-29 is omitted; app/views/works/_work_blurb.html.erb
-     has no download list. Continue is current_path_with(view_adult: true).
-     "No, Go Back" is link_to :back; the javascript href is Rails' helper,
-     not a string in the erb. The logged-in preferences link is omitted.
-     This page is not work metadata: it has no title, tag, words or chapters. -->
+     No work navigation, so no download menu and no h2.title.
+     Continue is current_path_with(view_adult: true)
+     (application_helper.rb:521-534). "No, Go Back" is link_to :back;
+     the javascript href is Rails' helper, not a string in the erb.
+     The logged-in preferences link (_adult.html.erb:14-18) is omitted.
+     The blurb list is _adult.html.erb:27-29, rendering
+     works/_work_blurb.html.erb and works/_work_module.html.erb.
+     Guest, not the author: no "own" class and no author actions
+     (_work_blurb.html.erb:2-22). user-N from
+     css_classes_for_creation_blurb (application_helper.rb:487-511)
+     is omitted; this invented work has no numeric user id.
+     Required tags are get_symbols_for (tags_helper.rb:256-296):
+     General Audiences, No Archive Warnings Apply, no category,
+     complete. The symbol href is /help/symbols_key
+     (help_controller.rb HELP_ACTIONS, routes.rb help route).
+     Stats are _work_module.html.erb:78-86. One posted chapter, so
+     chapters are the unlinked 1/1 (works_helper.rb:237-248).
+     Language, words, chapters and hits are present. Collections,
+     comments, kudos and bookmarks are omitted: those dts render
+     only when the count is non-zero. Summary, series, gifts and
+     the draft notice (_work_module.html.erb:48-49) are absent.
+     Same work as ao3_download_work_menu.html (900000001, 26 words).
+     adult? is ratings.blank? or the rating's adult flag
+     (taggable.rb:71-72). This blurb keeps that work's General
+     Audiences symbol so the two fixtures agree. parseWorkMetadata
+     does not read the symbol (AO3Client.swift:2131); it reads
+     dl.stats (AO3Client.swift:2054-2060). The datetime is
+     set_format_for_date for a revised_at before 30 days
+     (date_helper.rb:4-10), Rails' rfc822 date, matching the work
+     page's 2024-03-01. -->
 <h2 class="landmark heading">Adult Content Warning</h2>
 
 <p class="caution notice">
@@ -25,3 +50,44 @@
 <p class="message footnote">
   If you accept cookies from our site and you choose "Yes, Continue", you will not be asked again during this session (that is, until you close your browser). If you log in you can store your preference and never be asked again.
 </p>
+
+<div class="clear"></div>
+
+<ol class="work index group">
+  <li id="work_900000001" class="work blurb group work-900000001" role="article">
+    <div class="header module">
+      <!-- updated_at=1712016000 -->
+      <h4 class="heading">
+        <a href="/works/900000001">Sodium Lamp</a>
+        by
+        <a rel="author" href="/users/riley/pseuds/Riley">Riley (riley)</a>
+      </h4>
+      <h5 class="fandoms heading">
+        <span class="landmark">Fandoms:</span>
+        <a class="tag" href="/tags/Original%20Work/works">Original Work</a>
+        &nbsp;
+      </h5>
+      <ul class="required-tags">
+        <li><a class="help symbol question modal" title="Symbols key" href="/help/symbols_key"><span class="rating-general-audience rating" title="General Audiences"><span class="text">General Audiences</span></span></a></li>
+        <li><a class="help symbol question modal" title="Symbols key" href="/help/symbols_key"><span class="warning-no warnings" title="No Archive Warnings Apply"><span class="text">No Archive Warnings Apply</span></span></a></li>
+        <li><a class="help symbol question modal" title="Symbols key" href="/help/symbols_key"><span class="category-none category" title="No category"><span class="text">No category</span></span></a></li>
+        <li><a class="help symbol question modal" title="Symbols key" href="/help/symbols_key"><span class="complete-yes iswip" title="Complete Work"><span class="text">Complete Work</span></span></a></li>
+      </ul>
+      <p class="datetime">01 Mar 2024</p>
+    </div>
+    <h6 class="landmark heading">Tags</h6>
+    <ul class="tags commas">
+      <li class="warnings"><strong><a class="tag" href="/tags/No%20Archive%20Warnings%20Apply/works">No Archive Warnings Apply</a></strong></li>
+    </ul>
+    <dl class="stats">
+      <dt class="language">Language:</dt>
+      <dd class="language" lang="en">English</dd>
+      <dt class="words">Words:</dt>
+      <dd class="words">26</dd>
+      <dt class="chapters">Chapters:</dt>
+      <dd class="chapters">1/1</dd>
+      <dt class="hits">Hits:</dt>
+      <dd class="hits">0</dd>
+    </dl>
+  </li>
+</ol>

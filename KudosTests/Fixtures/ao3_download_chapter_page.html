@@ -3,16 +3,42 @@
      signed-in full-work preference. chapters/show.html.erb:25-42 renders
      the same navigation and meta. The landmark <p> and #chapters without
      role="article" are this template (:26, :41), not works/show.
-     Work 900000002, the multi-chapter download's work. Chapter pager
-     omitted: chapter 1 of 2 would also render Next Chapter
-     (_work_header_navigation.html.erb:23-25) and the chapter index
-     (:27-41). This file is the menu and the metadata, not the pager.
-     updated_at=1724025600 is an example integer, not a model timestamp.
+     Work 900000002, the multi-chapter download's work. Chapter 1 of 2,
+     so the trusted menu renders Entire Work, Next Chapter, and the
+     chapter index before the download list
+     (_work_header_navigation.html.erb:15-41, then :110-116).
+     Previous Chapter is omitted: @previous_chapter is nil on chapter 1.
+     Chapter ids 900000021 and 900000022 are example integers, the same
+     kind of stand-in as updated_at=1724025600. Titles are the download's
+     "The First Night" and "Morning". abbreviated_display_title is
+     "N. Title" (chapter.rb:135-140) and is under 50 characters.
+     The index form's action is the current chapter: url_for at :31
+     recalls params[:id]. The option for that id is selected (:34).
+     The arrow in Next Chapter is the template's &#8594; (:24).
+     Guest. Author, bookmark and subscription branches are false.
      Chrome omitted. otwarchive 212662125. -->
 <div class="work">
   <p class="landmark"><a name="top">&nbsp;</a></p>
   <h3 class="landmark heading">Actions</h3>
   <ul class="work navigation actions">
+    <li class="chapter entire"><a href="/works/900000002?view_full_work=true">Entire Work</a></li>
+    <li class="chapter next"><a href="/works/900000002/chapters/900000022#workskin">Next Chapter &#8594;</a></li>
+    <li class="chapter"><noscript><a href="/works/900000002/navigate">Chapter Index</a></noscript><button class="hidden">Chapter Index</button>
+      <ul id="chapter_index" class="expandable secondary hidden">
+        <li>
+          <form action="/works/900000002/chapters/900000021" accept-charset="UTF-8" method="get">
+            <p>
+              <select name="selected_id" id="selected_id">
+                <option selected="selected" value="900000021">1. The First Night</option>
+                <option value="900000022">2. Morning</option>
+              </select>
+              <span class="submit actions"><input type="submit" name="commit" value="Go" data-disable-with="Go" /></span>
+            </p>
+          </form>
+        </li>
+        <li><a href="/works/900000002/navigate">Full-Page Index</a></li>
+      </ul>
+    </li>
     <li class="comments" id="show_comments_link_top"><a href="#comments">Comments</a></li>
     <li class="share hidden"><a class=" modal" title="Share Work" href="/works/900000002/share">Share</a></li>
     <li class="download"><noscript><h4 class="heading">Download</h4></noscript><button class="hidden">Download</button>
