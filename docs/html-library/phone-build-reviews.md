@@ -733,6 +733,43 @@ long one-shots lay out on the main thread; no theme control inside the HTML read
 signed-in redirects aren't host-checked; a missing work's page is fetched twice; bulk runs
 aren't serialized app-wide; a 503 is retried twice before the bulk stop.
 
+## Round 13 (2026-12-14)
+
+Four new reviewers, each with a fresh context and a different focus.
+
+| Focus | P0 | P1 |
+| --- | --- | --- |
+| Compile check of round 12 | 0 | 2 |
+| Fresh install and upgrade | 0 | 2 |
+| Races and interleavings | 0 | 1 |
+| What the tester sees | 0 | 2 |
+
+Fixed in 7f9b3c7:
+
+- P1: a series download made a second record beside a match in Recently Deleted. It now
+  restores the match, as the EPUB import does.
+- P1: series records made on the HTML path had no author or summary. Queue items now carry
+  AO3's listing, applied to the new record.
+- P1: deleting or hiding the work being fetched ended a whole bulk Download run with no
+  notice. Only a real cancel ends it now; the run also re-checks each work after its pause,
+  and a restore returns early when any readable copy already landed.
+- P1: Want to Read from a search result, and the row/menu toggle, downloaded signed out, so
+  a restricted work failed for a signed-in tester.
+- P1: Update on an EPUB work asked for the EPUB link, which answers /404. It now reads the
+  download menu; an HTML-only answer leaves the EPUB and says so.
+- P1: queue storage sized HTML copies as zero and called them EPUBs.
+- P1: at the largest text sizes nested quotes and lists left a column a few characters wide.
+  The indent step and depth are capped.
+
+Left (P2): the series record is saved before the fetch, so an app kill mid-fetch leaves a
+bare row; a queue fetch that fails could drop a record a Read is waiting on (narrow);
+places saved by an earlier build still fall back to EPUB-era chapter fields; a failed
+card-tap Read leaves an empty record; `preservationState` uses hasEPUB; the EPUB step of the
+menu path ignores the session; "EPUB" wording in a few retry and VoiceOver strings; "Saved
+0 of 1" when a work was already downloading; Read Aloud and Contents dead-end for HTML
+copies; no "+N new" update for HTML copies; the resume card's "Opened" date and the reader
+error screen; Contents doesn't mark the current chapter for VoiceOver.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
