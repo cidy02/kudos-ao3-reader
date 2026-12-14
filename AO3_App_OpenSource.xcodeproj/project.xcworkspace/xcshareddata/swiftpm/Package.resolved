@@ -56,15 +56,6 @@
       }
     },
     {
-      "identity" : "sherpa-onnx",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/k2-fsa/sherpa-onnx.git",
-      "state" : {
-        "revision" : "1cb484af5e69d3c7803c1eb0b3b5ab8041e0e911",
-        "version" : "1.13.6"
-      }
-    },
-    {
       "identity" : "sqlite.swift",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/stephencelis/SQLite.swift.git",

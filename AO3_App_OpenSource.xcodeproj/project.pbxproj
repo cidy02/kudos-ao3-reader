@@ -12,9 +12,10 @@
 		000000000000000311000000 /* ReadiumShared in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000310000000 /* ReadiumShared */; };
 		000000000000000321000000 /* ReadiumStreamer in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000320000000 /* ReadiumStreamer */; };
 		000000000000000331000000 /* ReadiumNavigator in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000330000000 /* ReadiumNavigator */; };
-		000000000000000410000000 /* MuPDF.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000400000000 /* MuPDF.xcframework */; };
+		000000000000000410000000 /* PDFium.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000400000000 /* PDFium.xcframework */; };
+		000000000000000430000000 /* PDFium.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000400000000 /* PDFium.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		000000000000000820000000 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000810000000 /* FluidAudio */; };
-		000000000000000720000000 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000710000000 /* sherpa-onnx */; };
+		000000000000000920000000 /* OnnxRuntimeKit in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000910000000 /* OnnxRuntimeKit */; };
 		000000000000000591000000 /* KudosMail.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000590000000 /* KudosMail.xcframework */; platformFilter = ios; };
 		0000000000000000000A0181 /* KudosWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0000000000000000000A0150 /* KudosWidgets.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -46,12 +47,23 @@
 			);
 			name = "Embed Foundation Extensions";
 		};
+		000000000000000420000000 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				000000000000000430000000 /* PDFium.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		000000000000000000000120 /* Kudos.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Kudos.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000520 /* KudosTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KudosTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		000000000000000400000000 /* MuPDF.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = MuPDF.xcframework; path = Vendor/MuPDF.xcframework; sourceTree = "<group>"; };
+		000000000000000400000000 /* PDFium.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = PDFium.xcframework; path = Vendor/PDFium.xcframework; sourceTree = "<group>"; };
 		000000000000000000000900 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Shared.xcconfig; sourceTree = "<group>"; };
 		000000000000000000000901 /* Kudos-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "kudos-ao3-reader/Kudos-iOS.entitlements"; sourceTree = "<group>"; };
 		000000000000000590000000 /* KudosMail.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = KudosMail.xcframework; path = build/KudosMail.xcframework; sourceTree = SOURCE_ROOT; };
@@ -87,13 +99,13 @@
 			files = (
 				000000000000000620000000 /* SWCompression in Frameworks */,
 				000000000000000820000000 /* FluidAudio in Frameworks */,
-				000000000000000720000000 /* sherpa-onnx in Frameworks */,
+				000000000000000920000000 /* OnnxRuntimeKit in Frameworks */,
 				000000000000000220000000 /* SwiftSoup in Frameworks */,
 				000000000000000591000000 /* KudosMail.xcframework in Frameworks */,
 				000000000000000311000000 /* ReadiumShared in Frameworks */,
 				000000000000000321000000 /* ReadiumStreamer in Frameworks */,
 				000000000000000331000000 /* ReadiumNavigator in Frameworks */,
-				000000000000000410000000 /* MuPDF.xcframework in Frameworks */,
+				000000000000000410000000 /* PDFium.xcframework in Frameworks */,
 			);
 		};
 		000000000000000530000000 /* Frameworks */ = {
@@ -152,6 +164,7 @@
 				000000000000000130000000 /* Frameworks */,
 				000000000000000140000000 /* Resources */,
 				0000000000000000000A0180 /* Embed Foundation Extensions */,
+				000000000000000420000000 /* Embed Frameworks */,
 				000000000000000150000000 /* Strip Readium Bundle xattrs (for signing) */,
 				000000000000000160000000 /* Inject Info.plist keys (git SHA + iOS background modes) */,
 			);
@@ -168,7 +181,7 @@
 			packageProductDependencies = (
 				000000000000000610000000 /* SWCompression */,
 				000000000000000810000000 /* FluidAudio */,
-				000000000000000710000000 /* sherpa-onnx */,
+				000000000000000910000000 /* OnnxRuntimeKit */,
 				000000000000000210000000 /* SwiftSoup */,
 				000000000000000310000000 /* ReadiumShared */,
 				000000000000000320000000 /* ReadiumStreamer */,
@@ -252,7 +265,7 @@
 			packageReferences = (
 				000000000000000600000000 /* XCRemoteSwiftPackageReference "SWCompression" */,
 				000000000000000800000000 /* XCLocalSwiftPackageReference "FluidAudio" */,
-				000000000000000700000000 /* XCRemoteSwiftPackageReference "sherpa-onnx" */,
+				000000000000000900000000 /* XCRemoteSwiftPackageReference "onnxruntime-libs" */,
 				000000000000000200000000 /* XCRemoteSwiftPackageReference "SwiftSoup" */,
 				000000000000000300000000 /* XCRemoteSwiftPackageReference "swift-toolkit" */,
 			);
@@ -678,7 +691,7 @@
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/MuPDF.xcframework/ios-arm64/Headers";
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/PDFium/include";
 				SWIFT_OBJC_BRIDGING_HEADER = "kudos-ao3-reader/Kudos-Bridging-Header.h";
 				INFOPLIST_KEY_CFBundleDisplayName = Kudos;
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock to reveal hidden mature works.";
@@ -745,7 +758,7 @@
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/MuPDF.xcframework/ios-arm64/Headers";
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/PDFium/include";
 				SWIFT_OBJC_BRIDGING_HEADER = "kudos-ao3-reader/Kudos-Bridging-Header.h";
 				INFOPLIST_KEY_CFBundleDisplayName = Kudos;
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Unlock to reveal hidden mature works.";
@@ -792,7 +805,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/MuPDF.xcframework/ios-arm64/Headers";
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/PDFium/include";
 				SWIFT_OBJC_BRIDGING_HEADER = "kudos-ao3-reader/Kudos-Bridging-Header.h";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
 				MACOSX_DEPLOYMENT_TARGET = 26.5.1;
@@ -815,7 +828,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/MuPDF.xcframework/ios-arm64/Headers";
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Vendor/PDFium/include";
 				SWIFT_OBJC_BRIDGING_HEADER = "kudos-ao3-reader/Kudos-Bridging-Header.h";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
 				MACOSX_DEPLOYMENT_TARGET = 26.5.1;
@@ -945,12 +958,12 @@
 				revision = f599dd84b1c6ad1dc1001543123f85c44416d04a;
 			};
 		};
-		000000000000000700000000 /* XCRemoteSwiftPackageReference "sherpa-onnx" */ = {
+		000000000000000900000000 /* XCRemoteSwiftPackageReference "onnxruntime-libs" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/k2-fsa/sherpa-onnx.git";
+			repositoryURL = "https://github.com/csukuangfj/onnxruntime-libs";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.13.0;
+				kind = exactVersion;
+				version = 1.27.1;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -988,10 +1001,10 @@
 			package = 000000000000000300000000 /* XCRemoteSwiftPackageReference "swift-toolkit" */;
 			productName = ReadiumNavigator;
 		};
-		000000000000000710000000 /* sherpa-onnx */ = {
+		000000000000000910000000 /* OnnxRuntimeKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 000000000000000700000000 /* XCRemoteSwiftPackageReference "sherpa-onnx" */;
-			productName = "sherpa-onnx";
+			package = 000000000000000900000000 /* XCRemoteSwiftPackageReference "onnxruntime-libs" */;
+			productName = OnnxRuntimeKit;
 		};
 		000000000000000810000000 /* FluidAudio */ = {
 			isa = XCSwiftPackageProductDependency;
