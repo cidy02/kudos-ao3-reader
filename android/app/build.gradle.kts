@@ -178,3 +178,114 @@ tasks.withType<Test>().configureEach {
     // A-567 P1 opt-in harness only: unset in ordinary runs, so the default test heap is unchanged.
     System.getenv("A567_TEST_HEAP")?.let { maxHeapSize = it }
 }
+
+// Third-party notices audit (NOTICES package, docs/android/parity-reviews/NOTICES.md). Opt-in:
+// `./gradlew :app:thirdPartyLicenceReport` lists every release runtime dependency with the licence
+// its POM declares (following parent POMs), each artifact's bundled NOTICE text and font files,
+// and which native libraries and phonemizer data the vendored sherpa-onnx AAR carries. It is how
+// res/raw/third_party_notices.txt is checked against what the APK actually ships.
+val thirdPartyLicenceReport by tasks.registering {
+    group = "verification"
+    description = "Lists release runtime dependencies with their declared licences and bundled notices."
+    val sherpaAar = layout.projectDirectory.file("libs/sherpa-onnx-1.13.6.aar").asFile
+    doLast {
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        fun pomLicences(pom: File, depth: Int = 0): List<String> {
+            val doc = factory.newDocumentBuilder().parse(pom)
+            val names = doc.getElementsByTagName("license").let { list ->
+                (0 until list.length).map { i ->
+                    val element = list.item(i) as org.w3c.dom.Element
+                    val name = element.getElementsByTagName("name").item(0)?.textContent?.trim().orEmpty()
+                    val url = element.getElementsByTagName("url").item(0)?.textContent?.trim().orEmpty()
+                    "$name <$url>"
+                }
+            }
+            if (names.isNotEmpty() || depth >= 4) return names
+            val parent = doc.getElementsByTagName("parent").item(0) as? org.w3c.dom.Element ?: return names
+            fun field(tag: String) = parent.getElementsByTagName(tag).item(0)?.textContent?.trim().orEmpty()
+            val coordinate = "${field("groupId")}:${field("artifactId")}:${field("version")}@pom"
+            val parentPom = runCatching {
+                configurations.detachedConfiguration(dependencies.create(coordinate)).resolve().firstOrNull()
+            }.getOrNull() ?: return listOf("(parent $coordinate unresolved)")
+            return pomLicences(parentPom, depth + 1).map { "$it (from parent ${field("artifactId")})" }
+        }
+        fun printableStrings(bytes: ByteArray, keys: List<String>): Map<String, Set<String>> {
+            val found = keys.associateWith { linkedSetOf<String>() }
+            val current = StringBuilder()
+            fun flush() {
+                if (current.length >= 5) {
+                    val text = current.toString()
+                    keys.forEach { key -> if (text.contains(key, ignoreCase = true) && found.getValue(key).size < 12) found.getValue(key).add(text.take(120)) }
+                }
+                current.setLength(0)
+            }
+            for (b in bytes) {
+                val c = b.toInt() and 0xFF
+                if (c in 0x20..0x7E) current.append(c.toChar()) else flush()
+            }
+            flush()
+            return found
+        }
+        fun scanZip(label: String, input: java.io.InputStream, nested: Boolean = false) {
+            java.util.zip.ZipInputStream(input).use { zip ->
+                generateSequence { zip.nextEntry }.forEach { entry ->
+                    val name = entry.name
+                    val lower = name.lowercase()
+                    when {
+                        lower.endsWith(".jar") && !nested -> scanZip("$label!$name", zip.readBytes().inputStream(), nested = true)
+                        lower.substringAfterLast('/').let { it.contains("notice") || it.contains("license") || it.contains("licence") || it.contains("copying") } && !entry.isDirectory -> {
+                            val text = zip.readBytes().toString(Charsets.UTF_8)
+                            println("    file $name (${text.length} chars)")
+                            if (lower.contains("notice")) text.lines().take(40).forEach { println("      | $it") }
+                        }
+                        lower.endsWith(".ttf") || lower.endsWith(".otf") || lower.endsWith(".woff") || lower.endsWith(".woff2") ->
+                            println("    font $name")
+                    }
+                }
+            }
+        }
+        val runtime = configurations.getByName("releaseRuntimeClasspath")
+        val artifacts = runtime.incoming.artifactView { lenient(true) }.artifacts.artifacts
+        val filesById = artifacts.groupBy({ it.id.componentIdentifier }, { it.file })
+        val modules = runtime.incoming.resolutionResult.allComponents
+            .mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+            .sortedBy { "${it.group}:${it.module}" }
+        val poms = dependencies.createArtifactResolutionQuery()
+            .forComponents(modules)
+            .withArtifacts(org.gradle.maven.MavenModule::class.java, org.gradle.maven.MavenPomArtifact::class.java)
+            .execute().resolvedComponents
+            .associate { component ->
+                component.id to component.getArtifacts(org.gradle.maven.MavenPomArtifact::class.java)
+                    .filterIsInstance<org.gradle.api.artifacts.result.ResolvedArtifactResult>().firstOrNull()?.file
+            }
+        println("== KUDOS-LICENCE-REPORT: ${modules.size} release runtime modules ==")
+        modules.forEach { id ->
+            val licences = poms[id]?.let { runCatching { pomLicences(it) }.getOrElse { e -> listOf("(pom unreadable: ${e.message})") } }
+                ?: listOf("(no pom)")
+            println("MODULE ${id.group}:${id.module}:${id.version} :: ${licences.joinToString(" | ").ifEmpty { "(no licence in pom)" }}")
+            filesById[id].orEmpty().forEach { file ->
+                if (file.extension == "jar" || file.extension == "aar") runCatching { scanZip(file.name, file.inputStream()) }
+            }
+        }
+        println("== KUDOS-LICENCE-REPORT: vendored ${sherpaAar.name} (exists=${sherpaAar.exists()}) ==")
+        if (sherpaAar.exists()) {
+            val keys = listOf("espeak", "phontab", "piper", "ucd", "cppjieba", "openfst", "kaldi", "sentencepiece",
+                "onnxruntime", "Copyright", "GPL", "license")
+            java.util.zip.ZipFile(sherpaAar).use { zip ->
+                zip.entries().asSequence().forEach { entry ->
+                    println("  entry ${entry.name} ${entry.size}")
+                    if (entry.name.endsWith(".so") && entry.name.contains("arm64")) {
+                        val found = printableStrings(zip.getInputStream(entry).readBytes(), keys)
+                        found.forEach { (key, hits) -> if (hits.isNotEmpty()) println("    [$key] ${hits.joinToString(" ;; ")}") }
+                    }
+                    if (!entry.isDirectory && entry.name.substringAfterLast('/').lowercase().let { it.contains("license") || it.contains("notice") }) {
+                        zip.getInputStream(entry).bufferedReader().readLines().take(30).forEach { println("    | $it") }
+                    }
+                }
+            }
+        }
+        println("== KUDOS-LICENCE-REPORT end ==")
+    }
+}
+// TEMPORARY (removed before the package's final push): run the report on CI's build.
+tasks.named("build") { dependsOn(thirdPartyLicenceReport) }
