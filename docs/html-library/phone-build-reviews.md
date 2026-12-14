@@ -542,6 +542,74 @@ Four new reviewers, each fresh, none from rounds 1 to 7.
 
 No tests added or changed this round.
 
+## Round 9 (2026-12-14)
+
+Four new reviewers, each fresh, none from rounds 1 to 8.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| Compile and type check of rounds 7 and 8 | 0 | 2 |
+| First-week tester | 0 | 4 |
+| Request pacing and downloaded content | 0 | 2 |
+| Data integrity and copy lifecycle | 0 | 2 |
+
+Some P1s overlapped, so about 8 distinct ones. No script, image, style or link
+from a downloaded file can run or load (reviewed again).
+
+### P1 findings and fixes
+
+1. The download queue (Keep offline queues and collections, quick add, Move to
+   queue, subscribe) only asked for the EPUB link, which AO3 answers with /404,
+   and re-queued works that already had an HTML copy. Fixed: works in the library
+   go through the download menu, an HTML copy counts as downloaded, and the run
+   stops on pushback or offline (the EPUB-only path keeps its old behaviour).
+2. Bulk Want to Read and Add to Queue from Library ran with no gap between works
+   and never stopped on pushback. Fixed: one shared runner adds every membership,
+   then fetches one work at a time with a gap, a hold check and a stop.
+3. Round 8's change made Want to Read on one work download anonymously, so a
+   restricted work failed for a signed-in user. Fixed: single-work callers
+   download signed in; runs over many stay anonymous.
+4. A Keep offline or Want to Read download that got an EPUB reset the reading
+   place to chapter one, which could sync back to the other device. Fixed: only
+   Read resets the place.
+5. HTML copies whose work is gone (deleted for good on a build without this test,
+   or an app killed mid-delete) stayed on disk with their place for good. Fixed: a
+   launch pass removes them; it does nothing when the library is empty.
+6. Work Details said an offline HTML copy was waiting or needed restoring, showed
+   Retry Queue Preservation, and said a finished HTML copy was removed. Fixed.
+7. Reading into the Afterword dropped progress to about one chapter's worth and
+   hid the chapter label. Fixed.
+8. Left: new chapters can't reach an HTML copy. The only way is Delete, empty
+   Recently Deleted, then download again, which loses the place.
+
+### P2 findings fixed
+
+- A caller waiting on another download now checks for cancel, and a Read that
+  waited behind a Download still clears Finished.
+- Delete Permanently mentions the HTML copy; Contents no longer arms the EPUB
+  chapter sheet for an HTML copy; `removeCopy` refreshes the shelves; the reader
+  load checks the work still exists.
+
+### P2 findings left
+
+- A waiter whose first download failed tries again itself (two requests).
+- A work-page 404 can fetch the same page again to confirm.
+- Signed-in and anonymous work-page and EPUB fetches don't use the redirect hop
+  guard (DESIGN.md rules 3 and 5).
+- Separate runs (Keep offline, series, queue, bulk) can overlap and cut the gap.
+- `preserveSeries` counts an HTML save as failed.
+- Queue items for works not yet in the library still take the EPUB-only path.
+- Finished HTML copies are never freed; Replace restore keeps device-only places;
+  queue settings and the Subscriptions board count HTML copies as 0 bytes or not
+  downloaded; the reader never marks a work finished at the end.
+- Long one-chapter works are built and laid out on the main thread (unmeasured).
+- A Keep offline or Want to Read download that gets an EPUB skips tag backfill.
+
+### Tests
+
+No tests added or changed this round. Tests that inject a downloader keep the old
+EPUB-only paths.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
