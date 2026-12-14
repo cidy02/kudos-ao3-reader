@@ -1,5 +1,7 @@
 import CryptoKit
+import Darwin
 import Foundation
+import Synchronization
 
 /// Post-sanitiser commit decision and atomic durable file installation for AO3 HTML
 /// downloads (`docs/html-library/DESIGN.md`, "Content guard" & "Storage").
@@ -65,7 +67,8 @@ nonisolated enum AO3HTMLDownloadCommit {
         destinationURL: URL,
         updatedAt: Int64,
         previousUpdatedAt: Int64 = 0,
-        rawSourceToDiscard: URL? = nil
+        rawSourceToDiscard: URL? = nil,
+        operations: FileOperations = .live
     ) throws -> CommitOutcome {
         let sanitizedData = try AO3HTMLDownloadSanitizer.sanitize(rawHTMLData)
         let decision = try decide(sanitizedData: sanitizedData)
@@ -75,119 +78,169 @@ nonisolated enum AO3HTMLDownloadCommit {
             return .rejected(reason, preservedUpdatedAt: previousUpdatedAt)
 
         case let .commit(accepted):
-            try installDurableHTMLFile(sanitizedData, at: destinationURL)
-            if let rawSourceToDiscard,
-               rawSourceToDiscard.standardizedFileURL != destinationURL.standardizedFileURL {
-                try? FileManager.default.removeItem(at: rawSourceToDiscard)
-            }
-            return .committed(CommittedFile(
+            let committed = CommittedFile(
                 updatedAt: updatedAt,
                 chapterIndex: accepted.chapterIndex,
                 chapterIndexJSON: accepted.chapterIndexJSON,
-                digest: sha256Hex(sanitizedData)
-            ))
+                digest: SHA256.hash(data: sanitizedData).map { String(format: "%02x", $0) }.joined()
+            )
+            return try withDestinationLock(destinationURL) {
+                try installDurableHTMLFile(sanitizedData, at: destinationURL, operations: operations)
+                if let source = rawSourceToDiscard,
+                   let sourceID = try? fileID(source),
+                   let installedID = try? fileID(destinationURL),
+                   sourceID != installedID {
+                    // unlink cannot recursively remove a directory. Aliases of the
+                    // installed file, including symlinked parents, are retained.
+                    _ = Darwin.unlink(source.path)
+                }
+                return .committed(committed)
+            }
         }
     }
 
-    // MARK: - Atomic Durable File Installation
+    // MARK: - Atomic durable installation
 
-    private static func installDurableHTMLFile(_ data: Data, at destinationURL: URL) throws {
-        let fileManager = FileManager.default
-        let parentDirectory = destinationURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
+    struct RecoveryError: LocalizedError {
+        let rollbackURL: URL
+        let installationError: Error
+        let recoveryError: Error
 
-        let replacementDirectory = try fileManager.url(
-            for: .itemReplacementDirectory,
-            in: .userDomainMask,
-            appropriateFor: parentDirectory,
-            create: true
+        var errorDescription: String? {
+            "The previous HTML file could not be restored. Its copy is at \(rollbackURL.path)."
+        }
+    }
+
+    /// Fault injection is per invocation, never shared by concurrent writers.
+    struct FileOperations {
+        var install: (URL, URL, Bool) throws -> Void
+        var verify: (URL) throws -> Void
+        var restore: (URL, URL, Bool) throws -> Void
+
+        static let live = FileOperations(
+            install: atomicInstall,
+            verify: confirmIncludedInBackup,
+            restore: atomicInstall
         )
-        var preserveReplacementDirectory = false
+    }
+
+    private struct Entry {
+        let lock = NSLock()
+        var users = 0
+    }
+
+    private static let locks = Mutex<[String: Entry]>([:])
+
+    private static func withDestinationLock<T>(_ destination: URL, _ body: () throws -> T) rethrows -> T {
+        let key = destination.standardizedFileURL.resolvingSymlinksInPath().path.lowercased()
+        let lock = locks.withLock { entries in
+            entries[key, default: Entry()].users += 1
+            return entries[key]!.lock
+        }
         defer {
-            if !preserveReplacementDirectory {
-                try? fileManager.removeItem(at: replacementDirectory)
+            locks.withLock { entries in
+                entries[key]?.users -= 1
+                if entries[key]?.users == 0 { entries.removeValue(forKey: key) }
             }
         }
+        return try lock.withLock(body)
+    }
 
-        var scratchValues = URLResourceValues()
-        scratchValues.isExcludedFromBackup = true
-        var mutableReplacementDirectory = replacementDirectory
-        try? mutableReplacementDirectory.setResourceValues(scratchValues)
+    private struct FileID: Equatable {
+        let device: dev_t
+        let inode: ino_t
+    }
 
-        // Scratch names stay distinct from each other. Reusing the destination's
-        // filename made both paths `previous.html` when that was the file on disk.
-        let stagedURL = replacementDirectory.appendingPathComponent("staged.html")
-        try data.write(to: stagedURL, options: .withoutOverwriting)
+    /// Only ENOENT is a first install. A permission or metadata error cannot
+    /// silently turn replacement into first-install recovery.
+    private static func fileID(_ url: URL) throws -> FileID? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            let code = errno
+            if code == ENOENT { return nil }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw CocoaError(.fileWriteInvalidFileName) }
+        return FileID(device: info.st_dev, inode: info.st_ino)
+    }
 
-        var durableValues = URLResourceValues()
-        durableValues.isExcludedFromBackup = false
-        var mutableStagedURL = stagedURL
-        try mutableStagedURL.setResourceValues(durableValues)
+    private static func atomicInstall(_ source: URL, _ destination: URL, _ replacing: Bool) throws {
+        // Same-volume rename preserves the staged file's identity and metadata.
+        // An unexpected first-install collision must never overwrite the winner.
+        let flags = replacing ? UInt32(0) : UInt32(RENAME_EXCL)
+        guard renamex_np(source.path, destination.path, flags) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+    }
 
-        let hadPrevious = fileManager.fileExists(atPath: destinationURL.path)
-        // Kept until the backup-inclusion flag is confirmed on the installed file.
-        // A metadata failure after replaceItemAt must not report a failed commit
-        // while the previous bytes are already gone.
-        let rollbackURL = replacementDirectory.appendingPathComponent("previous.html")
-        if hadPrevious {
-            try fileManager.copyItem(at: destinationURL, to: rollbackURL)
+    private static func confirmIncludedInBackup(_ url: URL) throws {
+        let values = try url.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        guard values.isExcludedFromBackup == false else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    private static func installDurableHTMLFile(
+        _ data: Data, at destination: URL, operations: FileOperations
+    ) throws {
+        let manager = FileManager.default
+        let parent = destination.deletingLastPathComponent()
+        try manager.createDirectory(at: parent, withIntermediateDirectories: true)
+        var scratch = try manager.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: parent, create: true
+        )
+        defer { try? manager.removeItem(at: scratch) }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try scratch.setResourceValues(values)
+        var staged = scratch.appendingPathComponent("staged.html")
+        try data.write(to: staged, options: .withoutOverwriting)
+        values.isExcludedFromBackup = false
+        try staged.setResourceValues(values)
+
+        // Keep the inode alive until recovery finishes so it cannot be reused.
+        let handle = try FileHandle(forReadingFrom: staged)
+        defer { try? handle.close() }
+        guard let stagedID = try fileID(staged) else { throw CocoaError(.fileNoSuchFile) }
+        let previousID = try fileID(destination)
+        // A failed rollback must survive disposal of the temporary directory.
+        let rollback = parent.appendingPathComponent(".kudos-recovery-\(UUID().uuidString)")
+        if previousID != nil { try manager.copyItem(at: destination, to: rollback) }
+        var retainRollback = false
+        defer {
+            if previousID != nil && !retainRollback { try? manager.removeItem(at: rollback) }
         }
 
         do {
-            if hadPrevious {
-                _ = try fileManager.replaceItemAt(
-                    destinationURL,
-                    withItemAt: stagedURL,
-                    backupItemName: nil,
-                    options: .usingNewMetadataOnly
-                )
-            } else {
-                try fileManager.moveItem(at: stagedURL, to: destinationURL)
+            try operations.install(staged, destination, previousID != nil)
+            try operations.verify(destination)
+            guard try fileID(destination) == stagedID else { throw CocoaError(.fileWriteUnknown) }
+        } catch let installationError {
+            guard let previousID else {
+                // Failure before the move, or a different winner, owns no path.
+                if try fileID(destination) == stagedID {
+                    try manager.removeItem(at: destination)
+                }
+                throw installationError
             }
-            try confirmIncludedInBackup(destinationURL, values: durableValues)
-        } catch {
             do {
-                try restorePreviousHTMLFile(
-                    hadPrevious: hadPrevious,
-                    rollbackURL: rollbackURL,
-                    destinationURL: destinationURL
-                )
+                let current = try fileID(destination)
+                if current != previousID {
+                    guard current == nil || current == stagedID else { throw CocoaError(.fileWriteFileExists) }
+                    // Never hand the sole recovery copy to a fallible operation.
+                    let restoring = scratch.appendingPathComponent("restoring.html")
+                    try manager.copyItem(at: rollback, to: restoring)
+                    let restoredID = try fileID(restoring)
+                    try operations.restore(restoring, destination, current != nil)
+                    guard let restoredID, try fileID(destination) == restoredID else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                }
             } catch {
-                // The rollback copy still lives in this directory.
-                preserveReplacementDirectory = true
-                throw error
+                retainRollback = true
+                throw RecoveryError(
+                    rollbackURL: rollback, installationError: installationError, recoveryError: error
+                )
             }
-            throw error
-        }
-    }
-
-    /// Same hex SHA-256 `Storage.fileDigest` writes, from the bytes just installed.
-    private static func sha256Hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func confirmIncludedInBackup(_ destinationURL: URL, values: URLResourceValues) throws {
-        var mutableDestination = destinationURL
-        let current = try mutableDestination.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        if current.isExcludedFromBackup != false {
-            try mutableDestination.setResourceValues(values)
-        }
-    }
-
-    private static func restorePreviousHTMLFile(
-        hadPrevious: Bool,
-        rollbackURL: URL,
-        destinationURL: URL
-    ) throws {
-        let fileManager = FileManager.default
-        if hadPrevious {
-            if fileManager.fileExists(atPath: destinationURL.path) {
-                _ = try fileManager.replaceItemAt(destinationURL, withItemAt: rollbackURL)
-            } else {
-                try fileManager.moveItem(at: rollbackURL, to: destinationURL)
-            }
-        } else if fileManager.fileExists(atPath: destinationURL.path) {
-            try fileManager.removeItem(at: destinationURL)
+            throw installationError
         }
     }
 }

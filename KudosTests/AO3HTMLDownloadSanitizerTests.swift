@@ -56,23 +56,25 @@ struct AO3HTMLDownloadSanitizerTests {
         let raw = try fixture("ao3_download_multi_chapter")
         let first = try AO3HTMLDownloadSanitizer.sanitize(raw)
         let second = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        #expect(first == second)
+        #expect(first.utf8.elementsEqual(second.utf8))
 
         let attrOrderA = wrapDownload(
             chaptersInnerHTML: """
             <h2 class="toc-heading">One</h2>
-            <div class="userstuff"><p dir="ltr" align="center" title="note" lang="en">Same paragraph.</p></div>
+            <div class="userstuff"><p dir="ltr" align="center" title="note" lang="en">Same paragraph. e\u{301}</p></div>
             """
         )
         let attrOrderB = wrapDownload(
             chaptersInnerHTML: """
             <h2 class="toc-heading">One</h2>
-            <div class="userstuff"><p title="note" lang="en" align="center" dir="ltr">Same paragraph.</p></div>
+            <div class="userstuff"><p title="note" lang="en" align="center" dir="ltr">Same paragraph. e\u{301}</p></div>
             """
         )
         let sanitizedA = try AO3HTMLDownloadSanitizer.sanitize(attrOrderA)
         let sanitizedB = try AO3HTMLDownloadSanitizer.sanitize(attrOrderB)
-        #expect(sanitizedA == sanitizedB)
+        #expect(sanitizedA.utf8.elementsEqual(sanitizedB.utf8))
+        #expect(sanitizedA.contains(#"<p align="center" dir="ltr" lang="en" title="note">"#))
+        #expect(sanitizedA.utf8.contains("e\u{301}".utf8))
     }
 
     @Test func dropsActiveTagsEventHandlersStylesCSSUrlsAndInjectsCSP() throws {
@@ -93,15 +95,12 @@ struct AO3HTMLDownloadSanitizerTests {
               <article>article text</article>
               <script>window.location = 'https://evil.example/script';</script>
               <style>@import url("https://evil.example/body.css");</style>
-              <svg><style>rect { fill: url(https://evil.example/svg.png); }</style><text>svg text</text></svg>
               <iframe src="https://evil.example/frame">iframe fallback</iframe>
               <object data="https://evil.example/obj">object fallback</object>
               <embed src="https://evil.example/embed" />
-              <form action="https://evil.example/form">
                 <input type="text" value="secret" />
                 <button type="submit">Submit</button>
                 <textarea>textarea secret</textarea>
-              </form>
               <audio controls="controls"><source src="https://evil.example/a.mp3" />audio fallback</audio>
               <video controls="controls"><track src="https://evil.example/t.vtt" />video fallback</video>
               <link rel="preload" href="https://evil.example/preload" />
@@ -124,7 +123,6 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(!sanitized.lowercased().contains("onmouseover"))
         #expect(!sanitized.contains("iframe fallback"))
         #expect(!sanitized.contains("textarea secret"))
-        #expect(!sanitized.contains("svg text"))
 
         let forbiddenSelector = [
             "script", "iframe", "object", "embed", "form", "input", "button",
@@ -203,7 +201,7 @@ struct AO3HTMLDownloadSanitizerTests {
             chaptersInnerHTML: """
             <h2 class="toc-heading">Images</h2>
             <div class="userstuff">
-              <p><img src="https://cdn.example.org/1.png" alt="Diagram &lt;1&gt; &amp; <script>alert(1)</script>" /></p>
+              <p><img src="https://cdn.example.org/1.png" alt="Diagram &lt;1&gt; &amp; &lt;script&gt;alert(1)&lt;/script&gt;" /></p>
               <p><img src="https://cdn.example.org/2.png" alt="" /></p>
               <p><img src="https://cdn.example.org/3.png" alt="   \n\t  " /></p>
               <p><img src="https://cdn.example.org/4.png" /></p>
@@ -295,90 +293,213 @@ struct AO3HTMLDownloadSanitizerTests {
         }
     }
 
-    @Test func markupDepthFollowsHTML5SoVoidSlashAndUnmatchedEndsDoNotHideNesting() throws {
-        let selfClosingDivs = String(repeating: "<div/>", count: 100)
-        let slashWrapped = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Nested</h2>
-            <div class="userstuff">\(selfClosingDivs)</div>
-            """
-        )
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(slashWrapped))
+    private typealias Failure = AO3HTMLDownloadSanitizer.SanitizeError
 
-        let unmatchedEnds = String(repeating: "<span></x>", count: 100)
-        let unmatchedWrapped = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Nested</h2>
-            <div class="userstuff">\(unmatchedEnds)</div>
-            """
-        )
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(unmatchedWrapped))
-
-        let paragraphs = (1...70).map { "<p>Paragraph \($0)" }.joined()
-        let omittedCloses = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Paragraphs</h2>
-            <div class="userstuff">\(paragraphs)</div>
-            """
-        )
-        let sanitizedParagraphs = try AO3HTMLDownloadSanitizer.sanitize(omittedCloses)
-        #expect(sanitizedParagraphs.contains(">Paragraph 1</p>"))
-        #expect(sanitizedParagraphs.contains(">Paragraph 70</p>"))
-
-        let commentedDivs = String(repeating: "<div>", count: 70)
-        let commented = wrapDownload(
-            chaptersInnerHTML: """
-            <h2 class="toc-heading">Comment</h2>
-            <div class="userstuff"><!-- \(commentedDivs) --><p>Visible prose.</p></div>
-            """
-        )
-        let sanitizedComment = try AO3HTMLDownloadSanitizer.sanitize(commented)
-        #expect(sanitizedComment.contains("Visible prose."))
+    private func fragment(_ html: String) throws -> String {
+        let bytes = Array(html.utf8)
+        return try AO3HTMLDownloadTokenizer.fragment(bytes, range: bytes.indices)
     }
 
-    /// The guard itself, not the allowlist walk. A quote that is not an attribute
-    /// value must not hide the divs, and a tag that never ends rejects.
-    @Test func quoteThatIsNotAnAttributeValueCannotHideNesting() {
-        let divs = String(repeating: "<div>", count: 100)
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<span x\">" + divs))
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<!x\">" + divs))
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<?x\">" + divs))
-        let prose = "<p title=it's>It's a lamp.</p><p>Second paragraph.</p><p>Third paragraph.</p>"
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(prose) == false)
+    @Test(arguments: [
+        "<div_x></div>", "<div.foo></div>", "<div:foo></div>", "<script.></script>",
+        "<div!></div>", "<1div></1div>", "<divé></div>", "<div_x></div_x>"
+    ])
+    func rejectsNonDownloadTagNames(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
     }
 
-    /// `<!-->`, `<!--->`, and `--!>` end a comment. A normal comment still hides its divs.
-    @Test func abruptCommentClosersCannotHideNesting() {
-        let divs = String(repeating: "<div>", count: 100)
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<!-->" + divs))
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<!--->" + divs))
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<!-- x --!>" + divs))
-        let hidden = "<!-- " + String(repeating: "<div>", count: 70) + " -->"
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(hidden) == false)
+    @Test(arguments: [
+        "<span =\"x\"></span>", "<span =\">", "<span x\"></span>", "<span disabled></span>",
+        "<p title=unquoted></p>", "<p title=it's>It's a lamp.</p>", "<div title=path/></div>",
+        "<p title=\"a\"id=\"b\"></p>", "<p id='x' ID='y'></p>", "<p é='x'></p>",
+        "<p title='ab<cd'></p>", "<p <span></p>", "<p title='a\u{0}b'></p>"
+    ])
+    func refusesAmbiguousAttributes(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
     }
 
-    /// `iframe` is raw text, so the closing divs inside it do not pop the opens.
-    @Test func rawTextIframeDoesNotLetClosingDivsUnwindTheStack() {
-        let round = String(repeating: "<div>", count: 60)
-            + "<iframe>"
-            + String(repeating: "</div>", count: 60)
-            + "</iframe>"
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(String(repeating: round, count: 10)))
+    @Test func acceptsOnlySeparatedQuotedValuesAndRealNames() throws {
+        let source = #"<P title="it's > 1" data-key='value'>Prose.</p >"#
+        #expect(try fragment(source) == #"<P title="it's > 1" data-key='value'>Prose.</p>"#)
     }
 
-    /// `</p>` pops `<b>` off the open stack and HTML reopens it in the next paragraph.
-    @Test func formattingReopenedByParagraphEndCountsTowardDepth() {
-        let reopened = (1...100).map { "<p><b class=k\($0)>x</p>" }.joined()
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(reopened))
+    @Test(arguments: [
+        "<div></1></div>", "<div></ div>", "<div></>", "<div></div.foo>",
+        "<div></div x='1'>", "<div></div/>", "<div></div_x>", "<span></div>", "</x>", "<br></br>"
+    ])
+    func endTagsMustMatchExactly(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test(arguments: [
+        "<!-->", "<!--->", "<!-- x --!>", "<!-- a--b -->", "<!-->x-->",
+        "<!--->x-->", "<!-- x --!> -->", "<!-- a--->"
+    ])
+    func rejectsAbruptOrInternalCommentDelimiters(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+        let raw = wrapDownload(chaptersInnerHTML: "<div>\(markup)</div>")
+        #expect(throws: Failure.invalidMarkup) { _ = try AO3HTMLDownloadParser.chapters(in: raw) }
+    }
+
+    @Test(arguments: ["<![CDATA[x]]>", "<![cdata[>x]]>", "<?x?>", "<!x>", "<!DOCTYPE html>", "<!x\">", "<?x\">"])
+    func refusesDeclarationsInsideARegion(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test func onlyOneLeadingDownloadDoctypeIsAllowed() throws {
+        let raw = try fixture("ao3_download_one_chapter")
+        let declaration = String(try #require(raw.split(separator: "\n").first))
+        for changed in [String(raw.dropFirst(declaration.count)), declaration + raw,
+                        raw.replacingOccurrences(of: "<body>", with: "<body>" + declaration)] {
+            #expect(throws: Failure.self) { _ = try AO3HTMLDownloadRegionScanner.scanDocument(Array(changed.utf8)) }
+        }
+    }
+
+    @Test(arguments: ["<div/>", "<span />", "<iframe/>", "<script />", "<svg/>", "<p/ >", "<br/ >"])
+    func onlyVoidElementsMaySelfClose(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test func voidElementsCountAtTheDepthBoundary() throws {
+        let opens = String(repeating: "<span>", count: 63)
+        let closes = String(repeating: "</span>", count: 63)
+        let valid = opens + "<br/><hr /><img alt='x'>" + closes
+        #expect(try fragment(valid) == valid)
+        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+            _ = try fragment("<div>" + valid + "</div>")
+        }
+    }
+
+    @Test(arguments: ["select", "svg", "math", "template", "form", "frameset", "frame", "plaintext"])
+    func refusesForbiddenElementsEvenWhenBalanced(_ tag: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment("<\(tag)></\(tag)>") }
+    }
+
+    @Test(arguments: ["html", "head", "body"])
+    func documentTagsAreIllegalInContent(_ tag: String) {
+        let inner = "<div><\(tag)></\(tag)></div>"
+        #expect(throws: Failure.invalidDocumentShape) { _ = try fragment(inner) }
+        #expect(throws: Failure.invalidDocumentShape) {
+            _ = try AO3HTMLDownloadParser.chapters(in: wrapDownload(chaptersInnerHTML: inner))
+        }
+    }
+
+    @Test(arguments: ["caption", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th", "col"])
+    func tablePartsRequireTheirParents(_ tag: String) {
+        let markup = tag == "col" ? "<col />" : "<\(tag)>x</\(tag)>"
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test(arguments: [
+        "<table><tr></tr></table>", "<table><td></td></table>", "<table><col /></table>",
+        "<table><tbody><th></th></tbody></table>", "<table><thead><td></td></thead></table>",
+        "<table><tfoot><td></td></tfoot></table>", "<table>misplaced</table>",
+        "<table><div class='meta group'></div><div class='userstuff'>Note</div></table>",
+        "<table><tbody><tr><p>text</p></tr></tbody></table>"
+    ])
+    func refusesImplicitOrFosteredTableParts(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test func explicitTableCountsEveryLevel() throws {
+        let row = "<table><tbody><tr><td>x</td></tr></tbody></table>"
+        let valid = String(repeating: "<div>", count: 60) + row + String(repeating: "</div>", count: 60)
+        #expect(try fragment(valid) == valid)
+        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+            _ = try fragment("<div>" + valid + "</div>")
+        }
+    }
+
+    @Test(arguments: ["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"])
+    func rawTextRequiresOneExactEndAndNeverReachesSwiftSoup(_ tag: String) throws {
+        let start = "<\(tag.uppercased())>"
+        let end = "</\(tag) >"
+        #expect(try fragment("a" + start + "opaque" + end + "b") == "ab")
+        for invalid in [start, start + "text", start + "</\(tag)", start + "</\(tag)x>" + end,
+                        start + "</\(tag) a='b'>", start + "<span></span>" + end,
+                        "<\(tag)/>", start + "</div>" + end] {
+            #expect(throws: Failure.invalidMarkup) { _ = try fragment(invalid) }
+        }
+    }
+
+    @Test func droppedTreesAreGoneAtTheParserBoundary() throws {
+        let source = "<div>A<object><b>hidden</b></object><audio><source /></audio>"
+            + "<button>hidden</button><input><title>plain</TiTlE>B</div>"
+        #expect(try fragment(source) == "<div>AB</div>")
+    }
+
+    @Test(arguments: [
+        "<p><b class='k'>x</p>", "<p><i>x<p>y</i></p>", "<form><span></form>",
+        "<span><noscript></span>", "<select><title>hidden</title></select>",
+        "<span></x></span>", "<b><i>x</b></i>", "<div><span></div>", "<a><a></a></a>"
+    ])
+    func mismatchesCannotReopenFormatting(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test(arguments: ["<", "</", "<div", "<div ", "<span title='abc", "<span title=\"ok\"",
+                      "<div></div", "<!-- no end", "<!--x--", "<!doctype", "<span>", "<b>x"])
+    func truncatedTokensAndUnclosedElementsAreRefused(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+    }
+
+    @Test func previousBypassesFailBeforeAnyDOMIsBuilt() {
+        let opens = String(repeating: "<div>", count: 70)
+        let nesting = opens + String(repeating: "</div>", count: 70)
+        let spans = String(repeating: "<span>", count: 70) + String(repeating: "</span>", count: 70)
+        let repeated = ["<div_x></div>", "<div/>", "<span></x>", "<div></1></div>",
+                        "<p><b class=k>x</p>", "<form><span></form>", "<span><noscript></span>"]
+        let carried = (1...70).map { "<p><b class='a\($0)'><b class='b\($0)'>x</p></b>" }.joined()
+        let attempts = repeated.map { String(repeating: $0, count: 100) } + [
+            carried, "<span =\">" + nesting + "\"></span>", "<span x\">" + nesting + "\"></span>",
+            "<!x\">" + nesting, "<?x\">" + nesting, "<![cdata[>" + spans + "]]>",
+            "<script.foo>" + spans + "</script>", "<title>" + spans + "</TiTlE>",
+            "<title>" + String(repeating: "<x>", count: 100) + "</title>",
+            "<select><title>" + nesting + "</title></select>", "<iframe/>" + nesting,
+            "<script/>" + String(repeating: "<span title=x/>", count: 70) + "</script>",
+            "<svg>" + String(repeating: "<path/>", count: 70) + "</svg>",
+            "<math>" + String(repeating: "<mi/>", count: 70) + "</math>",
+            "<plaintext>" + nesting, "<!-->" + nesting + "-->", "<!--->" + nesting + "-->",
+            "<!-- x --!>" + nesting + "-->", "<iframe>" + String(repeating: "</div>", count: 70) + "</iframe>"
+        ]
+        for attempt in attempts {
+            #expect(throws: Failure.self) { _ = try fragment(attempt) }
+        }
+        for tag in ["iframe", "textarea", "noembed", "xmp", "style", "script", "noscript", "noframes"] {
+            #expect(throws: Failure.invalidMarkup) { _ = try fragment("<\(tag)>" + spans + "</\(tag)>") }
+        }
+    }
+
+    @Test func omittedEndsAndOrdinaryCommentsRemainShallow() throws {
+        let paragraph = (1...80).map { "<p>Paragraph \($0)" }.joined()
+        let list = String(repeating: "<li>Item", count: 80)
+        let definitions = String(repeating: "<dt>Term<dd>Definition", count: 80)
+        let rows = String(repeating: "<tr><th>Name<td>Cell", count: 80)
+        let comment = "<!-- " + String(repeating: "<div>", count: 70) + " -->"
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">Simple</h2>
+        <div class="userstuff">\(comment)\(paragraph)<ul>\(list)</ul><dl>\(definitions)</dl>
+        <table><tbody>\(rows)</tbody></table><p>Visible prose.</p></div>
+        """)
+        let clean = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        #expect(clean.contains(">Paragraph 1</p>"))
+        #expect(clean.contains(">Paragraph 80</p>"))
+        #expect(clean.components(separatedBy: "<li>Item</li>").count == 81)
+        #expect(clean.components(separatedBy: "<dt>Term</dt><dd>Definition</dd>").count == 81)
+        #expect(clean.components(separatedBy: "<tr><th>Name</th><td>Cell</td></tr>").count == 81)
+        #expect(!clean.contains("<!--"))
+        #expect(clean.contains("Visible prose."))
+        #expect(try fragment("<datalist><option>x<option>y</datalist>") == "")
         let closed = String(repeating: "<p><b>x</b></p>", count: 100)
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(closed) == false)
+        #expect(try fragment(closed) == closed)
     }
 
-    /// A cell directly under `table` implies `tbody` and `tr`. A row implies `tbody`.
-    @Test func impliedTablePartsCountTowardDepth() {
-        let opens = String(repeating: "<div>", count: 62)
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(opens + "<table><td></td></table>"))
-        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(opens + "<table><tr></tr></table>"))
+    @Test func sanitizerChecksDepthBeforeUnwrappingUnknownParents() {
+        let nested = String(repeating: "<article>", count: 64) + "x" + String(repeating: "</article>", count: 64)
+        let raw = wrapDownload(chaptersInnerHTML: "<div class='userstuff'>\(nested)</div>")
+        #expect(throws: Failure.markupTooDeep(depthLimit: 64)) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(raw)
+        }
     }
 
     @Test func enforcesLinkProtocolAndRelativeHrefRulesWhileKeepingLinkText() throws {
@@ -473,7 +594,12 @@ struct AO3HTMLDownloadSanitizerTests {
             "ao3_download_unknown_format",
             "ao3_download_maintenance",
             "ao3_download_restricted_signed_out",
-            "ao3_download_work_menu"
+            "ao3_download_work_menu",
+            "ao3_download_missing_work",
+            "ao3_download_work_menu_html_only",
+            "ao3_download_work_menu_unavailable",
+            "ao3_download_chapter_page",
+            "ao3_download_adult_interstitial"
         ] {
             let html = try fixture(refusalFixture)
             #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
