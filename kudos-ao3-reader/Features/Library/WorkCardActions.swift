@@ -191,8 +191,6 @@ struct RemoteWorkReaderDestination: View {
     @Environment(\.queueMembershipOrigin) private var queueOrigin
     @State private var resolved: SavedWork?
     @State private var failure: String?
-    /// The record was made by this open, so a failed open doesn't leave it behind.
-    @State private var insertedStub = false
 
     var body: some View {
         Group {
@@ -215,13 +213,6 @@ struct RemoteWorkReaderDestination: View {
             }
         }
         .task(id: mayResolve) { if mayResolve { await resolve() } }
-        .onDisappear {
-            // Phone test build: a stub made for an open that never got a copy (offline,
-            // a 429, a restricted work) is not kept, synced or backed up.
-            guard insertedStub, let resolved, resolved.modelContext != nil,
-                  !WorkReaderPreparation.hasReadableCopy(for: resolved) else { return }
-            ReadingQueueService.discardUnattachedMetadataIfNeeded(resolved, in: context)
-        }
         .workPrivacyBoundary(privacyTarget)
     }
 
@@ -244,7 +235,6 @@ struct RemoteWorkReaderDestination: View {
             if AO3HTMLLibraryGate.isEnabled {
                 // Phone test build: make the library record from the listing, then let
                 // the reader destination read AO3's download menu and save EPUB or HTML.
-                insertedStub = ReadingQueueService.existingWork(for: summary, in: context) == nil
                 resolved = try ReadingQueueService.ensureLocalMetadata(
                     for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                 )
@@ -1289,7 +1279,9 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                     saved,
                     state: .inLine,
                     origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual),
-                    in: context
+                    in: context,
+                    // One work the user asked for: their session can see a restricted work.
+                    fetchMetadata: WorkAvailability.signedInFetch
                 )
             }
         }
@@ -1353,7 +1345,12 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                     )
                     if isNew { insertedStub = saved }
                 }
-                guard privacy.allows(.work(CanonicalWork(local: saved, remote: work))) else { return }
+                guard privacy.allows(.work(CanonicalWork(local: saved, remote: work))) else {
+                    if let insertedStub {
+                        ReadingQueueService.discardUnattachedMetadataIfNeeded(insertedStub, in: context)
+                    }
+                    return
+                }
                 try await action(saved)
             } catch is CancellationError {
                 if let insertedStub { ReadingQueueService.discardUnattachedMetadataIfNeeded(insertedStub, in: context) }

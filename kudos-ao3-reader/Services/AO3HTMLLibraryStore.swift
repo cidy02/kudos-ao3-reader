@@ -152,7 +152,7 @@ enum AO3HTMLLibraryStore {
         return cachedProgress(id)?.readAt
     }
 
-    static func progress(forWorkID id: UUID) -> Progress? {
+    nonisolated static func progress(forWorkID id: UUID) -> Progress? {
         cachedProgress(id)
     }
 

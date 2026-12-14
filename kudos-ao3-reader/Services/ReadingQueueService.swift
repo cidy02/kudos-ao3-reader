@@ -723,7 +723,8 @@ enum ReadingQueueService {
         state: ReadingQueueMembershipState = .inLine,
         origin: ReadingQueueMembershipOrigin? = nil,
         in context: ModelContext,
-        allowsPreservation: (SavedWork) -> Bool = { _ in true }
+        allowsPreservation: (SavedWork) -> Bool = { _ in true },
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil
     ) async -> ReadingQueueMembership {
         let membership = add(work, to: queue, state: state, origin: origin, in: context)
         // A smart queue never downloads. `add` already refused the membership.
@@ -731,7 +732,7 @@ enum ReadingQueueService {
         // T-276: a queue with Keep downloaded off is just a list; nothing is fetched.
         guard KeepOffline.queueKeeps(queue.keepsWorksOffline) else { return membership }
         do {
-            try await preserve(work, in: context, allowsWork: allowsPreservation)
+            try await preserve(work, in: context, fetchMetadata: fetchMetadata, allowsWork: allowsPreservation)
         } catch {
             // User-facing callers keep the queue membership and surface the
             // preservation state on the work instead of throwing out of the UI.
@@ -776,11 +777,13 @@ enum ReadingQueueService {
         state: ReadingQueueMembershipState = .inLine,
         origin: ReadingQueueMembershipOrigin? = nil,
         in context: ModelContext,
-        allowsPreservation: (SavedWork) -> Bool = { _ in true }
+        allowsPreservation: (SavedWork) -> Bool = { _ in true },
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil
     ) async -> ReadingQueueMembership {
         let queue = ensureSavedForLaterQueue(in: context)
         return await addAndPreserve(
-            work, to: queue, state: state, origin: origin, in: context, allowsPreservation: allowsPreservation
+            work, to: queue, state: state, origin: origin, in: context, allowsPreservation: allowsPreservation,
+            fetchMetadata: fetchMetadata
         )
     }
 
@@ -907,6 +910,12 @@ enum ReadingQueueService {
             work.preservedAt = Date()
             try context.save()
             await syncMetadata(for: work, in: context)
+            return .preserved
+        }
+        // Phone test build: a work with a readable HTML copy is already offline. No EPUB
+        // request (AO3 answers it with /404) and no work-page check; the stored status is
+        // left alone, since it describes the EPUB and syncs to devices without the copy.
+        if !work.hasEPUB, AO3HTMLLibraryStore.hasReadableHTML(for: work) {
             return .preserved
         }
 

@@ -1411,7 +1411,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     work,
                     state: .inLine,
                     origin: resolvedOrigin,
-                    in: context
+                    in: context,
+                    // One work the user asked for: their session can see a restricted work.
+                    fetchMetadata: WorkAvailability.signedInFetch
                 )
                 working = false
                 queueNotice = "Added to Want to Read."

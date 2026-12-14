@@ -171,6 +171,10 @@ enum WorkDownload {
         }
         isRunningBulk = true
         defer { isRunningBulk = false }
+        let toFetch = works.count { work in
+            allowsWork(work) && work.modelContext != nil && !work.isPendingDeletion
+                && !WorkReaderPreparation.hasReadableCopy(for: work)
+        }
         let outcome = await runDownloadCopies(
             works, in: context, queue: queue, marksSaved: marksSaved, allowsWork: allowsWork
         )
@@ -178,6 +182,14 @@ enum WorkDownload {
             let reason = (stop as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: stop)
             let done = outcome.saved == 1 ? "1 copy" : "\(outcome.saved) copies"
             report?.showNotice("Downloads stopped after \(done). \(reason)")
+        } else if outcome.stoppedBy == nil, outcome.saved < toFetch {
+            // Works skipped one by one (restricted, downloads off, a cut-off copy) are
+            // otherwise silent.
+            let skipped = toFetch - outcome.saved
+            report?.showNotice(
+                "Saved \(outcome.saved) of \(toFetch) copies. "
+                    + (skipped == 1 ? "1 work couldn't be downloaded." : "\(skipped) works couldn't be downloaded.")
+            )
         }
         return outcome
     }
@@ -234,7 +246,8 @@ enum WorkDownload {
             let stops: Set<URLError.Code> = [
                 .notConnectedToInternet, .networkConnectionLost, .timedOut,
                 .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed,
-                .internationalRoamingOff, .cancelled
+                .internationalRoamingOff, .cancelled, .secureConnectionFailed, .badServerResponse,
+                .cannotLoadFromNetwork
             ]
             return !stops.contains(url.code)
         default:

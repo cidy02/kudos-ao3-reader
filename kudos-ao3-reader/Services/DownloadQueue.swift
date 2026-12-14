@@ -425,7 +425,7 @@ final class DownloadQueue {
                 if case AO3Error.rateLimited = error, await AO3Client.shared.rateLimitHoldRemaining != nil,
                    !requeuedAfterHold.contains(id), let current = self.index(of: id) {
                     // Back in line once; the loop waits out the hold before trying
-                    // again. A second 429 on the same item fails it, so the run ends.
+                    // again. A second 429 on the same item fails that item.
                     requeuedAfterHold.insert(id)
                     items[current].status = .queued
                     continue
