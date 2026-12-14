@@ -107,7 +107,7 @@ android {
     // TEMPORARY (HAPTICS package): print every lint finding to the CI log.
     lint {
         textReport = true
-        textOutput = file("stdout")
+        textOutput = java.io.File("stdout")
     }
 }
 
