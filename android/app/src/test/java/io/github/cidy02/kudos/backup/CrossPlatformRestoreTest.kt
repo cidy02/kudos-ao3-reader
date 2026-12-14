@@ -22,6 +22,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -164,6 +166,51 @@ class CrossPlatformRestoreTest {
         }
     }
 
+    /**
+     * DATA-9: every key the iOS golden's manifest carries comes back out of Android as iOS wrote
+     * it, compared as JSON values rather than through Android's typed model (which would hide a
+     * key it does not type). Checked after one Android export and after a second Android device
+     * restores that export. [GOLDEN_KEY_DIFFS] lists every path that does not come back
+     * unchanged; a path that starts or stops differing fails this test until the list says so.
+     * iOS mirror: KudosTests/CrossPlatformBackupTests.swift (typed fields only today).
+     */
+    @Test
+    fun everyKeyTheIosGoldenCarriesComesBackOutOfAndroidUnchanged() = runTest {
+        val iosBytes = resourceBytes("cross-platform/ios-export.kudosbackup")
+        val ios = manifestObject(iosBytes)
+        trustGoldenSigners(harness)
+        harness.repository.importV2ZipBytes(iosBytes)
+        val firstBytes = harness.repository.exportV2ZipBytes()
+        val second = Harness().use { device ->
+            trustGoldenSigners(device)
+            device.repository.importV2ZipBytes(firstBytes)
+            manifestObject(device.repository.exportV2ZipBytes())
+        }
+        val afterOne = GoldenKeyDiff.between(ios, manifestObject(firstBytes))
+        val afterTwo = GoldenKeyDiff.between(ios, second)
+        println("DATA-9 golden key diff after one Android export:\n" +
+            afterOne.entries.joinToString("\n") { "  ${it.key}: ${it.value}" })
+        println("DATA-9 golden key diff after a second Android device:\n" +
+            afterTwo.entries.joinToString("\n") { "  ${it.key}: ${it.value}" })
+        assertEquals("after one Android export", GOLDEN_KEY_DIFFS, afterOne)
+        assertEquals("after a second Android device", GOLDEN_KEY_DIFFS, afterTwo)
+    }
+
+    private suspend fun trustGoldenSigners(device: Harness) {
+        val golden = BackupImporter.importV2Zip(resourceBytes("cross-platform/ios-export.kudosbackup")).manifest
+        golden.tombstones.map { it.signerPublicKey }.filter { it.isNotBlank() }.forEach {
+            device.settings.trustTombstonePublicKey(it)
+        }
+    }
+
+    private fun manifestObject(archive: ByteArray): JsonObject {
+        val text = ZipInputStream(ByteArrayInputStream(archive)).use { zip ->
+            generateSequence { zip.nextEntry }.first { it.name == BackupPaths.MANIFEST }
+            zip.readBytes().toString(Charsets.UTF_8)
+        }
+        return Json.parseToJsonElement(text).jsonObject
+    }
+
     private fun localDay(instant: String) = Instant.parse(instant).atZone(ZoneId.systemDefault()).toLocalDate()
 
     /** Every `Originals/` file of [pack] is on [device], under the work it names. */
@@ -274,6 +321,15 @@ class CrossPlatformRestoreTest {
             candidate = candidate.parentFile
         }
         return candidate.toPath().resolve(relative)
+    }
+
+    private companion object {
+        /**
+         * Paths of the iOS golden that do not come back out of Android byte for byte, with how
+         * they differ. `[]` stands for every record of a list. See
+         * docs/android/parity-reviews/DATA-9.md for what each means and which package fixes it.
+         */
+        val GOLDEN_KEY_DIFFS: Map<String, String> = sortedMapOf<String, String>()
     }
 
     private class Harness : AutoCloseable {
