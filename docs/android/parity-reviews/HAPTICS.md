@@ -128,4 +128,18 @@ No Android SDK locally; everything was checked by CI only. Only a person with a 
 
 ## CI
 
-[FILLED IN AT THE END]
+Final Android run: **49213971340** on `83d6c638` (the last commit touching `android/`; this note's
+commit changes only `docs/` and does not start the Android workflow).
+
+- Lint (`lintDebug`): **passes**. The base had 19 errors.
+- `packageRelease`: passed. It failed on the base run and on two of five runs here with
+  `PackageAndroidArtifact$IncrementalSplitterRunnable` and no further detail; it looks intermittent
+  (memory or disk on the runner with the large sherpa-onnx native libraries), not caused by code.
+- Unit tests: 4180 run, **2 failed**, 9 skipped. Both failures are on the base and outside this
+  package (backup staging, after `9771d622` made manifest collections nullable):
+  `ManifestRound2Test.todaysAndroidReplaceCollapsesMissingNullAndEmptySoTheyAreNotWiredYet` and
+  `ManifestRound5Test.streamedRootShapesKeepProductionSchemaAndIgnoreOnlyTheJsonElementPayload`.
+  They belong to the backup lane (DATA-1 or the merge owner).
+- Seen flaky across runs (each failed once or twice, passed on others): `CoverArtUiTest`,
+  `ReadingLogServiceTest.readerViewModelRecordsLocatorActivityAndClampedListeningMode`,
+  `CoverArtBackupTest`, two `SettingsSet1ParityTest` cases (Robolectric timeouts under load).
