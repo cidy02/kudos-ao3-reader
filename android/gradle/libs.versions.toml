@@ -25,6 +25,8 @@ robolectric = "4.16.1"
 room = "2.8.4"
 securityCrypto = "1.1.0"
 tink = "1.16.0"
+# Rich Text editor host (WebViewAssetLoader). 1.15.0 is what Readium already resolved transitively.
+webkit = "1.15.0"
 work = "2.11.2"
 zxingCore = "3.5.4"
 
@@ -53,6 +55,7 @@ androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 androidx-room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }

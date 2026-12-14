@@ -341,8 +341,9 @@ Each numbered entry is also a row in About › Open-Source Components.
    Maven: androidx.lifecycle:lifecycle-runtime-compose:2.10.0
    Maven: androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0
    Maven: androidx.navigation:navigation-compose:2.9.5
+   Maven: androidx.webkit:webkit:1.15.0
    Transitive: the other androidx.* modules these and Readium resolve to, among
-               them appcompat, core, collection, media, media3, webkit, window,
+               them appcompat, core, collection, media, media3, window,
                recyclerview, constraintlayout, emoji2, startup and tracing
    License: Apache-2.0
 
@@ -573,6 +574,42 @@ Each numbered entry is also a row in About › Open-Source Components.
    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+------------------------------------------------------------------------------
+
+26. Rich Text editor: ProseMirror, parse5 and entities
+   https://prosemirror.net
+   Vendored: kudos-ao3-reader/Resources/EditorCore (packaged as assets/editor/)
+   The Rich Text editor page is editor-core's bundle (editor.js), the same
+   bytes the iPhone app ships. editor-core is Kudos's own code (AGPL-3.0-only);
+   its port of otwarchive's HTML cleaning rules is derived from otwarchive
+   (Organization for Transformative Works, GPL-2.0-or-later), as
+   editor-core/NOTICE explains. editor.js bundles these packages:
+   Bundled: entities 9.0.0 (BSD-2-Clause)
+   Bundled: orderedmap 2.1.1 (MIT)
+   Bundled: parse5 8.1.1 (MIT)
+   Bundled: prosemirror-commands 1.7.2 (MIT)
+   Bundled: prosemirror-history 1.5.1 (MIT)
+   Bundled: prosemirror-keymap 1.2.3 (MIT)
+   Bundled: prosemirror-model 1.25.13 (MIT)
+   Bundled: prosemirror-schema-list 1.6.0 (MIT)
+   Bundled: prosemirror-state 1.4.4 (MIT)
+   Bundled: prosemirror-transform 1.12.7 (MIT)
+   Bundled: prosemirror-view 1.42.9 (MIT)
+   Bundled: rope-sequence 1.3.4 (MIT)
+   Bundled: w3c-keyname 2.2.8 (MIT)
+   License: MIT and BSD-2-Clause
+
+   entities: Copyright (c) Felix Böhm
+   parse5: Copyright (c) 2013-2019 Ivan Nikulin
+   prosemirror-*: Copyright (C) 2015-2017 by Marijn Haverbeke and others
+   orderedmap, w3c-keyname: Copyright (C) 2016 by Marijn Haverbeke and others
+   rope-sequence: Copyright (C) 2016 by Marijn Haverbeke
+
+   Each package's licence text is reproduced in full, as the package ships
+   it, in the bundle's THIRD-PARTY-NOTICES.txt, which the app carries as
+   assets/editor/THIRD-PARTY-NOTICES.txt with editor-core/NOTICE beside it.
+   About › Legal Notices › Rich Text Editor Notices shows both.
 
 ------------------------------------------------------------------------------
 

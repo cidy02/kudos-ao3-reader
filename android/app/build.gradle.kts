@@ -135,6 +135,8 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.room.runtime)
+    // Serves the Rich Text editor page from assets/editor/ (writing/rich/RichEditorAssets.kt).
+    implementation(libs.androidx.webkit)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.jsoup)
@@ -179,6 +181,53 @@ tasks.withType<Test>().configureEach {
     System.getProperty("kudos.writeGolden")?.let { systemProperty("kudos.writeGolden", it) }
     // A-567 P1 opt-in harness only: unset in ordinary runs, so the default test heap is unchanged.
     System.getenv("A567_TEST_HEAP")?.let { maxHeapSize = it }
+}
+
+// The Rich Text editor page (WRITE-3). editor-core's `npm run bundle` builds it and commits it into the
+// Apple app's resources (kudos-ao3-reader/Resources/EditorCore/); Android packages the same committed bytes
+// as assets/editor/, with editor-core/NOTICE beside them, so the build needs no npm and both apps ship one
+// bundle. RichEditorAssets serves the page at https://appassets.androidplatform.net/editor/ and About shows
+// the two notices. RichEditorAssetsTest holds the copy's sources to the bridge and schema versions.
+abstract class CopyEditorCoreBundle : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val bundleDirectory: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val noticeFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val source = bundleDirectory.get().asFile
+        val target = outputDirectory.get().asFile.resolve("editor")
+        outputDirectory.get().asFile.deleteRecursively()
+        target.mkdirs()
+        // The files editor-core/scripts/bundle.ts writes (its FILES list), and nothing else.
+        for (name in listOf("editor.html", "editor.css", "editor.js", "THIRD-PARTY-NOTICES.txt")) {
+            val file = source.resolve(name)
+            if (!file.isFile || file.length() == 0L) {
+                throw GradleException("editor-core bundle file $name is missing from $source: run `npm run bundle` in editor-core/")
+            }
+            file.copyTo(target.resolve(name), overwrite = true)
+        }
+        noticeFile.get().asFile.copyTo(target.resolve("NOTICE"), overwrite = true)
+    }
+}
+
+val copyEditorCoreBundle by tasks.registering(CopyEditorCoreBundle::class) {
+    bundleDirectory.set(rootProject.file("../kudos-ao3-reader/Resources/EditorCore"))
+    noticeFile.set(rootProject.file("../editor-core/NOTICE"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/editorCoreAssets"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyEditorCoreBundle, CopyEditorCoreBundle::outputDirectory)
+    }
 }
 
 // Third-party notices audit (docs/android/parity-reviews/NOTICES.md). Opt-in:

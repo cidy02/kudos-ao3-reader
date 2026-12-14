@@ -55,6 +55,7 @@ import io.github.cidy02.kudos.support.Changelog
 import io.github.cidy02.kudos.support.WhatsNewSheet
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
+import io.github.cidy02.kudos.writing.rich.RichEditorAssets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,9 +85,14 @@ fun AboutScreen(
         composable(AboutPage.Licence) { AboutDocumentPage(AboutDocument.Licence, onBack = back) }
         composable(AboutPage.Components) { AboutComponentsPage(onBack = back) }
         composable(AboutPage.Legal) {
-            AboutLegalNoticesPage(onBack = back, onOpenNotices = { navController.navigate(AboutPage.Notices) })
+            AboutLegalNoticesPage(
+                onBack = back,
+                onOpenNotices = { navController.navigate(AboutPage.Notices) },
+                onOpenEditorNotices = { navController.navigate(AboutPage.EditorNotices) }
+            )
         }
         composable(AboutPage.Notices) { AboutDocumentPage(AboutDocument.ThirdPartyNotices, onBack = back) }
+        composable(AboutPage.EditorNotices) { AboutDocumentPage(AboutDocument.EditorNotices, onBack = back) }
     }
 }
 
@@ -96,12 +102,17 @@ internal object AboutPage {
     const val Components = "about-components"
     const val Legal = "about-legal"
     const val Notices = "about-third-party-notices"
+    const val EditorNotices = "about-editor-notices"
 }
 
-/** The two bundled texts About opens (iOS `LegalNoticesView.Document`). */
-internal enum class AboutDocument(val title: String, @param:RawRes val resource: Int) {
+/**
+ * The bundled texts About opens (iOS `LegalNoticesView.Document`), plus the Rich Text editor's notices, which ship
+ * as assets beside the editor page (`assets/editor/`, WRITE-3) rather than as a raw resource.
+ */
+internal enum class AboutDocument(val title: String, @param:RawRes val resource: Int?) {
     Licence("GNU AGPL v3.0", R.raw.license),
-    ThirdPartyNotices("Third-Party Notices", R.raw.third_party_notices)
+    ThirdPartyNotices("Third-Party Notices", R.raw.third_party_notices),
+    EditorNotices(AboutBoardCopy.EDITOR_NOTICES_TITLE, null)
 }
 
 @Composable
@@ -252,7 +263,7 @@ private fun AboutComponentsPage(onBack: () -> Unit) {
 
 /** iOS `SystemLegalNoticesOverview`. */
 @Composable
-private fun AboutLegalNoticesPage(onBack: () -> Unit, onOpenNotices: () -> Unit) {
+private fun AboutLegalNoticesPage(onBack: () -> Unit, onOpenNotices: () -> Unit, onOpenEditorNotices: () -> Unit) {
     val context = LocalContext.current
     SettingsPage(title = "Legal Notices", kicker = "ABOUT", onBack = onBack) {
         item {
@@ -273,6 +284,8 @@ private fun AboutLegalNoticesPage(onBack: () -> Unit, onOpenNotices: () -> Unit)
                     SubjectRowSeparator()
                 }
                 SettingsLinkRow(label = "Third-Party Notices", onClick = onOpenNotices)
+                SubjectRowSeparator()
+                SettingsLinkRow(label = AboutBoardCopy.EDITOR_NOTICES_TITLE, onClick = onOpenEditorNotices)
             }
         }
         item {
@@ -373,7 +386,12 @@ private fun NoticeRow(
 /** Reads a bundled document; a missing one is a packaging bug, said in place (iOS `LegalNoticesView.load`). */
 internal fun loadAboutDocument(context: Context, document: AboutDocument): String =
     runCatching {
-        context.resources.openRawResource(document.resource).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val resource = document.resource
+        if (resource == null) {
+            RichEditorAssets.readNotices(context.assets)
+        } else {
+            context.resources.openRawResource(resource).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: AboutBoardCopy.MISSING_DOCUMENT
 
 private fun openUrl(context: Context, url: String) {
