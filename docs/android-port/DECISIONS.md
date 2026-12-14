@@ -2,6 +2,56 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-14: Android parity task, consolidation (Claude, under the owner's grant of 2026-12-13)
+
+The owner asked for Android to reach full parity with iOS (iOS is the source of truth) and, on
+2026-12-13, authorized Claude to decide without asking and record the decisions here for review.
+Plan and audit: `docs/android/PARITY_AUDIT.md` (branch `claude/android-parity-audit`).
+
+- **2026-12-14 · The newest Android line is `android/redesign-parity`, not the integration branch's `android/`.**
+  It holds about 630 `android/` commits since `a4436bb6` (2026-10-02) that the integration branch never got.
+  The owner chose "Merge them" on 2026-12-13. Branch `claude/android-parity-merge` merges it into the
+  integration branch's tip `152fe51a`. **Reversal:** don't land that branch.
+- **2026-12-14 · iOS files keep the integration branch's text in the merge.** `android/redesign-parity`
+  had edited `kudos-ao3-reader/Services/KudosBackup.swift` and `KudosTests/CrossPlatformBackupTests.swift`;
+  both conflicted, and the integration versions were kept, because the Android lane doesn't change iOS code.
+  **Reversal:** take `origin/android/redesign-parity`'s versions of those two files (an iOS-lane change).
+- **2026-12-14 · Android's accent settings follow A-459 (accent picker back), not T-459 (one fixed colour).**
+  Nine `android/` files conflicted between the integration branch's T-459/T-459c and redesign-parity's A-459.
+  A-459 is the newer, reviewed Android work, and current iOS has an accent picker. **Reversal:** take the
+  integration side of those nine files (listed in merge `3b26ce0f`).
+- **2026-12-14 · Shared docs keep the integration (iOS) text where both sides changed a line.**
+  `AGENT_ONBOARDING.md`, `REGRESSION_TEST_MATRIX.md`, `WRITING_EDITOR_ARCHITECTURE.md` and
+  `DATA_AND_PERSISTENCE_INVARIANTS.md` keep the newer iOS facts; the onboarding line gains Android's test count;
+  `AO3_NETWORKING_POLICY.md` keeps iOS's rows and adds redesign-parity's two Android rows (AO3 Preferences help,
+  Reading history writes); `TASKS.md` keeps every row from both. One wording difference was not taken and needs
+  a look: redesign-parity's invariants line says queue-only works are soft-deleted only by explicit
+  "remove and delete if queue-only" actions; the iOS line says leaving the last queue does it.
+- **2026-12-14 · `android/rd-a567p2` is merged (A-567 P1/P2 streaming groundwork).** It adds only new files
+  (a tokenizer and SQLite staging that nothing calls yet, a parity corpus, opt-in benchmarks) and three opt-in
+  lines in `app/build.gradle.kts`. It was written before A-563 made the manifest's collections and saved
+  searches nullable, so `StagedManifest.kt` needed four `!!` on lists it has just built (commit `9771d622`).
+  **Reversal:** revert the merge `4a554d01` and `9771d622`.
+- **2026-12-14 · `android/fix-savedforlater-race` is merged with no content change.** Its one fix is already
+  in redesign-parity as an equivalent patch; the merge only records the branch as landed.
+- **2026-12-14 · `android/rd-a541` is not merged.** `docs/REDESIGN_DECISIONS.md` (2026-11-22) split A-541
+  into A-541a (landed on redesign-parity, owner-approved 2026-11-24), A-541r (Replace crash journal) and
+  A-541s (sitting-key carry), because each part had gone 5 to 12 review rounds with new P1s. Merging rd-a541
+  would bring back the parts held out on purpose. A-541r's three commits are the design reference for
+  A-567 P4's durable Replace commit; A-541s becomes its own data package (fill-only merge of sitting facts,
+  as iOS `applyChapterTiming(fillOnly:)`). **Reversal:** merge `origin/android/rd-a541`.
+- **2026-12-14 · `android/tasklist-15-reports` and `android/ios-parity-port-2` are not merged as branches** (commit-by-commit check: `docs/android-port/UNMERGED-BRANCHES-2026-12-14.md`).
+  Both sit on August bases (26 and 42 conflicting files, Room schema 8 against today's 16). Each of their
+  21 commits was checked against the merged tree: most are present or superseded. The parts still missing
+  become ordinary packages: the reader's WebView scrollbar and `disablePageTurnsWhileScrolling`, the MuPDF
+  credit on About (until READ-1 removes MuPDF), the release-notes screen nothing calls, and the version
+  number (`versionCode 9` here, while 0.2.2 / versionCode 10 was published; the next release needs 11 or
+  higher). `ios-parity-port-2`'s iOS, LICENSE and README changes are already in the tree.
+  **Reversal:** merge either branch and resolve its conflicts.
+- **2026-12-14 · The Home resume-card port on `claude/android-parity-consolidate` (`0c021a91`) should not land.**
+  A-HOME-1 on redesign-parity is the newer version of the same screen. That branch's docs commit and CI
+  workflow are still useful; the workflow is also on `claude/android-parity-merge`.
+
 - **2026-10-03 (Grok, 2x-b) · A restore adopts the archive clock for records it creates** 
   **What was decided.** A backup restore that inserts a work, a collection, or the Saved for Later queue keeps the archived timestamps. A new work takes the archive's `lastModifiedAt`. A new collection takes the archive's `lastModifiedAt`. A Saved for Later queue that did not exist before this restore takes the archive's `dateUpdated` and `lastMembershipChangedAt` (or `dateUpdated` when the membership clock is absent). Records that already lived in the library still keep the newer of the local and archived clocks. After that, membership restore still raises a queue's `lastMembershipChangedAt` to the newest membership clock. `permanentDeletionScheduledAt` is still not copied out of the archive.
 
