@@ -63,8 +63,8 @@ class ManifestStagingTest {
             assertEquals(todayRaw, raw)
             assertEquals(8, staged.version)
             assertEquals(today.works.size.toLong(), staged.count("works"))
-            assertEquals(today.readingSessions.size.toLong(), staged.count("readingSessions"))
-            assertEquals(today.annotations.size.toLong(), staged.count("annotations"))
+            assertEquals(today.readingSessions.orEmpty().size.toLong(), staged.count("readingSessions"))
+            assertEquals(today.annotations.orEmpty().size.toLong(), staged.count("annotations"))
         }
         assertEquals(emptyList<String>(), leftovers())
     }

@@ -9,6 +9,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -178,6 +180,13 @@ fun RemoteWorkSelectionActions(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // iOS RemoteWorkSelection: a tick per row ticked, but not for the clear when selection ends.
+    val haptics = rememberKudosHaptics()
+    var tickedCount by remember(state) { mutableIntStateOf(state.count) }
+    LaunchedEffect(state, state.count) {
+        if (selectionCountShouldTick(tickedCount, state.count, state.isSelecting)) haptics.selection()
+        tickedCount = state.count
+    }
     var queueWorks by remember { mutableStateOf<List<SavedWork>>(emptyList()) }
     var collectionWorks by remember { mutableStateOf<List<SavedWork>>(emptyList()) }
     fun run(action: suspend (List<AO3WorkSummary>) -> RemoteWorkBulkActions.Result) {

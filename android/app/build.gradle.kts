@@ -103,6 +103,12 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    // TEMPORARY (HAPTICS package): print every lint finding to the CI log.
+    lint {
+        textReport = true
+        textOutput = file("stdout")
+    }
 }
 
 kotlin {
