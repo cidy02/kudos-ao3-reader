@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 import SwiftData
 
 /// Where an HTML download lives and how far it has been read (T-677, PHONE TEST
@@ -31,7 +32,7 @@ enum AO3HTMLLibraryStore {
 
         /// 0…1 through the story, when the chapter numbers are known.
         var storyFraction: Double? {
-            if chapterNumber == nil, let chaptersBefore, let chapterCount, chapterCount > 0 {
+            if chapterNumber == nil, let chaptersBefore, chaptersBefore > 0, let chapterCount, chapterCount > 0 {
                 return min(1, Double(chaptersBefore) / Double(chapterCount))
             }
             guard let chapterNumber, let chapterCount, chapterCount > 0, chapterNumber > 0 else { return nil }

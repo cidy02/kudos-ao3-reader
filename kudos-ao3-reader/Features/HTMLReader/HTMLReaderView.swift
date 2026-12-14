@@ -63,6 +63,10 @@ struct HTMLReaderView: View {
             .onDisappear { saveProgress() }
             .keepScreenAwakeWhileReading()
             .workPrivacyBoundary(privacyTarget)
+            // As the EPUB reader: bars, title, status bar and scroll indicator follow
+            // the page colour, not the app theme.
+            .accentTint(theme.effectiveTint, on: theme.readerChromeTheme)
+            .preferredColorScheme(theme.readerPage.colorScheme)
     }
 
     @ViewBuilder private var content: some View {

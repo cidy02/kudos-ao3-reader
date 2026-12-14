@@ -370,12 +370,26 @@ enum WorkReaderPreparation {
             restoresInFlight[workUUID] = []
             defer { restoresInFlight.removeValue(forKey: workUUID)?.forEach { $0.resume() } }
             // `signedIn: false` (bulk) keeps a run of many works off the account.
+            var trustedRating: String?
             let acquired = try await AO3DownloadPlan.acquire(
-                workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil
+                workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil,
+                onTrustedRating: { trustedRating = $0 }
             )
             guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
                 if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }
                 throw CancellationError()
+            }
+            // DESIGN.md: the rating comes from the page just verified, not the row, so a
+            // work rated up on AO3 is hidden before its copy can open. Blank is
+            // undetermined, which hides an AO3 work.
+            if let trustedRating, work.rating != trustedRating {
+                work.rating = trustedRating
+                work.markModified()
+                try context.save()
+                guard allowsWork(work) else {
+                    if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }
+                    throw CancellationError()
+                }
             }
             switch acquired {
             case let .epub(temp):

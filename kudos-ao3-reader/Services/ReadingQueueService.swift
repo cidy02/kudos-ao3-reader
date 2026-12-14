@@ -1224,7 +1224,9 @@ enum ReadingQueueService {
                         break
                     }
                 }
-                if existing.epubPreservationStatus == .preserved,
+                let existingIsOffline = existing.epubPreservationStatus == .preserved
+                    || (!existing.hasEPUB && AO3HTMLLibraryStore.hasReadableHTML(for: existing))
+                if existingIsOffline,
                    targetQueues.allSatisfy({ queue in
                        existing.queueMemberships.contains { $0.queue?.id == queue.id }
                    }) {
@@ -1232,7 +1234,7 @@ enum ReadingQueueService {
                     progress?(result)
                     continue
                 }
-                if existing.epubPreservationStatus == .preserved {
+                if existingIsOffline {
                     for queue in targetQueues {
                         _ = add(existing, to: queue, state: state, origin: origin, in: context)
                     }
@@ -1267,7 +1269,9 @@ enum ReadingQueueService {
                     result.unavailable += 1
                 } else if outcome == .downloadUnavailable {
                     result.downloadUnavailable += 1
-                } else if saved.epubPreservationStatus == .preserved {
+                } else if saved.epubPreservationStatus == .preserved
+                            || (outcome == .preserved && saved.hasLocalCopy) {
+                    // An HTML copy (phone test build) leaves the EPUB status queued.
                     result.preserved += 1
                 } else {
                     result.failed += 1

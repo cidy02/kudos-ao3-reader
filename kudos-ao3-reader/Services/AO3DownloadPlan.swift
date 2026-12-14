@@ -86,6 +86,22 @@ nonisolated enum AO3DownloadPlan {
         return (.noDownloads, nil)
     }
 
+    /// The rating from the trusted `dl.work.meta.group` outside `#workskin` and
+    /// `#chapters` (DESIGN.md: never from the file, never from the row). Blank when
+    /// that block has no rating: undetermined, which hides an AO3 work.
+    static func readTrustedRating(html: String) -> String {
+        guard let document = try? SwiftSoup.parse(html, "https://\(archiveHost)/"),
+              let groups = try? document.select("dl.work.meta.group").array(),
+              let group = groups.first(where: { !isInsideWorkText($0) })
+        else { return "" }
+        for dd in group.children().array() where dd.tagName() == "dd" && dd.hasClass("rating") {
+            let tags = (try? dd.select("a.tag").array()) ?? []
+            return tags.compactMap { try? $0.text().trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty } ?? ""
+        }
+        return ""
+    }
+
     private static func isInsideWorkText(_ element: Element) -> Bool {
         var node = element.parent()
         while let current = node {
@@ -162,12 +178,13 @@ nonisolated enum AO3DownloadPlan {
         auth: AO3AuthService? = nil,
         fetchWorkPage: WorkPageFetch? = nil,
         downloadHTML: HTMLDownload? = nil,
-        downloadEPUB: EPUBDownload? = nil
+        downloadEPUB: EPUBDownload? = nil,
+        onTrustedRating: ((String) -> Void)? = nil
     ) async throws -> Acquired {
         let workPageRequest = auth.flatMap { auth in
             URL(string: "https://\(archiveHost)/works/\(workID)").flatMap { try? auth.authenticatedRequest(for: $0) }
         }
-        func fetchMenu(_ url: URL) async throws -> (menu: Menu, htmlLink: URL?, finalURL: URL?) {
+        func fetchMenu(_ url: URL) async throws -> (menu: Menu, htmlLink: URL?, finalURL: URL?, rating: String) {
             let page = if let fetchWorkPage {
                 try await fetchWorkPage(url, workPageRequest)
             } else {
@@ -180,11 +197,11 @@ nonisolated enum AO3DownloadPlan {
             // A work page with a long first chapter can run to megabytes; parse it off
             // the main actor.
             let html = page.html
-            let links = await Task.detached(priority: .userInitiated) {
-                readMenuLinks(html: html, workID: workID)
+            let read = await Task.detached(priority: .userInitiated) {
+                (readMenuLinks(html: html, workID: workID), readTrustedRating(html: html))
             }.value
             try Task.checkCancellation()
-            return (links.menu, links.htmlLink, page.finalURL)
+            return (read.0.menu, read.0.htmlLink, page.finalURL, read.1)
         }
         func fetchHTML(_ link: URL) async throws -> Acquired {
             let downloadRequest = auth.flatMap { try? $0.authenticatedRequest(for: link) }
@@ -201,14 +218,16 @@ nonisolated enum AO3DownloadPlan {
         // chaptered work redirects to its first chapter, and the menu is read there.
         guard let workPageURL = workPageURL(workID: workID) else { throw PlanError.notAWorkPage }
         let first = try await fetchMenu(workPageURL)
-        var (menu, htmlLink) = (first.menu, first.htmlLink)
+        var (menu, htmlLink, rating) = (first.menu, first.htmlLink, first.rating)
         // Signed in, an adult work can land on the chapter's adult notice when the
         // redirect drops `view_adult`. One more counted GET repeats it on that
         // chapter URL only.
         if menu == .notAMenu, let hop = adultRepeatURL(after: first.finalURL, workID: workID) {
             let repeated = try await fetchMenu(hop)
-            (menu, htmlLink) = (repeated.menu, repeated.htmlLink)
+            (menu, htmlLink, rating) = (repeated.menu, repeated.htmlLink, repeated.rating)
         }
+        // A trusted menu means a verified work page: its rating is the one to keep.
+        if menu != .notAMenu { onTrustedRating?(rating) }
         switch menu {
         case .notAMenu:
             throw PlanError.notAWorkPage
