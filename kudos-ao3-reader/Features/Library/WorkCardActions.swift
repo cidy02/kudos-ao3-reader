@@ -370,26 +370,30 @@ enum WorkReaderPreparation {
             restoresInFlight[workUUID] = []
             defer { restoresInFlight.removeValue(forKey: workUUID)?.forEach { $0.resume() } }
             // `signedIn: false` (bulk) keeps a run of many works off the account.
-            var trustedRating: String?
+            // DESIGN.md: the rating comes from the page just verified, not the row, so a
+            // work rated up on AO3 is hidden before its copy can open. Written as soon as
+            // the page is read, so a download that then fails still keeps it. A blank
+            // rating (undetermined) replaces only a blank one: this build has no
+            // unverified-rating flag, and blank would hide less than a known adult rating.
+            let ratingBefore = allowsWork(work)
             let acquired = try await AO3DownloadPlan.acquire(
                 workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil,
-                onTrustedRating: { trustedRating = $0 }
+                onTrustedRating: { rating in
+                    guard work.modelContext != nil, !work.isPendingDeletion,
+                          !rating.isEmpty, work.rating != rating else { return }
+                    work.rating = rating
+                    work.markModified()
+                    context.saveBestEffort(reason: "Saving a work's rating from AO3 failed")
+                }
             )
-            guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
+            guard work.modelContext != nil, !work.isPendingDeletion else {
                 if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }
                 throw CancellationError()
             }
-            // DESIGN.md: the rating comes from the page just verified, not the row, so a
-            // work rated up on AO3 is hidden before its copy can open. Blank is
-            // undetermined, which hides an AO3 work.
-            if let trustedRating, work.rating != trustedRating {
-                work.rating = trustedRating
-                work.markModified()
-                try context.save()
-                guard allowsWork(work) else {
-                    if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }
-                    throw CancellationError()
-                }
+            guard allowsWork(work) else {
+                if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }
+                // Allowed before the page was read, hidden now: AO3 rated it up.
+                throw ratingBefore ? WorkDownloadHiddenError.ratedUp : CancellationError()
             }
             switch acquired {
             case let .epub(temp):
@@ -656,6 +660,16 @@ enum WorkReaderPreparation {
             return try await downloadEPUB(id)
         }
         return try await AO3Client.shared.downloadEPUB(workID: id, onProgress: onProgress)
+    }
+}
+
+/// A download stopped because the rating AO3's page gave hides the work. Not a
+/// pushback, so a run over many works goes on to the next work.
+enum WorkDownloadHiddenError: LocalizedError {
+    case ratedUp
+
+    var errorDescription: String? {
+        "This work's rating on AO3 hides it under your settings, so it wasn't downloaded."
     }
 }
 

@@ -587,12 +587,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         case .remote(let work): localWork?.generatedCoverRecipe ?? work.generatedCoverRecipe
         }
         let opened = localWork?.lastReadDate?.formatted(.relative(presentation: .named))
-        let chapterProgress = localWork.flatMap {
-            WorkReadingPosition.chapterProgress(from: $0.readiumLocator)
-        }
-        let chapterName = localWork.flatMap {
-            WorkReadingPosition.title(from: $0.readiumLocator)
-        }
+        // An HTML copy's place has no EPUB locator; an old one would name the wrong chapter.
+        let epubPlace = localWork.flatMap { $0.usesHTMLPlace ? nil : $0.readiumLocator }
+        let chapterProgress = epubPlace.flatMap { WorkReadingPosition.chapterProgress(from: $0) }
+        let chapterName = epubPlace.flatMap { WorkReadingPosition.title(from: $0) }
         let freshChapters = localWork.map {
             max(0, $0.postedChapterCount - $0.knownChapterCount)
         } ?? 0
@@ -1525,6 +1523,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             if work.epubPreservationStatus == .preserved {
                 queueNotice = "The queued EPUB is available offline."
+            } else if outcome == .preserved, WorkReaderPreparation.hasReadableCopy(for: work) {
+                // Phone test build: an HTML copy leaves the EPUB status queued.
+                queueNotice = "An offline copy is saved on this device."
             } else {
                 loadError = ReadingQueueService.preservationFailureMessage(for: outcome)
             }
@@ -1700,6 +1701,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                         }
                         readerWork = work
                     }
+                } catch is CancellationError {
+                    // Left or hidden while it downloaded: nothing to report.
+                    working = false
                 } catch let error as AO3Error {
                     loadError = error.errorDescription
                     working = false

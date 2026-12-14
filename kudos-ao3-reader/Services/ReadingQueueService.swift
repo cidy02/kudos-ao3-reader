@@ -1225,7 +1225,8 @@ enum ReadingQueueService {
                     }
                 }
                 let existingIsOffline = existing.epubPreservationStatus == .preserved
-                    || (!existing.hasEPUB && AO3HTMLLibraryStore.hasReadableHTML(for: existing))
+                    || (!WorkReaderPreparation.hasReadableEPUB(for: existing)
+                        && AO3HTMLLibraryStore.hasReadableHTML(for: existing))
                 if existingIsOffline,
                    targetQueues.allSatisfy({ queue in
                        existing.queueMemberships.contains { $0.queue?.id == queue.id }

@@ -692,6 +692,14 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         legacyReaderProgress ?? readiumProgress
     }
 
+    /// Phone test build: this work is read in the HTML reader (an HTML copy with a
+    /// place, and no EPUB file), so its place is the HTML one, not an EPUB place left
+    /// from before the EPUB was freed. The file is checked only for such works.
+    var usesHTMLPlace: Bool {
+        AO3HTMLLibraryStore.hasCopy(forWorkID: id) && AO3HTMLLibraryStore.hasProgress(forWorkID: id)
+            && !(hasEPUB && FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
     /// `lastReadDate`, or a later read in the HTML reader on this device (phone test
     /// build), which never writes the synced date. For shelf order only.
     var shelfLastReadDate: Date? {
@@ -750,10 +758,10 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// in-chapter scroll fraction, for works not reopened on the Mac since.
     /// `nil` when there's nothing meaningful to show.
     var readingProgress: Double? {
+        // Phone test build: the HTML copy's place, kept on this device only. It wins
+        // over an EPUB place left from before the EPUB was freed.
+        if usesHTMLPlace, let html = AO3HTMLLibraryStore.progress(forWorkID: id)?.storyFraction { return html }
         if let progress = publicationProgress { return progress }
-        // Phone test build: the HTML copy's place, kept on this device only.
-        if !hasEPUB, AO3HTMLLibraryGate.isEnabled,
-           let html = AO3HTMLLibraryStore.progress(forWorkID: id)?.storyFraction { return html }
         let parts = chapters.split(separator: "/")
         if parts.count == 2, let total = Int(parts[1].trimmingCharacters(in: .whitespaces)), total > 1 {
             return min(1, Double(lastSpineIndex + 1) / Double(total))
@@ -764,8 +772,7 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// Short progress label for the Reading Now / Recently Opened cards: the legacy
     /// reader's chapter, else the Readium reader's overall percent.
     var readingProgressLabel: String? {
-        if !hasEPUB, AO3HTMLLibraryGate.isEnabled,
-           let number = AO3HTMLLibraryStore.progress(forWorkID: id)?.displayChapter {
+        if usesHTMLPlace, let number = AO3HTMLLibraryStore.progress(forWorkID: id)?.displayChapter {
             return "Ch \(number)"
         }
         if lastSpineIndex > 0 { return "Ch \(lastSpineIndex + 1)" }

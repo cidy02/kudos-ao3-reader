@@ -293,7 +293,9 @@ enum WorkDetailPresentation {
     /// The label for this work: on the phone test build an HTML copy on the device
     /// is offline, whatever the EPUB status says.
     static func preservationStatusLabel(for work: SavedWork) -> String {
-        if !work.hasEPUB, AO3HTMLLibraryStore.hasReadableHTML(for: work) { return "Offline (HTML copy)" }
+        if !WorkReaderPreparation.hasReadableEPUB(for: work), AO3HTMLLibraryStore.hasReadableHTML(for: work) {
+            return "Offline (HTML copy)"
+        }
         if work.epubPreservationStatus == .preserving, !ReadingQueueService.isPreservingNow(work) {
             return preservationStatusLabel(.queued)
         }

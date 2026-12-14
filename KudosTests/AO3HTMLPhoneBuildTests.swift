@@ -30,6 +30,13 @@ struct AO3HTMLPhoneBuildTests {
         #expect(older.storyFraction == nil)
     }
 
+    @Test func theRatingComesOnlyFromTheTrustedMetadataBlock() throws {
+        let menuPage = try Self.fixture("ao3_download_work_menu")
+        #expect(AO3DownloadPlan.readTrustedRating(html: menuPage) == "General Audiences")
+        // The decoy has no trusted rating, and its copies inside the work text don't count.
+        #expect(AO3DownloadPlan.readTrustedRating(html: try Self.fixture("ao3_download_metadata_decoy")).isEmpty)
+    }
+
     @Test func epubWinsWhenTheMenuListsIt() throws {
         let menu = AO3DownloadPlan.readMenu(html: try Self.fixture("ao3_download_work_menu"), workID: 900_000_001)
         guard case let .epub(url) = menu else { Issue.record("expected EPUB, got \(menu)"); return }

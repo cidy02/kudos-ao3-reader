@@ -91,7 +91,7 @@ nonisolated enum AO3DownloadPlan {
     /// that block has no rating: undetermined, which hides an AO3 work.
     static func readTrustedRating(html: String) -> String {
         guard let document = try? SwiftSoup.parse(html, "https://\(archiveHost)/"),
-              let groups = try? document.select("dl.work.meta.group").array(),
+              let groups = try? document.select("div.work dl.work.meta.group").array(),
               let group = groups.first(where: { !isInsideWorkText($0) })
         else { return "" }
         for dd in group.children().array() where dd.tagName() == "dd" && dd.hasClass("rating") {
