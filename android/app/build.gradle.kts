@@ -56,6 +56,7 @@ android {
         targetSdk = 37
         versionCode = 9
         versionName = "0.2.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Escaped for a Java string literal inside generated BuildConfig.
         buildConfigField("String", "GIT_COMMIT_SHA", "\"${gitCommitSha.replace("\"", "\\\"")}\"")
         buildConfigField("String", "GIT_BRANCH", "\"${gitBranch.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
@@ -73,6 +74,11 @@ android {
     }
 
     buildTypes {
+        // A-567 P1 device benchmarks only: -PkudosAppIdSuffix=.bench installs beside, never over, the real app.
+        // Unset (the default) changes nothing.
+        (project.findProperty("kudosAppIdSuffix") as String?)?.let { suffix ->
+            getByName("debug") { applicationIdSuffix = suffix }
+        }
         release {
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
@@ -169,4 +175,6 @@ ksp {
 // read the committed fixtures; `./gradlew … -Dkudos.writeGolden=true` rewrites Android's export.
 tasks.withType<Test>().configureEach {
     System.getProperty("kudos.writeGolden")?.let { systemProperty("kudos.writeGolden", it) }
+    // A-567 P1 opt-in harness only: unset in ordinary runs, so the default test heap is unchanged.
+    System.getenv("A567_TEST_HEAP")?.let { maxHeapSize = it }
 }
