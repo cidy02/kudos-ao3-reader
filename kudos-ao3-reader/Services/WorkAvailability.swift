@@ -52,21 +52,65 @@ enum WorkAvailability {
             return
         }
 
+        await confirm(work, in: context, fetchMetadata: fetchMetadata)
+    }
+
+    /// What one work-page fetch said. `inconclusive` covers a timeout, a 429, AO3
+    /// maintenance or a parse failure; `unchecked` means no request was made (no AO3
+    /// identity, or the work went away before the answer came back).
+    enum Verdict: Equatable {
+        case present
+        case deleted
+        case inconclusive
+        case unchecked
+    }
+
+    /// The one-request check behind `verify`, without its tag-refresh delegation, so
+    /// a caller that must act on the answer gets it back.
+    ///
+    /// T-684: AO3 turned EPUB downloads off on 2026-12-04, and the download now
+    /// redirects to `/404` (otwarchive `spec/controllers/downloads_controller_spec.rb`
+    /// @212662125, lines 9-22), which `AO3Client` maps to `AO3Error.notFound`. A failed
+    /// download is therefore no evidence that the work is gone; Preservation asks the
+    /// work page through here before recording anything about availability.
+    @discardableResult
+    static func confirm(
+        _ work: SavedWork,
+        in context: ModelContext,
+        fetchMetadata: MetadataFetch? = nil
+    ) async -> Verdict {
+        guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
+        guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else { return .unchecked }
+        work.ao3WorkID = id
         do {
             _ = try await (fetchMetadata ?? liveFetch)(id)
-            guard work.modelContext != nil, !work.isPendingDeletion else { return }
+            guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             record(.present, on: work, in: context)
+            return .present
         } catch AO3Error.notFound {
-            guard work.modelContext != nil, !work.isPendingDeletion else { return }
+            guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             Log.library.info("AO3 no longer has work \(id, privacy: .private(mask: .hash)); marking the local copy as the last one")
             record(.deleted, on: work, in: context)
+            return .deleted
         } catch {
             // A timeout or a parse failure says nothing about whether the work exists,
             // so nothing is recorded — including the timestamp, so a later pass still
             // treats this work as unchecked rather than as verified-present.
             let reason = error.localizedDescription
             Log.library.notice("Availability check for work \(id, privacy: .private(mask: .hash)) was inconclusive: \(reason, privacy: .public)")
+            return .inconclusive
         }
+    }
+
+    /// How long a confirmed-present answer stands in for a fresh check. The series run
+    /// confirms a flagged work and then preserves it; without this the download's 404
+    /// would fetch the same page a second time a moment later.
+    static let recentCheckWindow: TimeInterval = 10 * 60
+
+    /// True when this work's page was proven present within `recentCheckWindow`.
+    static func wasRecentlyConfirmedPresent(_ work: SavedWork, now: Date = Date()) -> Bool {
+        guard !work.ao3Unavailable, let checked = work.lastAvailabilityCheck else { return false }
+        return now.timeIntervalSince(checked) < recentCheckWindow
     }
 
     enum Outcome {

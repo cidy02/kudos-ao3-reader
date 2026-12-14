@@ -1092,6 +1092,8 @@ struct ReadingQueueTests {
         context.insert(work)
         ReadingQueueService.add(work, to: queue, in: context)
 
+        // T-684: a flagged work is re-checked against its page first; this page 404s,
+        // so the skip stands. Stubbed so the test never reaches AO3.
         let result = await ReadingQueueService.preserveSeries(
             [summary(11)],
             to: [queue],
@@ -1099,6 +1101,7 @@ struct ReadingQueueTests {
             preserveWork: { _, _, _ in
                 throw AO3Error.network("Preserver should not be called.")
             },
+            fetchMetadata: { _ in throw AO3Error.notFound },
             pauseNanos: 0
         )
 
