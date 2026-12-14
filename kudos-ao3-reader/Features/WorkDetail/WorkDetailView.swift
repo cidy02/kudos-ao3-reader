@@ -1171,7 +1171,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     // MARK: - Library state helpers
 
     var preservingStatusIsBusy: Bool {
-        working || preservingSeries || localWork?.epubPreservationStatus == .preserving
+        working || preservingSeries || localWork.map(ReadingQueueService.isPreservingNow) == true
     }
 
     var statusFooter: String {

@@ -471,7 +471,8 @@ struct ReadingQueueBrowserView: View {
         let isBlurred = gate.isBlurred(work, enabled: hideMature, mode: matureMode)
         let offlineLabel: String? = entry.section == .inLine
             ? Self.offlineRowLabel(
-                isDownloaded: work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
+                isDownloaded: (work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path))
+                    || AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
             )
             : nil
         let hasFootnote = !isBlurred

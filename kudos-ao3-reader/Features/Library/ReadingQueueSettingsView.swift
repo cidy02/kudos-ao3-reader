@@ -129,7 +129,8 @@ struct ReadingQueueSettingsView: View {
     var body: some View {
         let currentWorks = LibraryWorkSwipePrivacy.actionableWorks(resolveWorks(), gate: gate, hideMature: hideMature)
         let currentPreserved = currentWorks.filter {
-            $0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path)
+            ($0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path))
+                || AO3HTMLLibraryStore.hasCopy(forWorkID: $0.id)
         }
         let currentBytes = currentPreserved.reduce(Int64(0)) { $0 + queueWorkFileSize($1.fileURL) }
         List {

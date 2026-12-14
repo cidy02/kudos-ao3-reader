@@ -522,6 +522,15 @@ enum ReadingQueueService {
         context.saveBestEffort(reason: "Saving queue source visit failed")
     }
 
+    /// Works whose preservation is running in this launch. A `.preserving` status
+    /// left by a run the app was killed in is not busy (it would lock Work Detail's
+    /// Want to Read toggle for good).
+    private(set) static var preservingNow: Set<UUID> = []
+
+    static func isPreservingNow(_ work: SavedWork) -> Bool {
+        work.epubPreservationStatus == .preserving && preservingNow.contains(work.id)
+    }
+
     /// One run per queue: turning Keep offline on again replaces the run already
     /// going, so two never fetch side by side.
     private static var missingWorksRuns: [UUID: Task<Void, Never>] = [:]
@@ -929,6 +938,9 @@ enum ReadingQueueService {
         work.ao3WorkID = id
         work.epubPreservationStatus = .preserving
         try context.save()
+        let preservingID = work.id
+        preservingNow.insert(preservingID)
+        defer { preservingNow.remove(preservingID) }
 
         do {
             let temp: URL = if let downloadEPUB {

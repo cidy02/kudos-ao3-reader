@@ -182,7 +182,8 @@ struct ReadingQueueStorageView: View {
 
     private var preservedWorks: [SavedWork] {
         queuedWorks.filter { work in
-            work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)
+            (work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path))
+                || AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
         }
     }
 
