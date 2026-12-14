@@ -17,7 +17,7 @@ import org.junit.Test
  * `copyEditorCoreBundle` Gradle task copies; `RichEditorAssetLoaderTest` checks what the APK itself serves.
  *
  * Mirrors iOS `RichEditorBridgeAndHostTests.bundledEditorPageResolvesAndEnforcesSecurityPolicy`,
- * `navigationPolicyBlocksEverythingButTheBundleOrigin` (the path rules) and
+ * `navigationPolicyAllowsOnlyKudosEditorBundleURLs` (the path rules) and
  * `schemeHandlerServesAllowedBundleAssetsAndBlocksTraversalAndDisallowedTypes` (the served types).
  */
 class RichEditorAssetsTest {
