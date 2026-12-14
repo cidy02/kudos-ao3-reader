@@ -3,6 +3,7 @@ package io.github.cidy02.kudos.network.ao3
 import io.github.cidy02.kudos.BuildConfig
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 
@@ -73,7 +74,8 @@ class AO3FeatureTag(val feature: AO3AutomatedFeature) : AbstractCoroutineContext
 /**
  * Runs [block] tagged as [feature]. Behaves like calling [block] directly: a block that
  * finished is answered even if its caller was cancelled meanwhile (`withContext` alone
- * would drop that answer on the way out), so a read that reached AO3 is never lost.
+ * would drop that answer on the way out), so a read that reached AO3 is never lost, and
+ * a block that cancels its current job cancels the caller's.
  */
 suspend fun <T> withAO3Feature(feature: AO3AutomatedFeature, block: suspend () -> T): T {
     var finished = false
@@ -85,6 +87,9 @@ suspend fun <T> withAO3Feature(feature: AO3AutomatedFeature, block: suspend () -
         }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         if (!finished) throw cancelled
+        // withContext gave the block a job of its own: a block that cancelled its current
+        // job cancelled only that one. Carry it to the caller, as a direct call would.
+        currentCoroutineContext().cancel(cancelled)
     }
     @Suppress("UNCHECKED_CAST")
     return value as T

@@ -1,11 +1,16 @@
 package io.github.cidy02.kudos.network.ao3
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,6 +34,26 @@ class AO3FeatureUserAgentTest {
             assertEquals(tokenAndPhrase.first, feature.token)
             assertEquals(tokenAndPhrase.second, feature.phrase)
         }
+    }
+
+    /** The tag wrapper must not change cancellation: a finished read is kept, and a cancel reaches the caller. */
+    @Test fun featureScopeKeepsAFinishedAnswerAndPassesCancellationOn() = runTest {
+        var tagged: AO3AutomatedFeature? = null
+        var answer: String? = null
+        var activeAfter = true
+        val job = launch {
+            answer = withAO3Feature(AO3AutomatedFeature.UpdateChecks) {
+                tagged = currentAO3Feature()
+                currentCoroutineContext()[Job]!!.cancel()
+                "read"
+            }
+            activeAfter = currentCoroutineContext().isActive
+        }
+        job.join()
+        assertEquals(AO3AutomatedFeature.UpdateChecks, tagged)
+        assertEquals("read", answer)
+        assertFalse(activeAfter)
+        assertTrue(job.isCancelled)
     }
 
     // iOS `userAgent(feature:)`: the tag sits inside the KudosReader comment; nil is the plain UA.
