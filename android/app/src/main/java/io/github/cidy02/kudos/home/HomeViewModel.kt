@@ -16,6 +16,7 @@ import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
 import io.github.cidy02.kudos.works.WorkMetadataRefresh
 import io.github.cidy02.kudos.works.WorkRepository
 import io.github.cidy02.kudos.works.WorkUpdateChecker
+import io.github.cidy02.kudos.network.ao3.search.WorkUpdateSearchSeenStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,9 +59,13 @@ class HomeViewModel(
     private val authRepository: AO3AuthRepository,
     private val accountListRepository: AccountListRepository,
     private val privacyGate: PrivacyGate = PrivacyGate(),
+    /** Device-local: what anonymous search has shown it can see (iOS `WorkUpdateSearchSeenStore`). */
+    updateSearchSeenStore: WorkUpdateSearchSeenStore = WorkUpdateSearchSeenStore(),
     private val updateChecker: WorkUpdateChecker = WorkUpdateChecker(
         workRepository = workRepository,
-        metadataRepository = metadataRepository
+        metadataRepository = metadataRepository,
+        searchBatch = { batch, page -> metadataRepository.updateSearchPage(batch, page) },
+        seenStore = updateSearchSeenStore
     )
 ) : ViewModel() {
 
@@ -235,7 +240,8 @@ class HomeViewModel(
             metadataRepository: AO3WorkMetadataRepository,
             authRepository: AO3AuthRepository,
             accountListRepository: AccountListRepository,
-            privacyGate: PrivacyGate = PrivacyGate()
+            privacyGate: PrivacyGate = PrivacyGate(),
+            updateSearchSeenStore: WorkUpdateSearchSeenStore = WorkUpdateSearchSeenStore()
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -246,7 +252,8 @@ class HomeViewModel(
                         metadataRepository = metadataRepository,
                         authRepository = authRepository,
                         accountListRepository = accountListRepository,
-                        privacyGate = privacyGate
+                        privacyGate = privacyGate,
+                        updateSearchSeenStore = updateSearchSeenStore
                     ) as T
                 }
             }

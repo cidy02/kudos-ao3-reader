@@ -10,15 +10,69 @@ class AO3MaintenanceException : RuntimeException("AO3 is down for maintenance.")
 class AO3RequestCoordinator(
     private val config: AO3NetworkConfig = AO3NetworkConfig(),
     private val clock: AO3Clock = SystemAO3Clock,
-    private val delay: AO3Delay = CoroutineAO3Delay
+    private val delay: AO3Delay = CoroutineAO3Delay,
+    /** Where pacer notices go; a seam so plain JVM tests need no Android log. */
+    private val notice: (String) -> Unit = { message ->
+        runCatching { android.util.Log.i("AO3RequestCoordinator", message) }
+    }
 ) {
     private val semaphore = Semaphore(config.maxConcurrentRequests)
     private val spacingMutex = Mutex()
     private var hasStartedRequest = false
     private var nextRequestStartMillis = 0L
 
+    /**
+     * Request starts still inside the rolling budget window. Only real starts are kept:
+     * a wait that is cancelled or stopped by a maintenance hold throws before its start
+     * is added. That is iOS's reservation rollback in this design, where the wait runs
+     * under [spacingMutex] so no other caller can take the slot meanwhile.
+     */
+    private val recentStarts = ArrayDeque<Long>()
+    private var lastBudgetNoticeMillis: Long? = null
+
+    /** Test seam (iOS `budgetNoticeCount`): budget-wait notices emitted. */
+    var budgetNoticeCount: Int = 0
+        private set
+
+    private val updateCheckMutex = Mutex()
+    private var hasStartedUpdateCheck = false
+    private var nextUpdateCheckStartMillis = 0L
+
     companion object {
         const val MAINTENANCE_HOLD_MILLIS: Long = 60_000L
+
+        /**
+         * Apple `AO3Client.budgetedStart`. [recentStarts] are earlier request starts (any
+         * order, may include old ones); [plannedStart] is when the next request would start
+         * under the 0.6 s rule. Returns the start that also respects "at most [limit] starts
+         * in any [window] millis", and the starts to keep (only those newer than
+         * `start - window`, plus the start itself, oldest first).
+         */
+        fun budgetedStart(
+            plannedStart: Long,
+            recentStarts: List<Long>,
+            limit: Int,
+            window: Long
+        ): Pair<Long, List<Long>> {
+            // Budget off: no crash, just the planned time and a sorted list.
+            if (limit <= 0 || window <= 0) return plannedStart to recentStarts.sorted()
+
+            val sorted = recentStarts.sorted()
+            // A start counts while it is strictly newer than `plannedStart - window`.
+            val countFrom = plannedStart - window
+            val counting = sorted.filter { it > countFrom }
+
+            var start = plannedStart
+            // At `limit` starts in the window already: wait for the oldest counting one to leave it.
+            if (counting.size >= limit) {
+                val pushed = counting[counting.size - limit] + window
+                if (pushed > start) start = pushed
+            }
+
+            val keepFrom = start - window
+            val keep = (sorted.filter { it > keepFrom } + start).sorted()
+            return start to keep
+        }
     }
 
     @Volatile
@@ -51,17 +105,55 @@ class AO3RequestCoordinator(
         }
     }
 
+    /**
+     * Apple `AO3Client.paceUpdateCheck()`: Home's update-check reads start at least
+     * [AO3NetworkConfig.updateCheckSpacingMillis] apart. Called before [coordinate], as
+     * iOS calls it before `pace()`: the other order would claim a 0.6 s slot and then
+     * sleep past it. Cancellable; a maintenance hold stops it before and after the wait.
+     */
+    suspend fun awaitUpdateCheckTurn() {
+        throwIfHeldForMaintenance()
+        updateCheckMutex.withLock {
+            val now = clock.nowMillis()
+            val waitMillis = if (hasStartedUpdateCheck) (nextUpdateCheckStartMillis - now).coerceAtLeast(0) else 0
+            if (waitMillis > 0) delay.delay(waitMillis)
+            throwIfHeldForMaintenance()
+            val start = maxOf(now + waitMillis, clock.nowMillis())
+            hasStartedUpdateCheck = true
+            nextUpdateCheckStartMillis = start + config.updateCheckSpacingMillis
+        }
+    }
+
     private suspend fun awaitSpacingTurn() {
         spacingMutex.withLock {
             val now = clock.nowMillis()
-            if (hasStartedRequest) {
-                val waitMillis = (nextRequestStartMillis - now).coerceAtLeast(0)
-                if (waitMillis > 0) delay.delay(waitMillis)
+            val window = config.requestBudgetWindowMillis
+            recentStarts.removeAll { it <= now - window }
+
+            val plannedStart = if (hasStartedRequest) maxOf(now, nextRequestStartMillis) else now
+            val budgetStart = budgetedStart(plannedStart, recentStarts, config.requestBudgetLimit, window).first
+            val waitMillis = budgetStart - now
+            if (budgetStart > plannedStart) {
+                // Once per window, as iOS: sustained traffic must not log every request.
+                val last = lastBudgetNoticeMillis
+                if (last == null || now - last >= window) {
+                    lastBudgetNoticeMillis = now
+                    budgetNoticeCount += 1
+                    notice(
+                        "Pacer budget: ${config.requestBudgetLimit} starts in ${window / 1000}s reached, " +
+                            "waiting ${waitMillis / 1000.0}s"
+                    )
+                }
+            } else if (waitMillis > 5_000) {
+                notice("Pacer backlog: waiting ${waitMillis / 1000.0}s")
             }
+            if (waitMillis > 0) delay.delay(waitMillis)
             // A request that waited here must not go out after another one met the maintenance page meanwhile.
             throwIfHeldForMaintenance()
+            val actualStart = maxOf(budgetStart, clock.nowMillis())
+            recentStarts.addLast(actualStart)
             hasStartedRequest = true
-            nextRequestStartMillis = clock.nowMillis() + config.minDelayBetweenRequestsMillis
+            nextRequestStartMillis = actualStart + config.minDelayBetweenRequestsMillis
         }
     }
 }

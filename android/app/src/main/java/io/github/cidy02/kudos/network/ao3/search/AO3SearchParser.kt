@@ -16,6 +16,32 @@ class AO3SearchParser {
         return parseWorksListPage(html, page, blurbSelector = "li.work.blurb")
     }
 
+    /**
+     * Apple `AO3Client.parseUpdateSearchPage`: a batched update search page must be a
+     * real search answer, so an error flash (a query AO3 refused) or an empty page without
+     * AO3's own "Search Results" / "No results found" landmarks throws instead of reading
+     * as "nothing changed". Callers then fall back to per-work reads.
+     */
+    fun parseUpdateSearchPage(html: String, page: Int): AO3SearchPage {
+        val document = Jsoup.parse(html, AO3Constants.BASE_URL)
+        if (document.selectFirst(".flash.error") != null) {
+            throw AO3SearchParseException.MissingRequiredStructure("AO3 refused the update search.")
+        }
+        val parsed = parseSearchPage(html, page)
+        if (parsed.works.isEmpty()) {
+            val hasSearchHeading = document.select("h2.heading").any {
+                it.text().contains("search results", ignoreCase = true)
+            }
+            val hasNoResults = document.select("p").any {
+                it.text().contains("no results found", ignoreCase = true)
+            }
+            if (!hasSearchHeading && !hasNoResults) {
+                throw AO3SearchParseException.MissingRequiredStructure("Not an AO3 search results page.")
+            }
+        }
+        return parsed
+    }
+
     fun parseWorksListPage(
         html: String,
         page: Int,

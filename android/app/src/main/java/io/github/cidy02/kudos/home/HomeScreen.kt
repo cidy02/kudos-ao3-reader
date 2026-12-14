@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.cidy02.kudos.account.AccountListRepository
 import io.github.cidy02.kudos.app.PrivacyGate
@@ -38,6 +39,7 @@ import io.github.cidy02.kudos.library.LibraryPrivacyVisibility
 import io.github.cidy02.kudos.library.LibraryRepository
 import io.github.cidy02.kudos.library.QueueEditorSheet
 import io.github.cidy02.kudos.library.ReadingQueueRepository
+import io.github.cidy02.kudos.network.ao3.search.WorkUpdateSearchSeenStore
 import io.github.cidy02.kudos.library.readingProgressFraction
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
@@ -79,6 +81,14 @@ fun HomeScreen(
     onOpenQueues: () -> Unit = {},
     onOpenCollection: (String) -> Unit = {}
 ) {
+    val appContext = LocalContext.current.applicationContext
+    val updateSearchSeenStore = remember(appContext) {
+        WorkUpdateSearchSeenStore(
+            io.github.cidy02.kudos.search.SharedPreferencesKudosStringStore(
+                appContext.getSharedPreferences(WorkUpdateSearchSeenStore.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            )
+        )
+    }
     val viewModel: HomeViewModel = viewModel(
         factory = HomeViewModel.factory(
             libraryRepository = libraryRepository,
@@ -86,7 +96,8 @@ fun HomeScreen(
             metadataRepository = metadataRepository,
             authRepository = authRepository,
             accountListRepository = accountListRepository,
-            privacyGate = privacyGate
+            privacyGate = privacyGate,
+            updateSearchSeenStore = updateSearchSeenStore
         )
     )
     val state by viewModel.state.collectAsState()

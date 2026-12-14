@@ -181,11 +181,15 @@ class OkHttpAO3Client(
             return AO3Result.Failure(AO3Error.Validation("Invalid AO3 URL: $url"))
         }
 
+        // Read in the caller's coroutine: the coalesced fetch runs in the coalescer's scope.
+        // As on iOS, a read that joins one already in flight shares its User-Agent.
+        val feature = currentAO3Feature()
         return coalescer.coalesce(key) {
             executeWithRetry(
                 method = AO3HttpMethod.GET,
                 url = key.canonicalUrl,
-                headers = headers
+                headers = headers,
+                feature = feature
             )
         }
     }
@@ -218,7 +222,8 @@ class OkHttpAO3Client(
             method = AO3HttpMethod.GET,
             url = key.canonicalUrl,
             headers = headers,
-            onProgress = onProgress
+            onProgress = onProgress,
+            feature = currentAO3Feature()
         )
     }
 
@@ -268,7 +273,8 @@ class OkHttpAO3Client(
         url: String,
         headers: Map<String, String>,
         formBody: String? = null,
-        beforeSend: () -> Unit = {}
+        beforeSend: () -> Unit = {},
+        feature: AO3AutomatedFeature? = null
     ): AO3Result<AO3HttpResponse> {
         var retryNumber = 0
         while (true) {
@@ -277,10 +283,12 @@ class OkHttpAO3Client(
                 coordinator.liftMaintenanceHold()
             }
             val result = try {
+                // Feature gap first, then the global slot, each attempt (iOS `performFetch`).
+                if (feature?.usesUpdateCheckSpacing == true) coordinator.awaitUpdateCheckTurn()
                 coordinator.coordinate {
                     currentCoroutineContext().ensureActive()
                     beforeSend()
-                    performOnce(method, url, headers, formBody)
+                    performOnce(method, url, headers, formBody, feature)
                 }
             } catch (e: AO3MaintenanceException) {
                 return AO3Result.Failure(AO3Error.Maintenance)
@@ -299,9 +307,10 @@ class OkHttpAO3Client(
         method: AO3HttpMethod,
         url: String,
         headers: Map<String, String>,
-        formBody: String? = null
+        formBody: String? = null,
+        feature: AO3AutomatedFeature? = null
     ): AO3Result<AO3HttpResponse> {
-        val request = buildRequest(method, url, headers, formBody)
+        val request = buildRequest(method, url, headers, formBody, feature)
         return try {
             val response = okHttpClient.newCall(request).await()
             withContext(Dispatchers.IO) {
@@ -324,7 +333,8 @@ class OkHttpAO3Client(
         method: AO3HttpMethod,
         url: String,
         headers: Map<String, String>,
-        onProgress: (Double) -> Unit
+        onProgress: (Double) -> Unit,
+        feature: AO3AutomatedFeature? = null
     ): AO3Result<AO3BinaryResponse> {
         var retryNumber = 0
         while (true) {
@@ -333,9 +343,10 @@ class OkHttpAO3Client(
                 coordinator.liftMaintenanceHold()
             }
             val result = try {
+                if (feature?.usesUpdateCheckSpacing == true) coordinator.awaitUpdateCheckTurn()
                 coordinator.coordinate {
                     currentCoroutineContext().ensureActive()
-                    performBinaryOnce(method, url, headers, onProgress)
+                    performBinaryOnce(method, url, headers, onProgress, feature)
                 }
             } catch (e: AO3MaintenanceException) {
                 return AO3Result.Failure(AO3Error.Maintenance)
@@ -354,9 +365,10 @@ class OkHttpAO3Client(
         method: AO3HttpMethod,
         url: String,
         headers: Map<String, String>,
-        onProgress: (Double) -> Unit
+        onProgress: (Double) -> Unit,
+        feature: AO3AutomatedFeature?
     ): AO3Result<AO3BinaryResponse> {
-        val request = buildRequest(method, url, headers)
+        val request = buildRequest(method, url, headers, feature = feature)
         return try {
             val response = okHttpClient.newCall(request).await()
             withContext(Dispatchers.IO) {
@@ -373,13 +385,15 @@ class OkHttpAO3Client(
         method: AO3HttpMethod,
         url: String,
         headers: Map<String, String>,
-        formBody: String? = null
+        formBody: String? = null,
+        feature: AO3AutomatedFeature? = null
     ): Request {
         val builder = Request.Builder().url(url)
         headers.forEach { (name, value) ->
             builder.header(name, value)
         }
-        builder.header("User-Agent", AO3UserAgent.VALUE)
+        // Set last, so no caller's header can fork the app's identity.
+        builder.header("User-Agent", AO3UserAgent.value(feature))
 
         return when (method) {
             AO3HttpMethod.GET -> builder.get().build()
