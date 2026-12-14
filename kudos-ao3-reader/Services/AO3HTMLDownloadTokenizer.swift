@@ -243,6 +243,7 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private mutating func validateParent(of name: String) throws {
         let scope = stack.last ?? Level()
         let parent = stack.last?.name
