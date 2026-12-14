@@ -610,6 +610,56 @@ from a downloaded file can run or load (reviewed again).
 No tests added or changed this round. Tests that inject a downloader keep the old
 EPUB-only paths.
 
+## Round 10 (2026-12-14)
+
+Four new reviewers, each fresh, none from rounds 1 to 9.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| Compile and type check of round 9 | 1 | 0 |
+| Download runs after round 9 | 0 | 0 |
+| Reading experience | 0 | 1 |
+| Privacy and project rules | 0 | 2 |
+
+### P0 and P1 findings and fixes
+
+1. P0: round 9's new log line in `AO3HTMLLibraryStore` needed `import OSLog`
+   (member import visibility is on), so the app would not have built. Fixed.
+2. A download kept the rating already on the row, so a work rated up on AO3
+   could open uncovered. Fixed: the rating comes from the verified work page's
+   own `dl.work.meta.group`, blank when it has none (undetermined, hidden).
+3. The HTML reader's bars, title and status bar followed the app theme, so a dark
+   page under a light app theme had black text on black. Fixed.
+4. Left, matters only once AO3 offers EPUB again: the availability check after an
+   import is signed in by default, and remote bulk Download still imports EPUBs
+   with no gap or stop.
+
+### P2 findings fixed
+
+- A preface place no longer reads as 0% progress.
+- Series runs count an HTML copy as saved.
+
+### P2 findings left
+
+- A run that stops on pushback leaves the untried works queued with no message
+  and no Retry; the download queue's banner just disappears when it stops.
+- A Read that waits behind a Download opens a finished work at its old place.
+- The download-menu branch of the queue skips the Keep-offline re-check and the
+  import's finishing steps; works not in the library or in Recently Deleted still
+  take the EPUB-only path; runs can overlap; the queue waits out a 429 hold.
+- `preserveMany` pauses 2 s even before works that need no request.
+- Reader: a line break becomes a paragraph; centred and right-to-left text are
+  ignored; a list item with a paragraph puts the bullet alone; long one-chapter
+  works freeze while laid out; VoiceOver has no heading levels or chapter
+  announcement; Next Chapter leads to the Afterword; an out-of-range place falls
+  back to chapter one; very long lines in landscape.
+- `ao3_download_maintenance.html` copies AO3's own maintenance page; it needs a
+  source and license line in the facts file.
+
+### Tests
+
+No tests added or changed this round.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
