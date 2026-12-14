@@ -81,4 +81,13 @@ went into a new file to keep the background behaviour together.
 
 ## CI
 
-Final run: see the report for the run id and result.
+Android run 49365894183 at b07151eb (the code commit; this note's commit touches only docs and
+starts no Android run). Result: failure, from base issues only.
+
+- lintDebug: the base's 19 errors (first `support/ShakeDetector.kt`), fixed on another branch.
+- Unit tests: 4189 run (base 4174 plus the 15 added here). Every new test passed. Attempt 1 had 4
+  timeouts (Brief3caScreenTest, CoverArtBackupTest, CommentsViewModelDraftTest,
+  ActionParityFormsTest) on a slow runner; attempt 2 passed all four and failed 2 others
+  (LibraryHistoryScreenTest, SettingsA66ParityTest with a FileStorage IOException). None of these
+  touch the privacy code. Attempt 3 failed before compiling, unable to fetch the Kotlin Compose
+  Gradle plugin.
