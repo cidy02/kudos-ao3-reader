@@ -34,11 +34,35 @@ class AO3WordCounterTests {
         assertEquals(2, AO3WordCounter.count("caf&eacute; &amp; tea"))
         assertEquals(2, AO3WordCounter.count("<b>foo</b>bar"))
     }
+    /**
+     * Ruby's `[[:word:]]`, as otwarchive's WordCounter answers it (Ruby 3.4.13): Alphabetic, marks, decimal digits,
+     * `_` and the joiners ZWNJ/ZWJ. A joiner between Han characters is a word of its own, since it is not in a counted
+     * script. iOS `AO3WordCounterTests.wordCharactersAreRubysWordClass`.
+     */
     @Test fun wordCharactersAreRubysWordClass() {
         assertEquals(3, AO3WordCounter.count("Ⓐ Ⅷ ０"))
         assertEquals(0, AO3WordCounter.count("² ①"))
-        assertEquals(2, AO3WordCounter.count("a\u200Cb"))
-        assertEquals(2, AO3WordCounter.count("日\u200C本"))
+        assertEquals(1, AO3WordCounter.count("a\u200Cb"))
+        assertEquals(3, AO3WordCounter.count("日\u200C本"))
+    }
+
+    /** Persian writes ZWNJ inside words: "نمی‌دانم" (I don't know) is one word on AO3 (iOS AO3WordCounter.swift). */
+    @Test fun persianZeroWidthNonJoinerStaysInsideTheWord() {
+        assertEquals(1, AO3WordCounter.count("نمی\u200Cدانم"))
+        assertEquals(2, AO3WordCounter.count("<p>نمی\u200Cدانم چرا</p>"))
+    }
+
+    /** iOS `AO3WordCounter.measure`: the total plus how many tokens came from Han/Hiragana/Katakana/Thai. */
+    @Test fun measureCountsScriptCharactersAlongsideTheTotal() {
+        assertEquals(AO3WordCounter.Breakdown(total = 0, scriptCharacters = 0), AO3WordCounter.measure(""))
+        assertEquals(AO3WordCounter.Breakdown(total = 4, scriptCharacters = 3), AO3WordCounter.measure("東京でcoffee"))
+        assertEquals(AO3WordCounter.Breakdown(total = 3, scriptCharacters = 2), AO3WordCounter.measure("日\u200C本"))
+        assertEquals(
+            AO3WordCounter.Breakdown(total = 5, scriptCharacters = 3),
+            AO3WordCounter.measure("<p>Stop--now</p><!-- 語 --><p><b>日本</b>語</p>"),
+        )
+        assertEquals(AO3WordCounter.Breakdown(total = 2, scriptCharacters = 0), AO3WordCounter.measure("well-known words"))
+        assertEquals(AO3WordCounter.count("<p>Hello 世界 world</p>"), AO3WordCounter.measure("<p>Hello 世界 world</p>").total)
     }
     @Test fun digitsAndUnderscoresAreWordCharacters() {
         assertEquals(3, AO3WordCounter.count("in 2024, snake_case"))
@@ -56,7 +80,7 @@ class AO3WordCounterTests {
     @Test fun supplementaryScriptsAndInheritedMarksUseCodePoints() {
         assertEquals(2, AO3WordCounter.count("𠀀𠀁"))
         assertEquals(1, AO3WordCounter.count("e\u0301"))
-        assertEquals(2, AO3WordCounter.count("a\u200Db"))
+        assertEquals(1, AO3WordCounter.count("a\u200Db"))
     }
 }
 
