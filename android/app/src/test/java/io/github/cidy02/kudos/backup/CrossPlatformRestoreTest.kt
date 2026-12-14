@@ -188,15 +188,10 @@ class CrossPlatformRestoreTest {
         }
         val afterOne = GoldenKeyDiff.between(ios, manifestObject(firstBytes))
         val afterTwo = GoldenKeyDiff.between(ios, second)
-        println("DATA-9 golden key diff after one Android export:\n" +
-            afterOne.entries.joinToString("\n") { "  ${it.key}: ${it.value}" })
-        println("DATA-9 golden key diff after a second Android device:\n" +
-            afterTwo.entries.joinToString("\n") { "  ${it.key}: ${it.value}" })
         fun shown(diffs: Map<String, String>) = diffs.entries.joinToString("\n") { "  ${it.key}: ${it.value}" }
-        assertTrue(
-            "after one Android export:\n${shown(afterOne)}\nafter a second Android device:\n${shown(afterTwo)}",
-            afterOne == GOLDEN_KEY_DIFFS && afterTwo == GOLDEN_KEY_DIFFS
-        )
+        val report = "after one Android export:\n${shown(afterOne)}\nafter a second Android device:\n${shown(afterTwo)}"
+        println("DATA-9 golden key diff\n$report")
+        assertTrue(report, afterOne == GOLDEN_KEY_DIFFS && afterTwo == GOLDEN_KEY_DIFFS)
     }
 
     private suspend fun trustGoldenSigners(device: Harness) {
