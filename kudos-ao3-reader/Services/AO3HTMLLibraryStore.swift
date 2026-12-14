@@ -14,6 +14,17 @@ enum AO3HTMLLibraryStore {
         /// When this device last read the copy. Orders the shelves for an HTML work
         /// without writing the synced `lastReadDate`.
         var readAt: Date?
+        /// The chapter's number (1-based, story chapters only) and how many there are,
+        /// so the shelves and Work Details can show progress outside the reader.
+        /// Nil in places saved by earlier builds.
+        var chapterNumber: Int? = nil
+        var chapterCount: Int? = nil
+
+        /// 0…1 through the story, when the chapter numbers are known.
+        var storyFraction: Double? {
+            guard let chapterNumber, let chapterCount, chapterCount > 0, chapterNumber > 0 else { return nil }
+            return min(1, (Double(chapterNumber - 1) + min(max(fraction, 0), 1)) / Double(chapterCount))
+        }
     }
 
     enum InstallError: LocalizedError, Equatable {

@@ -49,7 +49,9 @@ nonisolated enum HTMLReaderDocument {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable: "This saved copy couldn't be read. Delete the work and open it again to download it."
+            case .unreadable:
+                "This saved copy couldn't be read. Delete the work, empty it from Recently Deleted, "
+                    + "then download it again."
             case .noText: "This saved copy has no text to show."
             }
         }

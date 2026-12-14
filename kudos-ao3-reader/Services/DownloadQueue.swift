@@ -350,10 +350,13 @@ final class DownloadQueue {
         let batch = WorkIdentityBatch(in: context)
         defer { batch.stopTrackingChanges() }
 
-        while let index = items.firstIndex(where: { $0.status == .queued }) {
+        var requeuedAfterHold = Set<Int>()
+        while items.contains(where: { $0.status == .queued }) {
             // A 429 holds every request for a while. Wait it out rather than fail
-            // each item that is left.
+            // each item that is left. The list can change while waiting (a cancel),
+            // so the next item is looked up after the wait.
             do { try await AO3Client.shared.waitOutRateLimitHold() } catch { break }
+            guard let index = items.firstIndex(where: { $0.status == .queued }) else { break }
             let id = items[index].id
             guard canStartDownload(at: index, using: batch, in: context) else { continue }
             guard let activeIndex = await readyIndexAfterSpacing(for: id, using: batch, in: context) else {
@@ -420,8 +423,10 @@ final class DownloadQueue {
                 if let current = self.index(of: id) { items[current].status = .done }
             } catch {
                 if case AO3Error.rateLimited = error, await AO3Client.shared.rateLimitHoldRemaining != nil,
-                   let current = self.index(of: id) {
-                    // Back in line; the loop waits out the hold before trying again.
+                   !requeuedAfterHold.contains(id), let current = self.index(of: id) {
+                    // Back in line once; the loop waits out the hold before trying
+                    // again. A second 429 on the same item fails it, so the run ends.
+                    requeuedAfterHold.insert(id)
                     items[current].status = .queued
                     continue
                 }

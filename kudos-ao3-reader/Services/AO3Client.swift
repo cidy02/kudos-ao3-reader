@@ -551,6 +551,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             // round-trip and may have set a cookie, so the purge must run
             // regardless of whether the status throws.
             defer { Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url) }
+            // A redirect followed inside this GET (a chaptered work's page goes to
+            // chapter 1) was one more request to AO3; book it like the downloads do.
+            if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
             try checkStatus(response) { data }
             return (data, response.url)
         }
@@ -1367,6 +1370,10 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             // a body `URLCache` may have stored, so the eviction runs regardless of
             // status — same reasoning as `purgeSessionCookie` on the anonymous path.
             defer { evictFromSharedCache(request, responseURL: response.url) }
+            // A followed redirect was one more request to AO3; book it.
+            if let requested = request.url, Self.wasRedirected(from: requested, to: response.url) {
+                countFollowedRedirect()
+            }
             try checkStatus(response) { data }
             return (data, response.url)
         }
@@ -2057,8 +2064,7 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             page = try await fetchHTMLWithURL(from: url)
         }
         // A chaptered work answers with a redirect to chapter 1, followed in the
-        // same paced GET.
-        if Self.wasRedirected(from: url, to: page.finalURL) { countFollowedRedirect() }
+        // same paced GET; the fetch itself books that hop.
         return page
     }
 

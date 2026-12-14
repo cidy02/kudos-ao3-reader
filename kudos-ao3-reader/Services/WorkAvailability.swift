@@ -32,6 +32,9 @@ enum WorkAvailability {
         return try await AO3Client.shared.workMetadata(workID: workID)
     }
 
+    /// The user's own session, for a single work they asked about.
+    static var signedInFetch: MetadataFetch { liveFetch }
+
     /// The check without the user's session, for runs over many works (the
     /// background sweep), so a long run is never made from their account.
     static let anonymousFetch: MetadataFetch = { workID in

@@ -14,6 +14,8 @@ struct HTMLReaderView: View {
 
     @Environment(ThemeManager.self) private var theme
     @Environment(\.scenePhase) private var scenePhase
+    /// Part of the text's cache key, so a system text size change applies at once.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var sections: [HTMLReaderDocument.Section]?
     @State private var loadError: String?
     @State private var index = 0
@@ -47,6 +49,10 @@ struct HTMLReaderView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar { if isRevealed, let sections { toolbarItems(sections) } }
+            #if os(iOS)
+            // Same as the EPUB reader: the tab bar would take a third of a small screen.
+            .toolbar(.hidden, for: .tabBar)
+            #endif
             .task(id: work.id) { await load() }
             .onChange(of: scenePhase) { _, phase in if phase != .active { saveProgress() } }
             .onDisappear { saveProgress() }
@@ -58,7 +64,7 @@ struct HTMLReaderView: View {
         if let sections, sections.indices.contains(index) {
             #if canImport(UIKit)
             let page = theme.readerPage
-            let identity = "\(index)|\(fontScale)|\(page.backgroundHex)|\(page.textHex)"
+            let identity = "\(index)|\(fontScale)|\(dynamicTypeSize)|\(page.backgroundHex)|\(page.textHex)"
             HTMLChapterTextView(
                 text: textCache.text(for: identity) {
                     HTMLReaderTextBuilder.attributedText(for: sections[index], scale: fontScale, page: page)
@@ -169,9 +175,19 @@ struct HTMLReaderView: View {
     /// Reading Now still lists the work, because `hasStartedReading` counts an HTML
     /// place.
     private func saveProgress() {
-        guard sections != nil else { return }
+        guard let sections else { return }
+        // A deleted work keeps no place.
+        guard work.modelContext != nil, !work.isPendingDeletion else { return }
+        let chapterCount = sections.count(where: \.isChapter)
+        let chapterNumber = sections.indices.contains(index) && sections[index].isChapter
+            ? sections[...index].count(where: \.isChapter)
+            : nil
         AO3HTMLLibraryStore.setProgress(
-            .init(chapter: index, fraction: min(max(fraction, 0), 1), readAt: Date()), forWorkID: work.id
+            .init(
+                chapter: index, fraction: min(max(fraction, 0), 1), readAt: Date(),
+                chapterNumber: chapterNumber, chapterCount: chapterCount
+            ),
+            forWorkID: work.id
         )
     }
 
@@ -193,7 +209,11 @@ struct HTMLReaderView: View {
         }.value
         switch result {
         case let .success(loaded):
-            let saved = AO3HTMLLibraryStore.progress(forWorkID: work.id)
+            // A place that Clear Reading Positions emptied (chapter 0, top) opens at the
+            // first chapter, not the front matter.
+            let saved = AO3HTMLLibraryStore.progress(forWorkID: work.id).flatMap { place in
+                place.chapter > 0 || place.fraction > 0 ? place : nil
+            }
             let firstChapter = loaded.firstIndex(where: \.isChapter) ?? 0
             let start = saved.map(\.chapter).flatMap { loaded.indices.contains($0) ? $0 : nil } ?? firstChapter
             index = start

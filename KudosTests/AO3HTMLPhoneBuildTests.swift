@@ -20,6 +20,16 @@ struct AO3HTMLPhoneBuildTests {
 
     // MARK: Menu
 
+    @Test func anHTMLPlaceGivesStoryProgressAndAnOlderPlaceDecodes() throws {
+        typealias Place = AO3HTMLLibraryStore.Progress
+        let middle = Place(chapter: 4, fraction: 0.5, readAt: nil, chapterNumber: 3, chapterCount: 4)
+        #expect(middle.storyFraction == 0.625)
+        #expect(Place(chapter: 0, fraction: 0, readAt: nil).storyFraction == nil)
+        let older = try JSONDecoder().decode(Place.self, from: Data(#"{"chapter":2,"fraction":0.25}"#.utf8))
+        #expect(older.chapterNumber == nil)
+        #expect(older.storyFraction == nil)
+    }
+
     @Test func epubWinsWhenTheMenuListsIt() throws {
         let menu = AO3DownloadPlan.readMenu(html: try Self.fixture("ao3_download_work_menu"), workID: 900_000_001)
         guard case let .epub(url) = menu else { Issue.record("expected EPUB, got \(menu)"); return }

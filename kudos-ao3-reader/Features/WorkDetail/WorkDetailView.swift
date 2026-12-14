@@ -1344,9 +1344,13 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             }
             // Phone test build: save the metadata now, then fetch EPUB or HTML from
             // the work's download menu (the EPUB-only path fails while AO3 has EPUB off).
+            // Only a record this tap made is dropped on failure; one revived from
+            // Recently Deleted is not deleted for good.
+            let isNew = remote.map { ReadingQueueService.existingWork(for: $0, in: context) == nil } ?? false
             withLocalWork(requireEPUB: false) { saved in
                 Task {
                     guard !(await performDownload(.download, on: saved)) else { return }
+                    guard isNew else { return }
                     // The stub made just now for this tap is not saved; don't leave
                     // it behind when nothing was downloaded.
                     ReadingQueueService.discardUnattachedMetadataIfNeeded(saved, in: context)
@@ -1500,7 +1504,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             queueNotice = nil
             let outcome: ReadingQueueService.PreservationOutcome
             do {
-                outcome = try await ReadingQueueService.preserve(work, in: context)
+                outcome = try await ReadingQueueService.preserve(
+                    work, in: context, fetchMetadata: WorkAvailability.signedInFetch
+                )
             } catch is CancellationError {
                 queueNotice = "Preservation was cancelled."
                 return

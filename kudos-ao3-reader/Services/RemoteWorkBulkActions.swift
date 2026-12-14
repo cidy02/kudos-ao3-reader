@@ -105,13 +105,19 @@ func bulkSaveForLaterRemote(
                 in: context,
                 downloadEPUB: downloadEPUB,
                 fetchMetadata: fetchMetadata ?? (isLive ? WorkAvailability.anonymousFetch : nil),
-                using: batch
+                using: batch,
+                throwsPushback: isLive
             )
         } catch is CancellationError {
             return nil
         } catch {
             batch.identity.invalidate()
             failureCount += 1
+            if isLive, !WorkDownload.bulkDownloadContinues(after: error) {
+                // AO3 pushed back: the works left are not tried.
+                failureCount += selected.count - offset - 1
+                break
+            }
         }
     }
     guard failureCount > 0 else { return nil }

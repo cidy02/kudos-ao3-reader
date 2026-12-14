@@ -191,6 +191,8 @@ struct RemoteWorkReaderDestination: View {
     @Environment(\.queueMembershipOrigin) private var queueOrigin
     @State private var resolved: SavedWork?
     @State private var failure: String?
+    /// The record was made by this open, so a failed open doesn't leave it behind.
+    @State private var insertedStub = false
 
     var body: some View {
         Group {
@@ -213,6 +215,13 @@ struct RemoteWorkReaderDestination: View {
             }
         }
         .task(id: mayResolve) { if mayResolve { await resolve() } }
+        .onDisappear {
+            // Phone test build: a stub made for an open that never got a copy (offline,
+            // a 429, a restricted work) is not kept, synced or backed up.
+            guard insertedStub, let resolved, resolved.modelContext != nil,
+                  !WorkReaderPreparation.hasReadableCopy(for: resolved) else { return }
+            ReadingQueueService.discardUnattachedMetadataIfNeeded(resolved, in: context)
+        }
         .workPrivacyBoundary(privacyTarget)
     }
 
@@ -235,6 +244,7 @@ struct RemoteWorkReaderDestination: View {
             if AO3HTMLLibraryGate.isEnabled {
                 // Phone test build: make the library record from the listing, then let
                 // the reader destination read AO3's download menu and save EPUB or HTML.
+                insertedStub = ReadingQueueService.existingWork(for: summary, in: context) == nil
                 resolved = try ReadingQueueService.ensureLocalMetadata(
                     for: summary, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                 )
@@ -1324,6 +1334,9 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
             actionError = nil
             defer { working = false }
 
+            // Phone test build: a record this tap made is dropped again when the action
+            // fails, so a failed Read or Download leaves no stub to sync or back up.
+            var insertedStub: SavedWork?
             do {
                 let saved: SavedWork
                 // Phone test build: AO3's EPUB downloads are off, so the copy comes from
@@ -1334,15 +1347,19 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                         in: context, allowsWork: allowsAction(on:)
                     )
                 } else {
+                    let isNew = ReadingQueueService.existingWork(for: work, in: context) == nil
                     saved = try ReadingQueueService.ensureLocalMetadata(
                         for: work, importSource: WorkImportSource(origin: queueOrigin), origin: queueOrigin, in: context
                     )
+                    if isNew { insertedStub = saved }
                 }
                 guard privacy.allows(.work(CanonicalWork(local: saved, remote: work))) else { return }
                 try await action(saved)
             } catch is CancellationError {
+                if let insertedStub { ReadingQueueService.discardUnattachedMetadataIfNeeded(insertedStub, in: context) }
                 return
             } catch {
+                if let insertedStub { ReadingQueueService.discardUnattachedMetadataIfNeeded(insertedStub, in: context) }
                 actionError = WorkCardActionError.message(for: error)
             }
         }

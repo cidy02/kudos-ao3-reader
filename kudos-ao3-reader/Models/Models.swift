@@ -751,6 +751,9 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// `nil` when there's nothing meaningful to show.
     var readingProgress: Double? {
         if let progress = publicationProgress { return progress }
+        // Phone test build: the HTML copy's place, kept on this device only.
+        if !hasEPUB, AO3HTMLLibraryGate.isEnabled,
+           let html = AO3HTMLLibraryStore.progress(forWorkID: id)?.storyFraction { return html }
         let parts = chapters.split(separator: "/")
         if parts.count == 2, let total = Int(parts[1].trimmingCharacters(in: .whitespaces)), total > 1 {
             return min(1, Double(lastSpineIndex + 1) / Double(total))
@@ -761,6 +764,10 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// Short progress label for the Reading Now / Recently Opened cards: the legacy
     /// reader's chapter, else the Readium reader's overall percent.
     var readingProgressLabel: String? {
+        if !hasEPUB, AO3HTMLLibraryGate.isEnabled,
+           let number = AO3HTMLLibraryStore.progress(forWorkID: id)?.chapterNumber {
+            return "Ch \(number)"
+        }
         if lastSpineIndex > 0 { return "Ch \(lastSpineIndex + 1)" }
         if let readium = readiumProgress { return "\(Int((readium * 100).rounded()))%" }
         return nil
