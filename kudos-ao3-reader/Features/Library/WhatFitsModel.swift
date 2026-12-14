@@ -213,7 +213,8 @@ enum WhatFitsPlanner {
             let section: WhatFitsEntry.Section = work.hasStartedReading
                 ? .finishInThisSitting
                 : .startAndFinish
-            let isOffline = (work.hasEPUB && fileExists(work.fileURL)) || AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
+            let isOffline = (work.hasEPUB && fileExists(work.fileURL))
+                || AO3HTMLLibraryStore.hasCopy(forWorkID: work.id)
             timedCandidates.append(TimedCandidate(
                 work: work,
                 queueNames: candidate.queueNames,
