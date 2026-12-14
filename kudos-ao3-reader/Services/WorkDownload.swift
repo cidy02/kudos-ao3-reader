@@ -155,9 +155,35 @@ enum WorkDownload {
     /// A run over many works (DESIGN.md: no new bulk exception): anonymous, 2 s
     /// between works, and it stops when AO3 pushes back or the phone is offline.
     /// Returns how many copies were saved and whether the run stopped early.
+    /// One run at a time, app-wide: a second tap while one runs would fetch the same
+    /// works twice and break the gap between works.
+    @MainActor private static var isRunningBulk = false
+
     @MainActor
     @discardableResult
     static func downloadCopies(
+        _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue?,
+        marksSaved: Bool, report: ActionToastCenter? = nil, allowsWork: @escaping (SavedWork) -> Bool
+    ) async -> (saved: Int, stoppedBy: Error?) {
+        guard !isRunningBulk else {
+            report?.showNotice("Downloads are already running. They go one work at a time.")
+            return (0, nil)
+        }
+        isRunningBulk = true
+        defer { isRunningBulk = false }
+        let outcome = await runDownloadCopies(
+            works, in: context, queue: queue, marksSaved: marksSaved, allowsWork: allowsWork
+        )
+        if let stop = outcome.stoppedBy, !(stop is CancellationError) {
+            let reason = (stop as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: stop)
+            let done = outcome.saved == 1 ? "1 copy" : "\(outcome.saved) copies"
+            report?.showNotice("Downloads stopped after \(done). \(reason)")
+        }
+        return outcome
+    }
+
+    @MainActor
+    private static func runDownloadCopies(
         _ works: [SavedWork], in context: ModelContext, queue: DownloadQueue?,
         marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool
     ) async -> (saved: Int, stoppedBy: Error?) {
@@ -187,7 +213,8 @@ enum WorkDownload {
         return (saved, nil)
     }
 
-    /// A problem with one work skips that work. AO3 asking us to slow down, being
+    /// A problem with one work skips that work, including a restricted work that AO3
+    /// answers with its sign-in page. AO3 asking us to slow down, being
     /// down, refusing us (including a challenge page that is not a work page), or
     /// the phone being offline stops the whole run.
     nonisolated static func bulkDownloadContinues(after error: Error) -> Bool {
@@ -200,6 +227,8 @@ enum WorkDownload {
             case .notFound, .http, .parse, .authenticationRequired: return true
             }
         case let plan as AO3DownloadPlan.PlanError:
+            // A restricted work only skips; any other page that isn't the work
+            // (a challenge page) stops the run.
             return plan != .notAWorkPage
         case let url as URLError:
             let stops: Set<URLError.Code> = [
@@ -217,7 +246,7 @@ enum WorkDownload {
     @MainActor
     static func performBulk(
         _ action: Action, on works: [SavedWork], in context: ModelContext, queue: DownloadQueue? = nil,
-        allowsWork: ((SavedWork) -> Bool)? = nil
+        report: ActionToastCenter? = nil, allowsWork: ((SavedWork) -> Bool)? = nil
     ) async {
         if AO3HTMLLibraryGate.isEnabled, action == .download {
             let allowed: (SavedWork) -> Bool = { allowsWork?($0) ?? true }
@@ -229,7 +258,9 @@ enum WorkDownload {
                     WorkLifecycle.setSaved(work, true, in: context)
                 }
             }
-            await downloadCopies(toFetch, in: context, queue: queue, marksSaved: true, allowsWork: allowed)
+            await downloadCopies(
+                toFetch, in: context, queue: queue, marksSaved: true, report: report, allowsWork: allowed
+            )
             return
         }
         for work in works {

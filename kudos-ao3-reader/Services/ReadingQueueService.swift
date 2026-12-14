@@ -532,12 +532,19 @@ enum ReadingQueueService {
         Task {
             // A gap between works, and a stop when AO3 pushes back, as every run
             // over many works keeps (DESIGN.md).
+            // `preserve` reports most AO3 errors as a failed outcome, so the 429 hold
+            // is checked here; it throws a cancel when one work is deleted mid-run,
+            // which skips only that work.
             for (offset, work) in missing.enumerated() {
                 if offset > 0 {
                     do { try await Task.sleep(nanoseconds: preservationRequestPauseNanos) } catch { return }
                 }
+                if await AO3Client.shared.rateLimitHoldRemaining != nil { return }
                 do {
-                    _ = try await preserve(work, in: context)
+                    // Anonymous, like every run over many works (DESIGN.md).
+                    _ = try await preserve(work, in: context, fetchMetadata: WorkAvailability.anonymousFetch)
+                } catch is CancellationError {
+                    if Task.isCancelled { return }
                 } catch {
                     guard WorkDownload.bulkDownloadContinues(after: error) else { return }
                 }
@@ -938,9 +945,11 @@ enum ReadingQueueService {
             let verdict: WorkAvailability.Verdict = if WorkAvailability.wasRecentlyConfirmedPresent(work) {
                 .present
             } else {
-                // Anonymous: preservation runs over many works (DESIGN.md).
+                // Runs over many works pass an anonymous fetch (DESIGN.md); a single
+                // work the user asked for uses their session, so a restricted work
+                // can still be seen.
                 await WorkAvailability.confirm(
-                    work, in: context, fetchMetadata: fetchMetadata ?? WorkAvailability.anonymousFetch
+                    work, in: context, fetchMetadata: fetchMetadata
                 )
             }
             guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }

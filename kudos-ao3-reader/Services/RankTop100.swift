@@ -234,6 +234,11 @@ struct RankTop100Loader: Sendable {
 
     let store: RankTop100Store
     let clock: RankTop100Clock
+    /// The client's shared 429 hold, which another feature's request may have
+    /// started. While it runs nothing is sent, and it is not this feature's throttle.
+    var sharedHoldRemaining: @Sendable () async -> TimeInterval? = {
+        await AO3Client.shared.rateLimitHoldRemaining
+    }
 
     func run(
         requests: [RankTop100PageRequest],
@@ -274,6 +279,11 @@ struct RankTop100Loader: Sendable {
                 }
                 try Task.checkCancellation()
                 let requestStart = await clock.now()
+                if let held = await sharedHoldRemaining() {
+                    return RankTop100Outcome(
+                        pages: pages, stop: .unavailable(.retryAfter(requestStart.addingTimeInterval(held)))
+                    )
+                }
                 let reservation = await store.reserveRequest(at: requestStart)
                 guard reservation.allowsRun else {
                     return RankTop100Outcome(pages: pages, stop: .unavailable(reservation))

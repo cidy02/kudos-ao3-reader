@@ -9,12 +9,15 @@ struct WorkDownloadButton: View {
     var allowsAction: () -> Bool = { true }
     @Environment(\.modelContext) private var context
     @Environment(DownloadQueue.self) private var downloadQueue
-    /// Phone test build: the gate skips the queue's banner, so a failure is shown here.
-    @State private var failure: String?
+    /// Phone test build: the gate skips the queue's banner, and this button often
+    /// sits in a menu that is gone by the time a download fails, so a failure is
+    /// shown as an app-wide notice.
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
 
     var body: some View {
         if let action = WorkDownload.action(for: work) {
             let label = WorkDownload.label(action)
+            let toastCenter = toastCenter
             Button {
                 guard work.modelContext != nil, !work.isPendingDeletion, allowsAction() else { return }
                 Haptics.selection()
@@ -29,7 +32,8 @@ struct WorkDownloadButton: View {
                         )
                     } catch is CancellationError {
                     } catch {
-                        failure = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+                        let reason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
+                        toastCenter?.showNotice("Couldn't download \(work.title). \(reason)")
                     }
                 }
             } label: {
@@ -37,15 +41,6 @@ struct WorkDownloadButton: View {
             }
             .disabled(action.isInformational)
             .tint(.blue)
-            .alert(
-                "Couldn't Download",
-                isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
-                presenting: failure
-            ) { _ in
-                Button("OK", role: .cancel) {}
-            } message: { message in
-                Text(message)
-            }
         }
     }
 }

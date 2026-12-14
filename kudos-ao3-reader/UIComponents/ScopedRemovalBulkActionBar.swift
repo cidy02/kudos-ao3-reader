@@ -218,7 +218,8 @@ struct ScopedRemovalBulkActionBar: View {
             Button {
                 Task {
                     await WorkDownload.performBulk(
-                        download, on: works, in: context, queue: downloadQueue, allowsWork: allows
+                        download, on: works, in: context, queue: downloadQueue, report: toastCenter,
+                        allowsWork: allows
                     )
                 }
             } label: {
@@ -282,7 +283,9 @@ struct ScopedRemovalBulkActionBar: View {
         isDownloading = true
         defer { isDownloading = false }
         // Anonymous, spaced and stopping on AO3 pushback (`WorkDownload.downloadCopies`).
-        await WorkDownload.downloadCopies(missingCopies, in: context, queue: nil, marksSaved: false, allowsWork: allows)
+        await WorkDownload.downloadCopies(
+            missingCopies, in: context, queue: nil, marksSaved: false, report: toastCenter, allowsWork: allows
+        )
     }
 
     private func bulkFavorite() {

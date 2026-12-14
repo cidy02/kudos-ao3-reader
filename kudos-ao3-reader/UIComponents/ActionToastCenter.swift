@@ -15,6 +15,8 @@ final class ActionToastCenter {
         let message: String
         let allowsUndo: () -> Bool
         let undoAction: () -> Void
+        /// False for a notice with nothing to undo, such as a failed download.
+        var offersUndo = true
     }
 
     private var active: ActiveToast?
@@ -54,6 +56,21 @@ final class ActionToastCenter {
         announce("\(message) Undo available.")
     }
 
+    /// A message with no Undo, shown where a control that started work is gone by
+    /// the time it fails (a menu or swipe action).
+    func showNotice(_ message: String) {
+        let toast = ActiveToast(message: message, allowsUndo: { true }, undoAction: {}, offersUndo: false)
+        active = toast
+        dismissTask?.cancel()
+        let timeout = isVoiceOverRunning() ? voiceOverDuration : defaultDuration
+        dismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled, self?.active?.id == toast.id else { return }
+            self?.active = nil
+        }
+        announce(message)
+    }
+
     func show(
         _ outcome: WorkUndoOutcome?,
         in context: ModelContext,
@@ -69,7 +86,7 @@ final class ActionToastCenter {
     }
 
     func performUndo() {
-        guard let toast = current else { return }
+        guard let toast = current, toast.offersUndo else { return }
         dismissTask?.cancel()
         dismissTask = nil
         active = nil
@@ -111,11 +128,9 @@ struct UndoToastOverlay: View {
             if let toast = center?.current {
                 ActionToast(
                     message: toast.message,
-                    buttons: [
-                        ActionToast.ButtonItem(id: "undo", title: "Undo") {
-                            center?.performUndo()
-                        }
-                    ]
+                    buttons: toast.offersUndo
+                        ? [ActionToast.ButtonItem(id: "undo", title: "Undo") { center?.performUndo() }]
+                        : [ActionToast.ButtonItem(id: "ok", title: "OK") { center?.dismiss() }]
                 )
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)

@@ -226,7 +226,7 @@ struct AO3HTMLPhoneBuildTests {
     @MainActor
     @Test func aLoginRedirectIsNotAWorkPage() async throws {
         let page = try Self.fixture("ao3_download_work_menu")
-        await #expect(throws: AO3DownloadPlan.PlanError.notAWorkPage) {
+        await #expect(throws: AO3DownloadPlan.PlanError.loginRequired) {
             _ = try await AO3DownloadPlan.acquire(
                 workID: 900_000_001,
                 fetchWorkPage: { _, _ in (page, URL(string: "https://archiveofourown.org/users/login")) },
@@ -308,6 +308,8 @@ struct AO3HTMLPhoneBuildTests {
         #expect(WorkDownload.bulkDownloadContinues(after: AO3DownloadPlan.PlanError.downloadsOff))
         // A challenge page is not a work page: stop rather than ask again.
         #expect(!WorkDownload.bulkDownloadContinues(after: AO3DownloadPlan.PlanError.notAWorkPage))
+        // A restricted work, answered with the sign-in page, is skipped.
+        #expect(WorkDownload.bulkDownloadContinues(after: AO3DownloadPlan.PlanError.loginRequired))
     }
 
     @Test func aFollowedRedirectIsSeenByItsPathNotItsQuery() {

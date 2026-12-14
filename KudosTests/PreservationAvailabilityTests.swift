@@ -14,7 +14,7 @@ struct PreservationAvailabilityTests {
     final class BundleAnchor {}
 
     /// Counts calls from the `@Sendable` stubs, which don't run on the main actor.
-    final class Calls: @unchecked Sendable {
+    nonisolated final class Calls: @unchecked Sendable {
         private let lock = NSLock()
         private var value = 0
         var count: Int { lock.withLock { value } }

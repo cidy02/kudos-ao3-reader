@@ -692,9 +692,6 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         legacyReaderProgress ?? readiumProgress
     }
 
-    /// The user has opened this work in either reader. The Readium reader records a
-    /// `readiumLocator`; the legacy reader records a spine index / scroll fraction.
-    /// Both stamp `lastReadDate`, which also covers works restored from a backup.
     /// `lastReadDate`, or a later read in the HTML reader on this device (phone test
     /// build), which never writes the synced date. For shelf order only.
     var shelfLastReadDate: Date? {
@@ -703,6 +700,10 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
         return max(synced, html)
     }
 
+    /// The user has opened this work in either reader. The Readium reader records a
+    /// `readiumLocator`; the legacy reader records a spine index / scroll fraction.
+    /// Both stamp `lastReadDate`, which also covers works restored from a backup.
+    /// The HTML reader keeps its own record on this device (phone test build).
     var hasStartedReading: Bool {
         lastReadDate != nil || !readiumLocator.isEmpty
             || lastSpineIndex > 0 || lastScrollFraction > 0

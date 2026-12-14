@@ -409,7 +409,7 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             if work.isSaved { partial += 2 }
             if work.isFinished { partial += 4 }
             if work.isFavorite { partial += 8 }
-            if work.hasEPUB { partial += 16 }
+            if work.hasLocalCopy { partial += 16 }
         }
         return [
             "\(works.count)",
@@ -423,6 +423,8 @@ struct LibraryView: View { // swiftlint:disable:this type_body_length
             "\(gate.revealAll)",
             "\(gate.revealedIDs.count)",
             "\(gate.revealedRemoteIDs.count)",
+            // HTML copies and their read times live outside SwiftData.
+            "\(AO3HTMLLibraryActivity.shared.revision)",
         ].joined(separator: "|")
     }
 

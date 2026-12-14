@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Where an HTML download lives and how far it has been read (T-677, PHONE TEST
 /// BUILD). No SwiftData schema change: the file is `Works/<work uuid>.html`, beside
@@ -81,6 +82,7 @@ enum AO3HTMLLibraryStore {
         if case .rejected = outcome { throw InstallError.noReadableChapters }
         setIndexed(work.id, true)
         setProgress(nil, forWorkID: work.id)
+        AO3HTMLLibraryActivity.shared.noteChange()
     }
 
     // MARK: Remove
@@ -91,6 +93,7 @@ enum AO3HTMLLibraryStore {
         try? FileManager.default.removeItem(at: htmlURL(forWorkID: id))
         setIndexed(id, false)
         UserDefaults.standard.removeObject(forKey: progressKey(id))
+        cacheProgress(nil, for: id)
     }
 
     // MARK: Reading place
@@ -98,29 +101,75 @@ enum AO3HTMLLibraryStore {
     nonisolated private static func progressKey(_ id: UUID) -> String { "htmlReader.progress.\(id.uuidString)" }
     static let fontScaleKey = "htmlReader.fontScale"
 
-    /// True when the HTML reader kept a place for this work on this device. Off with
-    /// the gate, so release builds read nothing new.
+    /// Places read once from `UserDefaults` and kept in step by `setProgress`, so the
+    /// shelves can sort by them without a lookup and a decode per comparison.
+    nonisolated private static let progressLock = NSLock()
+    nonisolated(unsafe) private static var progressCache: [UUID: Progress?] = [:]
+
+    nonisolated private static func cachedProgress(_ id: UUID) -> Progress? {
+        progressLock.lock()
+        defer { progressLock.unlock() }
+        if let cached = progressCache[id] { return cached }
+        let decoded = UserDefaults.standard.data(forKey: progressKey(id))
+            .flatMap { try? JSONDecoder().decode(Progress.self, from: $0) }
+        progressCache[id] = .some(decoded)
+        return decoded
+    }
+
+    nonisolated private static func cacheProgress(_ progress: Progress?, for id: UUID) {
+        progressLock.lock()
+        defer { progressLock.unlock() }
+        progressCache[id] = .some(progress)
+    }
+
+    /// True when the HTML reader has a record for this work on this device: a place,
+    /// or only when it was last read. Off with the gate, so release builds read
+    /// nothing new.
     nonisolated static func hasProgress(forWorkID id: UUID) -> Bool {
-        AO3HTMLLibraryGate.isEnabled && UserDefaults.standard.object(forKey: progressKey(id)) != nil
+        AO3HTMLLibraryGate.isEnabled && cachedProgress(id) != nil
+    }
+
+    /// True when there is a place inside the work to go back to.
+    nonisolated static func hasPlace(forWorkID id: UUID) -> Bool {
+        guard AO3HTMLLibraryGate.isEnabled, let progress = cachedProgress(id) else { return false }
+        return progress.chapter > 0 || progress.fraction > 0
     }
 
     /// When the HTML reader last read this work on this device. Off with the gate.
     nonisolated static func lastRead(forWorkID id: UUID) -> Date? {
-        guard AO3HTMLLibraryGate.isEnabled,
-              let data = UserDefaults.standard.data(forKey: progressKey(id)) else { return nil }
-        return (try? JSONDecoder().decode(Progress.self, from: data))?.readAt
+        guard AO3HTMLLibraryGate.isEnabled else { return nil }
+        return cachedProgress(id)?.readAt
     }
 
     static func progress(forWorkID id: UUID) -> Progress? {
-        guard let data = UserDefaults.standard.data(forKey: progressKey(id)) else { return nil }
-        return try? JSONDecoder().decode(Progress.self, from: data)
+        cachedProgress(id)
     }
 
     static func setProgress(_ progress: Progress?, forWorkID id: UUID) {
-        guard let progress, let data = try? JSONEncoder().encode(progress) else {
+        if let progress, let data = try? JSONEncoder().encode(progress) {
+            UserDefaults.standard.set(data, forKey: progressKey(id))
+            cacheProgress(progress, for: id)
+        } else {
             UserDefaults.standard.removeObject(forKey: progressKey(id))
-            return
+            cacheProgress(nil, for: id)
         }
-        UserDefaults.standard.set(data, forKey: progressKey(id))
+        AO3HTMLLibraryActivity.shared.noteChange()
     }
+
+    /// Clear Reading Positions: forget the place but keep when it was read, as the
+    /// EPUB side keeps `lastReadDate`, so no shelf empties.
+    static func clearPlace(forWorkID id: UUID) {
+        let readAt = cachedProgress(id)?.readAt
+        setProgress(readAt.map { Progress(chapter: 0, fraction: 0, readAt: $0) }, forWorkID: id)
+    }
+}
+
+/// Changes when an HTML copy or its reading place changes. Shelves that sort by the
+/// local read time fold it into their revision, since none of this touches SwiftData.
+@Observable
+final class AO3HTMLLibraryActivity {
+    static let shared = AO3HTMLLibraryActivity()
+    private(set) var revision = 0
+
+    func noteChange() { revision &+= 1 }
 }

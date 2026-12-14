@@ -80,7 +80,23 @@ func bulkSaveForLaterRemote(
     let batch = RemoteSaveForLaterBatch(in: context)
     defer { batch.stopTrackingChanges() }
     var failureCount = 0
-    for summary in selected {
+    // Live AO3 (no stub): a gap between works, and a stop while a 429 hold runs,
+    // as every run over many works keeps (DESIGN.md).
+    let isLive = downloadEPUB == nil
+    for (offset, summary) in selected.enumerated() {
+        if isLive {
+            if await AO3Client.shared.rateLimitHoldRemaining != nil {
+                failureCount += selected.count - offset
+                break
+            }
+            if offset > 0 {
+                do {
+                    try await Task.sleep(nanoseconds: ReadingQueueService.preservationRequestPauseNanos)
+                } catch {
+                    return nil
+                }
+            }
+        }
         do {
             _ = try await ReadingQueueService.addToSavedForLater(
                 summary,
@@ -88,7 +104,7 @@ func bulkSaveForLaterRemote(
                 origin: origin,
                 in: context,
                 downloadEPUB: downloadEPUB,
-                fetchMetadata: fetchMetadata,
+                fetchMetadata: fetchMetadata ?? (isLive ? WorkAvailability.anonymousFetch : nil),
                 using: batch
             )
         } catch is CancellationError {

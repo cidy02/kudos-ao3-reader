@@ -28,6 +28,8 @@ nonisolated enum AO3DownloadPlan {
     enum PlanError: LocalizedError, Equatable {
         case downloadsOff
         case notAWorkPage
+        /// AO3 sent its sign-in page: the work is for registered users.
+        case loginRequired
         case refused(AO3DownloadGuard.Failure)
 
         var errorDescription: String? {
@@ -36,6 +38,8 @@ nonisolated enum AO3DownloadPlan {
                 "AO3 isn't offering a download for this work right now."
             case .notAWorkPage:
                 "AO3 didn't send this work's page. If the work is for registered users, sign in and try again."
+            case .loginRequired:
+                "This work is for registered AO3 users. Sign in and open it again."
             case .refused:
                 "AO3's download didn't look like this work, so nothing was saved."
             }
@@ -119,6 +123,12 @@ nonisolated enum AO3DownloadPlan {
         return segments.count == 2 || (segments.count == 4 && segments[2] == "chapters")
     }
 
+    /// AO3's sign-in page, where a restricted work sends an anonymous visitor.
+    static func isLoginPage(_ url: URL?) -> Bool {
+        guard let url, url.scheme?.lowercased() == "https", url.host?.lowercased() == archiveHost else { return false }
+        return url.path == "/users/login" || url.path == "/users/login/"
+    }
+
     static func workPageURL(workID: Int) -> URL? {
         URL(string: "https://\(archiveHost)/works/\(workID)?view_adult=true")
     }
@@ -164,7 +174,9 @@ nonisolated enum AO3DownloadPlan {
                 try await AO3Client.shared.workPageForDownload(url: url, request: workPageRequest)
             }
             try Task.checkCancellation()
-            guard isThisWorksPage(page.finalURL, workID: workID) else { throw PlanError.notAWorkPage }
+            guard isThisWorksPage(page.finalURL, workID: workID) else {
+                throw isLoginPage(page.finalURL) ? PlanError.loginRequired : PlanError.notAWorkPage
+            }
             // A work page with a long first chapter can run to megabytes; parse it off
             // the main actor.
             let html = page.html

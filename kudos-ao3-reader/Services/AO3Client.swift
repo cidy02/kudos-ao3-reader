@@ -361,6 +361,14 @@ actor AO3Client { // swiftlint:disable:this type_body_length
         return remaining > 0 ? remaining : nil
     }
 
+    /// Sleeps until the shared 429 hold ends. A long run (the download queue) waits
+    /// here instead of failing every item that is left while the hold runs.
+    func waitOutRateLimitHold() async throws {
+        while let remaining = rateLimitHoldRemaining {
+            try await Task.sleep(nanoseconds: UInt64(min(remaining, Self.maxRateLimitHold) * 1_000_000_000) + 1)
+        }
+    }
+
     func throwIfHeldForRateLimit() throws {
         if let remaining = rateLimitHoldRemaining {
             throw AO3Error.rateLimited(retryAfter: remaining)

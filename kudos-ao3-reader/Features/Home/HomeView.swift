@@ -209,7 +209,9 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
             "\(hideMature)",
             "\(matureMode.rawValue)",
             "\(gate.revealAll)",
-            "\(gate.revealedIDs.count)"
+            "\(gate.revealedIDs.count)",
+            // HTML copies and their read times live outside SwiftData.
+            "\(AO3HTMLLibraryActivity.shared.revision)"
         ].joined(separator: "|")
     }
 

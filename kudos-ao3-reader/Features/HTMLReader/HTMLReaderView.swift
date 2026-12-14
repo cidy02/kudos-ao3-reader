@@ -345,7 +345,7 @@ struct HTMLChapterTextView: UIViewRepresentable {
     let currentFraction: Double
     let restoreFraction: Double?
     let onScroll: (Double) -> Void
-    let onRestored: () -> Void
+    let onRestored: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
         let coordinator = Coordinator()
@@ -356,7 +356,15 @@ struct HTMLChapterTextView: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView {
         // TextKit 1, so `ensureLayout` gives the whole chapter's height before a
         // restore; TextKit 2 estimates it and a long chapter lands in the wrong place.
-        let view = UITextView(usingTextLayoutManager: false)
+        let view = HTMLReaderTextView(usingTextLayoutManager: false)
+        let coordinator = context.coordinator
+        // Rotation or a resized window lays the text out again at the same offset,
+        // which is another passage. Hold the place across the change and go back to it.
+        view.onWidthWillChange = { [weak coordinator] in coordinator?.isRestoring = true }
+        view.onWidthDidChange = { [weak coordinator] view in
+            guard let coordinator, !coordinator.restorePending else { return }
+            coordinator.restore(view, then: {})
+        }
         view.isEditable = false
         view.isSelectable = true
         view.dataDetectorTypes = []
@@ -388,6 +396,35 @@ struct HTMLChapterTextView: UIViewRepresentable {
             // New text with no place asked for (a page colour change): keep the
             // place the reader was at, and stop ignoring scrolls once it is set.
             coordinator.restore(view, then: {})
+        }
+    }
+
+    /// Tells the coordinator when the text's width is about to change and once the
+    /// new layout is done.
+    final class HTMLReaderTextView: UITextView {
+        var onWidthWillChange: () -> Void = {}
+        var onWidthDidChange: (UITextView) -> Void = { _ in }
+        private var widthChangePending = false
+
+        override var frame: CGRect {
+            willSet { noteWidth(from: frame.width, to: newValue.width) }
+        }
+
+        override var bounds: CGRect {
+            willSet { noteWidth(from: bounds.width, to: newValue.width) }
+        }
+
+        private func noteWidth(from old: CGFloat, to new: CGFloat) {
+            guard old > 0, new > 0, abs(old - new) > 0.5, !widthChangePending else { return }
+            widthChangePending = true
+            onWidthWillChange()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard widthChangePending else { return }
+            widthChangePending = false
+            onWidthDidChange(self)
         }
     }
 

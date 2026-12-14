@@ -91,7 +91,8 @@ struct WorkBulkActionItems: View {
             Button {
                 Task {
                     await WorkDownload.performBulk(
-                        download, on: works, in: context, queue: downloadQueue, allowsWork: allows
+                        download, on: works, in: context, queue: downloadQueue, report: toastCenter,
+                        allowsWork: allows
                     )
                 }
             } label: {
