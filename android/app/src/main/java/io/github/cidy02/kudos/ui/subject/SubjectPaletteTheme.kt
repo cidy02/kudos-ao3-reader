@@ -4,7 +4,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
-/** A subject sheet keeps its identity palette while every control uses the chosen app colour. */
+/**
+ * A subject sheet keeps its identity palette while every control uses the chosen app colour
+ * (iOS `ScreenControlTint` / `accentTint(effectiveTint, on:)`), on Sepia too.
+ */
 @Composable
 fun SubjectPaletteTheme(palette: SubjectPalette, content: @Composable () -> Unit) {
     val tokens = LocalKudosTokens.current

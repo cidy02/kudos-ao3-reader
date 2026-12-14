@@ -55,66 +55,57 @@ private fun lightScheme(accent: Color) = lightColorScheme(
     onSurfaceVariant = InkMuted
 )
 
-private fun darkScheme(accent: Color): androidx.compose.material3.ColorScheme {
-    val ink = ReaderTheme.Dark.accentInk(accent)
+/**
+ * Dark and OLED: the T-641 canvas, one card tone and the board's two inks. Material primary is
+ * the readable text step (3hk) so TextButtons, links and AlertDialog actions stay legible;
+ * filled controls draw `tokens.accent`.
+ */
+private fun darkFamilyScheme(theme: ReaderTheme, accent: Color): androidx.compose.material3.ColorScheme {
+    val ink = theme.accentInk(accent)
     return darkColorScheme(
-        error = ReaderTheme.Dark.destructive,
-        onError = SubjectPalette.label(ReaderTheme.Dark.destructive),
-        // 3hk: Material primary on Dark/OLED is the readable text step so TextButtons,
-        // links and AlertDialog actions stay legible; filled controls draw tokens.accent.
+        error = theme.destructive,
+        onError = SubjectPalette.label(theme.destructive),
         primary = ink,
         onPrimary = SubjectPalette.label(ink),
         secondary = AccentBlue,
         onSecondary = Paper,
-        background = SurfaceDark,
-        onBackground = Paper,
-        surface = SurfaceDark,
-        onSurface = Paper,
-        surfaceVariant = SurfaceDarkElevated,
-        onSurfaceVariant = PaperWarm
+        background = theme.cardBackdrop,
+        onBackground = theme.primaryInk,
+        surface = theme.cardBackdrop,
+        onSurface = theme.primaryInk,
+        surfaceVariant = theme.cardSurface,
+        onSurfaceVariant = theme.secondaryInk
     )
 }
 
-private fun oledScheme(accent: Color): androidx.compose.material3.ColorScheme {
-    val ink = ReaderTheme.Oled.accentInk(accent)
-    return darkColorScheme(
-        error = ReaderTheme.Oled.destructive,
-        onError = SubjectPalette.label(ReaderTheme.Oled.destructive),
+/**
+ * Sepia follows the chosen accent like every other theme (iOS `SubjectPalette.controlColor`);
+ * Material primary is its Sepia text step. Canvas #FBF0D9 under #F1E3C5 cards (T-641).
+ */
+private fun sepiaScheme(accent: Color): androidx.compose.material3.ColorScheme {
+    val theme = ReaderTheme.Sepia
+    val ink = theme.accentInk(accent)
+    return lightColorScheme(
+        error = theme.destructive,
+        onError = SubjectPalette.label(theme.destructive),
         primary = ink,
         onPrimary = SubjectPalette.label(ink),
-        secondary = AccentBlue,
-        onSecondary = Paper,
-        background = SurfaceOled,
-        onBackground = Paper,
-        surface = SurfaceOled,
-        onSurface = Paper,
-        surfaceVariant = SurfaceOledElevated,
-        onSurfaceVariant = PaperWarm
+        secondary = ink,
+        onSecondary = SubjectPalette.label(ink),
+        background = theme.cardBackdrop,
+        onBackground = theme.primaryInk,
+        surface = theme.cardBackdrop,
+        onSurface = theme.primaryInk,
+        surfaceVariant = theme.cardSurface,
+        onSurfaceVariant = theme.secondaryInk,
+        // Left unset, these are Material's lavender-white baseline: stark white cards on Sepia.
+        surfaceContainerLowest = theme.cardBackdrop,
+        surfaceContainerLow = theme.cardBackdrop,
+        surfaceContainer = theme.cardSurface,
+        surfaceContainerHigh = theme.cardSurface,
+        surfaceContainerHighest = theme.cardSurface
     )
 }
-
-private val SepiaScheme = lightColorScheme(
-    error = ReaderTheme.Sepia.destructive,
-    onError = SubjectPalette.label(ReaderTheme.Sepia.destructive),
-    // Apple suppresses the red accent in Sepia and uses a single warm-brown tint
-    // (#9A6732) for controls/links/selection. Match that for parity.
-    primary = SepiaTint,
-    onPrimary = Paper,
-    secondary = SepiaTint,
-    onSecondary = Paper,
-    background = PaperWarm,
-    onBackground = Ink,
-    surface = ColorTokens.SepiaSurface,
-    onSurface = Ink,
-    surfaceVariant = ColorTokens.SepiaVariant,
-    onSurfaceVariant = InkMuted,
-    // Left unset, these are Material's lavender-white baseline: stark white cards on Sepia.
-    surfaceContainerLowest = ColorTokens.SepiaSurface,
-    surfaceContainerLow = ColorTokens.SepiaSurface,
-    surfaceContainer = ColorTokens.SepiaVariant,
-    surfaceContainerHigh = ColorTokens.SepiaVariant,
-    surfaceContainerHighest = ColorTokens.SepiaVariant
-)
 
 /** Dark icons in the status and navigation bars when the ground drawn behind them is light. */
 internal fun View.setLightSystemBars(light: Boolean) {
@@ -138,28 +129,27 @@ internal fun SheetSystemBars(tokens: KudosTokens) {
     }
 }
 
+/**
+ * The app's exact control fill for the app theme (iOS `ThemeManager.effectiveTint`). Screens that
+ * build tokens outside [KudosTheme] (the reader's chrome) fall back to it.
+ */
 internal val ActiveAppAccent = androidx.compose.runtime.mutableStateOf(Ao3Red)
 
+/** The accent the reader chose, raw (null or #990000 when never chosen), for per-theme defaults. */
+internal val ActiveAccentChoice = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+/**
+ * @param accentColorHex the stored accent, raw: `AppSettings.chosenAccentColorHex`. Null and the
+ * legacy #990000 mean "never chosen" and resolve per theme (#990000 on Sepia, AO3 Red elsewhere);
+ * any other value, an explicit #821019 included, applies on all four themes.
+ */
 @Composable
 fun KudosTheme(
     themeMode: KudosThemeMode,
-    accentColorHex: String = DefaultAccentHex,
+    accentColorHex: String? = null,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
-    val accent = remember(accentColorHex) { parseAccentColor(accentColorHex) }
-    val previousAccent = remember { ActiveAppAccent.value }
-    SideEffect { ActiveAppAccent.value = accent }
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { ActiveAppAccent.value = previousAccent }
-    }
-    val colorScheme = when (themeMode) {
-        KudosThemeMode.System -> if (systemDark) darkScheme(accent) else lightScheme(accent)
-        KudosThemeMode.Light -> lightScheme(accent)
-        KudosThemeMode.Dark -> darkScheme(accent)
-        KudosThemeMode.Oled -> oledScheme(accent)
-        KudosThemeMode.Sepia -> SepiaScheme
-    }
     // System dark follows Dark, not OLED — the same split the Material schemes use.
     val readerTheme = when (themeMode) {
         KudosThemeMode.System -> if (systemDark) ReaderTheme.Dark else ReaderTheme.Light
@@ -168,10 +158,28 @@ fun KudosTheme(
         KudosThemeMode.Oled -> ReaderTheme.Oled
         KudosThemeMode.Sepia -> ReaderTheme.Sepia
     }
-    val tokens = remember(themeMode, systemDark, accentColorHex) {
+    val accent = remember(accentColorHex, readerTheme) { accentColorFor(accentColorHex, readerTheme) }
+    val previousAccent = remember { ActiveAppAccent.value }
+    val previousChoice = remember { ActiveAccentChoice.value }
+    SideEffect {
+        ActiveAppAccent.value = accent
+        ActiveAccentChoice.value = accentColorHex
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            ActiveAppAccent.value = previousAccent
+            ActiveAccentChoice.value = previousChoice
+        }
+    }
+    val colorScheme = when (readerTheme) {
+        ReaderTheme.Light -> lightScheme(accent)
+        ReaderTheme.Dark, ReaderTheme.Oled -> darkFamilyScheme(readerTheme, accent)
+        ReaderTheme.Sepia -> sepiaScheme(accent)
+    }
+    val tokens = remember(readerTheme, accent) {
         KudosTokens.of(readerTheme, accent)
     }
-    val scopePalette = remember(themeMode, systemDark, accentColorHex) {
+    val scopePalette = remember(readerTheme, accent) {
         readerTheme.scopePalette(accent)
     }
 
@@ -201,20 +209,35 @@ const val LegacyDefaultAccentHex = "#990000"
 fun isLegacyUnchosenAccentHex(hex: String?): Boolean =
     hex != null && hex.trim().equals(LegacyDefaultAccentHex, ignoreCase = true)
 
-/** Read compatibility only: old default and malformed strings paint AO3 Red without rewriting storage. */
-fun resolvedAccentHex(stored: String?): String {
+/**
+ * iOS `ThemeManager.defaultAccentHex(for:)`: the Themes board's #990000 on Sepia, AO3 Red on
+ * Light, Dark and OLED.
+ */
+fun defaultAccentHex(theme: ReaderTheme): String =
+    if (theme == ReaderTheme.Sepia) LegacyDefaultAccentHex else DefaultAccentHex
+
+/**
+ * iOS `ThemeManager.readingAccentHex`: null, blank and the legacy #990000 mean "never chose" and
+ * read as [theme]'s default; anything else is a choice and is returned trimmed. Never writes.
+ */
+fun readingAccentHex(stored: String?, theme: ReaderTheme = ReaderTheme.Light): String {
     val trimmed = stored?.trim()
-    return when {
-        trimmed.isNullOrEmpty() || isLegacyUnchosenAccentHex(trimmed) -> DefaultAccentHex
-        parseHexColorOrNull(trimmed) != null -> trimmed
-        else -> DefaultAccentHex
-    }
+    return if (trimmed.isNullOrEmpty() || isLegacyUnchosenAccentHex(trimmed)) defaultAccentHex(theme) else trimmed
 }
 
+/**
+ * Read compatibility only: [readingAccentHex], with a string that is not a colour also showing
+ * [theme]'s default (iOS `accentColor`'s fallback). Storage is never rewritten.
+ */
+fun resolvedAccentHex(stored: String?, theme: ReaderTheme = ReaderTheme.Light): String {
+    val reading = readingAccentHex(stored, theme)
+    return if (parseHexColorOrNull(reading) != null) reading else defaultAccentHex(theme)
+}
+
+/** The control fill for a stored accent on [theme] (iOS `ThemeManager.accentColor`). */
+fun accentColorFor(stored: String?, theme: ReaderTheme): Color =
+    parseHexColorOrNull(resolvedAccentHex(stored, theme)) ?: Ao3Red
+
+/** Light-theme reading of a stored accent: the legacy #990000 and malformed strings give AO3 Red. */
 fun parseAccentColor(hex: String): Color =
     parseHexColorOrNull(resolvedAccentHex(hex)) ?: Ao3Red
-
-private object ColorTokens {
-    val SepiaSurface = androidx.compose.ui.graphics.Color(0xFFFFF6E8)
-    val SepiaVariant = androidx.compose.ui.graphics.Color(0xFFEAD8BF)
-}

@@ -26,7 +26,7 @@ class ReadiumSettingsAdapterTest {
         mapOf(
             ReaderColorTheme.Light to (0xFFFFFFFF to 0xFF1E1E1E),
             ReaderColorTheme.Sepia to (0xFFFBF0D9 to 0xFF5B4636),
-            ReaderColorTheme.Dark to (0xFF16161A to 0xFFCFCFD4),
+            ReaderColorTheme.Dark to (0xFF16161B to 0xFFCFCFD4),
             ReaderColorTheme.Oled to (0xFF000000 to 0xFFCFCFD4)
         ).forEach { (theme, colours) ->
             val prefs = ReadiumSettingsAdapter.toEpubPreferences(ReaderPreferences().copy(theme = theme))
