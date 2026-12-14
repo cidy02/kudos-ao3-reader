@@ -70,4 +70,13 @@ Updated: `AO3WriteRepositoryTest` (subscribe now needs AO3's notice; bookmark ca
 
 ## CI
 
-Final run: see the report for this branch (Android workflow on the final commit).
+Android workflow run 49205424242 on bfdbc724 (the last commit that touches `android/`):
+
+- Attempt 1: compile (main and test) passed. 4191 tests, 5 failed, 9 skipped. Every test added or changed here passed.
+  - `ManifestRound2Test` and `ManifestRound5Test` fail on the base too.
+  - `CommentsViewModelDraftTest`, `SettingsSet1ParityTest` (Compose timeout) and `RemoteWorkActionsTest` (SQLite pool error) don't touch the changed code, and all three passed on attempt 2.
+  - Lint: 19 errors, the same count as the base and sibling branches (first failure is the known `support/ShakeDetector.kt` one).
+- Attempt 2: the only failures besides the two base Manifest tests were 88 `classMethod` failures. Robolectric couldn't download its runtime from Maven (IOException), so those were CI network failures.
+- Attempt 3: Gradle couldn't fetch a Robolectric jar (Maven Central returned HTTP 429), so no tests ran.
+
+Result: the run's conclusion is failure, but no failure comes from this package. A clean run needs the base fixes (lint, Manifest tests) and a CI rerun when Maven isn't rate-limiting.
