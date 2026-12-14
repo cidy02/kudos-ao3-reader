@@ -37,7 +37,8 @@ Every added test is unrun until a Mac runs the suite.
   preservation): anonymous, 2 s between works, skip works that already have a
   copy, stop on a cancel, 429, maintenance, 403, 5xx, a non-work page or the phone
   being offline; skip a work that is missing, has downloads off, or is for
-  registered users (a login redirect, `loginRequired`). Availability checks run
+  registered users (a login redirect, `loginRequired`). Series, bulk Want to Read
+  and Keep offline runs stop on the same pushback; Keep offline runs once per queue. Availability checks run
   anonymous too. Only one bulk run goes at a time; a second says so, and a run that
   stops early says how many copies it made and why. Bulk Want to Read pauses 2 s
   between live lookups and stops when a 429 hold starts.
@@ -368,6 +369,71 @@ Four new reviewers, each fresh, none from rounds 1 to 4.
 
 `aLoginRedirectIsNotAWorkPage` now expects `loginRequired`, and checks that bulk
 runs skip it. `PreservationAvailabilityTests.Calls` is `nonisolated`.
+
+## Round 6 (2026-12-14)
+
+Four new reviewers, each fresh, none from rounds 1 to 5.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| Compile check and tests | 0 | 1 |
+| Small phone, large text, VoiceOver | 0 | 4 |
+| Request pacing | 0 | 6 |
+| Data safety | 0 | 2 |
+
+Two reviewers found the same P1, so 12 distinct P1s.
+
+### P1 findings and fixes
+
+1. Round 5 made preservation's availability check use the signed-in session for
+   every run over many works (series, Keep offline, bulk Save). Fixed: anonymous
+   again; only Work Detail's single-work retry passes the signed-in fetch.
+2. Series, bulk Want to Read and Keep offline runs kept going through a 403, 5xx,
+   maintenance or being offline, because `preserve` turned those into a failed
+   outcome. Fixed: those runs ask `preserve` to rethrow pushback and stop.
+3. The download queue read an item's index before waiting out a hold; a Cancel
+   during the wait could crash it. Fixed.
+4. The download queue put a 429'd item back in line with no limit. Fixed: once.
+5. Keep offline could run twice for one queue and kept going when turned off.
+   Fixed: one run per queue, and it checks the setting before each work.
+6. Redirects followed by the metadata fetches (anonymous and signed in) were not
+   counted against the request budget. Fixed.
+7. A failed open from a card left a metadata stub that synced and backed up.
+   Fixed: a record the tap made is dropped when no copy arrived.
+8. Round 5's stub cleanup on a failed Download could delete for good a work just
+   revived from Recently Deleted. Fixed: only a record that tap made is dropped.
+9. Reading progress outside the reader ignored the HTML place (the ring showed
+   chapter 1). Fixed: the place now stores its chapter number and count.
+10. The tab bar stayed under the HTML reader. Fixed: hidden, as in the EPUB reader.
+11. A system text size change did not apply until the reader was reopened. Fixed.
+12. Delete then Download brings back the same copy (Delete only moves the work to
+    Recently Deleted). Partly fixed: the unreadable-copy message now says to empty
+    it from Recently Deleted first. A Re-download action is left.
+
+### P2 findings fixed
+
+- After Clear Reading Positions, the reader opened on the front matter; it now
+  opens at chapter 1.
+- Leaving the reader for a deleted work no longer saves a place for it.
+
+### P2 findings left
+
+- Contents and Read Aloud buttons show for HTML copies; Contents on a work with no
+  copy can leave the EPUB reader's Contents sheet queued.
+- Just opening the reader counts as reading (it saves a place).
+- VoiceOver reading does not save the place; some labels are off.
+- Text size steps 0.1 per menu trip and shows no current size; no upper cap.
+- No Mark as Finished at the end of the last chapter.
+- An install from a second, overlapping download resets the place.
+- Going to a normal build and back can orphan HTML files; no launch sweep.
+- Sync can skip an incoming place for a work read only in HTML.
+- No app-wide single-run lock across all bulk features; bulk Download can't be
+  cancelled; the session check skips the pacer.
+- The queue shows items as queued during a long hold with no message.
+
+### Added tests (unrun)
+
+`anHTMLPlaceGivesStoryProgressAndAnOlderPlaceDecodes`.
 
 ## Mac needs
 
