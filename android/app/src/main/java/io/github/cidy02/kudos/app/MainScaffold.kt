@@ -941,6 +941,10 @@ internal fun MainScaffoldNavigationEffects(
             handledRestoredRoute = true
             return@LaunchedEffect
         }
+        // The whole restored stack is only on NavController.currentBackStack, which Navigation
+        // restricts to its own library group; no public API gives the full stack. It works at
+        // runtime; the suppression keeps lint's RestrictedApi from failing the build (HAPTICS).
+        @android.annotation.SuppressLint("RestrictedApi")
         val entries = navController.currentBackStack.first { it.isNotEmpty() }
         if (handledRestoredRoute) return@LaunchedEffect
         applyRestoredBackStack(

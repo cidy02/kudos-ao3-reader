@@ -68,7 +68,7 @@ fun AvailabilitySweepScreen(
         settingsRepository?.settings?.map { it.privacy } ?: flowOf(PrivacySettings())
     }.collectAsState(initial = PrivacySettings())
     val reveal by privacyGate.state.collectAsState()
-    val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     val scope = rememberCoroutineScope()
     val works by remember(workRepository) { workRepository.observeLibraryWorks() }
         .collectAsState(initial = emptyList())

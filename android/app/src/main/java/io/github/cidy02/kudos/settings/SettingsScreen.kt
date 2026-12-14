@@ -1,12 +1,10 @@
 package io.github.cidy02.kudos.settings
 
 import io.github.cidy02.kudos.app.DebugShotEffect
-import android.app.Activity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -50,7 +48,7 @@ fun SettingsScreen(
     }
 
     val settings by repository.settings.collectAsState(initial = KudosSettings.Defaults)
-    val requested = (LocalContext.current as? Activity)?.intent?.getStringExtra("kudosSettingsPage")
+    val requested = androidx.activity.compose.LocalActivity.current?.intent?.getStringExtra("kudosSettingsPage")
     val start = requested?.takeIf { it in SettingsDebugPages } ?: "hub"
 
     // To the shell this is one route; its pages are in here. The shell hides the top row when a

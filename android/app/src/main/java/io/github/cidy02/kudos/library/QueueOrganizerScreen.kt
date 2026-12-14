@@ -97,7 +97,7 @@ fun QueueOrganizerScreen(
     privacyGate: io.github.cidy02.kudos.app.PrivacyGate? = null
 ) {
     val tokens = LocalKudosTokens.current
-    val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     // Without a settings store (a test host) the setting's own default stands: mature works kept back.
     val privacy by remember(settingsRepository) {
         settingsRepository?.settings?.map { it.privacy }

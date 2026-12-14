@@ -227,7 +227,7 @@ fun WorkDetailScreen(
 
     val allLocalWorks by remember(workRepository) { workRepository.observeLibraryWorks() }.collectAsState(initial = emptyList())
     val reveal by privacyGate.state.collectAsState()
-    val activity = LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     val seriesWorks = localSeriesWorks(state.local, allLocalWorks, settings.privacy, reveal)
     val downloadFraction = io.github.cidy02.kudos.ui.subject.rememberDownloadFraction(
         state.local?.id, state.ao3WorkId, downloadQueue)

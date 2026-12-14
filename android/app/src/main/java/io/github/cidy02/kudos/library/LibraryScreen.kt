@@ -1461,7 +1461,7 @@ private fun LibrarySectionContent(
     var historyScope by rememberSaveable(kind) { mutableStateOf(ReadingHistoryScope.Week) }
     var historyPeriodOffset by rememberSaveable(kind) { mutableStateOf(0) }
     val zone = java.time.ZoneId.systemDefault()
-    val locale = java.util.Locale.getDefault()
+    val locale = io.github.cidy02.kudos.ui.components.observableLocale()
     val weekFields = java.time.temporal.WeekFields.of(locale)
     val historyReference = remember(now, historyScope, historyPeriodOffset, zone) {
         val zdt = now.atZone(zone)

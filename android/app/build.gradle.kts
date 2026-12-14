@@ -104,7 +104,8 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
-    // TEMPORARY (HAPTICS package): print every lint finding to the CI log.
+    // Print every lint finding to the build log too: the CI's report artifact is not always
+    // reachable, and lint's own summary names only the first error.
     lint {
         textReport = true
         textOutput = File("stdout")

@@ -185,7 +185,7 @@ fun SearchScreen(
         settingsRepository?.settings?.map { it.privacy } ?: flowOf(PrivacySettings())
     }.collectAsState(initial = PrivacySettings())
     val reveal by privacyGate.state.collectAsState()
-    val activity = LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     val filters by viewModel.filters.collectAsState()
     val previousKudos by viewModel.previousKudos.collectAsState()
     val state by viewModel.state.collectAsState()

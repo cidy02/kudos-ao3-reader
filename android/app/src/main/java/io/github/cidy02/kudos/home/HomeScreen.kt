@@ -104,7 +104,7 @@ fun HomeScreen(
         if (signedInUsername != null) inboxRepository?.cachedUnreadCount() else null
     }
     val privacyState by privacyGate.state.collectAsState()
-    val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     val scope = rememberCoroutineScope()
     val controller = remember { HomeWorkController() }
 

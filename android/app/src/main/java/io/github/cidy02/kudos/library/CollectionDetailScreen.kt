@@ -68,7 +68,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -172,7 +171,7 @@ fun CollectionDetailScreen(
     var showFilterDialog by remember(collectionId) { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
-    val activity = LocalContext.current as? FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? FragmentActivity
 
     val palette = remember(collection?.hue, collection?.colorHex, collection?.name, tokens.theme) {
         val col = collection
