@@ -328,9 +328,9 @@ final class TTSSpeechUnitTests: XCTestCase {
     }
 
 
-    // MARK: - Sherpa (sentenceChunks) must agree with the other two engines
+    // MARK: - ONNX engine (sentenceChunks) must agree with the other two engines
 
-    /// Sherpa is the iOS 26 engine and was the odd one out: Core ML and Apple
+    /// The ONNX engine is the iOS 26 engine and was the odd one out: Core ML and Apple
     /// both broke `<br>` lines while this path space-joined them, so the same
     /// chapter read differently depending on which engine was chosen.
     func testSentenceChunksSplitsAtASharedSelectorSeam() {
@@ -430,10 +430,10 @@ final class TTSSpeechUnitTests: XCTestCase {
         XCTAssertNil(chunks.first?.pauseAfter)
     }
 
-    /// Sherpa queued clips back to back, so every split sounded the same —
+    /// The iOS 26 engine queued clips back to back, so every split sounded the same —
     /// the only gap was whatever the generation boundary cost. It now carries
     /// the same classification the Apple path does.
-    func testSentenceChunksCarryBoundariesForSherpa() {
+    func testSentenceChunksCarryBoundariesForOnnxEngine() {
         let chunks = TTSSpeechUnit.sentenceChunks(from: [
             unit("hey", selector: "html > body > p:nth-child(1)"),
             unit("are you there", selector: "html > body > p:nth-child(1)")

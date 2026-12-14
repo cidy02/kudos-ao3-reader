@@ -15,7 +15,7 @@ nonisolated enum KokoroFP32InstallError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .int8SupportMissing:
-            return "Download the Int8 Voice Pack first. FP32 reuses its voices, tokens, and eSpeak data."
+            return "Download the Int8 Voice Pack first. FP32 reuses its voices, lexicon, and pronunciation model."
         case .notEnoughStorage(let requiredBytes):
             let megabytes = requiredBytes / 1_000_000
             return "Not enough storage space. At least \(megabytes)MB required."
@@ -37,9 +37,10 @@ nonisolated enum KokoroFP32InstallError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Assembles an official v0.19 FP32 runtime from a downloaded `model.onnx` plus
-/// the already-installed Int8 support files, then atomically replaces the
-/// destination directory. Never loads the 320 MB tar archive into memory.
+/// Assembles an official Kokoro v1.0 FP32 runtime from a downloaded
+/// `kokoro-v1.0.onnx` plus the already-installed Int8 pack's support files
+/// (voices, vocab, Misaki lexicon, BART G2P), then atomically replaces the
+/// destination directory. Streams the 325 MB model; never loads it into memory.
 nonisolated enum KokoroFP32Installer {
     struct Spec: Equatable, Sendable {
         var modelFileName: String
@@ -51,20 +52,20 @@ nonisolated enum KokoroFP32Installer {
 
         static func official() -> Spec {
             Spec(
-                modelFileName: KokoroModelPack.fp32V019.modelFileName,
-                expectedModelByteCount: KokoroModelPack.fp32V019.expectedModelByteCount,
-                expectedModelSHA256: KokoroModelPack.fp32V019.expectedModelSHA256,
-                expectedRuntimeContentSHA256: KokoroModelPack.fp32V019.expectedRuntimeContentSHA256
+                modelFileName: KokoroModelPack.fp32V10.modelFileName,
+                expectedModelByteCount: KokoroModelPack.fp32V10.expectedModelByteCount,
+                expectedModelSHA256: KokoroModelPack.fp32V10.expectedModelSHA256,
+                expectedRuntimeContentSHA256: KokoroModelPack.fp32V10.expectedRuntimeContentSHA256
                     ?? "",
-                markerFileName: KokoroModelPack.fp32V019.validationMarkerFileName ?? "",
-                markerContents: KokoroModelPack.fp32V019.validationMarkerContents ?? ""
+                markerFileName: KokoroModelPack.fp32V10.validationMarkerFileName ?? "",
+                markerContents: KokoroModelPack.fp32V10.validationMarkerContents ?? ""
             )
         }
     }
 
     /// Peak space: the downloaded model, a staged copy of that model, a copy of
     /// Int8 support files, plus filesystem slack. Conservative on purpose.
-    static func reservedInstallBytes(modelByteCount: Int64 = 345_555_491) -> Int64 {
+    static func reservedInstallBytes(modelByteCount: Int64 = 325_532_387) -> Int64 {
         modelByteCount * 2 + 64_000_000 + 128_000_000
     }
 
@@ -184,15 +185,12 @@ nonisolated enum KokoroFP32Installer {
             let destination = staged.appendingPathComponent(fileName)
             try fileManager.copyItem(at: source, to: destination)
         }
-        let sourceESpeak = int8Directory.appendingPathComponent(
-            KokoroRuntimeFingerprint.eSpeakDirectoryName,
-            isDirectory: true
-        )
-        let destinationESpeak = staged.appendingPathComponent(
-            KokoroRuntimeFingerprint.eSpeakDirectoryName,
-            isDirectory: true
-        )
-        try fileManager.copyItem(at: sourceESpeak, to: destinationESpeak)
+        for directoryName in KokoroRuntimeFingerprint.supportDirectoryNames {
+            try fileManager.copyItem(
+                at: int8Directory.appendingPathComponent(directoryName, isDirectory: true),
+                to: staged.appendingPathComponent(directoryName, isDirectory: true)
+            )
+        }
         guard KokoroRuntimeFingerprint.hasCompleteSupportFiles(in: staged) else {
             throw KokoroFP32InstallError.int8SupportMissing
         }

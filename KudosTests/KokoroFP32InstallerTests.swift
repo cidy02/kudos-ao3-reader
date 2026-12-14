@@ -18,10 +18,10 @@ struct KokoroFP32InstallerTests {
         )
 
         #expect(FileManager.default.fileExists(
-            atPath: harness.destination.appendingPathComponent("model.onnx").path
+            atPath: harness.destination.appendingPathComponent("kokoro-v1.0.onnx").path
         ))
         #expect(FileManager.default.fileExists(
-            atPath: harness.destination.appendingPathComponent("voices.bin").path
+            atPath: harness.destination.appendingPathComponent("voices/a.bin").path
         ))
         let marker = try String(
             contentsOf: harness.destination.appendingPathComponent(harness.spec.markerFileName),
@@ -51,7 +51,7 @@ struct KokoroFP32InstallerTests {
             atPath: harness.destination.appendingPathComponent("stale.txt").path
         ))
         #expect(fileManager.fileExists(
-            atPath: harness.destination.appendingPathComponent("model.onnx").path
+            atPath: harness.destination.appendingPathComponent("kokoro-v1.0.onnx").path
         ))
     }
 
@@ -180,7 +180,7 @@ struct KokoroFP32InstallerTests {
     }
 
     @Test func reservedBytesCoverTwoModelCopies() {
-        let model = KokoroModelPack.fp32V019.expectedModelByteCount
+        let model = KokoroModelPack.fp32V10.expectedModelByteCount
         let reserved = KokoroFP32Installer.reservedInstallBytes(modelByteCount: model)
         #expect(reserved >= model * 2)
         #expect(reserved > 800_000_000)
@@ -200,16 +200,15 @@ struct KokoroFP32InstallerTests {
             destination = root.appendingPathComponent("fp32")
             downloadedModel = root.appendingPathComponent("incoming-model.onnx")
             try fileManager.createDirectory(at: int8Directory, withIntermediateDirectories: true)
-            try Data("voices-bin".utf8).write(
-                to: int8Directory.appendingPathComponent("voices.bin")
-            )
-            try Data("tokens-txt".utf8).write(
-                to: int8Directory.appendingPathComponent("tokens.txt")
-            )
-            let eSpeak = int8Directory.appendingPathComponent("espeak-ng-data")
-            try fileManager.createDirectory(at: eSpeak, withIntermediateDirectories: true)
-            try Data("z".utf8).write(to: eSpeak.appendingPathComponent("z"))
-            try Data("a".utf8).write(to: eSpeak.appendingPathComponent("a"))
+            for fileName in KokoroRuntimeFingerprint.rootSupportFileNames {
+                try Data(fileName.utf8).write(to: int8Directory.appendingPathComponent(fileName))
+            }
+            for directoryName in KokoroRuntimeFingerprint.supportDirectoryNames {
+                let directory = int8Directory.appendingPathComponent(directoryName)
+                try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+                try Data("z".utf8).write(to: directory.appendingPathComponent("z.bin"))
+                try Data("a".utf8).write(to: directory.appendingPathComponent("a.bin"))
+            }
 
             let modelData = Data("tiny-fp32-model".utf8)
             try modelData.write(to: downloadedModel)
@@ -218,20 +217,20 @@ struct KokoroFP32InstallerTests {
             try fileManager.copyItem(at: int8Directory, to: assembled)
             try fileManager.copyItem(
                 at: downloadedModel,
-                to: assembled.appendingPathComponent("model.onnx")
+                to: assembled.appendingPathComponent("kokoro-v1.0.onnx")
             )
             let fingerprint = try KokoroRuntimeFingerprint.runtimeContentSHA256(
-                modelFileName: "model.onnx",
+                modelFileName: "kokoro-v1.0.onnx",
                 in: assembled
             )
             spec = KokoroFP32Installer.Spec(
-                modelFileName: "model.onnx",
+                modelFileName: "kokoro-v1.0.onnx",
                 expectedModelByteCount: Int64(modelData.count),
                 expectedModelSHA256: SHA256.hash(data: modelData)
                     .map { String(format: "%02x", $0) }
                     .joined(),
                 expectedRuntimeContentSHA256: fingerprint,
-                markerFileName: ".kudos-kokoro-fp32-v0_19-verified",
+                markerFileName: ".kudos-kokoro-fp32-v1_0-verified",
                 markerContents: "test-marker\nruntime-content-sha256=\(fingerprint)\n"
             )
         }

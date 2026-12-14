@@ -18,7 +18,7 @@ import FluidAudio
 /// documents it as existing so a frontend can offer "words I guessed at" for
 /// correction. Phonemising a chapter is a fraction of the cost of speaking it.
 ///
-/// **Core ML only.** sherpa-onnx takes text and returns audio with no exposed
+/// **Core ML only.** the ONNX Runtime engine takes text and returns audio with no exposed
 /// frontend, so on iOS 26 there is nothing to ask. `isAvailable` says so rather
 /// than offering a button that cannot work.
 /// `nonisolated` like every sibling helper here: the module builds with

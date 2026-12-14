@@ -1,7 +1,6 @@
 #if os(iOS)
 import Foundation
 import OSLog
-import SWCompression
 
 /// Manages the background downloading and extraction of the Kokoro TTS model.
 @MainActor
@@ -79,20 +78,48 @@ public final class TTSDownloadManager: NSObject {
         self.modelsRoot = modelsRoot
         self.usesBackgroundSession = usesBackgroundSession
         self.modelDirectory = modelsRoot.appendingPathComponent(
-            KokoroModelPack.int8V019.modelDirectoryName,
+            KokoroModelPack.int8V10.modelDirectoryName,
             isDirectory: true
         )
         super.init()
         excludeFromBackup(modelsRoot)
+        if Self.removeLegacySherpaPacks(in: modelsRoot), usesBackgroundSession {
+            UserDefaults.standard.set(true, forKey: Self.removedLegacyPackDefaultsKey)
+            ReaderSpeechPreferences.migrateLegacySherpaVoiceIdentifier()
+        }
 
         if isModelDownloaded() {
-            self.statusPack = .int8V019
+            self.statusPack = .int8V10
             self.status = .completed
         }
         recoverPersistedOperationIfNeeded()
         if usesBackgroundSession {
             restorePendingDownloadIfNeeded()
         }
+    }
+
+    /// Set once the v0.19 sherpa-onnx pack was deleted at launch, so Settings
+    /// can say why Kokoro needs a new download. Never cleared: Settings only
+    /// shows the note while the new Int8 pack is missing.
+    static let removedLegacyPackDefaultsKey = "readerSpeechRemovedLegacySherpaPack"
+
+    /// Deletes the old sherpa-onnx (Kokoro v0.19 + eSpeak data) pack folders.
+    /// The new engine cannot read them (different model, voices and
+    /// phonemizer), and they hold ~100–420 MB. Returns whether any existed.
+    @discardableResult
+    nonisolated static func removeLegacySherpaPacks(
+        in modelsRoot: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        var removedAny = false
+        for name in KokoroModelPack.legacySherpaDirectoryNames {
+            let url = modelsRoot.appendingPathComponent(name, isDirectory: true)
+            guard fileManager.fileExists(atPath: url.path) else { continue }
+            if (try? fileManager.removeItem(at: url)) != nil {
+                removedAny = true
+            }
+        }
+        return removedAny
     }
 
     /// Called by the app delegate when iOS relaunches the app to deliver a
@@ -106,7 +133,7 @@ public final class TTSDownloadManager: NSObject {
     }
 
     func modelDirectory(for pack: KokoroModelPack) -> URL {
-        guard pack != .int8V019 else { return modelDirectory }
+        guard pack != .int8V10 else { return modelDirectory }
         return modelsRoot.appendingPathComponent(
             pack.modelDirectoryName,
             isDirectory: true
@@ -298,14 +325,14 @@ public final class TTSDownloadManager: NSObject {
     }
 
     public func isModelDownloaded() -> Bool {
-        isModelDownloaded(for: .int8V019)
+        isModelDownloaded(for: .int8V10)
     }
 
     func isModelDownloaded(for pack: KokoroModelPack) -> Bool {
         let fm = FileManager.default
         let modelDirectory = modelDirectory(for: pack)
         let requiredFiles = pack.requiredFileNames
-        let requiredDirs = [KokoroRuntimeFingerprint.eSpeakDirectoryName]
+        let requiredDirs = KokoroRuntimeFingerprint.supportDirectoryNames
 
         for file in requiredFiles {
             let path = modelDirectory.appendingPathComponent(file).path
@@ -370,7 +397,7 @@ public final class TTSDownloadManager: NSObject {
         }
 
         guard fingerprint == expectedFingerprint else {
-            finishFailed("FP32 verification failed. Download the official v0.19 model again.")
+            finishFailed("FP32 verification failed. Download the official Kokoro v1.0 model again.")
             return
         }
 
@@ -399,7 +426,7 @@ public final class TTSDownloadManager: NSObject {
     }
 
     func downloadModel(for pack: KokoroModelPack) async throws {
-        if pack.requiresInt8SupportFiles, !isModelDownloaded(for: .int8V019) {
+        if pack.requiresInt8SupportFiles, !isModelDownloaded(for: .int8V10) {
             let error = KokoroFP32InstallError.int8SupportMissing
             statusPack = pack
             status = .failed(error: error.localizedDescription)
@@ -409,7 +436,7 @@ public final class TTSDownloadManager: NSObject {
     }
 
     public func downloadModel() async throws {
-        try await downloadModel(for: .int8V019)
+        try await downloadModel(for: .int8V10)
     }
 
     public func pause() {
@@ -617,8 +644,8 @@ public final class TTSDownloadManager: NSObject {
         operationID: UUID,
         flag: CancellationFlag
     ) {
-        let int8Directory = modelDirectory(for: .int8V019)
-        let destination = modelDirectory(for: .fp32V019)
+        let int8Directory = modelDirectory(for: .int8V10)
+        let destination = modelDirectory(for: .fp32V10)
         let spec = KokoroFP32Installer.Spec.official()
         Task.detached(priority: .utility) {
             do {
@@ -633,7 +660,7 @@ public final class TTSDownloadManager: NSObject {
                     try? FileManager.default.removeItem(at: preserved)
                     guard self.isCurrentOperation(
                         id: operationID,
-                        pack: .fp32V019
+                        pack: .fp32V10
                     ) else { return }
                     guard !flag.isCancelled else {
                         // No retry can start while this operation is current, so
@@ -642,8 +669,8 @@ public final class TTSDownloadManager: NSObject {
                         self.finishIdle()
                         return
                     }
-                    if self.isModelDownloaded(for: .fp32V019) {
-                        self.finishSucceeded(for: .fp32V019)
+                    if self.isModelDownloaded(for: .fp32V10) {
+                        self.finishSucceeded(for: .fp32V10)
                     } else {
                         self.finishFailed("FP32 install completed but verification failed.")
                         try? FileManager.default.removeItem(at: destination)
@@ -654,7 +681,7 @@ public final class TTSDownloadManager: NSObject {
                     try? FileManager.default.removeItem(at: preserved)
                     guard self.isCurrentOperation(
                         id: operationID,
-                        pack: .fp32V019
+                        pack: .fp32V10
                     ) else { return }
                     if flag.isCancelled ||
                         (error as? KokoroFP32InstallError) == .cancelled {
@@ -676,7 +703,7 @@ public final class TTSDownloadManager: NSObject {
         Task.detached(priority: .utility) {
             do {
                 let archiveDigest = try KokoroRuntimeFingerprint.sha256Hex(ofFile: preserved)
-                if let expectedArchiveSHA256 = KokoroModelPack.int8V019.expectedArchiveSHA256,
+                if let expectedArchiveSHA256 = KokoroModelPack.int8V10.expectedArchiveSHA256,
                    archiveDigest != expectedArchiveSHA256 {
                     throw KokoroFP32InstallError.archiveDigestMismatch
                 }
@@ -687,7 +714,7 @@ public final class TTSDownloadManager: NSObject {
                 )
                 await MainActor.run {
                     try? FileManager.default.removeItem(at: preserved)
-                    guard self.isCurrentOperation(id: operationID, pack: .int8V019) else { return }
+                    guard self.isCurrentOperation(id: operationID, pack: .int8V10) else { return }
                     guard !flag.isCancelled else {
                         // As above, the active-operation fence means this cannot
                         // delete a newer retry's Voice Pack.
@@ -695,17 +722,17 @@ public final class TTSDownloadManager: NSObject {
                         self.finishIdle()
                         return
                     }
-                    guard self.isModelDownloaded(for: .int8V019) else {
+                    guard self.isModelDownloaded(for: .int8V10) else {
                         self.finishFailed("Extraction completed but verification failed.")
                         return
                     }
                     self.excludeFromBackup(destination)
-                    self.finishSucceeded(for: .int8V019)
+                    self.finishSucceeded(for: .int8V10)
                 }
             } catch {
                 await MainActor.run {
                     try? FileManager.default.removeItem(at: preserved)
-                    guard self.isCurrentOperation(id: operationID, pack: .int8V019) else { return }
+                    guard self.isCurrentOperation(id: operationID, pack: .int8V10) else { return }
                     if flag.isCancelled ||
                         (error as? KokoroFP32InstallError) == .cancelled {
                         self.finishIdle()
@@ -717,6 +744,9 @@ public final class TTSDownloadManager: NSObject {
         }
     }
 
+    /// Unpacks the verified Int8 zip (one `kokoro-onnx-v1_0/` folder: model,
+    /// voices, vocab, lexicon, G2P) into a staging directory, checks it, then
+    /// swaps it in. The archive is memory-mapped, so its pages stay evictable.
     private nonisolated static func installInt8Archive(
         from archive: URL,
         into destination: URL,
@@ -731,41 +761,20 @@ public final class TTSDownloadManager: NSObject {
             appropriateFor: destination,
             create: true
         )
-        let staged = stagingRoot.appendingPathComponent(destination.lastPathComponent, isDirectory: true)
         defer { try? fileManager.removeItem(at: stagingRoot) }
 
         try throwIfCancelled(isCancelled)
-        try fileManager.createDirectory(at: staged, withIntermediateDirectories: true)
-        let data = try Data(contentsOf: archive)
+        let data = try Data(contentsOf: archive, options: .mappedIfSafe)
+        let zip = try MiniZip(data: data, limits: .kokoroAne)
         try throwIfCancelled(isCancelled)
-        let decompressedData = try BZip2.decompress(data: data)
+        let unpacked = stagingRoot.appendingPathComponent("unpacked", isDirectory: true)
+        try zip.unzip(to: unpacked)
         try throwIfCancelled(isCancelled)
-        let entries = try TarContainer.open(container: decompressedData)
 
-        for entry in entries {
-            try throwIfCancelled(isCancelled)
-            let relativePath = try archiveRelativePath(from: entry.info.name)
-            guard !relativePath.isEmpty else { continue }
-            let target = staged.appendingPathComponent(
-                relativePath,
-                isDirectory: entry.info.type == ContainerEntryType.directory
-            )
-
-            switch entry.info.type {
-            case .directory:
-                try fileManager.createDirectory(at: target, withIntermediateDirectories: true)
-            case .regular:
-                guard let fileData = entry.data else { throw CocoaError(.fileReadCorruptFile) }
-                try fileManager.createDirectory(
-                    at: target.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try fileData.write(to: target, options: Data.WritingOptions.atomic)
-            default:
-                throw CocoaError(.fileReadCorruptFile)
-            }
-        }
-
+        let staged = unpacked.appendingPathComponent(
+            KokoroModelPack.archiveRootDirectoryName,
+            isDirectory: true
+        )
         guard hasCompleteInt8Runtime(in: staged) else {
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -781,21 +790,8 @@ public final class TTSDownloadManager: NSObject {
         }
     }
 
-    private nonisolated static func archiveRelativePath(from archivePath: String) throws -> String {
-        let prefix = "kokoro-int8-en-v0_19/"
-        if archivePath == String(prefix.dropLast()) { return "" }
-        guard archivePath.hasPrefix(prefix) else { throw CocoaError(.fileReadCorruptFile) }
-        let relative = String(archivePath.dropFirst(prefix.count))
-        guard !relative.hasPrefix("/"),
-              !relative.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
-        else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        return relative
-    }
-
     private nonisolated static func hasCompleteInt8Runtime(in directory: URL) -> Bool {
-        for fileName in KokoroModelPack.int8V019.requiredFileNames {
+        for fileName in KokoroModelPack.int8V10.requiredFileNames {
             let file = directory.appendingPathComponent(fileName)
             guard (try? KokoroRuntimeFingerprint.byteCount(of: file)) ?? 0 > 0 else { return false }
         }

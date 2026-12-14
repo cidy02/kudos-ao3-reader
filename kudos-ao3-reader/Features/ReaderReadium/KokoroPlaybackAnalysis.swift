@@ -1,6 +1,6 @@
 import Foundation
 
-/// Lets a queued synthesis block observe cancellation before entering sherpa-onnx.
+/// Lets a queued synthesis block observe cancellation before entering ONNX Runtime.
 /// The native batch inference call itself has no exposed cancellation API.
 nonisolated final class KokoroSynthesisCancellation: @unchecked Sendable {
     private let lock = NSLock()

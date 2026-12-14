@@ -3,7 +3,7 @@ import Testing
 @testable import Kudos
 
 @Suite("Kokoro playback energy")
-struct SherpaKokoroTTSServiceTests {
+struct KokoroPlaybackAnalysisTests {
     @Test func silenceHasNoEnergy() {
         #expect(KokoroPlaybackAnalysis.waveformEnergy(samples: [0, 0, 0]) == 0)
     }

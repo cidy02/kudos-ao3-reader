@@ -5,26 +5,27 @@ import OSLog
 import ReadiumNavigator
 import ReadiumShared
 
-#if canImport(SherpaOnnx)
-@preconcurrency import SherpaOnnx
-#elseif canImport(sherpa_onnx)
-import sherpa_onnx
+#if canImport(FluidAudio)
+import FluidAudio
 #else
 // Deliberately loud. This engine is the ONLY fallback for the Core ML path:
 // the libBNNS fault it covers (FluidAudio #817) is a SIGSEGV, so nothing can
 // catch it at runtime. Silently compiling this file away leaves Kokoro users
-// dropping straight to Apple TTS.
-#error("sherpa-onnx Swift module is not linked (expected import SherpaOnnx)")
+// dropping straight to Apple TTS. (FluidAudio supplies the text frontend.)
+#error("FluidAudio is not linked; the ONNX Kokoro engine needs its English frontend")
 #endif
 
-/// Offline Kokoro TTS via sherpa-onnx, playing through `AVAudioEngine`.
+/// Offline Kokoro v1.0 TTS via ONNX Runtime, playing through `AVAudioEngine`.
 ///
-/// The SPM product is `sherpa-onnx` and the Swift target/module is `SherpaOnnx`.
-/// The C++ wrapper type is `SherpaOnnxOfflineTtsWrapper` (not a fictional
-/// `SherpaOnnxOfflineTts` class). Configs are built with the package's
-/// `sherpaOnnxOfflineTts*` helpers so C-string fields stay valid.
+/// Text → Misaki IPA through FluidAudio's `KokoroAneEnglishTextFrontend`
+/// (NeMo-style normalisation, the Misaki lexicon, the reader's pronunciation
+/// overrides, BART G2P for unknown words — no eSpeak), IPA → Kokoro token ids
+/// through `vocab.json`, then one ONNX Runtime run of `kokoro-v1.0(.int8).onnx`
+/// per sentence with the voice's style row (`KudosKokoroOnnx.c`, ONNX Runtime's
+/// C API). Playback, chunking, pause, energy and highlighting are unchanged
+/// from the sherpa-onnx engine this replaced.
 @MainActor
-public final class SherpaKokoroTTSService: TTSService {
+public final class OnnxKokoroTTSService: TTSService {
 
     public private(set) var status: TTSServiceStatus = .stopped {
         didSet { onStatusChange?(status) }
@@ -37,7 +38,7 @@ public final class SherpaKokoroTTSService: TTSService {
     public private(set) var speechEnergy: Double = 0
     public private(set) var speechEnergySeed: Double = 0
 
-    public var availableVoices: [TTSVoice] = SherpaKokoroTTSService.catalogVoices
+    public var availableVoices: [TTSVoice]
 
     public var onStatusChange: ((TTSServiceStatus) -> Void)?
     public var onSpokenTextChange: ((String) -> Void)?
@@ -59,7 +60,11 @@ public final class SherpaKokoroTTSService: TTSService {
     private var speechEnergyEnvelopes: [SpeechEnergyEnvelope] = []
     private var speechEnergyWaiter: CheckedContinuation<SpeechEnergyEnvelope?, Never>?
 
-    private var tts: SherpaOnnxOfflineTtsWrapper?
+    private var kokoro: OnnxKokoroEngine?
+    /// Revision of the pronunciation overrides last handed to the frontend.
+    private var lexiconRevision: String?
+    private let pronunciations = KokoroPronunciationStore()
+    private let guessedWords = CoreMLKokoroTTSService.GuessedWordCollector()
     private let modelDirectory: URL
     private let modelPack: KokoroModelPack
     private let executionProvider: KokoroExecutionProvider
@@ -70,41 +75,14 @@ public final class SherpaKokoroTTSService: TTSService {
     private static let requiredFollowingAudioSeconds = 1.5
 
     private var currentSpeed: Float = 1.0
-    private var currentVoiceId: Int = 0
-
-    /// Display names for kokoro-int8-en-v0_19 speaker IDs (sherpa-onnx docs).
-    private static let catalogVoices: [TTSVoice] = {
-        let language = Language(code: .bcp47("en"))
-        let names = [
-            "Default",
-            "Bella",
-            "Nicole",
-            "Sarah",
-            "Sky",
-            "Adam",
-            "Michael",
-            "Emma",
-            "Isabella",
-            "George",
-            "Lewis"
-        ]
-        return names.enumerated().map { index, name in
-            TTSVoice(
-                identifier: String(index),
-                language: language,
-                name: name,
-                gender: index <= 4 || index == 7 || index == 8 ? .female : .male,
-                quality: .higher
-            )
-        }
-    }()
+    private var currentVoice = "af_heart"
 
     /// Preserves the ordinary Int8/CPU construction path for callers which
     /// do not need the Settings-driven benchmark configuration.
     public convenience init(modelDirectory: URL) {
         self.init(
             modelDirectory: modelDirectory,
-            modelPack: .int8V019,
+            modelPack: .int8V10,
             executionProvider: .cpu
         )
     }
@@ -117,6 +95,13 @@ public final class SherpaKokoroTTSService: TTSService {
         self.modelDirectory = modelDirectory
         self.modelPack = modelPack
         self.executionProvider = executionProvider
+        availableVoices = KokoroVoiceCatalog.installedVoices(
+            in: modelDirectory.appendingPathComponent(
+                KokoroRuntimeFingerprint.voicesDirectoryName,
+                isDirectory: true
+            )
+        )
+        currentVoice = KokoroVoiceCatalog.defaultIdentifier(among: availableVoices)
         attachPlayerNodeIfNeeded()
     }
 
@@ -125,9 +110,9 @@ public final class SherpaKokoroTTSService: TTSService {
         resetPlayback(notifyStopped: false)
         let generation = playbackGeneration
 
-        // The sherpa Kokoro frontend is configured for one sentence. Supplying
-        // complete sentence units preserves punctuation/prosody and avoids
-        // handing it a short paragraph that can end mid-thought.
+        // One sentence per model run. Supplying complete sentence units
+        // preserves punctuation/prosody and avoids handing the model a short
+        // paragraph that can end mid-thought.
         let chunks = TTSSpeechUnit.sentenceChunks(from: units)
         guard !chunks.isEmpty else { return false }
 
@@ -138,15 +123,23 @@ public final class SherpaKokoroTTSService: TTSService {
         // Stop, reader close or a newer `speak` landed during the load: do not
         // touch the audio session or the engine for a request nobody owns.
         guard !Task.isCancelled, playbackGeneration == generation else { return false }
-        guard loaded, let tts else {
+        guard loaded, let kokoro else {
             Log.tts.error("Kokoro engine unavailable — model missing or failed to load")
             status = .unavailable
             return false
         }
 
+        // The reader's pronunciation overrides can change between calls; the
+        // frontend rebuilds its word map only when they actually did.
+        let (lexicon, revision) = pronunciations.resolved()
+        if revision != lexiconRevision {
+            await kokoro.frontend.setCustomLexicon(lexicon)
+            lexiconRevision = revision
+            guard !Task.isCancelled, playbackGeneration == generation else { return false }
+        }
+
         try activateAudioSession()
-        let reportedSampleRate = Double(tts.sampleRate)
-        let sampleRate = reportedSampleRate > 0 ? reportedSampleRate : 24_000
+        let sampleRate = OnnxKokoroEngine.sampleRate
         configureEngineGraph(sampleRate: sampleRate)
 
         do {
@@ -159,15 +152,15 @@ public final class SherpaKokoroTTSService: TTSService {
 
         status = .playing
         let speed = currentSpeed
-        let sid = currentVoiceId
-        let engineRef = tts
+        let voice = currentVoice
+        let engineRef = kokoro
 
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
 
             let synthesis = SynthesisRequest(
-                tts: engineRef,
-                sid: sid,
+                engine: engineRef,
+                voice: voice,
                 speed: speed,
                 sampleRate: sampleRate
             )
@@ -343,11 +336,15 @@ public final class SherpaKokoroTTSService: TTSService {
 
     public func stop() {
         resetPlayback(notifyStopped: true)
+        guessedWords.flush()
     }
 
     public func setVoice(id: String) {
-        if let sid = Int(id) {
-            currentVoiceId = sid
+        // A voice preference saved by the removed sherpa-onnx engine is a
+        // speaker number; map it to the v1.0 voice of the same name.
+        let resolved = KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: id) ?? id
+        if availableVoices.contains(where: { $0.identifier == resolved }) {
+            currentVoice = resolved
         }
     }
 
@@ -356,53 +353,49 @@ public final class SherpaKokoroTTSService: TTSService {
     }
 
     public func setPitch(_: Float) {
-        // Sherpa-onnx Kokoro has no dynamic pitch control.
+        // Kokoro has no pitch control.
     }
 
     // MARK: - Engine
 
-    /// A built ONNX session, handed back from `synthesisQueue`. The wrapper is only
-    /// ever used by one request at a time (sherpa serialises generation on the
-    /// same queue), as before.
-    private nonisolated struct LoadedWrapper: @unchecked Sendable {
-        let wrapper: SherpaOnnxOfflineTtsWrapper
-        let usedProvider: KokoroExecutionProvider
-    }
-
     /// Shared by overlapping `speak` calls so a second request waits for the load
     /// already running instead of building a second session.
-    private var loadTask: Task<LoadedWrapper?, Never>?
+    private var loadTask: Task<OnnxKokoroEngine?, Never>?
 
-    /// Loads the model on `synthesisQueue`, off the main actor. The result is kept
-    /// even when the request that asked for it was superseded meanwhile (it is the
-    /// engine's cache, not that request's playback); the caller re-checks its own
-    /// generation before using it.
+    /// Loads the model off the main actor (the ONNX session on
+    /// `synthesisQueue`). The result is kept even when the request that asked
+    /// for it was superseded meanwhile (it is the engine's cache, not that
+    /// request's playback); the caller re-checks its own generation before
+    /// using it.
     private func loadEngineIfNeeded() async -> Bool {
-        if let tts, tts.tts != nil { return true }
+        if kokoro != nil { return true }
 
-        let task: Task<LoadedWrapper?, Never>
+        let task: Task<OnnxKokoroEngine?, Never>
         if let existing = loadTask {
             task = existing
         } else {
             let directory = modelDirectory
             let pack = modelPack
             let provider = executionProvider
+            let collector = guessedWords
             task = Task.detached(priority: .userInitiated) {
-                await Self.buildWrapperOnSynthesisQueue(
+                await OnnxKokoroEngine.load(
                     modelDirectory: directory,
                     modelPack: pack,
-                    executionProvider: provider
+                    executionProvider: provider,
+                    queue: Self.synthesisQueue,
+                    onGuessedWord: { collector.add($0) }
                 )
             }
             loadTask = task
         }
         let loaded = await task.value
         if loadTask == task { loadTask = nil }
-        if let tts, tts.tts != nil { return true }
+        if kokoro != nil { return true }
         guard let loaded else { return false }
 
-        let wrapper = loaded.wrapper
-        tts = wrapper
+        kokoro = loaded
+        lexiconRevision = nil
         let loadMessage: String
         if loaded.usedProvider == executionProvider {
             loadMessage = "Kokoro loaded \(modelPack.rawValue); "
@@ -413,116 +406,7 @@ public final class SherpaKokoroTTSService: TTSService {
                 + "provider-retry=\(loaded.usedProvider.rawValue)"
         }
         Log.tts.info("\(loadMessage, privacy: .public)")
-        let count = Int(wrapper.numSpeakers)
-        if count > 0 {
-            availableVoices = Self.voices(count: count)
-        }
         return true
-    }
-
-    private nonisolated static func buildWrapperOnSynthesisQueue(
-        modelDirectory: URL,
-        modelPack: KokoroModelPack,
-        executionProvider: KokoroExecutionProvider
-    ) async -> LoadedWrapper? {
-        await withCheckedContinuation { continuation in
-            synthesisQueue.async {
-                continuation.resume(returning: buildWrapper(
-                    modelDirectory: modelDirectory,
-                    modelPack: modelPack,
-                    executionProvider: executionProvider
-                ))
-            }
-        }
-    }
-
-    private nonisolated static func buildWrapper(
-        modelDirectory: URL,
-        modelPack: KokoroModelPack,
-        executionProvider: KokoroExecutionProvider
-    ) -> LoadedWrapper? {
-        let modelPath = modelDirectory.appendingPathComponent(modelPack.modelFileName).path
-        let voicesPath = modelDirectory.appendingPathComponent("voices.bin").path
-        let tokensPath = modelDirectory.appendingPathComponent("tokens.txt").path
-        let dataDir = modelDirectory.appendingPathComponent("espeak-ng-data").path
-
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: modelPath),
-              fm.fileExists(atPath: voicesPath),
-              fm.fileExists(atPath: tokensPath)
-        else {
-            return nil
-        }
-
-        var usedProvider = executionProvider
-        var wrapper = makeTTSWrapper(
-            modelPath: modelPath,
-            voicesPath: voicesPath,
-            tokensPath: tokensPath,
-            dataDir: dataDir,
-            provider: usedProvider
-        )
-        if wrapper.tts == nil, executionProvider == .coreML {
-            Log.tts.error("Kokoro Core ML provider failed to load; retrying CPU")
-            usedProvider = .cpu
-            wrapper = makeTTSWrapper(
-                modelPath: modelPath,
-                voicesPath: voicesPath,
-                tokensPath: tokensPath,
-                dataDir: dataDir,
-                provider: usedProvider
-            )
-        }
-        guard wrapper.tts != nil else {
-            Log.tts.error("SherpaOnnxCreateOfflineTts returned nil")
-            return nil
-        }
-        return LoadedWrapper(wrapper: wrapper, usedProvider: usedProvider)
-    }
-
-    private nonisolated static func makeTTSWrapper(
-        modelPath: String,
-        voicesPath: String,
-        tokensPath: String,
-        dataDir: String,
-        provider: KokoroExecutionProvider
-    ) -> SherpaOnnxOfflineTtsWrapper {
-        let kokoro = sherpaOnnxOfflineTtsKokoroModelConfig(
-            model: modelPath,
-            voices: voicesPath,
-            tokens: tokensPath,
-            dataDir: dataDir,
-            lengthScale: 1.0
-        )
-        let modelConfig = sherpaOnnxOfflineTtsModelConfig(
-            kokoro: kokoro,
-            numThreads: 2,
-            debug: 0,
-            provider: provider.sherpaIdentifier
-        )
-        var ttsConfig = sherpaOnnxOfflineTtsConfig(
-            model: modelConfig,
-            // `sentenceChunks` supplies one natural sentence per generation.
-            maxNumSentences: 1
-        )
-        return SherpaOnnxOfflineTtsWrapper(config: &ttsConfig)
-    }
-
-    private static func voices(count: Int) -> [TTSVoice] {
-        if count == catalogVoices.count { return catalogVoices }
-        let language = Language(code: .bcp47("en"))
-        return (0..<count).map { index in
-            if catalogVoices.indices.contains(index) {
-                return catalogVoices[index]
-            }
-            return TTSVoice(
-                identifier: String(index),
-                language: language,
-                name: "Voice \(index + 1)",
-                gender: .unspecified,
-                quality: .higher
-            )
-        }
     }
 
     private func attachPlayerNodeIfNeeded() {
@@ -564,9 +448,9 @@ public final class SherpaKokoroTTSService: TTSService {
         static let empty = GeneratedChunk(samples: [], energyEnvelope: [])
     }
 
-    private nonisolated struct SynthesisRequest: @unchecked Sendable {
-        let tts: SherpaOnnxOfflineTtsWrapper
-        let sid: Int
+    private nonisolated struct SynthesisRequest: Sendable {
+        let engine: OnnxKokoroEngine
+        let voice: String
         let speed: Float
         let sampleRate: Double
     }
@@ -607,14 +491,14 @@ public final class SherpaKokoroTTSService: TTSService {
 
         // Structural silence, appended to the clip itself.
         //
-        // Sherpa queues clips back to back, so the only gap between them was
+        // Clips queue back to back, so the only gap between them was
         // whatever the generation boundary happened to cost — a chapter break
         // and a mid-sentence split sounded identical, and the pause sliders
         // in Developer Settings did nothing on this engine. Zero samples are
         // the whole mechanism: no scheduling change, and `nil` (an unclassified
         // unit) pads nothing, so any caller that predates this is unaffected.
         // Divided by speed for the same reason `KokoroPauseAssembler` does it:
-        // sherpa compresses the *speech* at 1.5x but a fixed-second pause
+        // the model compresses the *speech* at 1.5x but a fixed-second pause
         // stays put, so gaps ran ~50% long at high rates and short at low.
         // A pause is a fraction of the surrounding speech, not a duration.
         let silenceScale = Double(max(0.1, currentSpeed))
@@ -795,7 +679,7 @@ public final class SherpaKokoroTTSService: TTSService {
     }
 }
 
-private extension SherpaKokoroTTSService {
+private extension OnnxKokoroTTSService {
 
     private func enqueueSpeechEnergy(
         _ envelope: [Double],
@@ -877,47 +761,69 @@ private extension SherpaKokoroTTSService {
     ) async -> GeneratedChunk {
         let cancellation = KokoroSynthesisCancellation()
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
+            let startedAt = Date()
+            // Text → IPA → token ids, split where one run would be too long.
+            let pieces = await request.engine.tokenPieces(for: text)
+            guard !cancellation.isCancelled, !pieces.isEmpty else { return .empty }
+
+            let samples: [Float] = await withCheckedContinuation { continuation in
                 synthesisQueue.async {
-                    guard !cancellation.isCancelled else {
-                        continuation.resume(returning: .empty)
-                        return
+                    var output: [Float] = []
+                    for (offset, tokens) in pieces.enumerated() {
+                        guard !cancellation.isCancelled else {
+                            continuation.resume(returning: [])
+                            return
+                        }
+                        let audio: [Float]
+                        do {
+                            audio = try request.engine.synthesize(
+                                tokens: tokens,
+                                voice: request.voice,
+                                speed: request.speed
+                            )
+                        } catch {
+                            Log.tts.error(
+                                "Kokoro ONNX run failed: \(error.localizedDescription, privacy: .public)"
+                            )
+                            continuation.resume(returning: [])
+                            return
+                        }
+                        // A sentence too long for one run is spoken in parts,
+                        // joined by the short mid-sentence pause.
+                        if offset < pieces.count - 1 {
+                            output.append(contentsOf: KokoroPauseAssembler.assemble(
+                                samples: audio,
+                                sampleRate: request.sampleRate,
+                                pauseAfter: .continuation,
+                                speed: request.speed
+                            ))
+                        } else {
+                            output.append(contentsOf: audio)
+                        }
                     }
-
-                    let startedAt = Date()
-                    let audio = request.tts.generate(
-                        text: text,
-                        sid: request.sid,
-                        speed: request.speed
-                    )
-                    guard !cancellation.isCancelled else {
-                        continuation.resume(returning: .empty)
-                        return
-                    }
-
-                    let synthesisSeconds = Date().timeIntervalSince(startedAt)
-                    let diagnostics = KokoroPlaybackAnalysis.sampleDiagnostics(samples: audio.samples)
-                    let audioSeconds = request.sampleRate > 0
-                        ? Double(audio.samples.count) / request.sampleRate
-                        : 0
-                    let energyEnvelope = KokoroPlaybackAnalysis.waveformEnergyEnvelope(
-                        samples: audio.samples,
-                        sampleRate: request.sampleRate
-                    )
-                    let diagnosticMessage = (
-                        "Kokoro chunk generated \(audio.samples.count) frames in \(synthesisSeconds)s; "
-                            + "audio=\(audioSeconds)s, min=\(diagnostics.minimum), "
-                            + "max=\(diagnostics.maximum), peak=\(diagnostics.peak), "
-                            + "edgesRMS=\(diagnostics.leadingEdgeRMS)->\(diagnostics.trailingEdgeRMS), "
-                            + "outOfRange=\(diagnostics.outOfRange), nonFinite=\(diagnostics.nonFinite)"
-                    )
-                    Log.tts.debug("\(diagnosticMessage, privacy: .public)")
-                    continuation.resume(returning: GeneratedChunk(
-                        samples: audio.samples,
-                        energyEnvelope: energyEnvelope
-                    ))
+                    continuation.resume(returning: output)
                 }
             }
+            guard !cancellation.isCancelled else { return .empty }
+
+            let synthesisSeconds = Date().timeIntervalSince(startedAt)
+            let diagnostics = KokoroPlaybackAnalysis.sampleDiagnostics(samples: samples)
+            let audioSeconds = request.sampleRate > 0
+                ? Double(samples.count) / request.sampleRate
+                : 0
+            let energyEnvelope = KokoroPlaybackAnalysis.waveformEnergyEnvelope(
+                samples: samples,
+                sampleRate: request.sampleRate
+            )
+            let diagnosticMessage = (
+                "Kokoro chunk generated \(samples.count) frames in \(synthesisSeconds)s; "
+                    + "audio=\(audioSeconds)s, min=\(diagnostics.minimum), "
+                    + "max=\(diagnostics.maximum), peak=\(diagnostics.peak), "
+                    + "edgesRMS=\(diagnostics.leadingEdgeRMS)->\(diagnostics.trailingEdgeRMS), "
+                    + "outOfRange=\(diagnostics.outOfRange), nonFinite=\(diagnostics.nonFinite)"
+            )
+            Log.tts.debug("\(diagnosticMessage, privacy: .public)")
+            return GeneratedChunk(samples: samples, energyEnvelope: energyEnvelope)
         } onCancel: {
             cancellation.cancel()
         }
@@ -940,6 +846,381 @@ private extension SherpaKokoroTTSService {
             }
         }
         return nil
+    }
+}
+
+/// One loaded Kokoro v1.0 runtime: the ONNX Runtime session, the token table,
+/// the voices, and the English text frontend.
+///
+/// The session and the voice cache are touched only on the synthesis queue
+/// (`synthesize`), one call at a time; the frontend is an actor. That is the
+/// whole reason for `@unchecked Sendable`.
+nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
+    static let sampleRate = 24_000.0
+    /// Rows in a voice's style table (`[510, 1, 256]` float32).
+    static let styleRows = 510
+    static let styleWidth = 256
+    /// The pack's G2P files, copied into FluidAudio's G2P cache directory.
+    static let g2pFileNames = ["G2PEncoder.mlmodelc", "G2PDecoder.mlmodelc", "g2p_vocab.json"]
+
+    let usedProvider: KokoroExecutionProvider
+    let frontend: KokoroAneEnglishTextFrontend
+    /// Whether BART G2P (Core ML) may run for unknown words.
+    let usesNeuralG2P: Bool
+    private let handle: OpaquePointer
+    private let vocab: KokoroAneVocab
+    private let voicesDirectory: URL
+    private var styles: [String: [Float]] = [:]
+
+    private init(
+        handle: OpaquePointer,
+        usedProvider: KokoroExecutionProvider,
+        vocab: KokoroAneVocab,
+        frontend: KokoroAneEnglishTextFrontend,
+        usesNeuralG2P: Bool,
+        voicesDirectory: URL
+    ) {
+        self.handle = handle
+        self.usedProvider = usedProvider
+        self.vocab = vocab
+        self.frontend = frontend
+        self.usesNeuralG2P = usesNeuralG2P
+        self.voicesDirectory = voicesDirectory
+    }
+
+    deinit {
+        KudosKokoroOnnxDestroy(handle)
+    }
+
+    // MARK: Loading
+
+    /// Builds the runtime, or nil when the pack is incomplete or ONNX Runtime
+    /// cannot open the model. The session is created on `queue`.
+    static func load(
+        modelDirectory: URL,
+        modelPack: KokoroModelPack,
+        executionProvider: KokoroExecutionProvider,
+        queue: DispatchQueue,
+        onGuessedWord: @escaping @Sendable (String) -> Void
+    ) async -> OnnxKokoroEngine? {
+        guard KudosKokoroOnnxIsAvailable() != 0 else {
+            Log.tts.error("Kokoro ONNX engine unavailable: ONNX Runtime is not linked")
+            return nil
+        }
+        let modelURL = modelDirectory.appendingPathComponent(modelPack.modelFileName)
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: modelURL.path),
+              KokoroRuntimeFingerprint.hasCompleteSupportFiles(in: modelDirectory)
+        else {
+            Log.tts.error("Kokoro ONNX engine unavailable: pack files missing")
+            return nil
+        }
+
+        let vocab: KokoroAneVocab
+        do {
+            vocab = try KokoroAneVocab.load(from: modelDirectory.appendingPathComponent("vocab.json"))
+        } catch {
+            Log.tts.error("Kokoro vocab failed to load: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+
+        let session: OnnxSession? =
+            await withCheckedContinuation { continuation in
+                queue.async {
+                    continuation.resume(returning: createSession(
+                        modelPath: modelURL.path,
+                        executionProvider: executionProvider
+                    ))
+                }
+            }
+        guard let session else { return nil }
+
+        let frontend = KokoroAneEnglishTextFrontend(
+            vocab: vocab,
+            lexiconDirectory: modelDirectory
+        )
+        await frontend.setNeuralFallbackObserver(onGuessedWord)
+        var neural = !KokoroOnnxG2PHealth.isNeuralG2PDisabled
+        if neural {
+            do {
+                try seedG2PAssets(from: modelDirectory)
+            } catch {
+                Log.tts.error("Kokoro G2P assets could not be placed: \(error.localizedDescription, privacy: .public)")
+                neural = false
+            }
+        }
+        await frontend.setNeuralFallbackEnabled(neural)
+        do {
+            try await frontend.prepare()
+        } catch {
+            // The lexicon loaded but the G2P model did not: keep reading,
+            // skipping words no lexicon knows, rather than not reading at all.
+            Log.tts.error("Kokoro G2P failed to load; lexicon only: \(error.localizedDescription, privacy: .public)")
+            neural = false
+            await frontend.setNeuralFallbackEnabled(false)
+            do {
+                try await frontend.prepare()
+            } catch {
+                Log.tts.error("Kokoro lexicon failed to load: \(error.localizedDescription, privacy: .public)")
+                KudosKokoroOnnxDestroy(session.handle)
+                return nil
+            }
+        }
+
+        return OnnxKokoroEngine(
+            handle: session.handle,
+            usedProvider: session.provider,
+            vocab: vocab,
+            frontend: frontend,
+            usesNeuralG2P: neural,
+            voicesDirectory: modelDirectory.appendingPathComponent(
+                KokoroRuntimeFingerprint.voicesDirectoryName,
+                isDirectory: true
+            )
+        )
+    }
+
+    /// Core ML first when asked for, CPU when that fails — as before.
+    private static func createSession(
+        modelPath: String,
+        executionProvider: KokoroExecutionProvider
+    ) -> OnnxSession? {
+        if let handle = openSession(modelPath: modelPath, useCoreML: executionProvider.usesCoreML) {
+            return OnnxSession(handle: handle, provider: executionProvider)
+        }
+        guard executionProvider.usesCoreML else { return nil }
+        Log.tts.error("Kokoro Core ML provider failed to load; retrying CPU")
+        guard let handle = openSession(modelPath: modelPath, useCoreML: false) else { return nil }
+        return OnnxSession(handle: handle, provider: .cpu)
+    }
+
+    /// A just-created session on its way from the synthesis queue to `load`.
+    private struct OnnxSession: @unchecked Sendable {
+        let handle: OpaquePointer
+        let provider: KokoroExecutionProvider
+    }
+
+    private static func string(fromCString buffer: [CChar]) -> String {
+        guard let end = buffer.firstIndex(of: 0) else { return "" }
+        return String(decoding: buffer[..<end].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    private static func openSession(modelPath: String, useCoreML: Bool) -> OpaquePointer? {
+        var message = [CChar](repeating: 0, count: 512)
+        let handle = message.withUnsafeMutableBufferPointer { buffer in
+            KudosKokoroOnnxCreate(modelPath, 2, useCoreML ? 1 : 0, buffer.baseAddress, buffer.count)
+        }
+        if handle == nil {
+            let text = string(fromCString: message)
+            Log.tts.error("Kokoro ONNX session failed: \(text, privacy: .public)")
+        }
+        return handle
+    }
+
+    /// FluidAudio's BART G2P reads its Core ML bundles from one fixed cache
+    /// folder. Copies the pack's copies there when they are missing; the Core
+    /// ML Kokoro pack, if installed, uses the same folder and the same files.
+    private static func seedG2PAssets(from modelDirectory: URL) throws {
+        let fileManager = FileManager.default
+        let destination = try TtsCacheDirectory.ensure()
+            .appendingPathComponent("Models", isDirectory: true)
+            .appendingPathComponent(Repo.kokoro.folderName, isDirectory: true)
+        try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+        for name in g2pFileNames {
+            let target = destination.appendingPathComponent(name)
+            guard !fileManager.fileExists(atPath: target.path) else { continue }
+            let staged = destination.appendingPathComponent(".\(name).incoming-\(UUID().uuidString)")
+            try fileManager.copyItem(at: modelDirectory.appendingPathComponent(name), to: staged)
+            do {
+                try fileManager.moveItem(at: staged, to: target)
+            } catch {
+                try? fileManager.removeItem(at: staged)
+                // Another load placed it first.
+                if !fileManager.fileExists(atPath: target.path) { throw error }
+            }
+        }
+    }
+
+    // MARK: Text
+
+    /// Text → Kokoro token ids (with the 0 pad at each end), one array per
+    /// model run. A sentence whose IPA passes the split threshold is cut at
+    /// sentence, then word, then halfway boundaries — the same ladder the Core
+    /// ML engine uses — so no run reaches the model's 510-token cap.
+    func tokenPieces(for text: String) async -> [[Int32]] {
+        var queue = [text]
+        var pieces: [[Int32]] = []
+        while !queue.isEmpty {
+            let piece = queue.removeFirst()
+            guard piece.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+            let ipa: String
+            do {
+                ipa = try await phonemes(for: piece)
+            } catch {
+                Log.tts.error("Kokoro phonemization failed: \(error.localizedDescription, privacy: .public)")
+                continue
+            }
+            if ipa.count > KokoroPhonemeBudget.splitThreshold, let halves = Self.halves(of: piece) {
+                queue.insert(contentsOf: halves, at: 0)
+                continue
+            }
+            guard !ipa.isEmpty,
+                  let ids = try? vocab.encode(String(ipa.prefix(KokoroPhonemeBudget.modelLimit))),
+                  ids.count > 2
+            else {
+                continue
+            }
+            pieces.append(ids)
+        }
+        return pieces
+    }
+
+    private func phonemes(for text: String) async throws -> String {
+        guard usesNeuralG2P else { return try await frontend.phonemes(for: text) }
+        // Bracket the one step that can run Core ML (BART G2P). A marker
+        // left by a crash turns neural G2P off on the next launch.
+        KokoroOnnxG2PHealth.begin()
+        defer { KokoroOnnxG2PHealth.end() }
+        return try await frontend.phonemes(for: text)
+    }
+
+    private static func halves(of text: String) -> [String]? {
+        let sentences = KokoroUtterancePacker.completeSentences(in: text)
+        if sentences.count > 1 {
+            let mid = max(1, sentences.count / 2)
+            return [
+                sentences[..<mid].joined(separator: " "),
+                sentences[mid...].joined(separator: " ")
+            ]
+        }
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if words.count > 1 {
+            let mid = max(1, words.count / 2)
+            return [
+                words[..<mid].joined(separator: " "),
+                words[mid...].joined(separator: " ")
+            ]
+        }
+        guard text.count > 1 else { return nil }
+        let mid = text.index(text.startIndex, offsetBy: text.count / 2)
+        return [String(text[..<mid]), String(text[mid...])]
+    }
+
+    // MARK: Synthesis (synthesis queue only)
+
+    /// One ONNX Runtime run. `tokens` already carries the 0 pad at each end.
+    func synthesize(tokens: [Int32], voice: String, speed: Float) throws -> [Float] {
+        // Style row by phoneme count, pads excluded — the reference rule.
+        let row = min(max(tokens.count - 2 - 1, 0), Self.styleRows - 1)
+        let table = try styleTable(for: voice)
+        let style = Array(table[(row * Self.styleWidth)..<((row + 1) * Self.styleWidth)])
+        let ids = tokens.map { Int64($0) }
+
+        var outSamples: UnsafeMutablePointer<Float>?
+        var outCount = 0
+        var message = [CChar](repeating: 0, count: 512)
+        let status = ids.withUnsafeBufferPointer { idBuffer in
+            style.withUnsafeBufferPointer { styleBuffer in
+                message.withUnsafeMutableBufferPointer { messageBuffer in
+                    KudosKokoroOnnxRun(
+                        handle,
+                        idBuffer.baseAddress,
+                        idBuffer.count,
+                        styleBuffer.baseAddress,
+                        styleBuffer.count,
+                        speed,
+                        &outSamples,
+                        &outCount,
+                        messageBuffer.baseAddress,
+                        messageBuffer.count
+                    )
+                }
+            }
+        }
+        guard status == 0, let samples = outSamples else {
+            throw OnnxKokoroError.runFailed(Self.string(fromCString: message))
+        }
+        defer { KudosKokoroOnnxFreeSamples(samples) }
+        return Array(UnsafeBufferPointer(start: samples, count: outCount))
+    }
+
+    /// A voice's `[510 × 256]` float32 table, read once per voice.
+    private func styleTable(for voice: String) throws -> [Float] {
+        if let cached = styles[voice] { return cached }
+        let fallback = KokoroVoiceCatalog.defaultIdentifier(among: [])
+        let url = voicesDirectory.appendingPathComponent("\(voice).bin")
+        let chosen = FileManager.default.fileExists(atPath: url.path)
+            ? url
+            : voicesDirectory.appendingPathComponent("\(fallback).bin")
+        let data = try Data(contentsOf: chosen)
+        let expected = Self.styleRows * Self.styleWidth * MemoryLayout<Float>.size
+        guard data.count == expected else {
+            throw OnnxKokoroError.invalidVoice(voice)
+        }
+        var table = [Float](repeating: 0, count: Self.styleRows * Self.styleWidth)
+        _ = table.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+        styles[voice] = table
+        return table
+    }
+}
+
+nonisolated enum OnnxKokoroError: Error, LocalizedError {
+    case runFailed(String)
+    case invalidVoice(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .runFailed(let message): "ONNX Runtime run failed: \(message)"
+        case .invalidVoice(let voice): "Kokoro voice \(voice) is not a 510×256 style table."
+        }
+    }
+}
+
+/// Crash guard for the one Core ML model the ONNX engine runs: BART G2P,
+/// used only for words no lexicon knows. Same idea as `KokoroAneHealth` — a
+/// marker written before and removed after each phonemization; a marker
+/// still on disk at the next launch means the process died inside it, and
+/// neural G2P stays off on this device from then on (unknown words are
+/// skipped, every other word still reads).
+nonisolated enum KokoroOnnxG2PHealth: Sendable {
+    private static let disabledKey = "kokoro.onnx.g2pDisabled"
+
+    private static var markerURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TTS_Models", isDirectory: true)
+            .appendingPathComponent(".kudos-kokoro-onnx-g2p-inflight")
+    }
+
+    /// Runs the audit of the previous launch exactly once per process.
+    private static let audited: Bool = {
+        guard FileManager.default.fileExists(atPath: markerURL.path) else { return true }
+        try? FileManager.default.removeItem(at: markerURL)
+        UserDefaults.standard.set(true, forKey: disabledKey)
+        return true
+    }()
+
+    static var isNeuralG2PDisabled: Bool {
+        _ = audited
+        return UserDefaults.standard.bool(forKey: disabledKey)
+    }
+
+    static func begin() {
+        _ = audited
+        try? FileManager.default.createDirectory(
+            at: markerURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? Data().write(to: markerURL, options: .atomic)
+    }
+
+    static func end() {
+        try? FileManager.default.removeItem(at: markerURL)
+    }
+
+    /// Lets neural G2P run again (for a "try again" affordance).
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: disabledKey)
+        end()
     }
 }
 #endif

@@ -1,0 +1,353 @@
+// ONNX Runtime glue for the Kokoro v1.0 ONNX model. See KudosKokoroOnnx.h.
+//
+// ONNX Runtime (MIT) comes from the `OnnxRuntimeKit` product of
+// csukuangfj/onnxruntime-libs (linked on iOS only): a static
+// `onnxruntime.framework` whose headers are included framework-style below,
+// plus the C++ runtime and CoreML link settings it needs. Only the C API is used.
+
+#include "KudosKokoroOnnx.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#define KUDOS_ORT_PLATFORM_OK TARGET_OS_IOS
+#else
+#define KUDOS_ORT_PLATFORM_OK 1
+#endif
+
+#if KUDOS_ORT_PLATFORM_OK && __has_include(<onnxruntime/onnxruntime_c_api.h>)
+#define KUDOS_HAS_ORT 1
+#include <onnxruntime/onnxruntime_c_api.h>
+#elif defined(__APPLE__) && TARGET_OS_IOS
+// Deliberately loud, like the engine it serves: on iOS this is the only
+// Kokoro fallback for the Core ML path, and compiling the stub would silently
+// drop iOS 26 readers to Apple TTS.
+#error "ONNX Runtime headers not found: link the OnnxRuntimeKit product (see docs/cleanroom/tts-onnx-xcodeproj.patch)"
+#else
+#define KUDOS_HAS_ORT 0
+#endif
+
+static void kudos_set_error(char *error, size_t capacity, const char *message) {
+    if (error == NULL || capacity == 0) return;
+    snprintf(error, capacity, "%s", message ? message : "unknown error");
+}
+
+#if KUDOS_HAS_ORT
+
+struct KudosKokoroOnnx {
+    const OrtApi *api;
+    OrtEnv *env;
+    OrtSession *session;
+    OrtMemoryInfo *memoryInfo;
+    // Input/output names read from the model, so an export that calls the
+    // token input `input_ids` instead of `tokens` still loads.
+    char *tokensName;
+    char *styleName;
+    char *speedName;
+    char *outputName;
+};
+
+static const OrtApi *kudos_api(void) {
+    const OrtApiBase *base = OrtGetApiBase();
+    return base ? base->GetApi(ORT_API_VERSION) : NULL;
+}
+
+/// Consumes `status`. Returns 0 for success (NULL status), else 1 with
+/// `error` filled from ONNX Runtime's message.
+static int kudos_check(const OrtApi *api, OrtStatus *status, char *error, size_t capacity) {
+    if (status == NULL) return 0;
+    kudos_set_error(error, capacity, api->GetErrorMessage(status));
+    api->ReleaseStatus(status);
+    return 1;
+}
+
+/// Copies a name ONNX Runtime allocated, then frees the original.
+static char *kudos_take_name(const OrtApi *api, OrtAllocator *allocator, char *name) {
+    size_t length = strlen(name) + 1;
+    char *copy = malloc(length);
+    if (copy) memcpy(copy, name, length);
+    OrtStatus *status = api->AllocatorFree(allocator, name);
+    if (status) api->ReleaseStatus(status);
+    return copy;
+}
+
+int KudosKokoroOnnxIsAvailable(void) {
+    return kudos_api() != NULL;
+}
+
+void KudosKokoroOnnxDestroy(KudosKokoroOnnx *handle) {
+    if (handle == NULL) return;
+    const OrtApi *api = handle->api;
+    if (handle->memoryInfo) api->ReleaseMemoryInfo(handle->memoryInfo);
+    if (handle->session) api->ReleaseSession(handle->session);
+    if (handle->env) api->ReleaseEnv(handle->env);
+    free(handle->tokensName);
+    free(handle->styleName);
+    free(handle->speedName);
+    free(handle->outputName);
+    free(handle);
+}
+
+/// Reads the model's input names. The style and speed inputs are matched by
+/// name; whatever else remains is the token input.
+static int kudos_read_names(KudosKokoroOnnx *handle, char *error, size_t capacity) {
+    const OrtApi *api = handle->api;
+    OrtAllocator *allocator = NULL;
+    if (kudos_check(api, api->GetAllocatorWithDefaultOptions(&allocator), error, capacity)) return 1;
+
+    size_t inputCount = 0;
+    if (kudos_check(api, api->SessionGetInputCount(handle->session, &inputCount), error, capacity)) return 1;
+    if (inputCount != 3) {
+        kudos_set_error(error, capacity, "Kokoro model must have exactly three inputs");
+        return 1;
+    }
+    for (size_t index = 0; index < inputCount; index++) {
+        char *name = NULL;
+        if (kudos_check(api, api->SessionGetInputName(handle->session, index, allocator, &name),
+                        error, capacity)) {
+            return 1;
+        }
+        char *copy = kudos_take_name(api, allocator, name);
+        if (copy == NULL) {
+            kudos_set_error(error, capacity, "out of memory");
+            return 1;
+        }
+        if (strstr(copy, "style") != NULL && handle->styleName == NULL) {
+            handle->styleName = copy;
+        } else if (strstr(copy, "speed") != NULL && handle->speedName == NULL) {
+            handle->speedName = copy;
+        } else if (handle->tokensName == NULL) {
+            handle->tokensName = copy;
+        } else {
+            free(copy);
+        }
+    }
+    if (!handle->tokensName || !handle->styleName || !handle->speedName) {
+        kudos_set_error(error, capacity, "Kokoro model inputs are not tokens/style/speed");
+        return 1;
+    }
+
+    char *output = NULL;
+    if (kudos_check(api, api->SessionGetOutputName(handle->session, 0, allocator, &output),
+                    error, capacity)) {
+        return 1;
+    }
+    handle->outputName = kudos_take_name(api, allocator, output);
+    if (handle->outputName == NULL) {
+        kudos_set_error(error, capacity, "out of memory");
+        return 1;
+    }
+    return 0;
+}
+
+KudosKokoroOnnx *KudosKokoroOnnxCreate(
+    const char *modelPath,
+    int numThreads,
+    int useCoreML,
+    char *error,
+    size_t errorCapacity
+) {
+    const OrtApi *api = kudos_api();
+    if (api == NULL) {
+        kudos_set_error(error, errorCapacity, "ONNX Runtime API version unavailable");
+        return NULL;
+    }
+    if (modelPath == NULL) {
+        kudos_set_error(error, errorCapacity, "missing model path");
+        return NULL;
+    }
+    KudosKokoroOnnx *handle = calloc(1, sizeof(KudosKokoroOnnx));
+    if (handle == NULL) {
+        kudos_set_error(error, errorCapacity, "out of memory");
+        return NULL;
+    }
+    handle->api = api;
+
+    OrtSessionOptions *options = NULL;
+    int failed =
+        kudos_check(api, api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "kudos-kokoro", &handle->env),
+                    error, errorCapacity)
+        || kudos_check(api, api->CreateSessionOptions(&options), error, errorCapacity)
+        || kudos_check(api, api->SetIntraOpNumThreads(options, numThreads > 0 ? numThreads : 1),
+                       error, errorCapacity)
+        || kudos_check(api, api->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL),
+                       error, errorCapacity);
+
+    if (!failed && useCoreML) {
+        const char *keys[] = {"MLComputeUnits"};
+        const char *values[] = {"ALL"};
+        failed = kudos_check(
+            api,
+            api->SessionOptionsAppendExecutionProvider(options, "CoreML", keys, values, 1),
+            error, errorCapacity
+        );
+    }
+    if (!failed) {
+        failed = kudos_check(api, api->CreateSession(handle->env, modelPath, options, &handle->session),
+                             error, errorCapacity);
+    }
+    if (options) api->ReleaseSessionOptions(options);
+    if (!failed) {
+        failed = kudos_check(
+            api,
+            api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &handle->memoryInfo),
+            error, errorCapacity
+        );
+    }
+    if (!failed) {
+        failed = kudos_read_names(handle, error, errorCapacity);
+    }
+    if (failed) {
+        KudosKokoroOnnxDestroy(handle);
+        return NULL;
+    }
+    return handle;
+}
+
+int KudosKokoroOnnxRun(
+    KudosKokoroOnnx *handle,
+    const int64_t *tokens,
+    size_t tokenCount,
+    const float *style,
+    size_t styleCount,
+    float speed,
+    float **outSamples,
+    size_t *outCount,
+    char *error,
+    size_t errorCapacity
+) {
+    if (outSamples) *outSamples = NULL;
+    if (outCount) *outCount = 0;
+    if (handle == NULL || tokens == NULL || style == NULL || outSamples == NULL
+        || outCount == NULL || tokenCount == 0 || styleCount == 0) {
+        kudos_set_error(error, errorCapacity, "invalid Kokoro run arguments");
+        return 1;
+    }
+    const OrtApi *api = handle->api;
+
+    int64_t tokenShape[2] = {1, (int64_t)tokenCount};
+    int64_t styleShape[2] = {1, (int64_t)styleCount};
+    int64_t speedShape[1] = {1};
+    float speedValue = speed;
+
+    OrtValue *inputs[3] = {NULL, NULL, NULL};
+    OrtValue *output = NULL;
+    int failed =
+        kudos_check(api, api->CreateTensorWithDataAsOrtValue(
+                             handle->memoryInfo, (void *)tokens, tokenCount * sizeof(int64_t),
+                             tokenShape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &inputs[0]),
+                    error, errorCapacity)
+        || kudos_check(api, api->CreateTensorWithDataAsOrtValue(
+                                handle->memoryInfo, (void *)style, styleCount * sizeof(float),
+                                styleShape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inputs[1]),
+                       error, errorCapacity)
+        || kudos_check(api, api->CreateTensorWithDataAsOrtValue(
+                                handle->memoryInfo, &speedValue, sizeof(float),
+                                speedShape, 1, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inputs[2]),
+                       error, errorCapacity);
+
+    if (!failed) {
+        const char *inputNames[3] = {handle->tokensName, handle->styleName, handle->speedName};
+        const char *outputNames[1] = {handle->outputName};
+        failed = kudos_check(
+            api,
+            api->Run(handle->session, NULL, inputNames, (const OrtValue *const *)inputs, 3,
+                     outputNames, 1, &output),
+            error, errorCapacity
+        );
+    }
+
+    if (!failed) {
+        OrtTensorTypeAndShapeInfo *info = NULL;
+        size_t count = 0;
+        float *data = NULL;
+        failed = kudos_check(api, api->GetTensorTypeAndShape(output, &info), error, errorCapacity);
+        if (!failed) {
+            failed = kudos_check(api, api->GetTensorShapeElementCount(info, &count), error,
+                                 errorCapacity);
+            api->ReleaseTensorTypeAndShapeInfo(info);
+        }
+        if (!failed) {
+            failed = kudos_check(api, api->GetTensorMutableData(output, (void **)&data), error,
+                                 errorCapacity);
+        }
+        if (!failed && count > 0) {
+            float *copy = malloc(count * sizeof(float));
+            if (copy == NULL) {
+                kudos_set_error(error, errorCapacity, "out of memory");
+                failed = 1;
+            } else {
+                memcpy(copy, data, count * sizeof(float));
+                *outSamples = copy;
+                *outCount = count;
+            }
+        }
+    }
+
+    for (int index = 0; index < 3; index++) {
+        if (inputs[index]) api->ReleaseValue(inputs[index]);
+    }
+    if (output) api->ReleaseValue(output);
+    return failed;
+}
+
+void KudosKokoroOnnxFreeSamples(float *samples) {
+    free(samples);
+}
+
+#else  // !KUDOS_HAS_ORT
+
+int KudosKokoroOnnxIsAvailable(void) {
+    return 0;
+}
+
+KudosKokoroOnnx *KudosKokoroOnnxCreate(
+    const char *modelPath,
+    int numThreads,
+    int useCoreML,
+    char *error,
+    size_t errorCapacity
+) {
+    (void)modelPath;
+    (void)numThreads;
+    (void)useCoreML;
+    kudos_set_error(error, errorCapacity, "ONNX Runtime is not linked into this build");
+    return NULL;
+}
+
+int KudosKokoroOnnxRun(
+    KudosKokoroOnnx *handle,
+    const int64_t *tokens,
+    size_t tokenCount,
+    const float *style,
+    size_t styleCount,
+    float speed,
+    float **outSamples,
+    size_t *outCount,
+    char *error,
+    size_t errorCapacity
+) {
+    (void)handle;
+    (void)tokens;
+    (void)tokenCount;
+    (void)style;
+    (void)styleCount;
+    (void)speed;
+    if (outSamples) *outSamples = NULL;
+    if (outCount) *outCount = 0;
+    kudos_set_error(error, errorCapacity, "ONNX Runtime is not linked into this build");
+    return 1;
+}
+
+void KudosKokoroOnnxFreeSamples(float *samples) {
+    free(samples);
+}
+
+void KudosKokoroOnnxDestroy(KudosKokoroOnnx *handle) {
+    (void)handle;
+}
+
+#endif

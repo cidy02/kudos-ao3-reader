@@ -13,7 +13,7 @@ struct KokoroAneAvailabilityTests {
 
     /// iOS 26.x must never reach the Core ML engine: the libBNNS `SIGSEGV`
     /// (FluidAudio #817/#844) is a 26.x-line bug and cannot be caught, so
-    /// Kokoro runs on Sherpa/ONNX there instead.
+    /// Kokoro runs on ONNX Runtime there instead.
     @Test func coreMLIsOffLimitsOnTheWholeIos26Line() {
         for minor in 0 ... 9 {
             #expect(

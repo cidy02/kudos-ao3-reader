@@ -1,0 +1,112 @@
+Xcode project change for the ONNX Runtime Kokoro engine (TTS clean-room work).
+
+APPLY ORDER: this patch is made against the tree *after*
+docs/cleanroom/pdfium-xcodeproj.patch has been applied. Apply that one first:
+
+    git apply docs/cleanroom/pdfium-xcodeproj.patch
+    git apply docs/cleanroom/tts-onnx-xcodeproj.patch
+
+What it does:
+  - project.pbxproj: removes the sherpa-onnx package reference, its product
+    dependency and its "sherpa-onnx in Frameworks" build file; adds the
+    csukuangfj/onnxruntime-libs package (exact version 1.27.1, the same
+    ONNX Runtime binary sherpa-onnx pulled in) and links its OnnxRuntimeKit
+    product to the app with platformFilter = ios.
+  - Package.resolved: drops the sherpa-onnx pin. The onnxruntime-libs pin
+    (revision 1fbef5f2a1b5c2691fe9411243f3a8afe9a0b169, 1.27.1) is already
+    there and stays. Xcode refreshes "originHash" on the next resolve.
+
+After applying, Scripts/check-invariants.sh's notices check passes again
+(ThirdPartyNotices.txt no longer lists sherpa-onnx).
+
+diff --git a/AO3_App_OpenSource.xcodeproj/project.pbxproj b/AO3_App_OpenSource.xcodeproj/project.pbxproj
+index 96bfc6a70..f81eb2f83 100644
+--- a/AO3_App_OpenSource.xcodeproj/project.pbxproj
++++ b/AO3_App_OpenSource.xcodeproj/project.pbxproj
+@@ -15,7 +15,7 @@
+ 		000000000000000410000000 /* PDFium.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000400000000 /* PDFium.xcframework */; };
+ 		000000000000000430000000 /* PDFium.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000400000000 /* PDFium.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+ 		000000000000000820000000 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000810000000 /* FluidAudio */; };
+-		000000000000000720000000 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000710000000 /* sherpa-onnx */; };
++		000000000000000920000000 /* OnnxRuntimeKit in Frameworks */ = {isa = PBXBuildFile; platformFilter = ios; productRef = 000000000000000910000000 /* OnnxRuntimeKit */; };
+ 		000000000000000591000000 /* KudosMail.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 000000000000000590000000 /* KudosMail.xcframework */; platformFilter = ios; };
+ 		0000000000000000000A0181 /* KudosWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0000000000000000000A0150 /* KudosWidgets.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+ /* End PBXBuildFile section */
+@@ -99,7 +99,7 @@
+ 			files = (
+ 				000000000000000620000000 /* SWCompression in Frameworks */,
+ 				000000000000000820000000 /* FluidAudio in Frameworks */,
+-				000000000000000720000000 /* sherpa-onnx in Frameworks */,
++				000000000000000920000000 /* OnnxRuntimeKit in Frameworks */,
+ 				000000000000000220000000 /* SwiftSoup in Frameworks */,
+ 				000000000000000591000000 /* KudosMail.xcframework in Frameworks */,
+ 				000000000000000311000000 /* ReadiumShared in Frameworks */,
+@@ -181,7 +181,7 @@
+ 			packageProductDependencies = (
+ 				000000000000000610000000 /* SWCompression */,
+ 				000000000000000810000000 /* FluidAudio */,
+-				000000000000000710000000 /* sherpa-onnx */,
++				000000000000000910000000 /* OnnxRuntimeKit */,
+ 				000000000000000210000000 /* SwiftSoup */,
+ 				000000000000000310000000 /* ReadiumShared */,
+ 				000000000000000320000000 /* ReadiumStreamer */,
+@@ -265,7 +265,7 @@
+ 			packageReferences = (
+ 				000000000000000600000000 /* XCRemoteSwiftPackageReference "SWCompression" */,
+ 				000000000000000800000000 /* XCLocalSwiftPackageReference "FluidAudio" */,
+-				000000000000000700000000 /* XCRemoteSwiftPackageReference "sherpa-onnx" */,
++				000000000000000900000000 /* XCRemoteSwiftPackageReference "onnxruntime-libs" */,
+ 				000000000000000200000000 /* XCRemoteSwiftPackageReference "SwiftSoup" */,
+ 				000000000000000300000000 /* XCRemoteSwiftPackageReference "swift-toolkit" */,
+ 			);
+@@ -958,12 +958,12 @@
+ 				revision = f599dd84b1c6ad1dc1001543123f85c44416d04a;
+ 			};
+ 		};
+-		000000000000000700000000 /* XCRemoteSwiftPackageReference "sherpa-onnx" */ = {
++		000000000000000900000000 /* XCRemoteSwiftPackageReference "onnxruntime-libs" */ = {
+ 			isa = XCRemoteSwiftPackageReference;
+-			repositoryURL = "https://github.com/k2-fsa/sherpa-onnx.git";
++			repositoryURL = "https://github.com/csukuangfj/onnxruntime-libs";
+ 			requirement = {
+-				kind = upToNextMajorVersion;
+-				minimumVersion = 1.13.0;
++				kind = exactVersion;
++				version = 1.27.1;
+ 			};
+ 		};
+ /* End XCRemoteSwiftPackageReference section */
+@@ -1001,10 +1001,10 @@
+ 			package = 000000000000000300000000 /* XCRemoteSwiftPackageReference "swift-toolkit" */;
+ 			productName = ReadiumNavigator;
+ 		};
+-		000000000000000710000000 /* sherpa-onnx */ = {
++		000000000000000910000000 /* OnnxRuntimeKit */ = {
+ 			isa = XCSwiftPackageProductDependency;
+-			package = 000000000000000700000000 /* XCRemoteSwiftPackageReference "sherpa-onnx" */;
+-			productName = "sherpa-onnx";
++			package = 000000000000000900000000 /* XCRemoteSwiftPackageReference "onnxruntime-libs" */;
++			productName = OnnxRuntimeKit;
+ 		};
+ 		000000000000000810000000 /* FluidAudio */ = {
+ 			isa = XCSwiftPackageProductDependency;
+diff --git a/AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved b/AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+index e4683bdd6..ff3315a20 100644
+--- a/AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
++++ b/AO3_App_OpenSource.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+@@ -55,15 +55,6 @@
+         "version" : "1.27.1"
+       }
+     },
+-    {
+-      "identity" : "sherpa-onnx",
+-      "kind" : "remoteSourceControl",
+-      "location" : "https://github.com/k2-fsa/sherpa-onnx.git",
+-      "state" : {
+-        "revision" : "1cb484af5e69d3c7803c1eb0b3b5ab8041e0e911",
+-        "version" : "1.13.6"
+-      }
+-    },
+     {
+       "identity" : "sqlite.swift",
+       "kind" : "remoteSourceControl",

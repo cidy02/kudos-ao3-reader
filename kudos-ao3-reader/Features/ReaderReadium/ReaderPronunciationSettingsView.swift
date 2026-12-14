@@ -26,7 +26,7 @@ struct ReaderPronunciationSettingsView: View {
     /// Phonemises the open chapter without speaking it, so this list can be
     /// filled in *before* a name is heard mangled. `nil` from global Settings,
     /// which has no chapter, and on any device where the Core ML frontend is
-    /// not the engine — sherpa-onnx exposes no G2P to ask.
+    /// not the engine.
     var onScanChapter: (() async -> Result<KokoroCastPreflight.ScanResult, Error>)?
 
     /// The open work's metadata banner (`Reader-Pronunciation`). Nil from global Settings.

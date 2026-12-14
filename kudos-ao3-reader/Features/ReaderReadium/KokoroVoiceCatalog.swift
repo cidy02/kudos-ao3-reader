@@ -7,9 +7,9 @@ import ReadiumShared
 ///
 /// A voice pack is a flat `[510, 256]` fp32 style-vector blob and is **not**
 /// precision-dependent — fp16 vs int8 describes the model weights, not these
-/// vectors. So the fp16 Core ML pack can carry exactly the same voice set the
-/// int8 Sherpa pack did; it just needs the `.bin` files shipped alongside it
-/// (see `Scripts/pack-kokoro-ane-github-release.sh`).
+/// vectors. The fp16 Core ML pack and the ONNX Runtime pack carry the very
+/// same Kokoro v1.0 `.bin` files (see `Scripts/pack-kokoro-ane-github-release.sh`
+/// and `Scripts/pack-kokoro-onnx-github-release.sh`).
 ///
 /// Reading the directory rather than hard-coding a list means republishing the
 /// pack with more voices needs no app change.
@@ -52,6 +52,26 @@ nonisolated enum KokoroVoiceCatalog: Sendable {
             .map { String($0.dropLast(".bin".count)) }
             .sorted()
             .compactMap(voice(forIdentifier:))
+    }
+
+    /// Kokoro v0.19 speaker numbers the removed sherpa-onnx engine stored as
+    /// the voice preference, in speaker order, mapped to the v1.0 voice of the
+    /// same name. Speaker 0 ("Default", a v0.19 blend) maps to the v1.0 default.
+    static let legacySherpaSpeakerIdentifiers = [
+        "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky",
+        "am_adam", "am_michael", "bf_emma", "bf_isabella", "bm_george", "bm_lewis"
+    ]
+
+    /// The v1.0 identifier for a stored sherpa-onnx speaker number, or nil when
+    /// `id` is not one (an Apple voice, a Kokoro name, empty).
+    static func identifier(forLegacySherpaSpeakerID id: String) -> String? {
+        guard !id.isEmpty, id.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let index = Int(id),
+              legacySherpaSpeakerIdentifiers.indices.contains(index)
+        else {
+            return nil
+        }
+        return legacySherpaSpeakerIdentifiers[index]
     }
 
     /// Preferred default when the pack has it, else the first voice present.

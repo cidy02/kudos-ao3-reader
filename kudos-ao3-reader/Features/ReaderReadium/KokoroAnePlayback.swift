@@ -6,13 +6,13 @@ import FluidAudio
 
 /// Where Kokoro runs, per OS line.
 ///
-/// **iOS 26.x — Sherpa/ONNX.** Core ML Kokoro faults with a `SIGSEGV` inside
+/// **iOS 26.x — ONNX Runtime.** Core ML Kokoro faults with a `SIGSEGV` inside
 /// `libBNNS` (`BNNSGraphContextExecute_v2`); it is time/environment-gated
 /// rather than input-gated, `cpuOnly` does not avoid it because `cpuOnly`
 /// *is* BNNS, and a `SIGSEGV` cannot be caught in-process — so there is no
 /// runtime recovery to build. Upstream scopes it to the 26.x line
 /// (FluidAudio #817 / #844). Kudos does not gamble a hard app kill on it and
-/// uses the Sherpa/ONNX engine there instead.
+/// uses the ONNX Runtime engine there instead.
 ///
 /// **iOS 27+ — Core ML on the Neural Engine.** The BNNS bug is gone on this
 /// line, so Kokoro runs as staged Core ML graphs with each stage on whichever

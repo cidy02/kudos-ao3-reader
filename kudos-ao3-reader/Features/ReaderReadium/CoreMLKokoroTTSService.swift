@@ -13,7 +13,7 @@ import FluidAudio
 ///
 /// `KokoroAneComputeUnits.default` keeps Albert / PostAlbert / Alignment /
 /// Vocoder on `cpuAndNeuralEngine` (ANE-resident) and Noise / Tail on GPU.
-/// This is not Sherpa and not ONNX Runtime's experimental Core ML EP.
+/// This is not the ONNX Runtime engine and not ONNX Runtime's Core ML EP.
 @MainActor
 public final class CoreMLKokoroTTSService: TTSService {
     public private(set) var status: TTSServiceStatus = .stopped {
@@ -543,7 +543,7 @@ public final class CoreMLKokoroTTSService: TTSService {
         let waiters = pauseWaiters
         pauseWaiters.removeAll()
         waiters.forEach { $0.resume() }
-        // Like the Apple and sherpa engines: a stop never overwrites `.unavailable`.
+        // Like the Apple and ONNX engines: a stop never overwrites `.unavailable`.
         if notifyStopped, status != .unavailable {
             status = .stopped
             spokenText = ""

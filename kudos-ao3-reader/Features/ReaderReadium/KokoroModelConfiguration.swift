@@ -1,33 +1,45 @@
 #if os(iOS)
 import Foundation
 
-/// The two Kokoro v0.19 model variants that use Sherpa's compatible voice,
-/// token, and eSpeak support files. FP32 is installed in-app by downloading
-/// only the official `model.onnx` and copying support files from the Int8 pack.
+/// The two Kokoro-82M **v1.0** ONNX models `OnnxKokoroTTSService` can run.
+///
+/// Both are fed Misaki IPA from FluidAudio's English frontend (Misaki lexicon
+/// plus a BART G2P model) — no eSpeak anywhere. Int8 is one zip that also
+/// carries the voices, the token table, the lexicon and the G2P model; FP32
+/// downloads only the official `kokoro-v1.0.onnx` and copies those support
+/// files from the installed Int8 pack.
 nonisolated enum KokoroModelPack: String, CaseIterable, Sendable {
-    case int8V019 = "int8-v0.19"
-    case fp32V019 = "fp32-v0.19"
+    case int8V10 = "int8-v1.0"
+    case fp32V10 = "fp32-v1.0"
 
-    static let defaultPack: Self = .int8V019
+    static let defaultPack: Self = .int8V10
+
+    /// Top-level folder inside the Int8 zip (`Scripts/pack-kokoro-onnx-github-release.sh`).
+    static let archiveRootDirectoryName = "kokoro-onnx-v1_0"
+
+    /// Directories the removed sherpa-onnx (Kokoro v0.19 + eSpeak) packs
+    /// unpacked into under `TTS_Models`. Deleted on launch; see
+    /// `TTSDownloadManager.removeLegacySherpaPacks(in:)`.
+    static let legacySherpaDirectoryNames = ["kokoro-int8-en-v0_19", "kokoro-en-v0_19"]
 
     var displayName: String {
         switch self {
-        case .int8V019: "Efficient (Int8)"
-        case .fp32V019: "Full precision (FP32)"
+        case .int8V10: "Efficient (Int8)"
+        case .fp32V10: "Full precision (FP32)"
         }
     }
 
     var modelDirectoryName: String {
         switch self {
-        case .int8V019: "kokoro-int8-en-v0_19"
-        case .fp32V019: "kokoro-en-v0_19"
+        case .int8V10: Self.archiveRootDirectoryName
+        case .fp32V10: "kokoro-onnx-v1_0-fp32"
         }
     }
 
     var modelFileName: String {
         switch self {
-        case .int8V019: "model.int8.onnx"
-        case .fp32V019: "model.onnx"
+        case .int8V10: "kokoro-v1.0.int8.onnx"
+        case .fp32V10: "kokoro-v1.0.onnx"
         }
     }
 
@@ -35,57 +47,73 @@ nonisolated enum KokoroModelPack: String, CaseIterable, Sendable {
         KokoroRuntimeFingerprint.rootFileNames(modelFileName: modelFileName)
     }
 
-    /// FP32 reuses the Int8 pack's `voices.bin`, `tokens.txt`, and
-    /// `espeak-ng-data` rather than unpacking the 320 MB official tar.
+    /// FP32 reuses the Int8 pack's voices, token table, lexicon and G2P
+    /// model rather than shipping them twice.
     var requiresInt8SupportFiles: Bool {
-        self == .fp32V019
+        self == .fp32V10
     }
 
+    /// Int8: this repo's GitHub release, built by
+    /// `Scripts/pack-kokoro-onnx-github-release.sh` (deterministic, so the
+    /// script reproduces `expectedArchiveSHA256` byte for byte). FP32: the
+    /// official export in thewh1teagle/kokoro-onnx's `model-files-v1.0`
+    /// GitHub release. Neither is Hugging Face.
     var downloadURL: URL {
         switch self {
-        case .int8V019:
-            URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
-                + "kokoro-int8-en-v0_19.tar.bz2")!
-        case .fp32V019:
-            URL(string: "https://huggingface.co/csukuangfj/kokoro-en-v0_19/resolve/"
-                + "92805c485745946a0d945562d3aba19e7cbb2104/model.onnx?download=true")!
+        case .int8V10:
+            URL(string: "https://github.com/cidy02/kudos-ao3-reader/releases/download/"
+                + "kokoro-onnx-v1_0-1/kokoro-onnx-v1_0-int8.zip")!
+        case .fp32V10:
+            URL(string: "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+                + "model-files-v1.0/kokoro-v1.0.onnx")!
+        }
+    }
+
+    /// Download size shown before the user agrees to it.
+    var downloadByteCount: Int64 {
+        switch self {
+        case .int8V10:
+            119_019_524
+        case .fp32V10:
+            expectedModelByteCount
         }
     }
 
     var expectedModelByteCount: Int64 {
         switch self {
-        case .int8V019:
+        case .int8V10:
             0
-        case .fp32V019:
-            345_555_491
+        case .fp32V10:
+            325_532_387
         }
     }
 
     var expectedModelSHA256: String {
         switch self {
-        case .int8V019:
+        case .int8V10:
             ""
-        case .fp32V019:
-            "10ff414106a038ce7e9e0126c6461e4dc8a86efaa89dc91d2009d69fe635e339"
+        case .fp32V10:
+            "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
         }
     }
 
-    /// The Int8 archive is verified before extraction. FP32 verifies the
+    /// The Int8 zip is verified before extraction. FP32 verifies the
     /// single model file with `expectedModelSHA256` instead.
     var expectedArchiveSHA256: String? {
         switch self {
-        case .int8V019:
-            "c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd"
-        case .fp32V019:
+        case .int8V10:
+            "537b8151af354dce25fc17dbace1f101e33c58f8a588128877ff4740dd6b6b93"
+        case .fp32V10:
             nil
         }
     }
 
     var reservedInstallBytes: Int64 {
         switch self {
-        case .int8V019:
+        case .int8V10:
+            // The zip, its mapped extraction staged beside it, and slack.
             300_000_000
-        case .fp32V019:
+        case .fp32V10:
             KokoroFP32Installer.reservedInstallBytes(modelByteCount: expectedModelByteCount)
         }
     }
@@ -94,37 +122,42 @@ nonisolated enum KokoroModelPack: String, CaseIterable, Sendable {
     /// been fingerprinted and this marker written locally.
     var validationMarkerFileName: String? {
         switch self {
-        case .int8V019:
+        case .int8V10:
             nil
-        case .fp32V019:
-            ".kudos-kokoro-fp32-v0_19-verified"
+        case .fp32V10:
+            ".kudos-kokoro-fp32-v1_0-verified"
         }
     }
 
-    /// SHA-256 of the assembled runtime: `model.onnx`, `voices.bin`,
-    /// `tokens.txt`, then every regular eSpeak file in sorted relative-path
-    /// order. Root files are never lexically reordered. README/LICENSE are
-    /// excluded.
+    /// SHA-256 of the assembled runtime: `kokoro-v1.0.onnx`, the root
+    /// support files in `KokoroRuntimeFingerprint.rootSupportFileNames`
+    /// order, then every regular file of the support directories in sorted
+    /// relative-path order. NOTICE/LICENSE are excluded.
     var expectedRuntimeContentSHA256: String? {
         switch self {
-        case .int8V019:
+        case .int8V10:
             nil
-        case .fp32V019:
-            "57dbaeaaab06ab7a813a996be93f0c9c9a1ccb45ef0d9921bc09e0f559cbce6a"
+        case .fp32V10:
+            "8253e9be78fd0f8b5cdf361321ad588093d18768f8e7c6268e850f801f5223c0"
         }
     }
 
     var validationMarkerContents: String? {
         guard let expectedRuntimeContentSHA256 else { return nil }
         return """
-        kudos-kokoro-pack=fp32-v0.19
+        kudos-kokoro-pack=fp32-v1.0
         model-sha256=\(expectedModelSHA256)
         runtime-content-sha256=\(expectedRuntimeContentSHA256)
-        source=huggingface:csukuangfj/kokoro-en-v0_19@92805c485745946a0d945562d3aba19e7cbb2104
+        source=github:thewh1teagle/kokoro-onnx@model-files-v1.0
         """
     }
 
+    /// Unknown values use the default. The removed sherpa-onnx v0.19 values
+    /// map to the same precision on v1.0, so an FP32 choice survives the
+    /// engine change.
     static func resolving(_ rawValue: String?) -> Self {
+        if rawValue == "fp32-v0.19" { return .fp32V10 }
+        if rawValue == "int8-v0.19" { return .int8V10 }
         guard let rawValue, let pack = Self(rawValue: rawValue) else {
             return defaultPack
         }
@@ -132,9 +165,9 @@ nonisolated enum KokoroModelPack: String, CaseIterable, Sendable {
     }
 }
 
-/// Requests the ONNX Runtime execution provider used by Sherpa. Core ML is an
-/// experiment: ORT may still use CPU/GPU for unsupported graph segments, so it
-/// must not be represented as a guaranteed Neural Engine mode.
+/// Requests the ONNX Runtime execution provider for `OnnxKokoroTTSService`.
+/// Core ML is an experiment: ORT may still use CPU/GPU for unsupported graph
+/// segments, so it must not be represented as a guaranteed Neural Engine mode.
 nonisolated enum KokoroExecutionProvider: String, CaseIterable, Sendable {
     case cpu
     case coreML = "coreml"
@@ -148,7 +181,8 @@ nonisolated enum KokoroExecutionProvider: String, CaseIterable, Sendable {
         }
     }
 
-    var sherpaIdentifier: String { rawValue }
+    /// Asks ONNX Runtime for its Core ML execution provider.
+    var usesCoreML: Bool { self == .coreML }
 
     static func resolving(_ rawValue: String?) -> Self {
         guard let rawValue, let provider = Self(rawValue: rawValue) else {
@@ -177,7 +211,7 @@ nonisolated struct KokoroRuntimeConfiguration: Equatable, Sendable {
         }
 
         let int8Fallback = Self(
-            modelPack: .int8V019,
+            modelPack: .int8V10,
             executionProvider: requested.executionProvider
         )
         return isModelDownloaded(int8Fallback.modelPack) ? int8Fallback : nil

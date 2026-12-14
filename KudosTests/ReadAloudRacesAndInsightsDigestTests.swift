@@ -499,7 +499,7 @@ extension ReadAloudRacesAndInsightsDigestTests {
         var speakGate: AsyncGate?
         var goesUnavailable = false
         /// With `goesUnavailable`: also throws after publishing `.unavailable`
-        /// (Sherpa's `engine.start()` failure).
+        /// (the ONNX engine's `engine.start()` failure).
         var throwsAfterUnavailable = false
         /// `resume()` fails the way an engine that cannot restart does: `.unavailable`.
         var failsResume = false
@@ -1794,13 +1794,13 @@ extension ReadAloudRacesAndInsightsDigestTests {
         }
     }
 
-    @Test func sherpaResumeFailureThroughControllerPlayEndsTheDetachedSession() {
-        let sherpa = SherpaKokoroTTSService(modelDirectory: URL(fileURLWithPath: "/nonexistent-kudos-model"))
-        sherpa.pauseForTests()
-        sherpa.testRestartEngine = { throw EngineTestError.audioSessionFailed }
+    @Test func onnxResumeFailureThroughControllerPlayEndsTheDetachedSession() {
+        let onnx = OnnxKokoroTTSService(modelDirectory: URL(fileURLWithPath: "/nonexistent-kudos-model"))
+        onnx.pauseForTests()
+        onnx.testRestartEngine = { throw EngineTestError.audioSessionFailed }
         let controller = ReaderSpeechController()
         controller.seedSessionForTests(
-            workID: UUID(), status: .paused, isReaderOpen: false, ttsService: sherpa,
+            workID: UUID(), status: .paused, isReaderOpen: false, ttsService: onnx,
             resumeLocator: chapterLocators(count: 2)[0], chapterStartLocators: chapterLocators(count: 2)
         )
         controller.toggle(from: nil)

@@ -21,7 +21,7 @@ import Foundation
 /// |---------|----------------------------------------------|
 /// | 0       | `KokoroAneComputeUnits.default` — ANE per stage |
 /// | 1       | Core ML, every stage `cpuOnly`                  |
-/// | 2+      | Core ML abandoned; Sherpa/ONNX takes over       |
+/// | 2+      | Core ML abandoned; ONNX Runtime takes over      |
 nonisolated enum KokoroAneHealth: Sendable {
     enum Tier: Equatable, Sendable {
         /// `cpuAndNeuralEngine` — the reason this engine exists.
@@ -29,7 +29,7 @@ nonisolated enum KokoroAneHealth: Sendable {
         /// Core ML with every stage on `cpuOnly` — no ANE, and no GPU
         /// either, since Metal is the other known-bad path on iOS 27.
         case coreMLCpuOnly
-        /// Core ML has died twice here; hand off to Sherpa/ONNX.
+        /// Core ML has died twice here; hand off to ONNX Runtime.
         case abandonCoreML
     }
 

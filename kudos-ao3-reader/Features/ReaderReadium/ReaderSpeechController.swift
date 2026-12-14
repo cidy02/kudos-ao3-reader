@@ -97,13 +97,13 @@ nonisolated struct ReaderPageText {
 /// `Publication.content(from:)` and hands it to a `TTSService`.
 ///
 /// **Engine ladder:** `CoreMLKokoroTTSService` (FluidAudio staged Core ML
-/// graphs on the Neural Engine) → `SherpaKokoroTTSService` (sherpa-onnx) →
+/// graphs on the Neural Engine) → `OnnxKokoroTTSService` (ONNX Runtime) →
 /// `SystemTTSService` (Apple `AVSpeechSynthesizer`).
 ///
 /// Core ML is used on **iOS 27+** only, where its pack is installed and
 /// `KokoroAneHealth` has not recorded repeated synthesis crashes on this
 /// device. On **iOS 26.x** the libBNNS `SIGSEGV` (FluidAudio #817/#844) makes
-/// it unsafe, so Kokoro means Sherpa/ONNX there — which is why the Sherpa
+/// it unsafe, so Kokoro means ONNX Runtime there — which is why the ONNX
 /// engine and its voice-pack download are not dead weight. Selection is
 /// re-checked each time speech starts.
 ///
@@ -604,9 +604,9 @@ final class ReaderSpeechController {
         )
     }
 
-    /// Kokoro degrades **Core ML → Sherpa/ONNX → Apple**, never Core ML →
+    /// Kokoro degrades **Core ML → ONNX Runtime → Apple**, never Core ML →
     /// Apple. The libBNNS fault the Core ML path can hit (FluidAudio #817) is
-    /// a SIGSEGV, so Sherpa is the only thing standing between a repeatedly
+    /// a SIGSEGV, so ONNX is the only thing standing between a repeatedly
     /// crashing device and losing neural TTS altogether.
     private func makeTTSService(
         for kind: ReaderTTSEngineKind,
@@ -620,8 +620,8 @@ final class ReaderSpeechController {
             guard let runtimeConfiguration else {
                 return SystemTTSService()
             }
-            Log.tts.info("Kokoro falling back to Sherpa/ONNX (Core ML unavailable)")
-            return SherpaKokoroTTSService(
+            Log.tts.info("Kokoro falling back to ONNX Runtime (Core ML unavailable)")
+            return OnnxKokoroTTSService(
                 modelDirectory: downloadManager.modelDirectory(for: runtimeConfiguration.modelPack),
                 modelPack: runtimeConfiguration.modelPack,
                 executionProvider: runtimeConfiguration.executionProvider

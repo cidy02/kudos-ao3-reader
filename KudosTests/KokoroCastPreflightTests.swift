@@ -29,8 +29,8 @@ struct KokoroCastPreflightTests {
         }
     }
 
-    /// Without the Core ML pack there is no frontend to ask — sherpa-onnx
-    /// takes text and returns audio, exposing no G2P — so the caller must be
+    /// Without the Core ML pack there is no frontend to ask — the ONNX engine
+    /// does not offer its frontend for scanning — so the caller must be
     /// told rather than handed an empty result that looks like "nothing found".
     @Test func scanningWithoutTheEngineIsRefused() async {
         await #expect(throws: KokoroCastPreflight.ScanError.unavailable) {

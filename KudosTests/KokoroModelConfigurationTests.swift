@@ -6,61 +6,78 @@ import Testing
 @Suite("Kokoro model configuration")
 struct KokoroModelConfigurationTests {
     @Test func unknownPersistedValuesUseSafeDefaults() {
-        #expect(KokoroModelPack.resolving(nil) == .int8V019)
-        #expect(KokoroModelPack.resolving("removed-pack") == .int8V019)
+        #expect(KokoroModelPack.resolving(nil) == .int8V10)
+        #expect(KokoroModelPack.resolving("removed-pack") == .int8V10)
         #expect(KokoroExecutionProvider.resolving(nil) == .cpu)
         #expect(KokoroExecutionProvider.resolving("ane-only") == .cpu)
         #expect(KokoroExecutionProvider.resolving("coreml") == .coreML)
     }
 
+    /// The sherpa-onnx v0.19 values a reader may still have saved keep their
+    /// meaning: FP32 stays FP32, Int8 stays Int8.
+    @Test func removedSherpaPackValuesMapToTheirV10Counterparts() {
+        #expect(KokoroModelPack.resolving("int8-v0.19") == .int8V10)
+        #expect(KokoroModelPack.resolving("fp32-v0.19") == .fp32V10)
+        #expect(KokoroModelPack.resolving(KokoroModelPack.fp32V10.rawValue) == .fp32V10)
+    }
+
     @Test func officialFP32AndInt8PacksUseDistinctModelFiles() {
-        #expect(KokoroModelPack.int8V019.modelDirectoryName == "kokoro-int8-en-v0_19")
-        #expect(KokoroModelPack.int8V019.modelFileName == "model.int8.onnx")
-        #expect(KokoroModelPack.fp32V019.modelDirectoryName == "kokoro-en-v0_19")
-        #expect(KokoroModelPack.fp32V019.modelFileName == "model.onnx")
-        #expect(KokoroModelPack.fp32V019.requiresInt8SupportFiles)
-        #expect(!KokoroModelPack.int8V019.requiresInt8SupportFiles)
-        #expect(KokoroModelPack.fp32V019.expectedModelByteCount == 345_555_491)
+        #expect(KokoroModelPack.int8V10.modelDirectoryName == "kokoro-onnx-v1_0")
+        #expect(KokoroModelPack.int8V10.modelFileName == "kokoro-v1.0.int8.onnx")
+        #expect(KokoroModelPack.fp32V10.modelDirectoryName == "kokoro-onnx-v1_0-fp32")
+        #expect(KokoroModelPack.fp32V10.modelFileName == "kokoro-v1.0.onnx")
+        #expect(KokoroModelPack.fp32V10.requiresInt8SupportFiles)
+        #expect(!KokoroModelPack.int8V10.requiresInt8SupportFiles)
+        #expect(KokoroModelPack.fp32V10.expectedModelByteCount == 325_532_387)
         #expect(
-            KokoroModelPack.fp32V019.expectedModelSHA256
-                == "10ff414106a038ce7e9e0126c6461e4dc8a86efaa89dc91d2009d69fe635e339"
+            KokoroModelPack.fp32V10.expectedModelSHA256
+                == "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
         )
         #expect(
-            KokoroModelPack.int8V019.expectedArchiveSHA256
-                == "c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd"
+            KokoroModelPack.int8V10.expectedArchiveSHA256
+                == "537b8151af354dce25fc17dbace1f101e33c58f8a588128877ff4740dd6b6b93"
+        )
+        #expect(KokoroModelPack.int8V10.downloadByteCount == 119_019_524)
+        #expect(
+            KokoroModelPack.fp32V10.downloadURL.absoluteString
+                == "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+                    + "model-files-v1.0/kokoro-v1.0.onnx"
         )
         #expect(
-            KokoroModelPack.fp32V019.downloadURL.absoluteString.contains(
-                "huggingface.co/csukuangfj/kokoro-en-v0_19/resolve/"
-                    + "92805c485745946a0d945562d3aba19e7cbb2104/model.onnx"
-            )
+            KokoroModelPack.int8V10.downloadURL.absoluteString
+                == "https://github.com/cidy02/kudos-ao3-reader/releases/download/"
+                    + "kokoro-onnx-v1_0-1/kokoro-onnx-v1_0-int8.zip"
         )
-        #expect(KokoroModelPack.fp32V019.validationMarkerContents != nil)
-        #expect(KokoroModelPack.int8V019.validationMarkerContents == nil)
+        for pack in KokoroModelPack.allCases {
+            #expect(pack.downloadURL.host == "github.com")
+            #expect(!KokoroModelPack.legacySherpaDirectoryNames.contains(pack.modelDirectoryName))
+        }
+        #expect(KokoroModelPack.fp32V10.validationMarkerContents != nil)
+        #expect(KokoroModelPack.int8V10.validationMarkerContents == nil)
         #expect(
             KokoroFP32Installer.reservedInstallBytes()
-                > KokoroModelPack.fp32V019.expectedModelByteCount
+                > KokoroModelPack.fp32V10.expectedModelByteCount
         )
     }
 
     @Test func runtimeConfigurationTracksBothModelAndProvider() {
         let cpuInt8 = KokoroRuntimeConfiguration(
-            modelPack: .int8V019,
+            modelPack: .int8V10,
             executionProvider: .cpu
         )
         let coreMLInt8 = KokoroRuntimeConfiguration(
-            modelPack: .int8V019,
+            modelPack: .int8V10,
             executionProvider: .coreML
         )
         let cpuFP32 = KokoroRuntimeConfiguration(
-            modelPack: .fp32V019,
+            modelPack: .fp32V10,
             executionProvider: .cpu
         )
 
         #expect(cpuInt8 != coreMLInt8)
         #expect(cpuInt8 != cpuFP32)
-        #expect(coreMLInt8.executionProvider.sherpaIdentifier == "coreml")
-        #expect(KokoroExecutionProvider.coreML.sherpaIdentifier == "coreml")
+        #expect(coreMLInt8.executionProvider.usesCoreML)
+        #expect(!KokoroExecutionProvider.cpu.usesCoreML)
 
         #expect(
             KokoroRuntimeConfiguration.needsEngineReplacement(
@@ -74,7 +91,7 @@ struct KokoroModelConfigurationTests {
 
     @Test func missingFP32FallsBackToInt8OrApple() {
         let requested = KokoroRuntimeConfiguration(
-            modelPack: .fp32V019,
+            modelPack: .fp32V10,
             executionProvider: .coreML
         )
 
@@ -87,16 +104,16 @@ struct KokoroModelConfigurationTests {
         #expect(
             KokoroRuntimeConfiguration.resolved(
                 requested: requested,
-                isModelDownloaded: { $0 == .int8V019 }
+                isModelDownloaded: { $0 == .int8V10 }
             ) == KokoroRuntimeConfiguration(
-                modelPack: .int8V019,
+                modelPack: .int8V10,
                 executionProvider: .coreML
             )
         )
         #expect(
             KokoroRuntimeConfiguration.resolved(
                 requested: requested,
-                isModelDownloaded: { $0 == .fp32V019 }
+                isModelDownloaded: { $0 == .fp32V10 }
             ) == requested
         )
     }
@@ -105,26 +122,80 @@ struct KokoroModelConfigurationTests {
         let fileManager = FileManager.default
         let temporaryRoot = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fileManager.removeItem(at: temporaryRoot) }
-        let eSpeakDirectory = temporaryRoot.appendingPathComponent("espeak-ng-data")
 
-        try fileManager.createDirectory(at: eSpeakDirectory, withIntermediateDirectories: true)
-        for fileName in ["model.onnx", "voices.bin", "tokens.txt"] {
+        for fileName in ["kokoro-v1.0.onnx", "vocab.json", "us_lexicon_cache.json", "g2p_vocab.json"] {
             try Data(fileName.utf8).write(to: temporaryRoot.appendingPathComponent(fileName))
         }
-        try Data("z".utf8).write(to: eSpeakDirectory.appendingPathComponent("z"))
-        try Data("a".utf8).write(to: eSpeakDirectory.appendingPathComponent("a"))
+        for (directory, files) in [
+            ("voices", ["bf_emma.bin", "af_heart.bin"]),
+            ("G2PEncoder.mlmodelc", ["model.mil"]),
+            ("G2PDecoder.mlmodelc", ["weights/weight.bin", "model.mil"])
+        ] {
+            for file in files {
+                let url = temporaryRoot.appendingPathComponent(directory).appendingPathComponent(file)
+                try fileManager.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try Data(file.utf8).write(to: url)
+            }
+        }
 
         let paths = try KokoroRuntimeFingerprint.runtimeContentFiles(
-            modelFileName: "model.onnx",
+            modelFileName: "kokoro-v1.0.onnx",
             in: temporaryRoot
         ).map(\.relativePath)
+        // Root files in pack order; every support-directory file after them,
+        // sorted together by relative path.
         #expect(paths == [
-            "model.onnx",
-            "voices.bin",
-            "tokens.txt",
-            "espeak-ng-data/a",
-            "espeak-ng-data/z"
+            "kokoro-v1.0.onnx",
+            "vocab.json",
+            "us_lexicon_cache.json",
+            "g2p_vocab.json",
+            "G2PDecoder.mlmodelc/model.mil",
+            "G2PDecoder.mlmodelc/weights/weight.bin",
+            "G2PEncoder.mlmodelc/model.mil",
+            "voices/af_heart.bin",
+            "voices/bf_emma.bin"
         ])
+        #expect(KokoroRuntimeFingerprint.hasCompleteSupportFiles(in: temporaryRoot))
+    }
+
+    @Test func legacySherpaPacksAreRemovedAndNewPacksKept() throws {
+        let fileManager = FileManager.default
+        let temporaryRoot = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fileManager.removeItem(at: temporaryRoot) }
+        let names = KokoroModelPack.legacySherpaDirectoryNames
+            + KokoroModelPack.allCases.map(\.modelDirectoryName)
+        for name in names {
+            let directory = temporaryRoot.appendingPathComponent(name)
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: directory.appendingPathComponent("file"))
+        }
+
+        #expect(TTSDownloadManager.removeLegacySherpaPacks(in: temporaryRoot))
+        for name in KokoroModelPack.legacySherpaDirectoryNames {
+            #expect(!fileManager.fileExists(atPath: temporaryRoot.appendingPathComponent(name).path))
+        }
+        for pack in KokoroModelPack.allCases {
+            #expect(fileManager.fileExists(
+                atPath: temporaryRoot.appendingPathComponent(pack.modelDirectoryName).path
+            ))
+        }
+        #expect(!TTSDownloadManager.removeLegacySherpaPacks(in: temporaryRoot))
+    }
+
+    @Test func savedSherpaSpeakerNumbersMapToV10Voices() {
+        #expect(KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: "0") == "af_heart")
+        #expect(KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: "3") == "af_sarah")
+        #expect(KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: "10") == "bm_lewis")
+        #expect(KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: "11") == nil)
+        #expect(KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: "-1") == nil)
+        #expect(KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: "") == nil)
+        #expect(KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: "af_bella") == nil)
+        for identifier in KokoroVoiceCatalog.legacySherpaSpeakerIdentifiers {
+            #expect(KokoroVoiceCatalog.voice(forIdentifier: identifier) != nil)
+        }
     }
 
     @Test func staleDownloadCompletionCannotMatchTheCurrentTask() {
@@ -150,7 +221,7 @@ struct KokoroModelConfigurationTests {
 
         let downloading = KokoroInstallOperation(
             id: id,
-            pack: .fp32V019,
+            pack: .fp32V10,
             phase: .downloading
         )
         try KokoroInstallOperationStore.write(downloading, in: temporaryRoot)
@@ -158,7 +229,7 @@ struct KokoroModelConfigurationTests {
 
         let installing = KokoroInstallOperation(
             id: id,
-            pack: .fp32V019,
+            pack: .fp32V10,
             phase: .installing,
             preservedFileName: ".incoming-\(UUID().uuidString)"
         )
@@ -167,7 +238,7 @@ struct KokoroModelConfigurationTests {
 
         let unsafe = KokoroInstallOperation(
             id: id,
-            pack: .fp32V019,
+            pack: .fp32V10,
             phase: .installing,
             preservedFileName: "../outside-model.onnx"
         )
@@ -193,14 +264,14 @@ struct KokoroModelConfigurationTests {
         defer { try? fileManager.removeItem(at: temporaryRoot) }
         let operation = KokoroInstallOperation(
             id: UUID(),
-            pack: .int8V019,
+            pack: .int8V10,
             phase: .downloading
         )
         try KokoroInstallOperationStore.write(operation, in: temporaryRoot)
         let manager = TTSDownloadManager(modelsRoot: temporaryRoot)
 
         do {
-            try await manager.downloadModel(for: .int8V019)
+            try await manager.downloadModel(for: .int8V10)
             Issue.record("A rehydrating download must block an immediate retry.")
         } catch let error as KokoroFP32InstallError {
             #expect(error == .operationInProgress)
@@ -216,27 +287,25 @@ struct KokoroModelConfigurationTests {
         let temporaryRoot = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fileManager.removeItem(at: temporaryRoot) }
         let manager = TTSDownloadManager(modelsRoot: temporaryRoot)
-        let directory = manager.modelDirectory(for: .fp32V019)
+        let directory = manager.modelDirectory(for: .fp32V10)
 
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        for fileName in KokoroModelPack.fp32V019.requiredFileNames {
+        for fileName in KokoroModelPack.fp32V10.requiredFileNames {
             try Data("not the official pack".utf8).write(
                 to: directory.appendingPathComponent(fileName)
             )
         }
-        try fileManager.createDirectory(
-            at: directory.appendingPathComponent("espeak-ng-data"),
-            withIntermediateDirectories: true
-        )
-        try Data("not eSpeak data".utf8).write(
-            to: directory
-                .appendingPathComponent("espeak-ng-data")
-                .appendingPathComponent("phondata")
-        )
+        for directoryName in KokoroRuntimeFingerprint.supportDirectoryNames {
+            let supportDirectory = directory.appendingPathComponent(directoryName)
+            try fileManager.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
+            try Data("not the official pack".utf8).write(
+                to: supportDirectory.appendingPathComponent("af_heart.bin")
+            )
+        }
 
-        #expect(!manager.isModelDownloaded(for: .fp32V019))
-        await manager.verifyDeveloperInstalledModelPack(.fp32V019)
-        #expect(!manager.isModelDownloaded(for: .fp32V019))
+        #expect(!manager.isModelDownloaded(for: .fp32V10))
+        await manager.verifyDeveloperInstalledModelPack(.fp32V10)
+        #expect(!manager.isModelDownloaded(for: .fp32V10))
         guard case .failed = manager.status else {
             Issue.record("An unverified FP32 side-load must fail closed.")
             return
@@ -251,14 +320,14 @@ struct KokoroModelConfigurationTests {
         let manager = TTSDownloadManager(modelsRoot: temporaryRoot)
 
         do {
-            try await manager.downloadModel(for: .fp32V019)
+            try await manager.downloadModel(for: .fp32V10)
             Issue.record("FP32 download must refuse to start without Int8 support files.")
         } catch let error as KokoroFP32InstallError {
             #expect(error == .int8SupportMissing)
         } catch {
             Issue.record("Expected int8SupportMissing, got \(error)")
         }
-        #expect(!manager.isModelDownloaded(for: .fp32V019))
+        #expect(!manager.isModelDownloaded(for: .fp32V10))
         guard case .failed = manager.status else {
             Issue.record("Missing Int8 support must surface as a failed status.")
             return

@@ -744,3 +744,106 @@
              timing = milliseconds(start.duration(to: clock.now))
              return out
          } catch let error as CancellationError {
+diff --git a/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift b/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift
+new file mode 100644
+index 0000000..50f793a
+--- /dev/null
++++ b/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift
+@@ -0,0 +1,97 @@
++import Foundation
++
++/// English text → Misaki IPA without the 7-stage Core ML chain.
++///
++/// ``KokoroAneManager/phonemes(for:)`` builds the same frontend, but it reads
++/// the token set from the chain's `vocab.json` through the model store, so it
++/// loads all seven Core ML graphs first. An app that runs Kokoro some other
++/// way (for example the Kokoro v1.0 ONNX model through ONNX Runtime) still
++/// wants exactly this frontend and nothing else: NeMo-style text
++/// normalisation, the Misaki lexicon (`us_lexicon_cache.json`), the caller's
++/// pronunciation overrides, and the BART `G2PModel` for words no lexicon
++/// knows.
++///
++/// The BART G2P assets are read from `G2PModel`'s fixed cache directory
++/// (`<TtsCacheDirectory>/Models/<Repo.kokoro.folderName>/`, i.e.
++/// `Models/kokoro/`); the caller places them there. This type never
++/// downloads anything.
++public actor KokoroAneEnglishTextFrontend {
++
++    private let vocab: KokoroAneVocab
++    private let lexiconDirectory: URL
++    private let lexiconCache = LexiconAssetCache()
++    private var customLexicon: [String: String] = [:]
++    private var phonemizer: KokoroAneEnglishPhonemizer?
++    private var neuralFallbackObserver: (@Sendable (String) -> Void)?
++    private var neuralFallbackEnabled = true
++
++    /// - Parameters:
++    ///   - vocab: the Kokoro token table (`vocab.json`); its punctuation is
++    ///     kept as prosody tokens and every lexicon entry is filtered to it.
++    ///   - lexiconDirectory: directory holding `us_lexicon_cache.json`.
++    public init(vocab: KokoroAneVocab, lexiconDirectory: URL) {
++        self.vocab = vocab
++        self.lexiconDirectory = lexiconDirectory
++    }
++
++    /// Same contract as ``KokoroAneManager/setEnglishCustomLexicon(_:)``.
++    public func setCustomLexicon(_ entries: [String: String]) {
++        customLexicon = entries
++        phonemizer = nil
++    }
++
++    /// Same contract as ``KokoroAneManager/setNeuralFallbackObserver(_:)``.
++    public func setNeuralFallbackObserver(_ observer: (@Sendable (String) -> Void)?) {
++        neuralFallbackObserver = observer
++    }
++
++    /// `false` stops the BART G2P model from running at all: a word no
++    /// lexicon knows is then skipped (the phonemizer's `nil` fallback
++    /// path). For callers that must avoid Core ML on a given device.
++    public func setNeuralFallbackEnabled(_ enabled: Bool) {
++        neuralFallbackEnabled = enabled
++    }
++
++    /// Loads the lexicon and the G2P models now, so a missing asset fails
++    /// here rather than in the middle of the first sentence.
++    public func prepare() async throws {
++        _ = try await ensurePhonemizer()
++        if neuralFallbackEnabled {
++            try await G2PModel.shared.ensureModelsAvailable()
++        }
++    }
++
++    /// Text → Misaki IPA, exactly as ``KokoroAneManager/phonemes(for:)``
++    /// does it for the English variant.
++    public func phonemes(for text: String) async throws -> String {
++        let normalized = EnglishTextNormalizer.normalizeForFrontend(text)
++        let phonemizer = try await ensurePhonemizer()
++        let observer = neuralFallbackObserver
++        let neural = neuralFallbackEnabled
++        return try await phonemizer.phonemize(normalized) { word in
++            observer?(word)
++            guard neural else { return nil }
++            return try await G2PModel.shared.phonemize(word: word)
++        }
++    }
++
++    private func ensurePhonemizer() async throws -> KokoroAneEnglishPhonemizer {
++        if let phonemizer { return phonemizer }
++        // Stress/length marks (ˈ ˌ ː) are Unicode modifier letters, so
++        // `isLetter` keeps them out of the punctuation set — as in the manager.
++        let punctuation = Set(
++            vocab.map.keys.filter { !$0.isLetter && !$0.isNumber && !$0.isWhitespace })
++        try await lexiconCache.ensureLoaded(
++            kokoroDirectory: lexiconDirectory,
++            allowedTokens: Set(vocab.map.keys.map(String.init)))
++        let maps = await lexiconCache.lexicons()
++        let built = KokoroAneEnglishPhonemizer(
++            wordToPhonemes: maps.word,
++            caseSensitiveWordToPhonemes: maps.caseSensitive,
++            customLexicon: customLexicon,
++            allowedPunctuation: punctuation
++        )
++        phonemizer = built
++        return built
++    }
++}

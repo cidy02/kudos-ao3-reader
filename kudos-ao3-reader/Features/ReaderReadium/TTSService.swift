@@ -120,7 +120,7 @@ nonisolated public struct TTSSpeechUnit: Hashable, Sendable {
     /// silence inside an `AVSpeechUtterance`, so each seam is its own
     /// utterance and `postUtteranceDelay` (0.22 s, matching Kokoro's
     /// `.line`) carries the pause. `sentenceChunks` groups the same way for
-    /// Sherpa, so all three engines agree about where a line ends.
+    /// ONNX Runtime engine, so all three engines agree about where a line ends.
     @MainActor
     public static func packedChunks(
         from units: [TTSSpeechUnit],
@@ -194,13 +194,13 @@ nonisolated public struct TTSSpeechUnit: Hashable, Sendable {
         from units: [TTSSpeechUnit],
         maxLength: Int = 250
     ) -> [TTSSpeechUnit] {
-        // Same `<br>` grouping the Apple path uses. Sherpa is the only caller,
+        // Same `<br>` grouping the Apple path uses. The ONNX Kokoro engine is the only caller,
         // and without this the iOS 26 engine read chat fic, epistolary works
         // and verse as running prose while Core ML and Apple both broke the
         // lines — three engines disagreeing about the same chapter is worse
         // than any one of them being wrong.
         //
-        // Sherpa generates one chunk per call and plays them in sequence, so
+        // The ONNX engine generates one chunk per call and plays them in sequence, so
         // a split is audible on its own — but every split sounded *the same*,
         // because the only gap was whatever the generation boundary happened
         // to cost. Tagged the same way as the Apple path so a chapter break

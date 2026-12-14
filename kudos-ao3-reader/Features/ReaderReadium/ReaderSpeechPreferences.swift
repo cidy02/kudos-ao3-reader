@@ -98,6 +98,17 @@ extension ReaderSpeechPreferences {
         set { UserDefaults.standard.set(newValue, forKey: voiceIDKey) }
     }
 
+    /// The removed sherpa-onnx engine stored Kokoro v0.19 speaker numbers
+    /// ("0"…"10"). Rewrites such a pin, once, to the v1.0 voice of the same
+    /// name so the reader keeps their voice after the engine change.
+    static func migrateLegacySherpaVoiceIdentifier() {
+        guard let migrated = KokoroVoiceCatalog.identifier(
+            forLegacySherpaSpeakerID: voiceIdentifier
+        ) else { return }
+        voiceIdentifier = migrated
+        voiceName = KokoroVoiceCatalog.voice(forIdentifier: migrated)?.name ?? ""
+    }
+
     /// Whether Read Aloud speaks the body of an author's note.
     ///
     /// Defaults to **true**, which is also the pre-existing behaviour: only

@@ -37,7 +37,7 @@ struct ReaderSpeechSettingsSection: View {
     @State private var voices: [TTSVoice] = []
     @State private var downloadManager = TTSDownloadManager.shared
     @State private var kokoroInstaller = CoreMLKokoroPackInstaller.shared
-    @State private var kokoroService: SherpaKokoroTTSService?
+    @State private var kokoroService: OnnxKokoroTTSService?
     @State private var coreMLKokoroService: CoreMLKokoroTTSService?
     @State private var isShowingCoreMLDownloadConfirmation = false
     @State private var cachedKokoroRuntimeConfiguration: KokoroRuntimeConfiguration?
@@ -301,7 +301,7 @@ struct ReaderSpeechSettingsSection: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            // Model-pack and execution-provider choices are sherpa-onnx
+            // Model-pack and execution-provider choices are ONNX Runtime
             // concepts. On the Core ML line the stage placement is decided by
             // measurement inside FluidAudio, so there is nothing to pick.
             if !KokoroAnePlayback.supportsCoreML() {
@@ -329,7 +329,7 @@ struct ReaderSpeechSettingsSection: View {
                 if selectedKokoroModelPack.requiresInt8SupportFiles &&
                     !isSelectedKokoroModelPackDownloaded {
                     Label(
-                        "FP32 downloads its official voice data from Hugging Face and reuses "
+                        "FP32 downloads the official full-precision model from GitHub and reuses "
                             + "the Int8 Voice Pack's voices and other speech files. "
                             + "Until it finishes, you hear Int8 or an Apple voice.",
                         systemImage: "externaldrive"
@@ -555,7 +555,7 @@ struct ReaderSpeechSettingsSection: View {
         }
     }
 
-    /// iOS 27+ runs Kokoro on Core ML; iOS 26.x runs it on Sherpa/ONNX because
+    /// iOS 27+ runs Kokoro on Core ML; iOS 26.x runs it on ONNX Runtime because
     /// of the libBNNS `SIGSEGV` (see `KokoroAnePlayback`). Only the pack the
     /// device can actually use is offered — showing both would invite the user
     /// to download ~180 MB that will never be loaded.
@@ -564,7 +564,7 @@ struct ReaderSpeechSettingsSection: View {
         if KokoroAnePlayback.supportsCoreML() {
             coreMLDownloadSection
         } else {
-            sherpaDownloadSection
+            onnxDownloadSection
         }
     }
 
@@ -662,14 +662,25 @@ struct ReaderSpeechSettingsSection: View {
     }
 
     @ViewBuilder
-    private var sherpaDownloadSection: some View {
+    private var onnxDownloadSection: some View {
         Section {
+            if UserDefaults.standard.bool(forKey: TTSDownloadManager.removedLegacyPackDefaultsKey),
+               !downloadManager.isModelDownloaded(for: .int8V10),
+               !isBusyWithSelectedPack {
+                Label(
+                    "Kokoro has a new voice engine. Your old Voice Pack no longer works and was "
+                        + "removed to free space. Download the new one to keep listening with Kokoro.",
+                    systemImage: "arrow.triangle.2.circlepath"
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondaryInk)
+            }
             if selectedKokoroModelPack.requiresInt8SupportFiles,
-               !downloadManager.isModelDownloaded(for: .int8V019),
+               !downloadManager.isModelDownloaded(for: .int8V10),
                !isBusyWithSelectedPack {
                 Label(
                     "Download the Int8 Voice Pack first. FP32 reuses its voices and other speech "
-                        + "files, so you don't need to unpack another 320 MB file.",
+                        + "files, so it only downloads the larger model.",
                     systemImage: "info.circle"
                 )
                 .font(.footnote)
@@ -708,7 +719,7 @@ struct ReaderSpeechSettingsSection: View {
                     .accentFill()
                     .accessibilityLabel(ReaderSpeechSettingsCopy.downloadProgressAccessibilityLabel)
                 Text(selectedKokoroModelPack.requiresInt8SupportFiles
-                     ? "Downloading official FP32 model from Hugging Face… \(Int(progress * 100))%"
+                     ? "Downloading official FP32 model from GitHub… \(Int(progress * 100))%"
                      : "Downloading... \(Int(progress * 100))%")
                     .font(.caption)
                     .foregroundStyle(.secondaryInk)
@@ -785,7 +796,7 @@ struct ReaderSpeechSettingsSection: View {
         }
         .disabled(
             selectedKokoroModelPack.requiresInt8SupportFiles
-                && !downloadManager.isModelDownloaded(for: .int8V019)
+                && !downloadManager.isModelDownloaded(for: .int8V10)
         )
     }
 
@@ -810,7 +821,7 @@ struct ReaderSpeechSettingsSection: View {
                 }
             } else if let runtimeConfiguration = effectiveKokoroRuntimeConfiguration {
                 if cachedKokoroRuntimeConfiguration != runtimeConfiguration {
-                    kokoroService = SherpaKokoroTTSService(
+                    kokoroService = OnnxKokoroTTSService(
                         modelDirectory: downloadManager.modelDirectory(for: runtimeConfiguration.modelPack),
                         modelPack: runtimeConfiguration.modelPack,
                         executionProvider: runtimeConfiguration.executionProvider
@@ -841,7 +852,7 @@ struct ReaderSpeechSettingsSection: View {
         }
     }
 
-    /// Whether *any* Kokoro engine can run: Core ML on iOS 27+, sherpa-onnx
+    /// Whether *any* Kokoro engine can run: Core ML on iOS 27+, ONNX Runtime
     /// on 26.x. `ReaderSpeechController` applies the same rule.
     private var isAnyKokoroAvailable: Bool {
         KokoroAnePlayback.supportsCoreML()
@@ -856,8 +867,8 @@ struct ReaderSpeechSettingsSection: View {
                 + "your library or any usage data."
         }
         return "Automatic starts with an Apple voice, then uses Kokoro after you download its "
-            + "optional Int8 Voice Pack. Full precision (FP32) is a separate download from "
-            + "Hugging Face. Kudos doesn't send your reading, your library or any usage data."
+            + "optional Int8 Voice Pack. Full precision (FP32) is a separate, larger download. "
+            + "Kudos doesn't send your reading, your library or any usage data."
     }
 
     private func normalizeEngineID() {
@@ -906,24 +917,19 @@ struct ReaderSpeechSettingsSection: View {
     }
 
     private var selectedPackSizeLabel: String {
-        switch selectedKokoroModelPack {
-        case .int8V019:
-            return "103 MB"
-        case .fp32V019:
-            let megabytes = KokoroModelPack.fp32V019.expectedModelByteCount / 1_000_000
-            return "\(megabytes) MB"
-        }
+        "\(selectedKokoroModelPack.downloadByteCount / 1_000_000) MB"
     }
 
     private var selectedPackHostName: String {
-        selectedKokoroModelPack.requiresInt8SupportFiles ? "Hugging Face" : "GitHub"
+        "GitHub"
     }
 
     private var downloadDisclosure: String {
         let prefix: String
         if selectedKokoroModelPack.requiresInt8SupportFiles {
-            prefix = "FP32 downloads \(selectedPackSizeLabel) of voice data from a fixed version "
-                + "on Hugging Face. You need up to 900 MB free while it installs."
+            let freeMegabytes = selectedKokoroModelPack.reservedInstallBytes / 1_000_000
+            prefix = "FP32 downloads the \(selectedPackSizeLabel) official model, pinned to one "
+                + "version, from GitHub. You need up to \(freeMegabytes) MB free while it installs."
         } else {
             prefix = "The Int8 Voice Pack downloads its public files from GitHub."
         }

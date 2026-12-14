@@ -1,6 +1,6 @@
 # Kokoro TTS Architecture (iOS)
 
-Read Aloud degrades **Core ML Kokoro → Sherpa/ONNX Kokoro → Apple
+Read Aloud degrades **Core ML Kokoro → ONNX Runtime Kokoro → Apple
 `AVSpeechSynthesizer`**, and which Kokoro engine is eligible depends on the OS
 line.
 
@@ -9,7 +9,7 @@ line.
 | Engine | Type | When |
 |---|---|---|
 | `CoreMLKokoroTTSService` | FluidAudio `KokoroAneManager` | **iOS 27+**, Core ML pack installed, no recorded crash |
-| `SherpaKokoroTTSService` | sherpa-onnx | **iOS 26.x**, or iOS 27+ after repeated Core ML crashes |
+| `OnnxKokoroTTSService` | ONNX Runtime (C API) + FluidAudio English frontend | **iOS 26.x**, or iOS 27+ after repeated Core ML crashes |
 | `SystemTTSService` | Apple `AVSpeechSynthesizer` | Default, and whenever no Kokoro pack is installed |
 
 Selection is `ReaderTTSEngineKind.effective` + `ensureEngineForPlayback()` on
@@ -30,7 +30,7 @@ Three properties make it undefendable in-process:
 
 Upstream scopes the bug to 26.x (`KokoroAneComputeUnits.aneTailCpu`: "the
 libBNNS segfault is a 26.x-line bug"). So Kudos does not gamble a hard app
-kill: on iOS 26 Kokoro means sherpa-onnx, which is why that engine and its
+kill: on iOS 26 Kokoro means the ONNX Runtime engine, which is why it and its
 voice-pack download are still first-class and not dead weight.
 
 ## Neural Engine routing (iOS 27+)
@@ -57,7 +57,7 @@ uncatchable. Escalation is per-device and permanent:
 |---|---|
 | 0 | `KokoroAneComputeUnits.default` — ANE per stage |
 | 1 | Core ML, every stage `cpuOnly` |
-| 2+ | Core ML abandoned; Sherpa/ONNX takes over |
+| 2+ | Core ML abandoned; ONNX Runtime takes over |
 
 `KokoroAneHealth.reset()` clears the record.
 
@@ -98,7 +98,7 @@ the release tag, so bumping the tag re-installs everywhere.
 A voice pack is a flat `[510, 256]` little-endian fp32 style-vector blob
 (522,240 bytes) — **not** precision-dependent. fp16 vs int8 describes the
 *model weights*; these vectors are identical either way, so the fp16 Core ML
-pack can carry exactly the voice set the int8 Sherpa pack had.
+pack and the ONNX pack carry the very same Kokoro v1.0 voice files.
 
 FluidInference publishes only `af_heart.bin` for the ANE variant, but
 hexgrad/Kokoro-82M ships every voice as a `.pt` whose `<name>/data/0` zip
@@ -114,12 +114,71 @@ contains and derives locale and gender from the identifier (`a` American, `b`
 British; `f` female, `m` male). Republishing the pack with more voices
 therefore needs **no app change** beyond the tag and SHA in `KokoroGitHubPack`.
 
+## The ONNX Runtime engine (iOS 26)
+
+`OnnxKokoroTTSService` replaced the sherpa-onnx engine in December 2026.
+sherpa-onnx turned text into phonemes with eSpeak NG, which is GPL; the new
+engine has no eSpeak anywhere; what it adds is ONNX Runtime (MIT) and Kokoro
+v1.0 data (Apache-2.0).
+
+Per sentence (`TTSSpeechUnit.sentenceChunks`, unchanged):
+
+1. **Text → IPA:** FluidAudio's `KokoroAneEnglishTextFrontend` (Kudos patch 8)
+   — the same normaliser, Misaki lexicon (`us_lexicon_cache.json`), reader
+   pronunciation overrides (`KokoroPronunciationStore`) and BART G2P fallback
+   the Core ML engine uses, without loading the seven Core ML stages. Words
+   sent to G2P are recorded for the pronunciation list, as on Core ML.
+2. **IPA → tokens:** `KokoroAneVocab` (`vocab.json`, 114 symbols), padded with
+   0 at both ends. IPA longer than `KokoroPhonemeBudget.splitThreshold` is
+   split by sentence, word, then halves, as in `prepareClip`.
+3. **Tokens → audio:** one ONNX Runtime run of the Kokoro v1.0 model
+   (`tokens` int64 `[1, N]`, `style` float `[1, 256]`, `speed` float `[1]` →
+   `audio` float, 24 kHz). The style is row `N − 1` (phonemes, pads excluded)
+   of the voice's `[510, 256]` table — the reference rule. The C shim is
+   `Features/ReaderReadium/KudosKokoroOnnx.c` over ONNX Runtime's C API
+   (bridged through `Kudos-Bridging-Header.h`), compiled as a stub off iOS.
+   "Core ML (Experimental)" asks ONNX Runtime for its Core ML execution
+   provider and falls back to CPU if the session cannot be built.
+
+Playback, pause/resume, the 1.5 s queue floor, structural pauses, energy
+pulses and `onAudible` / `onSpokenRange` highlighting are the sherpa engine's
+code, unchanged.
+
+**G2P crash guard.** BART G2P is the one Core ML model this engine runs (only
+for words no lexicon knows, on `.cpuAndGPU`, patch 2). `KokoroOnnxG2PHealth`
+brackets each phonemization with a marker file like `KokoroAneHealth`; a
+marker surviving to the next launch turns neural G2P off on that device, and
+unknown words are then skipped rather than guessed.
+
+**Packs.** Both are pinned by URL, size and SHA-256 in
+`KokoroModelConfiguration.swift`:
+
+- **Int8** — `kokoro-onnx-v1_0-int8.zip` (119,019,524 bytes) on this repo's
+  GitHub Releases, tag `kokoro-onnx-v1_0-1`, built deterministically by
+  `Scripts/pack-kokoro-onnx-github-release.sh` from thewh1teagle/kokoro-onnx
+  release `model-files-v1.0` (`kokoro-v1.0.int8.onnx`, the 28 English voices
+  of `voices-v1.0.bin`) plus the vocab, lexicon and G2P files of the Core ML
+  pack. One stored zip, unpacked with `MiniZip` into
+  `TTS_Models/kokoro-onnx-v1_0/`. The G2P files are copied into FluidAudio's
+  G2P cache folder (`Models/kokoro/`) when missing.
+- **FP32** — `kokoro-v1.0.onnx` (325,532,387 bytes) straight from the
+  kokoro-onnx release; `KokoroFP32Installer` assembles it with the Int8 pack's
+  support files and fingerprints the result before it can be used.
+
+**Old sherpa packs.** The v0.19 model, voices and eSpeak data cannot be read by
+the new engine. `TTSDownloadManager` deletes `kokoro-int8-en-v0_19/` and
+`kokoro-en-v0_19/` at launch, Settings explains that the Voice Pack must be
+downloaded again, a saved `int8-v0.19` / `fp32-v0.19` choice maps to its v1.0
+counterpart, and a saved sherpa speaker number (`"0"`…`"10"`) maps to the
+v1.0 voice of the same name (`"0"`, the v0.19 blend, becomes `af_heart`).
+
 ## FluidAudio
 
-`Packages/FluidAudio` is **gitignored**, like `Vendor/` (MuPDF). The repo
-tracks the pinned upstream revision plus a 106-line patch, not the 6.4 MB tree.
-Run `Scripts/fetch-fluidaudio.sh` on a fresh clone; the four patches are
-documented in the generated `KUDOS_PATCHES.md`.
+`Packages/FluidAudio` is **gitignored**, like `Vendor/` (PDFium). The repo
+tracks the pinned upstream revision plus a patch, not the 6.4 MB tree.
+Run `Scripts/fetch-fluidaudio.sh` on a fresh clone; the eight patches are
+documented in the generated `KUDOS_PATCHES.md`. Patch 8 adds the public
+`KokoroAneEnglishTextFrontend` the ONNX engine uses.
 
 Foreground ANE needs no extra entitlement. Background ANE on iOS 27 would need
 `com.apple.developer.background-tasks.continued-processing.inference` (not
@@ -129,6 +188,6 @@ alive.
 ## Settings
 
 The Read Aloud section offers the one download the device can actually use:
-"Kokoro (Neural Engine)" on iOS 27+, or the sherpa-onnx voice pack (with its
+"Kokoro (Neural Engine)" on iOS 27+, or the ONNX voice pack (with its
 Int8/FP32 model and execution-provider pickers) on iOS 26.x. Offering both
 would invite a ~180 MB download that will never be loaded.

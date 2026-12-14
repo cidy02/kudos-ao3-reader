@@ -42,7 +42,7 @@ struct ReaderSpeechDeveloperSettingsView: View {
         List {
             Section {
                 Label(
-                    "Kokoro uses all of these. Apple and Sherpa chunk by "
+                    "Kokoro uses all of these. Apple and Kokoro (ONNX) chunk by "
                         + "length, so they only ever produce the first three "
                         + "gaps — scene and chapter are Kokoro-only, as are "
                         + "chunk sizes and the boundary toggles.",

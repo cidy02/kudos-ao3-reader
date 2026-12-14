@@ -16,7 +16,7 @@ struct KokoroAneHealthTests {
         #expect(KokoroAneHealth.tier(forStrikes: 1) == .coreMLCpuOnly)
     }
 
-    @Test func repeatedCrashesHandOffToSherpa() {
+    @Test func repeatedCrashesHandOffToOnnx() {
         #expect(KokoroAneHealth.tier(forStrikes: 2) == .abandonCoreML)
         #expect(KokoroAneHealth.tier(forStrikes: 9) == .abandonCoreML)
     }

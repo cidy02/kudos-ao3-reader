@@ -474,8 +474,10 @@ fails the build if any pinned package identity has no entry here.
    Kokoro-82M Core ML stages are derived from laishere/kokoro-coreml and
    hexgrad/Kokoro-82M (Apache-2.0). After user consent the app downloads
    compiled graphs. Kudos mirrors the English ANE + G2P files on GitHub
-   Releases (cidy02/kudos-ao3-reader, tag kokoro-ane-coreml-fp16-1).
+   Releases (cidy02/kudos-ao3-reader, tag kokoro-ane-coreml-fp16-2).
    FluidAudio also vendors NemoTextProcessing (Apache-2.0 binary target).
+   Its English text frontend (Misaki lexicon + BART G2P, no eSpeak) also
+   drives the ONNX Runtime Kokoro engine.
 
 ------------------------------------------------------------------------------
 
@@ -577,24 +579,14 @@ PDFium (vendored binary, not a Swift package)
 
 ------------------------------------------------------------------------------
 
-13. sherpa-onnx
-   Package identity: sherpa-onnx
-   https://github.com/k2-fsa/sherpa-onnx
-   Pinned revision: 1cb484af5e69d3c7803c1eb0b3b5ab8041e0e911 (version 1.13.6)
-   License: Apache License 2.0
-
-   Copyright the sherpa-onnx contributors (k2-fsa).
-   Licensed under the Apache License, Version 2.0. The full Apache 2.0 text
-   is reproduced under DifferenceKit in this file. Used on iOS only, as the
-   Kokoro text-to-speech fallback on iOS 26.
-
-------------------------------------------------------------------------------
-
-14. ONNX Runtime (transitive, sherpa-onnx)
+13. ONNX Runtime
    Package identity: onnxruntime-libs
    https://github.com/csukuangfj/onnxruntime-libs (prebuilt static libraries of
    https://github.com/microsoft/onnxruntime)
    Pinned revision: 1fbef5f2a1b5c2691fe9411243f3a8afe9a0b169 (version 1.27.1)
+   Product: OnnxRuntimeKit. Linked on iOS only and called through its C API
+   (Features/ReaderReadium/KudosKokoroOnnx.c) to run the Kokoro text-to-speech
+   model on iOS 26.
    License: MIT
 
    Copyright (c) Microsoft Corporation
@@ -616,6 +608,31 @@ PDFium (vendored binary, not a Swift package)
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
+
+------------------------------------------------------------------------------
+
+Kokoro-82M v1.0 text-to-speech model and voices (downloaded data, not a package)
+
+   Model: Kokoro-82M by hexgrad (https://huggingface.co/hexgrad/Kokoro-82M)
+   License: Apache License 2.0 (full text reproduced under DifferenceKit in
+   this file)
+
+   ONNX export and voice file: kokoro-onnx by thewh1teagle,
+   https://github.com/thewh1teagle/kokoro-onnx, release model-files-v1.0
+   (kokoro-v1.0.onnx, kokoro-v1.0.int8.onnx, voices-v1.0.bin). The kokoro-onnx
+   repository is MIT licensed (Copyright (c) 2025 github.com/thewh1teagle); its
+   README states the Kokoro model is Apache 2.0.
+
+   Nothing here ships inside the app. After the reader asks for it, Kudos
+   downloads either:
+     - the Int8 Voice Pack, kokoro-onnx-v1_0-int8.zip from GitHub Releases
+       (cidy02/kudos-ao3-reader, tag kokoro-onnx-v1_0-1): the unmodified
+       kokoro-v1.0.int8.onnx, the English voices from voices-v1.0.bin stored
+       one file per voice, and the token table, Misaki lexicon and BART G2P
+       Core ML files Kudos already mirrors for FluidAudio (above), with the
+       Apache 2.0 text and a NOTICE; built by
+       Scripts/pack-kokoro-onnx-github-release.sh; or
+     - the FP32 model, kokoro-v1.0.onnx, straight from the kokoro-onnx release.
 
 Kudos itself is copyright its contributors and licensed under the GNU
 Affero General Public License v3.0 only (see LICENSE.txt). Kudos is an unofficial,

@@ -1,9 +1,9 @@
 #!/bin/sh
-# Materialise Packages/FluidAudio — the patched FluidAudio the Core ML Kokoro
-# TTS engine builds against.
+# Materialise Packages/FluidAudio — the patched FluidAudio both Kokoro TTS
+# engines build against (Core ML synthesis, and the English text frontend the
+# ONNX Runtime engine uses).
 #
-# `Packages/` is gitignored, exactly like `Vendor/` (PDFium) and the sherpa-onnx
-# fetch: a 6.4 MB third-party source tree does not belong in this repo's
+# `Packages/` is gitignored, exactly like `Vendor/` (PDFium): a 6.4 MB third-party source tree does not belong in this repo's
 # history, and a fork pinned by revision plus a reviewable patch is both
 # smaller and easier to re-apply when upstream moves.
 #
@@ -105,12 +105,20 @@ Pinned at upstream commit \`$COMMIT\`.
    out of scope. The downloaded lexicon has patchy regular-inflection
    coverage; measured over 2.44M corpus words the three stemmers
    recover 49,457 of 113,827 G2P fallbacks (43.4%).
+8. **Standalone English frontend** (new file
+   \`KokoroAneEnglishTextFrontend.swift\`) — a public actor that runs the
+   same text → Misaki IPA path as \`KokoroAneManager.phonemes(for:)\`
+   (normaliser, lexicon, custom lexicon, BART G2P fallback) from a
+   \`vocab.json\` and a lexicon folder alone, without loading the seven
+   Core ML stages. Kudos's ONNX Runtime Kokoro engine (iOS 26) uses it, and
+   can switch the BART G2P fallback off after a crash.
 
 Patches 2–4 exist to route around the iOS 26.x libBNNS \`SIGSEGV\`
 (FluidAudio #817 / #844). Kudos additionally does not run the Core ML engine
 at all on iOS 26 — see \`KokoroAnePlayback\`. Patch 5 is a fanfic-frontend
 recovery; patch 6 is the Misaki \`the\`/\`to\` weak-form post-pass; patch 7
-is regular-inflection derivation. None of 5–7 change compute-unit routing.
+is regular-inflection derivation; patch 8 only exposes existing pieces.
+None of 5–8 change compute-unit routing.
 EOF
 
 echo "FluidAudio $VERSION ready at Packages/FluidAudio"
