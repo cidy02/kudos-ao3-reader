@@ -491,6 +491,57 @@ Two reviewers found the same Want to Read P1, so 8 distinct P1s.
 
 No tests added or changed this round.
 
+## Round 8 (2026-12-14)
+
+Four new reviewers, each fresh, none from rounds 1 to 7.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| Compile and type check | 0 | 0 |
+| First-evening tester | 0 | 5 |
+| Concurrency and deleted models | 0 | 3 |
+| Privacy and project rules | 0 | 1 |
+
+### P1 findings and fixes
+
+1. A download failure notice named the work, which could show a work that had
+   been hidden again. Fixed: "Couldn't download this work."
+2. My copy, the strip, the download status and Home's queue row counted only the
+   EPUB, so an HTML copy read as "Not on this device" and "not downloaded".
+   Fixed: they use the copy on the device, with its size and kind.
+3. Want to Read on a work with an HTML copy read "Preservation queued" for good.
+   Fixed: "Offline (HTML copy)"; a Preserving left by a killed app reads queued.
+4. Code read the work after a wait (install, restore, `downloadCopy`'s defer),
+   which can crash on a deleted model. Fixed: the id is read before the wait.
+5. Two taps on the same work (Home and Work Details, or a tap during a bulk run)
+   sent two download-menu requests. Fixed: a second caller waits for the first.
+6. Keep offline ran on works deleted while the run waited. Fixed: they are skipped.
+7. Keep offline and Want to Read still asked for the EPUB link, which AO3 answers
+   with /404, so they never saved a copy. Fixed: on this build they go through the
+   download menu, anonymously.
+8. Read Aloud from Home or Work Details opened an HTML copy and did nothing.
+   Fixed: a notice says Read Aloud isn't available for HTML copies yet.
+9. Replacing an HTML copy reset the reading place. Fixed: the place is kept.
+
+### P2 findings left
+
+- Storage sizes count EPUBs only; the bulk "couldn't download" count includes
+  works skipped as duplicates or hidden.
+- Overlapping preserve runs share one busy entry; Keep offline run records are
+  never removed.
+- DESIGN.md deviations: the EPUB-then-HTML second request, the made-up EPUB URL,
+  a signed-in HTML redirect without the hop guard, and the gate has no build guard.
+- The reader load doesn't check for cancel; Contents doesn't open the contents.
+- Download from a search card clears Finished; Delete Permanently doesn't mention
+  the HTML copy; finished HTML copies are never freed; HTML copies never pick up
+  new chapters; VoiceOver says "Restoring EPUB".
+- Keep offline and Want to Read fetch anonymously, so a restricted work isn't saved
+  by them (Download still works signed in).
+
+### Tests
+
+No tests added or changed this round.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
