@@ -118,17 +118,16 @@ nonisolated enum AO3DownloadGuard {
         return .status(status)
     }
 
-    /// The session host, compared as `URL.host`. https only, a non-empty
-    /// `archiveHost`, no userinfo, and no port other than 443. A path that
-    /// merely contains the host name is not the archive.
+    /// The session host, compared as `URL.host`. https only, no user, and no
+    /// port other than 443. A path that merely contains the host name is not
+    /// the archive. An empty `archiveHost` fails the host compare. `:pw@` has
+    /// an empty user, so `url.user == nil` already rejects it.
     private static func hostFailure(url: URL?, archiveHost: String) -> Failure? {
-        guard !archiveHost.isEmpty,
-              let url,
+        guard let url,
               url.scheme?.lowercased() == "https",
               url.host?.lowercased() == archiveHost.lowercased(),
               url.port == nil || url.port == 443,
-              url.user == nil,
-              url.password == nil
+              url.user == nil
         else { return .host }
         return nil
     }
@@ -164,7 +163,6 @@ nonisolated enum AO3DownloadGuard {
             .queryItems?
             .first(where: { $0.name == "updated_at" })?
             .value,
-            !value.isEmpty,
             value.allSatisfy({ $0 >= "0" && $0 <= "9" }),
             let updated = Int64(value)
         else { return nil }
@@ -266,8 +264,7 @@ nonisolated enum AO3DownloadGuard {
     /// `p.message`.
     private static func prefaceWorkID(in body: Data, archiveHost: String) -> Int? {
         guard let preface = body.range(of: prefaceMarker),
-              let meta = body.range(of: metaMarker, in: preface.upperBound..<body.endIndex),
-              preface.upperBound < meta.lowerBound
+              let meta = body.range(of: metaMarker, in: preface.upperBound..<body.endIndex)
         else { return nil }
         let header = preface.upperBound..<meta.lowerBound
         let message = Data(#"<p class="message">"#.utf8)
@@ -308,7 +305,7 @@ nonisolated enum AO3DownloadGuard {
         let encoded = url.path(percentEncoded: true)
             .split(separator: "/", omittingEmptySubsequences: false)
             .map(String.init)
-        guard encoded.count == 3, encoded[0].isEmpty, encoded[1] == "works" else { return nil }
+        guard encoded.count == 3, encoded[1] == "works" else { return nil }
         let id = encoded[2]
         guard let value = Int(id), String(value) == id else { return nil }
         return value

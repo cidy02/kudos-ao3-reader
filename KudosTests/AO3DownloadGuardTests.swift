@@ -239,7 +239,7 @@ struct AO3DownloadGuardTests {
         try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html")
     }
 
-    /// `!value.isEmpty`. `Int64("")` also fails; `Int64(value) ?? 0` would accept this.
+    /// `Int64("")` is nil. `Int64(value) ?? 0` would accept an empty `updated_at`.
     @Test func emptyUpdatedAtIsRejected() throws {
         try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html?updated_at=")
     }
@@ -523,8 +523,9 @@ struct AO3DownloadGuardTests {
         #expect(result.downloadUpdatedAt == Self.updatedAt)
     }
 
-    /// `prefaceWorkID`'s `#chapters` bound. The preface paragraph is renamed, and
-    /// the first `<p class="message">` is after `id="chapters"` with this work's URL.
+    /// The `#chapters` bound is gone. The preface paragraph is renamed, and the
+    /// first `<p class="message">` sits after `id="chapters"`. The header's upper
+    /// bound is the first `<div class="meta">`, which is before that paragraph.
     @Test func messageAfterChaptersDoesNotSupplyTheWorkID() throws {
         let renamed = try replacingFirst(
             fixture("ao3_download_one_chapter"),
@@ -566,6 +567,26 @@ struct AO3DownloadGuardTests {
     /// summary's, and the open paragraph still holds this work's link.
     @Test func postedOnParagraphMustCloseBeforeTheMetaDiv() throws {
         let body = try deletingPostedOnClose(fixture("ao3_download_one_chapter"))
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// `workID(inHref:)`'s `https` check. The host is still the archive.
+    @Test func prefaceWorkLinkOnPlainHTTPIsRejected() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "href=\"https://archiveofourown.org/works/900000001\"",
+            with: "href=\"http://archiveofourown.org/works/900000001\""
+        )
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// `encoded[1] == "works"`. A series link is the same id on another path.
+    @Test func prefaceWorkLinkToASeriesIsRejected() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "href=\"https://archiveofourown.org/works/900000001\"",
+            with: "href=\"https://archiveofourown.org/series/900000001\""
+        )
         expectKept(try assess(body: body), .prefaceMismatch)
     }
 
