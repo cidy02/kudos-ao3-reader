@@ -946,6 +946,14 @@ Plan and audit: `docs/android/PARITY_AUDIT.md` (branch `claude/android-parity-au
   participant, as on iOS. Still open: a participant never sees "open until" on either app.
   Reverse: pass `viewerIsOwner: true` from both callers.
 
+
+### Merge fix-up: streamed-manifest tests after A-563
+
+- The A-567 streaming tests were written before A-563 made the manifest's collection, saved-search, reading-session and annotation lists nullable. After the merge three things broke: `ManifestStagingTest` no longer compiled (`.size` on a nullable list), `ManifestRound2Test` still asserted the pre-A-563 Replace behaviour, and `ManifestRound5Test` found that `RootSettingsShape` lacked the new `useEmbeddedCoverArt` setting.
+- Fix: `.orEmpty()` in the staging test; the Round 2 test now asserts what A-563 ships (Replace keeps local collections when the key is missing or null and drops them for an empty list); `RootSettingsShape` gains `useEmbeddedCoverArt: Boolean? = null`, in the same order as the production payload.
+- Reverse: revert the commit. The Round 2 rename is the only behavioural claim; it follows `BackupMergeService` Replace as merged.
+- Lint: the merged branch still fails `lintDebug` (19 errors, first `support/ShakeDetector.kt` MissingPermission). They are fixed on `claude/android-parity-haptics`, not here, so the merge stays a pure merge.
+
 ## 2026-10-08: the work form's Chapters list reads only, and reads once (brief 3bm)
 
 - The Chapters row on a posted work opens iOS's list (`WritingChaptersView`): one signed-in

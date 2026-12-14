@@ -241,7 +241,8 @@ internal data class RootSettingsShape(
     val accentColorHex: String? = null,
     val workSymbolPlacement: String? = null,
     val autoPreserveSmallSeriesOnSaveForLater: Boolean = false,
-    val autoPreserveSeriesWorkThreshold: Int = 5
+    val autoPreserveSeriesWorkThreshold: Int = 5,
+    val useEmbeddedCoverArt: Boolean? = null
 )
 
 @Serializable
