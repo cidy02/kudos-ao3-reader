@@ -54,6 +54,40 @@ data class AO3BookmarkState(
     val availablePseuds: List<AO3PostingPseudOption> = emptyList()
 )
 
+/**
+ * iOS `AO3ExistingBookmark`: an already-saved bookmark exactly as AO3's work-page edit form
+ * presents it. A save compares the one the composer showed with the one AO3 shows at submit, and
+ * writes only when they are the same, so a stale or failed read never overwrites notes or tags.
+ * The posting pseud is not part of it, as on iOS.
+ */
+data class AO3ExistingBookmark(
+    val editPath: String,
+    val collectionNames: String,
+    val notes: String,
+    val tags: String,
+    val isPrivate: Boolean,
+    val isRecommendation: Boolean
+)
+
+/** The saved bookmark this form state shows, or null when AO3 offered the create form. */
+val AO3BookmarkState.existingBookmark: AO3ExistingBookmark?
+    get() = editPath?.takeIf { exists }?.let { path ->
+        AO3ExistingBookmark(path, collectionNames, input.notes, input.tags, input.isPrivate, input.isRecommendation)
+    }
+
+/** How a bookmark save ended (iOS `saveBookmark` and the `AO3BookmarkChanged` it throws). */
+sealed interface AO3BookmarkSaveResult {
+    data class Saved(val outcome: AO3WriteOutcome) : AO3BookmarkSaveResult
+
+    /**
+     * The submit-time read saw a different bookmark from the one the composer showed. Nothing was
+     * sent. [current] is what AO3 shows now, for the composer to show for review.
+     */
+    data class Changed(val current: AO3BookmarkState) : AO3BookmarkSaveResult
+
+    data class Failed(val error: io.github.cidy02.kudos.network.ao3.AO3Error) : AO3BookmarkSaveResult
+}
+
 /** One option from a write form's `select[name=…pseud_id]`. */
 @Serializable
 data class AO3PostingPseudOption(
