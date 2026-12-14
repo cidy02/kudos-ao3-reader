@@ -1,16 +1,8 @@
 package io.github.cidy02.kudos.files
 
-import io.github.cidy02.kudos.works.converters.KudosMuPDF
-import io.github.cidy02.kudos.works.converters.PDFWorkConverter
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
-import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -79,25 +71,4 @@ class ImportedFileFormatTest {
         assertEquals(ImportedFileFormat.SEVEN_ZIP, ImportedFileFormat.sniff(
             byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C), "renamed.bin"))
     }
-
-    private fun converter() = PDFWorkConverter(Files.createTempDirectory("kudos-pdf-tests").toFile())
-
-    @Test
-    fun `without native MuPDF both text literals and metadata are refused`() = runTest {
-        // KudosMuPDF.isAvailable is always false here: this is a plain JVM unit
-        // test, and libkudosmupdf.so is an Android .so the JVM can't load. That's
-        // exactly the checkout-without-MuPDF case: no guessed prose is imported.
-        assertFalse(
-            "expected native MuPDF to be unavailable in a JVM unit test",
-            KudosMuPDF.isAvailable
-        )
-        val plain = "%PDF-1.4\nBT (Hello there, reader.) Tj ET".toByteArray(Charsets.ISO_8859_1)
-        assertNull(converter().convert("Story", plain))
-        val metadata = "%PDF-1.4\n<< /Title (Not document prose) /Author (Metadata only) >>".toByteArray()
-        assertNull(converter().convert("Story", metadata))
-        val compressed = "%PDF-1.4\n<< /Filter /FlateDecode >> stream (x\u009cË) endstream"
-            .toByteArray(Charsets.ISO_8859_1)
-        assertNull(converter().convert("Story", compressed))
-    }
-
 }

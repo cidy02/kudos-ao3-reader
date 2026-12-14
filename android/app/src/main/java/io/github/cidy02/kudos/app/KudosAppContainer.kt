@@ -282,6 +282,8 @@ class KudosAppContainer(
     }
 
     val workImporter: WorkImporter by lazy {
+        // PDF import reads PdfBox's glyph list and font metrics from the app's assets.
+        io.github.cidy02.kudos.works.converters.PdfTextExtractor.installResources(appContext)
         WorkImporter(
             workRepository = workRepository,
             metadataRepository = metadataRepository,

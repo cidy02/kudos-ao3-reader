@@ -26,8 +26,11 @@ data class WorkConversionRecord(
     fun encode(): ByteArray = json.encodeToString(this).encodeToByteArray()
 
     companion object {
-        /** Bump here whenever Android's imported-document converters change their output. */
-        const val CURRENT_VERSION = 1
+        /**
+         * Bump here whenever Android's imported-document converters change their output.
+         * 2: PDF text from PdfBox instead of MuPDF, iOS's header/footer rules (READ-1).
+         */
+        const val CURRENT_VERSION = 2
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         private const val APPLE_EPOCH_SECONDS = 978307200L
 

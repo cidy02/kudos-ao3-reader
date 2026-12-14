@@ -6,6 +6,7 @@ import io.github.cidy02.kudos.files.FileWriteResult
 import io.github.cidy02.kudos.files.ImportedFileFormat
 import io.github.cidy02.kudos.files.TextDecoding
 import io.github.cidy02.kudos.works.converters.CalibreMetadata
+import io.github.cidy02.kudos.works.converters.PDFWorkConverter
 import io.github.cidy02.kudos.files.WorkFileStore
 import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3Result
@@ -40,7 +41,7 @@ class WorkImporter(
         "Kudos couldn't keep a copy of the original file, so it didn't import it. Check free space and try again."
     }
 ) {
-    private val pdfConverter get() = io.github.cidy02.kudos.works.converters.PDFWorkConverter(cacheDir)
+    private val pdfConverter get() = PDFWorkConverter(cacheDir)
 
     /**
      * [markSaved] defaults true for the ordinary explicit-save/download callers.
@@ -278,10 +279,14 @@ class WorkImporter(
         staged: Path? = null
     ): WorkImportResult {
         val title = titleFromDisplayName(displayName)
+        // One PdfBox read gives both the EPUB and the label block's raw lines.
+        var pdfOutcome: PDFWorkConverter.Outcome? = null
         val finalBytes = when (format) {
             ImportedFileFormat.EPUB -> bytes
-            ImportedFileFormat.PDF ->
-                pdfConverter.convert(title, bytes)
+            ImportedFileFormat.PDF -> pdfConverter.convertDocument(title, bytes)
+                .also { pdfOutcome = it }
+                .let { it as? PDFWorkConverter.Outcome.Converted }
+                ?.epub
             ImportedFileFormat.HTML ->
                 io.github.cidy02.kudos.works.converters.HTMLWorkConverter().convert(title, bytes)
             ImportedFileFormat.TEXT ->
@@ -289,7 +294,10 @@ class WorkImporter(
             ImportedFileFormat.ZIP ->
                 io.github.cidy02.kudos.works.converters.ArchiveWorkConverter.convert(title, bytes)
             else -> null
-        } ?: return WorkImportResult.Failure(null, AO3Error.Validation(unsupportedMessage(format, displayName)))
+        } ?: return WorkImportResult.Failure(
+            null,
+            AO3Error.Validation(pdfFailureMessage(pdfOutcome) ?: unsupportedMessage(format, displayName))
+        )
 
         // Every path above either passes an EPUB through or builds one, so the
         // result must be a ZIP by the time it reaches the file store.
@@ -304,11 +312,12 @@ class WorkImporter(
         // converted work keeps its real title, tags and — most usefully — the
         // source URL, instead of being stranded with no origin.
         //
-        // A PDF's label block has to come from MuPDF's *line* granularity: the
-        // bytes are binary, and assembled paragraphs merge `Label: value` rows
+        // A PDF's label block has to come from the extractor's *line* granularity:
+        // the bytes are binary, and assembled paragraphs merge `Label: value` rows
         // into one blob.
         val exportedLines = if (format == ImportedFileFormat.PDF) {
-            pdfConverter.metadataLines(bytes)
+            (pdfOutcome as? PDFWorkConverter.Outcome.Converted)
+                ?.metadataLines.orEmpty()
         } else {
             TextDecoding.decode(bytes)?.lineSequence()?.take(40)?.toList().orEmpty()
         }
@@ -511,9 +520,12 @@ class WorkImporter(
                 AO3Error.Validation("No archived original for this work.")
             )
         val format = ImportedFileFormat.sniff(bytes, "original.$extension")
+        var pdfOutcome: PDFWorkConverter.Outcome? = null
         val rebuilt = when (format) {
-            ImportedFileFormat.PDF ->
-                pdfConverter.convert(work.title, bytes)
+            ImportedFileFormat.PDF -> pdfConverter.convertDocument(work.title, bytes)
+                .also { pdfOutcome = it }
+                .let { it as? PDFWorkConverter.Outcome.Converted }
+                ?.epub
             ImportedFileFormat.HTML ->
                 io.github.cidy02.kudos.works.converters.HTMLWorkConverter().convert(work.title, bytes)
             ImportedFileFormat.TEXT ->
@@ -522,7 +534,10 @@ class WorkImporter(
                 io.github.cidy02.kudos.works.converters.ArchiveWorkConverter.convert(work.title, bytes)
             ImportedFileFormat.EPUB -> bytes
             else -> null
-        } ?: return WorkImportResult.Failure(work, AO3Error.Validation(unsupportedMessage(format)))
+        } ?: return WorkImportResult.Failure(
+            work,
+            AO3Error.Validation(pdfFailureMessage(pdfOutcome) ?: unsupportedMessage(format))
+        )
 
         return when (val write = fileStore.writeWorkEpub(work.id, rebuilt)) {
             is FileWriteResult.Failure -> WorkImportResult.Failure(work, AO3Error.Validation(write.message))
@@ -623,6 +638,25 @@ class WorkImporter(
     companion object {
         /** ZIP local-file-header magic — a real EPUB is a ZIP container. */
         private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+
+        /**
+         * iOS `ImportedDocumentConverter.ConversionError` copy for a PDF that didn't
+         * convert; null when [outcome] isn't a PDF failure.
+         */
+        internal fun pdfFailureMessage(
+            outcome: PDFWorkConverter.Outcome?
+        ): String? {
+            val failed = outcome as? PDFWorkConverter.Outcome.Failed
+                ?: return null
+            return when (failed.failure) {
+                PDFWorkConverter.Failure.UNREADABLE ->
+                    "This PDF couldn't be opened. It may be corrupt or incomplete."
+                PDFWorkConverter.Failure.PASSWORD_PROTECTED ->
+                    "This PDF is password-protected. Remove the password and import it again."
+                PDFWorkConverter.Failure.NO_TEXT ->
+                    unsupportedMessage(ImportedFileFormat.PDF)
+            }
+        }
 
         /** Format-specific guidance instead of one generic rejection string. */
         internal fun unsupportedMessage(format: ImportedFileFormat, fileName: String? = null): String = when (format) {
