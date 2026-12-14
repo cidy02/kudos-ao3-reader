@@ -373,9 +373,9 @@ enum WorkReaderPreparation {
             // DESIGN.md: the rating comes from the page just verified, not the row, so a
             // work rated up on AO3 is hidden before its copy can open. Written as soon as
             // the page is read, so a download that then fails still keeps it. A blank
-            // rating (undetermined) replaces only a blank one: this build has no
-            // unverified-rating flag, and blank would hide less than a known adult rating.
-            let ratingBefore = allowsWork(work)
+            // rating is never written: this build has no unverified-rating flag, and
+            // blank would hide less than a known adult rating.
+            let ratingBefore = work.rating
             let acquired = try await AO3DownloadPlan.acquire(
                 workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil,
                 onTrustedRating: { rating in
@@ -392,8 +392,9 @@ enum WorkReaderPreparation {
             }
             guard allowsWork(work) else {
                 if case let .epub(temp) = acquired { try? FileManager.default.removeItem(at: temp) }
-                // Allowed before the page was read, hidden now: AO3 rated it up.
-                throw ratingBefore ? WorkDownloadHiddenError.ratedUp : CancellationError()
+                // Hidden now. Only a changed rating means AO3 rated it up; any other
+                // reason (a setting, a removed queue item) is a quiet stop.
+                throw work.rating != ratingBefore ? WorkDownloadHiddenError.ratedUp : CancellationError()
             }
             switch acquired {
             case let .epub(temp):

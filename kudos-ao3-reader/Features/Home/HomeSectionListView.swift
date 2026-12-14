@@ -167,6 +167,8 @@ struct HomeSectionListView: View {
     }
 
     var body: some View {
+        // HTML places and read times live outside SwiftData; this redraws on a save.
+        let _ = AO3HTMLLibraryActivity.shared.revision
         let snapshot = makeBodySnapshot()
         Group {
             if snapshot.items.isEmpty {
@@ -530,7 +532,7 @@ enum HomeUpdatePill: String, CaseIterable, Identifiable {
         switch self {
         case .all: works
         case .unread: works.filter(\.hasUpdate)
-        case .offline: works.filter { WorkReaderPreparation.hasReadableEPUB(for: $0) }
+        case .offline: works.filter { WorkReaderPreparation.hasReadableCopy(for: $0) }
         }
     }
 }

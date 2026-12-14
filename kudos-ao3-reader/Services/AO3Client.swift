@@ -2038,7 +2038,13 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             defer { Self.purgeSessionCookie(from: session.configuration.httpCookieStorage, url: url) }
             // While AO3 has EPUB downloads off this redirects to /404: a second request.
             if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
-            try checkStatus(response) { try? Data(contentsOf: tempURL) }
+            do {
+                try checkStatus(response) { try? Data(contentsOf: tempURL) }
+            } catch {
+                // An error page (e.g. the /404 while EPUB is off) isn't kept.
+                try? FileManager.default.removeItem(at: tempURL)
+                throw error
+            }
             return tempURL
         }
         let destination = Storage.tempDownloadURL(suggestedName: "\(workID).epub")

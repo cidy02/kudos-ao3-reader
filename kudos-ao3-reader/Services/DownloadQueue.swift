@@ -396,6 +396,36 @@ final class DownloadQueue {
                     if let current = self.index(of: id) { items[current].status = .done }
                     continue
                 }
+                if usesDownloadMenu, let source = item.sourceURL {
+                    // A work not in the library yet (a series download): a record first,
+                    // then the same menu path, since the EPUB link alone answers /404.
+                    let saved = Self.newRecord(for: item, source: source, in: context)
+                    do {
+                        try await WorkReaderPreparation.restoreReadableEPUB(
+                            for: saved, in: context, signedIn: false, forReading: false,
+                            allowsWork: { [weak self] _ in
+                                guard let self, let live = self.index(of: id) else { return false }
+                                return self.allowsItem(self.items[live])
+                            }
+                        )
+                    } catch {
+                        if saved.modelContext != nil {
+                            ReadingQueueService.discardUnattachedMetadataIfNeeded(saved, in: context)
+                            context.saveBestEffort(reason: "Dropping an empty queued record failed")
+                        }
+                        throw error
+                    }
+                    if let current = self.index(of: id), allowsItem(items[current]),
+                       saved.modelContext != nil, !saved.isPendingDeletion {
+                        await verifyAvailability(saved, context)
+                        if let live = self.index(of: id), allowsItem(items[live]),
+                           saved.modelContext != nil, !saved.isPendingDeletion {
+                            Self.finishImportedWork(saved, in: context)
+                        }
+                    }
+                    if let current = self.index(of: id) { items[current].status = .done }
+                    continue
+                }
                 let temp = try await downloadEPUB(id) { [weak self] fraction in
                     Task { @MainActor [weak self] in self?.setFraction(fraction, for: token) }
                 }
@@ -470,6 +500,22 @@ final class DownloadQueue {
             }
         }
         Log.library.info("Download queue finished: \(self.finishedCount) processed, \(self.failedCount) failed")
+    }
+
+    /// The library record for a queued work that isn't in the library yet. Its copy
+    /// comes from the download menu; a metadata fetch fills the rest afterwards.
+    static func newRecord(for item: Item, source: URL, in context: ModelContext) -> SavedWork {
+        let work = SavedWork(title: item.title, author: "", sourceURL: source.absoluteString)
+        work.ao3WorkID = item.id
+        work.isComplete = item.isComplete
+        work.seriesURL = item.seriesURL
+        work.ao3SeriesID = ReadingQueueService.ao3SeriesID(from: item.seriesURL)
+        work.hasEPUB = false
+        if let rating = item.rating, !rating.isEmpty { work.rating = rating }
+        work.recordImportSource(item.importSource, at: Date())
+        context.insert(work)
+        context.saveBestEffort(reason: "Saving a queued work's record failed")
+        return work
     }
 
     static func finishImportedWork(_ work: SavedWork, in context: ModelContext) {

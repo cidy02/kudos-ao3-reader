@@ -242,7 +242,9 @@ nonisolated enum HTMLReaderDocument {
             guard var block = current else { return }
             current = nil
             if block.kind != .preformatted, var last = block.runs.last {
-                last.text = String(last.text.reversed().drop(while: { $0 == " " }).reversed())
+                last.text = String(
+                    last.text.reversed().drop(while: { $0 == " " || $0 == "\n" || $0 == "\u{2028}" }).reversed()
+                )
                 block.runs[block.runs.count - 1] = last
             }
             if block.isBlank, block.prefix.isEmpty { return }
@@ -255,7 +257,8 @@ nonisolated enum HTMLReaderDocument {
             }
             var piece = style.preformatted ? text : HTMLReaderDocument.collapseWhitespace(text)
             if !style.preformatted {
-                let endsInSpace = current?.runs.last?.text.last.map { $0 == " " || $0 == "\n" } ?? true
+                let endsInSpace = current?.runs.last?.text.last
+                    .map { $0 == " " || $0 == "\n" || $0 == "\u{2028}" } ?? true
                 if endsInSpace { piece = String(piece.drop(while: { $0 == " " })) }
             }
             guard !piece.isEmpty else { return }
@@ -318,7 +321,8 @@ nonisolated enum HTMLReaderDocument {
 
         switch tag {
         case "br":
-            builder.append("\n", style: Style(preformatted: true))
+            // A line separator, not a paragraph break: poetry keeps single spacing.
+            builder.append("\u{2028}", style: Style(preformatted: true))
         case "hr":
             builder.flush()
             builder.blocks.append(Block(kind: .rule, indent: builder.indent, prefix: "", runs: []))
