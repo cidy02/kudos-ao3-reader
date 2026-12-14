@@ -175,16 +175,17 @@ class ManifestRound2Test {
         assertEquals(setOf("works", "collections").size, ReplacePolicy.guardedSections.intersect(setOf("works", "collections", "x")).size + 1)
     }
 
-    @Test fun todaysAndroidReplaceCollapsesMissingNullAndEmptySoTheyAreNotWiredYet() {
+    @Test fun replaceKeepsLocalCollectionsForMissingAndNullAndDropsThemForEmpty() {
         val local = WorkCollection(id = A567Corpus.uuid(7), name = "Local only", dateAdded = now)
         fun replaceWith(text: String): List<WorkCollection> = stage(text).use { s ->
             val (manifest, _) = s.reconstruct()
             BackupMergeService.merge(BackupLibrarySnapshot(collections = listOf(local)), KudosBackupPackage(manifest = manifest, epubFilesByWorkId = emptyMap(), fontFilesByFileName = emptyMap()), BackupImportMode.REPLACE_LIBRARY).snapshot.collections
         }
-        // today all three shapes drop the local collection; the policy would keep it for missing and null
-        for (body in listOf("\"works\":[]", "\"works\":[],\"collections\":null", "\"works\":[],\"collections\":[]")) {
-            assertEquals(body, emptyList<WorkCollection>(), replaceWith(doc(body)))
+        // A-563 wired the policy into production Replace: missing and null keep the local collection, empty drops it
+        for (body in listOf("\"works\":[]", "\"works\":[],\"collections\":null")) {
+            assertEquals(body, listOf(local.id), replaceWith(doc(body)).map { it.id })
         }
+        assertEquals(emptyList<WorkCollection>(), replaceWith(doc("\"works\":[],\"collections\":[]")))
         assertEquals(setOf(local.id), ReplacePolicy.survivors("collections", SectionPresence.MISSING, setOf(local.id), emptySet()))
     }
 
