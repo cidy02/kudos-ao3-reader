@@ -24,7 +24,7 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         #"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">"#.utf8
     )
     private static let void: Set<String> = [
-        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"
     ]
     private static let raw: Set<String> = [
         "script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"
@@ -37,7 +37,7 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol",
         "p", "pre", "summary", "table", "ul"
     ]
-    private static let headings: Set<String> = ["h1", "h2", "h3", "h4", "h5", "h6"]
+    private static let headingTags: Set<String> = ["h1", "h2", "h3", "h4", "h5", "h6"]
     private static let groups: Set<String> = ["tbody", "thead", "tfoot"]
     private static let cells: Set<String> = ["td", "th"]
     private static let restrictedText: Set<String> = [
@@ -48,7 +48,52 @@ nonisolated struct AO3HTMLDownloadTokenizer {
     private var cursor: Int
     private let limit: Int
     private let document: Bool
-    private var stack: [String] = []
+
+    // Each level inherits the active scope. A pop (including an implied end)
+    // restores all counters and boundaries without walking the stack.
+    private struct Level {
+        var name = ""
+        var openLinks = 0
+        var openHeadings = 0
+        var visibleName = ""
+        var paragraphOpen = false
+        var rubyInScope = false
+        var item: String?
+        var unwrapAnnotation = false
+
+        mutating func enter(_ tag: String) {
+            name = tag
+            switch tag {
+            case "a": openLinks += 1
+            case "p": paragraphOpen = true
+            case "ruby": rubyInScope = true
+            case "applet", "caption", "html", "table", "td", "th", "marquee", "object":
+                rubyInScope = false
+            default: break
+            }
+            // SwiftSoup 2.13.5 ignores stray annotation starts. Remove both
+            // tokens ourselves, preserving the contents and the effective parent.
+            unwrapAnnotation = (tag == "rt" || tag == "rp") && !rubyInScope
+            if !unwrapAnnotation && tag != "font" && tag != "article" {
+                visibleName = tag
+            }
+
+            // InBody scans back to the nearest special element except address,
+            // div and p. Only count boundaries that survive sanitization.
+            switch tag {
+            case "li", "dt", "dd": item = tag
+            case "h1", "h2", "h3", "h4", "h5", "h6":
+                openHeadings += 1
+                item = nil
+            case "blockquote", "caption", "center", "details", "dl", "figcaption", "figure",
+                 "ol", "pre", "summary", "table", "td", "th", "ul":
+                item = nil
+            default: break
+            }
+        }
+    }
+
+    private var stack: [Level] = []
     private var sawRoot = false
     private var sawHead = false
     private var sawBody = false
@@ -100,11 +145,12 @@ nonisolated struct AO3HTMLDownloadTokenizer {
             skipSpace()
             guard take(Self.doctype) else { throw Failure.invalidDocumentShape }
         }
+        var paramEnd: Int?
         while cursor < limit {
             let start = cursor
             if !consume(60) { // <
                 while cursor < limit, bytes[cursor] != 60 { cursor += 1 }
-                if stack.isEmpty && document || Self.restrictedText.contains(stack.last ?? "") {
+                if stack.isEmpty && document || Self.restrictedText.contains(stack.last?.name ?? "") {
                     guard bytes[start..<cursor].allSatisfy(Self.isSpace) else { throw Failure.invalidMarkup }
                 }
                 try visit(.text(start..<cursor), stack.count)
@@ -112,15 +158,17 @@ nonisolated struct AO3HTMLDownloadTokenizer {
                 try comment()
             } else if consume(47) { // /
                 let name = try endName()
-                while let top = stack.last, top != name, Self.canOmit(top, beforeEnd: name) {
+                // Some legacy object embeds spell the void tag <param></param>.
+                if name == "param", paramEnd == start { continue }
+                while let top = stack.last?.name, top != name, Self.canOmit(top, beforeEnd: name) {
                     try pop(at: start, visit)
                 }
-                guard stack.last == name else { throw Failure.invalidMarkup }
+                guard stack.last?.name == name else { throw Failure.invalidMarkup }
                 try pop(at: cursor, visit)
             } else {
                 let tag = try openingTag()
                 let name = tag.name
-                while let top = stack.last, Self.canOmit(top, beforeStart: name) {
+                while let top = stack.last?.name, Self.canOmit(top, beforeStart: name) {
                     try pop(at: start, visit)
                 }
                 try validateParent(of: name)
@@ -130,8 +178,13 @@ nonisolated struct AO3HTMLDownloadTokenizer {
                 guard stack.count < maximum + (document ? 8 : 0) else {
                     throw Failure.markupTooDeep(depthLimit: maximum)
                 }
-                stack.append(name)
-                try visit(.start(tag, start..<cursor), stack.count)
+                var level = stack.last ?? Level()
+                level.enter(name)
+                stack.append(level)
+                if document || !level.unwrapAnnotation {
+                    try visit(.start(tag, start..<cursor), stack.count)
+                }
+                if name == "param" { paramEnd = cursor }
                 if Self.raw.contains(name) {
                     try consumeRawEnd(name)
                     try pop(at: cursor, visit)
@@ -146,8 +199,10 @@ nonisolated struct AO3HTMLDownloadTokenizer {
 
     private mutating func pop(at end: Int, _ visit: (Event, Int) throws -> Void) throws {
         let depth = stack.count
-        let name = stack.removeLast()
-        try visit(.end(name, end), depth)
+        let level = stack.removeLast()
+        if document || !level.unwrapAnnotation {
+            try visit(.end(level.name, end), depth)
+        }
     }
 
     private static func canOmit(_ top: String, beforeStart name: String) -> Bool {
@@ -173,7 +228,8 @@ nonisolated struct AO3HTMLDownloadTokenizer {
     }
 
     private mutating func validateParent(of name: String) throws {
-        let parent = stack.last
+        let scope = stack.last ?? Level()
+        let parent = stack.last?.name
         switch name {
         case "html":
             guard document, parent == nil, !sawRoot else { throw Failure.invalidDocumentShape }
@@ -222,17 +278,18 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         case "col": parent == "colgroup"
         case "tr": Self.groups.contains(parent ?? "")
         case "td", "th": parent == "tr"
-        case "li": parent == "ol" || parent == "ul"
-        case "dt", "dd": parent == "dl"
+        case "li": scope.item != "li"
+        case "dt", "dd": scope.item != "dt" && scope.item != "dd"
         case "option": parent == "datalist"
-        case "rp", "rt": parent == "ruby"
-        case "a": !stack.contains("a")
-        case "h1", "h2", "h3", "h4", "h5", "h6": !stack.contains(where: Self.headings.contains)
+        case "rp", "rt": !scope.rubyInScope || parent == "ruby"
+        case "a": scope.openLinks == 0
+        case "h1", "h2", "h3", "h4", "h5", "h6":
+            scope.openHeadings == 0 || !Self.headingTags.contains(scope.visibleName)
         default: true
         }
         guard valid else { throw Failure.invalidMarkup }
         // A block cannot implicitly unwind formatting inside a paragraph.
-        if Self.closesParagraph.contains(name), stack.contains("p") { throw Failure.invalidMarkup }
+        if Self.closesParagraph.contains(name), scope.paragraphOpen { throw Failure.invalidMarkup }
     }
 }
 
@@ -330,7 +387,7 @@ nonisolated extension AO3HTMLDownloadTokenizer {
             cursor += 1
             let start = cursor
             while cursor < limit, bytes[cursor] != quote {
-                guard bytes[cursor] != 60, bytes[cursor] != 0 else { throw Failure.invalidMarkup }
+                guard bytes[cursor] != 0 else { throw Failure.invalidMarkup }
                 cursor += 1
             }
             let range = start..<cursor

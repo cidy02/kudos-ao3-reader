@@ -201,13 +201,18 @@ nonisolated enum AO3HTMLDownloadCommit {
         defer { try? handle.close() }
         guard let stagedID = try fileID(staged) else { throw CocoaError(.fileNoSuchFile) }
         let previousID = try fileID(destination)
-        // A failed rollback must survive disposal of the temporary directory.
-        let rollback = parent.appendingPathComponent(".kudos-recovery-\(UUID().uuidString)")
-        if previousID != nil { try manager.copyItem(at: destination, to: rollback) }
+        // Keep the old inode alive too. A competing writer must not look like
+        // the previous file merely because rename released its inode number.
+        let previous = try previousID.map { _ in try FileHandle(forReadingFrom: destination) }
+        defer { try? previous?.close() }
+        // Separate from scratch so failed recovery can report a surviving copy.
+        // A crash must not strand a large hidden sibling in the Works library.
+        let rollback = manager.temporaryDirectory.appendingPathComponent(".kudos-recovery-\(UUID().uuidString)")
         var retainRollback = false
         defer {
             if previousID != nil && !retainRollback { try? manager.removeItem(at: rollback) }
         }
+        if previousID != nil { try manager.copyItem(at: destination, to: rollback) }
 
         do {
             try operations.install(staged, destination, previousID != nil)

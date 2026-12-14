@@ -254,6 +254,8 @@ struct AO3HTMLDownloadCommitTests {
         let expected = try AO3HTMLDownloadSanitizer.sanitize(replacement)
         #expect(installed == expected)
         #expect(installed != previousBytes)
+        // contentsOfDirectory includes hidden files, including recovery copies.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["previous.html"])
     }
 
     private enum Injected: Error, Equatable { case install, verification, recovery }
@@ -345,6 +347,34 @@ struct AO3HTMLDownloadCommitTests {
         }
     }
 
+    @Test func failedReplacementNeverRestoresOverAnotherWritersFile() throws {
+        let dir = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let destination = dir.appendingPathComponent("work.html")
+        let previous = Data("previous copy".utf8)
+        let foreign = Data("another writer".utf8)
+        try previous.write(to: destination)
+        var operations = AO3HTMLDownloadCommit.FileOperations.live
+        operations.verify = { target in
+            try foreign.write(to: target, options: .atomic)
+            throw Injected.verification
+        }
+        do {
+            _ = try AO3HTMLDownloadCommit.commit(
+                rawHTMLData: singleChapterDownload(userstuffInnerHTML: "<p>Candidate</p>"),
+                destinationURL: destination, updatedAt: 2, operations: operations
+            )
+            Issue.record("Expected a recovery conflict")
+        } catch let failure as AO3HTMLDownloadCommit.RecoveryError {
+            defer { try? FileManager.default.removeItem(at: failure.rollbackURL) }
+            #expect(failure.installationError as? Injected == .verification)
+            #expect((failure.recoveryError as? CocoaError)?.code == .fileWriteFileExists)
+            #expect(try Data(contentsOf: failure.rollbackURL) == previous)
+        }
+        #expect(try Data(contentsOf: destination) == foreign)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["work.html"])
+    }
+
     @Test func failedRestoreReportsAnIndependentSurvivingCopy() throws {
         let dir = try makeScratchDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -365,6 +395,7 @@ struct AO3HTMLDownloadCommitTests {
             )
             Issue.record("Expected a recovery error")
         } catch let failure as AO3HTMLDownloadCommit.RecoveryError {
+            defer { try? FileManager.default.removeItem(at: failure.rollbackURL) }
             #expect(failure.installationError as? Injected == .verification)
             #expect(failure.recoveryError as? Injected == .recovery)
             #expect(failure.localizedDescription.contains(failure.rollbackURL.path))

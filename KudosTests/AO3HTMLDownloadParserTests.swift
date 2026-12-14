@@ -363,15 +363,18 @@ struct AO3HTMLDownloadParserTests {
 
     @Test func requiresACompleteHTMLRootAndClosingLandmarks() throws {
         let raw = try rawFixture("ao3_download_one_chapter")
+        typealias Failure = AO3HTMLDownloadSanitizer.SanitizeError
         for close in ["</html", "</html.foo>", "</html/>", "</1>", "", "</html><html></html>"] {
             let changed = raw.replacingOccurrences(of: "</html>", with: close)
-            #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.self) {
+            let expected: Failure = close == "</html><html></html>" ? .invalidDocumentShape : .invalidMarkup
+            #expect(throws: expected) {
                 _ = try AO3HTMLDownloadRegionScanner.scanDocument(Array(changed.utf8))
             }
         }
         for token in ["<html ", "<body>", "</head>", "id=\"preface\"", "id=\"afterword\"", "id=\"chapters\""] {
             let changed = raw.replacingOccurrences(of: token, with: "")
-            #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.self) {
+            let expected: Failure = token == "<html " ? .invalidMarkup : .invalidDocumentShape
+            #expect(throws: expected) {
                 _ = try AO3HTMLDownloadRegionScanner.scanDocument(Array(changed.utf8))
             }
         }

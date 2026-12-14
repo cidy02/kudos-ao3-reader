@@ -243,6 +243,9 @@ nonisolated enum AO3HTMLDownloadSanitizer {
 
     private static func appendEscaped(_ value: String, into output: inout String, attribute: Bool) {
         for scalar in value.unicodeScalars {
+            // Filter after entity decoding, so raw C0 bytes and numeric
+            // references follow the same rule. Keep HTML whitespace.
+            if scalar.value < 32, !AO3HTMLDownloadTokenizer.isSpace(UInt8(scalar.value)) { continue }
             switch scalar {
             case "&":
                 output.append("&amp;")
@@ -380,7 +383,7 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         "applet", "audio", "base", "button", "canvas", "datalist", "embed", "form",
         "frame", "frameset", "head", "iframe", "input", "link", "marquee", "math",
         "meta", "noembed", "noframes", "noscript", "object", "optgroup", "option",
-        "output", "plaintext", "portal", "script", "select", "source", "style", "svg",
+        "output", "param", "plaintext", "portal", "script", "select", "source", "style", "svg",
         "template", "textarea", "title", "track", "video", "xmp"
     ]
 
@@ -488,16 +491,17 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     /// chapter hash. `appendReplacementForImage` is the only writer of the token.
     private static func sanitizeClassList(_ rawValue: String) -> String? {
         var result = ""
-        var start = rawValue.startIndex
-        while start < rawValue.endIndex {
-            let end = rawValue[start...].firstIndex(where: \.isWhitespace) ?? rawValue.endIndex
-            let token = String(rawValue[start..<end])
+        let bytes = rawValue.utf8
+        var start = bytes.startIndex
+        while start < bytes.endIndex {
+            let end = bytes[start...].firstIndex(where: AO3HTMLDownloadTokenizer.isSpace) ?? bytes.endIndex
+            let token = String(decoding: bytes[start..<end], as: UTF8.self)
             if isValidIdentifier(token), token.lowercased() != missingImageClass {
                 if !result.isEmpty { result.append(" ") }
                 result.append(token)
             }
-            if end == rawValue.endIndex { break }
-            start = rawValue.index(after: end)
+            if end == bytes.endIndex { break }
+            start = bytes.index(after: end)
         }
         return result.isEmpty ? nil : result
     }
