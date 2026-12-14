@@ -102,6 +102,36 @@ struct AO3DownloadGuardTests {
         )
     }
 
+    /// Drops the first `<p class="message">…</p>`, the posted-on paragraph.
+    private func withoutPostedOnParagraph(_ body: Data) throws -> Data {
+        let open = Data("<p class=\"message\">".utf8)
+        let close = Data("</p>".utf8)
+        let start = try #require(body.range(of: open))
+        let end = try #require(body.range(of: close, in: start.upperBound..<body.endIndex))
+        var out = Data()
+        out.reserveCapacity(body.count)
+        out.append(body[..<start.lowerBound])
+        out.append(body[end.upperBound...])
+        return out
+    }
+
+    /// Drops the posted-on paragraph's `</p>` and leaves the next one, in the summary.
+    private func deletingPostedOnClose(_ body: Data) throws -> Data {
+        let open = Data("<p class=\"message\">".utf8)
+        let close = Data("</p>".utf8)
+        let start = try #require(body.range(of: open))
+        let end = try #require(body.range(of: close, in: start.upperBound..<body.endIndex))
+        var out = Data()
+        out.reserveCapacity(body.count)
+        out.append(body[..<end.lowerBound])
+        out.append(body[end.upperBound...])
+        return out
+    }
+
+    /// This work's id, so a search that ignores the preface header accepts the file.
+    private static let plantedWorkMessage =
+        "<p class=\"message\"><a href=\"https://archiveofourown.org/works/900000001\">other</a></p>"
+
     private func expectKept(
         _ result: AO3DownloadGuard.Assessment,
         _ failure: AO3DownloadGuard.Failure,
@@ -157,6 +187,32 @@ struct AO3DownloadGuardTests {
         expectKept(result, .host)
     }
 
+    /// `hostFailure`'s `https` check. Every other URL in this suite is https.
+    @Test func plainHTTPIsRejected() throws {
+        let url = "http://archiveofourown.org/downloads/900000001/Sodium_Lamp.html?updated_at=1712016000"
+        expectKept(try assess(body: fixture("ao3_download_one_chapter"), url: url), .host)
+    }
+
+    /// `url.port == nil || url.port == 443`.
+    @Test func nonDefaultPortIsRejected() throws {
+        let url = "https://archiveofourown.org:8443/downloads/900000001/Sodium_Lamp.html?updated_at=1712016000"
+        expectKept(try assess(body: fixture("ao3_download_one_chapter"), url: url), .host)
+    }
+
+    /// The same port check allows 443. Rejecting every port fails this.
+    @Test func explicitHTTPSPortStillPasses() throws {
+        let url = "https://archiveofourown.org:443/downloads/900000001/Sodium_Lamp.html?updated_at=1712016000"
+        let result = try assess(body: fixture("ao3_download_one_chapter"), url: url)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
+    }
+
+    /// `url.user == nil`. Userinfo is not the session host.
+    @Test func userinfoOnTheArchiveHostIsRejected() throws {
+        let url = "https://user@archiveofourown.org/downloads/900000001/Sodium_Lamp.html?updated_at=1712016000"
+        expectKept(try assess(body: fixture("ao3_download_one_chapter"), url: url), .host)
+    }
+
     /// `pathFailure` / `downloadUpdatedAt`. Final URL is the work page, which is
     /// where a refused download redirects (`downloads_controller.rb`).
     @Test func workPagePathIsRejected() throws {
@@ -181,6 +237,26 @@ struct AO3DownloadGuardTests {
     /// The `updated_at` query. Deleting that guard accepts the same path.
     @Test func downloadPathWithoutUpdatedAtIsRejected() throws {
         try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html")
+    }
+
+    /// `!value.isEmpty`. `Int64("")` also fails; `Int64(value) ?? 0` would accept this.
+    @Test func emptyUpdatedAtIsRejected() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html?updated_at=")
+    }
+
+    /// `Int64(value)`. A non-numeric query is not the route's integer.
+    @Test func nonNumericUpdatedAtIsRejected() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html?updated_at=abc")
+    }
+
+    /// The digit check. `Int64("-1")` succeeds.
+    @Test func negativeUpdatedAtIsRejected() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html?updated_at=-1")
+    }
+
+    /// The same digit check. `Int64` accepts a leading `+`.
+    @Test func signedUpdatedAtIsRejected() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp.html?updated_at=+1712016000")
     }
 
     /// `encoded.count == 4`. `url.path` drops this slash and the old split accepts it.
@@ -214,9 +290,43 @@ struct AO3DownloadGuardTests {
         try expectPath("https://archiveofourown.org/downloads/900000001/Sodi%00um_Lamp.html?updated_at=1712016000")
     }
 
-    /// `dot != file.startIndex`. The route's download title is missing.
+    /// `!title.isEmpty`. The route's download title is missing.
     @Test func emptyDownloadTitleIsNotTheDownloadRoute() throws {
         try expectPath("https://archiveofourown.org/downloads/900000001/.html?updated_at=1712016000")
+    }
+
+    /// `encoded[2] == String(workID)` on the raw segment. `%39` decodes to `9`.
+    @Test func percentEncodedWorkIDIsNotTheDownloadRoute() throws {
+        try expectPath("https://archiveofourown.org/downloads/%3900000001/Sodium_Lamp.html?updated_at=1712016000")
+    }
+
+    /// `downloadFileName` requires the raw segment to end in `.html`.
+    /// The decoded name would be `Sodium_Lamp.html`.
+    @Test func percentEncodedDotIsNotTheExtension() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/Sodium_Lamp%2ehtml?updated_at=1712016000")
+    }
+
+    /// The same raw suffix. `%68%74%6d%6c` decodes to `html`.
+    @Test func percentEncodedExtensionIsNotTheDownloadRoute() throws {
+        try expectPath(
+            "https://archiveofourown.org/downloads/900000001/Sodium_Lamp.%68%74%6d%6c?updated_at=1712016000"
+        )
+    }
+
+    /// Decoded titles `.` and `..`. Both raw segments still end in `.html`.
+    @Test func dotDownloadTitlesAreRejected() throws {
+        try expectPath("https://archiveofourown.org/downloads/900000001/..html?updated_at=1712016000")
+        try expectPath("https://archiveofourown.org/downloads/900000001/...html?updated_at=1712016000")
+    }
+
+    /// `body.isEmpty`, before either format arm. Without it, HTML is `.shape`
+    /// and EPUB is `.notEPUB`.
+    @Test func emptyBodyIsRejected() throws {
+        expectKept(try assess(body: Data()), .empty)
+        expectKept(
+            try assess(body: Data(), url: Self.epubURL, mime: "application/epub", format: .epub),
+            .empty
+        )
     }
 
     /// `mediaType` on the HTML arm.
@@ -253,15 +363,68 @@ struct AO3DownloadGuardTests {
         expectKept(try assess(body: body), .shape)
     }
 
-    /// `htmlDownloadMarkersHold`'s `id="preface"` guard.
+    /// `htmlDownloadMarkersHold`'s `<div id="preface">` guard.
     @Test func prefaceIdIsRequired() throws {
         let body = try replacing(fixture("ao3_download_one_chapter"), #"id="preface""#, with: #"id="intro""#)
         expectKept(try assess(body: body), .shape)
     }
 
-    /// `htmlDownloadMarkersHold`'s `id="afterword"` guard.
+    /// The marker is the div tag. `<section id="preface">` still has the id.
+    @Test func prefaceMarkerIsTheDivTag() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "<div id=\"preface\">",
+            with: "<section id=\"preface\">"
+        )
+        expectKept(try assess(body: body), .shape)
+    }
+
+    /// `htmlDownloadMarkersHold`'s `<div id="afterword">` guard.
     @Test func afterwordIdIsRequired() throws {
         let body = try replacing(fixture("ao3_download_one_chapter"), #"id="afterword""#, with: #"id="closing""#)
+        expectKept(try assess(body: body), .shape)
+    }
+
+    /// The marker is the div tag. `<section id="afterword">` still has the id.
+    @Test func afterwordMarkerIsTheDivTag() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "<div id=\"afterword\">",
+            with: "<section id=\"afterword\">"
+        )
+        expectKept(try assess(body: body), .shape)
+    }
+
+    /// `preface.upperBound < afterword.lowerBound`. The header is unchanged, so
+    /// dropping the order check accepts the file.
+    @Test func afterwordBeforePrefaceIsRejected() throws {
+        let original = try fixture("ao3_download_one_chapter")
+        let open = Data("<div id=\"afterword\">".utf8)
+        let close = Data("</div>".utf8)
+        let start = try #require(original.range(of: open))
+        let end = try #require(original.range(of: close, in: start.upperBound..<original.endIndex))
+        let block = original[start.lowerBound..<end.upperBound]
+        var removed = Data()
+        removed.append(original[..<start.lowerBound])
+        removed.append(original[end.upperBound...])
+        let preface = Data("<div id=\"preface\">".utf8)
+        let at = try #require(removed.range(of: preface))
+        var moved = Data()
+        moved.append(removed[..<at.lowerBound])
+        moved.append(block)
+        moved.append(Data("\n\n".utf8))
+        moved.append(removed[at.lowerBound...])
+        expectKept(try assess(body: moved), .shape)
+    }
+
+    /// `htmlDownloadMarkersHold`'s `id="chapters"` guard. The preface header is
+    /// intact, so deleting that guard accepts the file.
+    @Test func chapterMessageWithoutChaptersIDIsRejected() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "<div id=\"chapters\" class=\"userstuff\">",
+            with: "<div id=\"sections\" class=\"userstuff\">\(Self.plantedWorkMessage)"
+        )
         expectKept(try assess(body: body), .shape)
     }
 
@@ -374,6 +537,78 @@ struct AO3DownloadGuardTests {
             with: "<div id=\"chapters\" class=\"userstuff\"><p class=\"message\"><a href=\"https://archiveofourown.org/works/900000001\">other</a></p>"
         )
         expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// The header span. The planted paragraph is this work's id, in the summary,
+    /// and the posted-on paragraph is gone. A search from byte 0 accepts the file.
+    @Test func summaryMessageDoesNotSupplyTheWorkID() throws {
+        let stripped = try withoutPostedOnParagraph(fixture("ao3_download_one_chapter"))
+        let body = try replacing(
+            stripped,
+            "<blockquote class=\"userstuff\"><p>A lamp stays lit after the town goes dark.</p></blockquote>",
+            with: "<blockquote class=\"userstuff\">\(Self.plantedWorkMessage)</blockquote>"
+        )
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// The same span. The planted paragraph sits before `<div id="preface">`.
+    @Test func messageBeforePrefaceDoesNotSupplyTheWorkID() throws {
+        let stripped = try withoutPostedOnParagraph(fixture("ao3_download_one_chapter"))
+        let body = try replacing(
+            stripped,
+            "<div id=\"preface\">",
+            with: "\(Self.plantedWorkMessage)\n<div id=\"preface\">"
+        )
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// The posted-on `</p>` has to fall inside the header. The next `</p>` is the
+    /// summary's, and the open paragraph still holds this work's link.
+    @Test func postedOnParagraphMustCloseBeforeTheMetaDiv() throws {
+        let body = try deletingPostedOnClose(fixture("ao3_download_one_chapter"))
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// `workID(inHref:)` requires https on the archive host.
+    @Test func prefaceWorkLinkOnAForeignHostIsRejected() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "href=\"https://archiveofourown.org/works/900000001\"",
+            with: "href=\"https://evil.example/works/900000001\""
+        )
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// The path is exactly `/works/<id>`. A user path only contains that suffix.
+    @Test func prefaceWorkLinkUnderAUserPathIsRejected() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "href=\"https://archiveofourown.org/works/900000001\"",
+            with: "href=\"https://archiveofourown.org/users/x/works/900000001\""
+        )
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// `String(value) == id`. `0900000001` is that integer with a leading zero.
+    @Test func prefaceWorkLinkWithALeadingZeroIsRejected() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "href=\"https://archiveofourown.org/works/900000001\"",
+            with: "href=\"https://archiveofourown.org/works/0900000001\""
+        )
+        expectKept(try assess(body: body), .prefaceMismatch)
+    }
+
+    /// `firstWorkID` reads `<a href="`, not `href="` bytes inside the title.
+    @Test func hrefBytesInTheTitleDoNotSupplyTheWorkID() throws {
+        let body = try replacing(
+            fixture("ao3_download_one_chapter"),
+            "<b>Sodium Lamp</b>",
+            with: "<b>href=\"https://archiveofourown.org/works/900000003\"</b>"
+        )
+        let result = try assess(body: body)
+        #expect(result.accepted)
+        #expect(result.downloadUpdatedAt == Self.updatedAt)
     }
 
     // MARK: - Size
