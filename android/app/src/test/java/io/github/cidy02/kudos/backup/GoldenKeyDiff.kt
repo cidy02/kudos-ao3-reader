@@ -13,15 +13,15 @@ import kotlinx.serialization.json.doubleOrNull
  * Android wrote after restoring it. Only iOS's keys are walked, so Android-only keys
  * (`exportedBy`, `collectionIDs`, `readiumLocator*`) are not reported.
  *
- * Records are matched by id (fonts by file name, the Saved for Later queue by its kind), never by
- * position. The result maps a path such as `works[].summary` to how it differs:
+ * Records are matched by id (fonts by file name, the Saved for Later queue by its kind, though
+ * Android keeps iOS's id for it too), never by position. The result maps a path such as
+ * `works[].summary` to how it differs:
  * - `dropped`: the key (or for `list[<id>]`, the whole record) is not in Android's manifest.
  * - `changed`: a different JSON value.
  * - `number spelling`: the same number written differently (`33` and `33.0`). Both decoders read
  *   either, but the bytes differ.
  * - `uuid case`: the same UUID in another letter case. `_v8-builder.json` records that both
  *   platforms read either case.
- * - `system queue id`: the Saved for Later queue's id, which each device keeps as its own.
  * Not compared, because the receiving device sets them by rule on both platforms:
  * `exportedAt` and every `permanentDeletionScheduledAt` (a restored deletion starts its countdown
  * on the receiving device; iOS `archivedDeletionState`).
@@ -37,7 +37,6 @@ internal object GoldenKeyDiff {
         fun note(path: String, kind: String) {
             diffs.getOrPut(path) { sortedSetOf() } += kind
         }
-        val systemQueues = systemQueueId(ios) to systemQueueId(android)
         ios.forEach { (key, value) ->
             if (key in NOT_COMPARED_TOP_LEVEL) return@forEach
             val theirs = android[key]
@@ -46,9 +45,9 @@ internal object GoldenKeyDiff {
                 return@forEach
             }
             if (value is JsonArray && value.all { it is JsonObject } && theirs is JsonArray) {
-                compareRecords(key, value, theirs, systemQueues, ::note)
+                compareRecords(key, value, theirs, ::note)
             } else {
-                compareValue(key, value, theirs, systemQueues, ::note)
+                compareValue(key, value, theirs, ::note)
             }
         }
         return diffs.mapValuesTo(sortedMapOf<String, String>()) { it.value.joinToString(" + ") }
@@ -58,7 +57,6 @@ internal object GoldenKeyDiff {
         list: String,
         ios: JsonArray,
         android: JsonArray,
-        systemQueues: Pair<String?, String?>,
         note: (String, String) -> Unit
     ) {
         val theirs = android.map { it as JsonObject }.associateBy { recordKey(list, it) }
@@ -77,7 +75,7 @@ internal object GoldenKeyDiff {
                 if (other == null) {
                     note(path, "dropped")
                 } else {
-                    compareValue(path, value, other, systemQueues, note)
+                    compareValue(path, value, other, note)
                 }
             }
         }
@@ -94,16 +92,15 @@ internal object GoldenKeyDiff {
         path: String,
         ios: JsonElement,
         android: JsonElement,
-        systemQueues: Pair<String?, String?>,
         note: (String, String) -> Unit
     ) {
         if (ios == android) return
         when {
             ios is JsonObject && android is JsonObject -> ios.forEach { (key, value) ->
                 val other = android[key]
-                if (other == null) note("$path.$key", "dropped") else compareValue("$path.$key", value, other, systemQueues, note)
+                if (other == null) note("$path.$key", "dropped") else compareValue("$path.$key", value, other, note)
             }
-            ios is JsonPrimitive && android is JsonPrimitive -> note(path, primitiveDifference(path, ios, android, systemQueues))
+            ios is JsonPrimitive && android is JsonPrimitive -> note(path, primitiveDifference(ios, android))
             ios is JsonArray && android is JsonArray && ios.size == android.size &&
                 ios.zip(android).all { (a, b) -> a == b || (a is JsonPrimitive && b is JsonPrimitive && sameUuids(a, b)) } ->
                 note(path, "uuid case")
@@ -111,29 +108,13 @@ internal object GoldenKeyDiff {
         }
     }
 
-    private fun primitiveDifference(
-        path: String,
-        ios: JsonPrimitive,
-        android: JsonPrimitive,
-        systemQueues: Pair<String?, String?>
-    ): String {
+    private fun primitiveDifference(ios: JsonPrimitive, android: JsonPrimitive): String {
         if (!ios.isString && !android.isString) {
             val a = ios.doubleOrNull
             val b = android.doubleOrNull
             if (a != null && b != null && a == b) return "number spelling"
         }
-        if (ios.isString && android.isString) {
-            val a = ios.content
-            val b = android.content
-            val isQueueField = path.endsWith(".queueID") || path == "readingQueues[].id"
-            if (isQueueField && systemQueues.first != null &&
-                BackupPaths.normalizeIdForComparison(a) == systemQueues.first &&
-                BackupPaths.normalizeIdForComparison(b) == systemQueues.second
-            ) {
-                return "system queue id"
-            }
-            if (sameUuids(ios, android)) return "uuid case"
-        }
+        if (sameUuids(ios, android)) return "uuid case"
         return "changed"
     }
 
@@ -146,11 +127,6 @@ internal object GoldenKeyDiff {
             UUID.matches(x) && UUID.matches(y) && x.lowercase(Locale.ROOT) == y.lowercase(Locale.ROOT)
         }
     }
-
-    private fun systemQueueId(manifest: JsonObject): String? =
-        (manifest["readingQueues"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-            ?.firstOrNull { it.string("kindRaw") == SAVED_FOR_LATER }
-            ?.string("id")?.let(BackupPaths::normalizeIdForComparison)
 
     private fun JsonObject.string(key: String): String? =
         (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull

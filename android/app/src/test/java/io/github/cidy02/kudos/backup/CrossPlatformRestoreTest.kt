@@ -332,7 +332,20 @@ class CrossPlatformRestoreTest {
          * they differ. `[]` stands for every record of a list. See
          * docs/android/parity-reviews/DATA-9.md for what each means and which package fixes it.
          */
-        val GOLDEN_KEY_DIFFS: Map<String, String> = sortedMapOf<String, String>()
+        val GOLDEN_KEY_DIFFS: Map<String, String> = sortedMapOf(
+            // Android writes every UUID lowercase; iOS writes uppercase. Both read either case.
+            "annotations[].id" to "uuid case",
+            "bookmarks[].id" to "uuid case",
+            "collections[].id" to "uuid case",
+            "readingQueues[].id" to "uuid case",
+            "tombstones[].id" to "uuid case",
+            "tombstones[].recordID" to "uuid case",
+            // A whole-number Double: iOS writes `33`, kotlinx.serialization writes `33.0`.
+            "annotations[].progression" to "number spelling",
+            "readingSessions[].durationSeconds" to "number spelling",
+            "settings.readerMargin" to "number spelling",
+            "works[].lastScrollFraction" to "number spelling"
+        )
     }
 
     private class Harness : AutoCloseable {

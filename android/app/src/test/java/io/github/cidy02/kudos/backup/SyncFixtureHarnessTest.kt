@@ -126,9 +126,17 @@ class SyncFixtureHarnessTest {
             val gap = KNOWN_GAPS[case.key]
             val stale = STALE_ANDROID_COLUMNS[case.key]
             val verdict = when {
-                gap != null && androidMismatches.isEmpty() && iosMismatches.isNotEmpty() -> "known gap (${gap.tag})"
-                gap != null && iosMismatches.isEmpty() -> "FAIL: now matches iOS; take it out of KNOWN_GAPS"
-                gap != null -> "FAIL: listed gap, but Android matches neither column"
+                gap != null -> {
+                    // The gap is closed once Android matches the column the gap differs from.
+                    val current = gap.currentAndroid?.let { BackupJson.parseToJsonElement(it).jsonObject }
+                    val currentMismatches = if (current == null) androidMismatches else outcome.mismatches(current)
+                    val closed = if (current == null) iosMismatches.isEmpty() else androidMismatches.isEmpty()
+                    when {
+                        closed -> "FAIL: the gap is closed; take it out of KNOWN_GAPS (and update the fixture if needed)"
+                        currentMismatches.isEmpty() -> "known gap (${gap.tag}): ${gap.rule}"
+                        else -> "FAIL: listed gap, but Android no longer behaves as recorded: $currentMismatches"
+                    }
+                }
                 stale != null && iosMismatches.isEmpty() && androidMismatches.isNotEmpty() ->
                     "parity; expected.android is stale ($stale)"
                 stale != null && iosMismatches.isEmpty() -> "FAIL: expected.android now matches; take it out of STALE_ANDROID_COLUMNS"
@@ -496,7 +504,13 @@ class SyncFixtureHarnessTest {
         SyncFixtureBuilder.fixtureDirectory().listFiles { file -> file.name.endsWith(".json") && !file.name.startsWith("_") }
             .orEmpty().sortedBy { it.name }.map { it to SyncFixtureBuilder.readJson(it) }
 
-    private data class Gap(val tag: String, val rule: String)
+    /**
+     * [currentAndroid] is for a case whose `expected.android` is itself wrong about Android: it
+     * holds what Android does today (in the column's own shape), and the gap is closed once
+     * Android matches `expected.android`. Without it, today's behaviour is `expected.android`
+     * and the gap is closed once Android matches `expected.ios`.
+     */
+    private data class Gap(val tag: String, val rule: String, val currentAndroid: String? = null)
 
     private companion object {
         val ROUTES = setOf("merge", "reconcile", "replace", "folderImport")
@@ -520,6 +534,11 @@ class SyncFixtureHarnessTest {
             "b3/whitespace-only locator" to Gap(
                 "iOS (X-10, DEC-21: blank anchors never dedupe; Android is the decided behaviour)",
                 "X-10: iOS dedupes two bookmarks with a whitespace-only locator"
+            ),
+            "c1/same, receiver's copy is preserved" to Gap(
+                "DATA-7 (X-2f)",
+                "X-2f: the preserved d2 bytes stay, but Android copies the archive's epubDigest (d1) onto the record",
+                currentAndroid = """{"works":[{"key":"W-A","epub":"d2","installedDigest":"d2","recordDigest":"d1"}]}"""
             ),
             "b3/Replace, annotations key present and []" to Gap(
                 "DATA-7 (X-5 present-empty Replace; not yet in DATA-7's scope list)",
