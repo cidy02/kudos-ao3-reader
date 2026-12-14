@@ -331,12 +331,14 @@ private fun CreditRow(credit: OpenSourceCredit) {
         Text(credit.name, color = tokens.primaryInk, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Text(credit.license, color = tokens.secondaryInk, fontSize = 13.sp)
         Text(credit.detail, color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 17.sp)
-        Text(
-            text = credit.url.removePrefix("https://"),
-            modifier = Modifier.clickable(role = Role.Button) { openUrl(context, credit.url) },
-            color = tokens.accentInk,
-            fontSize = 13.sp
-        )
+        credit.url?.let { url ->
+            Text(
+                text = url.removePrefix("https://"),
+                modifier = Modifier.clickable(role = Role.Button) { openUrl(context, url) },
+                color = tokens.accentInk,
+                fontSize = 13.sp
+            )
+        }
     }
 }
 
@@ -373,31 +375,6 @@ internal fun loadAboutDocument(context: Context, document: AboutDocument): Strin
     runCatching {
         context.resources.openRawResource(document.resource).bufferedReader(Charsets.UTF_8).use { it.readText() }
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: AboutBoardCopy.MISSING_DOCUMENT
-
-/**
- * Splits a document at its blank lines. Each paragraph ends with a newline, which draws the one
- * blank line that separated it from the next; a run of blank lines reads as one.
- */
-internal fun aboutDocumentParagraphs(text: String): List<String> {
-    val paragraphs = mutableListOf<String>()
-    val current = StringBuilder()
-    fun close() {
-        if (current.isNotEmpty()) {
-            paragraphs += current.toString() + "\n"
-            current.setLength(0)
-        }
-    }
-    text.replace("\r\n", "\n").split('\n').forEach { line ->
-        if (line.isBlank()) {
-            close()
-        } else {
-            if (current.isNotEmpty()) current.append('\n')
-            current.append(line)
-        }
-    }
-    close()
-    return paragraphs
-}
 
 private fun openUrl(context: Context, url: String) {
     runCatching {

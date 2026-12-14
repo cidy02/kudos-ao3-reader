@@ -38,6 +38,11 @@ internal object AboutBoardCopy {
             "https://github.com/readium/kotlin-toolkit"
         ),
         OpenSourceCredit(
+            "Reader fonts bundled with Readium", "SIL Open Font License 1.1",
+            "AccessibleDfA, iA Writer Duospace and OpenDyslexic, offered by the reader.",
+            "https://github.com/readium/readium-css"
+        ),
+        OpenSourceCredit(
             "Jsoup", "MIT",
             "Reads AO3 pages so Kudos can show works.",
             "https://github.com/jhy/jsoup"
@@ -49,7 +54,7 @@ internal object AboutBoardCopy {
         ),
         OpenSourceCredit(
             "Okio", "Apache-2.0",
-            "Reads and writes data for OkHttp and Coil.",
+            "Reads and writes data for OkHttp, Coil and DataStore.",
             "https://github.com/square/okio"
         ),
         OpenSourceCredit(
@@ -83,13 +88,18 @@ internal object AboutBoardCopy {
             "https://developer.android.com/jetpack/androidx/releases/datastore"
         ),
         OpenSourceCredit(
+            "Protocol Buffers", "BSD-3-Clause",
+            "The storage format DataStore uses for settings.",
+            "https://github.com/protocolbuffers/protobuf"
+        ),
+        OpenSourceCredit(
             "AndroidX WorkManager", "Apache-2.0",
             "Runs downloads and checks in the background.",
             "https://developer.android.com/jetpack/androidx/releases/work"
         ),
         OpenSourceCredit(
             "Other AndroidX libraries", "Apache-2.0",
-            "Activity, Biometric, Security, DocumentFile, Fragment, Lifecycle and Navigation.",
+            "Biometric, Security, DocumentFile, Fragment, Lifecycle, Navigation and the libraries they use.",
             "https://developer.android.com/jetpack/androidx"
         ),
         OpenSourceCredit(
@@ -103,9 +113,14 @@ internal object AboutBoardCopy {
             "https://github.com/zxing/zxing"
         ),
         OpenSourceCredit(
-            "Apache Commons Compress", "Apache-2.0",
-            "Unpacks downloaded voice packs.",
-            "https://commons.apache.org/proper/commons-compress/"
+            "Apache Commons Compress, IO, Codec and Lang", "Apache-2.0",
+            "Unpacks the downloaded voice pack.",
+            "https://commons.apache.org"
+        ),
+        OpenSourceCredit(
+            "Other supporting libraries", "Apache-2.0",
+            "Gson, Guava, Timber and other small libraries the parts above use. Third-Party Notices lists each.",
+            null
         ),
         OpenSourceCredit(
             "sherpa-onnx", "Apache-2.0",
@@ -159,5 +174,31 @@ internal data class OpenSourceCredit(
     val name: String,
     val license: String,
     val detail: String,
-    val url: String
+    /** Null for a group of libraries with no one home page. */
+    val url: String?
 )
+
+/**
+ * Splits a document at its blank lines. Each paragraph ends with a newline, which draws the one
+ * blank line that separated it from the next; a run of blank lines reads as one.
+ */
+internal fun aboutDocumentParagraphs(text: String): List<String> {
+    val paragraphs = mutableListOf<String>()
+    val current = StringBuilder()
+    fun close() {
+        if (current.isNotEmpty()) {
+            paragraphs += current.toString() + "\n"
+            current.setLength(0)
+        }
+    }
+    text.replace("\r\n", "\n").split('\n').forEach { line ->
+        if (line.isBlank()) {
+            close()
+        } else {
+            if (current.isNotEmpty()) current.append('\n')
+            current.append(line)
+        }
+    }
+    close()
+    return paragraphs
+}
