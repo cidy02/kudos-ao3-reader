@@ -220,4 +220,34 @@ struct AO3HTMLDownloadParserTests {
         let decoded = try AO3HTMLDownloadParser.decodeChapterIndex(json)
         #expect(decoded == entries)
     }
+
+    @Test func parserRejectsAHundredSelfClosingDivsBeforeBuildingTheDOM() throws {
+        let divs = String(repeating: "<div/>", count: 100)
+        let raw = """
+        <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+        <html xmlns="http://www.w3.org/1999/xhtml">
+        <head><title>Deep - Author - Fandom</title></head>
+        <body>
+        <div id="preface"><h2 class="toc-heading">Preface</h2><p class="message">Preface.</p></div>
+        <div id="chapters" class="userstuff">
+          <h2 class="toc-heading">Deep</h2>
+          <div class="userstuff">\(divs)</div>
+        </div>
+        <div id="afterword"><h2 class="toc-heading">Afterword</h2><p class="message">After.</p></div>
+        </body>
+        </html>
+        """
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(
+            depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
+        )) {
+            _ = try AO3HTMLDownloadParser.chapters(in: raw)
+        }
+    }
+
+    @Test func manyUnterminatedOpeningTagsFailAsInvalidDocumentShape() throws {
+        let raw = String(repeating: "<a ", count: 100_000)
+        #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidDocumentShape) {
+            _ = try AO3HTMLDownloadParser.chapters(in: raw)
+        }
+    }
 }

@@ -221,4 +221,40 @@ struct AO3HTMLDownloadCommitTests {
         #expect(outcome == .rejected(.noReadableChapters, preservedUpdatedAt: 1_712_016_000))
         #expect(try Data(contentsOf: destination) == previousBytes)
     }
+
+    @Test func replacingDestinationNamedPreviousHTMLInstallsTheNewBytes() throws {
+        let dir = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let destination = dir.appendingPathComponent("previous.html")
+        let initial = try AO3HTMLDownloadCommit.commit(
+            rawHTMLData: try rawFixtureData("ao3_download_one_chapter"),
+            destinationURL: destination,
+            updatedAt: 1_712_016_000,
+            previousUpdatedAt: 0
+        )
+        guard case .committed = initial else {
+            Issue.record("Expected the first commit to create previous.html")
+            return
+        }
+        let previousBytes = try Data(contentsOf: destination)
+
+        let replacement = singleChapterDownload(
+            userstuffInnerHTML: "<p>Replacement prose for the file named previous.html.</p>"
+        )
+        let outcome = try AO3HTMLDownloadCommit.commit(
+            rawHTMLData: replacement,
+            destinationURL: destination,
+            updatedAt: 1_730_000_000,
+            previousUpdatedAt: 1_712_016_000
+        )
+        guard case .committed = outcome else {
+            Issue.record("Expected replacing previous.html to commit")
+            return
+        }
+        let installed = try Data(contentsOf: destination)
+        let expected = try AO3HTMLDownloadSanitizer.sanitize(replacement)
+        #expect(installed == expected)
+        #expect(installed != previousBytes)
+    }
 }

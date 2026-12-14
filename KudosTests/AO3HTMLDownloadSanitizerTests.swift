@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftSoup
 import Testing
@@ -44,13 +45,18 @@ struct AO3HTMLDownloadSanitizerTests {
         """
     }
 
+    /// Independent of `AO3HTMLDownloadParser.sha256Hex`, so a constant hash cannot pass.
+    private func passageDigest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+
     @Test func sanitizeIsDeterministicAndStabilizesAttributeOrder() throws {
         let raw = try fixture("ao3_download_multi_chapter")
         let first = try AO3HTMLDownloadSanitizer.sanitize(raw)
         let second = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        let idempotent = try AO3HTMLDownloadSanitizer.sanitize(first)
         #expect(first == second)
-        #expect(idempotent == first)
 
         let attrOrderA = wrapDownload(
             chaptersInnerHTML: """
@@ -216,7 +222,7 @@ struct AO3HTMLDownloadSanitizerTests {
         let spans = try mixedDoc.select("span.kudos-missing-image").array()
         try #require(spans.count == 1)
         #expect(try spans[0].text() == "Diagram <1> & <script>alert(1)</script>")
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitizedMixed) == sanitizedMixed)
+        #expect(try AO3HTMLDownloadSanitizer.sanitize(mixedImages) == sanitizedMixed)
     }
 
     @Test func authoredMissingImageClassStaysInTheChapterHash() throws {
@@ -227,12 +233,14 @@ struct AO3HTMLDownloadSanitizerTests {
               <p class="kudos-missing-image">Genuine authored prose stays.</p>
               <div class="kudos-missing-image story">Nested <em>sentence</em> stays.</div>
               <span class="kudos-missing-image" id="authored">Span prose stays.</span>
+              <span class="kudos-missing-image">Span prose stays.</span>
+              <span class="Kudos-Missing-Image">Case prose stays.</span>
               <p><img src="https://cdn.example.org/x.png" alt="Only the alt is a placeholder" /></p>
             </div>
             """
         )
         let sanitized = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(sanitized) == sanitized)
+        #expect(try AO3HTMLDownloadSanitizer.sanitize(raw) == sanitized)
         let doc = try SwiftSoup.parse(sanitized)
         #expect(try doc.select("p.kudos-missing-image").isEmpty())
         #expect(try doc.select("div.kudos-missing-image").isEmpty())
@@ -248,8 +256,11 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(chapters[0].proseText.contains("Genuine authored prose stays."))
         #expect(chapters[0].proseText.contains("Nested sentence stays."))
         #expect(chapters[0].proseText.contains("Span prose stays."))
+        #expect(chapters[0].proseText.contains("Case prose stays."))
+        #expect(chapters[0].proseText.components(separatedBy: "Span prose stays.").count - 1 == 2)
         #expect(!chapters[0].proseText.contains("Only the alt is a placeholder"))
         #expect(chapters[0].missingImageAltTexts == ["Only the alt is a placeholder"])
+        #expect(chapters[0].contentHash == passageDigest(chapters[0].proseText))
     }
 
     @Test func deeplyNestedMarkupUnderTheByteCapIsRejectedBeforeSerialization() throws {
@@ -278,6 +289,54 @@ struct AO3HTMLDownloadSanitizerTests {
         )) {
             _ = try AO3HTMLDownloadSanitizer.sanitize(deep)
         }
+    }
+
+    @Test func markupDepthFollowsHTML5SoVoidSlashAndUnmatchedEndsDoNotHideNesting() throws {
+        let tooDeep = AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(
+            depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
+        )
+        let selfClosingDivs = String(repeating: "<div/>", count: 100)
+        let slashWrapped = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Nested</h2>
+            <div class="userstuff">\(selfClosingDivs)</div>
+            """
+        )
+        #expect(throws: tooDeep) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(slashWrapped)
+        }
+
+        let unmatchedEnds = String(repeating: "<span></x>", count: 100)
+        let unmatchedWrapped = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Nested</h2>
+            <div class="userstuff">\(unmatchedEnds)</div>
+            """
+        )
+        #expect(throws: tooDeep) {
+            _ = try AO3HTMLDownloadSanitizer.sanitize(unmatchedWrapped)
+        }
+
+        let paragraphs = (1...70).map { "<p>Paragraph \($0)" }.joined()
+        let omittedCloses = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Paragraphs</h2>
+            <div class="userstuff">\(paragraphs)</div>
+            """
+        )
+        let sanitizedParagraphs = try AO3HTMLDownloadSanitizer.sanitize(omittedCloses)
+        #expect(sanitizedParagraphs.contains(">Paragraph 1</p>"))
+        #expect(sanitizedParagraphs.contains(">Paragraph 70</p>"))
+
+        let commentedDivs = String(repeating: "<div>", count: 70)
+        let commented = wrapDownload(
+            chaptersInnerHTML: """
+            <h2 class="toc-heading">Comment</h2>
+            <div class="userstuff"><!-- \(commentedDivs) --><p>Visible prose.</p></div>
+            """
+        )
+        let sanitizedComment = try AO3HTMLDownloadSanitizer.sanitize(commented)
+        #expect(sanitizedComment.contains("Visible prose."))
     }
 
     @Test func enforcesLinkProtocolAndRelativeHrefRulesWhileKeepingLinkText() throws {

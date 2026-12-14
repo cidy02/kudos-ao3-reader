@@ -138,7 +138,7 @@ nonisolated enum AO3HTMLDownloadParser {
         guard let fragment = String(bytes: bytes[range], encoding: .utf8) else {
             throw AO3HTMLDownloadSanitizer.SanitizeError.invalidUTF8
         }
-        let doc = try SwiftSoup.parseBodyFragment(fragment)
+        let doc = try parseRegionFragment(fragment)
         guard let metaGroup = doc.body()?.children().first() else {
             return "Chapter \(position)"
         }
@@ -158,7 +158,7 @@ nonisolated enum AO3HTMLDownloadParser {
         guard let fragment = String(bytes: bytes[range], encoding: .utf8) else {
             throw AO3HTMLDownloadSanitizer.SanitizeError.invalidUTF8
         }
-        let doc = try SwiftSoup.parseBodyFragment(fragment)
+        let doc = try parseRegionFragment(fragment)
         let heading = doc.body()?.children().first()
         let text = ((try? heading?.text()) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -177,7 +177,7 @@ nonisolated enum AO3HTMLDownloadParser {
         guard let fragment = String(bytes: bytes[range], encoding: .utf8) else {
             throw AO3HTMLDownloadSanitizer.SanitizeError.invalidUTF8
         }
-        let doc = try SwiftSoup.parseBodyFragment(fragment)
+        let doc = try parseRegionFragment(fragment)
         guard let userstuff = doc.body()?.children().first() else {
             return BodyExtraction(proseText: "", missingImageAltTexts: [])
         }
@@ -206,6 +206,16 @@ nonisolated enum AO3HTMLDownloadParser {
 
         let proseText = (try userstuff.text()).trimmingCharacters(in: .whitespacesAndNewlines)
         return BodyExtraction(proseText: proseText, missingImageAltTexts: altTexts)
+    }
+
+    /// Same depth cap as the sanitiser, before SwiftSoup builds the region DOM.
+    private static func parseRegionFragment(_ fragment: String) throws -> Document {
+        guard !AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(fragment) else {
+            throw AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(
+                depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
+            )
+        }
+        return try SwiftSoup.parseBodyFragment(fragment)
     }
 }
 
@@ -287,11 +297,15 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
                 index = closeEnd
                 continue
             }
-            if let openTag = parseOpeningTag(in: bytes, from: index) {
+            switch parseOpeningTag(in: bytes, from: index) {
+            case let .tag(openTag):
                 index = try handleOpeningTag(openTag, in: bytes, tagStart: index, state: &state)
-                continue
+            case .notATag:
+                index += 1
+            case .unterminated:
+                // No '>' remains, so no closing landmark can follow.
+                index = count
             }
-            index += 1
         }
 
         guard state.activeLandmark == nil,
@@ -589,9 +603,15 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
         return count
     }
 
-    fileprivate static func parseOpeningTag(in bytes: [UInt8], from start: Int) -> ParsedOpenTag? {
+    fileprivate enum OpeningTagScan {
+        case tag(ParsedOpenTag)
+        case notATag
+        case unterminated
+    }
+
+    fileprivate static func parseOpeningTag(in bytes: [UInt8], from start: Int) -> OpeningTagScan {
         let count = bytes.count
-        guard start + 1 < count, isASCIIAlpha(bytes[start + 1]) else { return nil }
+        guard start + 1 < count, isASCIIAlpha(bytes[start + 1]) else { return .notATag }
 
         var cursor = start + 1
         while cursor < count, isTagNameByte(bytes[cursor]) {
@@ -609,14 +629,14 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
             cursor = skipWhitespace(in: bytes, from: cursor)
             guard cursor < count else { break }
             if bytes[cursor] == 0x3E {
-                return ParsedOpenTag(
+                return .tag(ParsedOpenTag(
                     tag: tagName,
                     id: idValue,
                     classes: classTokens,
                     lang: langValue ?? xmlLangValue,
                     isSelfClosing: lastNonSpaceBeforeClose == 0x2F,
                     endOffset: cursor + 1
-                )
+                ))
             }
             if bytes[cursor] == 0x2F {
                 lastNonSpaceBeforeClose = 0x2F
@@ -637,7 +657,7 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
             default: break
             }
         }
-        return nil
+        return .unterminated
     }
 
     private static func readNextAttribute(in bytes: [UInt8], from start: Int) -> AttributeStep {

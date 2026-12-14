@@ -109,7 +109,9 @@ nonisolated enum AO3HTMLDownloadCommit {
         var mutableReplacementDirectory = replacementDirectory
         try? mutableReplacementDirectory.setResourceValues(scratchValues)
 
-        let stagedURL = replacementDirectory.appendingPathComponent(destinationURL.lastPathComponent)
+        // Scratch names stay distinct from each other. Reusing the destination's
+        // filename made both paths `previous.html` when that was the file on disk.
+        let stagedURL = replacementDirectory.appendingPathComponent("staged.html")
         try data.write(to: stagedURL, options: .withoutOverwriting)
 
         var durableValues = URLResourceValues()

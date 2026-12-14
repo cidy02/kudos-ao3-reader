@@ -262,26 +262,32 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         }
     }
 
-    /// True when the slice's open tags nest deeper than `maxMarkupDepth`.
+    /// True when HTML5 open-element depth exceeds `maxMarkupDepth`.
     /// Runs on the bytes, before `parseBodyFragment`, so the DOM and the
     /// serializer are never built for that input.
-    private static func markupNestingExceedsLimit(_ html: String) -> Bool {
+    ///
+    /// Comments run to `-->`, CDATA to `]]>`, and `script` / `style` to their
+    /// end tag, so tags inside them do not count. Only void tags are leaves:
+    /// HTML5 ignores the slash on `<div/>`. An end tag pops a matching open
+    /// element and what that end tag implicitly closes. `p`, `li`, `dt`, `dd`,
+    /// `tr`, `td`, and `th` auto-close the way the HTML parser does, so a
+    /// chapter that omits `</p>` stays shallow.
+    static func markupNestingExceedsLimit(_ html: String) -> Bool {
         let bytes = Array(html.utf8)
         let count = bytes.count
-        var depth = 0
+        var stack: [String] = []
         var index = 0
         while index < count {
             guard bytes[index] == 0x3C, index + 1 < count else {
                 index += 1
                 continue
             }
-            let marker = bytes[index + 1]
-            if marker == 0x21 || marker == 0x3F {
-                index += 2
+            if let skipped = skipNonTagMarkup(bytes, from: index) {
+                index = skipped
                 continue
             }
-            let closing = marker == 0x2F
-            var nameStart = index + (closing ? 2 : 1)
+            let closing = bytes[index + 1] == 0x2F
+            let nameStart = index + (closing ? 2 : 1)
             guard nameStart < count, isASCIIAlpha(bytes[nameStart]) else {
                 index += 1
                 continue
@@ -290,32 +296,21 @@ nonisolated enum AO3HTMLDownloadSanitizer {
             while nameEnd < count, isTagNameByte(bytes[nameEnd]) {
                 nameEnd += 1
             }
-            let rawName = String(bytes: bytes[nameStart..<nameEnd], encoding: .utf8) ?? ""
-            let name = rawName.lowercased()
-            var cursor = nameEnd
-            var quote: UInt8 = 0
-            var lastNonSpace: UInt8 = 0
-            while cursor < count {
-                let byte = bytes[cursor]
-                if quote != 0 {
-                    if byte == quote { quote = 0 }
-                } else if byte == 0x22 || byte == 0x27 {
-                    quote = byte
-                } else if byte == 0x3E {
-                    cursor += 1
-                    break
-                } else if byte != 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D && byte != 0x0C {
-                    lastNonSpace = byte
-                }
-                cursor += 1
-            }
+            let name = asciiLowercased(bytes[nameStart..<nameEnd])
+            guard let tagEnd = scanToTagEnd(bytes, from: nameEnd) else { break }
+            index = tagEnd
             if closing {
-                if depth > 0 { depth -= 1 }
-            } else if lastNonSpace != 0x2F && !depthVoidTags.contains(name) {
-                depth += 1
-                if depth > maxMarkupDepth { return true }
+                popEndTag(name, stack: &stack)
+                continue
             }
-            index = cursor
+            implyEndTagsBeforeStart(name, stack: &stack)
+            if rawTextDepthTags.contains(name) {
+                index = skipRawText(name, bytes, from: index)
+                continue
+            }
+            if depthVoidTags.contains(name) { continue }
+            stack.append(name)
+            if stack.count > maxMarkupDepth { return true }
         }
         return false
     }
@@ -325,12 +320,210 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         "meta", "source", "track", "wbr"
     ]
 
+    private static let rawTextDepthTags: Set<String> = ["script", "style"]
+
+    /// HTML "special" category, minus a few obsolete names this scanner never sees.
+    /// A formatting end tag (`</span>`) must not pop through one of these.
+    private static let specialTags: Set<String> = [
+        "address", "area", "article", "aside", "base", "blockquote", "br", "button",
+        "caption", "center", "col", "colgroup", "dd", "details", "dir", "div", "dl",
+        "dt", "embed", "fieldset", "figcaption", "figure", "footer", "form", "h1",
+        "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html",
+        "iframe", "img", "input", "li", "link", "listing", "main", "marquee", "menu",
+        "meta", "nav", "object", "ol", "p", "pre", "script", "section", "select",
+        "style", "summary", "table", "tbody", "td", "template", "textarea", "tfoot",
+        "th", "thead", "title", "tr", "ul"
+    ]
+
+    /// Stops an `li` / `dt` / `dd` adoption walk. `address`, `div`, and `p` do not.
+    private static let listItemWalkStops: Set<String> = specialTags.subtracting(["address", "div", "p"])
+
+    private static let inScopeStops: Set<String> = [
+        "applet", "caption", "html", "marquee", "object", "table", "td", "template", "th"
+    ]
+
+    private static let buttonScopeStops: Set<String> = inScopeStops.union(["button"])
+
+    private static let listItemScopeStops: Set<String> = inScopeStops.union(["ol", "ul"])
+
+    private static let tableScopeStops: Set<String> = ["html", "table", "template"]
+
+    /// Start tags that close a `p` in button scope before they are inserted.
+    private static let closesOpenParagraph: Set<String> = [
+        "address", "article", "aside", "blockquote", "center", "dd", "details",
+        "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer",
+        "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li",
+        "listing", "main", "menu", "nav", "ol", "p", "pre", "section", "summary",
+        "table", "ul"
+    ]
+
+    /// Container end tags pop through phrasing content. Formatting end tags do not
+    /// cross `specialTags`.
+    private static let blockEndTags: Set<String> = specialTags
+        .subtracting(depthVoidTags)
+        .subtracting(rawTextDepthTags)
+        .subtracting(["title", "textarea", "head"])
+
     private static func isASCIIAlpha(_ byte: UInt8) -> Bool {
         (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
     }
 
     private static func isTagNameByte(_ byte: UInt8) -> Bool {
         isASCIIAlpha(byte) || (byte >= 0x30 && byte <= 0x39) || byte == 0x2D || byte == 0x3A
+    }
+
+    /// Index after a comment, CDATA section, doctype, or processing instruction.
+    /// Nil when `bytes[index]` starts an ordinary tag.
+    private static func skipNonTagMarkup(_ bytes: [UInt8], from index: Int) -> Int? {
+        let marker = bytes[index + 1]
+        if marker == 0x3F {
+            return endOfMarkupDeclaration(bytes, from: index + 2)
+        }
+        guard marker == 0x21 else { return nil }
+        let count = bytes.count
+        if index + 3 < count, bytes[index + 2] == 0x2D, bytes[index + 3] == 0x2D {
+            var cursor = index + 4
+            while cursor + 2 < count {
+                if bytes[cursor] == 0x2D, bytes[cursor + 1] == 0x2D, bytes[cursor + 2] == 0x3E {
+                    return cursor + 3
+                }
+                cursor += 1
+            }
+            return count
+        }
+        let cdataPrefix: [UInt8] = [0x5B, 0x63, 0x64, 0x61, 0x74, 0x61, 0x5B]
+        if hasCaseInsensitivePrefix(bytes, at: index + 2, prefix: cdataPrefix) {
+            var cursor = index + 2 + cdataPrefix.count
+            while cursor + 2 < count {
+                if bytes[cursor] == 0x5D, bytes[cursor + 1] == 0x5D, bytes[cursor + 2] == 0x3E {
+                    return cursor + 3
+                }
+                cursor += 1
+            }
+            return count
+        }
+        return endOfMarkupDeclaration(bytes, from: index + 2)
+    }
+
+    /// Index just after the tag's `>`, or nil when the tag never closes.
+    private static func scanToTagEnd(_ bytes: [UInt8], from start: Int) -> Int? {
+        var cursor = start
+        var quote: UInt8 = 0
+        while cursor < bytes.count {
+            let byte = bytes[cursor]
+            if quote != 0 {
+                if byte == quote { quote = 0 }
+            } else if byte == 0x22 || byte == 0x27 {
+                quote = byte
+            } else if byte == 0x3E {
+                return cursor + 1
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    private static func endOfMarkupDeclaration(_ bytes: [UInt8], from start: Int) -> Int {
+        scanToTagEnd(bytes, from: start) ?? bytes.count
+    }
+
+    private static func skipRawText(_ tag: String, _ bytes: [UInt8], from contentStart: Int) -> Int {
+        let count = bytes.count
+        let closing = Array("</\(tag)".utf8)
+        var cursor = contentStart
+        while cursor + closing.count <= count {
+            if bytes[cursor] == 0x3C, hasCaseInsensitivePrefix(bytes, at: cursor, prefix: closing) {
+                let afterName = cursor + closing.count
+                if afterName >= count { return count }
+                let next = bytes[afterName]
+                if next == 0x3E || next == 0x2F || isDepthWhitespace(next) {
+                    return endOfMarkupDeclaration(bytes, from: afterName)
+                }
+            }
+            cursor += 1
+        }
+        return count
+    }
+
+    private static func implyEndTagsBeforeStart(_ name: String, stack: inout [String]) {
+        switch name {
+        case "li":
+            popThrough(["li"], stops: listItemWalkStops, stack: &stack)
+        case "dd", "dt":
+            popThrough(["dd", "dt"], stops: listItemWalkStops, stack: &stack)
+        case "td", "th":
+            popThrough(["td", "th"], stops: tableScopeStops, stack: &stack)
+        case "tr":
+            popThrough(["tr"], stops: tableScopeStops, stack: &stack)
+        default:
+            break
+        }
+        if closesOpenParagraph.contains(name) {
+            popThrough(["p"], stops: buttonScopeStops, stack: &stack)
+        }
+    }
+
+    private static func popEndTag(_ name: String, stack: inout [String]) {
+        switch name {
+        case "p":
+            popThrough(["p"], stops: buttonScopeStops, stack: &stack)
+        case "li":
+            popThrough(["li"], stops: listItemScopeStops, stack: &stack)
+        case "dd", "dt":
+            popThrough(["dd", "dt"], stops: inScopeStops, stack: &stack)
+        case "td", "th", "tr":
+            popThrough([name], stops: tableScopeStops, stack: &stack)
+        case let other where blockEndTags.contains(other):
+            popThrough([other], stops: inScopeStops, stack: &stack)
+        default:
+            popThrough([name], stops: specialTags, stack: &stack)
+        }
+    }
+
+    /// Pops `names` and everything above it. A tag in `stops` hides any match
+    /// below it, so an unmatched `</x>` does not pop a `span`.
+    private static func popThrough(
+        _ names: Set<String>,
+        stops: Set<String>,
+        stack: inout [String]
+    ) {
+        var index = stack.count - 1
+        while index >= 0 {
+            let tag = stack[index]
+            if names.contains(tag) {
+                stack.removeSubrange(index..<stack.count)
+                return
+            }
+            if stops.contains(tag) { return }
+            index -= 1
+        }
+    }
+
+    private static func asciiLowercased(_ slice: ArraySlice<UInt8>) -> String {
+        var lowered: [UInt8] = []
+        lowered.reserveCapacity(slice.count)
+        for byte in slice {
+            lowered.append((byte >= 0x41 && byte <= 0x5A) ? byte + 32 : byte)
+        }
+        return String(bytes: lowered, encoding: .utf8) ?? ""
+    }
+
+    private static func hasCaseInsensitivePrefix(
+        _ bytes: [UInt8],
+        at offset: Int,
+        prefix: [UInt8]
+    ) -> Bool {
+        guard offset >= 0, offset + prefix.count <= bytes.count else { return false }
+        for index in 0..<prefix.count {
+            let byte = bytes[offset + index]
+            let lowered = (byte >= 0x41 && byte <= 0x5A) ? byte + 32 : byte
+            if lowered != prefix[index] { return false }
+        }
+        return true
+    }
+
+    private static func isDepthWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D || byte == 0x0C
     }
 
     // MARK: - Iterative Allowlist Walk
@@ -340,6 +533,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         var nextIndex: Int
         let destination: Element
         let isTopLevelSlice: Bool
+        /// Depth of `destination` in the cleaned tree. The slice root is 0.
+        let depth: Int
     }
 
     private static func copyAllowlistedTree(
@@ -352,7 +547,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                 sourceChildren: dirtyRoot.getChildNodes(),
                 nextIndex: 0,
                 destination: cleanRoot,
-                isTopLevelSlice: true
+                isTopLevelSlice: true,
+                depth: 0
             )
         ]
 
@@ -381,12 +577,15 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                 continue
             }
             if allowedTags.contains(tag) {
+                let childDepth = stack[topIndex].depth + 1
+                guard childDepth <= maxMarkupDepth else {
+                    throw SanitizeError.markupTooDeep(depthLimit: maxMarkupDepth)
+                }
                 let allowedRootID = isTopLevel ? reservedRootID : nil
                 let cleanAttributes = try buildSortedAttributes(
                     for: element,
                     tag: tag,
-                    allowedReservedID: allowedRootID,
-                    preserveMissingImageClass: isPreservedMissingImageSpan(element)
+                    allowedReservedID: allowedRootID
                 )
                 let cleanElement = Element(try SwiftSoup.Tag.valueOf(tag), [], cleanAttributes)
                 try destination.appendChild(cleanElement)
@@ -396,7 +595,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                         sourceChildren: children,
                         nextIndex: 0,
                         destination: cleanElement,
-                        isTopLevelSlice: false
+                        isTopLevelSlice: false,
+                        depth: childDepth
                     ))
                 }
             } else if !isTopLevel {
@@ -410,7 +610,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                         sourceChildren: children,
                         nextIndex: 0,
                         destination: destination,
-                        isTopLevelSlice: false
+                        isTopLevelSlice: false,
+                        depth: stack[topIndex].depth
                     ))
                 }
             }
@@ -483,8 +684,7 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     fileprivate static func buildSortedAttributes(
         for element: Element,
         tag: String,
-        allowedReservedID: String?,
-        preserveMissingImageClass: Bool = false
+        allowedReservedID: String?
     ) throws -> Attributes {
         guard let sourceAttributes = element.getAttributes() else {
             return Attributes()
@@ -503,8 +703,7 @@ nonisolated extension AO3HTMLDownloadSanitizer {
             if let sanitizedValue = sanitizeAttributeValue(
                 key: key,
                 rawValue: attribute.getValue(),
-                allowedReservedID: allowedReservedID,
-                preserveMissingImageClass: preserveMissingImageClass
+                allowedReservedID: allowedReservedID
             ) {
                 accepted.append((key: key, value: sanitizedValue))
             }
@@ -521,12 +720,10 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     private static func sanitizeAttributeValue(
         key: String,
         rawValue: String,
-        allowedReservedID: String?,
-        preserveMissingImageClass: Bool
+        allowedReservedID: String?
     ) -> String? {
         switch key {
         case "class":
-            if preserveMissingImageClass { return missingImageClass }
             return sanitizeClassList(rawValue)
         case "id":
             let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -552,36 +749,15 @@ nonisolated extension AO3HTMLDownloadSanitizer {
     }
 
     /// `UserClassSanitizer#valid_class?` (`user_class_sanitizer.rb:30-38` @ 212662125).
-    /// `kudos-missing-image` is a legal author class. Keeping it would drop that
-    /// prose from the chapter hash and from a later recount. Only the span this
-    /// sanitiser emits for an image alt keeps the token.
+    /// `kudos-missing-image` is a legal author class, and SwiftSoup matches it
+    /// without regard to case. Keeping any casing would drop that prose from the
+    /// chapter hash. `appendReplacementForImage` is the only writer of the token.
     private static func sanitizeClassList(_ rawValue: String) -> String? {
         let validTokens = rawValue
             .split(whereSeparator: \.isWhitespace)
             .map(String.init)
-            .filter { isValidIdentifier($0) && $0 != missingImageClass }
+            .filter { isValidIdentifier($0) && $0.lowercased() != missingImageClass }
         return validTokens.isEmpty ? nil : validTokens.joined(separator: " ")
-    }
-
-    /// A span we already emitted: only `class="kudos-missing-image"` and text.
-    /// Re-sanitising the saved file must keep that span. Any other element that
-    /// merely wears the class is authored prose.
-    private static func isPreservedMissingImageSpan(_ element: Element) -> Bool {
-        guard element.tagName().lowercased() == "span",
-              let attributes = element.getAttributes()
-        else { return false }
-        var sawClass = false
-        for attribute in attributes {
-            guard attribute.getKey().lowercased() == "class" else { return false }
-            sawClass = true
-            let tokens = attribute.getValue().split(whereSeparator: \.isWhitespace).map(String.init)
-            guard tokens == [missingImageClass] else { return false }
-        }
-        guard sawClass else { return false }
-        let children = element.getChildNodes()
-        guard !children.isEmpty, children.allSatisfy({ $0 is TextNode }) else { return false }
-        let text = children.compactMap { ($0 as? TextNode)?.getWholeText() }.joined()
-        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private static func sanitizeRelTokens(_ rawValue: String) -> String? {
