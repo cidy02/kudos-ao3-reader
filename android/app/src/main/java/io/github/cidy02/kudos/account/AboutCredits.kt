@@ -38,9 +38,14 @@ internal object AboutBoardCopy {
             "https://github.com/readium/kotlin-toolkit"
         ),
         OpenSourceCredit(
-            "Reader fonts bundled with Readium", "SIL Open Font License 1.1",
-            "AccessibleDfA, iA Writer Duospace and OpenDyslexic, offered by the reader.",
+            "AccessibleDfA and iA Writer Duospace fonts", "SIL Open Font License 1.1",
+            "Reading fonts that come with Readium.",
             "https://github.com/readium/readium-css"
+        ),
+        OpenSourceCredit(
+            "OpenDyslexic font", "Bitstream Vera License and CC BY 3.0",
+            "A reading font that comes with Readium.",
+            "https://opendyslexic.org"
         ),
         OpenSourceCredit(
             "Jsoup", "MIT",

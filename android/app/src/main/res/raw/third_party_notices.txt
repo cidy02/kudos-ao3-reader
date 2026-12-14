@@ -55,26 +55,84 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-2. Reader fonts bundled with Readium
-   Shipped inside readium-navigator's assets (assets/readium/).
-   AccessibleDfA (readium-css/fonts/AccessibleDfA.otf)
-   iA Writer Duospace (readium-css/fonts/iAWriterDuospace-Regular.ttf)
-   OpenDyslexic (fonts/OpenDyslexic-Regular.otf)
+2. AccessibleDfA and iA Writer Duospace fonts
+   Shipped inside readium-navigator (assets/readium/readium-css/fonts/), with
+   their licence files; offered as reading fonts by the reader.
    License: SIL Open Font License 1.1
 
-   Each font's copyright notice is embedded in the font file.
+   AccessibleDfA: Copyright (c) Orange 2015, www.orange.com, with Reserved
+   Font Name Accessible-Dfa.
+   iA Writer Duospace (derived from IBM Plex Mono): Copyright (c) 2017 IBM
+   Corp. with Reserved Font Name "Plex".
 
    Licensed under the SIL Open Font License, Version 1.1; the full text is
    reproduced in Appendix D.
 
 ------------------------------------------------------------------------------
 
-3. Jsoup
+3. OpenDyslexic font
+   Shipped inside readium-navigator (assets/readium/fonts/
+   OpenDyslexic-Regular.otf, version 2.001); offered as a reading font.
+   License: Bitstream Vera License and CC BY 3.0
+
+   The font file says: "OpenDyslexic changes and additional glyphs by
+   Abelardo Gonzalez are licensed under a Creative Commons Attribution 3.0
+   Unported License" (https://creativecommons.org/licenses/by/3.0/), and that
+   its Bitstream licence is at http://opendyslexic.org/legal/. The Bitstream
+   Vera licence for the glyphs it builds on reads:
+
+   Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera
+   is a trademark of Bitstream, Inc.
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of the fonts accompanying this license ("Fonts") and associated
+   documentation files (the "Font Software"), to reproduce and distribute the
+   Font Software, including without limitation the rights to use, copy, merge,
+   publish, distribute, and/or sell copies of the Font Software, and to permit
+   persons to whom the Font Software is furnished to do so, subject to the
+   following conditions:
+
+   The above copyright and trademark notices and this permission notice shall
+   be included in all copies of one or more of the Font Software typefaces.
+
+   The Font Software may be modified, altered, or added to, and in particular
+   the designs of glyphs or characters in the Fonts may be modified and
+   additional glyphs or characters may be added to the Fonts, only if the fonts
+   are renamed to names not containing either the words "Bitstream" or the word
+   "Vera".
+
+   This License becomes null and void to the extent applicable to Fonts or Font
+   Software that has been modified and is distributed under the "Bitstream
+   Vera" names.
+
+   The Font Software may be sold as part of a larger software package but no
+   copy of one or more of the Font Software typefaces may be sold by itself.
+
+   THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+   TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+   FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
+   ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+   THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
+   FONT SOFTWARE.
+
+   Except as contained in this notice, the names of Gnome, the Gnome
+   Foundation, and Bitstream Inc., shall not be used in advertising or
+   otherwise to promote the sale, use or other dealings in this Font Software
+   without prior written authorization from the Gnome Foundation or Bitstream
+   Inc., respectively. For further information, contact: fonts at gnome dot
+   org.
+
+------------------------------------------------------------------------------
+
+4. Jsoup
    https://jsoup.org
    Maven: org.jsoup:jsoup:1.22.2
    License: MIT
 
-   Copyright (c) 2009-2025 Jonathan Hedley <https://jsoup.org/>
+   Copyright (c) 2009-2026 Jonathan Hedley <https://jsoup.org/>
 
    Permission is hereby granted, free of charge, to any person obtaining a copy
    of this software and associated documentation files (the "Software"), to deal
@@ -96,7 +154,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-4. OkHttp
+5. OkHttp
    https://square.github.io/okhttp/
    Maven: com.squareup.okhttp3:okhttp:5.4.0
    Transitive: com.squareup.okhttp3:okhttp-android:5.4.0
@@ -109,7 +167,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-5. Okio
+6. Okio
    https://square.github.io/okio/
    Transitive: com.squareup.okio:okio:3.17.0 (OkHttp, Coil, DataStore)
    License: Apache-2.0
@@ -121,7 +179,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-6. Coil
+7. Coil
    https://coil-kt.github.io/coil/
    Maven: io.coil-kt.coil3:coil-compose:3.5.0
    Maven: io.coil-kt.coil3:coil-network-okhttp:3.5.0
@@ -137,7 +195,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-7. Kotlin Standard Library and kotlinx.coroutines
+8. Kotlin Standard Library and kotlinx.coroutines
    https://kotlinlang.org
    Maven: org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0
    Transitive: org.jetbrains.kotlin:kotlin-stdlib:2.4.0, kotlin-reflect:2.3.20,
@@ -159,7 +217,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-8. kotlinx.serialization
+9. kotlinx.serialization
    https://github.com/Kotlin/kotlinx.serialization
    Maven: org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0
    Transitive: org.jetbrains.kotlinx:kotlinx-serialization-core:1.11.0
@@ -172,7 +230,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-9. AndroidX Jetpack Compose and Material
+10. AndroidX Jetpack Compose and Material
    https://developer.android.com/jetpack/androidx
    Maven: androidx.compose.foundation:foundation (Compose BOM 2026.06.00)
    Maven: androidx.compose.material3:material3 (Compose BOM 2026.06.00)
@@ -195,7 +253,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-10. AndroidX Room
+11. AndroidX Room
    https://developer.android.com/jetpack/androidx/releases/room
    Maven: androidx.room:room-ktx:2.8.4
    Maven: androidx.room:room-runtime:2.8.4
@@ -209,7 +267,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-11. AndroidX DataStore
+12. AndroidX DataStore
    https://developer.android.com/jetpack/androidx/releases/datastore
    Maven: androidx.datastore:datastore-preferences:1.2.1
    Transitive: androidx.datastore:datastore, datastore-core, datastore-core-okio,
@@ -223,10 +281,12 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-12. Protocol Buffers
+13. Protocol Buffers
    https://github.com/protocolbuffers/protobuf
    Transitive: androidx.datastore:datastore-preferences-external-protobuf:1.2.1
-   (DataStore's repackaged copy of the protobuf Java runtime)
+   (DataStore's repackaged copy of the protobuf Java runtime; its licence
+   file carries the text below without a copyright line, which upstream
+   protobuf gives as the one shown)
    License: BSD-3-Clause
 
    Copyright 2008 Google Inc.
@@ -259,7 +319,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-13. AndroidX WorkManager
+14. AndroidX WorkManager
    https://developer.android.com/jetpack/androidx/releases/work
    Maven: androidx.work:work-runtime-ktx:2.11.2
    Transitive: androidx.work:work-runtime:2.11.2
@@ -272,7 +332,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-14. Other AndroidX libraries
+15. Other AndroidX libraries
    https://developer.android.com/jetpack/androidx
    Maven: androidx.biometric:biometric-ktx:1.2.0-alpha05
    Maven: androidx.security:security-crypto:1.1.0
@@ -293,7 +353,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-15. Tink
+16. Tink
    https://github.com/tink-crypto/tink-java
    Maven: com.google.crypto.tink:tink-android:1.16.0
    License: Apache-2.0
@@ -305,7 +365,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-16. ZXing
+17. ZXing
    https://github.com/zxing/zxing
    Maven: com.google.zxing:core:3.5.4
    License: Apache-2.0
@@ -317,7 +377,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-17. Apache Commons Compress, IO, Codec and Lang
+18. Apache Commons Compress, IO, Codec and Lang
    https://commons.apache.org
    Maven: org.apache.commons:commons-compress:1.28.0
    Transitive: commons-io:commons-io:2.20.0
@@ -346,7 +406,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-18. Other supporting libraries
+19. Other supporting libraries
    Libraries the above depend on, all under the Apache License 2.0:
    Transitive: com.google.code.gson:gson:2.10.1 (Copyright Google Inc.)
    Transitive: com.google.guava:guava:33.3.1-android, failureaccess:1.0.2,
@@ -365,7 +425,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-19. sherpa-onnx
+20. sherpa-onnx
    https://github.com/k2-fsa/sherpa-onnx
    Vendored: android/app/libs/sherpa-onnx-1.13.6.aar
    (fetched by android/Scripts/fetch-sherpa-onnx.sh, SHA-256 checked)
@@ -384,7 +444,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-20. ONNX Runtime
+21. ONNX Runtime
    https://github.com/microsoft/onnxruntime
    Inside the sherpa-onnx AAR as libonnxruntime.so.
    License: MIT
@@ -411,7 +471,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-21. eSpeak NG
+22. eSpeak NG
    https://github.com/espeak-ng/espeak-ng
    The phonemizer sherpa-onnx uses for Kokoro voices. Its engine is part of
    sherpa-onnx's native library; its data (espeak-ng-data/) is not in the APK
@@ -429,7 +489,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-22. Kokoro TTS voices
+23. Kokoro TTS voices
    https://huggingface.co/hexgrad/Kokoro-82M
    Downloaded on request, not in the APK: sherpa-onnx's kokoro-int8-en-v0_19
    pack (model, voices and tokens, with espeak-ng-data).
@@ -442,7 +502,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-23. MuPDF
+24. MuPDF
    https://mupdf.com — https://github.com/ArtifexSoftware/mupdf
    Vendored: android/Scripts/build-mupdf.sh (libkudosmupdf.so)
    Built from an unmodified upstream checkout (pinned commit in the script)
@@ -472,7 +532,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-24. Desugared Java library
+25. Desugared Java library
    https://github.com/google/desugar_jdk_libs
    Maven: com.android.tools:desugar_jdk_libs:2.1.5
    (Java library code from OpenJDK, compiled into the app so newer Java APIs
@@ -483,6 +543,36 @@ Each numbered entry is also a row in About › Open-Source Components.
 
    Licensed under the GNU General Public License, version 2, with the
    "Classpath" exception; both are reproduced in Appendix C.
+
+   The artifact also carries the R8 project's licence:
+
+   Copyright (c) 2016, the R8 project authors.
+   All rights reserved.
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions are met:
+
+   * Redistributions of source code must retain the above copyright notice, this
+     list of conditions and the following disclaimer.
+
+   * Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+
+   * Neither the name of Google Inc. nor the names of its
+     contributors may be used to endorse or promote products derived from
+     this software without specific prior written permission.
+
+   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+   AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+   DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+   FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+   DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+   SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+   CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+   OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
 

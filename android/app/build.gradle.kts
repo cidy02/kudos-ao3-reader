@@ -319,5 +319,3 @@ val thirdPartyLicenceReport by tasks.registering {
         println("== KUDOS-LICENCE-REPORT end ==")
     }
 }
-// TEMPORARY (removed before the package's final push): run the report on CI's build.
-tasks.named("build") { dependsOn(thirdPartyLicenceReport) }
