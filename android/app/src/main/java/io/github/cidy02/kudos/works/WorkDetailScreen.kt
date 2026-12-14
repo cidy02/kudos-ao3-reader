@@ -61,7 +61,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -216,7 +215,8 @@ fun WorkDetailScreen(
     var rebuildWork by remember { mutableStateOf<SavedWork?>(null) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val uriHandler = LocalUriHandler.current
+    // iOS `router.open`: AO3 pages in the app's web view, any other address in the browser.
+    val linkOpener = io.github.cidy02.kudos.app.LocalAO3LinkOpener.current
     var downloadWatchJob by remember { mutableStateOf<Job?>(null) }
     val settingsState = settingsRepository?.settings?.collectAsState(initial = KudosSettings.Defaults)
     val settings = settingsState?.value ?: KudosSettings.Defaults
@@ -925,7 +925,7 @@ fun WorkDetailScreen(
                     Button(
                         onClick = {
                             chapterIndexSheetOpen = false
-                            uriHandler.openUri(navigateUrl)
+                            linkOpener.open(navigateUrl)
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
@@ -1302,7 +1302,7 @@ fun WorkDetailScreen(
         },
         onRemoveFromLibrary = { confirmRemove = true },
         onOpenAo3 = {
-            state.sourceUrl.takeIf { it.isNotBlank() }?.let(uriHandler::openUri)
+            state.sourceUrl.takeIf { it.isNotBlank() }?.let(linkOpener::open)
         },
         onLogin = onLogin,
         onRebuildFromOriginal = { rebuildWork = state.local },

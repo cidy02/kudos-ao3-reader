@@ -41,7 +41,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -92,11 +91,12 @@ fun WorkDetailSummarySection(
 ) {
     if (summary.isBlank()) return
     val tokens = LocalKudosTokens.current
-    val uriHandler = LocalUriHandler.current
+    // iOS `router.open(AO3Client.workURL)`: the work's AO3 page in the app's web view.
+    val linkOpener = io.github.cidy02.kudos.app.LocalAO3LinkOpener.current
     var expanded by remember(summary) { mutableStateOf(false) }
     var truncated by remember(summary) { mutableStateOf(false) }
     val notesAction = onOpenNotes ?: ao3WorkId?.let { id ->
-        { uriHandler.openUri("https://archiveofourown.org/works/$id") }
+        { linkOpener.open("https://archiveofourown.org/works/$id") }
     }
 
     Column(

@@ -35,8 +35,6 @@ import kotlin.math.roundToInt
 import org.readium.r2.shared.publication.services.positionsByReadingOrder
 import org.readium.r2.shared.publication.Locator
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -156,8 +154,12 @@ fun ReaderScreen(
     /** Local library work id (not AO3 id) — opens Work Detail over the reader stack. */
     onOpenWorkDetail: (String) -> Unit,
     settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository? = null,
-    /** An AO3 work, tag or author link tapped in the text: opened in the app, as iOS. */
-    onOpenAo3Link: (ReaderLinkDestination) -> Unit = {},
+    /**
+     * A web link tapped in the text, for the app's link router (iOS `router.openAO3Link`):
+     * an AO3 work, tag or author opens natively, other AO3 pages in the app's web view, and
+     * any other http(s) address in the phone's browser.
+     */
+    onOpenLink: (String) -> Unit = {},
     customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository? = null,
     openPublication: (suspend (java.io.File) -> ReadiumOpenResult)? = null,
     ttsService: TTSService? = null,
@@ -219,7 +221,7 @@ fun ReaderScreen(
             )
             is ReaderUiState.Reading -> ReaderReading(
                 state, viewModel, closeReader, onOpenComments, onOpenWorkDetail, settings,
-                onOpenAo3Link, settingsRepository, customFontRepository, orientationLock,
+                onOpenLink, settingsRepository, customFontRepository, orientationLock,
                 openPublication, ttsService, initialChromeVisible
             )
         }
@@ -235,7 +237,7 @@ private fun ReaderReading(
     onOpenComments: (Long, Int?) -> Unit,
     onOpenWorkDetail: (String) -> Unit,
     settings: io.github.cidy02.kudos.core.model.KudosSettings,
-    onOpenAo3Link: (ReaderLinkDestination) -> Unit,
+    onOpenLink: (String) -> Unit,
     settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository?,
     customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository?,
     orientationLock: ReaderOrientationLockState,
@@ -269,7 +271,6 @@ private fun ReaderReading(
     val openEpub: suspend (java.io.File) -> ReadiumOpenResult = remember(context, openPublication) {
         openPublication ?: ReadiumPublicationOpener(context)::open
     }
-    val linkHandler = remember { ReaderLinkHandler() }
     val navigatorController = remember { ReadiumNavigatorController() }
     var attempt by remember { mutableIntStateOf(0) }
 
@@ -647,15 +648,10 @@ private fun ReaderReading(
                                 ReadiumProgressAdapter.toReaderProgress(publication, locator)
                             )
                         },
-                        onExternalLink = { url ->
-                            // A work, tag or author on AO3 opens in the app (iOS's `openAO3Link`);
-                            // they went to the phone's browser, which in the demo reached AO3.
-                            when (val destination = linkHandler.classify(url)) {
-                                is ReaderLinkDestination.External -> openExternal(context, destination.url)
-                                ReaderLinkDestination.Unhandled -> Unit
-                                else -> onOpenAo3Link(destination)
-                            }
-                        },
+                        // A work, tag or author on AO3 opens in the app (iOS's `openAO3Link`). The
+                        // router refuses anything that isn't http(s), and in the demo never
+                        // launches the phone's browser, which would reach AO3.
+                        onExternalLink = { url -> onOpenLink(url) },
                         fontDeclarations = state.preferences.fontDeclarations,
                         onNavigatorReady = {
                             scope.launch {
@@ -1332,10 +1328,3 @@ internal fun readerChromeTokens(
     return KudosTokens.of(readerTheme, userAccent)
 }
 
-private fun openExternal(context: Context, url: String) {
-    runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    }
-}
