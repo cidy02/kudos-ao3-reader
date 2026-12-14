@@ -660,6 +660,40 @@ Four new reviewers, each fresh, none from rounds 1 to 9.
 
 No tests added or changed this round.
 
+## Round 11 (2026-12-14)
+
+Four new reviewers, each with a fresh context and a different focus.
+
+| Focus | P0 | P1 |
+| --- | --- | --- |
+| Whole-branch compile | 0 | 0 |
+| Hiding and rating | 0 | 1 |
+| Day-one tester | 0 | 2 |
+| Failure modes | 0 | 0 |
+
+Fixed in d2aac59:
+
+- P1: a work whose rating, read on download, hides it under the reader's settings made a
+  bulk Download stop silently (it threw CancellationError). It now throws
+  WorkDownloadHiddenError.ratedUp with its own message, so the other works go on.
+- P1: an older EPUB place showed over the HTML reader's place in progress, the Home footer,
+  the detail strip and the resume card. `Work.usesHTMLPlace` now decides.
+- P1: Retry on Work Details said it failed when the HTML copy had in fact landed. It now
+  says an offline copy is saved.
+- P2: the trusted rating is read only from `div.work dl.work.meta.group` outside the work
+  text; a blank rating never overwrites a known one; the rating is saved even when the
+  download then fails.
+- P2: "Offline (HTML copy)" and the series "already offline" check look for a readable EPUB
+  file, not the hasEPUB flag. A cancelled Read on Work Details shows no error.
+- Test added (unrun): the rating comes only from the trusted metadata block.
+
+Left (P2): no reindex after a rating change; a single Download gives no notice; the
+"delete and redownload" message has no Download Again button; long chapters lay out on the
+main thread and the reader parse can't be cancelled; no size cap while downloading; stale
+replacement folders; two windows can overwrite each other's place; the page is parsed
+twice; DownloadQueue checks the queued item's rating; a failed Read can leave a stray
+record; Contents and new chapters for HTML copies.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
