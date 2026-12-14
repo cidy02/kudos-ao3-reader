@@ -211,6 +211,8 @@ class LibraryHistoryScreenTest {
     @Test fun bulkDeleteStillAsksWhenSingleWorkDeleteConfirmationIsOff() {
         runBlocking { settings.updateConfirmBeforeDelete(false) }
         show()
+        // Wait for the rows, as historyRetainsItsRemoveSwipe does: show() waits only for the title.
+        awaitText("3 works · most recently read first")
         reach("Dusty")
         compose.onNodeWithContentDescription("Dusty, by A").performTouchInput { longClick() }
         awaitText("Mark as Finished")

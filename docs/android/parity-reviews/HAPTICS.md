@@ -74,6 +74,11 @@ or a reload, as T-590 asks for iOS.
     because the CI report artifact could not be downloaded here and the summary names only the
     first error. Reverse: delete the `lint { }` block.
 
+- `LibraryHistoryScreenTest.bulkDeleteStillAsksWhenSingleWorkDeleteConfirmationIsOff` scrolled to
+  "Dusty" before the rows had loaded (it waited only for the title) and failed twice on CI after
+  the lint commit. It now waits for "3 works · most recently read first" first, as its sibling
+  tests do. Test-only.
+
 ## Tests added
 
 `android/app/src/test/.../ui/components/HapticsTest.kt` (Robolectric, SDK 35). iOS has no unit test
