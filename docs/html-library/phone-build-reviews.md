@@ -462,11 +462,12 @@ Two reviewers found the same Want to Read P1, so 8 distinct P1s.
    insights code (possible compile error). Fixed: `nonisolated`.
 5. A bulk download that skipped every work ended with no message. Fixed: "Saved X
    of Y"; TLS failures and bad responses now stop the run.
-6. Left: killing the app during a Want to Read download leaves the work
-   "preserving" for good, which disables its Want to Read toggle (older than this
-   build).
-7. Left: queue screens, What Fits and Keep offline counts still count only EPUB
-   files, so they disagree with Library about HTML copies.
+6. Killing the app during a Want to Read download left the work "preserving"
+   for good, which disabled its Want to Read toggle (older than this build).
+   Fixed: busy now means a run in this launch.
+7. Queue screens, What Fits and Keep offline counts counted only EPUB files, so
+   they disagreed with Library about HTML copies. Fixed (sizes still count EPUBs
+   only).
 8. Left: shelf sorts read the HTML read time per comparison (lock and dictionary
    lookup); estimated, not measured, cost on very large libraries.
 
