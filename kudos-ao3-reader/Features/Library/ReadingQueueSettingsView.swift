@@ -132,7 +132,9 @@ struct ReadingQueueSettingsView: View {
             ($0.hasEPUB && FileManager.default.fileExists(atPath: $0.fileURL.path))
                 || AO3HTMLLibraryStore.hasCopy(forWorkID: $0.id)
         }
-        let currentBytes = currentPreserved.reduce(Int64(0)) { $0 + queueWorkFileSize($1.fileURL) }
+        let currentBytes = currentPreserved.reduce(Int64(0)) {
+            $0 + queueWorkFileSize(WorkDetailPresentation.localCopy(for: $1)?.url ?? $1.fileURL)
+        }
         List {
             Section {
                 SubjectPageFact(subtitle(

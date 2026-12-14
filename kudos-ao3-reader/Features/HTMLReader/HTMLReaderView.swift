@@ -315,9 +315,12 @@ enum HTMLReaderTextBuilder {
         fonts: FontCache
     ) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        let indent = CGFloat(min(block.indent, 6)) * baseSize * 1.2
+        // A capped step and depth: at the largest text sizes a nested quote or list
+        // still leaves most of the line for text.
+        let step = min(baseSize * 1.2, 22)
+        let indent = CGFloat(min(block.indent, 3)) * step
         paragraph.firstLineHeadIndent = indent
-        paragraph.headIndent = indent + (block.prefix.isEmpty ? 0 : baseSize * 1.2)
+        paragraph.headIndent = indent + (block.prefix.isEmpty ? 0 : step)
         paragraph.lineSpacing = baseSize * 0.25
         paragraph.paragraphSpacing = baseSize * 0.7
 

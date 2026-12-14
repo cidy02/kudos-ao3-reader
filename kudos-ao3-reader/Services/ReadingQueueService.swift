@@ -823,8 +823,10 @@ enum ReadingQueueService {
             // Discard membership: Task must not inherit a non-Sendable PersistentModel result.
             Task { @MainActor in
                 guard work.modelContext != nil, allowsWork(work) else { return }
+                // One work the user tapped: their session can see a restricted work.
                 _ = await addToSavedForLater(
-                    work, state: .inLine, origin: origin, in: context, allowsPreservation: allowsWork
+                    work, state: .inLine, origin: origin, in: context, allowsPreservation: allowsWork,
+                    fetchMetadata: WorkAvailability.signedInFetch, signedInDownload: true
                 )
             }
             return nil
@@ -855,11 +857,13 @@ enum ReadingQueueService {
         importSource: WorkImportSource? = nil,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
-        fetchMetadata: WorkAvailability.MetadataFetch? = nil
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
+        signedInDownload: Bool = false
     ) async throws -> SavedWork {
         try await addToSavedForLater(
             summary, state: state, origin: origin, importSource: importSource, in: context,
-            downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata, using: nil
+            downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata, using: nil,
+            signedInDownload: signedInDownload
         )
     }
 
@@ -872,7 +876,8 @@ enum ReadingQueueService {
         downloadEPUB: ((Int) async throws -> URL)?,
         fetchMetadata: WorkAvailability.MetadataFetch? = nil,
         using batch: RemoteSaveForLaterBatch?,
-        throwsPushback: Bool = false
+        throwsPushback: Bool = false,
+        signedInDownload: Bool = false
     ) async throws -> SavedWork {
         let saved: SavedWork
         let createdNewWork: Bool
@@ -919,7 +924,7 @@ enum ReadingQueueService {
         }
         try await preserve(
             saved, in: context, downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata,
-            throwsPushback: throwsPushback
+            throwsPushback: throwsPushback, signedInDownload: signedInDownload
         )
         return saved
     }

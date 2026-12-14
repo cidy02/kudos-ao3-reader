@@ -366,7 +366,8 @@ enum WorkReaderPreparation {
                     return
                 }
             }
-            if AO3HTMLLibraryStore.hasReadableHTML(for: work) { return }
+            // A copy that landed while this one waited (an EPUB from a Read, or HTML).
+            if hasReadableCopy(for: work) { return }
             restoresInFlight[workUUID] = []
             defer { restoresInFlight.removeValue(forKey: workUUID)?.forEach { $0.resume() } }
             // `signedIn: false` (bulk) keeps a run of many works off the account.
@@ -475,7 +476,17 @@ enum WorkReaderPreparation {
             throw WorkReaderPreparationError.missingAO3ID
         }
 
-        let temp = try await fetchedEPUB(id, downloadEPUB: downloadEPUB, onProgress: onProgress)
+        let temp: URL
+        if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
+            // Phone test build: the EPUB link alone answers /404, so read the menu.
+            // An HTML-only answer leaves the EPUB as it is.
+            switch try await AO3DownloadPlan.acquire(workID: id, auth: AO3AuthWindows.shared.anySignedIn()) {
+            case let .epub(url): temp = url
+            case .html: throw WorkUpdateError.onlyHTMLOffered
+            }
+        } else {
+            temp = try await fetchedEPUB(id, downloadEPUB: downloadEPUB, onProgress: onProgress)
+        }
         // The installed file is still the previous copy. Drop the temp if the
         // record was deleted, or the file was freed or swept, while AO3 was
         // sending. Do not touch the copy. A freed work gets new chapters
@@ -671,6 +682,15 @@ enum WorkDownloadHiddenError: LocalizedError {
 
     var errorDescription: String? {
         "This work's rating on AO3 hides it under your settings, so it wasn't downloaded."
+    }
+}
+
+/// Update on this build when AO3 offers only an HTML download: the EPUB stays.
+enum WorkUpdateError: LocalizedError {
+    case onlyHTMLOffered
+
+    var errorDescription: String? {
+        "AO3 offers only an HTML download of this work right now, so your EPUB wasn't updated."
     }
 }
 

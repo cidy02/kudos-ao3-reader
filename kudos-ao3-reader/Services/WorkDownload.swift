@@ -214,12 +214,18 @@ enum WorkDownload {
                 }
             }
             isFirst = false
+            // The pause is long enough for a Read, a delete or a hide to land.
+            guard allowsWork(work), work.modelContext != nil, !work.isPendingDeletion,
+                  !WorkReaderPreparation.hasReadableCopy(for: work) else { continue }
             do {
                 try await downloadCopy(
                     for: work, in: context, queue: queue, signedIn: false, marksSaved: marksSaved,
                     allowsWork: allowsWork
                 )
                 if WorkReaderPreparation.hasReadableCopy(for: work) { saved += 1 }
+            } catch is CancellationError {
+                // One work deleted or hidden mid-download skips that work only.
+                if Task.isCancelled { return (saved, CancellationError()) }
             } catch {
                 guard bulkDownloadContinues(after: error) else { return (saved, error) }
             }

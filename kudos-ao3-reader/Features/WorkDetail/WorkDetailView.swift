@@ -1436,7 +1436,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     summary,
                     state: .inLine,
                     origin: resolvedOrigin,
-                    in: context
+                    in: context,
+                    // One work the user asked for: their session can see a restricted work.
+                    fetchMetadata: WorkAvailability.signedInFetch,
+                    signedInDownload: true
                 )
                 localWork = work
                 working = false
@@ -1850,7 +1853,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                 DownloadQueue.Item(
                     id: $0.id, title: $0.title, sourceURL: $0.workURL,
                     isComplete: $0.isComplete ?? false, seriesURL: work.seriesURL,
-                    rating: $0.rating, importSource: .series
+                    rating: $0.rating, importSource: .series, summary: $0
                 )
             }
             downloadQueue.enqueue(items, into: context)

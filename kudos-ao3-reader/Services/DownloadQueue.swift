@@ -20,6 +20,9 @@ final class DownloadQueue {
         /// Insights D8: how the reader asked for this work, recorded once if the download
         /// creates the library copy. nil = the path does not know.
         var importSource: WorkImportSource?
+        /// AO3's listing for a work not in the library yet, so its record gets an
+        /// author and summary (the HTML path reads no EPUB metadata).
+        var summary: AO3WorkSummary?
         var status: Status = .queued
         var startedAt: Date?
     }
@@ -384,7 +387,10 @@ final class DownloadQueue {
             do {
                 if usesDownloadMenu,
                    let existing = item.sourceURL.flatMap({ batch.existingWork(forSource: $0) }),
-                   existing.modelContext != nil, !existing.isPendingDeletion {
+                   existing.modelContext != nil {
+                    // A match in Recently Deleted comes back, as the EPUB import does,
+                    // rather than getting a second record beside it.
+                    if existing.isPendingDeletion { PreservedWorkService.restore(existing, in: context) }
                     // Anonymous, like every run over many works (DESIGN.md).
                     try await WorkReaderPreparation.restoreReadableEPUB(
                         for: existing, in: context, signedIn: false, forReading: false,
@@ -505,12 +511,19 @@ final class DownloadQueue {
     /// The library record for a queued work that isn't in the library yet. Its copy
     /// comes from the download menu; a metadata fetch fills the rest afterwards.
     static func newRecord(for item: Item, source: URL, in context: ModelContext) -> SavedWork {
-        let work = SavedWork(title: item.title, author: "", sourceURL: source.absoluteString)
+        let work = SavedWork(
+            title: item.title, author: "", summary: item.summary?.summary ?? "",
+            sourceURL: source.absoluteString
+        )
         work.ao3WorkID = item.id
         work.isComplete = item.isComplete
         work.seriesURL = item.seriesURL
         work.ao3SeriesID = ReadingQueueService.ao3SeriesID(from: item.seriesURL)
         work.hasEPUB = false
+        if let summary = item.summary {
+            work.knownChapterCount = SavedWork.postedChapterCount(from: summary.chapters)
+            ReadingQueueService.applyRemoteMetadata(summary, to: work)
+        }
         if let rating = item.rating, !rating.isEmpty { work.rating = rating }
         work.recordImportSource(item.importSource, at: Date())
         context.insert(work)

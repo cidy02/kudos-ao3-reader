@@ -193,7 +193,7 @@ struct ReadingQueueStorageView: View {
 
     private var preservedByteCount: Int64 {
         preservedWorks.reduce(0) { total, work in
-            total + fileSize(for: work.fileURL)
+            total + fileSize(for: WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL)
         }
     }
 
@@ -203,7 +203,7 @@ struct ReadingQueueStorageView: View {
                 Section("Summary") {
                     LabeledContent("Queued Works", value: queuedWorks.count.formatted())
                     LabeledContent("Queue-only Works", value: queueOnlyWorks.count.formatted())
-                    LabeledContent("Preserved EPUBs", value: preservedWorks.count.formatted())
+                    LabeledContent("Offline Copies", value: preservedWorks.count.formatted())
                     LabeledContent("Preserved Storage", value: byteString(preservedByteCount))
                 }
 
@@ -248,7 +248,7 @@ struct ReadingQueueStorageView: View {
                         }
                     }
                 } header: {
-                    Text("Preserved EPUBs")
+                    Text("Offline Copies")
                 } footer: {
                     Text("Removing a work here takes it out of its queues. It stays in Kudos if you saved "
                         + "or favorited it, but a work kept only by queues is removed when its last queue is gone.")
@@ -305,7 +305,7 @@ struct ReadingQueueStorageView: View {
                         compact: true
                     )
                 }
-                Text(byteString(fileSize(for: work.fileURL)))
+                Text(byteString(fileSize(for: WorkDetailPresentation.localCopy(for: work)?.url ?? work.fileURL)))
                     .font(.caption2)
                     .foregroundStyle(.secondaryInk)
             }
