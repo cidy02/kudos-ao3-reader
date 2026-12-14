@@ -360,6 +360,86 @@ struct AO3HTMLDownloadSanitizerTests {
         #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
     }
 
+    private func expectInvalidMarkupInChapter(_ markup: String) {
+        #expect(throws: Failure.invalidMarkup) { _ = try fragment(markup) }
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">Probe</h2><div class="userstuff">\(markup)</div>
+        """)
+        #expect(throws: Failure.invalidMarkup) { _ = try AO3HTMLDownloadParser.chapters(in: raw) }
+    }
+
+    @Test(arguments: ["section", "nobr", "x"])
+    func refusesElementsOutsideTheDownloadVocabulary(_ name: String) {
+        expectInvalidMarkupInChapter("<\(name)>text</\(name)>")
+    }
+
+    // Independent of the production set so removing a member cannot remove its test.
+    @Test(arguments: [
+        "address", "article", "blockquote", "center", "dd", "details", "div", "dl", "dt",
+        "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol",
+        "p", "pre", "summary", "table", "ul"
+    ])
+    func blocksCannotReconstructFormattingAcrossParagraphs(_ name: String) throws {
+        let block: String = switch name {
+        case "hr": "<hr>inside"
+        case "table": "<table><tbody><tr><td>inside</td></tr></tbody></table>"
+        default: "<\(name)>inside</\(name)>"
+        }
+        // The block itself must be valid so its own grammar cannot mask a missing guard.
+        #expect(try fragment(block) == block)
+        expectInvalidMarkupInChapter("<p><b title='long'>before\(block)</b></p>")
+    }
+
+    @Test func paragraphClosersCoverSwiftSoupInBodyRules() throws {
+        // Probe the pinned tree builder directly, bypassing our tokenizer. An
+        // ignored start tag has no candidate. A p closer puts it beside the p.
+        var closers = Set<String>()
+        for tag in AO3HTMLDownloadSanitizer.allowedTags {
+            let doc = try SwiftSoup.parseBodyFragment("<p>before<\(tag) id='candidate'>")
+            if try doc.getElementById("candidate")?.parent()?.tagName() == "body" {
+                closers.insert(tag)
+            }
+        }
+        #expect(closers.contains("div"))
+        #expect(closers.subtracting(AO3HTMLDownloadTokenizer.closesParagraph).isEmpty)
+    }
+
+    @Test func capsNamesAndAttributeCountsIndependently() throws {
+        let name = String(repeating: "a", count: 65)
+        expectInvalidMarkupInChapter("<\(name)></\(name)>")
+        // Exercise the same name reader on a known element, without a vocabulary refusal.
+        expectInvalidMarkupInChapter("<p \(name)='v'></p>")
+        let attributes = (1...64).map { " a\($0)='v'" }.joined()
+        let valid = "<p\(attributes)>x</p>"
+        #expect(try fragment(valid) == valid)
+        expectInvalidMarkupInChapter("<p\(attributes) a65='v'>x</p>")
+    }
+
+    @Test func limitsNodesBeforeBuildingADOM() throws {
+        let limit = 262_144
+        let failure = Failure.tooManyNodes(limit: limit)
+        let breaks = String(repeating: "<br>", count: limit)
+        // Exercise the inclusive boundary without allocating a quarter-million DOM nodes.
+        let accepted = try fragment(breaks)
+        #expect(accepted.utf8.count == limit * 4)
+        #expect(throws: failure) { _ = try fragment(breaks + "<br>") }
+        #expect(throws: failure) { _ = try fragment(breaks + "text") }
+        let mixed = String(repeating: "<br>text", count: limit / 2)
+        #expect(throws: failure) { _ = try fragment(mixed + "<br>") }
+    }
+
+    @Test func headerAndBodyShareTheChapterNodeLimit() throws {
+        // Two heading nodes, one body wrapper and 262,142 breaks. Each slice
+        // would pass separately. The pair must fail before parsing either.
+        let breaks = String(repeating: "<br>", count: 262_142)
+        let raw = wrapDownload(chaptersInnerHTML: """
+        <h2 class="toc-heading">Heading</h2><div class="userstuff">\(breaks)</div>
+        """)
+        let failure = Failure.tooManyNodes(limit: 262_144)
+        #expect(throws: failure) { _ = try AO3HTMLDownloadSanitizer.sanitize(raw) }
+        #expect(throws: failure) { _ = try AO3HTMLDownloadParser.chapters(in: raw) }
+    }
+
     @Test func acceptsOnlySeparatedQuotedValuesAndRealNames() throws {
         let source = #"<P title="it's > 1" data-key='value'>Prose.</p >"#
         #expect(try fragment(source) == #"<P title="it's > 1" data-key='value'>Prose.</p>"#)

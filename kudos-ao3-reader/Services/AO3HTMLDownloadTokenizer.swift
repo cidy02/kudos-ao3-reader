@@ -32,7 +32,7 @@ nonisolated struct AO3HTMLDownloadTokenizer {
     private static let forbidden: Set<String> = [
         "select", "svg", "math", "template", "form", "frameset", "frame", "plaintext"
     ]
-    private static let closesParagraph: Set<String> = [
+    static let closesParagraph: Set<String> = [
         "address", "article", "blockquote", "center", "dd", "details", "div", "dl", "dt",
         "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol",
         "p", "pre", "summary", "table", "ul"
@@ -93,6 +93,17 @@ nonisolated struct AO3HTMLDownloadTokenizer {
         }
     }
 
+    struct NodeBudget {
+        private var remaining = AO3HTMLDownloadSanitizer.maxRegionNodes
+
+        mutating func consume() throws {
+            guard remaining > 0 else {
+                throw Failure.tooManyNodes(limit: AO3HTMLDownloadSanitizer.maxRegionNodes)
+            }
+            remaining -= 1
+        }
+    }
+
     private var stack: [Level] = []
     private var sawRoot = false
     private var sawHead = false
@@ -145,6 +156,9 @@ nonisolated struct AO3HTMLDownloadTokenizer {
             skipSpace()
             guard take(Self.doctype) else { throw Failure.invalidDocumentShape }
         }
+        // Charge source starts (including void and discarded tags) and text
+        // runs before emitting the fragment. End tags do not allocate nodes.
+        var budget = NodeBudget()
         var paramEnd: Int?
         while cursor < limit {
             let start = cursor
@@ -153,6 +167,7 @@ nonisolated struct AO3HTMLDownloadTokenizer {
                 if stack.isEmpty && document || Self.restrictedText.contains(stack.last?.name ?? "") {
                     guard bytes[start..<cursor].allSatisfy(Self.isSpace) else { throw Failure.invalidMarkup }
                 }
+                if !document { try budget.consume() }
                 try visit(.text(start..<cursor), stack.count)
             } else if take([33, 45, 45]) { // !--
                 try comment()
@@ -167,6 +182,7 @@ nonisolated struct AO3HTMLDownloadTokenizer {
                 try pop(at: cursor, visit)
             } else {
                 let tag = try openingTag()
+                if !document { try budget.consume() }
                 let name = tag.name
                 while let top = stack.last?.name, Self.canOmit(top, beforeStart: name) {
                     try pop(at: start, visit)

@@ -1,7 +1,6 @@
 import CryptoKit
 import Darwin
 import Foundation
-import Synchronization
 
 /// Post-sanitiser commit decision and atomic durable file installation for AO3 HTML
 /// downloads (`docs/html-library/DESIGN.md`, "Content guard" & "Storage").
@@ -84,7 +83,7 @@ nonisolated enum AO3HTMLDownloadCommit {
                 chapterIndexJSON: accepted.chapterIndexJSON,
                 digest: SHA256.hash(data: sanitizedData).map { String(format: "%02x", $0) }.joined()
             )
-            return try withDestinationLock(destinationURL) {
+            return try installLock.withLock {
                 try installDurableHTMLFile(sanitizedData, at: destinationURL, operations: operations)
                 if let source = rawSourceToDiscard,
                    let sourceID = try? fileID(source),
@@ -102,6 +101,13 @@ nonisolated enum AO3HTMLDownloadCommit {
     // MARK: - Atomic durable installation
 
     struct RecoveryError: LocalizedError {
+        /// File identity observed after recovery failed, while still holding
+        /// the install lock. Only previousFile agrees with the old index.
+        enum DestinationState: Equatable, Sendable {
+            case newFile, missing, anotherWriter, previousFile, unknown
+        }
+
+        let destinationState: DestinationState
         let rollbackURL: URL
         let installationError: Error
         let recoveryError: Error
@@ -124,27 +130,9 @@ nonisolated enum AO3HTMLDownloadCommit {
         )
     }
 
-    private struct Entry {
-        let lock = NSLock()
-        var users = 0
-    }
-
-    private static let locks = Mutex<[String: Entry]>([:])
-
-    private static func withDestinationLock<T>(_ destination: URL, _ body: () throws -> T) rethrows -> T {
-        let key = destination.standardizedFileURL.resolvingSymlinksInPath().path.lowercased()
-        let lock = locks.withLock { entries in
-            entries[key, default: Entry()].users += 1
-            return entries[key]!.lock
-        }
-        defer {
-            locks.withLock { entries in
-                entries[key]?.users -= 1
-                if entries[key]?.users == 0 { entries.removeValue(forKey: key) }
-            }
-        }
-        return try lock.withLock(body)
-    }
+    // First installs and replacements share a lock even if /var and /private/var
+    // resolve differently before the destination exists. Parsing stays outside.
+    private static let installLock = NSLock()
 
     private struct FileID: Equatable {
         let device: dev_t
@@ -162,6 +150,20 @@ nonisolated enum AO3HTMLDownloadCommit {
         }
         guard info.st_mode & S_IFMT == S_IFREG else { throw CocoaError(.fileWriteInvalidFileName) }
         return FileID(device: info.st_dev, inode: info.st_ino)
+    }
+
+    private static func destinationState(
+        at destination: URL, staged: FileID, previous: FileID, restored: FileID?
+    ) -> RecoveryError.DestinationState {
+        do {
+            guard let current = try fileID(destination) else { return .missing }
+            if current == staged { return .newFile }
+            if current == previous || current == restored { return .previousFile }
+            return .anotherWriter
+        } catch {
+            // An unreadable path is different from confirmed ENOENT.
+            return .unknown
+        }
     }
 
     private static func atomicInstall(_ source: URL, _ destination: URL, _ replacing: Bool) throws {
@@ -221,11 +223,14 @@ nonisolated enum AO3HTMLDownloadCommit {
         } catch let installationError {
             guard let previousID else {
                 // Failure before the move, or a different winner, owns no path.
-                if try fileID(destination) == stagedID {
+                if (try? fileID(destination)) == stagedID {
                     try manager.removeItem(at: destination)
                 }
                 throw installationError
             }
+            var restoredID: FileID?
+            var restoringHandle: FileHandle?
+            defer { try? restoringHandle?.close() }
             do {
                 let current = try fileID(destination)
                 if current != previousID {
@@ -233,7 +238,10 @@ nonisolated enum AO3HTMLDownloadCommit {
                     // Never hand the sole recovery copy to a fallible operation.
                     let restoring = scratch.appendingPathComponent("restoring.html")
                     try manager.copyItem(at: rollback, to: restoring)
-                    let restoredID = try fileID(restoring)
+                    // A restore may rename its source and then throw. Keep the
+                    // inode alive for the destination snapshot in either case.
+                    restoringHandle = try FileHandle(forReadingFrom: restoring)
+                    restoredID = try fileID(restoring)
                     try operations.restore(restoring, destination, current != nil)
                     guard let restoredID, try fileID(destination) == restoredID else {
                         throw CocoaError(.fileWriteUnknown)
@@ -242,6 +250,9 @@ nonisolated enum AO3HTMLDownloadCommit {
             } catch {
                 retainRollback = true
                 throw RecoveryError(
+                    destinationState: destinationState(
+                        at: destination, staged: stagedID, previous: previousID, restored: restoredID
+                    ),
                     rollbackURL: rollback, installationError: installationError, recoveryError: error
                 )
             }

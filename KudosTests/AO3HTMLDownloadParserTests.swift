@@ -233,6 +233,19 @@ struct AO3HTMLDownloadParserTests {
         #expect(chapters[1].contentHash == passageDigest(chapters[1].proseText))
     }
 
+    @Test(arguments: ["endnotes１", " endnotes1", "endnotes1 "])
+    func onlyLiteralASCIIEndnoteIDsCanHideAChapter(_ id: String) throws {
+        let fixture = try rawFixture("ao3_download_one_chapter")
+        let body = #"<div class="userstuff">"#
+        try #require(fixture.contains(body))
+        let raw = fixture.replacingOccurrences(of: body, with: "<div class=\"userstuff\" id=\"\(id)\">")
+        let scanned = try AO3HTMLDownloadParser.chapters(in: raw)
+        let sanitized = try AO3HTMLDownloadParser.chapters(inRawDownload: Data(raw.utf8))
+        try #require(scanned.count == 1)
+        #expect(sanitized == scanned)
+        #expect(scanned[0].proseText.contains("Riley counted"))
+    }
+
     @Test func endnoteIDsAreNotPostedChaptersEvenWhenClassesLookLikeOne() throws {
         let raw = """
         <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
@@ -316,6 +329,21 @@ struct AO3HTMLDownloadParserTests {
         return String(raw[..<chapter.upperBound])
     }
 
+    @Test func refusesMoreThan65536ChapterRegions() throws {
+        let prefix = try unterminatedChapterPrefix()
+        let suffix = "</div><div id='afterword'></div></body></html>"
+        let regions = String(repeating: "<div></div>", count: 65_535)
+        let atLimit = prefix + regions + "<div></div>" + suffix
+        let layout = try AO3HTMLDownloadRegionScanner.scanDocument(Array(atLimit.utf8))
+        #expect(layout.chapterRegions.count == 65_536)
+        for extra in ["<div></div><div></div>", "<h2 class='toc-heading'></h2><div></div>"] {
+            let input = prefix + regions + extra + suffix
+            #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidMarkup) {
+                _ = try AO3HTMLDownloadRegionScanner.scanDocument(Array(input.utf8))
+            }
+        }
+    }
+
     @Test func manyUnterminatedOpeningTagsFailAsInvalidMarkup() throws {
         let raw = try unterminatedChapterPrefix() + String(repeating: "<a ", count: 100_000)
         #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidMarkup) {
@@ -383,11 +411,13 @@ struct AO3HTMLDownloadParserTests {
     @Test func unquotedSlashCannotTruncateTheSecondChapter() throws {
         let raw = try rawFixture("ao3_download_multi_chapter")
         let original = try AO3HTMLDownloadParser.chapters(inRawDownload: Data(raw.utf8))
-        let bad = raw.replacingOccurrences(of: "The first night", with: "<div title=path/>inside</div>The first night")
+        let paragraph = "<p>The first night"
+        try #require(raw.contains(paragraph))
+        let bad = raw.replacingOccurrences(of: paragraph, with: "<div title=path/>inside</div>" + paragraph)
         #expect(throws: AO3HTMLDownloadSanitizer.SanitizeError.invalidMarkup) {
             _ = try AO3HTMLDownloadParser.chapters(in: bad)
         }
-        let good = bad.replacingOccurrences(of: "title=path/>", with: "title='path/'>")
+        let good = raw.replacingOccurrences(of: paragraph, with: "<div title='path/'>inside</div>" + paragraph)
         let chapters = try AO3HTMLDownloadParser.chapters(inRawDownload: Data(good.utf8))
         try #require(chapters.count == 2)
         #expect(chapters[1] == original[1])

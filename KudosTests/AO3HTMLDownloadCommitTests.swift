@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Kudos
 
@@ -258,7 +259,7 @@ struct AO3HTMLDownloadCommitTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["previous.html"])
     }
 
-    private enum Injected: Error, Equatable { case install, verification, recovery }
+    nonisolated private enum Injected: Error, Equatable { case install, verification, recovery, timeout }
 
     @Test func failedFirstInstallLeavesCompetingFileAndRawSource() throws {
         let dir = try makeScratchDirectory()
@@ -283,6 +284,25 @@ struct AO3HTMLDownloadCommitTests {
         }
         #expect(try Data(contentsOf: destination) == winner)
         #expect(try Data(contentsOf: rawURL) == raw)
+    }
+
+    @Test func failedFirstInstallPreservesTheOriginalErrorWhenIdentityLookupFails() throws {
+        let dir = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let destination = dir.appendingPathComponent("work.html")
+        var operations = AO3HTMLDownloadCommit.FileOperations.live
+        operations.install = { _, target, _ in
+            // A directory makes fileID throw instead of returning a regular inode.
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+            throw Injected.install
+        }
+        #expect(throws: Injected.install) {
+            _ = try AO3HTMLDownloadCommit.commit(
+                rawHTMLData: singleChapterDownload(userstuffInnerHTML: "<p>Candidate</p>"),
+                destinationURL: destination, updatedAt: 2, operations: operations
+            )
+        }
+        #expect(try destination.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
     }
 
     @Test func failedVerificationRemovesOnlyOurFirstInstall() throws {
@@ -368,6 +388,7 @@ struct AO3HTMLDownloadCommitTests {
         } catch let failure as AO3HTMLDownloadCommit.RecoveryError {
             defer { try? FileManager.default.removeItem(at: failure.rollbackURL) }
             #expect(failure.installationError as? Injected == .verification)
+            #expect(failure.destinationState == .anotherWriter)
             #expect((failure.recoveryError as? CocoaError)?.code == .fileWriteFileExists)
             #expect(try Data(contentsOf: failure.rollbackURL) == previous)
         }
@@ -397,9 +418,48 @@ struct AO3HTMLDownloadCommitTests {
         } catch let failure as AO3HTMLDownloadCommit.RecoveryError {
             defer { try? FileManager.default.removeItem(at: failure.rollbackURL) }
             #expect(failure.installationError as? Injected == .verification)
+            #expect(failure.destinationState == .newFile)
             #expect(failure.recoveryError as? Injected == .recovery)
             #expect(failure.localizedDescription.contains(failure.rollbackURL.path))
             #expect(try Data(contentsOf: failure.rollbackURL) == previous)
+        }
+    }
+
+    @Test func failedRestoreReportsTheDestinationAfterTheLastFileOperation() throws {
+        let dir = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let previous = Data("previous copy".utf8)
+        typealias State = AO3HTMLDownloadCommit.RecoveryError.DestinationState
+        for state in [State.missing, .previousFile, .unknown] {
+            let destination = dir.appendingPathComponent(UUID().uuidString)
+            try previous.write(to: destination)
+            var operations = AO3HTMLDownloadCommit.FileOperations.live
+            let restore = operations.restore
+            operations.verify = { _ in throw Injected.verification }
+            operations.restore = { source, target, replacing in
+                if state == .previousFile {
+                    try restore(source, target, replacing)
+                } else {
+                    try FileManager.default.removeItem(at: target)
+                    if state == .unknown {
+                        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+                    }
+                }
+                throw Injected.recovery
+            }
+            do {
+                _ = try AO3HTMLDownloadCommit.commit(
+                    rawHTMLData: singleChapterDownload(userstuffInnerHTML: "<p>New</p>"),
+                    destinationURL: destination, updatedAt: 2, operations: operations
+                )
+                Issue.record("Expected a recovery error")
+            } catch let failure as AO3HTMLDownloadCommit.RecoveryError {
+                defer { try? FileManager.default.removeItem(at: failure.rollbackURL) }
+                #expect(failure.destinationState == state)
+                #expect(failure.recoveryError as? Injected == .recovery)
+                #expect(try Data(contentsOf: failure.rollbackURL) == previous)
+                if state == .previousFile { #expect(try Data(contentsOf: destination) == previous) }
+            }
         }
     }
 
@@ -414,37 +474,51 @@ struct AO3HTMLDownloadCommitTests {
         let secondStarted = DispatchSemaphore(value: 0)
         let installing = DispatchSemaphore(value: 0)
         let writers = DispatchGroup()
+        let results = Mutex<[Result<AO3HTMLDownloadCommit.CommitOutcome, Error>]>([])
+        defer { _ = writers.wait(timeout: .now() + 10) }
         DispatchQueue.global().async(group: writers) {
             var operations = AO3HTMLDownloadCommit.FileOperations.live
             operations.verify = { _ in
                 verifying.signal()
-                if resume.wait(timeout: .now() + 10) != .success { Issue.record("Writer did not resume") }
+                guard resume.wait(timeout: .now() + 10) == .success else { throw Injected.timeout }
             }
-            do {
-                _ = try AO3HTMLDownloadCommit.commit(
+            let result = Result {
+                try AO3HTMLDownloadCommit.commit(
                     rawHTMLData: first, destinationURL: destination, updatedAt: 1, operations: operations
                 )
-            } catch { Issue.record("First writer failed: \(error)") }
-        }
-        try #require(verifying.wait(timeout: .now() + 5) == .success)
-        DispatchQueue.global().async(group: writers) {
-            var operations = AO3HTMLDownloadCommit.FileOperations.live
-            let install = operations.install
-            operations.install = { source, target, replacing in
-                installing.signal()
-                try install(source, target, replacing)
             }
-            secondStarted.signal()
-            do {
-                _ = try AO3HTMLDownloadCommit.commit(
-                    rawHTMLData: second, destinationURL: destination, updatedAt: 2, operations: operations
-                )
-            } catch { Issue.record("Second writer failed: \(error)") }
+            results.withLock { $0.append(result) }
         }
-        #expect(secondStarted.wait(timeout: .now() + 5) == .success)
-        #expect(installing.wait(timeout: .now() + 0.5) == .timedOut)
-        resume.signal()
+        do {
+            defer { resume.signal() }
+            try #require(verifying.wait(timeout: .now() + 5) == .success)
+            DispatchQueue.global().async(group: writers) {
+                var operations = AO3HTMLDownloadCommit.FileOperations.live
+                let install = operations.install
+                operations.install = { source, target, replacing in
+                    installing.signal()
+                    try install(source, target, replacing)
+                }
+                secondStarted.signal()
+                let result = Result {
+                    try AO3HTMLDownloadCommit.commit(
+                        rawHTMLData: second, destinationURL: destination, updatedAt: 2, operations: operations
+                    )
+                }
+                results.withLock { $0.append(result) }
+            }
+            try #require(secondStarted.wait(timeout: .now() + 5) == .success)
+            #expect(installing.wait(timeout: .now() + 0.5) == .timedOut)
+        }
         try #require(writers.wait(timeout: .now() + 10) == .success)
+        let completed = results.withLock { $0 }
+        try #require(completed.count == 2)
+        for result in completed {
+            guard case .committed = try result.get() else {
+                Issue.record("Writer rejected a readable chapter")
+                return
+            }
+        }
         #expect(installing.wait(timeout: .now()) == .success)
         let expected = try AO3HTMLDownloadSanitizer.sanitize(second)
         #expect(try Data(contentsOf: destination) == expected)

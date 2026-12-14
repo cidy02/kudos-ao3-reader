@@ -257,6 +257,7 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
         var childStart = 0
         var role = Child.Role.auxiliary
         var pending: Child?
+        var chapterBudget = Tokenizer.NodeBudget()
         var regions: [AO3HTMLDownloadChapterRegion] = []
 
         try Tokenizer.scanDocument(bytes) { event, depth in
@@ -283,6 +284,13 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
                 guard tag.name == "div" || tag.name == "h2" else { throw Failure.invalidDocumentShape }
                 childStart = source.lowerBound
                 role = try childRole(tag, bytes: bytes)
+                // A paired heading and body are separate DOMs but share the
+                // chapter's allowance. Whitespace between slices is never parsed.
+                if pending == nil || role != .body { chapterBudget = Tokenizer.NodeBudget() }
+                try chapterBudget.consume()
+            case .start where depth > 4 && ranges.count == 1,
+                 .text where depth >= 4 && ranges.count == 1:
+                try chapterBudget.consume()
             case let .end(_, end) where depth == 4 && ranges.count == 1:
                 // Bound retained metadata even when each individual region is tiny.
                 guard regions.count < 65_536 else { throw Failure.invalidMarkup }
@@ -296,6 +304,7 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
                         return
                     }
                     regions.append(.auxiliary(header))
+                    guard regions.count < 65_536 else { throw Failure.invalidMarkup }
                 }
                 if role == .singleHeading || role == .postedHeading {
                     pending = child
@@ -321,8 +330,8 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
         // entity decoding or Unicode whitespace turn a different token into a marker.
         if let id = tag.id {
             guard !bytes[id].contains(38) else { throw Failure.invalidMarkup }
-            let value = String(decoding: bytes[id], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            if value.hasPrefix("endnotes"), value.dropFirst(8).allSatisfy(\.isNumber) {
+            let value = bytes[id]
+            if value.starts(with: "endnotes".utf8), value.dropFirst(8).allSatisfy({ (48...57).contains($0) }) {
                 return .auxiliary
             }
         }

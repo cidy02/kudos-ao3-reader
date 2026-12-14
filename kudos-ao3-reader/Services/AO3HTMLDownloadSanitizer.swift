@@ -10,6 +10,8 @@ import SwiftSoup
 /// `config/initializers/gem-plugin_config/sanitizer_config.rb`.
 nonisolated enum AO3HTMLDownloadSanitizer {
     static let maxDocumentBytes = 64 * 1024 * 1024
+    // Limit DOM allocations independently of the byte and nesting limits.
+    static let maxRegionNodes = 262_144
     static let maxRegionBytes = 16 * 1024 * 1024
     /// SwiftSoup serializes with recursion (`Node.outerHtmlFast`). A region under
     /// the byte cap can still be tens of thousands of nested tags. Reject before
@@ -26,6 +28,7 @@ nonisolated enum AO3HTMLDownloadSanitizer {
         case emptyDocument
         case documentTooLarge(byteCount: Int, limit: Int)
         case regionTooLarge(byteCount: Int, limit: Int)
+        case tooManyNodes(limit: Int)
         case markupTooDeep(depthLimit: Int)
         case invalidUTF8
         case invalidDocumentShape
@@ -39,6 +42,8 @@ nonisolated enum AO3HTMLDownloadSanitizer {
                 "The HTML download exceeds the 64 MiB limit."
             case .regionTooLarge:
                 "A chapter or section in the HTML download exceeds the 16 MiB limit."
+            case let .tooManyNodes(limit):
+                "A chapter or section in the HTML download exceeds \(limit) nodes."
             case .markupTooDeep:
                 "The HTML download nests markup too deeply."
             case .invalidUTF8:
@@ -463,12 +468,12 @@ nonisolated extension AO3HTMLDownloadSanitizer {
         case "class":
             return sanitizeClassList(rawValue)
         case "id":
-            let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isValidIdentifier(trimmed) else { return nil }
-            if reservedTopLevelIDs.contains(trimmed.lowercased()), trimmed != allowedReservedID {
+            // Never turn a padded identifier into a structural endnotes marker.
+            guard isValidIdentifier(rawValue) else { return nil }
+            if reservedTopLevelIDs.contains(rawValue.lowercased()), rawValue != allowedReservedID {
                 return nil
             }
-            return trimmed
+            return rawValue
         case "name":
             let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
             return isValidIdentifier(trimmed) ? trimmed : nil
