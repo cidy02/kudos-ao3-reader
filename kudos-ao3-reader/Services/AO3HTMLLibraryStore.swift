@@ -83,16 +83,20 @@ enum AO3HTMLLibraryStore {
     /// and the readable-chapter check run off the main actor. A download with no
     /// readable chapter writes nothing and keeps any earlier copy.
     static func install(_ data: Data, updatedAt: Int64, for work: SavedWork) async throws {
+        // Read the model before the wait: the work can be deleted while the file is written.
+        let workUUID = work.id
         let destination = htmlURL(for: work)
         let sibling = work.fileURL
+        let hadCopy = FileManager.default.fileExists(atPath: destination.path)
         let outcome = try await Task.detached(priority: .userInitiated) {
             try AO3HTMLDownloadCommit.commit(
                 rawHTMLData: data, destinationURL: destination, updatedAt: updatedAt, attributeSibling: sibling
             )
         }.value
         if case .rejected = outcome { throw InstallError.noReadableChapters }
-        setIndexed(work.id, true)
-        setProgress(nil, forWorkID: work.id)
+        setIndexed(workUUID, true)
+        // A fresh copy starts at the beginning. Replacing an earlier copy keeps its place.
+        if !hadCopy { setProgress(nil, forWorkID: workUUID) }
         AO3HTMLLibraryActivity.shared.noteChange()
     }
 

@@ -33,7 +33,8 @@ struct WorkDownloadButton: View {
                     } catch is CancellationError {
                     } catch {
                         let reason = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
-                        toastCenter?.showNotice("Couldn't download \(work.title). \(reason)")
+                        // No title: the work may be hidden again by the time this shows.
+                        toastCenter?.showNotice("Couldn't download this work. \(reason)")
                     }
                 }
             } label: {

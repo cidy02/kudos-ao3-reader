@@ -103,7 +103,7 @@ private struct LocalWorkReaderDestination: View {
                 BookReaderView(work: work, startsReadAloud: startsReadAloud, remote: remote)
                     .onAppear { onOpen(work) }
             } else if AO3HTMLLibraryStore.hasReadableHTML(for: work) {
-                HTMLReaderView(work: work, remote: remote)
+                HTMLReaderView(work: work, remote: remote, requestedReadAloud: startsReadAloud)
                     .onAppear { onOpen(work) }
             } else {
                 restorationView.workPrivacyBoundary(.work(CanonicalWork(local: work, remote: remote)))
@@ -323,6 +323,11 @@ enum WorkReaderPreparation {
         hasReadableEPUB(for: work) || AO3HTMLLibraryStore.hasReadableHTML(for: work)
     }
 
+    /// Works whose download-menu fetch is running, with the callers waiting on it.
+    /// A second tap (Home and Work Details, or a bulk run) waits for the first
+    /// instead of sending a second request for the same work.
+    @MainActor private static var restoresInFlight: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+
     @MainActor
     static func restoreReadableEPUB(
         for work: SavedWork,
@@ -340,7 +345,21 @@ enum WorkReaderPreparation {
         // Phone test build: read AO3's download menu and take EPUB or HTML. An
         // injected `downloadEPUB` (tests) keeps the EPUB-only path and never reaches AO3.
         if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
+            let workUUID = work.id
+            var waited = false
+            while restoresInFlight[workUUID] != nil {
+                waited = true
+                await withCheckedContinuation { restoresInFlight[workUUID, default: []].append($0) }
+            }
+            if waited {
+                guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
+                    throw CancellationError()
+                }
+                if hasReadableCopy(for: work) { return }
+            }
             if AO3HTMLLibraryStore.hasReadableHTML(for: work) { return }
+            restoresInFlight[workUUID] = []
+            defer { restoresInFlight.removeValue(forKey: workUUID)?.forEach { $0.resume() } }
             // `signedIn: false` (bulk) keeps a run of many works off the account.
             let acquired = try await AO3DownloadPlan.acquire(
                 workID: id, auth: signedIn ? AO3AuthWindows.shared.anySignedIn() : nil
@@ -356,7 +375,7 @@ enum WorkReaderPreparation {
                 try await AO3HTMLLibraryStore.install(data, updatedAt: updatedAt, for: work)
                 // Deleted or hidden while the file was written: take the copy back out.
                 guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
-                    AO3HTMLLibraryStore.removeCopy(forWorkID: work.id)
+                    AO3HTMLLibraryStore.removeCopy(forWorkID: workUUID)
                     throw CancellationError()
                 }
                 // Download (not Read) leaves Finished as it is.

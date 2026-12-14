@@ -11,9 +11,13 @@ import UIKit
 struct HTMLReaderView: View {
     let work: SavedWork
     var remote: AO3WorkSummary?
+    /// Read Aloud was asked for (Home's speaker, Work Details). This reader has none
+    /// yet, so it says so instead of opening silently.
+    var requestedReadAloud = false
 
     @Environment(ThemeManager.self) private var theme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(ActionToastCenter.self) private var toastCenter: ActionToastCenter?
     /// Part of the text's cache key, so a system text size change applies at once.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var sections: [HTMLReaderDocument.Section]?
@@ -33,9 +37,10 @@ struct HTMLReaderView: View {
     #endif
     private var privacy = WorkPresentationPrivacy()
 
-    init(work: SavedWork, remote: AO3WorkSummary? = nil) {
+    init(work: SavedWork, remote: AO3WorkSummary? = nil, requestedReadAloud: Bool = false) {
         self.work = work
         self.remote = remote
+        self.requestedReadAloud = requestedReadAloud
     }
 
     private var privacyTarget: WorkPrivacyTarget { .work(CanonicalWork(local: work, remote: remote)) }
@@ -222,6 +227,9 @@ struct HTMLReaderView: View {
             sections = loaded
             saveProgress()
             returnToHistory()
+            if requestedReadAloud {
+                toastCenter?.showNotice("Read Aloud isn't available for downloaded HTML copies yet.")
+            }
         case let .failure(error):
             loadError = (error as? LocalizedError)?.errorDescription ?? UserFacingError.message(for: error)
         }

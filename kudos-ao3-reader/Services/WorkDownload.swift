@@ -143,8 +143,10 @@ enum WorkDownload {
         signedIn: Bool = true, marksSaved: Bool, allowsWork: @escaping (SavedWork) -> Bool
     ) async throws {
         let token = UUID()
-        if let queue, !queue.beginUpdateDownload(for: work.id, token: token) { return }
-        defer { queue?.endUpdateDownload(for: work.id, token: token) }
+        // Captured once: the defer runs after an await, when the work may be deleted.
+        let workUUID = work.id
+        if let queue, !queue.beginUpdateDownload(for: workUUID, token: token) { return }
+        defer { queue?.endUpdateDownload(for: workUUID, token: token) }
         try await WorkReaderPreparation.restoreReadableEPUB(
             for: work, in: context, signedIn: signedIn, forReading: false, allowsWork: allowsWork
         )

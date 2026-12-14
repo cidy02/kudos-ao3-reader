@@ -134,7 +134,8 @@ extension WorkDetailView {
     }
 
     private func myCopyRows(for work: SavedWork) -> [WorkDetailPresentation.MyCopyRow] {
-        let hasFile = WorkReaderPreparation.hasReadableEPUB(for: work)
+        let copy = WorkDetailPresentation.localCopy(for: work)
+        let hasFile = copy != nil
         let rows = WorkDetailPresentation.myCopyRows(
             progress: nil,
             chapterNumber: nil,
@@ -143,7 +144,8 @@ extension WorkDetailView {
             collections: work.activeCollections.map(\.name).sorted(),
             queues: work.activeQueueMemberships.compactMap { $0.queue?.name }.sorted(),
             hasFile: hasFile,
-            fileSize: hasFile ? WorkDetailPresentation.fileSizeLabel(forFileAt: work.fileURL) : nil
+            fileSize: copy.flatMap { WorkDetailPresentation.fileSizeLabel(forFileAt: $0.url) },
+            fileKind: copy?.kind ?? "EPUB"
         )
         return WorkDetailPresentation.myCopyCells(from: rows)
     }

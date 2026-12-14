@@ -558,6 +558,8 @@ enum ReadingQueueService {
                 // Keep offline turned off, or the queue deleted: stop.
                 guard !Task.isCancelled, queue.modelContext != nil,
                       KeepOffline.queueKeeps(queue.keepsWorksOffline) else { return }
+                // Deleted, or copied in another way, while the run waited: skip it.
+                guard work.modelContext != nil, !work.isPendingDeletion, !work.hasLocalCopy else { continue }
                 do {
                     // Anonymous, like every run over many works (DESIGN.md).
                     _ = try await preserve(
@@ -943,6 +945,20 @@ enum ReadingQueueService {
         defer { preservingNow.remove(preservingID) }
 
         do {
+            // Phone test build: AO3 answers the EPUB link with /404, so go through the
+            // download menu (EPUB, or HTML), anonymously as runs over many works do.
+            if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
+                try await WorkReaderPreparation.restoreReadableEPUB(
+                    for: work, in: context, signedIn: false, forReading: false, allowsWork: allowsWork
+                )
+                guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
+                // An HTML copy leaves the EPUB status queued: it describes the EPUB.
+                if !(work.hasEPUB && FileManager.default.fileExists(atPath: work.fileURL.path)) {
+                    work.epubPreservationStatus = .queued
+                    try context.save()
+                }
+                return .preserved
+            }
             let temp: URL = if let downloadEPUB {
                 try await downloadEPUB(id)
             } else {

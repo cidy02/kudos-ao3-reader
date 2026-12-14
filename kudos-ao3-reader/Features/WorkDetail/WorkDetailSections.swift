@@ -162,9 +162,11 @@ extension WorkDetailView {
     /// 1a's three figures under the sheet's title: how far in, how much is on the
     /// device, and whether it is kept (never freed on finishing).
     private func myCopyStripSection(for work: SavedWork) -> some View {
-        let hasFile = WorkReaderPreparation.hasReadableEPUB(for: work)
-        let progress = work.publicationProgress.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
-        let size = hasFile ? WorkDetailPresentation.fileSizeLabel(forFileAt: work.fileURL) ?? "—" : "—"
+        let copy = WorkDetailPresentation.localCopy(for: work)
+        let hasFile = copy != nil
+        let fraction = work.publicationProgress ?? (work.hasEPUB ? nil : work.readingProgress)
+        let progress = fraction.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+        let size = copy.flatMap { WorkDetailPresentation.fileSizeLabel(forFileAt: $0.url) } ?? "—"
         let kept = hasFile && work.isProtected
         return Group {
             SubjectStatStrip(
@@ -281,7 +283,7 @@ extension WorkDetailView {
         return myCopyToggleRow(
             "Want to Read",
             isOn: queued,
-            value: queued ? WorkDetailPresentation.preservationStatusLabel(work.epubPreservationStatus) : nil,
+            value: queued ? WorkDetailPresentation.preservationStatusLabel(for: work) : nil,
             busy: preservingStatusIsBusy,
             disabled: working || preservingStatusIsBusy
         ) {
@@ -359,7 +361,7 @@ extension WorkDetailView {
             if work.isQueuedForLater {
                 myCopyValueRow(
                     "Preservation",
-                    WorkDetailPresentation.preservationStatusLabel(work.epubPreservationStatus)
+                    WorkDetailPresentation.preservationStatusLabel(for: work)
                 )
             }
             myCopyValueRow("Source", work.origin.displayName)
@@ -368,14 +370,15 @@ extension WorkDetailView {
 
     private func downloadStatusText(for work: SavedWork) -> String {
         // A copy fetched only to read is not "Downloaded" (owner, 2026-10-01).
-        if work.isDownloaded, WorkReaderPreparation.hasReadableEPUB(for: work) {
-            if let size = WorkDetailPresentation.fileSizeLabel(forFileAt: work.fileURL) {
+        let copy = WorkDetailPresentation.localCopy(for: work)
+        if work.isDownloaded, let copy {
+            if let size = WorkDetailPresentation.fileSizeLabel(forFileAt: copy.url) {
                 return "Downloaded · \(size)"
             }
             return "Downloaded"
         }
         // A copy fetched only to read: here for now, but not kept.
-        if WorkReaderPreparation.hasReadableEPUB(for: work) { return "Not downloaded" }
+        if copy != nil { return "Not downloaded" }
         // Only an AO3-identified work can actually re-download; an imported EPUB
         // with a missing file has no recovery path to promise.
         return ao3WorkID != nil

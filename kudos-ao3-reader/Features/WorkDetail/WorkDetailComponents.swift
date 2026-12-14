@@ -190,7 +190,7 @@ enum WorkDetailPresentation {
     static func myCopyRows(
         progress: Double?, chapterNumber: Int?, downloadedAt: Date?,
         tags: [String], collections: [String], queues: [String],
-        hasFile: Bool, fileSize: String?
+        hasFile: Bool, fileSize: String?, fileKind: String = "EPUB"
     ) -> [MyCopyRow] {
         // Board 19's "Ch 7 · 58%": the chapter the Resume card above names, then the work.
         var progressValue = "Not started"
@@ -199,7 +199,7 @@ enum WorkDetailPresentation {
         }
         var fileValue = "Not on this device"
         if hasFile {
-            fileValue = fileSize.map { "EPUB · " + $0 } ?? "EPUB"
+            fileValue = fileSize.map { fileKind + " · " + $0 } ?? fileKind
         }
         return [
             MyCopyRow(kind: .progress, label: "Progress", value: progressValue, action: nil),
@@ -288,6 +288,23 @@ enum WorkDetailPresentation {
             seriesURL: work.seriesURL.isEmpty ? nil : work.seriesURL,
             seriesPosition: work.seriesPosition > 0 ? work.seriesPosition : nil
         )
+    }
+
+    /// The label for this work: on the phone test build an HTML copy on the device
+    /// is offline, whatever the EPUB status says.
+    static func preservationStatusLabel(for work: SavedWork) -> String {
+        if !work.hasEPUB, AO3HTMLLibraryStore.hasReadableHTML(for: work) { return "Offline (HTML copy)" }
+        if work.epubPreservationStatus == .preserving, !ReadingQueueService.isPreservingNow(work) {
+            return preservationStatusLabel(.queued)
+        }
+        return preservationStatusLabel(work.epubPreservationStatus)
+    }
+
+    /// The copy on the device: the EPUB, or on the phone test build the HTML file.
+    static func localCopy(for work: SavedWork) -> (url: URL, kind: String)? {
+        if WorkReaderPreparation.hasReadableEPUB(for: work) { return (work.fileURL, "EPUB") }
+        if AO3HTMLLibraryStore.hasReadableHTML(for: work) { return (AO3HTMLLibraryStore.htmlURL(for: work), "HTML") }
+        return nil
     }
 
     static func preservationStatusLabel(_ status: EPUBPreservationStatus) -> String {
