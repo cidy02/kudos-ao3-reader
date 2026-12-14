@@ -13,7 +13,7 @@ Run `npm run perf`. Recorded on Node v26.13.1, darwin/arm64 (Apple silicon lapto
 
 | Step | html fixture | plain fixture |
 |---|---:|---:|
-| clean: the AO3 port (ParagraphMaker + sanitizer) | 62 ms | 72 ms |
+| clean: AO3-compatible cleaning (paragraph stage + sanitizer) | 62 ms | 72 ms |
 | load: clean + parse5 + build document | 95 ms | 94 ms |
 | serialize the whole document, canonical | 4.5 ms | 1.5 ms |
 | serialize, no edit, with source slices (first call computes locality) | 31 ms | 108 ms |

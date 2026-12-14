@@ -1,0 +1,23 @@
+{
+ "pages": [
+  {
+   "error": 0,
+   "blocks": [
+    {
+     "text": "灯台守は夜に港の船を数えました。霧が海から港にかかると、遠くで鐘が鳴りました。船は日本の港に帰りましたが、灯台守は夜の海を数えていました。",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "Mara counted the lanterns along the harbour wall twice, because the first count came out odd and the old keeper had always insisted there were forty. The fog made the far ones look like smudges of butter on grey paper, and the bell on the breakwater rang whenever a wave leaned on it hard enough.",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    }
+   ]
+  }
+ ]
+}

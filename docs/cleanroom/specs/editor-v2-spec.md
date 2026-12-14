@@ -55,6 +55,11 @@ with an optional flag that preserves a leading newline; `ParseLimitError` for to
 The result has: no lone UTF-16 surrogates; every `<3` written as `&lt;3`; every line ending as a single LF (CRLF
 and lone CR both become LF); and no occurrences of the literal text `____spacer____`.
 
+Implementation note (2026-12-14, observed, matches goldens): the placeholder is removed until none is left, so text
+that only forms one once another is taken out goes too (`x____spa____spacer____cer____y` gives `xy`). The goldens
+have no input of that kind; every golden with the placeholder gives the same result either way. Removal comes
+before `<3` is escaped (golden `spacer-lt3`: `<____spacer____3` gives `&lt;3`).
+
 ## B. Adding paragraphs: `paragraphStage(value)`
 
 Input: a string of user HTML. Output: HTML in which text sits in paragraphs, the way AO3 stores it. The value is
@@ -91,6 +96,18 @@ Observable rules:
 7. **Boundaries.** Paragraph boundaries from rules 3 and 4 split enclosing paragraphs the same way, then become a
    newline in the output, or a newline, `<p>&nbsp;</p>`, newline for the long kind.
 8. **Empty paragraphs.** A `<p>` with no child nodes at all is removed. One holding only whitespace stays.
+
+Implementation notes (2026-12-14, observed, matches goldens). These record what the code and the goldens do where
+the rules above say otherwise or say nothing; the behaviour is not changed.
+- **Rule 6 is not implemented, and the goldens agree.** Blocks do end up inside `<p>`: a tag scan of the 1,975
+  golden paragraph outputs finds 436 with one of rule 6's elements inside an open `<p>` (412 counting only elements
+  other than `p`), for example `pm-p-in-span` (`<p><span>a<p>b</p>c</span></p>`) and `media-in-p`
+  (`<p>x <audio …></audio> y</p>`). The code wraps and splits only by rules 5 and 7.
+- **Rule 3's whitespace excludes the no-break space (U+00A0).** The whitespace taken together with a newline is
+  POSIX whitespace other than U+00A0; a no-break space next to a newline stays as text, as the goldens keep it.
+- **Literal `<split>` and `</myroot>` in the input lose text.** The stage uses a `split` element as its internal
+  boundary marker and parses the value inside a `myroot` wrapper. `a<split>b</split>c` gives `<p>a</p>` newline
+  `<p>c</p>` (golden `pm-split-literal`), and `a</myroot>b` gives `<p>a</p>` (golden `pm-myroot-close`).
 
 Counts reported alongside (used by `sanitizeValue`): one for each text run trimmed by rule 2, one for each group
 of newlines or `<br>`s turned into a break or boundary by rules 3 and 4, one for each run wrapped by rule 5, and
@@ -149,6 +166,8 @@ fragment's children serialized with the leading-newline flag on.
   one in `report.normalized`.
 - `content` and `notes`: a non-blank `class` keeps only tokens made of an ASCII letter followed by one or more
   ASCII letters, digits, `_` or `-`, joined by single spaces (possibly leaving it empty).
+  Blank means `isBlank` (Ruby `blank?`): U+FEFF is not blank, so `class="\uFEFF"` becomes `class=""` and counts
+  one in `report.attributes.class` (D.5).
 
 ### D.3 Embedded players (`content` only)
 
@@ -175,6 +194,11 @@ For a matching element:
   exactly `fullscreen`, and is removed otherwise.
 - Embeds and objects get `allowscriptaccess="never"` and `allownetworking="internal"`, and any param of either
   name is removed.
+
+Implementation note (2026-12-14, observed, matches goldens): the `object` and `param` path above has no effect. No
+golden output contains an `object` or a `param`: `object` is not in the allowlist, so it is unwrapped and its
+`param` children dropped, and only a matching `embed` inside it survives (golden `embed-object` keeps just the
+`embed`; `embed-object-bad` gives the empty string). The code implements the `iframe` and `embed` cases only.
 
 ### D.4 Audio and video (`content` only)
 

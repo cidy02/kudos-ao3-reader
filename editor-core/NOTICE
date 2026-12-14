@@ -2,13 +2,14 @@ editor-core: third-party notices
 
 1. AO3 cleaning, paragraphing and word count (src/clean.ts, src/sanitize.ts, src/paragraph-maker.ts,
    src/addressable.ts, src/words/index.ts) are Kudos's own code. They were rewritten clean-room on 2026-12-13
-   from a behaviour-only specification (docs/clean-room/editor-v2-spec.md) by a separate writer that saw only
+   from a behaviour-only specification (docs/cleanroom/specs/editor-v2-spec.md) by a separate writer that saw only
    that spec, the rest of editor-core and the goldens, never otwarchive's code or any earlier version of these
    files. Its process record is docs/cleanroom/editor-process-record.md. They contain no otwarchive code.
 
    Test tooling only (not part of the app or of editor.js): the golden generator in test/golden/generate/ runs
    otwarchive's own Ruby (https://github.com/otwcode/otwarchive, commit
-   452391b648f2fb06b55c36133812449747634504, GPL-2.0-or-later). Those files are not in this repository:
+   452391b648f2fb06b55c36133812449747634504; its LICENSE file at that commit is the GNU General Public
+   License version 2, GPL-2.0). Those files are not in this repository:
    test/golden/generate/fetch-upstream.sh downloads them at generate time. The goldens are that program's
    output, used as test data.
 
@@ -16,4 +17,9 @@ editor-core: third-party notices
    (MIT), addressable 2.9.0 (Apache-2.0), Ruby uri 1.1.1 (BSD-2-Clause). src/html5.ts reproduces Nokogiri
    1.19.4's (MIT) HTML5 serializer.
 
-3. Runtime dependencies: parse5 (MIT), prosemirror-model, prosemirror-transform, prosemirror-state (MIT).
+3. Packages bundled into the app's editor.js (the set esbuild's metafile reports for src/bridge/main.ts; the
+   generated THIRD-PARTY-NOTICES.txt next to editor.js carries each licence text in full):
+   entities 9.0.0 (BSD-2-Clause, through parse5), orderedmap 2.1.1 (MIT), parse5 8.1.1 (MIT),
+   prosemirror-commands 1.7.2, prosemirror-history 1.5.1, prosemirror-keymap 1.2.3, prosemirror-model 1.25.13,
+   prosemirror-schema-list 1.6.0, prosemirror-state 1.4.4, prosemirror-transform 1.12.7, prosemirror-view 1.42.9
+   (all MIT), rope-sequence 1.3.4 (MIT), w3c-keyname 2.2.8 (MIT).

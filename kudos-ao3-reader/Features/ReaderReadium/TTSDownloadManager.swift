@@ -83,14 +83,25 @@ public final class TTSDownloadManager: NSObject {
         )
         super.init()
         excludeFromBackup(modelsRoot)
-        if Self.removeLegacySherpaPacks(in: modelsRoot), usesBackgroundSession {
-            UserDefaults.standard.set(true, forKey: Self.removedLegacyPackDefaultsKey)
+        if usesBackgroundSession {
+            // Idempotent: rewrites only a stored sherpa-onnx speaker number,
+            // whether or not an old pack folder is still on disk.
             ReaderSpeechPreferences.migrateLegacySherpaVoiceIdentifier()
+            // Deleting the old packs (~100–420 MB) runs off the main actor so
+            // it never delays launch. Only legacy folder names are touched.
+            let root = modelsRoot
+            let noteKey = Self.removedLegacyPackDefaultsKey
+            Task.detached(priority: .utility) {
+                if TTSDownloadManager.removeLegacySherpaPacks(in: root) {
+                    UserDefaults.standard.set(true, forKey: noteKey)
+                }
+            }
         }
 
         if isModelDownloaded() {
             self.statusPack = .int8V10
             self.status = .completed
+            Self.clearRemovedLegacyPackNote()
         }
         recoverPersistedOperationIfNeeded()
         if usesBackgroundSession {
@@ -99,9 +110,14 @@ public final class TTSDownloadManager: NSObject {
     }
 
     /// Set once the v0.19 sherpa-onnx pack was deleted at launch, so Settings
-    /// can say why Kokoro needs a new download. Never cleared: Settings only
-    /// shows the note while the new Int8 pack is missing.
+    /// can say why Kokoro needs a new download. Cleared once the new Int8
+    /// pack is installed; Settings also shows it only while that pack is
+    /// missing.
     static let removedLegacyPackDefaultsKey = "readerSpeechRemovedLegacySherpaPack"
+
+    private static func clearRemovedLegacyPackNote() {
+        UserDefaults.standard.removeObject(forKey: removedLegacyPackDefaultsKey)
+    }
 
     /// Deletes the old sherpa-onnx (Kokoro v0.19 + eSpeak data) pack folders.
     /// The new engine cannot read them (different model, voices and
@@ -601,6 +617,9 @@ public final class TTSDownloadManager: NSObject {
         downloadTask = nil
         statusPack = pack
         status = .completed
+        if pack == .int8V10 {
+            Self.clearRemovedLegacyPackNote()
+        }
         finishBackgroundEventsIfPossible()
     }
 

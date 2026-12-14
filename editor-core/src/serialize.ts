@@ -24,15 +24,14 @@ export type SerializeResult = { html: string; headOffset: number | null };
 
 const escText = (s: string) =>
   s.replace(/[&<> ]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&nbsp;'))
-    // AO3's fix_bad_characters deletes this literal; "&#95;" keeps the writer's text intact (departure from S5, see README)
+    // AO3 deletes this literal when it saves (spec A); "&#95;" keeps the writer's text intact (departure from S5, see README)
     .replaceAll('____spacer____', '____spacer&#95;___')
     .replace(/\r\n|[\r\n]/g, ' '); // S8
 const escAttr = (s: string) => s.replace(/[&" ]/g, (c) => (c === '&' ? '&amp;' : c === '"' ? '&quot;' : '&nbsp;'));
 
 /**
  * S6 says one newline between sibling blocks. AO3 keeps (and turns into a line break) the newline between two
- * elements it does not strip whitespace around: address, iframe, embed, object (ParagraphMaker's
- * TAG_NAMES_STRIP_WHITESPACE). Between two of those the separator is empty, which the S15 property test found.
+ * elements it is observed not to strip whitespace around: address, iframe, embed, object. Between two of those the separator is empty, which the S15 property test found.
  */
 const NO_STRIP = /^<(?:address|iframe|embed|object)[\s>/]/i;
 const unstripped = (n: PMNode) => n.type.name === 'raw_block' && NO_STRIP.test(n.attrs.source as string);

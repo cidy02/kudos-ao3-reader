@@ -5,7 +5,9 @@ does it only use facts about AO3's interface? This is a best-effort engineering 
 
 ## What was checked
 
-- 113 Swift files mention otwarchive or otwcode: 66 under `kudos-ao3-reader/` and 47 under `KudosTests/`. Android (`android/`) was not checked: it belongs to the Android lane.
+- Swift files only: 113 Swift files mention otwarchive or otwcode, 66 under `kudos-ao3-reader/` and 47 under
+  `KudosTests/`. TypeScript (`editor-core/`), C and Objective-C, scripts and docs were not scanned by this check, and
+  Android (`android/`) was not checked: it belongs to the Android lane.
 - Every cited otwarchive path was grouped by kind: `app/models` 40 citations, `app/views` 25, `config/routes.rb` 19,
   `app/controllers` 13, `config/initializers` 5, `config/config.yml` 5, `app/helpers` 4, `lib/**` 6, others 6.
 - Every citation of `app/models`, `app/helpers`, `app/jobs`, `lib/**` and `config/initializers` (the places where
@@ -27,12 +29,16 @@ does it only use facts about AO3's interface? This is a best-effort engineering 
   `mute_helper`, `bookmarks_helper`), for autocomplete parameters (`lib/autocomplete_source.rb`), and for which
   fields share one allow-list (`Models/AO3Markup.swift`, from `lib/html_cleaner.rb` and `config/config.yml`).
   `AO3Markup.swift` lists the tags Kudos's toolbars offer; it contains no sanitizer.
-- **Clean-room pieces:** `editor-core/src/*` and `Models/AO3WordCounter.swift` were rewritten (see
-  `docs/cleanroom/README.md`) and now say "Contains no otwarchive code".
+- **Clean-room pieces:** five editor-core files (`src/clean.ts`, `sanitize.ts`, `paragraph-maker.ts`,
+  `addressable.ts`, `words/index.ts`) and `Models/AO3WordCounter.swift` were rewritten (see
+  `docs/cleanroom/README.md`) and say "Contains no otwarchive code". The rest of `editor-core/src/` was not
+  rewritten and was not part of this Swift-only scan. A later pass (2026-12-14) reworded its comments that called
+  Kudos code an AO3 "port" or named otwarchive functions, so they now describe behaviour (for example "matches
+  AO3's observed output").
 - **Vendored otwarchive files:** removed. The golden generators download them at run time
   (`editor-core/test/golden/generate/fetch-upstream.sh`).
 
-Verdict: no copied or translated otwarchive code found outside the clean-room pieces. The citations are
+Verdict: no copied or translated otwarchive code found in the Swift files checked. The citations are
 references for facts, which the narrowed agent rule in `.agents/skills/ao3-ground-truth/SKILL.md` now requires.
 
 ## For a second model to review later

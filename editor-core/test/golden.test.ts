@@ -26,10 +26,10 @@ const attempt = (f: () => string): { html: string } | { error: string } => {
 };
 
 // Gumbo keeps <![CDATA[...]]> inside <svg> as a node; parse5 turns it into text. The svg is removed with its contents by
-// the sanitizer either way, so the full pipeline matches (the sanitize_value tests below cover it).
+// the sanitizer either way, so the full pipeline matches (the sanitizeValue tests below cover it).
 const KNOWN_STAGE_DIFFERENCES = new Set(['cdata-svg']);
 
-test('ParagraphMaker stage reproduces every golden', () => {
+test('the paragraph stage reproduces every golden', () => {
   const bad: string[] = [];
   for (const g of golden.cases) {
     const input = inputs.get(g.id)!;
@@ -44,7 +44,7 @@ test('ParagraphMaker stage reproduces every golden', () => {
 });
 
 for (const variant of ['content', 'notes', 'summary'] as Variant[]) {
-  test(`sanitize_value(${variant}) reproduces every golden`, () => {
+  test(`sanitizeValue(${variant}) reproduces every golden`, () => {
     const bad: string[] = [];
     for (const g of golden.cases) {
       const input = inputs.get(g.id)!;

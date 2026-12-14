@@ -284,7 +284,7 @@ private struct SystemLegalNoticesOverview: View {
                     noticeRow("SwiftSoup", detail: "MIT")
                     noticeRow("FluidAudio", detail: "Apache-2.0")
                     noticeRow("Kokoro TTS voices", detail: "Apache-2.0")
-                    noticeRow("PDFium", detail: "BSD-3-Clause")
+                    noticeRow("PDFium", detail: "BSD-3-Clause and Apache-2.0")
                     NavigationLink {
                         LegalNoticesView(document: .thirdParty)
                     } label: {

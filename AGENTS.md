@@ -98,7 +98,7 @@ branch, touch only its files, and never revert another agent's commits.**
   A `could not resolve host` failure is a transient DNS hiccup — just retry.
 - **First build on a fresh clone:** run **`Scripts/fetch-fluidaudio.sh`**. The
   Core ML Kokoro TTS engine builds against a patched FluidAudio at
-  `Packages/FluidAudio`, which is gitignored like `Vendor/` (MuPDF) — the repo
+  `Packages/FluidAudio`, which is gitignored like `Vendor/` (PDFium) — the repo
   tracks the pinned upstream revision plus `Scripts/fluidaudio-kudos.patch`,
   not the 6.4 MB tree. Without it the iOS target fails to resolve.
 - **Verify before commit:** `Scripts/lint.sh` (SwiftLint gate) and `Scripts/test.sh`.

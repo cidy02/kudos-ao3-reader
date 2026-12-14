@@ -1,5 +1,6 @@
 # Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
-"""A tiny PDF writer for the layout tests: base-14 fonts, two Type 3 fonts with odd glyph boxes, raw content streams.
+"""A tiny PDF writer for the layout tests: base-14 fonts, two Type 3 fonts with odd glyph boxes, a Type 3 font for
+Hebrew, Japanese and emoji, raw content streams.
 
 Every string these tests draw is invented example text."""
 
@@ -85,8 +86,58 @@ def _type3_font(add, glyph_d1):
                f"/FirstChar {codes[0]} /LastChar {codes[-1]} /Widths [{widths}] /ToUnicode {to_unicode} 0 R >>")
 
 
+# A Type 3 font for scripts the base-14 fonts lack. Each entry: characters, advance (1/1000 em), glyph box
+# (llx lly urx ury). The ToUnicode map gives each code its character as UTF-16, so a character above U+FFFF maps to
+# a surrogate pair, the way word processors write emoji. Glyphs draw nothing; only their metrics matter here.
+UNI_GROUPS = [
+    ("\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6\u05d7\u05d8\u05d9\u05da\u05db\u05dc\u05dd\u05de"
+     "\u05df\u05e0\u05e1\u05e2\u05e3\u05e4\u05e5\u05e6\u05e7\u05e8\u05e9\u05ea", 550, "40 0 510 700"),  # Hebrew
+    (" ", 250, "0 0 0 0"),
+    (",.", 250, "60 -120 190 100"),
+    # Japanese: full-width advance, ink much narrower than the advance (as kana and punctuation are).
+    ("\u3002\u3001\u306e\u306f\u3057\u305f\u3044\u308b\u308a\u307e\u3059\u3067\u304c\u306b"
+     "\u3068\u304b\u3089\u3066\u304d\u306a\u304f\u6d77\u3092\u706f\u53f0\u5b88\u591c\u8239\u6e2f"
+     "\u5e30\u6570\u3048\u9727\u9060\u9418\u9cf4\u65e5\u672c\u8a9e", 1000, "330 -80 670 760"),
+    ("\u2728\U0001f49c\U0001f600\U0001d504", 1250, "0 -150 1250 850"),  # emoji and an astral letter
+]
+UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
+
+
+def _unicode_type3_font(add):
+    metrics = [(ch, width, box) for chars, width, box in UNI_GROUPS for ch in chars]
+    codes = list(range(33, 33 + len(metrics)))
+    names = [f"g{code}" for code in codes]
+    procs = {}
+    for name, (_, width, box) in zip(names, metrics):
+        body = f"{width} 0 {box}\nd1\n".encode("latin-1")
+        procs[name] = add(f"<< /Length {len(body)} >>\nstream\n".encode("latin-1") + body + b"\nendstream")
+    differences = " ".join(f"{code} /{name}" for code, name in zip(codes, names))
+    entries = "\n".join(f"<{code:02X}> <{ch.encode('utf-16-be').hex().upper()}>" for code, (ch, _, _) in zip(codes, metrics))
+    cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+            "/CMapName /KudosUni def /CMapType 2 def\n1 begincodespacerange <00> <FF> endcodespacerange\n"
+            f"{len(codes)} beginbfchar\n{entries}\nendbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end\n")
+    cmap_bytes = cmap.encode("latin-1")
+    to_unicode = add(f"<< /Length {len(cmap_bytes)} >>\nstream\n".encode("latin-1") + cmap_bytes + b"\nendstream")
+    charprocs = " ".join(f"/{name} {procs[name]} 0 R" for name in names)
+    widths = " ".join(str(width) for _, width, _ in metrics)
+    return add(f"<< /Type /Font /Subtype /Type3 /FontBBox [0 -200 1250 900] /FontMatrix [0.001 0 0 0.001 0 0] "
+               f"/CharProcs << {charprocs} >> /Encoding << /Type /Encoding /Differences [{differences}] >> "
+               f"/FirstChar {codes[0]} /LastChar {codes[-1]} /Widths [{widths}] /ToUnicode {to_unicode} 0 R >>")
+
+
+def uni_encode(txt):
+    """Maps text to the "U" font's codes, as a PDF hex string."""
+    return "<" + "".join(f"{33 + UNI_CHARS.index(c):02X}" for c in txt) + ">"
+
+
+def uni_width(txt, size):
+    """Advance of `txt` in the "U" font at `size` points."""
+    widths = {ch: width for chars, width, _ in UNI_GROUPS for ch in chars}
+    return sum(widths[c] for c in txt) * size / 1000.0
+
+
 def type3_encode(txt):
-    """Maps text to the Type 3 fonts' codes (32 + index in T3_CHARS)."""
+    """Maps text to the Type 3 fonts' codes (32 + index in T3_CHARS). Every glyph advances 0.5 em."""
     return "".join(chr(32 + T3_CHARS.index(c)) for c in txt)
 
 
@@ -101,6 +152,8 @@ def write_pdf(pages, path):
                 for k, v in BASE14.items()}
     font_ids["Z"] = _type3_font(add, "0 0 0 0")          # every glyph box has zero size
     font_ids["R"] = _type3_font(add, "450 -200 50 700")  # every glyph box has right < left
+    font_ids["N"] = _type3_font(add, "40 0 460 700")     # ordinary glyph boxes, every advance 500/1000 em
+    font_ids["U"] = _unicode_type3_font(add)              # Hebrew, Japanese, emoji (see UNI_GROUPS)
     resources = "<< /Font << " + " ".join(f"/{k} {v} 0 R" for k, v in font_ids.items()) + " >> >>"
     pages_index = len(objs) + 1 + 2 * len(pages)
     kids = []

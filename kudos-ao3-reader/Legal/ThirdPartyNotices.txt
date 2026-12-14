@@ -4,7 +4,10 @@ Kudos — Third-Party Notices
 Kudos is free software released under the GNU Affero General Public License
 v3.0 only (see LICENSE.txt in this same bundle location, or the repository's LICENSE
 file). Kudos is distributed with the following third-party Swift packages
-and vendored libraries, each under its own license, reproduced below in full.
+and vendored libraries, each under its own license. The license texts are
+reproduced below in full, except where an entry names another place that
+holds the full text (PDFium's built-in components, ONNX Runtime's
+components).
 
 This file is checked in at kudos-ao3-reader/Legal/ThirdPartyNotices.txt and
 must be kept in sync with
@@ -543,13 +546,42 @@ PDFium (vendored binary, not a Swift package)
    Version: PDFium 161.0.8206.0, prebuilt by pdfium-binaries tag chromium/8206
    (https://github.com/bblanchon/pdfium-binaries). Fetched and checksummed by
    Scripts/fetch-pdfium.sh; see docs/PDF_ENGINE_PDFIUM.md.
-   License: BSD 3-Clause
+   License: BSD-3-Clause and Apache-2.0 (PDFium's licenses/pdfium.txt holds
+   both texts; the BSD text is reproduced here, and the Apache 2.0 text is
+   reproduced under DifferenceKit in this file)
 
    Copyright 2014 The PDFium Authors
 
-   The full licence texts of PDFium and of every component built into it ship
-   inside the app, in PDFium.framework (LICENSE and the licenses/ folder).
-   The components and their licences are:
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions are
+   met:
+
+      * Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+      * Redistributions in binary form must reproduce the above
+   copyright notice, this list of conditions and the following disclaimer
+   in the documentation and/or other materials provided with the
+   distribution.
+      * Neither the name of Google Inc. nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+   "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+   LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+   A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+   OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+   SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+   LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+   DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+   THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+   (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+   PDFium's own licence text and the full licence texts of every component
+   built into it ship inside the app, in the pdfium.framework bundle: LICENSE
+   (PDFium's licenses/pdfium.txt) and the licenses/ folder (one file per
+   component). The components and their licences are:
 
      abseil (Apache-2.0), Anti-Grain Geometry 2.3 (BSD-style), dragonbox
      (Apache-2.0 with LLVM exception, or Boost 1.0), fast_float (MIT),
@@ -565,7 +597,8 @@ PDFium (vendored binary, not a Swift package)
    This software is based in part on the work of the Independent JPEG Group.
 
    pdfium-binaries build scripts: Copyright 2014-2025 Benoit Blanchon,
-   MIT License (text reproduced under ONNX Runtime in this file).
+   MIT License (text reproduced under ONNX Runtime in this file; it also ships
+   in pdfium.framework as LICENSE.pdfium-binaries).
 
    WHY IT IS HERE
    --------------
@@ -577,8 +610,6 @@ PDFium (vendored binary, not a Swift package)
 
 ------------------------------------------------------------------------------
 
-------------------------------------------------------------------------------
-
 13. ONNX Runtime
    Package identity: onnxruntime-libs
    https://github.com/csukuangfj/onnxruntime-libs (prebuilt static libraries of
@@ -587,9 +618,29 @@ PDFium (vendored binary, not a Swift package)
    Product: OnnxRuntimeKit. Linked on iOS only and called through its C API
    (Features/ReaderReadium/KudosKokoroOnnx.c) to run the Kokoro text-to-speech
    model on iOS 26.
-   License: MIT
+   License: MIT (ONNX Runtime's own LICENSE, from microsoft/onnxruntime
+   v1.27.1; the onnxruntime-libs repository ships no licence file of its own)
 
    Copyright (c) Microsoft Corporation
+
+   The static library is Microsoft's iOS framework build (Core ML and XNNPACK
+   execution providers) and has these components built in, as listed in ONNX
+   Runtime v1.27.1's cmake/deps.txt and external build files. Their licence
+   texts are in ONNX Runtime's ThirdPartyNotices.txt
+   (https://github.com/microsoft/onnxruntime/blob/v1.27.1/ThirdPartyNotices.txt)
+   and, for FP16, FXdiv, psimd and pthreadpool, in each project's LICENSE:
+
+     abseil (Apache-2.0), Boost.Mp11 (Boost 1.0), coremltools model format
+     (BSD 3-Clause), cpuinfo (BSD 2-Clause), date (MIT), Eigen (MPL-2.0;
+     source: eigen-mirror commit 1d8b82b0 plus ONNX Runtime's two s390x
+     build patches, named in its cmake/deps.txt and cmake/patches/eigen),
+     FlatBuffers (Apache-2.0), FP16 (MIT), FXdiv (MIT), KleidiAI (Apache-2.0, through
+     XNNPACK on arm64), Microsoft GSL (MIT), nlohmann/json (MIT), ONNX
+     (Apache-2.0), protobuf (BSD 3-Clause), psimd (MIT), pthreadpool
+     (BSD 2-Clause), RE2 (BSD 3-Clause), SafeInt (MIT), XNNPACK
+     (BSD 3-Clause).
+
+   The Apache 2.0 text is reproduced under DifferenceKit in this file.
 
    Permission is hereby granted, free of charge, to any person obtaining a copy
    of this software and associated documentation files (the "Software"), to deal

@@ -12,7 +12,16 @@ read from the repositories' LICENSE files.
 | English phonemizer code | FluidAudio (pinned, patched) | Apache-2.0 | FluidAudio LICENSE; the pinned sources contain no eSpeak |
 | Misaki lexicon (us_lexicon_cache.json) | FluidInference/kokoro-82m-coreml, built from Misaki's us_gold/us_silver | Apache-2.0 | hexgrad/misaki LICENSE (Apache-2.0) and the misaki dataset card (`apache-2.0`) |
 | BART G2P model (G2PEncoder/G2PDecoder) | FluidInference/kokoro-82m-coreml | Apache-2.0 (repository licence) | No separate card names its training data |
-| ONNX Runtime | csukuangfj/onnxruntime-libs 1.27.1 | MIT | package LICENSE |
+| ONNX Runtime | csukuangfj/onnxruntime-libs 1.27.1 (prebuilt static xcframework of microsoft/onnxruntime v1.27.1) | MIT | microsoft/onnxruntime LICENSE at tag v1.27.1. The onnxruntime-libs repository has no LICENSE file; its iOS workflow builds Microsoft's tag with Microsoft's iOS framework settings (Core ML + XNNPACK, `--no_kleidiai`) |
+| Components built into the ONNX Runtime static library | same binary | see list below | ONNX Runtime v1.27.1 `cmake/deps.txt`, `cmake/external/onnxruntime_external_deps.cmake`, `cmake/external/xnnpack.cmake`; licence texts in its `ThirdPartyNotices.txt` |
+
+Components built into the ONNX Runtime static library (iOS framework build): abseil (Apache-2.0), Boost.Mp11
+(BSL-1.0), coremltools model format (BSD-3-Clause), cpuinfo (BSD-2-Clause), date (MIT), Eigen (MPL-2.0, header-only;
+eigen-mirror commit 1d8b82b0 plus ORT's two s390x build patches), FlatBuffers (Apache-2.0), FP16 (MIT), FXdiv (MIT), KleidiAI (Apache-2.0; pulled in by XNNPACK on arm64 —
+`--no_kleidiai` only turns it off in MLAS), Microsoft GSL (MIT), nlohmann/json (MIT), ONNX (Apache-2.0), protobuf
+(BSD-3-Clause), psimd (MIT), pthreadpool (BSD-2-Clause), RE2 (BSD-3-Clause), SafeInt (MIT), XNNPACK (BSD-3-Clause).
+FP16, FXdiv, psimd and pthreadpool are not in ORT's ThirdPartyNotices.txt; their texts are in each project's LICENSE.
+This list is from the build files, not from inspecting the binary's symbols.
 
 Removed: sherpa-onnx (Apache-2.0, but it linked espeak-ng, GPL-3.0) and the Kokoro v0.19 pack with
 espeak-ng-data.

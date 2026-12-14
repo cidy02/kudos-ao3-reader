@@ -573,7 +573,7 @@ export const insertPhrase = (text: string): Command => (state, dispatch) => {
 
 // ---- keys ----------------------------------------------------------------------------------------------------
 
-/** Shift+Return. S10: a break right after another splits the paragraph instead, as AO3's merge_br_tags would. */
+/** Shift+Return. S10: a break right after another splits the paragraph instead, matching AO3's observed output. */
 export const hardBreak: Command = (state, dispatch) => {
   const { $from } = state.selection;
   if (!$from.parent.inlineContent) return false;

@@ -24,9 +24,11 @@ node test-web/perf.ts  # editor-side timings on the fixture
 ```
 
 Tests are TypeScript run directly by Node's type stripping; sources avoid enums and parameter properties for that reason.
-Runtime dependencies are exactly `parse5`, `prosemirror-model`, `prosemirror-transform`, `prosemirror-state`, all pinned.
-(`prosemirror-transform` is a declared runtime dependency as the brief asks; part 1's own code reaches it through
-`prosemirror-state`, which tests use for edits.)
+Runtime dependencies, all pinned in `package.json`: `parse5` and the ProseMirror packages `prosemirror-commands`,
+`-history`, `-keymap`, `-model`, `-schema-list`, `-state`, `-transform` and `-view`. The app's `editor.js` bundles
+those nine plus four they pull in, thirteen in all: `entities` (BSD-2-Clause, through parse5), `orderedmap`,
+`rope-sequence` and `w3c-keyname` (MIT); everything else is MIT too. `npm run bundle` lists them from esbuild's metafile
+and writes their licences to `THIRD-PARTY-NOTICES.txt`; `NOTICE` lists them with versions.
 
 ## Regenerate the goldens
 
@@ -38,8 +40,11 @@ too old for Nokogiri 1.19: `brew install ruby@3.4` and put it first on `PATH`). 
 
 ```
 node test/golden/make-corpus.ts            # writes test/golden/corpus.json (inputs)
+test/golden/generate/fetch-upstream.sh     # downloads the pinned otwarchive files, checks each sha256
 cd test/golden/generate && bundle install && bundle exec ruby generate.rb   # writes test/golden/sanitize.golden.json
 ```
+
+`npm run golden` does not regenerate the word-count goldens (`words.rb`); `test/golden/generate/README.md` says how.
 
 The corpus (1,975 cases): synthetic cases for every rule in spec 3 and 6, realistic chapters, textareas and epub chapter
 bodies from `KudosTests/Fixtures/`, 1,200 seeded fuzz inputs, and 300 serializations of generated documents (so Ruby itself
@@ -71,11 +76,11 @@ schema, SCHEMA_VERSION                                      // ProseMirror schem
 * `LossReport` is spec 6.9. `dropped` counts what AO3 removes (elements with their tag name, attributes by name; an element
   that is removed is counted once, its own attributes are not counted again; comments appear as `#comment`).
   `unwrapped` is attribute-less `span` (schema-level). `preserved` counts raw blocks and inlines. `normalized` counts
-  edits that change bytes but not meaning: ParagraphMaker restructuring (whitespace strips, splits, wraps, deleted empty
+  edits that change bytes but not meaning: paragraph-stage restructuring (whitespace strips, splits, wraps, deleted empty
   paragraphs), `rel` on links, relative image URLs made absolute, newline-to-space in text, `<br>` runs split, list-item
   edge whitespace. It is a count of changes, not of characters.
 * `sources` (on `LoadResult`) holds the original text, the slice map (S16) and the caret maps. Both are built on first use,
-  not at load. Slices are cut from AO3's `fix_bad_characters` view of the text (CRLF to LF, `<3` to `&lt;3`), so an edited
+  not at load. Slices are cut from the character-fixed view of the text (spec A: CRLF to LF, `<3` to `&lt;3`), so an edited
   document written back through `serialize` normalizes those and nothing else in untouched blocks.
 * `appUrl` is the base for relative `img src` (default `https://archiveofourown.org`; otwarchive's own default config says
   `example.org`, production sets its own value, and the goldens use the production one).
@@ -101,12 +106,12 @@ behaviour those rules use), `clean.ts`, `schema.ts`, `build.ts`, `serialize.ts`,
 
 See the "Departures" list in the part 1 report and the commit messages; the ones a reader of the code needs:
 
-1. **S5.** Text also writes `____spacer____` as `____spacer&#95;___`: AO3's `fix_bad_characters` deletes the literal marker, which would silently eat the writer's text.
+1. **S5.** Text also writes `____spacer____` as `____spacer&#95;___`: AO3 deletes the literal marker when it saves (spec A), which would silently eat the writer's text.
 2. **S6.** No newline between two sibling blocks that are both `address`, `iframe`, `embed` or `object`: AO3 strips whitespace around every other block but not these, and turns the newline into a `<br>` paragraph. Found by the S15 property test against Ruby.
 3. **S9 / empty field.** A document that is one empty plain paragraph serializes to the empty string, so an emptied field stays empty.
 4. **Empty block containers** (`<div></div>`, `<blockquote></blockquote>`, an empty list, `<details></details>`) become a preserved raw block rather than gaining an invented empty paragraph.
 5. **`details`** is `summary? block*` (AO3 accepts a `details` with no `summary`).
-6. **Adjacent `<br>` (S10)** inside a paragraph split it exactly as AO3's `merge_br_tags` would (three or more add a spacer paragraph); inside a heading or summary a run collapses to one.
+6. **Adjacent `<br>` (S10)** inside a paragraph split it, matching AO3's observed output (three or more add a spacer paragraph); inside a heading or summary a run collapses to one.
 7. **Scope of the Preserved tier:** also orphan `li`, `dd`, `dt`, `summary`, and anything the schema has no home for (a block inside `p` or a heading keeps that whole container).
 8. **Locality (S16)** cuts slices only where a one-chunk-one-block alignment is verified by reloading the chunk; anything else falls back to canonical output for that block. A blank paragraph between blank lines is written from source only when both neighbours are too.
 9. **Caret mapping (7.5)** aligns decoded text characters (ignoring whitespace) between the original parse and the document, instead of carrying source ranges through the cleaner, because the cleaner re-parses its own output. It is exact for text outside Preserved atoms; whitespace-only positions snap to the nearest text. Documents containing `____spacer____` or lone surrogates get no caret map (offsets are not modelled across those edits).
@@ -182,10 +187,10 @@ recorded session both sides test against (regenerate with `node test-web/bridge-
   alignment and direction are the `align` and `dir` attributes; `hr` is drawn as a centred ⁂; fold-outs show open while
   editing (`data-open` keeps AO3's state); preserved HTML is a locked chip with its tag and a text preview; remote
   images are placeholders naming the host (OD2; the CSP would block them anyway). Atoms carry `contenteditable=false`.
-* **No HTML string reaches the page.** Paste and drop run through part 1's `load` (parse5 and the AO3 cleaning port) and
+* **No HTML string reaches the page.** Paste and drop run through part 1's `load` (parse5 and Kudos's AO3-compatible cleaning) and
   insert the document it builds; copy and cut write our own serializer's HTML. A test counts `innerHTML` writes.
 * **Invariants kept O(edit).** An implicit list paragraph that moves out of a list becomes `<p>`; two adjacent breaks split
-  the paragraph (merge_br_tags), or collapse in a heading or fold-out title.
+  the paragraph (matching AO3's observed output), or collapse in a heading or fold-out title.
 * **The switch check is O(edited blocks)** (verify.ts): the slice layout is proven once per load, then each block rich
   mode writes itself is reparsed with its neighbours, cached per block. Leaving Rich Text it costs under a millisecond for
   a typical edit of the 510,000-character fixture. Equality is modulo the edge-space trim the builder applies to list

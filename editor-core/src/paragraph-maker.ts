@@ -185,8 +185,12 @@ function copyOf(e: N): N {
 
 /**
  * Moves `node` out of every ancestor up to and including `top`. At each level: a node that comes first goes before its
- * parent, one that comes last goes after it, and one in the middle splits the parent in two (the second half is a copy).
- * A parent left with nothing in it stays where it is.
+ * parent, one that comes last goes after it, and one in the middle splits the parent in two. A parent left with nothing
+ * in it stays where it is.
+ *
+ * The split moves the part *before* the node into a copy placed in front of the parent, and the parent keeps the rest.
+ * Markers are handled in document order, so the part before each one is only what lies since the previous marker: the
+ * total work stays linear in the size of the paragraph (moving the part after instead made it quadratic).
  */
 function splitUpTo(node: N, top: N): void {
   for (;;) {
@@ -195,9 +199,9 @@ function splitUpTo(node: N, top: N): void {
     else if (!node.next) parent.insertAfter(node);
     else {
       const copy = copyOf(parent);
-      while (node.next) copy.appendChild(node.next);
-      parent.insertAfter(copy);
-      parent.insertAfter(node);
+      while (parent.first !== node) copy.appendChild(parent.first!);
+      parent.insertBefore(copy);
+      parent.insertBefore(node);
     }
     if (parent === top) {
       if (!top.first) top.unlink(); // rule 8: a paragraph left empty goes

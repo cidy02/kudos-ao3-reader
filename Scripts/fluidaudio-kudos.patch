@@ -746,10 +746,10 @@
          } catch let error as CancellationError {
 diff --git a/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift b/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift
 new file mode 100644
-index 0000000..50f793a
+index 0000000..27cb166
 --- /dev/null
 +++ b/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,118 @@
 +import Foundation
 +
 +/// English text → Misaki IPA without the 7-stage Core ML chain.
@@ -776,6 +776,8 @@ index 0000000..50f793a
 +    private var phonemizer: KokoroAneEnglishPhonemizer?
 +    private var neuralFallbackObserver: (@Sendable (String) -> Void)?
 +    private var neuralFallbackEnabled = true
++    private var neuralFallbackBegin: (@Sendable () -> Void)?
++    private var neuralFallbackEnd: (@Sendable () -> Void)?
 +
 +    /// - Parameters:
 +    ///   - vocab: the Kokoro token table (`vocab.json`); its punctuation is
@@ -804,11 +806,26 @@ index 0000000..50f793a
 +        neuralFallbackEnabled = enabled
 +    }
 +
++    /// `begin` runs immediately before, and `end` immediately after, each
++    /// step that runs the BART G2P Core ML models: loading them in
++    /// ``prepare()`` and guessing one word in ``phonemes(for:)``. Lets a
++    /// caller keep a crash marker on disk only while Core ML is running.
++    public func setNeuralFallbackBracket(
++        begin: (@Sendable () -> Void)?,
++        end: (@Sendable () -> Void)?
++    ) {
++        neuralFallbackBegin = begin
++        neuralFallbackEnd = end
++    }
++
 +    /// Loads the lexicon and the G2P models now, so a missing asset fails
 +    /// here rather than in the middle of the first sentence.
 +    public func prepare() async throws {
 +        _ = try await ensurePhonemizer()
 +        if neuralFallbackEnabled {
++            let end = neuralFallbackEnd
++            neuralFallbackBegin?()
++            defer { end?() }
 +            try await G2PModel.shared.ensureModelsAvailable()
 +        }
 +    }
@@ -820,9 +837,13 @@ index 0000000..50f793a
 +        let phonemizer = try await ensurePhonemizer()
 +        let observer = neuralFallbackObserver
 +        let neural = neuralFallbackEnabled
++        let begin = neuralFallbackBegin
++        let end = neuralFallbackEnd
 +        return try await phonemizer.phonemize(normalized) { word in
 +            observer?(word)
 +            guard neural else { return nil }
++            begin?()
++            defer { end?() }
 +            return try await G2PModel.shared.phonemize(word: word)
 +        }
 +    }

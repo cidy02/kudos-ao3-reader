@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Kudos shared Rich Text / HTML converter for AO3 fields (parse5, ProseMirror schema, AO3 cleaning port, serializer).",
+  "description": "Kudos shared Rich Text / HTML converter for AO3 fields (parse5, ProseMirror schema, AO3-compatible cleaning, serializer).",
   "license": "AGPL-3.0-only",
   "engines": { "node": ">=24" },
   "main": "./src/index.ts",

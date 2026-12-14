@@ -5,9 +5,12 @@
 //   - characters in the order the PDF's text stream gives them, each with its code point, a box, its size and
 //     its style (italic, bold, drawn bold);
 //   - lines (characters sharing a baseline in one run of reading order) and blocks (what a reader sees as one
-//     paragraph), both built here from geometry, never by reordering text;
+//     paragraph), both built here from geometry, never by reordering text (the one exception: a glyph drawn
+//     after its line, back into a gap left for it, as word processors draw fallback-font emoji, joins the line
+//     at its place); right-to-left lines keep logical order; sideways text is left out (KPL_CHAR_ROTATED);
 //   - vector drawings as boxes, marked when they are a plain rectangle or straight axis-aligned stroke.
-// Coordinates are points with the origin at the page's top left and y growing downward.
+// Coordinates are points with the origin at the page's top left and y growing downward. A page whose text mostly
+// runs another way (drawn turned without /Rotate) is turned in quarter turns until that text runs left to right.
 //
 // Portable C11 with no Apple frameworks, so an Android build can call it through JNI. All PDFium calls are
 // serialized by an internal lock, because PDFium is not thread-safe.
@@ -48,13 +51,17 @@ enum {
     KPL_CHAR_BOLD = 1u << 1,        // font is bold (descriptor flag, weight, or font name)
     KPL_CHAR_DRAWN_BOLD = 1u << 2,  // text faked bold by being filled and stroked
     KPL_CHAR_GENERATED = 1u << 3,   // a space PDFium or this layer inserted between words; not in the PDF
-    KPL_CHAR_BOX_REPAIRED = 1u << 4 // the glyph's own box was degenerate; `box` was rebuilt from other data
+    KPL_CHAR_BOX_REPAIRED = 1u << 4,// the glyph's own box was degenerate; `box` was rebuilt from other data
+    KPL_CHAR_ROTATED = 1u << 5      // drawn in another direction than the page's text (a sideways margin note, a
+                                    // diagonal watermark); kept out of lines and blocks (see PDF_ENGINE_PDFIUM.md)
 };
 
 typedef struct {
     uint32_t code;    // Unicode scalar value (U+FFFD when the PDF gives none)
     uint32_t flags;   // KPL_CHAR_*
     KPLRect box;      // horizontal extent of the glyph, vertical extent of its font (not its ink)
+    float advanceX0;  // horizontal extent of the glyph's advance (PDFium's loose box), used to measure the gaps
+    float advanceX1;  // between letters; both 0 when unknown, and then `box` is used instead
     float size;       // effective font size in points
     float baseline;   // y of the baseline
     int32_t font;     // index into KPLPage.fonts, or -1
@@ -72,9 +79,12 @@ typedef struct {
     KPLRect box;
     float baseline;
     float size;          // typical (median) character size on the line
+    float maxSize;       // largest character size on the line (at most 1.5 x size): what the line's leading was
+                         // set for (small caps set most letters smaller than the line's capitals and punctuation)
     size_t firstChar;    // index into KPLPage.chars
     size_t charCount;
     int whitespaceOnly;  // every character is whitespace
+    int rtl;             // mostly right-to-left script: characters are in logical order and run leftward
 } KPLLine;
 
 typedef struct {
@@ -89,7 +99,7 @@ typedef struct {
 } KPLVector;
 
 typedef struct {
-    KPLRect pageBox;     // (0, 0, width, height) after the page's crop box and rotation
+    KPLRect pageBox;     // (0, 0, width, height) after the page's crop box, rotation and any turn to its text
     KPLChar *chars;
     size_t charCount;
     KPLLine *lines;
@@ -132,6 +142,14 @@ KPLError kpl_page_append_char(KPLPage *page, const KPLChar *ch);
 
 /// True for space, tab, CR, LF and no-break space.
 int kpl_is_whitespace(uint32_t code);
+
+/// True for a strong right-to-left letter (Hebrew, Arabic and their presentation forms).
+int kpl_is_strong_rtl(uint32_t code);
+
+/// True for characters of scripts written without spaces between words (Han, Hiragana, Katakana, Bopomofo, CJK
+/// punctuation, fullwidth and halfwidth forms). No space is ever inserted between two of them. Hangul is not one:
+/// Korean spaces its words, so its gaps are measured like any other script's.
+int kpl_is_unspaced_cjk(uint32_t code);
 
 #ifdef __cplusplus
 }

@@ -8,12 +8,34 @@ import type { CleanOptions, Variant } from './sanitize.ts';
 
 export { newReport };
 
+const SPACER = '____spacer____';
+
 /** Section A: lone surrogates out, `<3` escaped, LF line endings, no spacer placeholders. */
 export function fixBadCharacters(text: string): string {
-  return dropInvalidUtf16(text)
-    .replace(/\r\n?/g, '\n')
-    .split('____spacer____').join('')
-    .split('<3').join('&lt;3');
+  const s = dropInvalidUtf16(text).replace(/\r\n?/g, '\n');
+  return (s.includes(SPACER) ? removeSpacers(s) : s).split('<3').join('&lt;3');
+}
+
+/**
+ * `s` with every `____spacer____` taken out, including one that only forms once another is taken out
+ * (`____spa____spacer____cer____` leaves nothing). One pass: the text is copied out, and whenever what has been copied
+ * ends with the placeholder, the placeholder is dropped from it again.
+ */
+function removeSpacers(s: string): string {
+  const out = new Uint16Array(s.length);
+  const last = SPACER.length - 1;
+  let len = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    out[len++] = c;
+    if (c !== 0x5f || len <= last) continue;
+    let k = 0;
+    while (k <= last && out[len - 1 - k] === SPACER.charCodeAt(last - k)) k++;
+    if (k > last) len -= SPACER.length;
+  }
+  let r = '';
+  for (let i = 0; i < len; i += 8192) r += String.fromCharCode(...out.subarray(i, Math.min(len, i + 8192)));
+  return r;
 }
 
 function paragraphs(value: string): { html: string; changes: number } {

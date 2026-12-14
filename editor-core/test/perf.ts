@@ -10,7 +10,7 @@ export function measure(kind: 'html' | 'plain'): { timings: Timing[]; chars: num
   const text = makeFixture(kind);
   const timings: Timing[] = [];
   const time = <T,>(name: string, f: () => T): T => { const t = performance.now(); const r = f(); timings.push({ name, ms: performance.now() - t }); return r; };
-  time('clean (AO3 port: ParagraphMaker + sanitizer)', () => sanitizeValue('content', text));
+  time('clean (AO3-compatible cleaning: paragraph stage + sanitizer)', () => sanitizeValue('content', text));
   const loaded = time('load (clean + parse5 + build document)', () => load(text, 'content'));
   time('serialize whole document, canonical', () => serialize(loaded.doc));
   time('serialize, no edit, source slices (first call computes locality)', () => serializeDoc(loaded.doc, { sources: loaded.sources }));

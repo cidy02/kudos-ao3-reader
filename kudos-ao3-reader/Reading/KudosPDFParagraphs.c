@@ -480,6 +480,17 @@ static int kpp_should_keep_line_break(const KPLPage *page, const KPLLine *previo
     return 1;
 }
 
+/// Wrapped Chinese or Japanese prose: the line ends and the next starts with a character of a script written
+/// without spaces, so the lines join with nothing between them.
+static int kpp_lines_join_unspaced(const KPLPage *page, const KPLLine *previous, const KPLLine *next) {
+    if (previous == NULL || next == NULL || previous->charCount == 0 || next->charCount == 0) {
+        return 0;
+    }
+    uint32_t last = kpp_line_chars(page, previous)[previous->charCount - 1].code;
+    uint32_t first = kpp_line_chars(page, next)[0].code;
+    return kpl_is_unspaced_cjk(last) && kpl_is_unspaced_cjk(first);
+}
+
 /// A tall, thin rectangle (a table's or quote box's vertical side) crossing the rule's middle.
 static int kpp_vertical_stroke_crosses(const KPLPage *page, KPLRect rule, size_t selfIndex) {
     float midY = (rule.y0 + rule.y1) / 2;
@@ -914,7 +925,11 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
             }
             if (ok && text.length > 0) {
                 int keepBreak = kpp_should_keep_line_break(page, previousLine, line, pageMeasure);
-                ok = kpp_text_append_unit(&text, keepBreak ? '\n' : ' ');
+                if (keepBreak) {
+                    ok = kpp_text_append_unit(&text, '\n');
+                } else if (!kpp_lines_join_unspaced(page, previousLine, line)) {
+                    ok = kpp_text_append_unit(&text, ' ');
+                }
             }
             if (segmentLineCount == 0) {
                 segmentFirstLine = line;

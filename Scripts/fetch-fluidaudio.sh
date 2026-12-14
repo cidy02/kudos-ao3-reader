@@ -111,13 +111,15 @@ Pinned at upstream commit \`$COMMIT\`.
    (normaliser, lexicon, custom lexicon, BART G2P fallback) from a
    \`vocab.json\` and a lexicon folder alone, without loading the seven
    Core ML stages. Kudos's ONNX Runtime Kokoro engine (iOS 26) uses it, and
-   can switch the BART G2P fallback off after a crash.
+   can switch the BART G2P fallback off after a crash. It also adds
+   \`setNeuralFallbackBracket(begin:end:)\`, so Kudos can mark just the
+   G2P model load and each per-word G2P call as a crash-risk region.
 
 Patches 2–4 exist to route around the iOS 26.x libBNNS \`SIGSEGV\`
 (FluidAudio #817 / #844). Kudos additionally does not run the Core ML engine
 at all on iOS 26 — see \`KokoroAnePlayback\`. Patch 5 is a fanfic-frontend
 recovery; patch 6 is the Misaki \`the\`/\`to\` weak-form post-pass; patch 7
-is regular-inflection derivation; patch 8 only exposes existing pieces.
+is regular-inflection derivation; patch 8 exposes existing pieces and adds the G2P bracket hook.
 None of 5–8 change compute-unit routing.
 EOF
 

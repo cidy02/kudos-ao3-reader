@@ -1,7 +1,8 @@
 """Applies the spec's counting rules to the golden inputs and compares with AO3's recorded counts.
 Character classes come from Ruby's regex engine (script_ranges.rb). HTML is parsed with
 BeautifulSoup (lxml's HTML parser), a stand-in for SwiftSoup that this container can run.
-Usage: python3 -I check.py <golden dir> <tools dir>"""
+Usage: python3 -I check.py <golden dir> <tools dir> [html.parser|lxml]
+The tools dir holds scripts.txt and word.txt, made by `ruby script_ranges.rb scripts` and `ruby script_ranges.rb word`."""
 import bisect, json, sys
 from bs4 import BeautifulSoup, Comment, CData, Doctype, Declaration, ProcessingInstruction
 
@@ -14,6 +15,10 @@ def load_ranges(path):
         a, b = line.split(); lo.append(int(a, 16)); hi.append(int(b, 16))
     return lo, hi
 
+import os
+for name, kind in (('scripts.txt', 'scripts'), ('word.txt', 'word')):
+    if not os.path.exists(f'{tools}/{name}'):
+        sys.exit(f'{tools}/{name} is missing: make it with `ruby {tools}/script_ranges.rb {kind} > {tools}/{name}`')
 SCRIPT = load_ranges(f'{tools}/scripts.txt')
 WORD = load_ranges(f'{tools}/word.txt')
 

@@ -21,8 +21,8 @@ function changedRanges(trs: readonly Transaction[], size: number): [number, numb
 
 /**
  * After an edit, near what changed: an `implicit` paragraph (written without `<p>`) is only valid as the first child of
- * a list item, so one that moved anywhere else becomes explicit (S7); two adjacent `<br>` split the paragraph as
- * AO3's merge_br_tags does, and collapse to one in a heading or fold-out title (S10, part 1 departure 6).
+ * a list item, so one that moved anywhere else becomes explicit (S7); two adjacent `<br>` split the paragraph, matching
+ * AO3's observed output, and collapse to one in a heading or fold-out title (S10, part 1 departure 6).
  */
 export const invariants = new Plugin({
   appendTransaction(trs, _old, state) {

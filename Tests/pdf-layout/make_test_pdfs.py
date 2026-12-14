@@ -1,5 +1,5 @@
 # Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
-"""Builds the layout test PDFs. One case per requirement in docs/clean-room/pdf-pdfium-spec.md, plus cases for the
+"""Builds the layout test PDFs. One case per requirement in docs/cleanroom/specs/pdf-pdfium-spec.md, plus cases for the
 paragraph rules the converter relies on. All text is invented.
 
 usage: python3 make_test_pdfs.py OUTDIR"""
@@ -9,7 +9,8 @@ import sys
 import textwrap
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pdfwriter import Page, hline, paragraph, rect, runs, text, type3_encode, write_pdf  # noqa: E402
+from pdfwriter import (Page, hline, paragraph, rect, runs, text, type3_encode, uni_encode, uni_width,  # noqa: E402
+                       write_pdf)
 
 LEFT = 72
 TOP = 720
@@ -278,6 +279,140 @@ def case_bad_page():
     return pages
 
 
+# Text for the script cases. Invented, like everything else here.
+FALLBACK_SEGMENTS = ["Authors note, thanks for reading ", "\u2728", "and for all the kudos ", "\U0001f49c",
+                     "see you soon, when"]
+FALLBACK_LINE2 = "the lighthouse finally gets its new lamp and the keeper learns the truth."
+FALLBACK_PARA1 = "Authors note, thanks for reading \u2728 and for all the kudos \U0001f49c see you soon, when " \
+                 "the lighthouse finally gets its new lamp and the keeper learns the truth."
+ASTRAL_PARA = "A gothic letter \U0001d504 stands in this line, drawn in its place in the stream."
+
+HEBREW = [
+    ["\u05d4\u05e9\u05d5\u05de\u05e8 \u05d4\u05dc\u05da \u05dc\u05d0\u05d5\u05e8\u05da "
+     "\u05d4\u05d7\u05d5\u05de\u05d4 \u05d1\u05db\u05dc \u05e2\u05e8\u05d1 \u05d5\u05e1\u05e4\u05e8 "
+     "\u05d0\u05ea \u05d4\u05e4\u05e0\u05e1\u05d9\u05dd \u05e9\u05d3\u05dc\u05e7\u05d5 "
+     "\u05de\u05e2\u05dc \u05d4\u05de\u05d9\u05dd",
+     "\u05d4\u05e2\u05e8\u05e4\u05dc \u05db\u05d9\u05e1\u05d4 \u05d0\u05ea \u05d4\u05e0\u05de\u05dc "
+     "\u05d5\u05d4\u05e4\u05e2\u05de\u05d5\u05df \u05e6\u05dc\u05e6\u05dc \u05d1\u05db\u05dc "
+     "\u05e4\u05e2\u05dd \u05e9\u05d2\u05dc \u05e4\u05d2\u05e2 \u05d1\u05e9\u05d5\u05d1\u05e8 "
+     "\u05d4\u05d2\u05dc\u05d9\u05dd,",
+     "\u05d5\u05d0\u05d9\u05e9 \u05dc\u05d0 \u05e9\u05d0\u05dc \u05d0\u05d5\u05ea\u05d5 "
+     "\u05de\u05d3\u05d5\u05e2."],
+    ["\u05d4\u05e1\u05e4\u05d9\u05e0\u05d4 \u05d7\u05d6\u05e8\u05d4 \u05dc\u05e0\u05de\u05dc "
+     "\u05de\u05d0\u05d5\u05d7\u05e8 \u05d1\u05dc\u05d9\u05dc\u05d4 \u05d5\u05d4\u05d3\u05d9\u05d9"
+     "\u05d2\u05d9\u05dd \u05e7\u05e9\u05e8\u05d5 \u05d0\u05d5\u05ea\u05d4 \u05dc\u05e8\u05e6\u05d9"
+     "\u05e3 \u05d4\u05d9\u05e9\u05df",
+     "\u05d1\u05e9\u05e7\u05d8 \u05e8\u05d1."],
+]
+
+JAPANESE = ["\u706f\u53f0\u5b88\u306f\u591c\u306b\u6e2f\u306e\u8239\u3092\u6570\u3048\u307e\u3057\u305f"
+            "\u3002\u9727\u304c\u6d77\u304b\u3089\u6e2f\u306b\u304b\u304b\u308b\u3068\u3001\u9060\u304f"
+            "\u3067",
+            "\u9418\u304c\u9cf4\u308a\u307e\u3057\u305f\u3002\u8239\u306f\u65e5\u672c\u306e\u6e2f\u306b"
+            "\u5e30\u308a\u307e\u3057\u305f\u304c\u3001\u706f\u53f0\u5b88\u306f\u591c\u306e\u6d77",
+            "\u3092\u6570\u3048\u3066\u3044\u307e\u3057\u305f\u3002"]
+
+SMALL_CAPS = textwrap.wrap(PROSE[0], 60)[:3]
+LETTER_SPACED = [textwrap.wrap(PROSE[1], 50)[0].split(), textwrap.wrap(PROSE[1], 50)[1].split()]
+MARGIN_NOTE = "Printed from an invented archive"
+
+
+def n_text(txt, x, y, size=12):
+    """Text in the "N" Type 3 font, whose every glyph advances half an em, so positions can be worked out here."""
+    return f"BT /N {size} Tf {x} {y} Td <{type3_encode(txt).encode('latin-1').hex()}> Tj ET\n"
+
+
+def case_astral_and_fallback_glyphs():
+    # Paragraph 1 is set the way a word processor sets glyphs its main font lacks: the line is one text object with
+    # holes, and the fallback glyphs (here emoji, one above U+FFFF and so written as a UTF-16 surrogate pair) are
+    # drawn into the holes after the rest of the line. They must land in their holes, in one paragraph with the
+    # next line.
+    x = LEFT
+    slots = []
+    pieces = []
+    for segment in FALLBACK_SEGMENTS:
+        if segment in ("\u2728", "\U0001f49c"):
+            slots.append((segment, x))
+            hole = uni_width(segment, 12) + 3   # the glyph, then a word space after it
+            pieces.append(f"{-hole * 1000 / 12:.0f}")
+            x += hole
+        else:
+            pieces.append(f"<{type3_encode(segment).encode('latin-1').hex()}>")
+            x += 6 * len(segment)
+    content = f"BT /N 12 Tf {LEFT} {TOP} Td [{' '.join(pieces)}] TJ ET\n"
+    for glyph, slot_x in slots:
+        content += f"BT /U 12 Tf {slot_x} {TOP} Td {uni_encode(glyph)} Tj ET\n"
+    content += n_text(FALLBACK_LINE2, LEFT, TOP - 14)
+    # Paragraph 2 draws a letter above U+FFFF in stream order.
+    before, after = ASTRAL_PARA.split("\U0001d504")
+    y = TOP - 40
+    content += n_text(before, LEFT, y)
+    x = LEFT + 6 * len(before)
+    content += f"BT /U 12 Tf {x} {y} Td {uni_encode(chr(0x1d504))} Tj ET\n"
+    content += n_text(after, x + uni_width(chr(0x1d504), 12), y)
+    return [Page(content)]
+
+
+def case_right_to_left():
+    # Hebrew, right aligned, drawn the way word processors draw it: each line's glyphs left to right in visual
+    # order. PDFium gives the characters back in logical order, each left of the one before.
+    content = ""
+    y = TOP
+    for para in HEBREW:
+        for line in para:
+            visual = line[::-1]
+            x = 540 - uni_width(visual, 12)
+            content += f"BT /U 12 Tf {x:.2f} {y} Td {uni_encode(visual)} Tj ET\n"
+            y -= 14
+        y -= 12
+    content += prose_page(PROSE[0:1], top=y)
+    return [Page(content)]
+
+
+def case_cjk_spacing():
+    # Japanese prose: full-width advances, ink much narrower. No space may appear inside a line or at a line join.
+    content = ""
+    y = TOP
+    for line in JAPANESE:
+        content += f"BT /U 12 Tf {LEFT} {y} Td {uni_encode(line)} Tj ET\n"
+        y -= 16
+    content += prose_page(PROSE[0:1], top=y - 14)
+    return [Page(content)]
+
+
+def case_small_caps_and_letter_spacing():
+    # Paragraph 1 in small caps as a word processor draws it: capitals and punctuation at 12 pt, the other letters
+    # as capitals at 9.6 pt, leading set for 12 pt. Paragraph 2 letter-spaced (3 pt tracking), words placed with
+    # gaps and no space glyphs. Then ordinary prose at the same leading.
+    content = ""
+    y = TOP
+    for line in SMALL_CAPS:
+        pieces = []
+        for ch in line:
+            size = 9.6 if ch.islower() else 12
+            pieces.append(f"/F1 {size} Tf ({ch.upper()}) Tj")
+        content += f"BT {LEFT} {y} Td " + " ".join(pieces) + " ET\n"
+        y -= 13.8
+    y -= 14
+    for words in LETTER_SPACED:
+        body = " -500 ".join(f"({word})" for word in words)
+        content += f"BT /F1 12 Tf 3 Tc {LEFT} {y} Td [{body}] TJ 0 Tc ET\n"
+        y -= 13.8
+    y -= 14
+    for line in wrap(PROSE[2]):
+        content += text(line, LEFT, y)
+        y -= 13.8
+    return [Page(content)]
+
+
+def case_rotated_text():
+    # Page 1: body text with a sideways note in the margin (its own text matrix, no /Rotate). Page 2: a whole
+    # page drawn turned a quarter, with no /Rotate, so all its text runs up the page.
+    content = f"BT /F1 8 Tf 0 1 -1 0 30 200 Tm ({MARGIN_NOTE}) Tj ET\n" + prose_page(PROSE[0:2])
+    sideways = "q 0 1 -1 0 612 0 cm\n" + prose_page(PROSE[2:4], top=540) + "Q\n"
+    return [Page(content), Page(sideways)]
+
+
 CASES = {
     "req1_paragraph_lines_one_block": case_req1_paragraph_lines_one_block,
     "req2_no_letters_lost": case_req2_no_letters_lost,
@@ -293,6 +428,11 @@ CASES = {
     "centered_heading": case_centered_heading,
     "rotated_and_cropped": case_rotated_and_cropped,
     "bad_page": case_bad_page,
+    "astral_and_fallback_glyphs": case_astral_and_fallback_glyphs,
+    "right_to_left": case_right_to_left,
+    "cjk_spacing": case_cjk_spacing,
+    "small_caps_and_letter_spacing": case_small_caps_and_letter_spacing,
+    "rotated_text": case_rotated_text,
 }
 
 

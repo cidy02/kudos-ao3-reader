@@ -13,6 +13,12 @@ on:
       - 'kudos-ao3-reader/Reading/KudosPDFParagraphs.*'
       - 'Tests/pdf-layout/**'
       - '.github/workflows/pdf-layout.yml'
+  pull_request:
+    paths:
+      - 'kudos-ao3-reader/Reading/KudosPDFLayout.*'
+      - 'kudos-ao3-reader/Reading/KudosPDFParagraphs.*'
+      - 'Tests/pdf-layout/**'
+      - '.github/workflows/pdf-layout.yml'
   workflow_dispatch:
 
 jobs:

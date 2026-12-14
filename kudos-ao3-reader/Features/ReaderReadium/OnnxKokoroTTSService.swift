@@ -340,11 +340,12 @@ public final class OnnxKokoroTTSService: TTSService {
     }
 
     public func setVoice(id: String) {
-        // A voice preference saved by the removed sherpa-onnx engine is a
-        // speaker number; map it to the v1.0 voice of the same name.
-        let resolved = KokoroVoiceCatalog.identifier(forLegacySherpaSpeakerID: id) ?? id
-        if availableVoices.contains(where: { $0.identifier == resolved }) {
-            currentVoice = resolved
+        // A sherpa-onnx speaker number ("3") is rewritten to its v1.0 voice
+        // before it gets here (`ReaderSpeechController.applyPreferences` and
+        // `TTSDownloadManager.init` call
+        // `ReaderSpeechPreferences.migrateLegacySherpaVoiceIdentifier()`).
+        if availableVoices.contains(where: { $0.identifier == id }) {
+            currentVoice = id
         }
     }
 
@@ -865,8 +866,6 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
 
     let usedProvider: KokoroExecutionProvider
     let frontend: KokoroAneEnglishTextFrontend
-    /// Whether BART G2P (Core ML) may run for unknown words.
-    let usesNeuralG2P: Bool
     private let handle: OpaquePointer
     private let vocab: KokoroAneVocab
     private let voicesDirectory: URL
@@ -877,14 +876,12 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
         usedProvider: KokoroExecutionProvider,
         vocab: KokoroAneVocab,
         frontend: KokoroAneEnglishTextFrontend,
-        usesNeuralG2P: Bool,
         voicesDirectory: URL
     ) {
         self.handle = handle
         self.usedProvider = usedProvider
         self.vocab = vocab
         self.frontend = frontend
-        self.usesNeuralG2P = usesNeuralG2P
         self.voicesDirectory = voicesDirectory
     }
 
@@ -940,6 +937,13 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
             lexiconDirectory: modelDirectory
         )
         await frontend.setNeuralFallbackObserver(onGuessedWord)
+        // The crash marker brackets only the BART G2P Core ML steps (loading
+        // the models in `prepare()` and guessing each unknown word), not the
+        // lexicon work around them.
+        await frontend.setNeuralFallbackBracket(
+            begin: { KokoroOnnxG2PHealth.begin() },
+            end: { KokoroOnnxG2PHealth.end() }
+        )
         var neural = !KokoroOnnxG2PHealth.isNeuralG2PDisabled
         if neural {
             do {
@@ -956,7 +960,6 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
             // The lexicon loaded but the G2P model did not: keep reading,
             // skipping words no lexicon knows, rather than not reading at all.
             Log.tts.error("Kokoro G2P failed to load; lexicon only: \(error.localizedDescription, privacy: .public)")
-            neural = false
             await frontend.setNeuralFallbackEnabled(false)
             do {
                 try await frontend.prepare()
@@ -972,7 +975,6 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
             usedProvider: session.provider,
             vocab: vocab,
             frontend: frontend,
-            usesNeuralG2P: neural,
             voicesDirectory: modelDirectory.appendingPathComponent(
                 KokoroRuntimeFingerprint.voicesDirectoryName,
                 isDirectory: true
@@ -1047,6 +1049,11 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
     /// model run. A sentence whose IPA passes the split threshold is cut at
     /// sentence, then word, then halfway boundaries — the same ladder the Core
     /// ML engine uses — so no run reaches the model's 510-token cap.
+    ///
+    /// `@concurrent`: with approachable concurrency a plain nonisolated async
+    /// function runs on its caller's actor, and the caller (`generateChunk`)
+    /// is on the main actor — this keeps the NLTokenizer splitting off it.
+    @concurrent
     func tokenPieces(for text: String) async -> [[Int32]] {
         var queue = [text]
         var pieces: [[Int32]] = []
@@ -1055,7 +1062,7 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
             guard piece.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
             let ipa: String
             do {
-                ipa = try await phonemes(for: piece)
+                ipa = try await frontend.phonemes(for: piece)
             } catch {
                 Log.tts.error("Kokoro phonemization failed: \(error.localizedDescription, privacy: .public)")
                 continue
@@ -1073,15 +1080,6 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
             pieces.append(ids)
         }
         return pieces
-    }
-
-    private func phonemes(for text: String) async throws -> String {
-        guard usesNeuralG2P else { return try await frontend.phonemes(for: text) }
-        // Bracket the one step that can run Core ML (BART G2P). A marker
-        // left by a crash turns neural G2P off on the next launch.
-        KokoroOnnxG2PHealth.begin()
-        defer { KokoroOnnxG2PHealth.end() }
-        return try await frontend.phonemes(for: text)
     }
 
     private static func halves(of text: String) -> [String]? {
@@ -1111,6 +1109,8 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
     /// One ONNX Runtime run. `tokens` already carries the 0 pad at each end.
     func synthesize(tokens: [Int32], voice: String, speed: Float) throws -> [Float] {
         // Style row by phoneme count, pads excluded — the reference rule.
+        // Counted after vocab filtering (unknown phonemes dropped), where the
+        // reference uses the raw phoneme string's length; the two rarely differ.
         let row = min(max(tokens.count - 2 - 1, 0), Self.styleRows - 1)
         let table = try styleTable(for: voice)
         let style = Array(table[(row * Self.styleWidth)..<((row + 1) * Self.styleWidth)])
@@ -1178,12 +1178,18 @@ nonisolated enum OnnxKokoroError: Error, LocalizedError {
 
 /// Crash guard for the one Core ML model the ONNX engine runs: BART G2P,
 /// used only for words no lexicon knows. Same idea as `KokoroAneHealth` — a
-/// marker written before and removed after each phonemization; a marker
-/// still on disk at the next launch means the process died inside it, and
-/// neural G2P stays off on this device from then on (unknown words are
-/// skipped, every other word still reads).
+/// marker written immediately before and removed immediately after each
+/// G2P model load and each guessed word (the frontend's bracket hook); a
+/// marker still on disk at the next launch means the process died inside
+/// Core ML, and neural G2P is switched off (unknown words are skipped, every
+/// other word still reads).
+///
+/// The switch-off is not permanent: it is recorded against this app build
+/// and OS build, and lapses when either changes — an OS update can fix the
+/// fault, and a new app build may carry a fixed model or workaround.
 nonisolated enum KokoroOnnxG2PHealth: Sendable {
-    private static let disabledKey = "kokoro.onnx.g2pDisabled"
+    /// Holds the `environmentStamp` under which G2P was switched off.
+    private static let disabledKey = "kokoro.onnx.g2pDisabledForBuild"
 
     private static var markerURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -1191,17 +1197,40 @@ nonisolated enum KokoroOnnxG2PHealth: Sendable {
             .appendingPathComponent(".kudos-kokoro-onnx-g2p-inflight")
     }
 
+    /// App version and build plus the OS version and build, e.g.
+    /// `1.4 (212) | Version 26.4 (Build 23E224)`.
+    static var environmentStamp: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build)) | \(ProcessInfo.processInfo.operatingSystemVersionString)"
+    }
+
+    /// The whole rule, free of `UserDefaults` and the filesystem.
+    static func isDisabled(recordedStamp: String?, currentStamp: String) -> Bool {
+        recordedStamp == currentStamp
+    }
+
     /// Runs the audit of the previous launch exactly once per process.
     private static let audited: Bool = {
-        guard FileManager.default.fileExists(atPath: markerURL.path) else { return true }
-        try? FileManager.default.removeItem(at: markerURL)
-        UserDefaults.standard.set(true, forKey: disabledKey)
+        let defaults = UserDefaults.standard
+        if FileManager.default.fileExists(atPath: markerURL.path) {
+            try? FileManager.default.removeItem(at: markerURL)
+            defaults.set(environmentStamp, forKey: disabledKey)
+        } else if let recorded = defaults.string(forKey: disabledKey),
+                  !isDisabled(recordedStamp: recorded, currentStamp: environmentStamp) {
+            // Recorded under another app or OS build: let G2P try again.
+            defaults.removeObject(forKey: disabledKey)
+        }
         return true
     }()
 
     static var isNeuralG2PDisabled: Bool {
         _ = audited
-        return UserDefaults.standard.bool(forKey: disabledKey)
+        return isDisabled(
+            recordedStamp: UserDefaults.standard.string(forKey: disabledKey),
+            currentStamp: environmentStamp
+        )
     }
 
     static func begin() {
@@ -1215,12 +1244,6 @@ nonisolated enum KokoroOnnxG2PHealth: Sendable {
 
     static func end() {
         try? FileManager.default.removeItem(at: markerURL)
-    }
-
-    /// Lets neural G2P run again (for a "try again" affordance).
-    static func reset() {
-        UserDefaults.standard.removeObject(forKey: disabledKey)
-        end()
     }
 }
 #endif

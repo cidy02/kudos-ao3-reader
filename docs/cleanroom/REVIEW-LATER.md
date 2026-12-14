@@ -35,3 +35,15 @@ review afterwards. Highest risk first. Nothing here has had a second model's rev
 ## Loose ends
 14. SWCompression is no longer used by the app but is still a dependency.
 15. Older docs (REDESIGN_PLAN.md, docs/reports/*, TASKS.md) still describe MuPDF and sherpa-onnx as history.
+
+## From the adversarial review, round 1 (2026-12-14)
+Three fresh-context reviewers checked the branch; their findings were fixed in the commit after 5806d2a75.
+These are what was left open on purpose:
+16. `KudosTests/AO3WordCounterGoldenTests.swift` finds its fixtures through `#filePath`. That works on a simulator on
+    the build Mac but not on a device or on the sandboxed macOS host. Bundling the JSON as test resources would fix it.
+17. PDF layout: vertical CJK (tategaki) is not handled; rotated text that is a minority on a page is dropped as page
+    furniture; fallback-glyph re-insertion is limited to left-to-right lines; Hangul keeps word spaces by gap.
+18. Read Aloud: the per-sentence energy envelope and diagnostics in `generateChunk` still run on the main actor;
+    KokoroCastPreflight still treats the ONNX engine as having no scan frontend.
+19. `docs/WRITING_EDITOR_ARCHITECTURE.md` still calls editor-core "ports" and names otwarchive functions; it must stay
+    byte-identical with the Android branch, so it changes there and here together.

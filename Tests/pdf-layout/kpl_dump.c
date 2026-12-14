@@ -115,8 +115,8 @@ static int dump_layout(const char *path) {
             printf(", \"lines\": [\n");
             for (size_t lineIndex = 0; lineIndex < block->lineCount; lineIndex++) {
                 const KPLLine *line = &page->lines[block->firstLine + lineIndex];
-                printf("      {\"baseline\": %.2f, \"size\": %.2f, \"box\": ", (double)line->baseline,
-                       (double)line->size);
+                printf("      {\"baseline\": %.2f, \"size\": %.2f, \"maxSize\": %.2f, \"rtl\": %s, \"box\": ",
+                       (double)line->baseline, (double)line->size, (double)line->maxSize, line->rtl ? "true" : "false");
                 put_rect(line->box);
                 printf(", \"text\": \"");
                 for (size_t c = 0; c < line->charCount; c++) {

@@ -122,6 +122,7 @@ struct KokoroModelConfigurationTests {
         let fileManager = FileManager.default
         let temporaryRoot = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fileManager.removeItem(at: temporaryRoot) }
+        try fileManager.createDirectory(at: temporaryRoot, withIntermediateDirectories: true)
 
         for fileName in ["kokoro-v1.0.onnx", "vocab.json", "us_lexicon_cache.json", "g2p_vocab.json"] {
             try Data(fileName.utf8).write(to: temporaryRoot.appendingPathComponent(fileName))

@@ -18,9 +18,12 @@ import FluidAudio
 /// documents it as existing so a frontend can offer "words I guessed at" for
 /// correction. Phonemising a chapter is a fraction of the cost of speaking it.
 ///
-/// **Core ML only.** the ONNX Runtime engine takes text and returns audio with no exposed
-/// frontend, so on iOS 26 there is nothing to ask. `isAvailable` says so rather
-/// than offering a button that cannot work.
+/// **Core ML only.** The ONNX Runtime engine (iOS 26) does have a frontend —
+/// FluidAudio's `KokoroAneEnglishTextFrontend`, owned by `OnnxKokoroEngine` —
+/// but this scan is built on `KokoroAneManager` and the Core ML pack, and
+/// wiring it to the ONNX engine's frontend (its fallback observer and G2P
+/// crash guard) is not done yet. `isAvailable` says so rather than offering a
+/// button that cannot work.
 /// `nonisolated` like every sibling helper here: the module builds with
 /// `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`, so without it the whole-chapter
 /// NER pass and the guessed-word file write would both run on the main actor

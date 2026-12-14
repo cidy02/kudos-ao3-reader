@@ -22,7 +22,7 @@ const sentinelBlock = () => (sentinel ??= schema.nodes.paragraph!.create(null, s
 const SEPARATOR = new RegExp(`[${POSIX_SPACE}]*\\n[${POSIX_SPACE}]*`, 'g');
 const PRESERVED = new Set([...REMOVE_CONTENTS, 'table', 'pre', 'dl', 'figure', 'address', 'ruby', 'rt', 'rp', 'audio', 'video', 'source', 'track', 'embed', 'object', 'param', 'dd', 'dt', 'caption', 'colgroup', 'tbody', 'tfoot', 'thead', 'tr', 'td', 'th']);
 
-/** Offsets between the text HTML mode shows (original) and AO3's fix_bad_characters view of it (the slice source). */
+/** Offsets between the text HTML mode shows (original) and its character-fixed view (spec A; the slice source). */
 type Segment = { f0: number; f1: number; o0: number; o1: number };
 
 function mapFixed(original: string): { text: string; segs: Segment[]; ok: boolean } {
@@ -74,7 +74,7 @@ type CaretMap = {
 
 export class Sources implements SourceInfo {
   readonly original: string;
-  readonly text: string; // AO3's fix_bad_characters view of the (stripped) original: slices are cut from this
+  readonly text: string; // the character-fixed view (spec A) of the (stripped) original: slices are cut from this
   private variant: Variant;
   private doc: PMNode;
   private opts: { appUrl?: string };
@@ -162,7 +162,7 @@ export class Sources implements SourceInfo {
     return out;
   }
 
-  /** Splits a run of loose top-level nodes at blank lines and <br><br> the way ParagraphMaker would. */
+  /** Splits a run of loose top-level nodes at blank lines and <br><br>, matching the paragraph stage's output (spec B). */
   private splitRun(F: string, nodes: N[], chunks: { start: number; end: number; spacer?: boolean }[]): void {
     let segStart = -1, segEnd = -1;
     const closeSeg = () => {

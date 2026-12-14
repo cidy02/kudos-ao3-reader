@@ -1,6 +1,6 @@
 // Kudos original code, written from a behaviour specification (clean-room). Contains no otwarchive code.
 //
-// Counts words the way AO3 reports them after posting, per docs/clean-room/word-counter-spec.md.
+// Counts words the way AO3 reports them after posting, per docs/cleanroom/specs/word-counter-spec.md.
 // Process record: docs/cleanroom/wordcounter-process-record.md.
 
 import Foundation

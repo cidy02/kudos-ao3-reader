@@ -6,7 +6,8 @@
 #   ios-arm64                         device
 #   ios-arm64_x86_64-simulator        simulator, both architectures in one binary
 #   macos-arm64_x86_64                macOS
-# Each framework carries PDFium's public headers and its licence files (LICENSE, licenses/). The headers are also
+# Each framework carries PDFium's public headers and its licence files (LICENSE = PDFium's licenses/pdfium.txt,
+# LICENSE.pdfium-binaries, licenses/). The headers are also
 # copied to Vendor/PDFium/include for the app's header search path, and the licences to Vendor/PDFium/licenses.
 #
 # Replaces Scripts/build-mupdf.sh. Runs on macOS (uses xcodebuild when present); on Linux it assembles the same
@@ -90,8 +91,12 @@ copy_headers() {  # source package, destination Headers directory
 }
 
 copy_licences() {  # source package, destination directory
+    # The package's top-level LICENSE is pdfium-binaries' MIT licence for its build scripts, not PDFium's.
+    # PDFium's own licence (BSD-3-Clause and Apache-2.0) is licenses/pdfium.txt: ship that as LICENSE, and keep
+    # the MIT text under its own name.
     mkdir -p "$2/licenses"
-    cp "$1/LICENSE" "$2/LICENSE"
+    cp "$1/licenses/pdfium.txt" "$2/LICENSE"
+    cp "$1/LICENSE" "$2/LICENSE.pdfium-binaries"
     cp "$1"/licenses/* "$2/licenses/"
 }
 

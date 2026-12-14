@@ -32,8 +32,9 @@ if ! command -v xcodebuild >/dev/null 2>&1; then
   exit 1
 fi
 
-if [ ! -d "$ROOT/Vendor/PDFium.xcframework" ]; then
-  echo "build-unsigned-ipa: missing Vendor/PDFium.xcframework (gitignored — it is fetched, not cloned)." >&2
+# Both outputs of fetch-pdfium.sh: the framework, and the headers the app's header search path points at.
+if [ ! -d "$ROOT/Vendor/PDFium.xcframework" ] || [ ! -d "$ROOT/Vendor/PDFium/include" ]; then
+  echo "build-unsigned-ipa: missing Vendor/PDFium.xcframework or Vendor/PDFium/include (gitignored — fetched, not cloned)." >&2
   echo "                    Fetch it once with:  Scripts/fetch-pdfium.sh" >&2
   exit 1
 fi

@@ -82,7 +82,7 @@ class Walker {
     if (cur && cur.length) for (const part of this.splitBreaks(cur)) this.pushParagraph(part);
   }
 
-  /** S10: no two adjacent <br>. A run splits the paragraph as AO3's merge_br_tags does (three or more add a spacer). */
+  /** S10: no two adjacent <br>. A run splits the paragraph, matching AO3's observed output (three or more add a spacer). */
   splitBreaks(cur: PMNode[]): PMNode[][] {
     const parts: PMNode[][] = [];
     let part: PMNode[] = [];

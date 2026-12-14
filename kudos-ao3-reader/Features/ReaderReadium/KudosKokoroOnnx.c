@@ -274,7 +274,13 @@ int KudosKokoroOnnxRun(
             failed = kudos_check(api, api->GetTensorMutableData(output, (void **)&data), error,
                                  errorCapacity);
         }
-        if (!failed && count > 0) {
+        if (!failed && (count == 0 || data == NULL)) {
+            // Success always hands back samples: an empty output is an error,
+            // not a NULL buffer the caller would have to special-case.
+            kudos_set_error(error, errorCapacity, "Kokoro model returned no audio samples");
+            failed = 1;
+        }
+        if (!failed) {
             float *copy = malloc(count * sizeof(float));
             if (copy == NULL) {
                 kudos_set_error(error, errorCapacity, "out of memory");

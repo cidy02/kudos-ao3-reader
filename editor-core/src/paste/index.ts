@@ -283,6 +283,6 @@ export function precleanPaste(html: string): { html: string; report: PrecleanRep
   };
   visit(body);
   if (source === 'word') wordLists(body, listStyles, markers, report);
-  // parse5 writes a literal ____spacer____ back out, and AO3's fix_bad_characters would delete it (part 1, S5).
+  // parse5 writes a literal ____spacer____ back out, and AO3 would delete it when it saves (spec A; part 1, S5).
   return { html: serialize(body as never).replaceAll('____spacer____', '____spacer&#95;___'), report };
 }

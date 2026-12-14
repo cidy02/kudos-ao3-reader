@@ -3,7 +3,7 @@
 // Untouched blocks go out as their source slices. Once per load the slice layout itself is proven: the unedited
 // serialization is the source text (free, and true for every realistic chapter), or else it reparses to the
 // document (one parse, for malformed input). With a sound layout only the blocks rich mode writes itself can change
-// the text, and each of those is reparsed together with its neighbours (where the parser and ParagraphMaker can
+// the text, and each of those is reparsed together with its neighbours (where the parser and the paragraph stage can
 // carry anything across a block boundary). That is O(edited blocks) per switch instead of a full reparse, which a
 // 510,000-character chapter can't afford within B11 (150 ms). Results are cached per block and neighbours. A layout
 // that is not sound (the parser moved content, as foster parenting out of a broken table does) falls back to the

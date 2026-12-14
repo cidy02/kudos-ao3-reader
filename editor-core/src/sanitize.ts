@@ -6,7 +6,7 @@
 
 import { Kind, N } from './dom.ts';
 import { childrenToHtml, parseIn } from './html5.ts';
-import { strip } from './ruby.ts';
+import { isBlank, strip } from './ruby.ts';
 import { InvalidUriError, joinUrl, normalizeUrl, parseUrl } from './addressable.ts';
 import { REMOVE_CONTENTS } from './paragraph-maker.ts';
 
@@ -212,8 +212,37 @@ function embedSource(url: string): EmbedSource | null {
 // The walk and the cleaners
 // ---------------------------------------------------------------------------------------------------------
 
-// Sanitize's REGEX_PROTOCOL: Ruby's \s is ASCII whitespace.
-const PROTOCOL = /^[ \t\r\n\f\v]*([^/#]*?)(?::|&#0*58|&#x0*3a)/i;
+/**
+ * The protocol at the start of an attribute value, or null when it has none (spec D.1). Gives the same result as the
+ * pattern `^[ \t\r\n\f\v]*([^/#]*?)(?::|&#0*58|&#x0*3a)` (case-insensitive), but in one pass: that pattern backtracks
+ * over a long run of leading whitespace and takes time quadratic in its length.
+ *
+ * Leading ASCII whitespace is skipped; the protocol is everything from there up to the first `:`, `&#58` or `&#x3a`
+ * (any number of leading zeros, any case), provided no `/` or `#` comes first.
+ */
+export function protocolOf(value: string): string | null {
+  const n = value.length;
+  let start = 0;
+  while (start < n && ASCII_SPACE.has(value.charCodeAt(start))) start++;
+  for (let i = start; i < n; i++) {
+    const c = value.charCodeAt(i);
+    if (c === 0x3a /* : */) return value.slice(start, i);
+    if (c === 0x26 /* & */ && value.charCodeAt(i + 1) === 0x23 /* # */ && isColonReference(value, i + 2)) return value.slice(start, i);
+    if (c === 0x2f /* / */ || c === 0x23 /* # */) return null;
+  }
+  return null;
+}
+
+/** ASCII whitespace as Ruby's `\s` has it: space, tab, CR, LF, FF, VT. */
+const ASCII_SPACE = new Set([0x20, 0x09, 0x0d, 0x0a, 0x0c, 0x0b]);
+
+/** Whether `0*58` or `[xX]0*3[aA]` starts at `i` (what follows it does not matter). */
+function isColonReference(s: string, i: number): boolean {
+  const hex = s.charCodeAt(i) === 0x78 || s.charCodeAt(i) === 0x58;
+  if (hex) i++;
+  while (s.charCodeAt(i) === 0x30) i++;
+  return hex ? s[i] === '3' && (s[i + 1] === 'a' || s[i + 1] === 'A') : s[i] === '5' && s[i + 1] === '8';
+}
 const UNSAFE_ESCAPES: Record<string, string> = { ' ': '%20', '"': '%22' };
 
 type Env = { node: N; name: string; allowlisted: boolean };
@@ -297,8 +326,8 @@ class Sanitizer {
       }
       const list = protocols?.get(attrName);
       if (list) {
-        const m = PROTOCOL.exec(attr.value);
-        if (m ? !list.has(m[1].toLowerCase()) : !list.has(RELATIVE)) {
+        const protocol = protocolOf(attr.value);
+        if (protocol !== null ? !list.has(protocol.toLowerCase()) : !list.has(RELATIVE)) {
           this.removeAttribute(node, attr.name);
           continue;
         }
@@ -332,7 +361,7 @@ function classTransformer(report: SanitizeReport | undefined): Transformer {
   return ({ node }) => {
     if (node.kind !== Kind.Element) return;
     const value = node.attr('class');
-    if (value === undefined || /^[\s\u0085]*$/.test(value)) return;
+    if (value === undefined || isBlank(value)) return; // blank as ActiveSupport has it: U+FEFF is not blank
     const tokens = value.split(/[ \t\n\v\f\r\0]+/).filter((t) => t !== '');
     const kept = tokens.filter((t) => CLASS_TOKEN.test(t));
     node.setAttr('class', kept.join(' '));

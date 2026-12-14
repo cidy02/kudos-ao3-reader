@@ -161,6 +161,41 @@ def check_bad_page(doc):
         check(texts(pages[3]) == m.PROSE[2:3], "bad page: page 4")
 
 
+def check_astral_and_fallback(doc):
+    blocks = texts(doc["pages"][0])
+    check(len(blocks) == 2, f"astral: expected 2 paragraphs, got {len(blocks)}")
+    check(blocks[:1] == [m.FALLBACK_PARA1], "astral: fallback glyphs not put back in their line, or paragraph split")
+    check(blocks[1:2] == [m.ASTRAL_PARA], "astral: letter above U+FFFF not kept as one character")
+    check(not any("\ufffd" in b for b in blocks), "astral: replacement characters in the text")
+
+
+def check_right_to_left(doc):
+    blocks = texts(doc["pages"][0])
+    expected = [" ".join(para) for para in m.HEBREW] + [m.PROSE[0]]
+    check(blocks == expected, "rtl: Hebrew paragraphs not kept whole in logical order")
+
+
+def check_cjk_spacing(doc):
+    blocks = texts(doc["pages"][0])
+    check(blocks == ["".join(m.JAPANESE), m.PROSE[0]], "cjk: spaces put between Japanese characters or lines")
+
+
+def check_small_caps_and_letter_spacing(doc):
+    blocks = texts(doc["pages"][0])
+    check(len(blocks) == 3, f"small caps: expected 3 paragraphs, got {len(blocks)}")
+    check(blocks[:1] == [" ".join(m.SMALL_CAPS).upper()], "small caps: paragraph split at its lines")
+    check(blocks[1:2] == [" ".join(w for line in m.LETTER_SPACED for w in line)],
+          "letter spacing: letters split apart or word spaces lost")
+    check(blocks[2:3] == [m.PROSE[2]], "small caps: following paragraph wrong")
+
+
+def check_rotated_text(doc):
+    pages = doc["pages"]
+    check(len(pages) == 2 and texts(pages[0]) == m.PROSE[0:2], "rotated: sideways margin note not kept out of the body")
+    check(len(pages) == 2 and not any(b["larger"] for b in pages[0]["blocks"]), "rotated: body flagged larger")
+    check(len(pages) == 2 and texts(pages[1]) == m.PROSE[2:4], "rotated: page drawn turned without /Rotate not read")
+
+
 CHECKS = {
     "req1_paragraph_lines_one_block": check_req1,
     "req2_no_letters_lost": check_req2,
@@ -176,6 +211,11 @@ CHECKS = {
     "centered_heading": check_heading,
     "rotated_and_cropped": check_rotated,
     "bad_page": check_bad_page,
+    "astral_and_fallback_glyphs": check_astral_and_fallback,
+    "right_to_left": check_right_to_left,
+    "cjk_spacing": check_cjk_spacing,
+    "small_caps_and_letter_spacing": check_small_caps_and_letter_spacing,
+    "rotated_text": check_rotated_text,
 }
 
 

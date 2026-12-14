@@ -265,6 +265,128 @@ static void test_utf16_ranges_and_page_numbers(void) {
     kpl_page_free(page);
 }
 
+static void test_gaps_measured_between_advances(void) {
+    // Finding 5: narrow ink inside a wider advance ("i", "l", kana) must not read as word gaps. Each letter's ink is
+    // 2 pt wide in a 6 pt advance, so ink boxes are 4 pt apart, more than the 3.6 pt word-gap threshold; the
+    // advances touch. A real 6 pt gap between advances is a word space.
+    KPLPage *page = new_page();
+    const char *words[] = { "illicit", "lilt" };
+    float x = 72.0f;
+    for (int word = 0; word < 2; word++) {
+        for (const char *cursor = words[word]; *cursor != '\0'; cursor++) {
+            KPLRect ink = { x + 2.0f, 89.44f, x + 4.0f, 103.0f };
+            KPLChar ch;
+            memset(&ch, 0, sizeof(ch));
+            ch.code = (uint32_t)(unsigned char)*cursor;
+            ch.size = 12.0f;
+            ch.baseline = 100.0f;
+            ch.font = -1;
+            ch.box = ink;
+            ch.advanceX0 = x;
+            ch.advanceX1 = x + 6.0f;
+            if (kpl_page_append_char(page, &ch) != KPL_OK) {
+                abort();
+            }
+            x += 6.0f;
+        }
+        x += 6.0f;
+    }
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    char text[256];
+    if (page->lineCount == 1) {
+        line_text(page, 0, text, sizeof(text));
+        CHECK(strcmp(text, "illicit lilt") == 0, "line was \"%s\"", text);
+    } else {
+        CHECK(0, "expected 1 line, got %zu", page->lineCount);
+    }
+    kpl_page_free(page);
+}
+
+static void test_cjk_takes_no_spaces(void) {
+    // Finding 5: between two Han or kana characters no space is put, even where PDFium hints one or the gap is
+    // wide; between a Han character and a Latin word the usual rules hold.
+    KPLPage *page = new_page();
+    const uint32_t codes[] = { 0x706F, 0x53F0, 0x5B88, 0x306F };
+    float x = 72.0f;
+    for (int index = 0; index < 4; index++) {
+        if (index == 2) {
+            KPLRect none = { x, 100.0f, x, 100.0f };
+            add_char(page, ' ', none, 100.0f, 12.0f, KPL_CHAR_GENERATED);
+            x += 5.0f;
+        }
+        KPLRect box = { x + 3.0f, 89.44f, x + 9.0f, 103.0f };
+        add_char(page, codes[index], box, 100.0f, 12.0f, 0);
+        x += 12.0f;
+    }
+    add_text(page, "Kudos", x + 4.0f, 100.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    CHECK(page->lineCount == 1, "expected 1 line, got %zu", page->lineCount);
+    if (page->lineCount == 1) {
+        const KPLLine *line = &page->lines[0];
+        CHECK(line->charCount == 10, "expected 4 + space + 5 characters, got %zu", line->charCount);
+        CHECK(line->charCount == 10 && page->chars[line->firstChar + 4].code == ' ', "no space before the Latin word");
+    }
+    kpl_page_free(page);
+}
+
+static void test_right_to_left_lines(void) {
+    // Finding 3: Hebrew in logical order, each letter left of the one before, is one line per baseline; a right
+    // aligned paragraph whose last line is short stays one block, and the line is marked right-to-left.
+    KPLPage *page = new_page();
+    float baseline = 100.0f;
+    for (int line = 0; line < 3; line++) {
+        float right = 540.0f;
+        int letters = line == 2 ? 20 : 60;
+        for (int index = 0; index < letters; index++) {
+            uint32_t code = (index % 7 == 6) ? ' ' : (uint32_t)(0x05D0 + index % 27);
+            KPLRect box = { right - 6.0f, baseline - 10.56f, right, baseline + 3.0f };
+            add_char(page, code, box, baseline, 12.0f, 0);
+            right -= 6.0f;
+        }
+        baseline += 14.0f;
+    }
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    CHECK(page->lineCount == 3, "expected 3 lines, got %zu", page->lineCount);
+    CHECK(page->blockCount == 1, "expected 1 block, got %zu", page->blockCount);
+    if (page->lineCount == 3) {
+        CHECK(page->lines[0].rtl && page->lines[2].rtl, "lines not marked right-to-left");
+        CHECK(page->lines[0].charCount == 60 && page->chars[page->lines[0].firstChar].code == 0x05D0,
+              "logical order lost");
+        CHECK(fabsf(page->lines[2].box.x1 - 540.0f) < 0.01f && fabsf(page->lines[2].box.x0 - 420.0f) < 0.01f,
+              "short last line measured wrong: %.1f-%.1f", (double)page->lines[2].box.x0,
+              (double)page->lines[2].box.x1);
+    }
+    kpl_page_free(page);
+}
+
+static void test_letter_spaced_words(void) {
+    // Finding 6: letters 3 pt apart (tracking) with PDFium's space hint between every pair: the words stay whole and
+    // only the wider gaps between words become spaces.
+    KPLPage *page = new_page();
+    const char *words[] = { "the", "lantern", "keeper", "walked" };
+    float x = 72.0f;
+    for (int word = 0; word < 4; word++) {
+        for (const char *cursor = words[word]; *cursor != '\0'; cursor++) {
+            if (cursor != words[word]) {
+                KPLRect none = { x, 100.0f, x, 100.0f };
+                add_char(page, ' ', none, 100.0f, 12.0f, KPL_CHAR_GENERATED);
+            }
+            char letter[2] = { *cursor, '\0' };
+            x = add_text(page, letter, x, 100.0f, 12.0f, 0) + 3.0f;
+        }
+        x += 6.0f;
+    }
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    char text[256];
+    if (page->lineCount == 1) {
+        line_text(page, 0, text, sizeof(text));
+        CHECK(strcmp(text, "the lantern keeper walked") == 0, "line was \"%s\"", text);
+    } else {
+        CHECK(0, "expected 1 line, got %zu", page->lineCount);
+    }
+    kpl_page_free(page);
+}
+
 int main(void) {
     test_bad_box_keeps_line_and_measure();
     test_zero_size_boxes_count();
@@ -274,6 +396,10 @@ int main(void) {
     test_paragraph_boundaries_from_baselines();
     test_empty_page();
     test_utf16_ranges_and_page_numbers();
+    test_gaps_measured_between_advances();
+    test_cjk_takes_no_spaces();
+    test_right_to_left_lines();
+    test_letter_spaced_words();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

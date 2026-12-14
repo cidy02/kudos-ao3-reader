@@ -39,7 +39,10 @@ bblanchon/pdfium-binaries, release `chromium/8206` (PDFium 161.0.8206.0), from G
 | pdfium-linux-x64.tgz (tests only) | d9a0530e58ba813240eb699ad47c1c699e4dd6f967941b4a76ca1e9e61f38d89 |
 | pdfium-mac-univ.tgz | not yet recorded: download, record its sha256 in the log and the script |
 
-The iOS packages hold a dynamic `lib/libpdfium.dylib` (deployment target 17.0, no V8, no XFA) and `include/`.
+The iOS packages hold PDFium as a dynamic library in two forms, a bare `lib/libpdfium.dylib` and a framework
+`lib/pdfium.framework` (the one Kudos embeds), built for deployment target 17.0 with no V8 and no XFA, plus
+`include/`, PDFium's licence files under `licenses/` and a top-level `LICENSE` that is pdfium-binaries' own MIT
+licence. *(Corrected 2026-12-14: this line first said the packages hold only `lib/libpdfium.dylib`.)*
 
 ## What the old layer provided, in plain words
 

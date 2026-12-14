@@ -64,7 +64,7 @@ function examplesOf(loss: LossReport, styles: Record<string, number>): string[] 
 
 const escapeText = (s: string) => s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
 
-/** P1: the clipboard's HTML if there is any, else its plain text paragraphed by ParagraphMaker (via the same load). */
+/** P1: the clipboard's HTML if there is any, else its plain text paragraphed by the paragraph stage (via the same load). */
 export function pasteContent(html: string | null | undefined, text: string | null | undefined, variant: Variant): PasteResult | null {
   const kind = html ? 'html' : text ? 'text' : null;
   if (!kind) return null;

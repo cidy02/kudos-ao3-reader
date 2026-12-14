@@ -564,6 +564,10 @@ final class ReaderSpeechController {
     /// changes take effect on the next utterance through `config`.
     func applyPreferences() {
         guard let ttsService else { return }
+        // A pin saved by the removed sherpa-onnx engine is a speaker number no
+        // v1.0 voice list contains; rewrite it before resolving, or it would
+        // silently fall back to the best voice instead of the reader's choice.
+        ReaderSpeechPreferences.migrateLegacySherpaVoiceIdentifier()
         let language = publication?.metadata.language ?? Language(code: .bcp47(Locale.current.identifier))
         let voiceID = ReaderSpeechPreferences.resolvedVoiceIdentifier(
             language: language,
