@@ -765,7 +765,7 @@ nonisolated enum SyncTombstoneRecordType: String, Codable, CaseIterable {
     /// reader's chapter, else the Readium reader's overall percent.
     var readingProgressLabel: String? {
         if !hasEPUB, AO3HTMLLibraryGate.isEnabled,
-           let number = AO3HTMLLibraryStore.progress(forWorkID: id)?.chapterNumber {
+           let number = AO3HTMLLibraryStore.progress(forWorkID: id)?.displayChapter {
             return "Ch \(number)"
         }
         if lastSpineIndex > 0 { return "Ch \(lastSpineIndex + 1)" }

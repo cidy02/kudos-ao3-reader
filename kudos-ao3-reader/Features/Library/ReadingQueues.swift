@@ -663,14 +663,11 @@ struct AddToQueueView: View {
             onMoved(result.moved)
             if KeepOffline.queueKeeps(queue.keepsWorksOffline) {
                 Task {
-                    for work in result.added {
-                        guard work.modelContext != nil, !work.isPendingDeletion,
-                              work.activeQueueMemberships.contains(where: { $0.queue?.id == queue.id })
-                        else { continue }
-                        try? await ReadingQueueService.preserve(work, in: context, allowsWork: {
-                            privacy.allows(.works([$0], twins: remoteWorks))
-                        })
-                    }
+                    // One run over many works: a gap between works and a stop on pushback.
+                    await ReadingQueueService.preserveMany(result.added, in: context, allowsWork: { work in
+                        work.activeQueueMemberships.contains(where: { $0.queue?.id == queue.id })
+                            && privacy.allows(.works([work], twins: remoteWorks))
+                    })
                 }
             }
             UserDefaults.standard.set(queue.id.uuidString, forKey: "lastAddedReadingQueueID")
@@ -693,13 +690,11 @@ struct AddToQueueView: View {
             ReadingQueueService.append(works, to: queue, state: entryState, origin: origin, in: context)
             return
         }
-        for work in works {
-            guard work.modelContext != nil, privacy.allows(privacyTarget) else { return }
-            _ = await ReadingQueueService.addAndPreserve(
-                work, to: queue, state: entryState, origin: origin, in: context,
-                allowsPreservation: { _ in privacy.allows(privacyTarget) }
-            )
-        }
+        // One run over many works: a gap between works and a stop on pushback.
+        await ReadingQueueService.addAndPreserveMany(
+            works, to: queue, state: entryState, origin: origin, in: context,
+            allowsPreservation: { _ in privacy.allows(privacyTarget) }
+        )
     }
 
     private func move(to queue: ReadingQueue, from source: ReadingQueue) {

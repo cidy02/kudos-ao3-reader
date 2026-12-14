@@ -735,7 +735,8 @@ enum ReadingQueueService {
         origin: ReadingQueueMembershipOrigin? = nil,
         in context: ModelContext,
         allowsPreservation: (SavedWork) -> Bool = { _ in true },
-        fetchMetadata: WorkAvailability.MetadataFetch? = nil
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
+        signedInDownload: Bool = false
     ) async -> ReadingQueueMembership {
         let membership = add(work, to: queue, state: state, origin: origin, in: context)
         // A smart queue never downloads. `add` already refused the membership.
@@ -743,12 +744,60 @@ enum ReadingQueueService {
         // T-276: a queue with Keep downloaded off is just a list; nothing is fetched.
         guard KeepOffline.queueKeeps(queue.keepsWorksOffline) else { return membership }
         do {
-            try await preserve(work, in: context, fetchMetadata: fetchMetadata, allowsWork: allowsPreservation)
+            try await preserve(
+                work, in: context, fetchMetadata: fetchMetadata, allowsWork: allowsPreservation,
+                signedInDownload: signedInDownload
+            )
         } catch {
             // User-facing callers keep the queue membership and surface the
             // preservation state on the work instead of throwing out of the UI.
         }
         return membership
+    }
+
+    /// Adds many works to a queue at once, then, when the queue keeps works offline,
+    /// fetches them as a run over many works does (DESIGN.md): anonymous, a gap
+    /// between works, and a stop when AO3 pushes back or the phone is offline.
+    /// Every membership is added before the first request, so the list shows them all.
+    static func addAndPreserveMany(
+        _ works: [SavedWork],
+        to queue: ReadingQueue,
+        state: ReadingQueueMembershipState = .inLine,
+        origin: ReadingQueueMembershipOrigin? = nil,
+        in context: ModelContext,
+        allowsPreservation: (SavedWork) -> Bool = { _ in true }
+    ) async {
+        let added = works.filter { $0.modelContext != nil && !$0.isPendingDeletion }
+        for work in added {
+            _ = add(work, to: queue, state: state, origin: origin, in: context)
+        }
+        guard queue.kind != .smart, KeepOffline.queueKeeps(queue.keepsWorksOffline) else { return }
+        await preserveMany(added, in: context, allowsWork: allowsPreservation)
+    }
+
+    /// One work at a time with `preservationRequestPauseNanos` between them, the 429
+    /// hold checked before each, and a stop on pushback.
+    static func preserveMany(
+        _ works: [SavedWork], in context: ModelContext, allowsWork: (SavedWork) -> Bool = { _ in true }
+    ) async {
+        for (offset, work) in works.enumerated() {
+            if offset > 0 {
+                do { try await Task.sleep(nanoseconds: preservationRequestPauseNanos) } catch { return }
+            }
+            if await AO3Client.shared.rateLimitHoldRemaining != nil { return }
+            guard !Task.isCancelled else { return }
+            guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else { continue }
+            do {
+                _ = try await preserve(
+                    work, in: context, fetchMetadata: WorkAvailability.anonymousFetch,
+                    allowsWork: allowsWork, throwsPushback: true
+                )
+            } catch is CancellationError {
+                if Task.isCancelled { return }
+            } catch {
+                guard WorkDownload.bulkDownloadContinues(after: error) else { return }
+            }
+        }
     }
 
     /// Save for Later on, or off — the one toggle every row and menu shares.
@@ -789,12 +838,13 @@ enum ReadingQueueService {
         origin: ReadingQueueMembershipOrigin? = nil,
         in context: ModelContext,
         allowsPreservation: (SavedWork) -> Bool = { _ in true },
-        fetchMetadata: WorkAvailability.MetadataFetch? = nil
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
+        signedInDownload: Bool = false
     ) async -> ReadingQueueMembership {
         let queue = ensureSavedForLaterQueue(in: context)
         return await addAndPreserve(
             work, to: queue, state: state, origin: origin, in: context, allowsPreservation: allowsPreservation,
-            fetchMetadata: fetchMetadata
+            fetchMetadata: fetchMetadata, signedInDownload: signedInDownload
         )
     }
 
@@ -908,7 +958,8 @@ enum ReadingQueueService {
         downloadEPUB: ((Int) async throws -> URL)? = nil,
         fetchMetadata: WorkAvailability.MetadataFetch? = nil,
         allowsWork: (SavedWork) -> Bool = { _ in true },
-        throwsPushback: Bool = false
+        throwsPushback: Bool = false,
+        signedInDownload: Bool = false
     ) async throws -> PreservationOutcome {
         guard allowsWork(work) else { throw CancellationError() }
         normalize(work)
@@ -946,10 +997,11 @@ enum ReadingQueueService {
 
         do {
             // Phone test build: AO3 answers the EPUB link with /404, so go through the
-            // download menu (EPUB, or HTML), anonymously as runs over many works do.
+            // download menu (EPUB, or HTML). Anonymous, as runs over many works are, unless
+            // one work the user asked for passes `signedInDownload`.
             if AO3HTMLLibraryGate.isEnabled, downloadEPUB == nil {
                 try await WorkReaderPreparation.restoreReadableEPUB(
-                    for: work, in: context, signedIn: false, forReading: false, allowsWork: allowsWork
+                    for: work, in: context, signedIn: signedInDownload, forReading: false, allowsWork: allowsWork
                 )
                 guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
                 // An HTML copy leaves the EPUB status queued: it describes the EPUB.

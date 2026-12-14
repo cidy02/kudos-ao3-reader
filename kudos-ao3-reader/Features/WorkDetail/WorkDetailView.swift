@@ -1179,6 +1179,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             return "Reading keeps a copy on your device for now. After you finish, it's removed "
                 + "unless you download, favorite, or queue the work."
         }
+        // Phone test build: an HTML copy is offline whatever the EPUB status says.
+        let hasHTMLOnly = !WorkReaderPreparation.hasReadableEPUB(for: work)
+            && AO3HTMLLibraryStore.hasReadableHTML(for: work)
+        if work.isInSavedForLaterQueue, hasHTMLOnly {
+            return "Want to Read. A downloaded HTML copy stays on your device for reading without internet."
+        }
         if work.isInSavedForLaterQueue {
             switch work.epubPreservationStatus {
             case .preserved:
@@ -1207,7 +1213,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         }
         switch work.readingState {
         case .finished:
-            return work.hasEPUB
+            return work.hasLocalCopy
                 ? "Finished."
                 : "Finished. Its copy was removed to save space, and Kudos gets it again when "
                     + "you read it."
@@ -1413,7 +1419,8 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     origin: resolvedOrigin,
                     in: context,
                     // One work the user asked for: their session can see a restricted work.
-                    fetchMetadata: WorkAvailability.signedInFetch
+                    fetchMetadata: WorkAvailability.signedInFetch,
+                    signedInDownload: true
                 )
                 working = false
                 queueNotice = "Added to Want to Read."
@@ -1507,7 +1514,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             let outcome: ReadingQueueService.PreservationOutcome
             do {
                 outcome = try await ReadingQueueService.preserve(
-                    work, in: context, fetchMetadata: WorkAvailability.signedInFetch
+                    work, in: context, fetchMetadata: WorkAvailability.signedInFetch, signedInDownload: true
                 )
             } catch is CancellationError {
                 queueNotice = "Preservation was cancelled."
@@ -1687,7 +1694,10 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                     if linkedChapterID != nil, WorkReaderPreparation.hasReadableEPUB(for: work) {
                         await openLinkedChapter(in: work, openingContents: openingContents)
                     } else {
-                        if openingContents { router.panel = .readerChapters }
+                        // The HTML reader (phone test build) has no chapter sheet to arm.
+                        if openingContents, WorkReaderPreparation.hasReadableEPUB(for: work) {
+                            router.panel = .readerChapters
+                        }
                         readerWork = work
                     }
                 } catch let error as AO3Error {
@@ -1811,7 +1821,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
     static func downloadItem(
         for work: SavedWork, downloadOnSubscribe: Bool
     ) -> DownloadQueue.Item? {
-        guard downloadOnSubscribe, !work.hasEPUB,
+        guard downloadOnSubscribe, !work.hasLocalCopy,
               let url = URL(string: work.sourceURL)
         else { return nil }
         return DownloadQueue.Item(

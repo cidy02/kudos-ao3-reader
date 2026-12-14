@@ -352,10 +352,19 @@ enum WorkReaderPreparation {
                 await withCheckedContinuation { restoresInFlight[workUUID, default: []].append($0) }
             }
             if waited {
+                try Task.checkCancellation()
                 guard work.modelContext != nil, !work.isPendingDeletion, allowsWork(work) else {
                     throw CancellationError()
                 }
-                if hasReadableCopy(for: work) { return }
+                if hasReadableCopy(for: work) {
+                    // A Read that waited behind a Download still starts the work again.
+                    if forReading, work.isFinished {
+                        work.isFinished = false
+                        work.markModified()
+                        try context.save()
+                    }
+                    return
+                }
             }
             if AO3HTMLLibraryStore.hasReadableHTML(for: work) { return }
             restoresInFlight[workUUID] = []
@@ -414,11 +423,15 @@ enum WorkReaderPreparation {
             work.epubPreservationStatus = .preserved
             work.preservedAt = Date()
         }
-        work.lastSpineIndex = 0
-        // The intra-chapter fraction pairs with the spine index — clear both so
-        // the fresh copy doesn't restore mid-chapter-one from a stale fraction.
-        work.lastScrollFraction = 0
-        work.legacyReaderProgress = nil
+        // Read starts the fresh copy at the beginning. A download that isn't a Read
+        // (Download, Keep offline, Want to Read) keeps a place synced from another device.
+        if forReading {
+            work.lastSpineIndex = 0
+            // The intra-chapter fraction pairs with the spine index — clear both so
+            // the fresh copy doesn't restore mid-chapter-one from a stale fraction.
+            work.lastScrollFraction = 0
+            work.legacyReaderProgress = nil
+        }
         await AO3EPUBChapterWordCounter.populate(for: work)
         work.markModified()
         try context.save()
@@ -1300,7 +1313,8 @@ private struct RemoteWorkContextMenuModifier: ViewModifier {
                     origin: queueOrigin ?? ReadingQueueMembershipOrigin(kind: .manual),
                     in: context,
                     // One work the user asked for: their session can see a restricted work.
-                    fetchMetadata: WorkAvailability.signedInFetch
+                    fetchMetadata: WorkAvailability.signedInFetch,
+                    signedInDownload: true
                 )
             }
         }

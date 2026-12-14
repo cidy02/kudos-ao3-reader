@@ -304,16 +304,16 @@ struct ScopedRemovalBulkActionBar: View {
         if shouldSave {
             let targets = works
             Task { @MainActor in
-                for work in targets {
-                    guard allows(work), !work.isInSavedForLaterQueue else { continue }
-                    _ = await ReadingQueueService.addToSavedForLater(
-                        work,
-                        state: .new,
-                        origin: ReadingQueueMembershipOrigin(kind: .manual),
-                        in: context,
-                        allowsPreservation: allows
-                    )
-                }
+                // One run over many works: a gap between works and a stop on pushback.
+                let queue = ReadingQueueService.ensureSavedForLaterQueue(in: context)
+                await ReadingQueueService.addAndPreserveMany(
+                    targets.filter { allows($0) && !$0.isInSavedForLaterQueue },
+                    to: queue,
+                    state: .new,
+                    origin: ReadingQueueMembershipOrigin(kind: .manual),
+                    in: context,
+                    allowsPreservation: allows
+                )
             }
         } else {
             let queued = works.filter(\.isInSavedForLaterQueue)

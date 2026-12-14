@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftData
 
 /// Where an HTML download lives and how far it has been read (T-677, PHONE TEST
 /// BUILD). No SwiftData schema change: the file is `Works/<work uuid>.html`, beside
@@ -19,9 +20,20 @@ enum AO3HTMLLibraryStore {
         /// Nil in places saved by earlier builds.
         var chapterNumber: Int? = nil
         var chapterCount: Int? = nil
+        /// On a section that isn't a chapter (preface, Afterword): how many chapters
+        /// come before it, so the end of a work reads as the end, not chapter one.
+        var chaptersBefore: Int? = nil
+
+        /// The chapter to name on a card: this one, or the last one read.
+        var displayChapter: Int? {
+            chapterNumber ?? chaptersBefore.flatMap { $0 > 0 ? $0 : nil }
+        }
 
         /// 0…1 through the story, when the chapter numbers are known.
         var storyFraction: Double? {
+            if chapterNumber == nil, let chaptersBefore, let chapterCount, chapterCount > 0 {
+                return min(1, Double(chaptersBefore) / Double(chapterCount))
+            }
             guard let chapterNumber, let chapterCount, chapterCount > 0, chapterNumber > 0 else { return nil }
             return min(1, (Double(chapterNumber - 1) + min(max(fraction, 0), 1)) / Double(chapterCount))
         }
@@ -109,6 +121,31 @@ enum AO3HTMLLibraryStore {
         setIndexed(id, false)
         UserDefaults.standard.removeObject(forKey: progressKey(id))
         cacheProgress(nil, for: id)
+        Task { @MainActor in AO3HTMLLibraryActivity.shared.noteChange() }
+    }
+
+    /// Copies and places whose work no longer exists: a work deleted for good on a
+    /// build without this test (whose delete leaves the file), or an app killed
+    /// between the delete and the file removal. Run once at launch. An empty or
+    /// unreadable library removes nothing, so a store that failed to load can't
+    /// take every copy with it.
+    static func removeOrphanedCopies(in context: ModelContext) {
+        guard AO3HTMLLibraryGate.isEnabled, PersistenceOperationGate.active == nil else { return }
+        var descriptor = FetchDescriptor<SavedWork>()
+        descriptor.propertiesToFetch = [\.id]
+        guard let works = try? context.fetch(descriptor), !works.isEmpty else { return }
+        let live = Set(works.map(\.id))
+        var orphans = scanCopies().subtracting(live)
+        let prefix = "htmlReader.progress."
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            if let id = UUID(uuidString: String(key.dropFirst(prefix.count))), !live.contains(id) {
+                orphans.insert(id)
+            }
+        }
+        for id in orphans { removeCopy(forWorkID: id) }
+        if !orphans.isEmpty {
+            Log.library.info("Removed \(orphans.count, privacy: .public) HTML copies whose work is gone")
+        }
     }
 
     // MARK: Reading place

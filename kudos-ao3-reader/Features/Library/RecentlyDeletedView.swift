@@ -823,7 +823,7 @@ extension RecentlyDeletedEntry {
         let marks = ((try? context.fetch(FetchDescriptor<ReadingAnnotation>())) ?? [])
             .filter { $0.work?.id == workID && !$0.isPendingDeletion }
         return RecentlyDeletedView.workDeletionMessage(
-            hasDownload: work.hasEPUB,
+            hasDownload: work.hasLocalCopy,
             place: work.isFinished ? nil : work.readingProgressLabel,
             highlights: marks.filter { $0.kind == .highlight }.count,
             bookmarks: marks.filter { $0.kind == .bookmark }.count

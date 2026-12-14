@@ -184,13 +184,14 @@ struct HTMLReaderView: View {
         // A deleted work keeps no place.
         guard work.modelContext != nil, !work.isPendingDeletion else { return }
         let chapterCount = sections.count(where: \.isChapter)
-        let chapterNumber = sections.indices.contains(index) && sections[index].isChapter
-            ? sections[...index].count(where: \.isChapter)
-            : nil
+        let inRange = sections.indices.contains(index)
+        let chaptersSoFar = inRange ? sections[...index].count(where: \.isChapter) : 0
+        let chapterNumber = inRange && sections[index].isChapter ? chaptersSoFar : nil
         AO3HTMLLibraryStore.setProgress(
             .init(
                 chapter: index, fraction: min(max(fraction, 0), 1), readAt: Date(),
-                chapterNumber: chapterNumber, chapterCount: chapterCount
+                chapterNumber: chapterNumber, chapterCount: chapterCount,
+                chaptersBefore: chapterNumber == nil && inRange ? chaptersSoFar : nil
             ),
             forWorkID: work.id
         )
@@ -208,15 +209,18 @@ struct HTMLReaderView: View {
 
     private func load() async {
         guard sections == nil else { return }
+        // Read before the wait: the work can be deleted while the file loads.
+        let workUUID = work.id
         let url = AO3HTMLLibraryStore.htmlURL(for: work)
         let result = await Task.detached(priority: .userInitiated) {
             Result { try HTMLReaderDocument.load(url) }
         }.value
+        guard !Task.isCancelled, work.modelContext != nil, !work.isPendingDeletion else { return }
         switch result {
         case let .success(loaded):
             // A place that Clear Reading Positions emptied (chapter 0, top) opens at the
             // first chapter, not the front matter.
-            let saved = AO3HTMLLibraryStore.progress(forWorkID: work.id).flatMap { place in
+            let saved = AO3HTMLLibraryStore.progress(forWorkID: workUUID).flatMap { place in
                 place.chapter > 0 || place.fraction > 0 ? place : nil
             }
             let firstChapter = loaded.firstIndex(where: \.isChapter) ?? 0

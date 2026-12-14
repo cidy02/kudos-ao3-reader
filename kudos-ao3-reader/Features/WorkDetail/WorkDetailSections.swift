@@ -188,7 +188,8 @@ extension WorkDetailView {
             myCopyToggleRow(download.title, isOn: download.isOn, disabled: working || !download.isEnabled,
                             action: toggleSaved)
             savedForLaterRow(for: work)
-            if work.isQueuedForLater,
+            // No retry for an HTML copy (phone test build): the work is already offline.
+            if work.isQueuedForLater, !work.hasLocalCopy,
                work.epubPreservationStatus == .failed || work.epubPreservationStatus == .missingFile {
                 Button {
                     retryPreservation(work)

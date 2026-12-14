@@ -62,6 +62,10 @@ final class DownloadQueue {
     typealias Sleeper = @MainActor (TimeInterval) async throws -> Void
 
     @ObservationIgnored private let downloadEPUB: EPUBDownload
+    /// Phone test build (gate on, no injected downloader): a work already in the
+    /// library is fetched through AO3's download menu (EPUB, or HTML), since the EPUB
+    /// link alone answers /404.
+    @ObservationIgnored private let usesDownloadMenu: Bool
     @ObservationIgnored private let verifyAvailability: AvailabilityVerifier
     @ObservationIgnored private let now: Clock
     @ObservationIgnored private let sleep: Sleeper
@@ -69,9 +73,7 @@ final class DownloadQueue {
     @ObservationIgnored private var spacingTask: Task<Void, Error>?
 
     init(
-        downloadEPUB: @escaping EPUBDownload = { workID, onProgress in
-            try await AO3Client.shared.downloadEPUB(workID: workID, onProgress: onProgress)
-        },
+        downloadEPUB: EPUBDownload? = nil,
         verifyAvailability: @escaping AvailabilityVerifier = { work, context in
             // Anonymous: the queue runs over many works (DESIGN.md).
             await WorkAvailability.verify(work, in: context, signedIn: false)
@@ -81,7 +83,10 @@ final class DownloadQueue {
             try await Task.sleep(for: .seconds(seconds))
         }
     ) {
-        self.downloadEPUB = downloadEPUB
+        self.usesDownloadMenu = downloadEPUB == nil && AO3HTMLLibraryGate.isEnabled
+        self.downloadEPUB = downloadEPUB ?? { workID, onProgress in
+            try await AO3Client.shared.downloadEPUB(workID: workID, onProgress: onProgress)
+        }
         self.verifyAvailability = verifyAvailability
         self.now = now
         self.sleep = sleep
@@ -331,9 +336,9 @@ final class DownloadQueue {
     static func disposition(for existing: SavedWork?) -> ExistingMatchDisposition {
         guard let existing else { return .download }
         if !existing.isPendingDeletion {
-            return existing.hasEPUB ? .skip : .downloadOverMissingEPUB
+            return existing.hasLocalCopy ? .skip : .downloadOverMissingEPUB
         }
-        return existing.hasEPUB ? .restoreThenSkip : .downloadOverMissingEPUB
+        return existing.hasLocalCopy ? .restoreThenSkip : .downloadOverMissingEPUB
     }
 
     static func shouldProcess(_ item: Item, existing: SavedWork?) -> Bool {
@@ -377,6 +382,20 @@ final class DownloadQueue {
                 currentPrivacyTarget = nil
             }
             do {
+                if usesDownloadMenu,
+                   let existing = item.sourceURL.flatMap({ batch.existingWork(forSource: $0) }),
+                   existing.modelContext != nil, !existing.isPendingDeletion {
+                    // Anonymous, like every run over many works (DESIGN.md).
+                    try await WorkReaderPreparation.restoreReadableEPUB(
+                        for: existing, in: context, signedIn: false, forReading: false,
+                        allowsWork: { [weak self] _ in
+                            guard let self, let live = self.index(of: id) else { return false }
+                            return self.allowsItem(self.items[live])
+                        }
+                    )
+                    if let current = self.index(of: id) { items[current].status = .done }
+                    continue
+                }
                 let temp = try await downloadEPUB(id) { [weak self] fraction in
                     Task { @MainActor [weak self] in self?.setFraction(fraction, for: token) }
                 }
@@ -432,6 +451,15 @@ final class DownloadQueue {
                 }
                 if let current = self.index(of: id) {
                     items[current].status = error is CancellationError ? .skipped : .failed
+                }
+                // The download-menu path stops the run when AO3 pushes back or the phone
+                // is offline, as every run over many works does (DESIGN.md).
+                if usesDownloadMenu, !(error is CancellationError),
+                   !WorkDownload.bulkDownloadContinues(after: error) {
+                    for index in items.indices where items[index].status == .queued {
+                        items[index].status = .skipped
+                    }
+                    break
                 }
                 if !(error is CancellationError) {
                     let reason = error.localizedDescription

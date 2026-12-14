@@ -211,6 +211,8 @@ struct ContentView: View {
                 // Independent of folder sync — a local Recently Deleted item past its
                 // 90-day window is swept whether or not Auto Sync is even on.
                 PreservedWorkService.sweepExpired(in: modelContext)
+                // Phone test build: HTML copies whose work is gone (see the function).
+                AO3HTMLLibraryStore.removeOrphanedCopies(in: modelContext)
                 // Backfills the derived search text for records that predate indexing,
                 // arrived via an older backup, or were indexed under an older schema.
                 await WorkSearchIndex.rebuildIfNeeded(in: modelContext)
