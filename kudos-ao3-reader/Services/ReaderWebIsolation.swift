@@ -199,10 +199,13 @@ final class ReaderWebNavigationGuard: NSObject, WKNavigationDelegate {
         self.onOpenExternalURL = onOpenExternalURL
     }
 
+    // The handler's type matches WebKit's (`WK_SWIFT_UI_ACTOR`, Sendable) exactly: under strict
+    // concurrency a plain `(WKNavigationActionPolicy) -> Void` no longer witnesses the optional
+    // requirement, so this method would silently stop being called and the guard would vet nothing.
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
         if let url = navigationAction.request.url,
            !ReaderWebNavigationPolicy.allowsInReaderNavigation(to: url, origin: origin) {

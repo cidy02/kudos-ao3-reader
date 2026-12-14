@@ -1582,7 +1582,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     }
 
     /// Clearance kept at the box edge (never flush to the web-view pixel edge).
-    static let minimumBottomInset: CGFloat = 8
+    nonisolated static let minimumBottomInset: CGFloat = 8
 
     /// Pure page-box top/bottom content insets for **vertical** geometry.
     ///

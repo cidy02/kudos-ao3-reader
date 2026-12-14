@@ -7,7 +7,7 @@ import ReadiumShared
 /// bind. Persisted manual choices use `rawValue`; an empty or unknown value
 /// means Automatic. Re-evaluate on every new playback so a finished download
 /// becomes available without relaunching the reader.
-enum ReaderTTSEngineKind: String, CaseIterable {
+nonisolated enum ReaderTTSEngineKind: String, CaseIterable {
     case system
     case kokoro
 
@@ -62,7 +62,7 @@ extension TTSSpeechUnit {
     }
 }
 
-public struct TTSSpeechUnit: Hashable, Sendable {
+nonisolated public struct TTSSpeechUnit: Hashable, Sendable {
     public let text: String
     public let locator: Locator?
     /// Structural gap that should follow this unit.

@@ -89,23 +89,16 @@ nonisolated struct AO3AccountListCount: Equatable, Sendable {
 @MainActor
 @Observable
 final class AO3AccountListCountsCache {
-    nonisolated struct Key: Hashable, Sendable {
-        let kind: AO3AccountListKind
-        let authenticationScope: String
-    }
-
-    private struct Entry {
-        let count: AO3AccountListCount
-        let expiresAt: Date
-    }
-
     static let shared = AO3AccountListCountsCache()
 
-    private let ttl: TimeInterval
-    private var entries: [Key: Entry] = [:]
+    /// Scope = the caller's `authenticationScope`, which every caller builds with
+    /// `AO3AuthorProfileFetcher.sessionScopedCacheScope(for:)`: the account plus
+    /// its session generation, so a sign-out or re-login reads a fresh scope.
+    /// Old scopes expire with the TTL and are purged on the next record.
+    private var entries: ScopedTTLCache<AO3AccountListKind, AO3AccountListCount>
 
     init(ttl: TimeInterval = 30 * 60) {
-        self.ttl = ttl
+        entries = ScopedTTLCache(ttl: ttl)
     }
 
     func count(
@@ -113,9 +106,7 @@ final class AO3AccountListCountsCache {
         authenticationScope: String,
         now: Date = Date()
     ) -> AO3AccountListCount? {
-        let key = Key(kind: kind, authenticationScope: authenticationScope)
-        guard let entry = entries[key], entry.expiresAt > now else { return nil }
-        return entry.count
+        entries.fresh(kind, scope: authenticationScope, now: now)
     }
 
     func record(
@@ -124,17 +115,27 @@ final class AO3AccountListCountsCache {
         authenticationScope: String,
         now: Date = Date()
     ) {
-        entries = entries.filter { $0.value.expiresAt > now }
-        let key = Key(kind: kind, authenticationScope: authenticationScope)
         // A later fetch may land on a short/partial page (e.g. the last page of
         // results) and derive a weaker lower bound than one already cached —
         // keep whichever estimate is stronger, just refreshing its TTL.
-        let toStore = entries[key].map { $0.count.isAtLeastAsStrong(as: count) ? $0.count : count }
-            ?? count
-        entries[key] = Entry(count: toStore, expiresAt: now.addingTimeInterval(ttl))
+        let cached = entries.fresh(kind, scope: authenticationScope, now: now)
+        let toStore = cached.map { $0.isAtLeastAsStrong(as: count) ? $0 : count } ?? count
+        entries.insert(toStore, for: kind, scope: authenticationScope, now: now)
         if self === Self.shared, kind == .myWorks || kind == .series || kind == .drafts {
             WritingTabEvents.notifyCountsChanged(authenticationScope: authenticationScope)
         }
+    }
+
+    /// Sign-out and expiry, once no window is signed in.
+    func removeAll() {
+        entries.removeAll()
+    }
+
+    /// A sign-out while other windows stay signed in: keeps only the counts
+    /// filed under their sessions' scopes.
+    func retainOnly(sessionsOf live: [AO3AuthService]) {
+        let kept = Set(live.map { AO3AuthorProfileFetcher.sessionScopedCacheScope(for: $0) })
+        entries.retainOnly { scope, _ in kept.contains(scope) }
     }
 
     /// Seeds the lists whose exact size AO3 prints in the dashboard nav of the
