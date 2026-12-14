@@ -59,4 +59,16 @@ iOS files followed: `kudos-ao3-reader/Models/AO3WordCounter.swift`, `KudosTests/
 
 ## CI
 
-See the final run on `claude/android-parity-write-2` (recorded in the package report).
+Android workflow run 49202339778 on e20864cc ended in **failure**, but none of the failures come from this
+package. Both match the base run on `claude/android-parity-merge` (49199914550 on 9771d622):
+
+- `:app:compileDebugUnitTestKotlin` fails in `backup/streaming/ManifestStagingTest.kt:66–67` (nullable
+  `readingSessions`/`annotations`). The base fails the same way. So CI ran **no** unit tests, these included.
+  The compiler reported no errors in this package's files.
+- `:app:lintDebug` fails on `support/ShakeDetector.kt:271` (MissingPermission). This is the known base failure.
+
+Because CI could not run the tests, I compiled and ran them locally on JDK 21 with the Kotlin 2.0.21 compiler,
+jsoup 1.15.3, kotlinx-serialization-json 1.6.2 and JUnit 4.13.2, with `android/app` as the working directory, as
+Gradle uses. These are older library versions than the app's (jsoup 1.22.2, serialization 1.11.0). All 17 tests in
+`AO3WordCounterTests`, `AO3WordCounterGoldenTests` and `WritingWordCountTests` passed. When the base unit-test compile
+is fixed, CI should run them for real.
