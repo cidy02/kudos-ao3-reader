@@ -17,11 +17,45 @@ object SyncTombstoneRecordType {
     const val READING_FAVORITE = "readingFavorite"
     const val FANDOM_READ_WATERMARK = "fandomReadWatermark"
 
-    /** Kinds this build applies. iOS writes more (followedTag, tagAlias, queueSource); merge skips those (owner decision 18 A). */
+    // iOS kinds this build stores and re-emits but does not apply (DATA-1). DATA-3 moves the
+    // ones it models into KNOWN.
+    const val FOLLOWED_TAG = "followedTag"
+    const val TAG_ALIAS = "tagAlias"
+    const val QUEUE_SOURCE = "queueSource"
+    const val CHAPTER_UPDATE_EVENT = "chapterUpdateEvent"
+    const val OWN_AO3_ACTION_EVENT = "ownAO3ActionEvent"
+
+    /**
+     * Kinds this build applies. iOS writes more (followedTag, tagAlias, queueSource and the
+     * insights events); merge does not apply those (owner decision 18 A) but keeps them, see
+     * [isPassThrough].
+     */
     val KNOWN: Set<String> = setOf(
         SAVED_WORK, WORK_COLLECTION, READING_QUEUE, READING_QUEUE_MEMBERSHIP, WORK_COLLECTION_MEMBERSHIP,
         READING_ANNOTATION, BOOKMARK, SAVED_SEARCH, READING_SESSION, READING_FAVORITE, FANDOM_READ_WATERMARK
     )
+
+    /**
+     * Apple `SyncTombstoneRecordType.isInsightsEvent`. These markers travel under the
+     * manifest's `insightsEventTombstones` key, never in `tombstones`, so an older importer
+     * that refuses an unfamiliar kind in the shared list never meets them.
+     */
+    fun isInsightsEvent(kind: String): Boolean {
+        val trimmed = kind.trim()
+        return trimmed == CHAPTER_UPDATE_EVENT || trimmed == OWN_AO3_ACTION_EVENT
+    }
+
+    /**
+     * A non-blank kind this build does not apply: iOS's followedTag, tagAlias, queueSource and
+     * insights events, or a later app's kind. Such a marker is kept (when signed by a trusted
+     * key, the rule for every kind) and written back out unchanged, so a third device still
+     * sees the deletion, but it never touches local data (DATA-1). A blank kind is not one:
+     * it still fails the import.
+     */
+    fun isPassThrough(kind: String): Boolean {
+        val trimmed = kind.trim()
+        return trimmed.isNotEmpty() && trimmed !in KNOWN
+    }
 }
 
 /**

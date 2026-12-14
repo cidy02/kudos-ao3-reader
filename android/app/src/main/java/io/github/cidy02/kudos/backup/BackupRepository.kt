@@ -824,20 +824,11 @@ class BackupRepository(
         // rows that verified and were already trusted. Unsigned / untrusted
         // incoming never reach here. File import does not write the trust store.
         // WP-F (M2b): additionally refuse to persist an unrecognised record
-        // type rather than letting it through to the DAO.
-        val knownTombstoneTypes = setOf(
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.SAVED_WORK,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.WORK_COLLECTION,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_QUEUE,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_QUEUE_MEMBERSHIP,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.WORK_COLLECTION_MEMBERSHIP,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_ANNOTATION,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.BOOKMARK,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.SAVED_SEARCH,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_SESSION,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_FAVORITE,
-            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.FANDOM_READ_WATERMARK
-        )
+        // type rather than letting it through to the DAO. DATA-1: a kind this build
+        // keeps but does not apply is recognised here; the merge adopted it only
+        // under the same signed-and-trusted rule, and nothing reads it but export.
+        fun storable(kind: String) = kind in io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.KNOWN ||
+            io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.isPassThrough(kind)
         if (merge.mode == BackupImportMode.MERGE) {
             // File Merge restored a deleted work and retracted its markers in the
             // snapshot. Persist precisely those retractions; retain a deletion
@@ -856,7 +847,7 @@ class BackupRepository(
             }
         }
         snapshot.tombstones.forEach { tombstone ->
-            if (tombstone.recordTypeRaw in knownTombstoneTypes) {
+            if (storable(tombstone.recordTypeRaw)) {
                 database.syncTombstoneDao().upsert(tombstone.toEntity())
             }
         }

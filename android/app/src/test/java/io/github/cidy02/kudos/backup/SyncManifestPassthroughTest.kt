@@ -2738,6 +2738,119 @@ class SyncManifestPassthroughTest {
         )
     }
 
+    /**
+     * DATA-1: deletion markers of the kinds Android does not apply survive import, folder-sync
+     * publish and backup export unchanged, so a third device restored from the folder still
+     * sees the deletion. iOS references: NewestTombstoneWinsTests, FollowedTagBackupTests,
+     * TagAliasBackupTests, QueueSourceBackupTests, InsightsP3BackupTests.
+     */
+    @Test
+    fun unappliedTombstoneKindsSurviveImportPublishAndExportUnchanged() = runTest {
+        val iphone = Ed25519Sign.KeyPair.newKeyPair()
+        val iphoneKey = iphone.publicKey.toLowerHex()
+        settingsRepository.trustTombstonePublicKey(iphoneKey)
+        val stranger = Ed25519Sign.KeyPair.newKeyPair()
+        val deletedAt = Instant.parse("2026-06-25T09:30:00.250Z")
+        fun marker(n: Int, kind: String, key: Ed25519Sign.KeyPair = iphone): JsonObject {
+            val signed = TombstoneSigning.signWithRawKey(
+                SyncTombstone(
+                    id = "d0000000-0000-4000-8000-00000000000$n",
+                    recordID = "e0000000-0000-4000-8000-00000000000$n",
+                    recordTypeRaw = kind,
+                    createdAt = deletedAt,
+                    lastModifiedAt = deletedAt,
+                    deletedOnDeviceID = "iphone",
+                    deletionReason = "removed"
+                ),
+                key.privateKey,
+                key.publicKey.toLowerHex()
+            )
+            // As iOS encodes it: no ao3WorkID key when it is nil.
+            return JsonObject(
+                linkedMapOf(
+                    "id" to JsonPrimitive(signed.id),
+                    "recordID" to JsonPrimitive(signed.recordID),
+                    "recordTypeRaw" to JsonPrimitive(kind),
+                    "createdAt" to JsonPrimitive("2026-06-25T09:30:00.250Z"),
+                    "lastModifiedAt" to JsonPrimitive("2026-06-25T09:30:00.250Z"),
+                    "sourceURL" to JsonPrimitive(""),
+                    "deletedOnDeviceID" to JsonPrimitive("iphone"),
+                    "deletionReason" to JsonPrimitive("removed"),
+                    "signerPublicKey" to JsonPrimitive(signed.signerPublicKey),
+                    "signature" to JsonPrimitive(signed.signature)
+                )
+            )
+        }
+        val shared = listOf(
+            marker(1, SyncTombstoneRecordType.FOLLOWED_TAG),
+            marker(2, SyncTombstoneRecordType.TAG_ALIAS),
+            marker(3, SyncTombstoneRecordType.QUEUE_SOURCE),
+            marker(4, "aKindFromALaterApp"),
+            // Not trusted here: not kept in Room, but the folder's copy is carried on.
+            marker(5, SyncTombstoneRecordType.TAG_ALIAS, key = stranger)
+        )
+        val insights = listOf(
+            marker(6, SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT),
+            marker(7, SyncTombstoneRecordType.OWN_AO3_ACTION_EVENT)
+        )
+        val fixture = JsonObject(
+            linkedMapOf(
+                "version" to JsonPrimitive(8),
+                "exportedAt" to JsonPrimitive("2026-06-26T11:00:00.000Z"),
+                "works" to JsonArray(emptyList()),
+                "bookmarks" to JsonArray(emptyList()),
+                "fonts" to JsonArray(emptyList()),
+                "tombstones" to JsonArray(shared),
+                "insightsEventTombstones" to JsonArray(insights)
+            )
+        )
+        writeChild(
+            ensureKudosLibrary(),
+            BackupPaths.MANIFEST,
+            "application/json",
+            BackupJson.encodeToString(JsonObject.serializer(), fixture).toByteArray(Charsets.UTF_8)
+        )
+
+        val result = syncRepository.runSync()
+        assertTrue("sync should succeed: $result", result is SyncResult.Success)
+
+        // Import: the trusted markers are kept, the untrusted one is not, and none was applied.
+        val stored = database.syncTombstoneDao().getAll().associateBy { it.id }
+        assertEquals((1..7).filter { it != 5 }.map { "d0000000-0000-4000-8000-00000000000$it" }.toSet(), stored.keys)
+        stored.values.forEach { assertTrue(it.recordTypeRaw, TombstoneSigning.verify(it.toDomain())) }
+
+        fun markers(manifest: JsonObject, key: String) = manifest[key]?.jsonArray?.map { it.jsonObject }?.toSet()
+
+        // Folder-sync publish: every marker, field for field, in the list it came in.
+        val firstBytes = readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!)
+        val written = Json.parseToJsonElement(firstBytes.toString(Charsets.UTF_8)).jsonObject
+        assertEquals(shared.toSet(), markers(written, "tombstones"))
+        assertEquals(insights.toSet(), markers(written, "insightsEventTombstones"))
+
+        // A second sync writes the same bytes.
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        assertArrayEquals(firstBytes, readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!))
+
+        // Backup export carries them too.
+        val exported = exportedManifest()
+        assertEquals(shared.toSet(), markers(exported, "tombstones"))
+        assertEquals(insights.toSet(), markers(exported, "insightsEventTombstones"))
+
+        // A third device that trusts the iPhone adopts the deletions from Android's manifest.
+        val third = BackupMergeService.merge(
+            BackupLibrarySnapshot(),
+            KudosBackupPackage(manifest = BackupJson.decodeFromJsonElement(KudosBackupManifest.serializer(), written)),
+            trustedPublicKeys = setOf(iphoneKey)
+        )
+        assertEquals(
+            setOf(
+                SyncTombstoneRecordType.FOLLOWED_TAG, SyncTombstoneRecordType.TAG_ALIAS, SyncTombstoneRecordType.QUEUE_SOURCE,
+                "aKindFromALaterApp", SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT, SyncTombstoneRecordType.OWN_AO3_ACTION_EVENT
+            ),
+            third.snapshot.tombstones.mapTo(HashSet()) { it.recordTypeRaw }
+        )
+    }
+
     private fun assertFarFutureLoses(merged: JsonObject) {
         val work = merged.getValue("works").jsonArray.single().jsonObject
         assertEquals(JsonPrimitive("[{\"username\":\"real\"}]"), work["authorIdentitiesJSON"])

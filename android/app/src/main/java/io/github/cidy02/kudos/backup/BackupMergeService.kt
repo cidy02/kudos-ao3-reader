@@ -81,11 +81,31 @@ object BackupMergeService {
         // persisted here — BackupRepository.mergePackage feeds this into
         // SettingsRepository.recordUnknownSignerTombstoneIds after the merge.
         val unknownSignerIds = linkedSetOf<String>()
-        manifest.tombstones.forEach { archived ->
-            // A kind this build does not apply (iOS followedTag/tagAlias/queueSource, or a newer app's kind) is
-            // skipped like iOS does; a blank kind still fails the import (owner decision 18 A, 2026-11-25).
+        // DATA-1: markers of a kind this build does not apply, held by iOS's key
+        // (`recordTypeRaw|recordID`) so a later deletion of the same record replaces the earlier one.
+        val passThrough = PassThroughTombstones(current.tombstones)
+        // iOS `KudosBackupService.restore`: the shared list, then the insights-event markers
+        // from their own key (only those kinds are read from it).
+        val archivedTombstones = manifest.tombstones + manifest.insightsEventTombstones.orEmpty()
+            .filter { SyncTombstoneRecordType.isInsightsEvent(it.recordTypeRaw) }
+        archivedTombstones.forEach { archived ->
+            // A kind this build does not apply (iOS followedTag/tagAlias/queueSource/insights events, or a
+            // newer app's kind) touches no local data, like iOS skipping a kind it does not know; a blank
+            // kind still fails the import (owner decision 18 A, 2026-11-25). DATA-1: a trusted, signed
+            // one is still kept, so every manifest this device writes carries it on.
             val kind = archived.recordTypeRaw.trim()
-            if (kind.isNotEmpty() && kind !in io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.KNOWN) return@forEach
+            if (SyncTombstoneRecordType.isPassThrough(kind)) {
+                passThrough.adopt(
+                    archived = archived,
+                    exportedAt = exportedAt,
+                    now = now,
+                    trustedPublicKeys = trustedPublicKeys,
+                    tombstonesById = tombstonesById,
+                    adopted = adoptedIncoming,
+                    unknownSignerIds = unknownSignerIds
+                )
+                return@forEach
+            }
             // Only createdAt is inside the signed payload. lastModifiedAt
             // decides suppression, so never let an unsigned wire field set it.
             // Then min(createdAt, exportedAt) so a pinned tombstone still
@@ -2654,6 +2674,90 @@ enum class TombstoneResolution {
     SUPPRESS_STALE,
     REVIVE_NEWER,
     PRESERVE_AMBIGUOUS
+}
+
+/**
+ * DATA-1. Adoption of deletion markers whose kind this build does not apply
+ * ([SyncTombstoneRecordType.isPassThrough]), following iOS `KudosBackupService.restore`:
+ * signed and from a trusted key or dropped (`TombstoneSigning.shouldAdopt`), `lastModifiedAt`
+ * pinned to the signed `createdAt` and clamped to `exportedAt`, one marker per
+ * `recordTypeRaw|recordID`, and the newest deletion wins (a tie goes to a permanent reason).
+ *
+ * An adopted marker is only stored and written back out. [TombstoneIndex] ignores these kinds,
+ * so nothing local is suppressed or removed by them.
+ */
+internal class PassThroughTombstones(local: List<SyncTombstone>) {
+    /** `recordTypeRaw|recordID` to the normalized row id that holds it. */
+    private val heldIdByRecord = linkedMapOf<String, String>()
+
+    init {
+        // iOS keys the local set the same way and keeps the later of two rows; a tie keeps the first.
+        val rows = linkedMapOf<String, SyncTombstone>()
+        local.filter { SyncTombstoneRecordType.isPassThrough(it.recordTypeRaw) }.forEach { row ->
+            val key = recordKey(row)
+            val prior = rows[key]
+            if (prior == null || row.lastModifiedAt.isAfter(prior.lastModifiedAt)) rows[key] = row
+        }
+        rows.forEach { (key, row) -> heldIdByRecord[key] = BackupPaths.normalizeIdForComparison(row.id) }
+    }
+
+    fun adopt(
+        archived: BackupTombstone,
+        exportedAt: Instant?,
+        now: Instant,
+        trustedPublicKeys: Set<String>,
+        tombstonesById: MutableMap<String, SyncTombstone>,
+        adopted: MutableList<SyncTombstone>,
+        unknownSignerIds: MutableSet<String>
+    ) {
+        val incoming = archived.toPassThroughSyncTombstone(exportedAt, now) ?: return
+        if (!TombstoneSigning.verify(incoming)) return
+        if (!TombstoneSigning.isTrustedSigner(incoming.signerPublicKey, trustedPublicKeys)) {
+            unknownSignerIds += BackupPaths.normalizeIdForComparison(incoming.id)
+            return
+        }
+        val key = recordKey(incoming)
+        val heldId = heldIdByRecord[key]
+        val held = heldId?.let { tombstonesById[it] }
+        if (heldId != null && held != null) {
+            if (!replaces(incoming, held)) return
+            // iOS carries the later deletion onto the row already on file. Every signed field
+            // travels with the signature, so the row keeps verifying; only the unsigned id stays.
+            val updated = held.copy(
+                createdAt = incoming.createdAt,
+                lastModifiedAt = incoming.lastModifiedAt,
+                deletionReason = incoming.deletionReason,
+                signerPublicKey = incoming.signerPublicKey,
+                signature = incoming.signature,
+                sourceURL = incoming.sourceURL,
+                ao3WorkID = incoming.ao3WorkID,
+                deletedOnDeviceID = incoming.deletedOnDeviceID
+            )
+            tombstonesById[heldId] = updated
+            adopted += updated
+            return
+        }
+        val incomingId = BackupPaths.normalizeIdForComparison(incoming.id)
+        // `id` is not signed: an incoming marker never overwrites another record's row.
+        if (incomingId in tombstonesById) return
+        tombstonesById[incomingId] = incoming
+        heldIdByRecord[key] = incomingId
+        adopted += incoming
+    }
+
+    private companion object {
+        /** iOS `SyncTombstones.isPermanent` reasons. */
+        val PERMANENT_REASONS = setOf("workPermanentlyDeleted", "collectionPermanentlyDeleted", "queuePermanentlyDeleted")
+
+        fun recordKey(tombstone: SyncTombstone): String =
+            "${tombstone.recordTypeRaw.trim()}|${BackupPaths.normalizeIdForComparison(tombstone.recordID)}"
+
+        /** iOS `SyncTombstones.replaces`: newer wins; on a tie a permanent reason beats one that is not. */
+        fun replaces(incoming: SyncTombstone, held: SyncTombstone): Boolean =
+            incoming.lastModifiedAt.isAfter(held.lastModifiedAt) ||
+                (incoming.lastModifiedAt == held.lastModifiedAt &&
+                    incoming.deletionReason in PERMANENT_REASONS && held.deletionReason !in PERMANENT_REASONS)
+    }
 }
 
 /**
