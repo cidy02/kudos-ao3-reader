@@ -694,6 +694,45 @@ replacement folders; two windows can overwrite each other's place; the page is p
 twice; DownloadQueue checks the queued item's rating; a failed Read can leave a stray
 record; Contents and new chapters for HTML copies.
 
+## Round 12 (2026-12-14)
+
+Four new reviewers, each with a fresh context and a different focus.
+
+| Focus | P0 | P1 |
+| --- | --- | --- |
+| Compile check of rounds 10 and 11 | 0 | 0 |
+| The reading session | 0 | 0 |
+| Network politeness, failures, sanitizer | 0 | 1 |
+| Library bookkeeping | 0 | 2 |
+
+Fixed in 4dea6b9:
+
+- P1: "Download series" queued works not yet in the library went to the EPUB link, which
+  answers /404 while EPUB is off (two counted requests, then a failure). The queue now makes
+  a record and goes through the download menu.
+- P1: a queue page counted only EPUBs as offline (header, Offline filter, sources card).
+- P1: Home's Recently Updated "Offline" pill left out HTML-only works.
+- P2: Home section lists and queue pages redraw when the HTML reader saves a place.
+- P2: only a changed rating reports "rated up"; another reason to hide stops quietly.
+- P2: an HTML place from an earlier build (no chapter numbers) no longer shows an old EPUB
+  place.
+- P2: `<br>` is a line separator, so poetry and lyrics keep single spacing; trailing breaks
+  are trimmed.
+- P2: an EPUB error page's temp file is removed.
+
+The sanitizer review found no gap: script, style, svg, math, base, meta, link, iframe, form,
+object and template are dropped with their contents; `on*`, `style` and `data-*` attributes
+go; links are http(s), anchors or archive paths only; images become alt text; the reader is
+a native text view, so nothing in a file is fetched or run.
+
+Left (P2): finished HTML copies are never freed, and freeing a work with both files keeps
+the HTML; History grouping, Abandoned and the resume card's "last read" use the synced date
+only; some storage and availability messages ignore HTML copies; Contents and chapter links
+don't reach the HTML reader; finishing a work in the HTML reader doesn't mark it Finished;
+long one-shots lay out on the main thread; no theme control inside the HTML reader;
+signed-in redirects aren't host-checked; a missing work's page is fetched twice; bulk runs
+aren't serialized app-wide; a 503 is retried twice before the bulk stop.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
