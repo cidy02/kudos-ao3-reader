@@ -1,5 +1,5 @@
 # Golden generator (spec 6.10). Loads otwarchive's own HtmlCleaner#sanitize_value, ParagraphMaker and the
-# sanitizer transformers (vendored unmodified under upstream/otwarchive, commit 452391b6) and runs every
+# sanitizer transformers (fetched unmodified into upstream/otwarchive by fetch-upstream.sh, commit 452391b6) and runs every
 # field variant over test/golden/corpus.json. Writes test/golden/sanitize.golden.json.
 #
 #   cd editor-core/test/golden/generate && bundle install && bundle exec ruby generate.rb

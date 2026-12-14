@@ -8,8 +8,8 @@ editor-core: third-party notices
 
    Test tooling only (not part of the app or of editor.js): the golden generator in test/golden/generate/ runs
    otwarchive's own Ruby (https://github.com/otwcode/otwarchive, commit
-   452391b648f2fb06b55c36133812449747634504, GPL-2.0-or-later), vendored unmodified with its licence text in
-   test/golden/generate/upstream/otwarchive/ (see NOTICE.md and LICENSE there). The goldens are that program's
+   452391b648f2fb06b55c36133812449747634504, GPL-2.0-or-later). Those files are not in this repository:
+   test/golden/generate/fetch-upstream.sh downloads them at generate time. The goldens are that program's
    output, used as test data.
 
 2. The behaviour of these libraries is reproduced from their published source; no code is copied: Sanitize 6.1.0

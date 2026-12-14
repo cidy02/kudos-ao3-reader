@@ -18,7 +18,8 @@ not something to infer from one saved page.
 Before you change a parser, a selector, a POST body, or a fixture:
 
 1. Read the relevant otwarchive source — `app/views/**` for page shape, `app/controllers/**` for what a
-   request must carry, `app/models/**` for validation.
+   request must carry, `app/models/**` for validation limits — for facts only (see "Read for facts, never for
+   code" below).
 2. **Cite the commit you read**, as `docs/COMMENTS_AO3_API_AUDIT.md` does (it pins
    `otwcode/otwarchive master 41d3878b…`, 2026-07-14). A claim about AO3 without a citation is a guess.
 3. Only then write the code, and make the fixture match what the source says the page contains.
@@ -36,6 +37,26 @@ contain the `<select>`, so the tests passed. Reading `comments_controller#create
 
 The lesson generalises: **a fixture proves only what its author believed.** It is evidence about one page
 at one moment, not about the site.
+
+## Read for facts, never for code (owner, 2026-12-13)
+
+otwarchive is GPL. Kudos must stay free to relicense, so what you take from its source is **facts about AO3's
+interface**, never its code:
+
+- **Fine to take:** page shape from `app/views/**` (element names, classes, ids, nesting, which fields a form
+  has), what a request must carry from `app/controllers/**` (parameter names, required fields, redirects), and
+  validation limits from `app/models/**` (a maximum length, an allowed value). Write these down as plain facts
+  with the citation, then write Kudos's code yourself.
+- **Never take:** logic. Do not translate Ruby from `app/helpers/**`, `app/models/**`, `lib/**` or anywhere else
+  into Swift, TypeScript or Kotlin, line by line or function by function. Do not copy its comments, method
+  names, control flow, lookup tables or regular expressions. If Kudos must reproduce something AO3 *computes*
+  (cleaning HTML, counting words, formatting dates, sorting), describe the behaviour in a plain-language spec
+  with inputs and outputs, and have a writer that has not read the Ruby implement it (see `docs/cleanroom/`).
+- **Clean-room files:** if you have read otwarchive's `lib/**` or `config/initializers/**` in this task, do not
+  edit `editor-core/src/**`, `kudos-ao3-reader/Models/AO3WordCounter.swift`, or the PDF layout files listed in
+  `docs/cleanroom/README.md`. Write a spec change instead and hand it back.
+- **Never vendor otwarchive files** into the repo. The golden generators download theirs at run time
+  (`editor-core/test/golden/generate/fetch-upstream.sh`).
 
 ## What this does NOT license
 

@@ -31,8 +31,8 @@ Runtime dependencies are exactly `parse5`, `prosemirror-model`, `prosemirror-tra
 ## Regenerate the goldens
 
 The goldens come from otwarchive's own Ruby (`HtmlCleaner#sanitize_value`, ParagraphMaker, the sanitizer transformers)
-at commit `452391b648f2fb06b55c36133812449747634504`, vendored unmodified in
-`test/golden/generate/upstream/otwarchive/` with its licence (see `NOTICE`). You need Ruby 3.4 (macOS system Ruby 2.6 is
+at commit `452391b648f2fb06b55c36133812449747634504`. They are not in the repository: `npm run golden` downloads them
+into `test/golden/generate/upstream/otwarchive/` (gitignored) with `fetch-upstream.sh`, which checks each sha256. You need Ruby 3.4 (macOS system Ruby 2.6 is
 too old for Nokogiri 1.19: `brew install ruby@3.4` and put it first on `PATH`). Gems are pinned in `generate/Gemfile` and
 `Gemfile.lock` to otwarchive's `Gemfile.lock` at that commit (otwarchive pins Ruby 3.4.12; the goldens were made with 3.4.13).
 

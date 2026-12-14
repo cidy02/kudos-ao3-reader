@@ -1,5 +1,5 @@
-# Word-count goldens (spec 3.6, OD3). Runs otwarchive's own WordCounter (lib/word_counter.rb, vendored unmodified
-# under upstream/otwarchive, commit 452391b6) over the hand-written cases (words-cases.json), the cleaning corpus
+# Word-count goldens (spec 3.6, OD3). Runs otwarchive's own WordCounter (lib/word_counter.rb, fetched unmodified
+# into upstream/otwarchive by fetch-upstream.sh, commit 452391b6) over the hand-written cases (words-cases.json), the cleaning corpus
 # (corpus.json) and, when FIXTURES names it, the 510,000-character fixtures. Writes test/golden/words.golden.json, a
 # platform-neutral map from case id to AO3's count that the JS and Swift counters are both tested against.
 #
