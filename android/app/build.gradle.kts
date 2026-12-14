@@ -1,4 +1,6 @@
 import java.util.Properties
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -227,7 +229,7 @@ val thirdPartyLicenceReport by tasks.registering {
             return found
         }
         fun scanZip(label: String, input: java.io.InputStream, nested: Boolean = false) {
-            java.util.zip.ZipInputStream(input).use { zip ->
+            ZipInputStream(input).use { zip ->
                 generateSequence { zip.nextEntry }.forEach { entry ->
                     val name = entry.name
                     val lower = name.lowercase()
@@ -271,7 +273,7 @@ val thirdPartyLicenceReport by tasks.registering {
         if (sherpaAar.exists()) {
             val keys = listOf("espeak", "phontab", "piper", "ucd", "cppjieba", "openfst", "kaldi", "sentencepiece",
                 "onnxruntime", "Copyright", "GPL", "license")
-            java.util.zip.ZipFile(sherpaAar).use { zip ->
+            ZipFile(sherpaAar).use { zip ->
                 zip.entries().asSequence().forEach { entry ->
                     println("  entry ${entry.name} ${entry.size}")
                     if (entry.name.endsWith(".so") && entry.name.contains("arm64")) {

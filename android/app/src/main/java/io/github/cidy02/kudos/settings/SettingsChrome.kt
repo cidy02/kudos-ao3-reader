@@ -91,13 +91,18 @@ fun SettingsPage(
      */
     formGround: Boolean = true,
     washPalette: SubjectPalette? = null,
+    /**
+     * For a page pushed inside one shell route (About's pages): the shell's Back pops that page,
+     * not the whole route. The account sheet's Back otherwise pops its own stack.
+     */
+    onBack: (() -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val tokens = LocalKudosTokens.current
     val background = if (tokens.theme == io.github.cidy02.kudos.ui.subject.ReaderTheme.Dark) {
         io.github.cidy02.kudos.ui.theme.SurfaceDark
     } else tokens.background
-    ProvidePushedShellChrome(hasSubjectHeader = true, scrollKey = title, pageBackground = background)
+    ProvidePushedShellChrome(hasSubjectHeader = true, onBack = onBack, scrollKey = title, pageBackground = background)
     val palette = LocalSubjectPalette.current
     val debugList = androidx.compose.foundation.lazy.rememberLazyListState()
     io.github.cidy02.kudos.app.DebugShotEffect("listening-page", ready = title == "Listening") {
