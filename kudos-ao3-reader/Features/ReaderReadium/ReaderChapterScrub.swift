@@ -53,6 +53,6 @@ nonisolated enum ReaderChapterScrub {
     }
 }
 
-private extension Double {
+private nonisolated extension Double {
     var clamped01: Double { min(1, max(0, self)) }
 }

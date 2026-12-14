@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 /// Filesystem locations used by the app. `nonisolated` so the off-main
 /// `AO3Client` actor can build download paths without crossing actors.
@@ -37,7 +38,14 @@ nonisolated enum Storage {
     /// exists to control. It has no production setter today, but a write-redirect
     /// primitive should not exist at all in a shipping binary, so the seam is
     /// `#if DEBUG` rather than merely unused.
-    static var fontsDirectoryOverride: URL?
+    ///
+    /// Behind a `Mutex` (T-659): `Storage` is nonisolated, so a plain static var was
+    /// unsynchronised shared state. Same get/set shape for the tests that use it.
+    static var fontsDirectoryOverride: URL? {
+        get { fontsDirectoryOverrideLock.withLock { $0 } }
+        set { fontsDirectoryOverrideLock.withLock { $0 = newValue } }
+    }
+    private static let fontsDirectoryOverrideLock = Mutex<URL?>(nil)
     #endif
 
     /// Permanent home for user-imported fonts.

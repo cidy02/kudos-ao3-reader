@@ -11,7 +11,7 @@ import Foundation
 /// Autocomplete is suggestion, not a whitelist. Free-typed names still POST.
 enum AO3TagAutocomplete {
     /// Matches search's `TagSelectField` (300ms).
-    static let debounceMilliseconds: UInt64 = 300
+    nonisolated static let debounceMilliseconds: UInt64 = 300
 
     /// Maps AO3's autocomplete names onto editor tags. Live JSON is
     /// `[{"id": name, "name": name}]` with no canonical or count fields.

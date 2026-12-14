@@ -9,7 +9,7 @@ import SwiftData
 /// the window ends (or the user asks to delete permanently right away).
 @MainActor
 enum PreservedWorkService {
-    static let recoveryWindow: TimeInterval = 90 * 24 * 60 * 60
+    nonisolated static let recoveryWindow: TimeInterval = 90 * 24 * 60 * 60
     static let deletionChunkSize = 500
     /// The window in the words every ask uses, so they follow the constant.
     static var recoveryWindowText: String { "\(Int(recoveryWindow / 86_400)) days" }

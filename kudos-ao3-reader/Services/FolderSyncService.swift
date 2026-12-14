@@ -8,7 +8,7 @@ extension Notification.Name {
     /// manifest (reader/privacy preferences) changes, so ContentView's folder-sync
     /// lifecycle — which only observes SwiftData @Query state directly — knows to mark
     /// the sync folder dirty too.
-    static let kudosSyncRelevantSettingChanged = Notification.Name("kudosSyncRelevantSettingChanged")
+    nonisolated static let kudosSyncRelevantSettingChanged = Notification.Name("kudosSyncRelevantSettingChanged")
 }
 
 /// A reader's change to data that travels in the snapshot but lives outside SwiftData and

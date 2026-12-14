@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The release-time off switch for AO3's reader-requested lookahead feature.
 /// A point release can set this to false without changing any call site.
-enum RankTop100Feature {
+/// `nonisolated`: immutable constants, read by the `AO3Client` pacer and the rank cache actor.
+nonisolated enum RankTop100Feature {
     static let isEnabled = true
     static let maximumPage = 5
     static let requestSpacing: TimeInterval = 3
@@ -64,7 +65,7 @@ struct RankTop100Clock: Sendable {
     )
 }
 
-enum RankTop100Availability: Equatable, Sendable {
+nonisolated enum RankTop100Availability: Equatable, Sendable {
     case available
     case releaseDisabled
     case retryAfter(Date)
@@ -87,12 +88,14 @@ struct RankTop100Outcome: Sendable {
     let stop: RankTop100Stop
 }
 
-private struct RankTop100CacheKey: Hashable, Sendable {
+// `nonisolated`: plain values keyed and stored inside the `RankTop100Store` actor; a main-actor
+// `Hashable` conformance could not be used there.
+private nonisolated struct RankTop100CacheKey: Hashable, Sendable {
     let url: URL
     let scope: String
 }
 
-private struct RankTop100CachedPage: Sendable {
+private nonisolated struct RankTop100CachedPage: Sendable {
     let value: AO3SearchPage
     let fetchedAt: Date
 }

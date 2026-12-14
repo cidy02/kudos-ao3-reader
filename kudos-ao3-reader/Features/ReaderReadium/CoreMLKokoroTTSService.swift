@@ -57,7 +57,7 @@ public final class CoreMLKokoroTTSService: TTSService {
     var testLexiconStep: (() async -> Void)?
     var testObserverStep: (() async -> Void)?
     /// Replaces one utterance's synthesis: returns the raw synthesized samples.
-    var testSynthesize: ((String) async throws -> [Float])?
+    var testSynthesize: (@Sendable (String) async throws -> [Float])?
     /// Replaces graph configuration + `AVAudioEngine.start()` (may throw).
     var testStartAudioEngine: (() throws -> Void)?
     /// Replaces scheduling the buffer and awaiting its playback; gets the sample count.
@@ -486,7 +486,7 @@ public final class CoreMLKokoroTTSService: TTSService {
     /// A final class with a lock rather than an actor: the observer closure is
     /// `@Sendable` and synchronous, called from inside synthesis, so it cannot
     /// await. The lock is held only to append to an array.
-    final class GuessedWordCollector: @unchecked Sendable {
+    nonisolated final class GuessedWordCollector: @unchecked Sendable {
         private let lock = NSLock()
         private var pending: [String] = []
         private let store = KokoroGuessedWordStore()

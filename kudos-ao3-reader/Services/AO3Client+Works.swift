@@ -1046,7 +1046,7 @@ extension AO3Client {
 }
 
 private extension String {
-    func ifEmpty(_ other: String) -> String {
+    nonisolated func ifEmpty(_ other: String) -> String {
         trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? other : self
     }
 }

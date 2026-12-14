@@ -20,7 +20,7 @@ nonisolated final class KokoroSynthesisCancellation: @unchecked Sendable {
 }
 
 /// Pure sample analysis used for Kokoro timing diagnostics and the reader waveform.
-enum KokoroPlaybackAnalysis {
+nonisolated enum KokoroPlaybackAnalysis {
 
     /// Returns whether playback needs another generated PCM buffer before it
     /// waits for the current buffer to be consumed. The buffer after the one

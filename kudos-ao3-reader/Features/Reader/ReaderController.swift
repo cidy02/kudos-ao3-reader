@@ -186,7 +186,9 @@ extension ReaderController: WKNavigationDelegate {
     /// fragments fall through to `.allow` unchanged.
     func webView(_: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        // Handler type = WebKit's (T-659): a plain closure type stops witnessing this
+        // optional requirement under strict concurrency, and it would never be called.
         guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
             return

@@ -160,7 +160,10 @@ extension AO3Client {
     }
 }
 
-private final class AO3AtomFeedParserDelegate: NSObject, XMLParserDelegate {
+/// `nonisolated` (T-659): `parseTagFeed` runs off the main actor and `XMLParser` calls its
+/// delegate synchronously on that same thread. Each instance is created, filled and read
+/// inside one `parseTagFeed` call and never shared, so it needs no isolation of its own.
+private nonisolated final class AO3AtomFeedParserDelegate: NSObject, XMLParserDelegate {
     private static let atomNamespace = "http://www.w3.org/2005/Atom"
 
     private struct MutableAuthor {

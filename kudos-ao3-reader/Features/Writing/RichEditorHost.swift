@@ -413,10 +413,12 @@ final class RichEditorHost: NSObject, RichEditorBridgeTransport, RichEditorPrewa
 }
 
 extension RichEditorHost: WKNavigationDelegate {
+    // Handler type = WebKit's (T-659): a plain closure type stops witnessing this
+    // optional requirement under strict concurrency, and it would never be called.
     func webView(
         _: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
         decisionHandler(RichEditorNavigationPolicy.decidePolicy(for: navigationAction))
     }

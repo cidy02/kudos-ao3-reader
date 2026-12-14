@@ -2,7 +2,8 @@ import Foundation
 
 /// On-disk layout of `Writing/`. A leftover `*.tmp` is an interrupted write and is
 /// never read as the document it was saving.
-enum WritingDocumentPaths {
+/// `nonisolated` (T-659): pure path arithmetic, called synchronously by the `WritingDocumentStore` actor.
+nonisolated enum WritingDocumentPaths {
     static let recentlyDeletedDirectoryName = "Recently Deleted"
     static let temporarySuffix = ".tmp"
     static let deviceIDFileName = "device-id"
@@ -79,16 +80,21 @@ enum WritingDocumentPaths {
 /// JSON and text writes for the writing folder. Dates are fractional-second
 /// ISO-8601, and a whole-second value still decodes. The encoder is locked
 /// because two stores (two tests) may encode at once; `JSONEncoder` is a class.
-enum WritingDocumentIO {
+/// `nonisolated` (T-659): file IO the `WritingDocumentStore` actor (and other off-main
+/// callers) already ran synchronously on their own threads; the declared isolation now matches.
+nonisolated enum WritingDocumentIO {
     private static let codingLock = NSLock()
 
-    private static let fractionalFormatter: ISO8601DateFormatter = {
+    // nonisolated(unsafe): read only by the encoder/decoder date strategies, which run inside
+    // `locked`, and ISO8601DateFormatter is documented thread-safe (T-659).
+    private nonisolated(unsafe) static let fractionalFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
 
-    private static let wholeSecondFormatter: ISO8601DateFormatter = {
+    // nonisolated(unsafe): same as `fractionalFormatter` — decode-only, inside `locked`.
+    private nonisolated(unsafe) static let wholeSecondFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter

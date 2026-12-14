@@ -410,10 +410,12 @@ final class AO3WebLoginCoordinator: NSObject, AO3LoginPerforming {
 
 extension AO3WebLoginCoordinator: WKNavigationDelegate {
     /// The login view keeps the same AO3 session as the browser, and follows the same rule.
+    /// The handler's type matches WebKit's exactly (`@MainActor @Sendable`): under strict
+    /// concurrency the plain closure type stops witnessing the requirement and this is never called.
     func webView(
         _: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
         decisionHandler(BrowserThemeStyle.decide(navigationAction))
     }

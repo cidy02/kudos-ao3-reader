@@ -37,16 +37,25 @@ actor AO3RequestCoordinator {
     /// task is cancelled while still queued for a slot — a long-running sequential
     /// refresh (e.g. a large Reading Queue's pull-to-refresh) shouldn't have to wait
     /// out its turn just to notice it was already cancelled.
-    func withSlot<T>(_ operation: () async throws -> T) async throws -> T {
+    ///
+    /// Runs in the *caller's* isolation (`nonisolated(nonsending)`, T-659): only the
+    /// slot bookkeeping hops to this actor. Every caller passes a closure formed in its
+    /// own isolation (the `AO3Client` actor, or the main actor), and that closure ran
+    /// there before too — handing it to this actor only made the closure and its
+    /// result cross two isolation boundaries, which strict checking reports as a data
+    /// race. Same requests, same order, same slots; nothing new runs on the main actor.
+    nonisolated(nonsending) func withSlot<T>(
+        _ operation: nonisolated(nonsending) () async throws -> T
+    ) async throws -> T {
         guard await acquire() else {
             throw CancellationError()
         }
         do {
             let result = try await operation()
-            release()
+            await release()
             return result
         } catch {
-            release()
+            await release()
             throw error
         }
     }
