@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.network.ao3.work
 
 import io.github.cidy02.kudos.network.ao3.AO3Result
+import io.github.cidy02.kudos.network.ao3.allowsPageFallback
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.CoroutineScope
@@ -16,11 +17,11 @@ import kotlinx.coroutines.sync.withLock
  * sparse [AO3WorkSummary] and those cards render with no tags, no stats and no
  * summary while every other list in the app shows them.
  *
- * **One work at a time, on demand, never as a batch.** Filling a 20-work page
- * eagerly would mean 20 work-page fetches before anything could be shown, each
- * taking a politeness slot — the list would sit empty for as long as that took, and
- * scrolling past a work you didn't care about would still have cost a request. Rows
- * ask for their own metadata as they appear and the card fills in behind them.
+ * Rows ask for their metadata as they appear and the card fills in behind them.
+ * The account Subscriptions screen also walks only its loaded page sequentially,
+ * after drawing it, so Refine and Mark All as Seen can use chapter counts before
+ * every row has appeared (iOS parity). Leaving/changing the page cancels that walk;
+ * it shares these same cached/in-flight lookups with the rows.
  *
  * Results are memoised for the process lifetime so paging back never re-fetches.
  * Nothing is persisted — this is presentation detail for a screen the user is
@@ -39,7 +40,7 @@ class AO3SparseWorkEnricher(
      */
     private val failed = mutableSetOf<Long>()
     /** In-flight fetches, so two rows appearing together share one request. */
-    private val inFlight = mutableMapOf<Long, Deferred<AO3WorkMetadata?>>()
+    private val inFlight = mutableMapOf<Long, Deferred<AO3Result<AO3WorkMetadata>>>()
 
     /**
      * A fuller version of [work], or null when there is nothing to add or the fetch
@@ -53,41 +54,51 @@ class AO3SparseWorkEnricher(
             if (work.id in failed) return null
             inFlight.getOrPut(work.id) {
                 scope.async {
-                    when (val result = repository.fetch(work.id)) {
-                        is AO3Result.Success -> result.value
-                        is AO3Result.Failure -> null
-                    }
+                    repository.fetch(work.id)
                 }
             }
         }
 
-        val metadata = pending.await()
+        val result = pending.await()
         return mutex.withLock {
             inFlight.remove(work.id)
             // Re-check: another caller may have completed the same fetch while this
             // one awaited, and two rows must not disagree about the same work.
             enriched[work.id]?.let { return@withLock it }
-            if (metadata == null || metadata.isEmpty) {
-                failed += work.id
-                return@withLock null
+            when (result) {
+                is AO3Result.Failure -> {
+                    // Only AO3's own answer about this work is final. Unreachable,
+                    // throttled or down for maintenance: the next appearance asks again.
+                    if (!result.error.allowsPageFallback()) {
+                        failed += work.id
+                    }
+                    return@withLock null
+                }
+                is AO3Result.Success -> {
+                    val metadata = result.value
+                    if (metadata.isEmpty) {
+                        failed += work.id
+                        return@withLock null
+                    }
+                    val merged = work.copy(
+                        fandoms = metadata.fandoms,
+                        rating = metadata.rating,
+                        warnings = metadata.warnings,
+                        categories = metadata.categories,
+                        relationships = metadata.relationships,
+                        characters = metadata.characters,
+                        freeforms = metadata.freeforms,
+                        language = metadata.language,
+                        wordCount = metadata.words,
+                        chapters = metadata.chapters,
+                        kudos = metadata.kudos,
+                        comments = metadata.comments,
+                        hits = metadata.hits
+                    )
+                    enriched[work.id] = merged
+                    merged
+                }
             }
-            val merged = work.copy(
-                fandoms = metadata.fandoms,
-                rating = metadata.rating,
-                warnings = metadata.warnings,
-                categories = metadata.categories,
-                relationships = metadata.relationships,
-                characters = metadata.characters,
-                freeforms = metadata.freeforms,
-                language = metadata.language,
-                wordCount = metadata.words,
-                chapters = metadata.chapters,
-                kudos = metadata.kudos,
-                comments = metadata.comments,
-                hits = metadata.hits
-            )
-            enriched[work.id] = merged
-            merged
         }
     }
 

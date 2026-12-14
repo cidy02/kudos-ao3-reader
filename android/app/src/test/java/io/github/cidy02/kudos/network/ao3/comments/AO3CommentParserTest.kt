@@ -4,6 +4,7 @@ import io.github.cidy02.kudos.network.ao3.writes.writeResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +32,49 @@ class AO3CommentThreadParserTest {
     }
 
     @Test
+    fun keepsTheDemoCommentsParagraphBreaks() {
+        val html = listOf("src/debug/assets", "app/src/debug/assets", "android/app/src/debug/assets")
+            .map { java.io.File("$it/fixtures/ao3_comments_page.html") }.first(java.io.File::isFile).readText()
+        val thread = parser.parseThread(html, "https://archiveofourown.org/works/424242?show_comments=true",
+            AO3CommentTarget.Work(424242))
+        assertEquals("That quiet thank you said everything.\n\nAbsolutely broke me.",
+            thread.comments.first { it.id == "comment_1001" }.body)
+    }
+
+    @Test
+    fun deletedCommentParsesAsTombstoneAndKeepsItsReplies() {
+        val html = """
+            <div id="comments_placeholder"><ol class="thread">
+              <li class="comment group" id="comment_1">
+                <h4 class="heading byline"><a href="/users/Reader/pseuds/Reader">Reader</a></h4>
+                <blockquote class="userstuff"><p>Earlier sibling.</p></blockquote>
+              </li>
+              <li class="comment group even" id="comment_2"><p>(Previous comment deleted.)</p></li>
+              <li><ol class="thread">
+                <li class="comment group" id="comment_3">
+                  <h4 class="heading byline"><a href="/users/Reply/pseuds/Reply">Reply</a></h4>
+                  <blockquote class="userstuff"><p>Still here.</p></blockquote>
+                </li>
+              </ol></li>
+            </ol></div>
+        """.trimIndent()
+        val thread = parser.parseThread(html, "https://archiveofourown.org/works/123?show_comments=true",
+            AO3CommentTarget.Work(123))
+        assertEquals(2, thread.comments.size)
+        assertTrue(thread.comments.first().replies.isEmpty())
+        val deleted = thread.comments.last()
+        assertEquals("comment_2", deleted.id)
+        assertTrue(deleted.isDeletedOrHidden)
+        assertFalse(deleted.isGuest)
+        assertEquals("", deleted.author.name)
+        assertEquals("(Previous comment deleted.)", deleted.body)
+        assertFalse(deleted.canReply)
+        assertEquals("comment_3", deleted.replies.single().id)
+        assertEquals("Still here.", deleted.replies.single().body)
+        assertEquals(1, deleted.replies.single().depth)
+    }
+
+    @Test
     fun handlesNoCommentsState() {
         val thread = parser.parseThread(
             html = writeResource("ao3/comments/comments_empty.html"),
@@ -40,6 +84,28 @@ class AO3CommentThreadParserTest {
 
         assertTrue(thread.comments.isEmpty())
         assertEquals("comment-token", thread.form?.authenticityToken)
+    }
+
+    @Test
+    fun onlyTheAuthoritativeEmptyListIsAnEmptyCommentsPage() {
+        val target = AO3CommentTarget.Chapter(123, 456)
+        val url = target.pageUrl()
+        val standalone = writeResource("ao3/comments/comment_thread_reply_form.html")
+        val invalidPages = listOf(
+            standalone, // A bare thread is not a work/chapter comments page.
+            "<div id='comments_placeholder'><div><ol class='thread'></ol></div></div>",
+            "<div id='comments_placeholder'><ol class='thread'><li>Changed markup</li></ol></div>"
+        )
+        for (html in invalidPages) {
+            assertThrows(IllegalArgumentException::class.java) { parser.parseThread(html, url, target) }
+        }
+        assertTrue(parser.parseThread(writeResource("ao3/comments/comments_empty.html"), url, target).comments.isEmpty())
+        assertEquals(1, parser.parseThread(standalone, AO3CommentUrls.commentThreadUrl(1252794206), target,
+            isStandaloneThread = true).comments.size)
+        assertThrows(IllegalArgumentException::class.java) {
+            parser.parseThread("<main><ol class='thread'></ol></main>", AO3CommentUrls.commentThreadUrl(9), target,
+                isStandaloneThread = true)
+        }
     }
 
     @Test

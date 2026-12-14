@@ -6,22 +6,30 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
-import androidx.lifecycle.asFlow
+import android.os.SystemClock
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import io.github.cidy02.kudos.reader.ReaderPlaybackClock
+import io.github.cidy02.kudos.reader.ReaderSpeechSource
+import io.github.cidy02.kudos.reader.ReaderTimeEstimate
 import io.github.cidy02.kudos.reader.settings.ReaderPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class SpeechStatus {
+    RESOLVING,
     UNAVAILABLE,
     STOPPED,
     PLAYING,
@@ -35,28 +43,48 @@ enum class SpeechStatus {
  */
 class ReaderSpeechController(
     private val context: Context,
-    private val onUtteranceStart: ((String) -> Unit)? = null
+    private val onUtteranceStart: ((String) -> Unit)? = null,
+    private val tts: TTSService = AutomaticTTSService(context.applicationContext)
 ) {
     private val appContext = context.applicationContext
-    private val tts = KokoroTTSController(appContext)
     
     private val scope = CoroutineScope(Dispatchers.Main + Job())
 
-    private val _status = MutableStateFlow(SpeechStatus.STOPPED)
+    private fun resolveStatus(ttsStatus: SpeechStatus): SpeechStatus =
+        if (ttsStatus == SpeechStatus.UNAVAILABLE && !TTSDownloadWorker.isModelDownloaded(appContext)) {
+            SpeechStatus.MODEL_NOT_DOWNLOADED
+        } else {
+            ttsStatus
+        }
+
+    private val _status = MutableStateFlow(resolveStatus(tts.status.value))
     val status: StateFlow<SpeechStatus> = _status.asStateFlow()
 
-    val spokenText: StateFlow<String> = tts.spokenText
+    private val seekPreview = MutableStateFlow<String?>(null)
+    val spokenText: StateFlow<String> = combine(tts.spokenText, seekPreview) { spoken, preview -> preview ?: spoken }
+        .stateIn(scope, SharingStarted.Eagerly, "")
 
     val availableVoices: StateFlow<List<TTSVoice>> = tts.availableVoices
 
     private val _downloadProgress = MutableStateFlow<Float?>(null)
     val downloadProgress: StateFlow<Float?> = _downloadProgress.asStateFlow()
 
-    private var currentQueue: List<String> = emptyList()
+    private val _downloadFailure = MutableStateFlow<String?>(null)
+    val downloadFailure: StateFlow<String?> = _downloadFailure.asStateFlow()
+
+    private val currentQueue = mutableListOf<String>()
+    private var source: ReaderSpeechSource? = null
+    private var pausedAtQueuePosition = false
+    private var seekWasPlaying = false
+    private var pullingParagraph = false
     private var currentIndex = 0
     private var currentPreferences = ReaderPreferences()
     private var workTitle: String = "Kudos"
     private var currentSpeakJob: Job? = null
+    private var totalPositions = 0
+    private var currentPosition: Int? = null
+    private var playbackState = PlaybackState.STATE_STOPPED
+    private val playbackClock = ReaderPlaybackClock()
 
     private val mediaSession: MediaSession = MediaSession(appContext, "kudos.reader.tts").apply {
         setCallback(object : MediaSession.Callback() {
@@ -86,122 +114,186 @@ class ReaderSpeechController(
     init {
         scope.launch {
             tts.status.collect { ttsStatus ->
-                // Map the inner TTS service status to the controller's status, except when we override it
-                if (ttsStatus == SpeechStatus.UNAVAILABLE && !TTSDownloadWorker.isModelDownloaded(appContext)) {
-                    _status.value = SpeechStatus.MODEL_NOT_DOWNLOADED
-                } else if (_status.value != SpeechStatus.MODEL_NOT_DOWNLOADED) {
-                    _status.value = ttsStatus
-                    if (ttsStatus == SpeechStatus.STOPPED && currentIndex < currentQueue.size) {
-                        // The chunk finished playing. We should speak the next one.
-                        // Actually, tts.speak() is suspending and blocks until done, so we handle sequencing in speakCurrent().
-                    }
-                }
+                // No voice at all, neither the device's nor a downloaded one: the reader offers
+                // the Kokoro pack. It used to be offered, and reading refused, whenever the pack
+                // was missing, however good the device's own voice.
+                if (pausedAtQueuePosition ||
+                    (ttsStatus == SpeechStatus.STOPPED && currentSpeakJob?.isActive == true)) return@collect
+                _status.value = resolveStatus(ttsStatus)
             }
         }
         
         scope.launch {
             WorkManager.getInstance(appContext)
-                .getWorkInfosForUniqueWorkFlow("TTSDownloadWorker")
+                .getWorkInfosForUniqueWorkFlow(TTSDownloadWorker.WORK_NAME)
                 .collectLatest { infos ->
                     val info = infos.firstOrNull()
                     if (info != null && info.state == WorkInfo.State.RUNNING) {
                         val p = info.progress.getFloat(TTSDownloadWorker.KEY_PROGRESS, -1f)
-                        _downloadProgress.value = if (p >= 0f) p else null
+                        _downloadProgress.value = if (p >= 0f) p else 0f
+                        _downloadFailure.value = null
+                    } else if (info?.state == WorkInfo.State.ENQUEUED || info?.state == WorkInfo.State.BLOCKED) {
+                        _downloadProgress.value = 0f
+                        _downloadFailure.value = null
                     } else if (info != null && info.state.isFinished) {
                         _downloadProgress.value = null
-                        if (TTSDownloadWorker.isModelDownloaded(appContext)) {
+                        _downloadFailure.value = if (info.state == WorkInfo.State.FAILED)
+                            info.outputData.getString(TTSDownloadWorker.KEY_ERROR) ?: "Could not download the voice pack." else null
+                        // Only a player waiting for the pack is ready now; a reading under way
+                        // goes on (A49 F3: it was marked stopped while the device spoke).
+                        if (TTSDownloadWorker.isModelDownloaded(appContext) &&
+                            _status.value == SpeechStatus.MODEL_NOT_DOWNLOADED) {
                             _status.value = SpeechStatus.STOPPED
                         }
                     }
                 }
         }
-
-        if (!TTSDownloadWorker.isModelDownloaded(appContext)) {
-            _status.value = SpeechStatus.MODEL_NOT_DOWNLOADED
-        }
     }
 
+    fun setPronunciationScope(fandom: String?, workID: String?) = tts.setPronunciationScope(fandom, workID)
+
     fun enqueueDownload() {
+        _downloadFailure.value = null
+        _downloadProgress.value = 0f
         TTSDownloadWorker.enqueue(appContext)
-        _status.value = SpeechStatus.MODEL_NOT_DOWNLOADED
+    }
+
+    fun cancelDownload() {
+        TTSDownloadWorker.cancel(appContext)
     }
 
     fun configure(preferences: ReaderPreferences, title: String = workTitle) {
         currentPreferences = preferences
         workTitle = title.ifBlank { "Kudos" }
-        tts.setRate(preferences.speechRate)
-        tts.setPitch(preferences.speechPitch)
-        applyVoicePreference()
+        tts.applySpeechPreferences(preferences)
         updateMetadata()
+        publishPlaybackState(playbackState)
     }
 
+    fun updateReadingPosition(total: Int, position: Int?) {
+        totalPositions = total.coerceAtLeast(0)
+        currentPosition = position
+        playbackClock.reset()
+        updateMetadata()
+        publishPlaybackState(playbackState)
+    }
+
+    private fun timing() = ReaderTimeEstimate.ttsNowPlayingTiming(
+        totalPositions = totalPositions,
+        remainingPositions = totalPositions - (currentPosition ?: 0).coerceIn(0, totalPositions),
+        rate = currentPreferences.speechRate.toDouble()
+    )
+
     fun startReading(paragraphs: List<String>) {
-        if (paragraphs.isEmpty()) return
-        if (_status.value == SpeechStatus.MODEL_NOT_DOWNLOADED) return
-        
-        currentQueue = paragraphs
+        val iterator = paragraphs.iterator()
+        startReading(ReaderSpeechSource { if (iterator.hasNext()) iterator.next() else null })
+    }
+
+    fun startReading(paragraphs: ReaderSpeechSource) {
+        if (_status.value == SpeechStatus.MODEL_NOT_DOWNLOADED ||
+            _status.value == SpeechStatus.RESOLVING ||
+            _status.value == SpeechStatus.UNAVAILABLE) return
+        stop()
+        currentQueue.clear()
+        source = paragraphs
         currentIndex = 0
+        playbackClock.reset()
         updateMetadata()
         speakCurrent()
     }
 
-    fun skipForward() {
-        if (currentIndex + 1 < currentQueue.size) {
-            currentIndex++
-            speakCurrent()
-        } else {
-            stop()
-        }
+    // Both the mini-player and MediaSession use the reader's chapter navigation.
+    var onSkipNext: () -> Unit = {}
+    var onSkipPrevious: () -> Unit = {}
+
+    fun skipForward() = onSkipNext()
+
+    fun skipBackward() = onSkipPrevious()
+
+    fun beginSeeking() {
+        seekWasPlaying = _status.value == SpeechStatus.PLAYING
+        pausedAtQueuePosition = true
+        // Let an in-flight paragraph pull finish so seeking cannot drop its text.
+        tts.stop()
+        seekPreview.value = currentQueue.getOrNull(currentIndex)
+        _status.value = SpeechStatus.PAUSED
+        publishPlaybackState(PlaybackState.STATE_PAUSED)
     }
 
-    fun skipBackward() {
-        if (currentIndex > 0) {
-            currentIndex--
-            speakCurrent()
-        } else if (currentQueue.isNotEmpty()) {
-            speakCurrent()
-        }
+    /** Re-anchor to the reader's release locator, preserving a paused session as on iOS. */
+    fun endSeeking(paragraphs: ReaderSpeechSource) {
+        if (!pausedAtQueuePosition) return
+        val resumePlaying = seekWasPlaying
+        stop()
+        currentQueue.clear()
+        source = paragraphs
+        currentIndex = 0
+        pausedAtQueuePosition = true
+        _status.value = SpeechStatus.PAUSED
+        publishPlaybackState(PlaybackState.STATE_PAUSED)
+        if (resumePlaying) speakCurrent()
     }
 
-    private fun applyVoicePreference() {
-        val id = currentPreferences.speechVoiceIdentifier
-        if (id != null) {
-            tts.setVoice(id)
+    private suspend fun nextParagraph(): String? {
+        val pullJob = currentSpeakJob
+        pullingParagraph = true
+        return try {
+            source?.next()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } finally {
+            // A cancelled old chapter can finish IO after the new chapter started pulling.
+            if (currentSpeakJob === pullJob) pullingParagraph = false
         }
     }
 
     private fun speakCurrent() {
-        if (currentIndex >= currentQueue.size) {
-            _status.value = SpeechStatus.STOPPED
-            publishPlaybackState(PlaybackState.STATE_STOPPED)
-            return
-        }
-        
         currentSpeakJob?.cancel()
-        currentSpeakJob = scope.launch(Dispatchers.Default) {
-            val text = currentQueue[currentIndex]
-            tts.setRate(currentPreferences.speechRate)
-            tts.setPitch(currentPreferences.speechPitch)
-            onUtteranceStart?.invoke("utt_$currentIndex")
-            publishPlaybackState(PlaybackState.STATE_PLAYING)
-            
-            tts.speak(text)
-            
-            launch(Dispatchers.Main) {
-                currentIndex++
-                if (currentIndex < currentQueue.size) {
-                    speakCurrent()
-                } else {
-                    _status.value = SpeechStatus.STOPPED
-                    publishPlaybackState(PlaybackState.STATE_STOPPED)
+        tts.stop()
+        pausedAtQueuePosition = false
+        seekPreview.value = null
+        _status.value = SpeechStatus.PLAYING
+        currentSpeakJob = scope.launch {
+            while (true) {
+                while (currentIndex >= currentQueue.size) {
+                    val next = nextParagraph()
+                    // Non-cancellable IO may return after a chapter change; discard its result.
+                    ensureActive()
+                    if (next == null) {
+                        source = null
+                        if (pausedAtQueuePosition) return@launch
+                        _status.value = SpeechStatus.STOPPED
+                        publishPlaybackState(PlaybackState.STATE_STOPPED)
+                        return@launch
+                    }
+                    currentQueue.add(next)
+                    if (pausedAtQueuePosition) return@launch
                 }
+                if (pausedAtQueuePosition) return@launch
+                val text = currentQueue[currentIndex]
+                tts.setRate(currentPreferences.speechRate)
+                tts.setPitch(currentPreferences.speechPitch)
+                onUtteranceStart?.invoke("utt_$currentIndex")
+                publishPlaybackState(PlaybackState.STATE_PLAYING)
+                // Pack checks and a newly downloaded Kokoro model may perform blocking IO.
+                withContext(Dispatchers.Default) { tts.speak(text) }
+                if (pausedAtQueuePosition) return@launch
+                currentIndex++
             }
         }
     }
 
     fun pause() {
         if (_status.value == SpeechStatus.PLAYING) {
-            tts.pause()
+            if (pullingParagraph) {
+                // No engine owns the next paragraph yet; park it before it can start speaking.
+                pausedAtQueuePosition = true
+                tts.stop()
+            } else {
+                tts.pause()
+            }
             _status.value = SpeechStatus.PAUSED
             publishPlaybackState(PlaybackState.STATE_PAUSED)
         }
@@ -209,6 +301,14 @@ class ReaderSpeechController(
 
     fun resume() {
         if (_status.value == SpeechStatus.PAUSED) {
+            if (pausedAtQueuePosition) {
+                val seeking = currentSpeakJob
+                scope.launch {
+                    seeking?.join()
+                    if (pausedAtQueuePosition && _status.value == SpeechStatus.PAUSED) speakCurrent()
+                }
+                return
+            }
             tts.resume()
             _status.value = SpeechStatus.PLAYING
             publishPlaybackState(PlaybackState.STATE_PLAYING)
@@ -218,15 +318,24 @@ class ReaderSpeechController(
     fun stop() {
         currentSpeakJob?.cancel()
         currentSpeakJob = null
+        pullingParagraph = false
         tts.stop()
-        _status.value = SpeechStatus.STOPPED
+        source = null
+        pausedAtQueuePosition = false
+        seekWasPlaying = false
+        seekPreview.value = null
+        if (_status.value == SpeechStatus.PLAYING || _status.value == SpeechStatus.PAUSED) {
+            _status.value = SpeechStatus.STOPPED
+        }
         publishPlaybackState(PlaybackState.STATE_STOPPED)
     }
 
     fun shutdown() {
         currentSpeakJob?.cancel()
         scope.cancel()
-        tts.stop()
+        (tts as? AutomaticTTSService)?.shutdown()
+        onSkipNext = {}
+        onSkipPrevious = {}
         mediaSession.isActive = false
         mediaSession.release()
     }
@@ -236,10 +345,13 @@ class ReaderSpeechController(
             .putString(MediaMetadata.METADATA_KEY_TITLE, workTitle)
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, workTitle)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, "Kudos")
+        timing()?.let { builder.putLong(MediaMetadata.METADATA_KEY_DURATION, (it.duration * 1000).toLong()) }
         mediaSession.setMetadata(builder.build())
     }
 
     private fun publishPlaybackState(state: Int) {
+        playbackState = state
+        val timing = playbackClock.update(timing(), state == PlaybackState.STATE_PLAYING, SystemClock.elapsedRealtime())
         val actions = PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or
             PlaybackState.ACTION_STOP or
@@ -247,7 +359,11 @@ class ReaderSpeechController(
             PlaybackState.ACTION_SKIP_TO_PREVIOUS
         val playback = PlaybackState.Builder()
             .setActions(actions)
-            .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+            .setState(
+                state,
+                timing?.let { (it.elapsed * 1000).toLong() } ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                if (state == PlaybackState.STATE_PLAYING) 1f else 0f
+            )
             .build()
         mediaSession.setPlaybackState(playback)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {

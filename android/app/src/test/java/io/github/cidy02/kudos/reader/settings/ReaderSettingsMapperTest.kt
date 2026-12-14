@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.reader.settings
 
+import androidx.compose.ui.graphics.Color
 import io.github.cidy02.kudos.core.model.AppSettings
 import io.github.cidy02.kudos.core.model.AppThemeSetting
 import io.github.cidy02.kudos.core.model.ReaderMode
@@ -20,8 +21,23 @@ class ReaderSettingsMapperTest {
         assertTrue(prefs.scroll)
         assertEquals(1, prefs.columnCount)
         assertEquals(100, prefs.fontSizePercent)
-        assertTrue(prefs.publisherStyles) // customize defaults off -> keep publisher styles
+        assertFalse(prefs.publisherStyles) // iOS applies comfortable defaults with Customize off
         assertFalse(prefs.justify)
+    }
+
+    @Test
+    fun customPaperUsesExactRgbAndLuminanceSelectedBodyText() {
+        val darkPaper = mapper.map(ReaderSettings(readerCustomPaperHex = "#112233"), AppSettings())
+        assertEquals(Color(0xFF112233), darkPaper.pageBackgroundColor)
+        assertEquals(Color.White, darkPaper.pageTextColor)
+
+        val lightPaper = mapper.map(ReaderSettings(readerCustomPaperHex = "#F0E0D0"), AppSettings())
+        assertEquals(Color(0xFFF0E0D0), lightPaper.pageBackgroundColor)
+        assertEquals(Color.Black, lightPaper.pageTextColor)
+
+        val malformed = mapper.map(ReaderSettings(readerCustomPaperHex = "112233"), AppSettings())
+        assertEquals(null, malformed.pageBackgroundColor)
+        assertEquals(null, malformed.pageTextColor)
     }
 
     @Test
@@ -82,6 +98,30 @@ class ReaderSettingsMapperTest {
         assertTrue(prefs.justify)
     }
 
+    @Test fun customizeOffResolvesLayoutOnlyAndRetainsTheSavedChoices() {
+        val saved = ReaderSettings(readerCustomize = false, readerBoldText = true, readerFontId = "georgia",
+            readerFontPt = 27.0, readerLineHeight = 2.4, readerLetterSpacing = 0.12,
+            readerWordSpacing = 0.6, readerMargin = 64.0, readerJustify = true)
+        val off = mapper.map(saved, AppSettings())
+        assertEquals(1.65, off.lineHeight, 0.0)
+        assertEquals(0.0, off.letterSpacingEm, 0.0)
+        assertEquals(0.0, off.wordSpacingEm, 0.0)
+        assertEquals(1.0, off.pageMarginsFactor, 0.0)
+        assertFalse(off.justify)
+        assertTrue(off.bold)
+        assertEquals("serif", off.fontFamily)
+        assertEquals(150, off.fontSizePercent)
+        assertFalse(off.publisherStyles)
+        val on = mapper.map(saved.copy(readerCustomize = true), AppSettings())
+        assertEquals(2.4, on.lineHeight, 0.0)
+        assertEquals(0.12, on.letterSpacingEm, 0.0)
+        assertEquals(0.6, on.wordSpacingEm, 0.0)
+        assertEquals(64.0 / 28.0, on.pageMarginsFactor, 0.0)
+        assertTrue(on.justify)
+        assertEquals(8.0 / 28.0,
+            mapper.map(saved.copy(readerCustomize = true, readerMargin = 8.0), AppSettings()).pageMarginsFactor, 0.0)
+    }
+
     @Test
     fun customFontMappedToFontFamilyAndDeclarations() {
         val customFont = io.github.cidy02.kudos.core.model.CustomFont(
@@ -99,12 +139,11 @@ class ReaderSettingsMapperTest {
         )
 
         assertEquals("custom:abc-123.ttf", prefs.fontFamily)
-        assertEquals(1, prefs.fontDeclarations.size)
-        val decl = prefs.fontDeclarations.first()
+        assertEquals(1, prefs.fontDeclarations.count { it.fontPath != null })
+        val decl = prefs.fontDeclarations.single { it.fontPath != null }
         assertEquals("custom:abc-123.ttf", decl.fontFamily)
         assertEquals("/data/user/0/app/files/fonts/abc-123.ttf", decl.fontPath)
-        assertTrue(decl.alternates.contains("Literata"))
-        assertTrue(decl.alternates.contains("abc-123.ttf"))
+        assertEquals(listOf("serif"), decl.alternates)
     }
 
     @Test
@@ -120,21 +159,37 @@ class ReaderSettingsMapperTest {
         )
 
         assertEquals("custom:xyz-789.otf", prefs.fontFamily)
-        assertEquals(1, prefs.fontDeclarations.size)
-        val decl = prefs.fontDeclarations.first()
+        assertEquals(1, prefs.fontDeclarations.count { it.fontPath != null })
+        val decl = prefs.fontDeclarations.single { it.fontPath != null }
         assertEquals("custom:xyz-789.otf", decl.fontFamily)
         assertEquals("/data/user/0/app/files/fonts/xyz-789.otf", decl.fontPath)
     }
 
+    // iOS builtInFontsKeepFallbacksAndImportedFontsInjectFontFace. iOS's built-ins are not on
+    // Android, and Readium refuses a family declared with no face (the reader crashed on open
+    // once every built-in was declared), so each reads as its generic family instead.
+    @Test fun builtInFontsReadAsTheirGenericFamilyAndDeclareNoFace() {
+        assertEquals("serif", mapper.map(ReaderSettings(readerFontId = "nyserif"), AppSettings()).fontFamily)
+        assertEquals("sans-serif", mapper.map(ReaderSettings(readerFontId = "avenir"), AppSettings()).fontFamily)
+        assertEquals("monospace", mapper.map(ReaderSettings(readerFontId = "menlo"), AppSettings()).fontFamily)
+        io.github.cidy02.kudos.core.model.ReaderFontCatalog.builtIns.forEach { option ->
+            assertTrue(mapper.map(ReaderSettings(readerFontId = option.id), AppSettings())
+                .fontDeclarations.all { it.fontPath != null })
+        }
+    }
+
     @Test
-    fun systemFontProducesNullFontFamilyAndEmptyDeclarations() {
+    fun fontDeclarationsStayStableAcrossEveryBuiltInChoice() {
         val prefs = mapper.map(
             reader = ReaderSettings(readerFontId = "system"),
             app = AppSettings()
         )
 
         assertEquals(null, prefs.fontFamily)
-        assertTrue(prefs.fontDeclarations.isEmpty())
+        io.github.cidy02.kudos.core.model.ReaderFontCatalog.builtIns.forEach { option ->
+            assertEquals(prefs.fontDeclarations,
+                mapper.map(ReaderSettings(readerFontId = option.id), AppSettings()).fontDeclarations)
+        }
     }
 }
 

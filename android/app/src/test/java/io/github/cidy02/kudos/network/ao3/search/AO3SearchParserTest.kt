@@ -11,6 +11,19 @@ import org.junit.Test
 class AO3SearchParserBasicTest {
     private val parser = AO3SearchParser()
 
+    // iOS AO3ClientTests.accountBookmarksPageOfOnlyNonWorkBookmarksIsEmpty.
+    @Test fun bookmarksWithoutPaginationHaveOnePageEvenWhenPageTwoWasRequested() {
+        val html = "<ol class='bookmark index group'><li class='bookmark blurb'><h4 class='heading'>" +
+            "<a href='/series/55'>A Series</a></h4></li></ol>"
+        val parser = AO3SearchParser()
+        val empty = parser.parseWorksListPage(html, 2, "li.bookmark.blurb")
+        assertTrue(empty.works.isEmpty())
+        assertEquals(2, empty.currentPage)
+        assertEquals(1, empty.totalPages)
+        val paged = parser.parseWorksListPage(html + "<ol class='pagination'><li>2</li><li>4</li></ol>", 2, "li.bookmark.blurb")
+        assertEquals(4, paged.totalPages)
+    }
+
     @Test
     fun parsesSearchBlurbFields() {
         val page = parser.parseSearchPage(parserResourceText("ao3/search_basic.html"), page = 1)
@@ -40,6 +53,23 @@ class AO3SearchParserBasicTest {
 }
 
 class AO3SearchParserNoResultsTest {
+    @Test(expected = AO3SearchParseException.MissingRequiredStructure::class)
+    fun blurbsPresentButNoneParseableThrowsInsteadOfLookingEmpty() {
+        AO3SearchParser().parseSearchPage("""<html><body>
+            <li class="work blurb"><p>markup AO3 no longer uses</p></li>
+            <li class="work blurb"><p>markup AO3 no longer uses</p></li>
+            </body></html>""", page = 1)
+    }
+
+    @Test
+    fun oneMalformedBlurbDoesNotDiscardTheWorksThatParsed() {
+        val page = AO3SearchParser().parseSearchPage("""<html><body>
+            <li class="work blurb">broken</li>
+            <li id="work_789" class="work blurb"><h4 class="heading"><a href="/works/789">Kept</a></h4></li>
+            </body></html>""", page = 1)
+        assertEquals(listOf(789L), page.works.map { it.id })
+    }
+
     @Test
     fun noResultsPageDoesNotCrash() {
         val page = AO3SearchParser().parseSearchPage(parserResourceText("ao3/search_no_results.html"), page = 2)

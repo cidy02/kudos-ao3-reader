@@ -84,9 +84,12 @@ class LibraryRepositoryAllWorksTest {
 
         val snapshot = libraryRepository.observeSnapshot().first()
 
-        assertEquals(listOf(savedId), snapshot.items.map { it.work.id })
-        assertEquals(listOf("Comfort"), snapshot.items.single().userTags.map { it.normalizedName })
-        assertEquals(listOf("Weekend"), snapshot.items.single().collections.map { it.name })
+        // iOS LibraryView queries every non-deleted work (`!$0.isPendingDeletion`) and
+        // each shelf filters it, so an unsaved work you read is in the snapshot too.
+        assertEquals(setOf(savedId, historyId), snapshot.items.map { it.work.id }.toSet())
+        val saved = snapshot.items.single { it.work.id == savedId }
+        assertEquals(listOf("Comfort"), saved.userTags.map { it.normalizedName })
+        assertEquals(listOf("Weekend"), saved.collections.map { it.name })
         assertEquals(listOf("Comfort"), snapshot.userTags.map { it.normalizedName })
         assertEquals(listOf("Weekend"), snapshot.collections.map { it.name })
     }
@@ -96,6 +99,9 @@ class LibraryRepositoryAllWorksTest {
             id = id,
             title = "Work $id",
             author = "Author",
+            // T-344: no AO3 id means an imported, always-protected download on iOS;
+            // these fixtures model AO3 works (Models/Models.swift:469-480).
+            sourceUrl = "https://archiveofourown.org/works/123",
             dateAdded = Instant.parse("2026-06-26T12:00:00Z")
         )
     }

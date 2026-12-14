@@ -10,7 +10,12 @@ data class SavedWork(
     val summary: String = "",
     val sourceUrl: String = "",
     val dateAdded: Instant = Instant.now(),
+    /** Captured once when AO3 finishes downloading or when a file is imported. */
+    val downloadedAt: Instant? = null,
+    /** Apple sync creation clock; nullable for Android rows created before backup parity. */
+    val createdAt: Instant? = null,
     val isFavorite: Boolean = false,
+    val hasGivenKudos: Boolean = false,
     val isSaved: Boolean = false,
     /**
      * Added to a reading queue without being explicitly saved (iOS
@@ -21,6 +26,8 @@ data class SavedWork(
     val isQueuedForLater: Boolean = false,
     val isFinished: Boolean = false,
     val hasEpub: Boolean = true,
+    /** Device-local promise of an EPUB not yet received; never a manifest key. */
+    val remoteEpubPending: Boolean = false,
     val isComplete: Boolean = false,
     val rating: String = "",
     val language: String = "",
@@ -66,29 +73,92 @@ data class SavedWork(
     val searchIndexVersion: Int = 0,
     val lastTagRefreshAttemptAt: Instant? = null,
     /**
-     * EPUB preservation pass-through for cross-platform backup (iOS
+     * EPUB preservation state shared with cross-platform backup (iOS
      * `SavedWork.epubPreservationStatusRaw` / `preservedAt` /
      * `lastPreservationAttemptAt`).
      *
-     * Android has no preservation feature. These fields exist only so an
-     * iOS→Android→iOS round trip does not destroy the other platform's data:
-     * store what arrived, re-emit it unchanged. Do not default null to a
-     * status string, and do not drive Android UI or file cleanup from them.
+     * Queue normalization reconciles these fields against memberships and the local file;
+     * explicit preservation attempts also stamp them.
+     * Never use a failed/cancelled status to remove an EPUB or a membership.
      */
     val epubPreservationStatusRaw: String? = null,
+    val metadataSyncStatusRaw: String? = null,
     val preservedAt: Instant? = null,
-    val lastPreservationAttemptAt: Instant? = null
+    val lastPreservationAttemptAt: Instant? = null,
+    // v11 iOS-parity fields (see WorkEntity).
+    val keepInProgressOverride: Boolean = false,
+    val hiddenFromHistoryAt: Instant? = null,
+    val freedAt: Instant? = null,
+    val datePublished: String = "",
+    val dateUpdated: String = "",
+    val bookmarks: Int? = null,
+    val ao3SeriesID: Int? = null,
+    val ao3WorkID: Int? = null,
+    val legacyReaderProgress: Double? = null,
+    val authorIdentitiesJSON: String = "",
+    val epubDigest: String = "",
+    val assetIdentifier: String = "",
+    /** Repository-derived; queue nil means on, collection nil means off, matching iOS. */
+    val isKeptOffline: Boolean = false,
+    /** First active keep-offline queue or collection, for the `.keptBy` action. */
+    val keptOfflineBy: String? = null,
+    /** Repository-derived from the shared AO3 identity matcher. Local imports have no AO3 id. */
+    val hasAo3WorkId: Boolean = sourceUrl.isNotBlank(),
+    /**
+     * Per-work cover choice (iOS `SavedWork.coverArtPreferenceRaw`): `"embedded"`, `"generated"`,
+     * `"follow"` (explicit reset after a choice), or `null` (follow Settings). Unknown strings
+     * stay intact and resolve as Follow Settings.
+     */
+    val coverArtPreferenceRaw: String? = null,
+    /**
+     * Per-field merge clock for [coverArtPreferenceRaw] (iOS `SavedWork.coverArtPreferenceChangedAt`).
+     * Updated on reader cover-choice edits only to `min(max(now, previous + 2 ms), now + maxFutureSkew)`
+     * (healing stamps already past the cap) without moving [lastModifiedAt]; reading, refreshing,
+     * or favouriting never touches it.
+     */
+    val coverArtPreferenceChangedAt: Instant? = null
 ) {
-    // isQueuedForLater counts as protection too - queue-add now preserves the EPUB
-    // (T-89), and without this a queue-only work marked Finished would have that
-    // freshly-preserved file immediately freed by the existing unprotected-finish
-    // cleanup, defeating the point of preserving it.
-    // Last Copy works are always protected so the EPUB isn't silently deleted.
-    val isProtected: Boolean
-        get() = isSaved || isFavorite || isQueuedForLater || ao3Unavailable
+    /** iOS WorkOriginTests: unavailable metadata is not evidence that a local copy exists. */
+    val preservationBadge: String?
+        get() = if (!ao3Unavailable) null else if (hasEpub) "Last Copy" else "Unavailable"
 
-    val needsAO3Refresh: Boolean
-        get() = (System.currentTimeMillis() - (lastTagRefreshAttemptAt?.toEpochMilli() ?: 0)) > 86400000L
+    /** Non-AO3 imports have no declared unfinished status in the existing format. */
+    val knownCompletion: Boolean?
+        get() = if (isComplete) true
+        else if (io.github.cidy02.kudos.works.WorkIdentityIndex.ao3WorkId(this) != null) false
+        else null
+
+    /** iOS `SavedWork.isDownloaded`: a file on-device that the reader chose to keep. */
+    val isDownloaded: Boolean
+        get() = WorkDownloadSemantics.isDownloaded(
+            hasEpub = hasEpub,
+            isSaved = isSaved,
+            isKeptOffline = isKeptOffline,
+            hasAo3WorkId = hasAo3WorkId
+        )
+
+    /** Last-copy and local-import protection stays independent of the Downloaded label. */
+    val isProtected: Boolean
+        get() = isSaved || isFavorite || isKeptOffline || !hasAo3WorkId || ao3Unavailable
+
+    /**
+     * iOS `SavedWork.needsAO3Refresh`: whether one AO3 read would still add what the Library's
+     * filters and cards use. Never for a work gone from AO3, and not twice in 24 hours (every
+     * attempt is stamped, so a locked work does not cost a read each time the Library opens).
+     */
+    fun needsAO3Refresh(now: Instant): Boolean {
+        if (ao3Unavailable) return false
+        val attempt = lastTagRefreshAttemptAt
+        if (attempt != null && java.time.Duration.between(attempt, now) < java.time.Duration.ofHours(24)) return false
+        val hasCategorizedTags = workFandoms.isNotEmpty() || workCharacters.isNotEmpty() ||
+            workRelationships.isNotEmpty() || workFreeforms.isNotEmpty()
+        val missingCardStats = workWarnings.isEmpty() && workCategories.isEmpty() &&
+            language.isEmpty() && wordCount == 0
+        val source = sourceUrl.lowercase()
+        val hasAo3Source = ao3WorkID != null || source.contains("archiveofourown.org") || source.contains("ao3.org")
+        return !workTagsFetched || !hasCategorizedTags || missingCardStats || chapters.isEmpty() ||
+            (authorIdentitiesJSON.isEmpty() && hasAo3Source)
+    }
 
     /** iOS `SavedWork.isQueueOnlyWork`: queued but not otherwise protected. */
     val isQueueOnlyWork: Boolean

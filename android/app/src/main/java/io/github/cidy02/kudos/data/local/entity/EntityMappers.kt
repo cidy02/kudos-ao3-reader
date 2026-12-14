@@ -19,10 +19,14 @@ fun SavedWork.toEntity(): WorkEntity {
         summary = summary,
         sourceUrl = sourceUrl,
         dateAdded = dateAdded,
+        downloadedAt = downloadedAt,
+        createdAt = createdAt,
         isFavorite = isFavorite,
+        hasGivenKudos = hasGivenKudos,
         isSaved = isSaved,
         isFinished = isFinished,
         hasEpub = hasEpub,
+        remoteEpubPending = remoteEpubPending,
         isComplete = isComplete,
         rating = rating,
         language = language,
@@ -60,8 +64,23 @@ fun SavedWork.toEntity(): WorkEntity {
         searchIndexVersion = searchIndexVersion,
         lastTagRefreshAttemptAt = lastTagRefreshAttemptAt,
         epubPreservationStatusRaw = epubPreservationStatusRaw,
+        metadataSyncStatusRaw = metadataSyncStatusRaw,
         preservedAt = preservedAt,
-        lastPreservationAttemptAt = lastPreservationAttemptAt
+        lastPreservationAttemptAt = lastPreservationAttemptAt,
+        keepInProgressOverride = keepInProgressOverride,
+        hiddenFromHistoryAt = hiddenFromHistoryAt,
+        freedAt = freedAt,
+        datePublished = datePublished,
+        dateUpdated = dateUpdated,
+        bookmarks = bookmarks,
+        ao3SeriesID = ao3SeriesID,
+        ao3WorkID = ao3WorkID,
+        legacyReaderProgress = legacyReaderProgress,
+        authorIdentitiesJSON = authorIdentitiesJSON,
+        epubDigest = epubDigest,
+        assetIdentifier = assetIdentifier,
+        coverArtPreferenceRaw = coverArtPreferenceRaw,
+        coverArtPreferenceChangedAt = coverArtPreferenceChangedAt
     )
 }
 
@@ -73,10 +92,14 @@ fun WorkEntity.toDomain(): SavedWork {
         summary = summary,
         sourceUrl = sourceUrl,
         dateAdded = dateAdded,
+        downloadedAt = downloadedAt,
+        createdAt = createdAt,
         isFavorite = isFavorite,
+        hasGivenKudos = hasGivenKudos,
         isSaved = isSaved,
         isFinished = isFinished,
         hasEpub = hasEpub,
+        remoteEpubPending = remoteEpubPending,
         isComplete = isComplete,
         rating = rating,
         language = language,
@@ -114,8 +137,23 @@ fun WorkEntity.toDomain(): SavedWork {
         searchIndexVersion = searchIndexVersion,
         lastTagRefreshAttemptAt = lastTagRefreshAttemptAt,
         epubPreservationStatusRaw = epubPreservationStatusRaw,
+        metadataSyncStatusRaw = metadataSyncStatusRaw,
         preservedAt = preservedAt,
-        lastPreservationAttemptAt = lastPreservationAttemptAt
+        lastPreservationAttemptAt = lastPreservationAttemptAt,
+        keepInProgressOverride = keepInProgressOverride,
+        hiddenFromHistoryAt = hiddenFromHistoryAt,
+        freedAt = freedAt,
+        datePublished = datePublished,
+        dateUpdated = dateUpdated,
+        bookmarks = bookmarks,
+        ao3SeriesID = ao3SeriesID,
+        ao3WorkID = ao3WorkID,
+        legacyReaderProgress = legacyReaderProgress,
+        authorIdentitiesJSON = authorIdentitiesJSON,
+        epubDigest = epubDigest,
+        assetIdentifier = assetIdentifier,
+        coverArtPreferenceRaw = coverArtPreferenceRaw,
+        coverArtPreferenceChangedAt = coverArtPreferenceChangedAt
     )
 }
 
@@ -136,12 +174,20 @@ fun WorkCollection.toEntity(): CollectionEntity {
         id = id,
         name = name,
         dateAdded = dateAdded,
+        createdAt = createdAt,
         description = description,
         sortOrder = sortOrder,
         lastModifiedAt = lastModifiedAt,
+        syncStatusRaw = syncStatusRaw,
         isDeleted = isDeleted,
         deletedAt = deletedAt,
-        permanentDeletionScheduledAt = permanentDeletionScheduledAt
+        permanentDeletionScheduledAt = permanentDeletionScheduledAt,
+        hue = hue,
+        colorHex = colorHex,
+        keepsWorksOffline = keepsWorksOffline,
+        showsOnHome = showsOnHome,
+        workOrderRaw = workOrderRaw,
+        lastMembershipChangedAt = lastMembershipChangedAt
     )
 }
 
@@ -150,13 +196,21 @@ fun CollectionEntity.toDomain(workIds: List<String> = emptyList()): WorkCollecti
         id = id,
         name = name,
         dateAdded = dateAdded,
+        createdAt = createdAt,
         workIds = workIds,
         description = description,
         sortOrder = sortOrder,
         lastModifiedAt = lastModifiedAt,
+        syncStatusRaw = syncStatusRaw,
         isDeleted = isDeleted,
         deletedAt = deletedAt,
-        permanentDeletionScheduledAt = permanentDeletionScheduledAt
+        permanentDeletionScheduledAt = permanentDeletionScheduledAt,
+        hue = hue,
+        colorHex = colorHex,
+        keepsWorksOffline = keepsWorksOffline,
+        showsOnHome = showsOnHome,
+        workOrderRaw = workOrderRaw,
+        lastMembershipChangedAt = lastMembershipChangedAt
     )
 }
 
@@ -219,7 +273,12 @@ fun ReadingQueue.toEntity(): ReadingQueueEntity {
         lastMembershipChangedAt = lastMembershipChangedAt,
         deletedAt = deletedAt,
         isDeleted = isDeleted,
-        permanentDeletionScheduledAt = permanentDeletionScheduledAt
+        permanentDeletionScheduledAt = permanentDeletionScheduledAt,
+        hue = hue,
+        colorHex = colorHex,
+        isPinned = isPinned,
+        keepsWorksOffline = keepsWorksOffline,
+        notes = notes
     )
 }
 
@@ -234,7 +293,12 @@ fun ReadingQueueEntity.toDomain(): ReadingQueue {
         lastMembershipChangedAt = lastMembershipChangedAt,
         deletedAt = deletedAt,
         isDeleted = isDeleted,
-        permanentDeletionScheduledAt = permanentDeletionScheduledAt
+        permanentDeletionScheduledAt = permanentDeletionScheduledAt,
+        hue = hue,
+        colorHex = colorHex,
+        isPinned = isPinned,
+        keepsWorksOffline = keepsWorksOffline,
+        notes = notes
     )
 }
 

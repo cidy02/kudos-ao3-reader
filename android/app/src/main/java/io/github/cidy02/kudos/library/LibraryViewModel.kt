@@ -6,31 +6,64 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.cidy02.kudos.app.PrivacyGate
+import io.github.cidy02.kudos.data.local.dao.ReadingLogDao
+import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
+import io.github.cidy02.kudos.core.model.WorkDownloadAction
+import io.github.cidy02.kudos.core.model.WorkDownloadSemantics
+import io.github.cidy02.kudos.works.DownloadQueue
 import io.github.cidy02.kudos.works.WorkRepository
+import io.github.cidy02.kudos.works.WorkTags
+import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class LibraryViewModel(
     private val repository: LibraryRepository,
     private val workRepository: WorkRepository,
     private val settingsRepository: SettingsRepository? = null,
     private val queueRepository: ReadingQueueRepository? = null,
-    private val privacyGate: PrivacyGate = PrivacyGate()
+    private val downloadQueue: DownloadQueue? = null,
+    private val privacyGate: PrivacyGate = PrivacyGate(),
+    readingLogDao: ReadingLogDao? = null
 ) : ViewModel() {
     private val searchQuery = MutableStateFlow("")
     private val filters = MutableStateFlow(LibraryFilterState())
-    private val sort = MutableStateFlow(LibrarySort.RecentlyAdded)
+    private val sort = MutableStateFlow(LibrarySort.Natural)
     private val selectionMode = MutableStateFlow(false)
     private val selectedWorkIds = MutableStateFlow<Set<String>>(emptySet())
     private val readingQueues = MutableStateFlow<List<LibraryQueuePreview>>(emptyList())
+    private val deletedQueueCount = MutableStateFlow(0)
     private val queueRefreshTick = MutableStateFlow(0)
+    private val readingSessions = readingLogDao?.observeSessions()
+        ?: flowOf(emptyList<ReadingSessionEntity>())
+    private val layouts = combine(
+        settingsRepository?.historyGrouping ?: flowOf(LibraryHistoryGrouping.Default),
+        settingsRepository?.favoritePreferences ?: flowOf(FavoritePreferences())
+    ) { history, favorites -> history to favorites }
+
+    // Same rule as Home: only a snapshot that already has works is a finished
+    // load. The empty pre-seed emission must not become the first frame.
+    private val preloadedLibrary: LibraryUiState? = repository.latestSnapshot()
+        ?.takeIf { it.items.isNotEmpty() }
+        ?.let { snapshot ->
+            LibraryQuery.buildState(
+                snapshot = snapshot,
+                searchQuery = "",
+                filters = LibraryFilterState(),
+                sort = LibrarySort.RecentlyAdded
+            )
+        }
 
     private val libraryBase: StateFlow<LibraryUiState> = combine(
         repository.observeSnapshot(),
@@ -53,28 +86,51 @@ class LibraryViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = LibraryUiState(loading = true)
+        initialValue = preloadedLibrary ?: LibraryUiState(loading = true)
     )
+
+    private val dashboardExtras = combine(
+        readingQueues,
+        repository.observeRecentlyDeletedCount(),
+        deletedQueueCount,
+        readingSessions,
+        layouts
+    ) { queues, deletedCount, queueCount, sessions, layout ->
+        LibraryDashboardExtras(
+            queues = queues,
+            recentlyDeletedCount = deletedCount + queueCount,
+            readingSessions = sessions,
+            readingSummaries = ReadingAffinities.summaries(sessions),
+            historyGrouping = layout.first,
+            favoritePreferences = layout.second
+        )
+    }
 
     val state: StateFlow<LibraryUiState> = combine(
         libraryBase,
         selectionMode,
         selectedWorkIds,
         privacyGate.state,
-        readingQueues
-    ) { base, selecting, ids, revealed, queues ->
+        dashboardExtras
+    ) { base, selecting, ids, revealed, extras ->
         base.copy(
             selectionMode = selecting,
             selectedWorkIds = if (selecting) ids else emptySet(),
             revealedWorkIds = revealed.revealedIds,
             revealAllActive = revealed.revealAll,
-            readingQueues = queues
+            readingQueues = extras.queues,
+            recentlyDeletedCount = extras.recentlyDeletedCount,
+            finishCounts = extras.readingSummaries.mapValues { it.value.finishCount },
+            readingSummaries = extras.readingSummaries,
+            readingSessions = extras.readingSessions,
+            favoritePreferences = extras.favoritePreferences,
+            historyGrouping = extras.historyGrouping
             // Reveal is already folded into every shelf by LibraryQuery.buildState.
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = LibraryUiState(loading = true)
+        initialValue = preloadedLibrary ?: LibraryUiState(loading = true)
     )
 
     init {
@@ -85,12 +141,40 @@ class LibraryViewModel(
         }
     }
 
+    fun updateHistoryGrouping(grouping: LibraryHistoryGrouping) {
+        viewModelScope.launch { settingsRepository?.updateHistoryGrouping(grouping) }
+    }
+
+    fun updateFavoriteScope(scope: FavoriteScope) {
+        viewModelScope.launch { settingsRepository?.updateFavoriteScope(scope) }
+    }
+
+    fun updateFavoriteOrder(order: ReadingAffinities.Order) {
+        viewModelScope.launch { settingsRepository?.updateFavoriteOrder(order) }
+    }
+
+    fun updateTagsUnreadOnly(unread: Boolean) {
+        viewModelScope.launch { settingsRepository?.updateTagsUnreadOnly(unread) }
+    }
+
+    fun updateFavoriteAuthorFilter(filter: FavoriteAuthorQuickFilter) {
+        viewModelScope.launch { settingsRepository?.updateFavoriteAuthorFilter(filter) }
+    }
+
+    fun keepInProgress(workId: String) {
+        viewModelScope.launch { workRepository.keepInProgress(workId) }
+    }
+
     fun updateSearchQuery(query: String) {
         searchQuery.value = query
     }
 
     fun updateSort(next: LibrarySort) {
         sort.value = next
+    }
+
+    fun updateFilters(next: LibraryFilterState) {
+        filters.value = next
     }
 
     /** Fandom chip bar: empty = All; single fandom = filter to that name. */
@@ -101,6 +185,18 @@ class LibraryViewModel(
                 fandoms = if (next.isEmpty()) emptySet() else setOf(next)
             )
         }
+    }
+
+    /** A name destination replaces the dashboard filters, as iOS pendingLibraryTag does. */
+    fun applyAffinityFilter(scope: FavoriteScope, name: String) {
+        val applied = when (scope) {
+            FavoriteScope.Fandoms -> LibraryFilterState(fandoms = setOf(name))
+            FavoriteScope.Tags -> LibraryFilterState(freeforms = setOf(name))
+            else -> return
+        }
+        searchQuery.value = ""
+        sort.value = LibrarySort.Natural
+        filters.value = applied
     }
 
     fun toggleFavoriteOnly() {
@@ -151,41 +247,51 @@ class LibraryViewModel(
         selectedWorkIds.update { LibrarySelection.toggle(it, workId) }
     }
 
-    fun bulkSetFavorite(favorite: Boolean) {
-        val ids = selectedWorkIds.value
+    fun setSelection(workIds: Set<String>) {
+        selectionMode.value = true
+        selectedWorkIds.value = workIds
+    }
+
+    fun bulkSetFavorite(favorite: Boolean, ids: Set<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
                 workRepository.setFavorite(id, favorite)
             }
-            exitSelectionMode()
         }
     }
 
-    fun bulkSetSaved(saved: Boolean) {
-        val ids = selectedWorkIds.value
+    fun bulkSetSaved(saved: Boolean, ids: Set<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
-                workRepository.setSaved(id, saved)
+                val work = workRepository.getWork(id) ?: continue
+                val action = WorkDownloadSemantics.action(
+                    work.hasEpub,
+                    work.isDownloaded,
+                    work.hasAo3WorkId,
+                    work.keptOfflineBy
+                ) ?: continue
+                if (saved) {
+                    workRepository.setSaved(id, true)
+                    if (work.hasEpub) downloadQueue?.showInstantDownload(work.id) else enqueueDownload(work)
+                } else if (action == WorkDownloadAction.RemoveDownload) {
+                    workRepository.setSaved(id, false)
+                }
             }
-            exitSelectionMode()
         }
     }
 
-    fun bulkSetFinished(finished: Boolean) {
-        val ids = selectedWorkIds.value
+    fun bulkSetFinished(finished: Boolean, ids: Set<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
                 workRepository.setFinished(id, finished)
             }
-            exitSelectionMode()
         }
     }
 
-    fun bulkSoftDelete() {
-        val ids = selectedWorkIds.value
+    fun bulkSoftDelete(ids: Set<String>) {
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
@@ -195,15 +301,19 @@ class LibraryViewModel(
         }
     }
 
-    fun bulkRemoveFromSaveForLater() {
-        val ids = selectedWorkIds.value
+    private val bulkWantToReadLock = Mutex()
+
+    fun bulkSetWantToRead(queued: Boolean, ids: Set<String>) {
         val repo = queueRepository ?: return
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            for (id in ids) {
-                repo.removeFromSavedForLater(id)
+            bulkWantToReadLock.withLock {
+                for (id in ids) {
+                    if (!queued) repo.removeFromSavedForLater(id)
+                    else if (!repo.isInSavedForLater(id)) repo.addToSavedForLater(id)
+                }
+                queueRefreshTick.update { it + 1 }
             }
-            exitSelectionMode()
         }
     }
 
@@ -254,17 +364,47 @@ class LibraryViewModel(
         }
     }
 
-    fun setSavedOne(workId: String, saved: Boolean) {
+    fun removeFromHistoryOne(workId: String) {
         viewModelScope.launch {
-            workRepository.setSaved(workId, saved)
+            val work = workRepository.getWork(workId) ?: return@launch
+            val now = Instant.now()
+            workRepository.upsert(work.copy(hiddenFromHistoryAt = now, lastModifiedAt = now))
         }
     }
 
-    fun toggleSavedOne(workId: String) {
+    fun removeFromAllQueuesOne(workId: String) {
+        val queues = queueRepository ?: return
         viewModelScope.launch {
-            val work = workRepository.getWork(workId) ?: return@launch
-            workRepository.setSaved(workId, !work.isSaved)
+            queues.removeFromAllQueues(workId)
+            queueRefreshTick.update { it + 1 }
         }
+    }
+
+    fun deleteCollection(collectionId: String) {
+        viewModelScope.launch { workRepository.softDeleteCollection(collectionId) }
+    }
+
+    fun performDownloadAction(workId: String, action: WorkDownloadAction) {
+        viewModelScope.launch {
+            when (action) {
+                WorkDownloadAction.RemoveDownload -> workRepository.setSaved(workId, false)
+                is WorkDownloadAction.KeptBy -> Unit
+                WorkDownloadAction.Download -> {
+                    val work = workRepository.setSaved(workId, true) ?: return@launch
+                    if (work.hasEpub) downloadQueue?.showInstantDownload(work.id) else enqueueDownload(work)
+                }
+            }
+        }
+    }
+
+    private fun enqueueDownload(work: io.github.cidy02.kudos.core.model.SavedWork) {
+        val ao3Id = WorkTags.ao3WorkIdFromUrl(work.sourceUrl) ?: return
+        downloadQueue?.enqueueLocal(
+            ao3WorkId = ao3Id,
+            title = work.title,
+            sourceUrl = work.sourceUrl,
+            force = true
+        )
     }
 
     /**
@@ -355,42 +495,24 @@ class LibraryViewModel(
 
     // endregion
 
-    /**
-     * Pull-to-refresh for Library. The work list itself is a Room Flow and is
-     * already live, so this re-reads the reading-queue previews, whose counts do
-     * go stale when queues change elsewhere.
-     *
-     * ponytail: deliberately does not sweep AO3 metadata on every pull — that
-     * would be an unbounded scrape on a gesture users repeat. The paced sweep in
-     * KudosApplication and the per-work "Refresh Metadata" action cover that.
-     */
+    /** Re-read queue summaries; LibraryScreen also refreshes the explicitly visible works. */
     suspend fun refresh() {
         val queues = queueRepository ?: return
         runCatching {
-            queues.ensureSavedForLaterQueue()
-            queues.listQueues().map { queue ->
-                LibraryQueuePreview(
-                    id = queue.id,
-                    name = queue.displayName,
-                    workCount = queues.listWorks(queue.id).size
-                )
-            }
+            queues.queuePreviews()
         }.onSuccess { readingQueues.value = it }
+        deletedQueueCount.value = runCatching { queues.listRecentlyDeletedQueues().size }.getOrDefault(0)
     }
 
     private fun refreshQueues() {
         val queues = queueRepository ?: return
         viewModelScope.launch {
             runCatching {
-                queues.ensureSavedForLaterQueue()
-                queues.listQueues().map { queue ->
-                    LibraryQueuePreview(
-                        id = queue.id,
-                        name = queue.displayName,
-                        workCount = queues.listWorks(queue.id).size
-                    )
-                }
+                queues.queuePreviews()
             }.onSuccess { readingQueues.value = it }
+            deletedQueueCount.value = runCatching {
+                queues.listRecentlyDeletedQueues().size
+            }.getOrDefault(0)
         }
     }
 
@@ -400,7 +522,9 @@ class LibraryViewModel(
             workRepository: WorkRepository,
             settingsRepository: SettingsRepository? = null,
             queueRepository: ReadingQueueRepository? = null,
-            privacyGate: PrivacyGate = PrivacyGate()
+            downloadQueue: DownloadQueue? = null,
+            privacyGate: PrivacyGate = PrivacyGate(),
+            readingLogDao: ReadingLogDao? = null
         ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
@@ -409,12 +533,23 @@ class LibraryViewModel(
                         workRepository,
                         settingsRepository,
                         queueRepository,
-                        privacyGate
+                        downloadQueue,
+                        privacyGate,
+                        readingLogDao
                     )
                 }
             }
     }
 }
+
+private data class LibraryDashboardExtras(
+    val queues: List<LibraryQueuePreview>,
+    val recentlyDeletedCount: Int,
+    val readingSessions: List<ReadingSessionEntity>,
+    val readingSummaries: Map<String, WorkReadingSummary>,
+    val historyGrouping: LibraryHistoryGrouping,
+    val favoritePreferences: FavoritePreferences
+)
 
 private fun Set<String>.toggle(value: String): Set<String> {
     return if (value in this) this - value else this + value

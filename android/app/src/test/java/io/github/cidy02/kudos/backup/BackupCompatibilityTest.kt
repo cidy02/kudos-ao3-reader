@@ -10,6 +10,7 @@ import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.WorkCollection
 import io.github.cidy02.kudos.data.local.entity.toDomain
 import io.github.cidy02.kudos.data.local.entity.toEntity
+import io.github.cidy02.kudos.works.converters.EpubBuilder
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.time.Instant
@@ -43,8 +44,8 @@ class BackupV1ManifestDecodeTest {
         assertNull(manifest.works.single().comments)
         assertNull(manifest.works.single().hits)
         assertNull(manifest.works.single().knownChapterCount)
-        assertTrue(manifest.collections.isEmpty())
-        assertTrue(manifest.savedSearches.isEmpty())
+        assertNull(manifest.collections)
+        assertNull(manifest.savedSearches)
     }
 
     @Test
@@ -106,6 +107,14 @@ class BackupV2ZipDecodeTest {
 
 class BackupV2ZipExportTest {
     @Test
+    fun refusesAnArchiveItsOwnImporterWouldRefuse() {
+        // iOS `exportRefusesArchivesTheReaderWouldReject` (A52): the size an import refuses.
+        val tooBig = runCatching { BackupExporter.exportV2(samplePackage(), maxArchiveBytes = 64) }
+        assertTrue(tooBig.exceptionOrNull() is BackupError.ArchiveTooLarge)
+        BackupExporter.exportV2(samplePackage())
+    }
+
+    @Test
     fun writesV2ZipWithManifestWorksFontsCollectionsAndSavedSearches() {
         val bytes = BackupExporter.exportV2(samplePackage())
         val entries = unzip(bytes)
@@ -117,8 +126,8 @@ class BackupV2ZipExportTest {
         val manifest = BackupImporter.decodeManifest(entries.getValue(BackupPaths.MANIFEST))
         assertEquals(BackupVersion.CURRENT, manifest.version)
         assertEquals("android", manifest.exportedBy?.platform)
-        assertEquals(COLLECTION_ID, manifest.collections.single().id)
-        assertEquals(SEARCH_ID, manifest.savedSearches.single().id)
+        assertEquals(COLLECTION_ID, requireNotNull(manifest.collections).single().id)
+        assertEquals(SEARCH_ID, requireNotNull(manifest.savedSearches).single().id)
     }
 }
 
@@ -141,6 +150,44 @@ class BackupRoundTripBasicTest {
         assertEquals("Example Work", result.snapshot.works.single().title)
         assertEquals("Reader.ttf", result.snapshot.fonts.single().fileName)
         assertEquals("custom:Reader.ttf", result.snapshot.settings.readerFontID)
+    }
+}
+
+class BackupHasGivenKudosMergeTest {
+    @Test
+    fun mergeAppliesOrLogicForHasGivenKudos() {
+        val olderIncomingWinsButFalse = sampleSavedWork().copy(
+            hasGivenKudos = true,
+            lastModifiedAt = Instant.parse("2026-07-01T00:00:00Z")
+        )
+        val incomingOld = sampleBackupWork().copy(
+            hasGivenKudos = false,
+            lastModifiedAt = "2026-08-01T00:00:00Z"
+        )
+
+        val resultWhenIncomingWins = BackupMergeService.merge(
+            current = BackupLibrarySnapshot(works = listOf(olderIncomingWinsButFalse)),
+            backup = samplePackage(manifest = sampleManifest(works = listOf(incomingOld)))
+        )
+
+        val merged1 = resultWhenIncomingWins.snapshot.works.single { it.id == WORK_ID }
+        assertTrue("hasGivenKudos should remain true even if incoming wins and is false", merged1.hasGivenKudos)
+        
+        val newerIncomingWinsAndTrue = sampleSavedWork().copy(
+            hasGivenKudos = false,
+            lastModifiedAt = Instant.parse("2026-08-01T00:00:00Z")
+        )
+        val incomingTrue = sampleBackupWork().copy(
+            hasGivenKudos = true,
+            lastModifiedAt = "2026-07-01T00:00:00Z"
+        )
+        
+        val resultWhenLocalWins = BackupMergeService.merge(
+            current = BackupLibrarySnapshot(works = listOf(newerIncomingWinsAndTrue)),
+            backup = samplePackage(manifest = sampleManifest(works = listOf(incomingTrue)))
+        )
+        val merged2 = resultWhenLocalWins.snapshot.works.single { it.id == WORK_ID }
+        assertTrue("hasGivenKudos should become true even if local wins and incoming is true", merged2.hasGivenKudos)
     }
 }
 
@@ -511,7 +558,7 @@ class BackupFontMissingReaderFontFallbackTest {
     }
 
     @Test
-    fun collidingDifferentFontBytesAreSuffixedAndSettingsRetargeted() {
+    fun collidingDifferentFontBytesAreSuffixedAndTheOriginalNameStaysSelected() {
         val existingFont = CustomFont(name = "Reader", fileName = "Reader.ttf", dateAdded = DATE)
         val result = BackupMergeService.merge(
             current = BackupLibrarySnapshot(
@@ -523,11 +570,11 @@ class BackupFontMissingReaderFontFallbackTest {
 
         assertTrue(result.snapshot.fonts.any { it.fileName == "Reader.ttf" })
         assertTrue(result.snapshot.fonts.any { it.fileName == "Reader-restored-1.ttf" })
-        assertEquals("custom:Reader-restored-1.ttf", result.snapshot.settings.readerFontID)
+        assertEquals("custom:Reader.ttf", result.snapshot.settings.readerFontID)
     }
 
     @Test
-    fun identicalCaseVariantReusesOrphanFileAndRetargetsSettings() {
+    fun identicalCaseVariantReusesOrphanFileAndDropsTheMissingSelection() {
         val incomingBytes = FONT_BYTES
         val result = BackupMergeService.merge(
             current = BackupLibrarySnapshot(
@@ -538,7 +585,7 @@ class BackupFontMissingReaderFontFallbackTest {
 
         assertEquals(listOf("reader.ttf"), result.snapshot.fonts.map { it.fileName })
         assertTrue(result.fontFilesToWriteByFileName.isEmpty())
-        assertEquals("custom:reader.ttf", result.snapshot.settings.readerFontID)
+        assertEquals("system", result.snapshot.settings.readerFontID)
     }
 
     @Test
@@ -555,7 +602,7 @@ class BackupFontMissingReaderFontFallbackTest {
         assertEquals(listOf("Reader-restored-1.ttf"), result.snapshot.fonts.map { it.fileName })
         assertArrayEquals(localBytes, result.snapshot.fontFilesByFileName["reader.ttf"])
         assertArrayEquals(incomingBytes, result.fontFilesToWriteByFileName["Reader-restored-1.ttf"])
-        assertEquals("custom:Reader-restored-1.ttf", result.snapshot.settings.readerFontID)
+        assertEquals("system", result.snapshot.settings.readerFontID)
     }
 
     @Test
@@ -569,7 +616,7 @@ class BackupFontMissingReaderFontFallbackTest {
         assertEquals(listOf(existingFont.id), result.snapshot.fonts.map { it.id })
         assertEquals(listOf("reader.ttf"), result.snapshot.fonts.map { it.fileName })
         assertArrayEquals(FONT_BYTES, result.fontFilesToWriteByFileName["reader.ttf"])
-        assertEquals("custom:reader.ttf", result.snapshot.settings.readerFontID)
+        assertEquals("system", result.snapshot.settings.readerFontID)
     }
 
     @Test
@@ -591,7 +638,7 @@ class BackupFontMissingReaderFontFallbackTest {
         )
         assertArrayEquals(ByteArray(0), result.snapshot.fontFilesByFileName["reader.ttf"])
         assertArrayEquals(FONT_BYTES, result.fontFilesToWriteByFileName["Reader-restored-1.ttf"])
-        assertEquals("custom:Reader-restored-1.ttf", result.snapshot.settings.readerFontID)
+        assertEquals("system", result.snapshot.settings.readerFontID)
     }
 
     @Test
@@ -618,7 +665,7 @@ class BackupFontMissingReaderFontFallbackTest {
             result.snapshot.fonts.map { it.fileName }.toSet()
         )
         assertTrue(result.snapshot.fonts.any { it.id == existingFont.id })
-        assertEquals("custom:Reader-restored-1.ttf", result.snapshot.settings.readerFontID)
+        assertEquals("custom:Reader.ttf", result.snapshot.settings.readerFontID)
     }
 
     @Test
@@ -641,7 +688,7 @@ class BackupFontMissingReaderFontFallbackTest {
             result.snapshot.fonts.map { it.fileName }.toSet()
         )
         assertTrue(result.snapshot.fonts.any { it.id == existingFont.id })
-        assertEquals("custom:Reader-restored-1.ttf", result.snapshot.settings.readerFontID)
+        assertEquals("system", result.snapshot.settings.readerFontID)
     }
 
     @Test
@@ -815,8 +862,9 @@ class BackupPreservesLegacyProgressFieldsTest {
 class BackupEpubPreservationPassThroughTest {
     @Test
     fun preservedValuesSurviveImportThenExport() {
-        val preservedAt = "2025-11-02T14:30:00Z"
-        val lastAttempt = "2025-11-02T14:29:55Z"
+        // iOS writes three fractional digits; Android now does too (BackupValidator.formatInstant).
+        val preservedAt = "2025-11-02T14:30:00.000Z"
+        val lastAttempt = "2025-11-02T14:29:55.000Z"
         val archived = sampleBackupWork().copy(
             epubPreservationStatusRaw = "preserved",
             preservedAt = preservedAt,
@@ -1339,7 +1387,8 @@ class BackupTombstoneTrustPhase1MergeTest {
 
     @Test
     fun reconcileModeStillLwwUpdatesOverlap() {
-        val incomingEpub = "incoming-newer-epub".toByteArray()
+        // A real EPUB: a restore only writes bytes that are a readable package.
+        val incomingEpub = EpubBuilder.buildEpub("Incoming", "<p>Text.</p>")
         val local = sampleSavedWork().copy(
             title = "Local Title",
             lastSpineIndex = 3,
@@ -1654,7 +1703,9 @@ class BackupAnnotationApplyTest {
         )
 
         assertEquals(1, result.summary.annotationsUpdated)
-        val ann = result.snapshot.annotations.single()
+        val ann = result.snapshot.annotations.single { it.id == ANN_ID }
+        assertEquals("old", result.snapshot.annotations.single { it.id != ANN_ID }.note)
+        assertTrue(result.snapshot.annotations.single { it.id != ANN_ID }.isPendingDeletion)
         assertEquals("new note", ann.note)
         assertEquals("highlight", ann.kindRaw)
         assertEquals("""{"href":"ch1"}""", ann.locatorString)
@@ -1805,8 +1856,8 @@ class BackupQueueApplyTest {
             )
         )
         val imported = BackupImporter.importV2Zip(bytes)
-        assertEquals(1, imported.manifest.readingQueues.size)
-        assertEquals(1, imported.manifest.readingQueueMemberships.size)
+        assertEquals(1, requireNotNull(imported.manifest.readingQueues).size)
+        assertEquals(1, requireNotNull(imported.manifest.readingQueueMemberships).size)
     }
 }
 
@@ -1842,8 +1893,8 @@ class BackupAppleV8CompatibilityTest {
         val imported = BackupImporter.importV2Zip(bytes)
         assertEquals(BackupVersion.CURRENT, imported.manifest.version)
         // Export rewrites at CURRENT; annotations are carried when present on the package.
-        assertEquals(1, imported.manifest.annotations.size)
-        assertEquals(locator, imported.manifest.annotations.single().locatorString)
+        assertEquals(1, requireNotNull(imported.manifest.annotations).size)
+        assertEquals(locator, requireNotNull(imported.manifest.annotations).single().locatorString)
 
         val merged = BackupMergeService.merge(BackupLibrarySnapshot(), imported)
         assertEquals(1, merged.snapshot.works.size)
@@ -1938,7 +1989,7 @@ class BackupAppleV8CompatibilityTest {
         val imported = BackupImporter.importV2Zip(zip)
         assertEquals(8, imported.manifest.version)
         assertEquals("From iPhone", imported.manifest.works.single().title)
-        assertEquals(1, imported.manifest.annotations.size)
+        assertEquals(1, requireNotNull(imported.manifest.annotations).size)
         assertArrayEquals(EPUB_BYTES, imported.epubFilesByWorkId[WORK_ID])
 
         val merged = BackupMergeService.merge(BackupLibrarySnapshot(), imported)

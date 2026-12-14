@@ -6,19 +6,32 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okhttp3.HttpUrl.Companion.toHttpUrl
 
 interface AO3Client {
+    /** Pull to refresh is the reader asking AO3 again: lifts a maintenance hold for one probe. */
+    fun invalidateCachedResponses() {}
+
+    /** Clients without a task fraction still work; the queue supplies its pacing creep. */
+    suspend fun getBytesWithProgress(
+        url: String,
+        onProgress: (Double) -> Unit
+    ): AO3Result<AO3BinaryResponse> = getBytes(url)
+
     suspend fun get(
         url: String,
         headers: Map<String, String> = emptyMap()
@@ -40,9 +53,52 @@ interface AO3Client {
             )
         }
     }
+
+    companion object {
+        private val MAINTENANCE_H2_REGEX = Regex(
+            """<h2[^>]*>\s*the archive is down for maintenance""",
+            RegexOption.IGNORE_CASE
+        )
+
+        /**
+         * AO3's own maintenance page: `<h2>The archive is down for maintenance.</h2>`
+         * under a generic "Request temporarily denied." title (captured 2026-11-03,
+         * `ao3_maintenance.html`). Matched as the page's own `<h2>`: a rejected form
+         * that echoes the reader's text back has it escaped, never as markup.
+         */
+        fun isMaintenancePage(body: String): Boolean {
+            val prefix = if (body.length > 64 * 1024) body.substring(0, 64 * 1024) else body
+            return MAINTENANCE_H2_REGEX.containsMatchIn(prefix)
+        }
+
+        fun isMaintenancePage(body: ByteArray): Boolean {
+            val prefix = body.decodeToString(endIndex = minOf(body.size, 64 * 1024))
+            return MAINTENANCE_H2_REGEX.containsMatchIn(prefix)
+        }
+
+        /**
+         * AO3 has answered every request with 418 during maintenance (from 2026-10-31),
+         * page or not — the iOS rule (`AO3Client.isWriteMaintenance`). Otherwise the page itself.
+         */
+        fun isMaintenance(statusCode: Int, body: String): Boolean =
+            statusCode == 418 || (statusCode !in 200..299 && isMaintenancePage(body))
+
+        fun isMaintenance(statusCode: Int, body: ByteArray): Boolean =
+            statusCode == 418 || (statusCode !in 200..299 && isMaintenancePage(body))
+    }
 }
 
 interface AO3FormPostClient {
+    suspend fun postFormChecked(
+        url: String,
+        formFields: List<Pair<String, String>>,
+        headers: Map<String, String>,
+        beforeSend: () -> Unit
+    ): AO3Result<AO3HttpResponse> {
+        beforeSend()
+        return postForm(url, formFields, headers)
+    }
+
     suspend fun postForm(
         url: String,
         formFields: List<Pair<String, String>>,
@@ -57,7 +113,8 @@ class OkHttpAO3Client(
     private val coalescer: AO3RequestCoalescer<AO3RequestKey, AO3Result<AO3HttpResponse>> =
         AO3RequestCoalescer(),
     private val retryPolicy: AO3RetryPolicy = AO3RetryPolicy(config),
-    private val delay: AO3Delay = CoroutineAO3Delay
+    private val delay: AO3Delay = CoroutineAO3Delay,
+    private val isAllowedUrl: (HttpUrl) -> Boolean = { AO3RedirectCookieRelay.isTrustedUrl(it) }
 ) : AO3Client, AO3FormPostClient {
     constructor(
         config: AO3NetworkConfig = AO3NetworkConfig()
@@ -75,18 +132,49 @@ class OkHttpAO3Client(
          */
         fun defaultOkHttpClient(config: AO3NetworkConfig = AO3NetworkConfig()): OkHttpClient {
             return OkHttpClient.Builder()
+                .installDemoNetworkBlock()
+                // OkHttp sends a request again on its own (a 408, a dropped pooled connection),
+                // a POST included, outside the pacing and the session check: a write could reach
+                // AO3 twice for one tap (A50 F1). Only `AO3RetryPolicy` retries, and only a GET.
+                .retryOnConnectionFailure(false)
+                // A 503 saying "Retry-After: 0" is sent again by OkHttp itself whatever the line
+                // above says, outside the pacing (A51 F1). As 1 second it is left to
+                // AO3RetryPolicy, which paces it and never retries a write.
+                .addNetworkInterceptor { chain ->
+                    val response = chain.proceed(chain.request())
+                    if (response.code == 503 && response.header("Retry-After")?.trim() == "0")
+                        response.newBuilder().header("Retry-After", "1").build() else response
+                }
                 .callTimeout(config.callTimeoutSeconds, TimeUnit.SECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .addInterceptor(AO3RedirectCookieRelayInterceptor())
                 .build()
         }
+
+        fun isMaintenancePage(body: String): Boolean = AO3Client.isMaintenancePage(body)
+        fun isMaintenancePage(body: ByteArray): Boolean = AO3Client.isMaintenancePage(body)
     }
+
+    override fun invalidateCachedResponses() {
+        coordinator.liftMaintenanceHold()
+    }
+
+    fun holdForMaintenance(durationMillis: Long = AO3RequestCoordinator.MAINTENANCE_HOLD_MILLIS) {
+        coordinator.holdForMaintenance(durationMillis)
+    }
+
+    fun liftMaintenanceHold() {
+        coordinator.liftMaintenanceHold()
+    }
+
+    fun isHeldForMaintenance(): Boolean = coordinator.isHeldForMaintenance()
 
     override suspend fun get(
         url: String,
         headers: Map<String, String>
     ): AO3Result<AO3HttpResponse> {
+        rejectedUrl(url)?.let { return it }
         val key = try {
             AO3RequestKey.get(url, headers)
         } catch (error: IllegalArgumentException) {
@@ -106,6 +194,20 @@ class OkHttpAO3Client(
         url: String,
         headers: Map<String, String>
     ): AO3Result<AO3BinaryResponse> {
+        return getBytes(url, headers, onProgress = {})
+    }
+
+    override suspend fun getBytesWithProgress(
+        url: String,
+        onProgress: (Double) -> Unit
+    ): AO3Result<AO3BinaryResponse> = getBytes(url, emptyMap(), onProgress)
+
+    private suspend fun getBytes(
+        url: String,
+        headers: Map<String, String>,
+        onProgress: (Double) -> Unit
+    ): AO3Result<AO3BinaryResponse> {
+        rejectedUrl(url)?.let { return it }
         val key = try {
             AO3RequestKey.get(url, headers)
         } catch (error: IllegalArgumentException) {
@@ -115,7 +217,8 @@ class OkHttpAO3Client(
         return executeBinaryWithRetry(
             method = AO3HttpMethod.GET,
             url = key.canonicalUrl,
-            headers = headers
+            headers = headers,
+            onProgress = onProgress
         )
     }
 
@@ -124,6 +227,7 @@ class OkHttpAO3Client(
         formFields: List<Pair<String, String>>,
         headers: Map<String, String>
     ): AO3Result<AO3HttpResponse> {
+        rejectedUrl(url)?.let { return it }
         val canonicalUrl = try {
             url.toHttpUrl().toString()
         } catch (error: IllegalArgumentException) {
@@ -138,16 +242,48 @@ class OkHttpAO3Client(
         )
     }
 
+    override suspend fun postFormChecked(
+        url: String,
+        formFields: List<Pair<String, String>>,
+        headers: Map<String, String>,
+        beforeSend: () -> Unit
+    ): AO3Result<AO3HttpResponse> {
+        rejectedUrl(url)?.let { return it }
+        return executeWithRetry(
+            AO3HttpMethod.POST, url.toHttpUrl().toString(), headers,
+            AO3FormEncoding.encode(formFields), beforeSend
+        )
+    }
+
+    // Check before coalescing, pacing, or constructing a call (including checked writes).
+    private fun rejectedUrl(url: String): AO3Result.Failure? {
+        val parsed = url.toHttpUrlOrNull()
+            ?: return AO3Result.Failure(AO3Error.Validation("Invalid AO3 URL: $url"))
+        return if (isAllowedUrl(parsed)) null
+        else AO3Result.Failure(AO3Error.Validation("Only HTTPS AO3 URLs are allowed."))
+    }
+
     private suspend fun executeWithRetry(
         method: AO3HttpMethod,
         url: String,
         headers: Map<String, String>,
-        formBody: String? = null
+        formBody: String? = null,
+        beforeSend: () -> Unit = {}
     ): AO3Result<AO3HttpResponse> {
         var retryNumber = 0
         while (true) {
-            val result = coordinator.coordinate {
-                performOnce(method, url, headers, formBody)
+            currentCoroutineContext().ensureActive()
+            if (currentCoroutineContext()[AO3UncoalescedRead] != null) {
+                coordinator.liftMaintenanceHold()
+            }
+            val result = try {
+                coordinator.coordinate {
+                    currentCoroutineContext().ensureActive()
+                    beforeSend()
+                    performOnce(method, url, headers, formBody)
+                }
+            } catch (e: AO3MaintenanceException) {
+                return AO3Result.Failure(AO3Error.Maintenance)
             }
             if (result is AO3Result.Success) return result
 
@@ -187,12 +323,22 @@ class OkHttpAO3Client(
     private suspend fun executeBinaryWithRetry(
         method: AO3HttpMethod,
         url: String,
-        headers: Map<String, String>
+        headers: Map<String, String>,
+        onProgress: (Double) -> Unit
     ): AO3Result<AO3BinaryResponse> {
         var retryNumber = 0
         while (true) {
-            val result = coordinator.coordinate {
-                performBinaryOnce(method, url, headers)
+            currentCoroutineContext().ensureActive()
+            if (currentCoroutineContext()[AO3UncoalescedRead] != null) {
+                coordinator.liftMaintenanceHold()
+            }
+            val result = try {
+                coordinator.coordinate {
+                    currentCoroutineContext().ensureActive()
+                    performBinaryOnce(method, url, headers, onProgress)
+                }
+            } catch (e: AO3MaintenanceException) {
+                return AO3Result.Failure(AO3Error.Maintenance)
             }
             if (result is AO3Result.Success) return result
 
@@ -207,13 +353,14 @@ class OkHttpAO3Client(
     private suspend fun performBinaryOnce(
         method: AO3HttpMethod,
         url: String,
-        headers: Map<String, String>
+        headers: Map<String, String>,
+        onProgress: (Double) -> Unit
     ): AO3Result<AO3BinaryResponse> {
         val request = buildRequest(method, url, headers)
         return try {
             val response = okHttpClient.newCall(request).await()
             withContext(Dispatchers.IO) {
-                response.use { mapBinaryResponse(it, originalUrl = url) }
+                response.use { mapBinaryResponse(it, originalUrl = url, onProgress = onProgress) }
             }
         } catch (error: CancellationException) {
             throw error
@@ -238,7 +385,7 @@ class OkHttpAO3Client(
             AO3HttpMethod.GET -> builder.get().build()
             AO3HttpMethod.POST -> {
                 val mediaType = "application/x-www-form-urlencoded; charset=UTF-8".toMediaType()
-                builder.post((formBody ?: "").toRequestBody(mediaType)).build()
+                builder.post(oneShot((formBody ?: "").toRequestBody(mediaType))).build()
             }
             AO3HttpMethod.PUT,
             AO3HttpMethod.PATCH,
@@ -262,6 +409,13 @@ class OkHttpAO3Client(
             return AO3Result.Failure(AO3Error.AuthenticationRequired)
         }
 
+        // The maintenance page answers at the edge: the write never reached AO3.
+        // Before 429, as in check.
+        if (AO3Client.isMaintenance(statusCode, body)) {
+            holdForMaintenance()
+            return AO3Result.Failure(AO3Error.Maintenance)
+        }
+
         if (AO3OverloadDetector.isOverloadPage(body)) {
             return AO3Result.Failure(AO3Error.Overloaded(statusCode, retryAfterMillis))
         }
@@ -271,6 +425,9 @@ class OkHttpAO3Client(
             403 -> AO3Result.Failure(AO3Error.Forbidden)
             429 -> AO3Result.Failure(AO3Error.RateLimited(retryAfterMillis))
             in 500..599 -> AO3Result.Failure(AO3Error.Server(statusCode))
+            // AO3 asked for the write to be sent again elsewhere; it was not (see the relay).
+            307, 308 -> AO3Result.Failure(AO3Error.Validation(
+                "AO3 asked for this to be sent again, and it wasn't. Check on AO3 before trying again."))
             else -> AO3Result.Success(
                 AO3HttpResponse(
                     url = finalUrl,
@@ -298,6 +455,13 @@ class OkHttpAO3Client(
             return AO3Result.Failure(AO3Error.AuthenticationRequired)
         }
 
+        // The maintenance page answers at the edge: the write never reached AO3.
+        // Before 429, as in check.
+        if (AO3Client.isMaintenance(statusCode, body)) {
+            holdForMaintenance()
+            return AO3Result.Failure(AO3Error.Maintenance)
+        }
+
         if (AO3OverloadDetector.isOverloadPage(body)) {
             return AO3Result.Failure(AO3Error.Overloaded(statusCode, retryAfterMillis))
         }
@@ -323,9 +487,24 @@ class OkHttpAO3Client(
 
     private fun mapBinaryResponse(
         response: Response,
-        originalUrl: String
+        originalUrl: String,
+        onProgress: (Double) -> Unit
     ): AO3Result<AO3BinaryResponse> {
-        val bytes = response.body.bytes()
+        val body = response.body
+        val length = body.contentLength()
+        val output = java.io.ByteArrayOutputStream()
+        body.byteStream().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                if (response.isSuccessful && length > 0) {
+                    onProgress((output.size().toDouble() / length).coerceIn(0.0, 1.0))
+                }
+            }
+        }
+        val bytes = output.toByteArray()
         val statusCode = response.code
         val retryAfterMillis = AO3RetryAfter.parseMillis(response.header("Retry-After"))
         val finalUrl = response.request.url.toString()
@@ -335,6 +514,12 @@ class OkHttpAO3Client(
             !AO3Constants.isLoginUrl(originalUrl)
         ) {
             return AO3Result.Failure(AO3Error.AuthenticationRequired)
+        }
+
+        // Only a failed answer is read: a work's own text may say the words.
+        if (AO3Client.isMaintenance(statusCode, bytes)) {
+            holdForMaintenance()
+            return AO3Result.Failure(AO3Error.Maintenance)
         }
 
         val textPreview = bytes.decodeToString(endIndex = minOf(bytes.size, 8192))
@@ -411,4 +596,16 @@ object AO3FormEncoding {
         }
         return builder.toString()
     }
+}
+
+/**
+ * A write's body, which OkHttp may send only once: it never repeats a one-shot body, for any
+ * follow-up (a 503, a 421 on a shared connection, a redirect). A write reaches AO3 at most
+ * once per tap (A50 F1, A51 F1).
+ */
+private fun oneShot(body: okhttp3.RequestBody) = object : okhttp3.RequestBody() {
+    override fun contentType() = body.contentType()
+    override fun contentLength() = body.contentLength()
+    override fun isOneShot() = true
+    override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
 }

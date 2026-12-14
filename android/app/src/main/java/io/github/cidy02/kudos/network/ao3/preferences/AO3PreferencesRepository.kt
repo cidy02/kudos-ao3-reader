@@ -28,6 +28,25 @@ class AO3PreferencesRepository(
         }
     }
 
+    /**
+     * iOS `loadPreferenceHelp`: one read of the AO3 help page a "?" on the preferences page
+     * links to, on the tap. Nothing else is read, and nothing that is not an AO3 help page.
+     */
+    suspend fun loadHelp(ref: AO3PreferenceHelpRef): AO3Result<AO3PreferenceHelpContent> {
+        val path = ref.url.substringBefore('?').substringBefore('#')
+        if (!io.github.cidy02.kudos.network.ao3.AO3RedirectCookieRelay.isTrustedUrl(ref.url) || "/help/" !in path) {
+            return AO3Result.Failure(AO3Error.Validation("That isn't an AO3 help page."))
+        }
+        return when (val page = client.getAuthenticated(ref.url)) {
+            is AO3Result.Failure -> page
+            is AO3Result.Success -> try {
+                AO3Result.Success(withContext(Dispatchers.Default) { parser.parseHelpPage(page.value.body, ref.url) })
+            } catch (e: AO3PreferencesParseException) {
+                AO3Result.Failure(AO3Error.Parse(e.message ?: "AO3's help page could not be read."))
+            }
+        }
+    }
+
     suspend fun save(
         snapshot: AO3PreferencesSnapshot,
         toggles: Map<String, Boolean>,
@@ -65,10 +84,20 @@ class AO3PreferencesRepository(
         ) {
             is AO3Result.Failure -> response
             is AO3Result.Success -> {
-                if (response.value.statusCode in 200..399) {
-                    AO3Result.Success(Unit)
-                } else {
-                    AO3Result.Failure(AO3Error.Http(response.value.statusCode))
+                // iOS `savePreferences`: AO3's reason if it gave one; saved only on AO3's own
+                // word (its notice, its sentence, or the redirect away from the form). Any
+                // page that came back fine used to count as saved (audit A17-2).
+                val body = response.value.body
+                val status = response.value.statusCode
+                val parser = io.github.cidy02.kudos.network.ao3.writes.AO3WriteFormParser()
+                val error = parser.writeErrorMessage(body)
+                when {
+                    error != null -> AO3Result.Failure(AO3Error.Validation(error))
+                    status !in 200..399 -> AO3Result.Failure(AO3Error.Http(status))
+                    parser.writeSuccessMessage(body) != null || status in 300..399 ||
+                        body.contains("successfully updated", ignoreCase = true) -> AO3Result.Success(Unit)
+                    else -> AO3Result.Failure(AO3Error.Validation(
+                        io.github.cidy02.kudos.network.ao3.account.AO3CollectionFields.UNCONFIRMED))
                 }
             }
         }

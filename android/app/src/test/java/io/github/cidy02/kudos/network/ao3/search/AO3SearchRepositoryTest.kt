@@ -68,6 +68,50 @@ class SearchRepositoryTest {
         assertTrue((result as AO3Result.Failure).error is AO3Error.Overloaded)
     }
 
+    @Test
+    fun authenticatedClientSuccessBypassesPublicClient() = runTest {
+        val successResponse = AO3Result.Success(
+            AO3HttpResponse(
+                body = repositoryResourceText("ao3/search_basic.html"),
+                statusCode = 200,
+                headers = emptyMap(),
+                url = "https://archiveofourown.org/works/search?page=1"
+            )
+        )
+        val authenticatedClient = FakeAuthenticatedClient(successResponse)
+        val publicClient = FakeAO3Client(AO3Result.Failure(AO3Error.Network("should not be called")))
+        val repository = AO3SearchRepository(client = publicClient, authenticatedClient = authenticatedClient)
+
+        val result = repository.search(AO3SearchFilters(query = "found family"))
+
+        val page = (result as AO3Result.Success).value
+        assertEquals(1, page.works.size)
+        assertEquals(12345L, page.works.first().id)
+        assertEquals(null, publicClient.requestedUrl)
+    }
+
+    @Test
+    fun authenticatedRefusalDoesNotReadThePublicPage() = runTest {
+        val authFailure = AO3Result.Failure(AO3Error.AuthenticationRequired)
+        val authenticatedClient = FakeAuthenticatedClient(authFailure)
+        val successResponse = AO3Result.Success(
+            AO3HttpResponse(
+                body = repositoryResourceText("ao3/search_basic.html"),
+                statusCode = 200,
+                headers = emptyMap(),
+                url = "https://archiveofourown.org/works/search?page=1"
+            )
+        )
+        val publicClient = FakeAO3Client(successResponse)
+        val repository = AO3SearchRepository(client = publicClient, authenticatedClient = authenticatedClient)
+
+        val result = repository.search(AO3SearchFilters(query = "found family"))
+
+        assertEquals(AO3Error.AuthenticationRequired, (result as AO3Result.Failure).error)
+        assertEquals(1, authenticatedClient.reads)
+        assertEquals(null, publicClient.requestedUrl)
+    }
+
     private class FakeAO3Client(
         private val result: AO3Result<AO3HttpResponse>
     ) : AO3Client {
@@ -80,6 +124,22 @@ class SearchRepositoryTest {
             requestedUrl = url
             return result
         }
+    }
+
+    private class FakeAuthenticatedClient(
+        private val result: AO3Result<AO3HttpResponse>
+    ) : io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient {
+        var reads = 0
+        override fun username() = "test-reader"
+        override suspend fun getAuthenticated(url: String): AO3Result<AO3HttpResponse> {
+            reads++
+            return result
+        }
+        override suspend fun postAuthenticated(
+            url: String,
+            formFields: List<Pair<String, String>>,
+            headers: Map<String, String>
+        ) = error("not used in this test")
     }
 }
 

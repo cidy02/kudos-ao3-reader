@@ -1,5 +1,39 @@
 package io.github.cidy02.kudos.reader
 
+import io.github.cidy02.kudos.ui.theme.ActiveAppAccent
+import io.github.cidy02.kudos.ui.theme.SheetSystemBars
+import io.github.cidy02.kudos.ui.theme.parseAccentColor
+import io.github.cidy02.kudos.ui.subject.LocalSettingsFormGround
+import io.github.cidy02.kudos.app.DebugShotEffect
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.sp
+import io.github.cidy02.kudos.settings.SettingsActionRow
+import io.github.cidy02.kudos.settings.SettingsGroupLabel
+import io.github.cidy02.kudos.settings.SettingsPanel
+import io.github.cidy02.kudos.settings.SettingsSection
+import io.github.cidy02.kudos.settings.SubjectSliderRow
+import io.github.cidy02.kudos.settings.TextSizeSlider
+import io.github.cidy02.kudos.ui.subject.SubjectFormRow
+import io.github.cidy02.kudos.ui.subject.SubjectMetrics
+import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
+import io.github.cidy02.kudos.ui.subject.SubjectSegmentedControl
+import io.github.cidy02.kudos.ui.subject.SubjectToggle
+import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
+import kotlin.math.roundToInt
+import org.readium.r2.shared.publication.services.positionsByReadingOrder
+import org.readium.r2.shared.publication.Locator
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -8,77 +42,71 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
-import io.github.cidy02.kudos.ui.components.DestructiveConfirmation
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalView
+import io.github.cidy02.kudos.ui.theme.setLightSystemBars
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.cidy02.kudos.core.model.ReaderFontCatalog
-import io.github.cidy02.kudos.core.model.ReadingAnnotation
 import io.github.cidy02.kudos.reader.readium.ReadiumNavigatorController
 import io.github.cidy02.kudos.reader.readium.ReadiumNavigatorHost
 import io.github.cidy02.kudos.reader.readium.ReadiumOpenResult
@@ -90,19 +118,21 @@ import io.github.cidy02.kudos.reader.settings.ReaderColorTheme
 import io.github.cidy02.kudos.reader.settings.ReaderPreferences
 import io.github.cidy02.kudos.reader.settings.ReaderSettingsMapper
 import io.github.cidy02.kudos.reader.settings.backgroundColor
+import io.github.cidy02.kudos.reader.settings.pageColors
+import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
 import io.github.cidy02.kudos.reader.speech.ReaderSpeechController
+import io.github.cidy02.kudos.reader.speech.ReaderSpeechSeekSession
 import io.github.cidy02.kudos.reader.speech.SpeechStatus
+import io.github.cidy02.kudos.reader.speech.TTSService
 import io.github.cidy02.kudos.ui.components.ReaderPageSkeleton
 import io.github.cidy02.kudos.ui.components.workCardZoomDestination
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
-import kotlin.math.roundToInt
+import io.github.cidy02.kudos.ui.subject.KudosTokens
+import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.LocalSubjectPalette
+import io.github.cidy02.kudos.ui.subject.ReaderTheme
+import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import org.readium.r2.shared.publication.Locator
 
 /**
  * Real reader entry point. Resolves the work (via [ReaderViewModel]/repository),
@@ -110,14 +140,14 @@ import org.readium.r2.shared.publication.Locator
  * persists progress on close. Shows loading/error states; never crashes on a
  * missing/corrupt EPUB.
  *
- * Epic 3 chrome: immersive top/bottom bars (tap content to toggle), TOC sheet,
- * display sheet (font size + theme), and live progress label.
- *
- * Initial font/theme come from [ReaderUiState.Reading.preferences] (open →
- * DataStore snapshot). The display sheet only mutates that in-session state;
- * persistence of sheet changes is deferred 3a — until then, re-open reloads
- * whatever is already stored in settings (defaults or backup restore).
+ * Chrome redesigned to match iOS ReadiumReaderView:
+ * - Floating [ReaderChromeTopBar]: 44pt close button, centered title pill, clear spacer.
+ * - Floating [ReaderFanMenu]: 44pt more button fanning out into pills and round actions.
+ * - Floating [ReaderPositionCard]: 24dp continuous glass card, mini player strip,
+ *   page progress, time left, custom scrub slider with origin tick (`|`), and summary line.
+ * - [ReaderContentsSheet]: segmented into Contents, Bookmarks, and Highlights with swatches.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ReaderScreen(
     viewModel: ReaderViewModel,
@@ -125,34 +155,73 @@ fun ReaderScreen(
     onOpenComments: (Long, Int?) -> Unit,
     /** Local library work id (not AO3 id) — opens Work Detail over the reader stack. */
     onOpenWorkDetail: (String) -> Unit,
-    settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository? = null
+    settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository? = null,
+    /** An AO3 work, tag or author link tapped in the text: opened in the app, as iOS. */
+    onOpenAo3Link: (ReaderLinkDestination) -> Unit = {},
+    customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository? = null,
+    openPublication: (suspend (java.io.File) -> ReadiumOpenResult)? = null,
+    ttsService: TTSService? = null,
+    initialChromeVisible: Boolean = false
 ) {
+    val closeReader: () -> Unit = {
+        viewModel.cancelPendingLaunch()
+        onBack()
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.trackPendingLaunch()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.trackPendingLaunch()
+    }
+
     val uiState by viewModel.state.collectAsState()
-    val settingsState = settingsRepository?.settings?.collectAsState(initial = io.github.cidy02.kudos.core.model.KudosSettings.Defaults)
-    val settings = settingsState?.value ?: io.github.cidy02.kudos.core.model.KudosSettings.Defaults
-    // Once reading, use the reader's own selected theme, not the app theme — the two
-    // can diverge (matchAppReaderTheme = false), and using the app's background here
-    // caused a visible flash against the Readium navigator's correctly-reader-themed
-    // content. Loading/Error have no reader preferences yet, so they keep the app
-    // background — a brief loading flash if the two differ, not fixed in this pass.
-    val backgroundColor = (uiState as? ReaderUiState.Reading)
-        ?.preferences?.theme?.backgroundColor()
+    val effectiveSettingsRepository = settingsRepository ?: viewModel.readerSettingsRepository
+    val settings by effectiveSettingsRepository
+        .settings.collectAsState(initial = io.github.cidy02.kudos.core.model.KudosSettings.Defaults)
+    val orientationLock = rememberReaderOrientationLock(effectiveSettingsRepository)
+
+    val backgroundColor = (uiState as? ReaderUiState.Reading)?.preferences?.let {
+        it.pageBackgroundColor ?: it.theme.backgroundColor()
+    }
         ?: MaterialTheme.colorScheme.background
-    Surface(modifier = Modifier.fillMaxSize(), color = backgroundColor) {
+
+    // The reader owns the whole window, as on iOS: its page colour runs under the status and
+    // navigation bars, and everything inside keeps clear of them once. The shell used to pad
+    // the reader, so the app's ground showed in both strips, and the controls, which pad
+    // themselves, sat a bar's height too far in (iOS had and fixed the same double inset).
+    // The bars' icons follow the page while the reader is open; the app's theme takes them
+    // back when it closes.
+    val view = LocalView.current
+    val lightPage = backgroundColor.luminance() > 0.179f
+    val lightApp by rememberUpdatedState(!LocalKudosTokens.current.theme.isDarkFamily)
+    if (!view.isInEditMode) {
+        SideEffect { view.setLightSystemBars(lightPage) }
+        DisposableEffect(view) { onDispose { view.setLightSystemBars(lightApp) } }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize().background(backgroundColor)
+            // Keep the navigator's viewport and floating controls fixed when bars hide/reappear.
+            .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.only(WindowInsetsSides.Vertical)),
+        color = backgroundColor
+    ) {
         when (val state = uiState) {
-            // Skeleton-only open path (hig-review): no centered spinner flash.
             ReaderUiState.Loading -> ReaderPageSkeleton(message = "Opening…")
             is ReaderUiState.Error -> ReaderErrorView(
                 error = state.error,
-                onBack = onBack,
+                onBack = closeReader,
                 onRetry = { viewModel.load() },
                 onRemoveOfflineCopy = if (state.error is ReaderError.FileMissing) {
-                    { viewModel.markEpubMissing(); onBack() }
+                    { viewModel.markEpubMissing(); closeReader() }
                 } else {
                     null
                 }
             )
-            is ReaderUiState.Reading -> ReaderReading(state, viewModel, onBack, onOpenComments, onOpenWorkDetail, settings)
+            is ReaderUiState.Reading -> ReaderReading(
+                state, viewModel, closeReader, onOpenComments, onOpenWorkDetail, settings,
+                onOpenAo3Link, settingsRepository, customFontRepository, orientationLock,
+                openPublication, ttsService, initialChromeVisible
+            )
         }
     }
 }
@@ -165,38 +234,120 @@ private fun ReaderReading(
     onBack: () -> Unit,
     onOpenComments: (Long, Int?) -> Unit,
     onOpenWorkDetail: (String) -> Unit,
-    settings: io.github.cidy02.kudos.core.model.KudosSettings
+    settings: io.github.cidy02.kudos.core.model.KudosSettings,
+    onOpenAo3Link: (ReaderLinkDestination) -> Unit,
+    settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository?,
+    customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository?,
+    orientationLock: ReaderOrientationLockState,
+    openPublication: (suspend (java.io.File) -> ReadiumOpenResult)? = null,
+    ttsService: TTSService? = null,
+    initialChromeVisible: Boolean = false
 ) {
     val context = LocalContext.current
+    val workActions = remember(context) { ReaderWorkActions(context) }
+    // Keyed on what decides the answer, not on the whole work: its reading position changes
+    // with every page, and both answers look at the disk.
+    val canShare = remember(state.work.id, state.work.isDeleted, state.work.hasEpub, readerShareUrl(state.work)) {
+        workActions.shareIntent(state.work) != null
+    }
+    val hasOriginal = remember(state.work.id, state.work.isDeleted) {
+        workActions.originalIntent(state.work) != null
+    }
+    var staleConversion by remember(state.work.id) { mutableStateOf(false) }
+    var rebuildingOriginal by remember { mutableStateOf(false) }
+    LaunchedEffect(state.work.id, state.work.lastModifiedAt) {
+        staleConversion = viewModel.readerWorkImporter?.conversionIsStale(state.work) == true
+    }
+    if (rebuildingOriginal) viewModel.readerWorkImporter?.let { importer ->
+        io.github.cidy02.kudos.works.RebuildOriginalDialog(
+            work = state.work, importer = importer,
+            onRebuilt = { viewModel.reloadAfterRebuild() },
+            onDismiss = { rebuildingOriginal = false }
+        )
+    }
     val haptics = LocalHapticFeedback.current
-    val opener = remember { ReadiumPublicationOpener(context) }
+    val openEpub: suspend (java.io.File) -> ReadiumOpenResult = remember(context, openPublication) {
+        openPublication ?: ReadiumPublicationOpener(context)::open
+    }
     val linkHandler = remember { ReaderLinkHandler() }
     val navigatorController = remember { ReadiumNavigatorController() }
     var attempt by remember { mutableIntStateOf(0) }
-    // Start visible so first-open controls are discoverable; tap content to hide.
-    var chromeVisible by remember { mutableStateOf(true) }
-    var showTocSheet by remember { mutableStateOf(false) }
-    var showDisplaySheet by remember { mutableStateOf(false) }
-    var showTtsControls by remember { mutableStateOf(false) }
-    var showSearchSheet by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+
+    // Floating chrome visibility state
+    // iOS ReadiumBook.chromeHidden starts true: the reader opens immersive; a tap shows the chrome.
+    var chromeVisible by remember { mutableStateOf(initialChromeVisible) }
     var dismissOffsetY by remember { mutableFloatStateOf(0f) }
-    var annotateDialog by remember { mutableStateOf<AnnotateDialogState?>(null) }
-    var noteEditor by remember { mutableStateOf<ReadingAnnotation?>(null) }
-    var showDeleteNoteConfirm by remember { mutableStateOf<ReadingAnnotation?>(null) }
+    val keepScreenAwake by viewModel.keepScreenAwake.collectAsState()
+    val readerView = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(keepScreenAwake) {
+        readerView.keepScreenOn = keepScreenAwake
+        onDispose { readerView.keepScreenOn = false }
+    }
+    var fanMenuOpen by remember { mutableStateOf(false) }
+
+    // Sheets
+    var showTocSheet by remember { mutableStateOf(false) }
+    var tocInitialTab by remember { mutableIntStateOf(0) }
+    var settingsSheet by remember { mutableStateOf<ReaderSettingsSheet?>(null) }
+    var showSearchSheet by remember { mutableStateOf(false) }
+    var confirmVoicePack by remember { mutableStateOf(false) }
+    val annotationPreferences = remember(context) { context.getSharedPreferences("reader-annotations", Context.MODE_PRIVATE) }
+    var lastHighlightColor by remember { mutableStateOf(ReadingAnnotationColor.normalizedRaw(
+        annotationPreferences.getString("lastHighlightColor", ReadingAnnotationColor.YELLOW.raw).orEmpty())) }
+    fun rememberHighlightColor(color: String) {
+        val normalized = ReadingAnnotationColor.normalizedRaw(color)
+        lastHighlightColor = normalized
+        annotationPreferences.edit().putString("lastHighlightColor", normalized).apply()
+    }
+    var showTtsControls by remember { mutableStateOf(false) }
+    val pronunciationStore = remember(context) { io.github.cidy02.kudos.reader.speech.KokoroPronunciationStore(context.applicationContext.filesDir) }
+    var pronunciationTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    ReaderSystemBars(
+        chromeVisible = chromeVisible,
+        overlayVisible = showTocSheet || settingsSheet != null || showSearchSheet ||
+            state.editingAnnotationId != null || confirmVoicePack || pronunciationTarget != null || rebuildingOriginal
+    )
+
     val scope = rememberCoroutineScope()
 
-    val speechController = remember(context) { ReaderSpeechController(context) }
+    val speechController = remember(context, viewModel, ttsService) {
+        val noteActivity: (String) -> Unit = { viewModel.noteReadingActivity() }
+        if (ttsService != null) {
+            ReaderSpeechController(context, onUtteranceStart = noteActivity, tts = ttsService)
+        } else {
+            ReaderSpeechController(context, onUtteranceStart = noteActivity)
+        }
+    }
     val speechStatus by speechController.status.collectAsState()
+    val spokenText by speechController.spokenText.collectAsState()
+    var launchNonce by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.trackPendingLaunch()
+        if (io.github.cidy02.kudos.app.ReaderLaunchRequest.peek(state.work.id) != null) {
+            launchNonce++
+        }
+    }
     val writeMessage by viewModel.writeMessage.collectAsState()
-    val searchHits by viewModel.searchHits.collectAsState()
-    val searchLoading by viewModel.searchLoading.collectAsState()
+    val kudosWorking by viewModel.kudosWorking.collectAsState()
+
+    LaunchedEffect(speechStatus, state.preferences.speechRate) {
+        if (speechStatus == SpeechStatus.PLAYING) {
+            viewModel.setListeningMode(
+                ReaderSpeechPreferences.clampRate(state.preferences.speechRate).toDouble()
+            )
+        }
+    }
+
+    val tokens = readerChromeTokens(state.preferences.theme, settings)
 
     DisposableEffect(speechController) {
         onDispose { speechController.shutdown() }
     }
 
-    LaunchedEffect(state.preferences, state.work.title) {
+    LaunchedEffect(state.preferences, state.work.title, state.work.workFandoms, state.work.sourceUrl) {
+        speechController.setPronunciationScope(state.work.workFandoms.firstOrNull(),
+            io.github.cidy02.kudos.works.WorkIdentityIndex.ao3WorkId(state.work)?.toString())
         speechController.configure(state.preferences, state.work.title)
     }
 
@@ -211,36 +362,41 @@ private fun ReaderReading(
         }
     }
 
-    // Persist any pending progress when leaving the reader (route change / activity destroy)…
+    // Persist any pending progress when leaving the reader…
+    LaunchedEffect(Unit) { viewModel.startReadingSession() }
     DisposableEffect(Unit) {
-        onDispose { viewModel.flushProgress() }
+        onDispose { viewModel.close() }
     }
-    // …and when the app is merely backgrounded, so an OS process kill cannot drop
-    // the last debounce window of reading position.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flushProgress() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseReadingSession() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.resumeReadingSession() }
 
-    val opening by produceState<ReadiumOpenResult?>(initialValue = null, state.epubPath, attempt) {
+    val opening by produceState<ReadiumOpenResult?>(initialValue = null, state.epubPath, attempt, openEpub) {
         value = null
-        value = opener.open(state.epubPath.toFile())
+        value = openEpub(state.epubPath.toFile())
     }
 
-    DestructiveConfirmation(
-        show = showDeleteNoteConfirm != null,
-        title = "Delete annotation?",
-        text = "This will permanently remove this bookmark or highlight.",
-        confirmBeforeDelete = settings.app.confirmBeforeDelete,
-        onConfirm = {
-            val id = showDeleteNoteConfirm?.id ?: return@DestructiveConfirmation
-            showDeleteNoteConfirm = null
-            viewModel.deleteAnnotation(id)
-        },
-        onDismissRequest = { showDeleteNoteConfirm = null }
-    )
+
+    pronunciationTarget?.let { target ->
+        CompositionLocalProvider(LocalKudosTokens provides tokens) {
+            io.github.cidy02.kudos.settings.PronunciationEditor(target.first, target.second, pronunciationStore,
+                onDismiss = { pronunciationTarget = null })
+        }
+    }
+
+    if (confirmVoicePack) CompositionLocalProvider(LocalKudosTokens provides tokens) {
+        AlertDialog(
+            onDismissRequest = { confirmVoicePack = false }, title = { Text("Download Kokoro Voice Pack?") },
+            text = { Text("This downloads about 45 MB. Read Aloud can use your device's voice while you wait.") },
+            confirmButton = { TextButton(onClick = { confirmVoicePack = false; speechController.enqueueDownload() }) { Text("Download") } },
+            dismissButton = { TextButton(onClick = { confirmVoicePack = false }) { Text("Cancel") } }
+        )
+    }
 
     when (val result = opening) {
         null -> ReaderPageSkeleton(
             message = "Opening “${state.work.title}”…",
-            backgroundColor = state.preferences.theme.backgroundColor()
+            backgroundColor = state.preferences.pageBackgroundColor
+                ?: state.preferences.theme.backgroundColor()
         )
         is ReadiumOpenResult.Failure -> ReaderErrorView(
             error = result.error,
@@ -262,801 +418,687 @@ private fun ReaderReading(
             }
             val tocEntries = remember(publication) { ReadiumTocAdapter.entries(publication) }
             val sections = remember(publication) { ReadiumTocAdapter.sections(publication) }
-            val progressLabel = ReaderProgressDisplay.label(state.liveProgress, sections)
-            val minutesRemaining = ReaderProgressDisplay.minutesRemaining(
-                state.liveProgress,
-                wordCount = state.work.wordCount
-            )
-            val bottomLabel = if (minutesRemaining != null) {
-                "$progressLabel · ~$minutesRemaining min left"
-            } else {
-                progressLabel
+            LaunchedEffect(publication, launchNonce) {
+                val pending = io.github.cidy02.kudos.app.ReaderLaunchRequest.peek(state.work.id)
+                    ?: return@LaunchedEffect
+                val resolvedStatus = if (pending.startReadAloud) {
+                    speechController.status.first { it != SpeechStatus.RESOLVING }
+                } else {
+                    speechController.status.value
+                }
+                val launch = io.github.cidy02.kudos.app.ReaderLaunchRequest.consumeWhenReady(
+                    state.work.id, resolvedStatus != SpeechStatus.RESOLVING
+                ) ?: return@LaunchedEffect
+                if (launch.openContents) {
+                    tocInitialTab = 0
+                    showTocSheet = true
+                }
+                if (launch.startReadAloud && ReaderContentText.isAvailable(publication)) {
+                    val active = resolvedStatus == SpeechStatus.PLAYING || resolvedStatus == SpeechStatus.PAUSED
+                    if (resolvedStatus == SpeechStatus.MODEL_NOT_DOWNLOADED) {
+                        showTtsControls = true
+                    } else if (resolvedStatus != SpeechStatus.UNAVAILABLE && !active) {
+                        val from = state.liveProgress?.locatorJson
+                            ?.let { ReadiumNavigatorController.locatorFromJson(it) }
+                        speechController.startReading(
+                            ReaderContentText.source(publication, from, viewModel.readsAuthorNotes())
+                        )
+                    }
+                }
+            }
+            DebugShotEffect("reader", ready = state.liveProgress != null) { name ->
+                when (name) {
+                    "readercontents" -> showTocSheet = true
+                    "readerfind" -> showSearchSheet = true
+                    "readerdisplay" -> settingsSheet = ReaderSettingsSheet.Display
+                    "readerspeech" -> settingsSheet = ReaderSettingsSheet.Speech
+                    "readernote" -> {
+                        val progress = state.liveProgress ?: return@DebugShotEffect
+                        val locator = ReadiumNavigatorController.locatorFromJson(progress.locatorJson.orEmpty())
+                            ?: return@DebugShotEffect
+                        val quote = when (sections.getOrNull(progress.spineIndex)?.kind) {
+                            ReaderSectionKind.PREFACE -> "A lantern marks the start of this original practice journey."
+                            ReaderSectionKind.AFTERWORD -> "The lantern is put away."
+                            else -> "The keeper checks the clock and records the weather."
+                        }
+                        viewModel.annotateSelection(locator.copy(text = Locator.Text(highlight = quote)).toJSON().toString(),
+                            quote, lastHighlightColor, progress.totalProgression ?: progress.scrollFraction,
+                            progress.spineIndex, withNote = true)
+                    }
+                    else -> Unit
+                }
+            }
+
+            val progressLabel = ReaderProgressDisplay.label(state.liveProgress, sections, state.work.chapters)
+            var positions by remember(publication) { mutableStateOf<List<List<Locator>>>(emptyList()) }
+            val speechSeek = remember(publication, speechController, navigatorController) {
+                ReaderSpeechSeekSession(
+                    onStart = speechController::beginSeeking,
+                    navigate = { navigatorController.go(it, animated = false) },
+                    reanchor = { locator ->
+                        scope.launch {
+                            speechController.endSeeking(ReaderContentText.source(
+                                publication, locator, viewModel.readsAuthorNotes()
+                            ))
+                        }
+                    }
+                )
+            }
+            fun bookmarkChapter(entry: ReaderTocEntry, editNote: Boolean = false) {
+                val locator = ReadiumTocAdapter.chapterStartLocator(positions, entry.href) ?: return
+                val progress = ReadiumProgressAdapter.toReaderProgress(publication, locator)
+                viewModel.addBookmarkAtProgress(progress, progress.locatorJson.orEmpty(), entry.title, editNote)
+            }
+            var scrubOriginLocator by remember(publication) { mutableStateOf<Locator?>(null) }
+            var scrubViewport by remember(publication) { mutableStateOf<ReaderViewport?>(null) }
+            var scrubValue by remember(publication) { mutableStateOf<Float?>(null) }
+            var lastScrubPage by remember(publication) { mutableStateOf<Int?>(null) }
+            val viewport = scrubViewport ?: state.viewport
+            val pageCount = viewport?.pageCount ?: 0
+            val page = scrubValue?.let { ReaderProgressDisplay.scrubPage(it, pageCount) } ?: viewport?.page ?: 0
+            val currentProgress = scrubValue ?: if (pageCount > 0) ReaderProgressDisplay.sliderValue(page, pageCount) else 0f
+            val skipChapter by androidx.compose.runtime.rememberUpdatedState<(Boolean) -> Unit> { forward ->
+                val spine = state.viewport?.spineIndex ?: state.liveProgress?.spineIndex
+                val target = spine?.let {
+                    io.github.cidy02.kudos.reader.speech.ReaderSpeechSkip.target(
+                        positions, it, state.viewport?.page ?: 1, forward
+                    )
+                }
+                if (target != null && navigatorController.go(target, animated = false)) {
+                    speechController.beginSeeking()
+                    scope.launch {
+                        speechController.endSeeking(ReaderContentText.source(
+                            publication, target, viewModel.readsAuthorNotes()
+                        ))
+                    }
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+            }
+            DisposableEffect(speechController, publication) {
+                speechController.onSkipNext = { skipChapter(true) }
+                speechController.onSkipPrevious = { skipChapter(false) }
+                onDispose {
+                    speechController.onSkipNext = {}
+                    speechController.onSkipPrevious = {}
+                }
+            }
+            val chapterPositions = positions.getOrNull(viewport?.spineIndex ?: -1)
+            val chapterRemainingMinutes = chapterPositions?.takeIf { it.isNotEmpty() && pageCount > 0 }?.let {
+                ReaderProgressDisplay.minutesForPositions(
+                    ReaderProgressDisplay.chapterRemainingPositions(page, pageCount, it.size)
+                )
+            }
+            val liveLocator = state.liveProgress?.locatorJson?.let(ReadiumNavigatorController::locatorFromJson)
+            val totalPositions = positions.sumOf { it.size }
+            LaunchedEffect(totalPositions, liveLocator?.locations?.position) {
+                speechController.updateReadingPosition(totalPositions, liveLocator?.locations?.position)
+            }
+            val workRemainingMinutes = liveLocator?.locations?.position?.takeIf { positions.isNotEmpty() }?.let {
+                ReaderProgressDisplay.minutesForPositions((positions.sumOf { chapter -> chapter.size } - it).coerceAtLeast(0))
+            }
+            val bottomLabel = if (workRemainingMinutes != null) {
+                "$progressLabel · ${ReaderProgressDisplay.durationLabel(workRemainingMinutes)} left"
+            } else progressLabel
+
+            // Keep the released preview until the navigator settles, as iOS
+            // does; clearing it on release snapped the thumb to an older page.
+            LaunchedEffect(state.viewport) {
+                if (scrubOriginLocator == null) {
+                    scrubValue = null
+                    lastScrubPage = null
+                }
+            }
+
+            fun seekInChapter(value: Float, commit: Boolean = false) {
+                if (pageCount <= 1) return
+                val origin = scrubOriginLocator ?: liveLocator ?: return
+                if (scrubOriginLocator == null) {
+                    scrubOriginLocator = origin
+                    scrubViewport = state.viewport
+                    lastScrubPage = viewport?.page
+                    viewModel.setScrubbing(true)
+                }
+                scrubValue = value
+                val targetPage = ReaderProgressDisplay.scrubPage(value, pageCount)
+                if (commit || targetPage != lastScrubPage) {
+                    lastScrubPage = targetPage
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val target = ReadiumProgressAdapter.chapterSeekTarget(
+                        origin, ReaderProgressDisplay.sliderValue(targetPage, pageCount).toDouble()
+                    )
+                    scope.launch { navigatorController.scrubTo(target) }
+                }
             }
 
             LaunchedEffect(publication) {
                 viewModel.setSpineCount(publication.readingOrder.size)
+                positions = publication.positionsByReadingOrder()
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Landing half of the work-card zoom (iOS
-                    // WorkCardZoomTransition). The source is on every work card;
-                    // without this the card animated into Work Detail but jump-cut
-                    // straight into the reader.
-                    .let { base ->
-                        val ao3Id = state.endOfWork.workId
-                        if (ao3Id != null) base.workCardZoomDestination(ao3Id) else base
-                    }
-                    .offset { IntOffset(0, dismissOffsetY.roundToInt()) }
-            ) {
-                ReadiumNavigatorHost(
-                    modifier = Modifier.fillMaxSize(),
-                    publication = publication,
-                    initialLocator = initialLocator,
-                    preferences = epubPreferences,
-                    controller = navigatorController,
-                    onContentTap = { chromeVisible = !chromeVisible },
-                    onLocatorChanged = { locator ->
-                        viewModel.onProgress(
-                            ReadiumProgressAdapter.toReaderProgress(publication, locator)
+            fun annotateSelection(asNote: Boolean, onComplete: () -> Unit = {}) {
+                scope.launch {
+                    try {
+                        val selection = navigatorController.currentSelection() ?: return@launch
+                        val locator = selection.locator
+                        viewModel.annotateSelection(
+                            locatorString = locator.toJSON().toString(),
+                            selectedText = locator.text.highlight.orEmpty(),
+                            color = lastHighlightColor,
+                            progression = locator.locations.totalProgression
+                                ?: locator.locations.progression ?: 0.0,
+                            spineIndex = state.liveProgress?.spineIndex ?: 0,
+                            withNote = asNote
                         )
-                    },
-                    onExternalLink = { url ->
-                        when (val destination = linkHandler.classify(url)) {
-                            // In-book AO3 work links open remote detail; title chrome uses local id.
-                            is ReaderLinkDestination.WorkDetail -> openExternal(
-                                context,
-                                "https://archiveofourown.org/works/${destination.workId}"
-                            )
-                            is ReaderLinkDestination.External -> openExternal(context, destination.url)
-                            is ReaderLinkDestination.TagSearch -> openExternal(context, url)
-                            ReaderLinkDestination.Unhandled -> Unit
-                        }
-                    },
-                    fontDeclarations = state.preferences.fontDeclarations,
-                    onNavigatorReady = {
-                        scope.launch {
-                            navigatorController.applyHighlightDecorations(state.highlights)
-                        }
+                        navigatorController.clearSelection()
+                    } finally {
+                        // Finishing the native mode earlier can erase the selected range
+                        // before Readium's JavaScript selection read returns.
+                        onComplete()
                     }
-                )
+                }
+            }
 
-                // Swipe-down-to-dismiss only on the top chrome edge so scroll-mode
-                // reading is not stolen by a full-screen drag detector.
-                if (chromeVisible) {
-                    Box(
+            CompositionLocalProvider(LocalKudosTokens provides tokens) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .let { base ->
+                            val ao3Id = state.endOfWork.workId
+                            if (ao3Id != null) base.workCardZoomDestination(ao3Id) else base
+                        }
+                        .offset { IntOffset(0, dismissOffsetY.roundToInt()) }
+                ) {
+                    // EPUB Navigator
+                    ReadiumNavigatorHost(
+                        modifier = Modifier.fillMaxSize(),
+                        publication = publication,
+                        initialLocator = initialLocator,
+                        preferences = epubPreferences,
+                        controller = navigatorController,
+                        onHighlightSelection = { complete -> annotateSelection(false, complete) },
+                        onAddNoteSelection = { complete -> annotateSelection(true, complete) },
+                        onFixPronunciationSelection = { complete ->
+                            scope.launch {
+                                try {
+                                    val selection = navigatorController.currentSelection() ?: return@launch
+                                    val word = io.github.cidy02.kudos.reader.speech.pronunciationSelectionWord(
+                                        selection.locator.text.highlight.orEmpty())
+                                    if (word.isEmpty()) return@launch
+                                    val existing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runCatching { pronunciationStore.load().global[word].orEmpty() }.getOrDefault("")
+                                    }
+                                    pronunciationTarget = word to existing
+                                    navigatorController.clearSelection()
+                                } finally { complete() }
+                            }
+                        },
+                        onHighlightTap = viewModel::openHighlight,
+                        onViewportChanged = viewModel::onViewport,
+                        onContentTap = {
+                            if (fanMenuOpen) {
+                                fanMenuOpen = false
+                            } else {
+                                viewModel.dismissHighlightColorBar()
+                                chromeVisible = !chromeVisible
+                            }
+                        },
+                        onLocatorChanged = { locator ->
+                            viewModel.onProgress(
+                                ReadiumProgressAdapter.toReaderProgress(publication, locator)
+                            )
+                        },
+                        onExternalLink = { url ->
+                            // A work, tag or author on AO3 opens in the app (iOS's `openAO3Link`);
+                            // they went to the phone's browser, which in the demo reached AO3.
+                            when (val destination = linkHandler.classify(url)) {
+                                is ReaderLinkDestination.External -> openExternal(context, destination.url)
+                                ReaderLinkDestination.Unhandled -> Unit
+                                else -> onOpenAo3Link(destination)
+                            }
+                        },
+                        fontDeclarations = state.preferences.fontDeclarations,
+                        onNavigatorReady = {
+                            scope.launch {
+                                navigatorController.applyHighlightDecorations(state.highlights)
+                            }
+                        }
+                    )
+
+                    // Swipe down from the top edge to dismiss, as iOS's reader peel
+                    // (ReadiumReaderView dismissableReaderCard). Only the top edge, so
+                    // scroll-mode reading isn't stolen by a full-screen drag detector.
+                    if (chromeVisible && !fanMenuOpen) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(72.dp)
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        onDragEnd = {
+                                            if (dismissOffsetY > 180f) onBack() else dismissOffsetY = 0f
+                                        },
+                                        onDragCancel = { dismissOffsetY = 0f },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            if (dragAmount > 0 || dismissOffsetY > 0) {
+                                                change.consume()
+                                                dismissOffsetY = (dismissOffsetY + dragAmount).coerceAtLeast(0f)
+                                            }
+                                        }
+                                    )
+                                }
+                        )
+                    }
+
+                    // Invisible backdrop that closes fan menu without hiding chrome
+                    ReaderFanMenuDismissBackdrop(
+                        isOpen = fanMenuOpen && chromeVisible,
+                        onDismiss = { fanMenuOpen = false }
+                    )
+
+                    // Floating Top Bar
+                    AnimatedVisibility(
+                        visible = chromeVisible,
+                        enter = fadeIn() + slideInVertically { -it },
+                        exit = fadeOut() + slideOutVertically { -it },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .height(72.dp)
-                            .pointerInput(Unit) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = {
-                                        if (dismissOffsetY > 180f) onBack()
-                                        else dismissOffsetY = 0f
-                                    },
-                                    onDragCancel = { dismissOffsetY = 0f },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        if (dragAmount > 0 || dismissOffsetY > 0) {
-                                            change.consume()
-                                            dismissOffsetY =
-                                                (dismissOffsetY + dragAmount).coerceAtLeast(0f)
+                    ) {
+                        ReaderChromeTopBar(
+                            title = state.work.title,
+                            author = state.work.author,
+                            titleHidden = fanMenuOpen,
+                            onClose = onBack,
+                            onOpenDetails = { onOpenWorkDetail(state.work.id) }
+                        )
+                    }
+
+                    // Floating Fan Menu (More button -> pills & round actions)
+                    AnimatedVisibility(
+                        visible = chromeVisible,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        val ao3Id = state.endOfWork.workId
+                        val isBookmarked = readerIsBookmarked(state.bookmarks, state.liveProgress)
+
+                        val pills = readerFanPills(
+                            percent = state.liveProgress?.totalProgression?.let { (it * 100).roundToInt() },
+                            searchable = ReaderSearch.isAvailable(publication),
+                            ao3WorkId = ao3Id,
+                            commentsChapter = sections.commentsChapter(state.liveProgress?.spineIndex),
+                            onContents = { tab ->
+                                tocInitialTab = tab
+                                showTocSheet = true
+                            },
+                            onFind = { showSearchSheet = true },
+                            onComments = onOpenComments,
+                            onSettings = { settingsSheet = ReaderSettingsSheet.Display },
+                            onRebuild = if (staleConversion) ({ rebuildingOriginal = true }) else null
+                        )
+
+                        // Round Actions
+                        val roundActions = buildList {
+                            if (canShare) {
+                                add(ReaderFanRoundAction(
+                                    id = "share",
+                                    icon = Icons.Filled.Share,
+                                    accessibilityLabel = "Share",
+                                    action = { viewModel.shareWork(context) }
+                                ))
+                            }
+                            readerKudosAction(
+                                ao3WorkId = ao3Id,
+                                given = state.work.hasGivenKudos,
+                                working = kudosWorking,
+                                onKudos = viewModel::giveKudos
+                            )?.let { add(it) }
+
+                            readerOriginalAction(hasOriginal) { viewModel.openOriginal(context) }
+                                ?.let { add(it) }
+
+                            // Read Aloud
+                            add(
+                                readerReadAloudAction(
+                                    status = speechStatus,
+                                    contentAvailable = ReaderContentText.isAvailable(publication),
+                                    onSettings = { settingsSheet = it },
+                                    onToggle = {
+                                        if (speechStatus == SpeechStatus.PLAYING || speechStatus == SpeechStatus.PAUSED) {
+                                            speechController.stop()
+                                            showTtsControls = false
+                                        } else if (speechStatus == SpeechStatus.MODEL_NOT_DOWNLOADED) {
+                                            showTtsControls = true
+                                        } else {
+                                            scope.launch {
+                                                val from = state.liveProgress?.locatorJson
+                                                    ?.let { ReadiumNavigatorController.locatorFromJson(it) }
+                                                speechController.startReading(ReaderContentText.source(
+                                                    publication, from, viewModel.readsAuthorNotes()
+                                                ))
+                                            }
                                         }
                                     }
                                 )
-                            }
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = chromeVisible,
-                    enter = fadeIn() + slideInVertically { -it },
-                    exit = fadeOut() + slideOutVertically { -it },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                ) {
-                    ReaderTopBar(
-                        title = state.work.title,
-                        author = state.work.author,
-                        finished = state.finished,
-                        localWorkId = state.work.id,
-                        commentsWorkId = state.endOfWork.workId.takeIf { state.endOfWork.commentsAvailable },
-                        // Spine index is 0-based; AO3 story chapters are 1-based.
-                        chapterPosition = state.liveProgress?.spineIndex?.plus(1),
-                        canKudos = state.endOfWork.workId != null,
-                        onBack = onBack,
-                        onOpenComments = onOpenComments,
-                        onMarkFinished = viewModel::markFinished,
-                        onOpenToc = { showTocSheet = true },
-                        onOpenDisplay = { showDisplaySheet = true },
-                        onOpenWorkDetail = onOpenWorkDetail,
-                        onToggleTts = { showTtsControls = !showTtsControls },
-                        onOpenSearch = { showSearchSheet = true },
-                        onGiveKudos = { viewModel.giveKudos() },
-                        onBookmarkPosition = {
-                            val progress = state.liveProgress ?: return@ReaderTopBar
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.toggleBookmarkAtProgress(
-                                progress = progress,
-                                locatorString = progress.locatorJson.orEmpty(),
-                                chapterTitle = progressLabel
                             )
-                        },
-                        onHighlightSelection = {
-                            scope.launch {
-                                val selection = navigatorController.currentSelection()
-                                if (selection == null) {
-                                    viewModel.clearWriteMessage()
-                                    // Reuse write message channel for soft UI feedback.
-                                    annotateDialog = null
-                                } else {
-                                    val locator = selection.locator
-                                    val text = locator.text.highlight.orEmpty()
-                                    annotateDialog = AnnotateDialogState(
-                                        locatorJson = locator.toJSON().toString(),
-                                        selectedText = text,
-                                        progression = locator.locations.totalProgression
-                                            ?: locator.locations.progression
-                                            ?: 0.0,
-                                        spineIndex = state.liveProgress?.spineIndex ?: 0,
-                                        asNote = false
-                                    )
-                                    navigatorController.clearSelection()
-                                }
-                            }
-                        },
-                        onNoteSelection = {
-                            scope.launch {
-                                val selection = navigatorController.currentSelection()
-                                if (selection != null) {
-                                    val locator = selection.locator
-                                    annotateDialog = AnnotateDialogState(
-                                        locatorJson = locator.toJSON().toString(),
-                                        selectedText = locator.text.highlight.orEmpty(),
-                                        progression = locator.locations.totalProgression
-                                            ?: locator.locations.progression
-                                            ?: 0.0,
-                                        spineIndex = state.liveProgress?.spineIndex ?: 0,
-                                        asNote = true
-                                    )
-                                    navigatorController.clearSelection()
-                                }
-                            }
-                        }
-                    )
-                }
 
-                AnimatedVisibility(
-                    visible = chromeVisible && bottomLabel.isNotEmpty() && !showTtsControls,
-                    enter = fadeIn() + slideInVertically { it },
-                    exit = fadeOut() + slideOutVertically { it },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                ) {
-                    val currentProgress = state.liveProgress?.totalProgression?.toFloat()
-                        ?: ReaderProgressDisplay.percent(
-                            state.liveProgress,
-                            publication.readingOrder.size
-                        )?.div(100f) ?: 0f
-                    ReaderBottomProgress(
-                        label = bottomLabel,
-                        progress = currentProgress.coerceIn(0f, 1f),
-                        onSeek = { progression ->
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val spineCount = publication.readingOrder.size
-                            if (spineCount > 0) {
-                                val targetIndex = (progression * spineCount).toInt()
-                                    .coerceIn(0, spineCount - 1)
-                                val fraction = (progression * spineCount) - targetIndex
-                                val target = ReaderRestoreTarget.Fallback(
-                                    targetIndex,
-                                    fraction.toDouble()
+                            // Lock Rotation
+                            add(readerRotationLockAction(orientationLock))
+
+                            // Bookmark
+                            add(
+                                ReaderFanRoundAction(
+                                    id = "bookmark",
+                                    icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    accessibilityLabel = if (isBookmarked) "Remove bookmark" else "Add bookmark",
+                                    isEnabled = readerHasBookmarkPosition(state.liveProgress),
+                                    isEmphasized = isBookmarked,
+                                    action = {
+                                        val progress = state.liveProgress ?: return@ReaderFanRoundAction
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.toggleBookmarkAtProgress(
+                                            progress = progress,
+                                            locatorString = progress.locatorJson.orEmpty(),
+                                            chapterTitle = progressLabel
+                                        )
+                                    }
                                 )
-                                val loc = ReadiumProgressAdapter.initialLocator(target, publication)
-                                if (loc != null) {
-                                    navigatorController.go(loc, animated = false)
-                                }
-                            }
+                            )
                         }
-                    )
-                }
 
-                AnimatedVisibility(
-                    visible = chromeVisible && showTtsControls,
-                    enter = fadeIn() + slideInVertically { it },
-                    exit = fadeOut() + slideOutVertically { it },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                ) {
-                    val downloadProgress by speechController.downloadProgress.collectAsState()
-                    ReaderTtsControls(
-                        status = speechStatus,
-                        downloadProgress = downloadProgress,
-                        onPlay = {
-                            if (speechStatus == SpeechStatus.PAUSED) {
-                                speechController.resume()
-                            } else {
-                                scope.launch {
-                                    val from = state.liveProgress?.locatorJson
-                                        ?.let { ReadiumNavigatorController.locatorFromJson(it) }
-                                    val paragraphs = ReaderContentText.paragraphs(publication, from)
-                                        .ifEmpty {
-                                            buildList {
-                                                if (state.work.title.isNotBlank()) add(state.work.title)
-                                                tocEntries.forEach { e ->
-                                                    if (e.title.isNotBlank()) add(e.title)
-                                                }
-                                            }
-                                        }
-                                        .ifEmpty {
-                                            listOf(state.work.title.ifBlank { "No text available." })
-                                        }
-                                    speechController.startReading(paragraphs)
-                                }
-                            }
-                        },
-                        onPause = { speechController.pause() },
-                        onStop = {
-                            speechController.stop()
-                            showTtsControls = false
-                        },
-                        onSkipNext = { speechController.skipForward() },
-                        onSkipPrevious = { speechController.skipBackward() },
-                        onDownloadStart = { speechController.enqueueDownload() }
-                    )
-                }
-
-                writeMessage?.let { message ->
-                    Snackbar(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(16.dp)
-                            .navigationBarsPadding(),
-                        action = {
-                            TextButton(onClick = viewModel::clearWriteMessage) {
-                                Text("OK")
-                            }
-                        }
-                    ) { Text(message) }
-                }
-            }
-
-            if (showSearchSheet) {
-                val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-                ModalBottomSheet(
-                    onDismissRequest = {
-                        showSearchSheet = false
-                        viewModel.clearSearch()
-                    },
-                    sheetState = sheetState
-                ) {
-                    ReaderSearchSheet(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        loading = searchLoading,
-                        hits = searchHits,
-                        onSearch = { viewModel.runSearch(publication, searchQuery) },
-                        onSelectHit = { hit ->
-                            navigatorController.go(hit.locator, animated = true)
-                            scope.launch {
-                                sheetState.hide()
-                                showSearchSheet = false
-                            }
-                        }
-                    )
-                }
-            }
-
-            annotateDialog?.let { dialog ->
-                AnnotateDialog(
-                    state = dialog,
-                    onDismiss = { annotateDialog = null },
-                    onConfirm = { color, note ->
-                        viewModel.addHighlight(
-                            locatorString = dialog.locatorJson,
-                            selectedText = dialog.selectedText,
-                            color = color,
-                            note = note,
-                            progression = dialog.progression,
-                            spineIndex = dialog.spineIndex,
-                            asNote = dialog.asNote
+                        ReaderFanMenu(
+                            isOpen = fanMenuOpen,
+                            onOpenChange = { fanMenuOpen = it },
+                            pills = pills,
+                            roundActions = roundActions
                         )
-                        annotateDialog = null
+                    }
+
+                    // The colour bar clears the position card without a fixed-height offset (iOS).
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        state.highlights.firstOrNull { it.id == state.colorBarAnnotationId }?.let { annotation ->
+                            ReaderHighlightColorBar(
+                                selectedRaw = annotation.colorRaw,
+                                onSelect = { color ->
+                                    rememberHighlightColor(color)
+                                    viewModel.recolorHighlight(annotation.id, color)
+                                    viewModel.dismissHighlightColorBar()
+                                },
+                                onDismiss = viewModel::dismissHighlightColorBar,
+                                modifier = Modifier.padding(bottom = if (chromeVisible) 0.dp else 8.dp)
+                            )
+                        }
+
+                        val downloadProgress by speechController.downloadProgress.collectAsState()
+                        val showsMiniPlayer = speechStatus == SpeechStatus.PLAYING ||
+                            speechStatus == SpeechStatus.PAUSED ||
+                            (showTtsControls && speechStatus == SpeechStatus.MODEL_NOT_DOWNLOADED)
+                        // Chrome down + speech: the same transport in its own surface, without progress.
+                        AnimatedVisibility(
+                            visible = chromeVisible || showsMiniPlayer,
+                            enter = fadeIn() + slideInVertically { it },
+                            exit = fadeOut() + slideOutVertically { it },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ReaderPositionCard(
+                                page = page,
+                                pageCount = pageCount,
+                                chapterRemainingMinutes = chapterRemainingMinutes,
+                                workLine = bottomLabel,
+                                sliderValue = currentProgress,
+                                sliderEnabled = pageCount > 1 && liveLocator != null,
+                                onSeek = { seekInChapter(it) },
+                                onSeekEnd = {
+                                    scrubValue?.let { seekInChapter(it, commit = true) }
+                                    scrubOriginLocator = null
+                                    scrubViewport = null
+                                    viewModel.setScrubbing(false)
+                                },
+                                showsMiniPlayer = showsMiniPlayer,
+                                showsPosition = chromeVisible,
+                                onPlayerBackgroundTap = if (chromeVisible) null else ({ chromeVisible = true }),
+                                speechStatus = speechStatus,
+                                speechDownloadProgress = downloadProgress,
+                                spokenText = spokenText,
+                                onPlay = {
+                                    if (speechStatus == SpeechStatus.PAUSED) {
+                                        speechController.resume()
+                                    } else {
+                                        scope.launch {
+                                            val from = state.liveProgress?.locatorJson
+                                                ?.let { ReadiumNavigatorController.locatorFromJson(it) }
+                                            speechController.startReading(ReaderContentText.source(
+                                                publication, from, viewModel.readsAuthorNotes()
+                                            ).withFallback(buildList {
+                                                if (state.work.title.isNotBlank()) add(state.work.title)
+                                                tocEntries.forEach { if (it.title.isNotBlank()) add(it.title) }
+                                            }.ifEmpty { listOf(state.work.title.ifBlank { "No text available." }) }))
+                                        }
+                                    }
+                                },
+                                onPause = { speechController.pause() },
+                                onStopSpeech = {
+                                    speechController.stop()
+                                    showTtsControls = false
+                                },
+                                onSkipNext = { speechController.skipForward() },
+                                onSkipPrevious = { speechController.skipBackward() },
+                                onSeekSpeech = { delta ->
+                                    if (speechSeek.step(positions, page, pageCount, delta)) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                },
+                                onSpeechSeekStart = {
+                                    speechSeek.begin(navigatorController.currentLocator ?: liveLocator ?: initialLocator)
+                                },
+                                onSpeechSeekEnd = speechSeek::end,
+                                onDownloadVoiceModel = { confirmVoicePack = true }
+                            )
+                        }
+
+                    }
+
+                    // Toast message
+                    writeMessage?.let { message ->
+                        Snackbar(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(16.dp)
+                                .navigationBarsPadding(),
+                            action = {
+                                TextButton(onClick = viewModel::clearWriteMessage) {
+                                    Text("OK")
+                                }
+                            }
+                        ) { Text(message) }
+                    }
+                }
+            }
+
+            // Sheets & Dialogs
+            if (showSearchSheet) {
+                val currentLocator = state.liveProgress?.locatorJson
+                    ?.let(ReadiumNavigatorController::locatorFromJson) ?: initialLocator
+                // Match the live href against sections, exactly as grouping does.
+                // A position-list index can drift when a spine item has no positions.
+                val currentSpineIndex = currentLocator?.let { locator ->
+                    val key = ReaderSectionBuilder.hrefKey(locator.href.toString())
+                    sections.firstOrNull { ReaderSectionBuilder.hrefKey(it.href) == key }?.spineIndex
+                }
+                ReaderSearchSheet(
+                    publication = publication,
+                    sections = sections,
+                    currentSpineIndex = currentSpineIndex,
+                    tokens = tokens,
+                    onDismiss = { showSearchSheet = false },
+                    onSelectHit = { hit -> navigatorController.go(hit.locator, animated = true) },
+                    onBookmarkHit = { hit ->
+                        val locator = ReadiumProgressAdapter.resolvedPositionLocator(hit.locator, positions.flatten())
+                        val key = ReaderSectionBuilder.hrefKey(locator.href.toString())
+                        val section = sections.firstOrNull { ReaderSectionBuilder.hrefKey(it.href) == key }
+                        val progress = ReadiumProgressAdapter.toReaderProgress(publication, locator)
+                            .copy(spineIndex = section?.spineIndex ?: 0)
+                        viewModel.addBookmarkAtProgress(
+                            progress = progress,
+                            locatorString = progress.locatorJson.orEmpty(),
+                            chapterTitle = section?.title ?: hit.chapterTitle
+                        )
                     }
                 )
             }
 
-            noteEditor?.let { annotation ->
-                var editNote by remember(annotation.id) { mutableStateOf(annotation.note) }
-                AlertDialog(
-                    onDismissRequest = { noteEditor = null },
-                    title = { Text("Edit note") },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (annotation.selectedText.isNotBlank()) {
-                                Text(
-                                    annotation.selectedText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+            (state.highlights + state.bookmarks).firstOrNull { it.id == state.editingAnnotationId }?.let { annotation ->
+                // A swatch writes straight to the highlight so the page shows it at once.
+                // Cancel takes that back (audit A12-6). Dismissing the sheet keeps the colour
+                // and a typed note, as iOS's swipe does (3dz): only Cancel throws work away.
+                val colourOnOpen = remember(annotation.id) { annotation.colorRaw }
+                val cancelNote = {
+                    if (annotation.colorRaw != colourOnOpen) viewModel.restoreHighlightColor(annotation.id, colourOnOpen)
+                    viewModel.closeNoteEditor()
+                }
+                ModalBottomSheet(
+                    onDismissRequest = { viewModel.closeNoteEditor() },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    containerColor = tokens.background,
+                    contentColor = tokens.primaryInk,
+                    dragHandle = { BottomSheetDefaults.DragHandle(color = tokens.secondaryInk) }
+                ) {
+                    SheetSystemBars(tokens)
+                    CompositionLocalProvider(LocalKudosTokens provides tokens) {
+                        ReaderNoteEditor(
+                            annotation = annotation,
+                            onCancel = cancelNote,
+                            onDone = { note ->
+                                viewModel.updateNote(annotation.id, note)
+                                viewModel.closeNoteEditor()
+                            },
+                            onColorChange = { color -> rememberHighlightColor(color); viewModel.recolorHighlight(annotation.id, color) },
+                            onKeep = { note -> viewModel.updateNote(annotation.id, note) },
+                            onDelete = {
+                                viewModel.closeNoteEditor()
+                                viewModel.deleteAnnotation(annotation.id)
                             }
-                            OutlinedTextField(
-                                value = editNote,
-                                onValueChange = { editNote = it },
-                                label = { Text("Note") },
-                                modifier = Modifier.fillMaxWidth(),
-                                minLines = 3
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                viewModel.updateNote(annotation.id, editNote)
-                                noteEditor = null
-                            }
-                        ) { Text("Save") }
-                    },
-                    dismissButton = {
-                        Row {
-                            TextButton(
-                                onClick = {
-                                    val annotationToDelete = annotation
-                                    noteEditor = null
-                                    showDeleteNoteConfirm = annotationToDelete
-                                }
-                            ) { Text("Delete") }
-                            TextButton(onClick = { noteEditor = null }) { Text("Cancel") }
-                        }
+                        )
                     }
-                )
+                }
             }
 
             if (showTocSheet) {
                 val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+                // The reader's theme, as its other sheets. Left to itself the sheet took
+                // Material's own lavender and its rows the app's colours.
                 ModalBottomSheet(
                     onDismissRequest = { showTocSheet = false },
-                    sheetState = sheetState
+                    sheetState = sheetState,
+                    containerColor = tokens.background,
+                    contentColor = tokens.primaryInk,
+                    dragHandle = { BottomSheetDefaults.DragHandle(color = tokens.secondaryInk) }
                 ) {
-                    ReaderTocSheet(
-                        entries = tocEntries,
-                        bookmarks = state.bookmarks,
-                        highlights = state.highlights,
-                        onSelectEntry = { entry ->
-                            val link = ReadiumTocAdapter.resolveLink(publication, entry)
-                            if (link != null) {
-                                navigatorController.go(link, animated = true)
-                            }
-                            scope.launch {
-                                sheetState.hide()
-                                showTocSheet = false
-                            }
-                        },
-                        onSelectAnnotation = { annotation ->
-                            val locator = ReadiumNavigatorController.locatorFromJson(
-                                annotation.locatorString
-                            )
-                            if (locator != null) {
-                                navigatorController.go(locator, animated = true)
-                            }
-                            if (annotation.kindRaw.equals("note", ignoreCase = true) ||
-                                annotation.note.isNotBlank()
-                            ) {
-                                noteEditor = annotation
-                            }
-                            scope.launch {
-                                sheetState.hide()
-                                showTocSheet = false
-                            }
-                        },
-                        onDeleteAnnotation = { annotation ->
-                            showDeleteNoteConfirm = annotation
-                        }
-                    )
-                }
-            }
-
-            if (showDisplaySheet) {
-                val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-                val availableVoices by speechController.availableVoices.collectAsState()
-                ModalBottomSheet(
-                    onDismissRequest = { showDisplaySheet = false },
-                    sheetState = sheetState
-                ) {
-                    ReaderDisplaySheet(
-                        preferences = state.preferences,
-                        availableVoices = availableVoices,
-                        onFontSizeChange = viewModel::setFontSizePercent,
-                        onThemeChange = viewModel::setColorTheme,
-                        onScrollModeChange = viewModel::setScrollMode,
-                        onTwoPageChange = viewModel::setTwoPage,
-                        onBoldChange = viewModel::setBold,
-                        onLetterSpacingChange = viewModel::setLetterSpacing,
-                        onWordSpacingChange = viewModel::setWordSpacing,
-                        onSpeechRateChange = viewModel::setSpeechRate,
-                        onSpeechPitchChange = viewModel::setSpeechPitch,
-                        onSpeechVoiceChange = viewModel::setSpeechVoiceIdentifier,
-                        onFontFamilyChange = viewModel::setFontFamily
-                    )
-                }
-            }
-        }
-    }
-}
-
-
-@Composable
-private fun ReaderFontSection(
-    currentFontId: String?,
-    onFontFamilyChange: (String?) -> Unit
-) {
-    val options = ReaderFontCatalog.builtIns
-    val currentId = currentFontId ?: "system"
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = "Font", style = MaterialTheme.typography.titleSmall)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            options.forEach { option ->
-                FilterChip(
-                    selected = currentId == option.id,
-                    onClick = { onFontFamilyChange(if (option.id == "system") null else option.id) },
-                    label = { Text(option.name) }
-                )
-            }
-        }
-    }
-}
-
-
-@Composable
-private fun ReaderTopBar(
-    title: String,
-    author: String,
-    finished: Boolean,
-    localWorkId: String,
-    commentsWorkId: Long?,
-    /** 1-based story chapter currently being read, or null if unknown. */
-    chapterPosition: Int?,
-    canKudos: Boolean,
-    onBack: () -> Unit,
-    onOpenComments: (Long, Int?) -> Unit,
-    onOpenWorkDetail: (String) -> Unit,
-    onMarkFinished: () -> Unit,
-    onOpenToc: () -> Unit,
-    onOpenDisplay: () -> Unit,
-    onToggleTts: () -> Unit,
-    onOpenSearch: () -> Unit,
-    onGiveKudos: () -> Unit,
-    onBookmarkPosition: () -> Unit = {},
-    onHighlightSelection: () -> Unit = {},
-    onNoteSelection: () -> Unit = {}
-) {
-    val context = LocalContext.current
-    var showOverflow by remember { mutableStateOf(false) }
-    var isOrientationLocked by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            // Restore free rotation when leaving the reader (session-only lock).
-            val activity = context as? android.app.Activity
-            activity?.requestedOrientation =
-                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-    }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 3.dp,
-        shadowElevation = 2.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { onOpenWorkDetail(localWorkId) }
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (author.isNotBlank()) {
-                    Text(
-                        text = author,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            IconButton(onClick = onOpenSearch) {
-                Icon(Icons.Filled.Search, contentDescription = "Find in work")
-            }
-            IconButton(onClick = onOpenToc) {
-                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Contents")
-            }
-            IconButton(onClick = onOpenDisplay) {
-                Icon(Icons.Filled.TextFields, contentDescription = "Display")
-            }
-            IconButton(onClick = onToggleTts) {
-                Icon(Icons.Filled.VolumeUp, contentDescription = "Text to Speech")
-            }
-            Box {
-                IconButton(onClick = { showOverflow = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "More actions")
-                }
-                androidx.compose.material3.DropdownMenu(
-                    expanded = showOverflow,
-                    onDismissRequest = { showOverflow = false }
-                ) {
-                    if (canKudos) {
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("Give kudos") },
-                            onClick = {
-                                showOverflow = false
-                                onGiveKudos()
+                    SheetSystemBars(tokens)
+                    CompositionLocalProvider(LocalKudosTokens provides tokens) {
+                        ReaderContentsSheet(
+                            entries = tocEntries,
+                            bookmarks = state.bookmarks,
+                            highlights = state.highlights,
+                            initialTab = tocInitialTab,
+                            onSelectEntry = { entry ->
+                                val link = ReadiumTocAdapter.resolveLink(publication, entry)
+                                if (link != null) {
+                                    navigatorController.go(link, animated = true)
+                                }
+                                scope.launch {
+                                    sheetState.hide()
+                                    showTocSheet = false
+                                }
+                            },
+                            onSelectAnnotation = { annotation ->
+                                val locator = ReadiumNavigatorController.locatorFromJson(
+                                    annotation.locatorString
+                                )
+                                if (locator != null) {
+                                    navigatorController.go(locator, animated = true)
+                                }
+                                scope.launch {
+                                    sheetState.hide()
+                                    showTocSheet = false
+                                    viewModel.openHighlight(annotation.id)
+                                }
+                            },
+                            onDeleteAnnotation = { annotation ->
+                                viewModel.deleteAnnotation(annotation.id)
+                            },
+                            onBookmarkEntry = { bookmarkChapter(it) },
+                            onAddNoteToEntry = { entry ->
+                                scope.launch {
+                                    sheetState.hide()
+                                    showTocSheet = false
+                                    bookmarkChapter(entry, editNote = true)
+                                }
+                            },
+                            onDone = {
+                                scope.launch {
+                                    sheetState.hide()
+                                    showTocSheet = false
+                                }
+                            },
+                            startPercent = { entry ->
+                                ReadiumTocAdapter.chapterStartLocator(positions, entry.href)
+                                    ?.locations?.totalProgression?.let { (it * 100).roundToInt() }
                             }
                         )
                     }
-                    commentsWorkId?.let { workId ->
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("Comments") },
-                            onClick = {
-                                showOverflow = false
-                                // 1-based story chapter, from the live spine
-                                // position — iOS sends the same and resolves it
-                                // against /navigate, falling back to All.
-                                onOpenComments(workId, chapterPosition)
-                            }
-                        )
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text("Share work") },
-                            onClick = {
-                                showOverflow = false
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    putExtra(
-                                        Intent.EXTRA_TEXT,
-                                        "https://archiveofourown.org/works/$workId"
-                                    )
-                                    type = "text/plain"
-                                }
-                                context.startActivity(
-                                    Intent.createChooser(sendIntent, "Share work link")
+                }
+            }
+
+            if (settingsSheet == ReaderSettingsSheet.Speech) {
+                CompositionLocalProvider(LocalKudosTokens provides tokens) {
+                    ReaderSpeechSettingsSheet(
+                        repository = settingsRepository ?: viewModel.readerSettingsRepository,
+                        onDismiss = { speech ->
+                            speechController.configure(speech.applyTo(state.preferences), state.work.title)
+                            if (speechStatus == SpeechStatus.PLAYING) {
+                                viewModel.setListeningMode(
+                                    ReaderSpeechPreferences.clampRate(speech.rate).toDouble()
                                 )
                             }
-                        )
-                    }
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Toggle bookmark") },
-                        onClick = {
-                            showOverflow = false
-                            onBookmarkPosition()
-                        }
-                    )
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Highlight selection") },
-                        onClick = {
-                            showOverflow = false
-                            onHighlightSelection()
-                        }
-                    )
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Add note to selection") },
-                        onClick = {
-                            showOverflow = false
-                            onNoteSelection()
-                        }
-                    )
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(if (finished) "Finished" else "Mark finished") },
-                        enabled = !finished,
-                        onClick = {
-                            showOverflow = false
-                            onMarkFinished()
-                        }
-                    )
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (isOrientationLocked) "Unlock rotation" else "Lock rotation"
-                            )
-                        },
-                        onClick = {
-                            showOverflow = false
-                            isOrientationLocked = !isOrientationLocked
-                            val activity = context as? android.app.Activity
-                            // Lock to whatever is on screen *now*, matching iOS
-                            // ReaderOrientationLock.lock(to:), which reads the
-                            // scene's current interfaceOrientation. Forcing portrait
-                            // instead yanked a landscape reader upright the moment
-                            // the user asked to hold it still.
-                            activity?.requestedOrientation = if (isOrientationLocked) {
-                                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
-                            } else {
-                                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                            }
+                            settingsSheet = null
                         }
                     )
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun ReaderBottomProgress(
-    label: String,
-    progress: Float,
-    onSeek: (Float) -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 3.dp,
-        shadowElevation = 2.dp
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Slider(
-                value = progress,
-                onValueChange = onSeek,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun ReaderTocSheet(
-    entries: List<ReaderTocEntry>,
-    bookmarks: List<ReadingAnnotation>,
-    highlights: List<ReadingAnnotation>,
-    onSelectEntry: (ReaderTocEntry) -> Unit,
-    onSelectAnnotation: (ReadingAnnotation) -> Unit,
-    onDeleteAnnotation: (ReadingAnnotation) -> Unit = {}
-) {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Contents", "Bookmarks", "Highlights")
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(bottom = 16.dp)
-    ) {
-        androidx.compose.material3.TabRow(selectedTabIndex = selectedTab) {
-            tabs.forEachIndexed { index, title ->
-                androidx.compose.material3.Tab(
-                    selected = selectedTab == index,
-                    onClick = { selectedTab = index },
-                    text = { Text(title) }
-                )
-            }
-        }
-
-        when (selectedTab) {
-            0 -> {
-                if (entries.isEmpty()) {
-                    Text(
-                        text = "No chapters available.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
-                    )
-                } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 8.dp)) {
-                        items(entries, key = { "${it.depth}:${it.href}:${it.title}" }) { entry ->
-                            Text(
-                                text = entry.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onSelectEntry(entry) }
-                                    .padding(
-                                        start = (24 + entry.depth * 16).dp,
-                                        end = 24.dp,
-                                        top = 12.dp,
-                                        bottom = 12.dp
-                                    )
-                            )
-                        }
-                    }
-                }
-            }
-            1 -> AnnotationList(
-                emptyMessage = "No bookmarks.",
-                items = bookmarks,
-                onSelect = onSelectAnnotation,
-                onDelete = onDeleteAnnotation
-            )
-            2 -> AnnotationList(
-                emptyMessage = "No highlights.",
-                items = highlights,
-                onSelect = onSelectAnnotation,
-                onDelete = onDeleteAnnotation
-            )
-        }
-    }
-}
-
-@Composable
-private fun AnnotationList(
-    emptyMessage: String,
-    items: List<ReadingAnnotation>,
-    onSelect: (ReadingAnnotation) -> Unit,
-    onDelete: (ReadingAnnotation) -> Unit
-) {
-    if (items.isEmpty()) {
-        Text(
-            text = emptyMessage,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
-        )
-    } else {
-        LazyColumn(contentPadding = PaddingValues(bottom = 8.dp)) {
-            items(items, key = { it.id }) { annotation ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelect(annotation) }
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+            if (settingsSheet == ReaderSettingsSheet.Display) {
+                val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                // The sheet takes the reader's theme, as iOS's does, not the app's.
+                ModalBottomSheet(
+                    onDismissRequest = { settingsSheet = null },
+                    sheetState = sheetState,
+                    containerColor = tokens.background
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        val title = annotation.chapterTitle.ifBlank {
-                            annotation.selectedText.ifBlank { "Annotation" }
-                        }
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                    SheetSystemBars(tokens)
+                    CompositionLocalProvider(
+                        LocalKudosTokens provides tokens,
+                        LocalSubjectPalette provides tokens.scopePalette,
+                        LocalContentColor provides tokens.primaryInk
+                    ) {
+                        ReaderDisplaySheet(
+                            preferences = state.preferences,
+                            settingsRepository = settingsRepository ?: viewModel.readerSettingsRepository,
+                            customFontRepository = customFontRepository,
+                            keepScreenAwake = keepScreenAwake,
+                            onDone = { settingsSheet = null },
+                            onFontSizeChange = viewModel::setFontSizePercent,
+                            onThemeChange = viewModel::setColorTheme,
+                            onScrollModeChange = viewModel::setScrollMode,
+                            onTwoPageChange = viewModel::setTwoPage,
+                            onKeepScreenAwakeChange = viewModel::setKeepScreenAwake,
+                            onFontFamilyChange = viewModel::setFontFamily
                         )
-                        if (annotation.note.isNotBlank()) {
-                            Text(
-                                text = annotation.note,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    TextButton(onClick = { onDelete(annotation) }) {
-                        Text("Delete")
                     }
                 }
             }
@@ -1064,275 +1106,172 @@ private fun AnnotationList(
     }
 }
 
+/**
+ * iOS `ReaderOptionsForm`, titled "Display & Themes": Appearance, Text Size, Reading, Read Aloud,
+ * Font, in that order. Every control writes through the reader's view model to the same settings
+ * the Settings pages write, and the open book follows at once.
+ */
 @Composable
-private fun ReaderDisplaySheet(
+internal fun ReaderDisplaySheet(
     preferences: ReaderPreferences,
-    availableVoices: List<io.github.cidy02.kudos.reader.speech.TTSVoice> = emptyList(),
+    settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository,
+    customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository? = null,
+    keepScreenAwake: Boolean,
+    onDone: () -> Unit = {},
     onFontSizeChange: (Int) -> Unit,
     onThemeChange: (ReaderColorTheme) -> Unit,
     onScrollModeChange: (Boolean) -> Unit = {},
     onTwoPageChange: (Boolean) -> Unit = {},
-    onBoldChange: (Boolean) -> Unit = {},
-    onLetterSpacingChange: (Double) -> Unit = {},
-    onWordSpacingChange: (Double) -> Unit = {},
-    onSpeechRateChange: (Float) -> Unit = {},
-    onSpeechPitchChange: (Float) -> Unit = {},
-    onSpeechVoiceChange: (String?) -> Unit = {},
-    onFontFamilyChange: (String?) -> Unit = {}
+    onKeepScreenAwakeChange: (Boolean) -> Unit = {},
+    onFontFamilyChange: (String?) -> Unit = {},
+    listeningContent: @Composable (@Composable (@Composable () -> Unit) -> Unit) -> Unit = { frame ->
+        io.github.cidy02.kudos.settings.SettingsListeningContent(settingsRepository, frame)
+    }
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Text(text = "Display", style = MaterialTheme.typography.titleLarge)
-
-        Text(
-            text = "Text size · ${preferences.fontSizePercent}%",
-            style = MaterialTheme.typography.titleSmall
-        )
-        Slider(
-            value = preferences.fontSizePercent.toFloat(),
-            onValueChange = { onFontSizeChange(it.toInt()) },
-            valueRange = ReaderSettingsMapper.MIN_FONT_PERCENT.toFloat()..
-                ReaderSettingsMapper.MAX_FONT_PERCENT.toFloat(),
-            steps = 19
-        )
-
-        Text(text = "Theme", style = MaterialTheme.typography.titleSmall)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            ReaderColorTheme.entries.forEach { theme ->
-                FilterChip(
-                    selected = preferences.theme == theme,
-                    onClick = { onThemeChange(theme) },
-                    label = { Text(theme.name) }
-                )
-            }
-        }
-
-        Text(text = "Reading mode", style = MaterialTheme.typography.titleSmall)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    var showCustomizeTheme by remember { mutableStateOf(false) }
+    if (showCustomizeTheme) {
+        CustomizeThemeSheet(settingsRepository, customFontRepository, onDismiss = { showCustomizeTheme = false })
+    }
+    val tokens = LocalKudosTokens.current
+    val controlInk = tokens.accentInk
+    val twoPage = !preferences.scroll && preferences.columnCount >= 2
+    // iOS offers the two-page spread on iPad and Mac, never on a phone. It also shows here while
+    // it is on, so a phone that has it on can turn it off.
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val currentFontId = preferences.fontFamily ?: "system"
+    CompositionLocalProvider(LocalSettingsFormGround provides (tokens.theme != ReaderTheme.Light)) {
+    listeningContent { speechContent ->
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
-            FilterChip(
-                selected = preferences.scroll,
-                onClick = { onScrollModeChange(true) },
-                label = { Text("Scroll") }
-            )
-            FilterChip(
-                selected = !preferences.scroll,
-                onClick = { onScrollModeChange(false) },
-                label = { Text("Paged") }
-            )
-            FilterChip(
-                selected = !preferences.scroll && preferences.columnCount >= 2,
-                onClick = { onTwoPageChange(true) },
-                label = { Text("Two-page") }
-            )
-        }
-
-        ReaderFontSection(
-            currentFontId = preferences.fontFamily,
-            onFontFamilyChange = onFontFamilyChange
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Bold text", style = MaterialTheme.typography.titleSmall)
-            Switch(checked = preferences.bold, onCheckedChange = onBoldChange)
-        }
-
-        Text(
-            text = "Letter spacing · ${"%.2f".format(preferences.letterSpacingEm)} em",
-            style = MaterialTheme.typography.titleSmall
-        )
-        Slider(
-            value = preferences.letterSpacingEm.toFloat(),
-            onValueChange = { onLetterSpacingChange(it.toDouble()) },
-            valueRange = 0f..0.5f
-        )
-
-        Text(
-            text = "Word spacing · ${"%.2f".format(preferences.wordSpacingEm)} em",
-            style = MaterialTheme.typography.titleSmall
-        )
-        Slider(
-            value = preferences.wordSpacingEm.toFloat(),
-            onValueChange = { onWordSpacingChange(it.toDouble()) },
-            valueRange = 0f..1f
-        )
-
-        Text(text = "Read aloud", style = MaterialTheme.typography.titleMedium)
-        if (availableVoices.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = SubjectMetrics.accountGutter),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                availableVoices.forEach { voice ->
-                    FilterChip(
-                        selected = preferences.speechVoiceIdentifier == voice.id,
-                        onClick = { onSpeechVoiceChange(voice.id) },
-                        label = { Text(voice.name) }
+                Text(
+                    text = "Display & Themes",
+                    color = tokens.primaryInk,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                ToolbarCircleButton(onClick = onDone, accessibilityName = "Done") {
+                    // Use the actual reader tint, including Sepia's fixed warm brown.
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = controlInk)
+                }
+            }
+
+            SettingsGroupLabel("Appearance", Modifier.padding(top = 14.dp))
+            SettingsPanel {
+                CompositionLocalProvider(LocalSettingsFormGround provides true) {
+                    SubjectSegmentedControl(
+                        options = ReaderColorTheme.entries,
+                        selected = preferences.theme,
+                        onSelect = onThemeChange,
+                        title = { if (it == ReaderColorTheme.Oled) "OLED" else it.name },
+                        contentDescription = "Theme",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                     )
                 }
+                SubjectRowSeparator()
+                SettingsActionRow(
+                    label = "Customize Theme…",
+                    tint = controlInk,
+                    icon = Icons.Outlined.Tune,
+                    onClick = { showCustomizeTheme = true }
+                )
             }
-        }
-        Text(
-            text = "Speed · ${"%.1f".format(preferences.speechRate)}×",
-            style = MaterialTheme.typography.titleSmall
-        )
-        Slider(
-            value = preferences.speechRate,
-            onValueChange = onSpeechRateChange,
-            valueRange = 0.5f..2.0f
-        )
-        Text(
-            text = "Pitch · ${"%.1f".format(preferences.speechPitch)}",
-            style = MaterialTheme.typography.titleSmall
-        )
-        Slider(
-            value = preferences.speechPitch,
-            onValueChange = onSpeechPitchChange,
-            valueRange = 0.5f..2.0f
-        )
 
-        Spacer(modifier = Modifier.height(16.dp))
-    }
-}
+            SettingsGroupLabel("Text Size", Modifier.padding(top = 22.dp))
+            SettingsPanel {
+                TextSizeSlider(
+                    value = preferences.fontSizePercent.toFloat(),
+                    valueRange = ReaderSettingsMapper.MIN_FONT_PERCENT.toFloat()..
+                        ReaderSettingsMapper.MAX_FONT_PERCENT.toFloat(),
+                    steps = 19,
+                    unit = "%",
+                    onValueChange = { onFontSizeChange(it.toInt()) },
+                    onValueChangeFinished = { onFontSizeChange(it.toInt()) }
+                )
+            }
 
-@Composable
-private fun ReaderSearchSheet(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    loading: Boolean,
-    hits: List<ReaderSearchHit>,
-    onSearch: () -> Unit,
-    onSelectHit: (ReaderSearchHit) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Find in work", style = MaterialTheme.typography.titleLarge)
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("Search") },
-            trailingIcon = {
-                TextButton(onClick = onSearch, enabled = query.isNotBlank() && !loading) {
-                    Text(if (loading) "…" else "Search")
+            SettingsSection(
+                label = "Reading",
+                footnote = if (wide) {
+                    "On a wide screen, Paged mode can show two pages side by side."
+                } else {
+                    "Choose whether you turn pages or scroll while reading."
                 }
-            }
-        )
-        if (loading) {
-            Text("Searching…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (hits.isEmpty() && query.isNotBlank()) {
-            Text("No matches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            LazyColumn(
-                modifier = Modifier.height(360.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(hits, key = { "${it.locator.href}-${it.snippet.hashCode()}" }) { hit ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectHit(hit) }
-                            .padding(vertical = 10.dp)
-                    ) {
-                        if (hit.chapterTitle.isNotBlank()) {
-                            Text(
-                                hit.chapterTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                SubjectFormRow(
+                    "Layout",
+                    leadingIcon = Icons.AutoMirrored.Outlined.MenuBook,
+                    modifier = Modifier.clearAndSetSemantics {}
+                )
+                CompositionLocalProvider(LocalSettingsFormGround provides true) {
+                    SubjectSegmentedControl(
+                        options = listOf(true, false),
+                        selected = preferences.scroll,
+                        onSelect = onScrollModeChange,
+                        title = { scroll -> if (scroll) "Scrolled" else "Paged" },
+                        contentDescription = "Layout",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                    )
+                }
+                if (wide || twoPage) {
+                    SubjectRowSeparator()
+                    SubjectFormRow(
+                        "Two-page spread",
+                        leadingIcon = Icons.Outlined.ViewColumn,
+                        trailing = {
+                            SubjectToggle(
+                                checked = twoPage,
+                                onCheckedChange = onTwoPageChange,
+                                enabled = !preferences.scroll, contentDescription = "Two-page spread"
                             )
                         }
-                        Text(hit.snippet, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class AnnotateDialogState(
-    val locatorJson: String,
-    val selectedText: String,
-    val progression: Double,
-    val spineIndex: Int,
-    val asNote: Boolean
-)
-
-@Composable
-private fun AnnotateDialog(
-    state: AnnotateDialogState,
-    onDismiss: () -> Unit,
-    onConfirm: (color: String, note: String) -> Unit
-) {
-    var color by remember { mutableStateOf("yellow") }
-    var note by remember { mutableStateOf("") }
-    val colors = listOf("yellow", "green", "pink", "purple", "blue")
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (state.asNote) "Add note" else "Highlight") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.selectedText.isNotBlank()) {
-                    Text(
-                        state.selectedText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text("Color", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    colors.forEach { c ->
-                        FilterChip(
-                            selected = color == c,
-                            onClick = { color = c },
-                            label = { Text(c.replaceFirstChar { it.uppercase() }) }
+                SubjectRowSeparator()
+                SubjectFormRow(
+                    "Keep screen awake",
+                    leadingIcon = Icons.Outlined.LightMode,
+                    trailing = { SubjectToggle(checked = keepScreenAwake, onCheckedChange = onKeepScreenAwakeChange, contentDescription = "Keep screen awake") }
+                )
+            }
+
+            speechContent()
+
+            if (customFontRepository != null) {
+                io.github.cidy02.kudos.settings.ReaderFontSection(currentFontId, customFontRepository) { id ->
+                    onFontFamilyChange(if (id == "system") null else id)
+                }
+            } else {
+                SettingsGroupLabel("Font", Modifier.padding(top = 22.dp))
+                SettingsPanel {
+                    ReaderFontCatalog.builtIns.forEachIndexed { index, option ->
+                        if (index > 0) SubjectRowSeparator()
+                        SubjectFormRow(
+                            label = option.name,
+                            onClick = { onFontFamilyChange(if (option.id == "system") null else option.id) },
+                            trailing = {
+                                if (currentFontId == option.id) {
+                                    Icon(Icons.Filled.Check, contentDescription = "Selected", tint = tokens.accentInk)
+                                }
+                            }
                         )
                     }
                 }
-                if (state.asNote) {
-                    OutlinedTextField(
-                        value = note,
-                        onValueChange = { note = it },
-                        label = { Text("Note") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2
-                    )
-                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(color, note) }) {
-                Text(if (state.asNote) "Save note" else "Highlight")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
+    }
 }
 
 @Composable
@@ -1342,6 +1281,7 @@ private fun ReaderErrorView(
     onRetry: () -> Unit,
     onRemoveOfflineCopy: (() -> Unit)?
 ) {
+    val tokens = LocalKudosTokens.current
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.padding(24.dp),
@@ -1359,7 +1299,13 @@ private fun ReaderErrorView(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onBack) { Text("Back") }
-                Button(onClick = onRetry) { Text("Retry") }
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tokens.accent,
+                        contentColor = SubjectPalette.label(tokens.accent)
+                    )
+                ) { Text("Retry") }
             }
             if (onRemoveOfflineCopy != null) {
                 TextButton(onClick = onRemoveOfflineCopy) { Text("Remove offline copy") }
@@ -1368,86 +1314,28 @@ private fun ReaderErrorView(
     }
 }
 
+internal fun readerChromeTokens(
+    theme: ReaderColorTheme,
+    settings: io.github.cidy02.kudos.core.model.KudosSettings,
+    fallbackAccent: androidx.compose.ui.graphics.Color = ActiveAppAccent.value
+): KudosTokens {
+    val page = theme.pageColors(settings.reader.readerCustomPaperHex)
+    val readerTheme = if (page.isCustom) {
+        if (page.background.luminance() > 0.179f) ReaderTheme.Light else ReaderTheme.Dark
+    } else when (theme) {
+        ReaderColorTheme.Light -> ReaderTheme.Light
+        ReaderColorTheme.Sepia -> ReaderTheme.Sepia
+        ReaderColorTheme.Dark -> ReaderTheme.Dark
+        ReaderColorTheme.Oled -> ReaderTheme.Oled
+    }
+    val userAccent = settings.app.chosenAccentColorHex?.let(::parseAccentColor) ?: fallbackAccent
+    return KudosTokens.of(readerTheme, userAccent)
+}
+
 private fun openExternal(context: Context, url: String) {
     runCatching {
         context.startActivity(
             Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
-    }
-}
-
-@Composable
-private fun ReaderTtsControls(
-    status: SpeechStatus,
-    downloadProgress: Float?,
-    onPlay: () -> Unit,
-    onPause: () -> Unit,
-    onStop: () -> Unit,
-    onSkipNext: () -> Unit = {},
-    onSkipPrevious: () -> Unit = {},
-    onDownloadStart: () -> Unit = {}
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 3.dp,
-        shadowElevation = 2.dp
-    ) {
-        if (status == SpeechStatus.MODEL_NOT_DOWNLOADED) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "High-quality voice model needed (~45MB)",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                if (downloadProgress != null) {
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { downloadProgress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("${(downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Button(onClick = onDownloadStart) {
-                        Text("Download Model")
-                    }
-                }
-                TextButton(onClick = onStop) {
-                    Text("Close")
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onSkipPrevious) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous paragraph")
-                }
-                if (status == SpeechStatus.PLAYING) {
-                    IconButton(onClick = onPause) {
-                        Icon(Icons.Filled.Pause, contentDescription = "Pause TTS")
-                    }
-                } else {
-                    IconButton(onClick = onPlay) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Play TTS")
-                    }
-                }
-                IconButton(onClick = onStop) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Stop TTS")
-                }
-                IconButton(onClick = onSkipNext) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Next paragraph")
-                }
-            }
-        }
     }
 }

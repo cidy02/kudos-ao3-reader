@@ -32,6 +32,46 @@ class ReaderLinkHandlerTest {
     }
 
     @Test
+    fun ao3TagNamesAreReadAsAo3WritesThem() {
+        assertEquals(
+            ReaderLinkDestination.TagSearch("Harry Potter/Ginny Weasley & Friends"),
+            handler.classify("https://archiveofourown.org/tags/Harry%20Potter*s*Ginny%20Weasley%20*a*%20Friends/works")
+        )
+        assertEquals(ReaderLinkDestination.TagSearch("C++"), handler.classify("https://archiveofourown.org/tags/C++/works"))
+    }
+
+    @Test
+    fun ao3UserAndPseudLinksOpenTheAuthor() {
+        assertEquals(ReaderLinkDestination.Author("avery"), handler.classify("https://archiveofourown.org/users/avery"))
+        assertEquals(
+            ReaderLinkDestination.Author("avery"),
+            handler.classify("https://archiveofourown.org/users/avery/pseuds/Avery%20Writes/works")
+        )
+    }
+
+    @Test
+    fun onlyThePathNamesThePage() {
+        // A query or fragment named another page, or became part of the tag (A49 F5).
+        assertEquals(ReaderLinkDestination.AO3Page("https://archiveofourown.org/tags/Fluff/works?next=/works/123"),
+            handler.classify("https://archiveofourown.org/tags/Fluff?next=/works/123"))
+        assertEquals(ReaderLinkDestination.TagSearch("Fluff"), handler.classify("https://archiveofourown.org/tags/Fluff#top"))
+        assertEquals(ReaderLinkDestination.WorkDetail(123L),
+            handler.classify("https://archiveofourown.org/collections/winter/works/123"))
+    }
+
+    // iOS TagWorksRequestTests: preserve another sublisting, query, raw AO3 escapes and trailing slash.
+    @Test fun tagQueriesAndOtherListingsKeepTheirExactDestination() {
+        val bookmarks = "https://archiveofourown.org/tags/Fluff/bookmarks?page=2"
+        assertEquals(ReaderLinkDestination.AO3Page(bookmarks), handler.classify(bookmarks))
+        assertEquals(ReaderLinkDestination.AO3Page("https://archiveofourown.org/tags/Naruto%20*a*%20Manga/works?page=2"),
+            handler.classify("https://archiveofourown.org/tags/Naruto%20*a*%20Manga/?page=2"))
+        val works = "https://archiveofourown.org/tags/Fluff/works?page=2"
+        assertEquals(ReaderLinkDestination.AO3Page(works), handler.classify(works))
+        val privatePage = "https://archiveofourown.org/users/Alice/readings"
+        assertEquals(ReaderLinkDestination.AO3Page(privatePage), handler.classify(privatePage))
+    }
+
+    @Test
     fun externalUrlBecomesExternal() {
         val result = handler.classify("https://example.com/page")
         assertTrue(result is ReaderLinkDestination.External)

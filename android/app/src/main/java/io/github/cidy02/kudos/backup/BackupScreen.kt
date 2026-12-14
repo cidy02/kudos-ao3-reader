@@ -1,33 +1,32 @@
 package io.github.cidy02.kudos.backup
 
+import io.github.cidy02.kudos.ui.subject.LocalSettingsFormGround
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.cidy02.kudos.app.DebugShotEffect
 import android.net.Uri
-import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,12 +36,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.data.local.KudosDatabase
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
-import io.github.cidy02.kudos.ui.components.KudosScreenHeader
-import io.github.cidy02.kudos.ui.components.MetadataChipRow
+import io.github.cidy02.kudos.settings.SettingsActionRow
+import io.github.cidy02.kudos.settings.SettingsFootnote
+import io.github.cidy02.kudos.settings.SettingsPage
+import io.github.cidy02.kudos.settings.SettingsPanel
+import io.github.cidy02.kudos.settings.SettingsSection
+import io.github.cidy02.kudos.ui.components.DestructiveConfirmation
+import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.SubjectFormRow
+import io.github.cidy02.kudos.ui.subject.SubjectMetrics
+import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
+import io.github.cidy02.kudos.ui.subject.SubjectToggle
 import io.github.cidy02.kudos.works.WorkRepository
-import java.io.File
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -54,7 +63,10 @@ fun BackupScreen(
     repository: BackupRepository,
     settingsRepository: SettingsRepository,
     database: KudosDatabase,
-    workRepository: WorkRepository
+    workRepository: WorkRepository,
+    incomingUri: Uri? = null,
+    importOnly: Boolean = false,
+    onIncomingHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -62,6 +74,15 @@ fun BackupScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<PendingBackupImport?>(null) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+    DebugShotEffect("backup") {
+        val bytes = withContext(Dispatchers.IO) {
+            context.assets.open("fixtures/android-export.kudosbackup").use { it.readBytes() }
+        }
+        val pack = withContext(Dispatchers.IO) { BackupImporter.importV2Zip(bytes) }
+        pendingImport = PendingBackupImport(bytes, repository.previewImport(pack), pack.manifest,
+            settingsRepository.settings.first().sync.isEnabled)
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
@@ -71,16 +92,15 @@ fun BackupScreen(
             busy = true
             statusMessage = null
             try {
-                val bytes = repository.exportV2ZipBytes()
+                val result = repository.exportV2Zip()
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(bytes)
+                        out.write(result.bytes)
                         out.flush()
                     } ?: error("Could not open the chosen location for writing.")
                 }
                 statusIsError = false
-                statusMessage =
-                    "Exported ${bytes.size / 1024} KB as a v${BackupVersion.CURRENT} .kudosbackup ZIP."
+                statusMessage = result.toUserMessage()
             } catch (error: Exception) {
                 statusIsError = true
                 statusMessage = userFacingError("Export failed", error)
@@ -90,26 +110,23 @@ fun BackupScreen(
         }
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun prepareImport(uri: Uri) {
         scope.launch {
             busy = true
             statusMessage = null
             try {
-                val bytes = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: error("Could not read the selected file.")
-                }
+                val bytes = io.github.cidy02.kudos.works.readPickedDocument(context, uri)
                 val pack = withContext(Dispatchers.IO) { BackupImporter.importV2Zip(bytes) }
                 val preview = repository.previewImport(pack)
                 val syncEnabled = settingsRepository.settings.first().sync.isEnabled
                 pendingImport = PendingBackupImport(
                     bytes = bytes,
                     preview = preview,
+                    manifest = pack.manifest,
                     syncEnabled = syncEnabled
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 statusIsError = true
                 statusMessage = userFacingError("Import failed", error)
@@ -117,6 +134,17 @@ fun BackupScreen(
                 busy = false
             }
         }
+    }
+
+    // 3fy: the picker opens on Replace's undo copies (OpenBackupDocument); 3ga: Import hands a
+    // picked .kudosbackup to the same preparation.
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = OpenBackupDocument()
+    ) { uri: Uri? ->
+        if (uri != null) prepareImport(uri)
+    }
+    LaunchedEffect(incomingUri) {
+        incomingUri?.let(::prepareImport)
     }
 
     fun clearPendingImport() {
@@ -130,16 +158,17 @@ fun BackupScreen(
         scope.launch {
             busy = true
             statusMessage = null
+            var safetyName: String? = null
             try {
-                var safetyName: String? = null
                 if (mode == BackupImportMode.REPLACE_LIBRARY) {
-                    val docs = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
-                        ?: File(context.filesDir, "Documents").also { it.mkdirs() }
-                    docs.mkdirs()
-                    val file = File(docs, repository.suggestedSafetyBackupFileName())
                     val safetyBytes = repository.exportV2ZipBytes()
-                    withContext(Dispatchers.IO) { file.writeBytes(safetyBytes) }
-                    safetyName = file.name
+                    safetyName = withContext(Dispatchers.IO) {
+                        SafetyCopies.write(
+                            SafetyCopies.directory(context),
+                            safetyBytes,
+                            Instant.now()
+                        )
+                    }
                     if (pauseSync && pending.syncEnabled) {
                         settingsRepository.updateSyncIsEnabled(false)
                     }
@@ -159,123 +188,91 @@ fun BackupScreen(
                 }
             } catch (error: Exception) {
                 statusIsError = true
-                statusMessage = userFacingError("Import failed", error)
+                // iOS's "Could not save an undo copy". Android never offers iOS's second-attempt
+                // "I understand the risks" override: no copy, no Replace (DECISIONS 2026-10-16).
+                statusMessage = if (mode == BackupImportMode.REPLACE_LIBRARY && safetyName == null) {
+                    userFacingError("Could not save an undo copy", error) +
+                        ". Your library was not replaced. Free some space and try again."
+                } else userFacingError("Import failed", error) + (safetyName?.let {
+                    if (error is BackupError.ReplaceNotUndone) {
+                        " Not every file could be put back. Your library as it was is saved as $it: " +
+                            "import that file with Replace to go back."
+                    } else {
+                        " Your library was not replaced. The safety copy is $it."
+                    }
+                } ?: "")
             } finally {
                 busy = false
             }
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    val tokens = LocalKudosTokens.current
+    if (!importOnly) SettingsPage(title = "Backup") {
         item {
-            // TopAppBar already says "Backup"; keep privacy/compatibility guidance only.
-            KudosScreenHeader(
-                subtitle = "Portable Kudos backups keep Library data, EPUB files, fonts, and settings separate from AO3 session data."
-            )
-        }
-        item {
-            BackupInfoCard(
-                title = "Compatibility",
-                rows = listOf(
-                    "Export writes ZIP packages at manifest v${BackupVersion.CURRENT} (Apple-compatible).",
-                    "Import accepts Apple/Android .kudosbackup ZIP versions ${BackupVersion.APPLE_V1}–${BackupVersion.CURRENT}.",
-                    "Merge adds works that are not already here. Replace Library makes this device match the file.",
-                    "Unsigned deletion claims in a backup or sync folder are ignored. Signed tombstones apply only from devices you already trust."
-                )
-            )
-        }
-        item {
-            BackupInfoCard(
-                title = "Privacy",
-                rows = listOf(
-                    "AO3 passwords are never stored.",
-                    "AO3 cookies, CSRF tokens, and session files are excluded from backups.",
-                    "Backup import treats ZIP paths and filenames as untrusted input."
-                )
-            )
-        }
-        item {
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                modifier = Modifier.fillMaxWidth()
+            SettingsSection(
+                footnote = "Your backup file includes your Library, Reading Queues, downloaded copies, " +
+                    "User Tags, saved links, custom fonts, imported original files, and app " +
+                    "settings. Importing adds anything you don't have without removing what is " +
+                    "already here. Your AO3 sign-in and password are never included."
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Import and export", style = MaterialTheme.typography.titleMedium)
-                    MetadataChipRow(
-                        labels = listOf(
-                            "v${BackupVersion.CURRENT} ZIP",
-                            "v1–v${BackupVersion.CURRENT} import",
-                            "SAF picker",
-                            "merge or replace",
-                            "session excluded"
-                        ),
-                        prominent = true
-                    )
-                    Text(
-                        text = "Export saves a portable library archive. Import can merge new works " +
-                            "or replace this device's library. Unsigned or untrusted tombstones in the file are not applied.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            enabled = !busy,
-                            onClick = {
-                                importLauncher.launch(
-                                    arrayOf(
-                                        "application/zip",
-                                        "application/octet-stream",
-                                        "*/*"
-                                    )
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Import")
-                        }
-                        Button(
-                            enabled = !busy,
-                            onClick = {
-                                exportLauncher.launch(repository.suggestedExportFileName())
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Export")
-                        }
+                SettingsActionRow(
+                    label = "Export Backup…",
+                    icon = Icons.Outlined.FileUpload,
+                    enabled = !busy,
+                    onClick = {
+                        exportLauncher.launch(repository.suggestedExportFileName())
                     }
-                    if (busy) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator()
-                            Text(
-                                text = "Working…",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SubjectRowSeparator()
+                SettingsActionRow(
+                    label = "Import Backup…",
+                    icon = Icons.Outlined.FileDownload,
+                    enabled = !busy,
+                    onClick = {
+                        importLauncher.launch(
+                            arrayOf(
+                                "application/zip",
+                                "application/octet-stream",
+                                "*/*"
                             )
-                        }
-                    }
-                    statusMessage?.let { message ->
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (statusIsError) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
                         )
                     }
+                )
+                if (busy) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp),
+                        color = tokens.accentInk,
+                        trackColor = tokens.glassFill(0.12)
+                    )
+                    Text(
+                        text = "Working…",
+                        color = tokens.secondaryInk,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                    )
+                }
+                statusMessage?.let { message ->
+                    Text(
+                        text = message,
+                        color = if (statusIsError) MaterialTheme.colorScheme.error else tokens.secondaryInk,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)
+                    )
                 }
             }
+            // Keep Android's existing compatibility and trust-boundary warnings visible.
+            SettingsFootnote(
+                "Export writes ZIP packages at manifest v${BackupVersion.CURRENT} (Apple-compatible).\n" +
+                    "Import accepts Apple/Android .kudosbackup ZIP versions ${BackupVersion.APPLE_V1}–${BackupVersion.CURRENT}.\n" +
+                    "Merge adds works that are not already here. Replace Library makes this device match the file.\n" +
+                    "Unsigned deletion claims in a backup or sync folder are ignored. Signed tombstones apply only from devices you already trust."
+            )
+            SettingsFootnote(
+                "AO3 passwords are never stored.\n" +
+                    "AO3 cookies, CSRF tokens, and session files are excluded from backups.\n" +
+                    "Backup import treats ZIP paths and filenames as untrusted input."
+            )
         }
         item {
             PairingCard(
@@ -284,26 +281,70 @@ fun BackupScreen(
                 workRepository = workRepository
             )
         }
+        item {
+            Column(Modifier.padding(top = 22.dp)) {
+                SettingsPanel {
+                    SettingsActionRow(
+                        label = "Reset settings to defaults",
+                        onClick = { showResetConfirm = true }
+                    )
+                }
+            }
+        }
     }
+
+    DestructiveConfirmation(
+        show = showResetConfirm,
+        title = "Reset settings to defaults?",
+        text = "This clears reader, theme, privacy, and other app preferences back to their defaults. Your Library, downloads, and AO3 session are not affected.",
+        confirmText = "Reset",
+        confirmBeforeDelete = true,
+        onConfirm = {
+            showResetConfirm = false
+            scope.launch { settingsRepository.resetToDefaults() }
+        },
+        onDismissRequest = { showResetConfirm = false }
+    )
 
     pendingImport?.let { pending ->
         ImportBackupDialog(
             pending = pending,
-            onDismiss = { clearPendingImport() },
+            onDismiss = {
+                clearPendingImport()
+                if (importOnly) onIncomingHandled()
+            },
             onMerge = { runImport(BackupImportMode.MERGE, pauseSync = false) },
             onReplace = { pauseSync ->
                 runImport(BackupImportMode.REPLACE_LIBRARY, pauseSync = pauseSync)
             }
         )
     }
+    if (importOnly && busy) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Import Backup") },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+            confirmButton = {}
+        )
+    }
+    if (importOnly && !busy && statusMessage != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = onIncomingHandled,
+            title = { Text("Import Backup") },
+            text = { Text(statusMessage!!) },
+            confirmButton = { TextButton(onClick = onIncomingHandled) { Text("OK") } }
+        )
+    }
 }
 
-private data class PendingBackupImport(
+internal data class PendingBackupImport(
     val bytes: ByteArray,
     val preview: BackupImportPreview,
+    val manifest: KudosBackupManifest,
     val syncEnabled: Boolean
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ImportBackupDialog(
     pending: PendingBackupImport,
@@ -312,25 +353,37 @@ private fun ImportBackupDialog(
     onReplace: (pauseSync: Boolean) -> Unit
 ) {
     val preview = pending.preview
-    if (preview.isLibraryEmpty) {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Restore from Backup") },
-            text = {
-                Text(
-                    "This library is empty. Restore ${preview.fileWorkCount} work(s) from the selected backup."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onMerge) { Text("Restore from Backup") }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        )
-    } else {
-        ReplaceOrMergeDialog(
+    val tokens = LocalKudosTokens.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var reviewingReplace by remember { mutableStateOf(false) }
+    var acknowledgeRemoval by remember { mutableStateOf(false) }
+    var pauseSync by remember { mutableStateOf(true) }
+    var replaceArmed by remember { mutableStateOf(false) }
+    // Each review/re-check gets its own full delay; leaving review cancels the wait.
+    LaunchedEffect(reviewingReplace, acknowledgeRemoval, preview.willRemove) {
+        replaceArmed = false
+        if (reviewingReplace && acknowledgeRemoval) {
+            delay(1_500)
+            replaceArmed = true
+        }
+    }
+    val replaceEnabled = replaceArmed && acknowledgeRemoval
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = tokens.background,
+        contentColor = tokens.primaryInk
+    ) {
+        ImportBackupChoices(
             pending = pending,
+            reviewingReplace = reviewingReplace,
+            acknowledgeRemoval = acknowledgeRemoval,
+            pauseSync = pauseSync,
+            replaceEnabled = replaceEnabled,
+            onReviewingReplace = { reviewingReplace = it },
+            onAcknowledgeRemoval = { acknowledgeRemoval = it },
+            onPauseSync = { pauseSync = it },
             onDismiss = onDismiss,
             onMerge = onMerge,
             onReplace = onReplace
@@ -339,111 +392,180 @@ private fun ImportBackupDialog(
 }
 
 @Composable
-private fun ReplaceOrMergeDialog(
+internal fun ImportBackupChoices(
     pending: PendingBackupImport,
+    reviewingReplace: Boolean,
+    acknowledgeRemoval: Boolean,
+    pauseSync: Boolean,
+    replaceEnabled: Boolean,
+    onReviewingReplace: (Boolean) -> Unit,
+    onAcknowledgeRemoval: (Boolean) -> Unit,
+    onPauseSync: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onMerge: () -> Unit,
     onReplace: (pauseSync: Boolean) -> Unit
 ) {
     val preview = pending.preview
-    var acknowledgeRemoval by remember { mutableStateOf(false) }
-    var pauseSync by remember { mutableStateOf(true) }
-    var replaceArmed by remember { mutableStateOf(false) }
-    LaunchedEffect(acknowledgeRemoval, preview.willRemove) {
-        replaceArmed = false
-        if (preview.willRemove == 0 || acknowledgeRemoval) {
-            delay(1_500)
-            replaceArmed = true
-        }
-    }
-    val replaceEnabled = replaceArmed && (preview.willRemove == 0 || acknowledgeRemoval)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Import this backup?") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+    val tokens = LocalKudosTokens.current
+    CompositionLocalProvider(LocalSettingsFormGround provides true) {
+    Column(Modifier.fillMaxHeight(0.9f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = SubjectMetrics.accountGutter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Library: ${preview.localWorkCount} works. File: ${preview.fileWorkCount} works. " +
-                        "Will add ${preview.willAdd}. Will remove ${preview.willRemove}. " +
-                        "In both: ${preview.inBoth}."
+                    text = if (reviewingReplace) "Replace Library" else "Import Backup",
+                    color = tokens.primaryInk,
+                    fontSize = 20.sp,
+                    modifier = Modifier.weight(1f)
                 )
-                Text(
-                    "Merge adds works that are not already here. It does not delete local works " +
-                        "or apply unsigned deletion claims from the file."
-                )
-                if (preview.isMuchSmallerThanLibrary) {
-                    Text(
-                        "This backup is much smaller than your library.",
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
+                if (reviewingReplace) {
+                    TextButton(
+                        onClick = {
+                            onReviewingReplace(false)
+                            onAcknowledgeRemoval(false)
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
+                    ) { Text("Back") }
                 }
-                if (preview.willRemove > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = acknowledgeRemoval,
-                            onCheckedChange = { acknowledgeRemoval = it }
-                        )
-                        Text("Remove ${preview.willRemove} works that are not in this backup.")
-                    }
-                }
-                if (pending.syncEnabled) {
-                    Text("Sync will put removed works back. Pause sync for this device?")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = pauseSync,
-                            onCheckedChange = { pauseSync = it }
-                        )
-                        Text("Pause sync (recommended). The sync folder is not wiped.")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onMerge) { Text("Merge") }
                 TextButton(
-                    onClick = { onReplace(pending.syncEnabled && pauseSync) },
-                    enabled = replaceEnabled,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Text("Replace Library")
-                }
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
+                ) { Text("Cancel") }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-private fun BackupInfoCard(
-    title: String,
-    rows: List<String>
-) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
-            rows.forEach { row ->
-                Text(
-                    text = row,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp)
+            ) {
+                SettingsSection(label = "This backup", footnote = null) {
+                    if (reviewingReplace) {
+                        SubjectFormRow("Works in your library", value = "${preview.localWorkCount}")
+                        SubjectRowSeparator()
+                        SubjectFormRow("Works in this backup", value = "${preview.fileWorkCount}")
+                        SubjectRowSeparator()
+                        SubjectFormRow("Will be added", value = "${preview.willAdd}")
+                        SubjectRowSeparator()
+                        SubjectFormRow("Will be removed", value = "${preview.willRemove}")
+                        SubjectRowSeparator()
+                        SubjectFormRow("In both", value = "${preview.inBoth}")
+                    } else {
+                        SubjectFormRow("Library records", value = "${pending.manifest.works.size}")
+                        SubjectRowSeparator()
+                        SubjectFormRow("Saved links", value = "${pending.manifest.bookmarks.size}")
+                        SubjectRowSeparator()
+                        SubjectFormRow("Reading queues", value = "${pending.manifest.readingQueues.orEmpty().size}")
+                        SubjectRowSeparator()
+                        SubjectFormRow("Collections", value = "${pending.manifest.collections.orEmpty().size}")
+                        SubjectRowSeparator()
+                        SubjectFormRow("Custom fonts", value = "${pending.manifest.fonts.size}")
+                    }
+                }
+                if (reviewingReplace) {
+                    // iOS shows this only on the Replace review, and only for a large removal.
+                    if (!preview.isLibraryEmpty && preview.isMuchSmallerThanLibrary) {
+                        Text(
+                            text = "This backup has far fewer works than your current library.",
+                            color = MaterialTheme.colorScheme.tertiary,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(horizontal = SubjectMetrics.accountGutter).padding(top = 16.dp)
+                        )
+                    }
+                    SettingsSection(
+                        footnote = "Replace only changes this device. Removed works go to Recently Deleted and " +
+                            "can return through Merge; saved links, saved searches, reading history, stars, " +
+                            "and fandom visits the backup does not list are deleted completely and " +
+                            "remembered as deleted, so Merge will not bring them back; a kind of data an " +
+                            "older backup leaves out entirely is kept. To restore everything, import the " +
+                            "saved copy and choose Replace."
+                    ) {
+                        // iOS asks for acknowledgement even when the removal count is zero.
+                        SubjectFormRow(
+                            label = "Remove ${preview.willRemove} works that are not in this backup",
+                            trailing = {
+                                SubjectToggle(
+                                    checked = acknowledgeRemoval,
+                                    onCheckedChange = onAcknowledgeRemoval,
+                                    contentDescription = "Remove ${preview.willRemove} works that are not in this backup"
+                                )
+                            }
+                        )
+                        if (pending.syncEnabled) {
+                            SubjectRowSeparator()
+                            SubjectFormRow(
+                                label = "Pause Library Sync on this device",
+                                trailing = {
+                                    SubjectToggle(
+                                        checked = pauseSync,
+                                        onCheckedChange = onPauseSync,
+                                        contentDescription = "Pause Library Sync on this device"
+                                    )
+                                }
+                            )
+                            Text(
+                                text = "If you leave Library Sync on, it will add the removed works back. " +
+                                    "Pause it on this device?",
+                                color = tokens.secondaryInk,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                            )
+                            Text(
+                                text = "Pause sync (recommended). The sync folder is not wiped.",
+                                color = tokens.secondaryInk,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.padding(horizontal = 13.dp).padding(bottom = 8.dp)
+                            )
+                        }
+                        Text(
+                            text = "Kudos saves a copy of your current library before replacing it. " +
+                                "If the copy cannot be saved, your library will not be replaced.",
+                            color = tokens.secondaryInk,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)
+                        )
+                        SubjectRowSeparator()
+                        SettingsActionRow(
+                            label = "Replace Library",
+                            destructive = true,
+                            enabled = replaceEnabled,
+                            onClick = { onReplace(pending.syncEnabled && pauseSync) }
+                        )
+                    }
+                } else {
+                    if (!preview.hasReplaceableRecords) {
+                        SettingsSection(
+                            footnote = "Merge keeps everything already on this device and adds anything you don't " +
+                                "have from the backup. It removes nothing."
+                        ) {
+                            SettingsActionRow(label = "Merge", onClick = onMerge)
+                        }
+                    } else {
+                        SettingsSection(
+                            footnote = "Merge keeps everything already on this device and adds anything you don't " +
+                                "have from the backup. It removes nothing."
+                        ) {
+                            SettingsActionRow(label = "Merge", onClick = onMerge)
+                        }
+                        SettingsSection(
+                            footnote = "Replace makes this device match the backup. Your works, reading positions, " +
+                                "notes, collections, and queues change to match it. Items the backup does not list " +
+                                "are removed, but a kind of data the backup leaves out entirely is kept. You " +
+                                "will confirm before it starts, and Kudos saves a copy of your current library first."
+                        ) {
+                            SettingsActionRow(
+                                label = "Replace Library…",
+                                destructive = true,
+                                onClick = { onReviewingReplace(true) }
+                            )
+                        }
+                    }
+                }
             }
         }
     }

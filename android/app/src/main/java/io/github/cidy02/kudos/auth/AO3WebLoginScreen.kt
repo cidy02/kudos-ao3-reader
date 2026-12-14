@@ -4,13 +4,15 @@ import android.graphics.Bitmap
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -23,21 +25,37 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import io.github.cidy02.kudos.network.ao3.AO3Result
+import io.github.cidy02.kudos.network.ao3.DemoNetwork
+import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun AO3WebLoginScreen(
-    authRepository: AO3AuthRepository,
+    authRepository: AO3AuthRepository?,
     onLoginComplete: () -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    demo: Boolean = false,
+    /** The native login screen draws the prompt above this one: say it once, as iOS does. */
+    hostShowsPrompt: Boolean = false
 ) {
-    var loading by remember { mutableStateOf(true) }
+    val largeType = isAccessibilityFontScale()
+    val tokens = LocalKudosTokens.current
+    val networkAllowed = loginNetworkAllowed(demo, DemoNetwork.isActive)
+    var loading by remember { mutableStateOf(networkAllowed) }
     var message by remember {
         mutableStateOf(DefaultMessage)
     }
@@ -51,25 +69,30 @@ fun AO3WebLoginScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // TopAppBar already says "AO3 Login".
-        Text(
+        // The native host supplies the login title, and its prompt when it shows one.
+        if (!(hostShowsPrompt && message == DefaultMessage)) Text(
             text = message,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            lineHeight = 21.sp,
+            color = tokens.secondaryInk
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onCancel) {
-                Text("Cancel")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCancel,
+                border = BorderStroke(1.dp, tokens.accent),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = tokens.accentInk)) {
+                Text("Cancel", lineHeight = 20.sp)
             }
-            Button(onClick = { webViewRef?.loadUrl(LoginUrl) }) {
-                Text("Reload")
+            Button(onClick = { if (networkAllowed) webViewRef?.loadUrl(LoginUrl) },
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent,
+                    contentColor = SubjectPalette.label(tokens.accent))) {
+                Text("Reload", lineHeight = 20.sp)
             }
-            if (loading) CircularProgressIndicator()
+            if (loading) CircularProgressIndicator(color = tokens.accentInk)
         }
-        AndroidView(
+        if (networkAllowed) AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .then(if (largeType) Modifier.height(600.dp) else Modifier.weight(1f)),
             factory = { context ->
                 WebView(context).apply {
                     webViewRef = this
@@ -103,10 +126,10 @@ fun AO3WebLoginScreen(
                                 val inspection = AO3WebLoginInspection.parseJavascriptResult(raw)
                                 if (inspection.loggedIn && inspection.username != null) {
                                     scope.launch {
-                                        when (authRepository.acceptWebLogin(inspection.username)) {
+                                        when (requireNotNull(authRepository).acceptWebLogin(inspection.username)) {
                                             is AO3Result.Success -> onLoginComplete()
                                             is AO3Result.Failure -> {
-                                                message = "AO3 login was detected, but the session could not be captured."
+                                                message = "AO3 logged in, but its session cookie could not be captured."
                                             }
                                         }
                                     }
@@ -133,7 +156,8 @@ fun AO3WebLoginScreen(
 
 data class AO3WebLoginInspection(
     val loggedIn: Boolean,
-    val username: String?
+    val username: String?,
+    val errorMessage: String? = null
 ) {
     companion object {
         const val Script: String = """
@@ -149,29 +173,34 @@ data class AO3WebLoginInspection(
                   break;
                 }
               }
-              return JSON.stringify({ loggedIn: loggedIn, username: username });
+              var error = document.querySelector('#main .flash.error, #main .error, .flash.error, .flash.alert');
+              return JSON.stringify({ loggedIn: loggedIn, username: username,
+                errorMessage: error ? error.textContent.trim() : null });
             })();
         """
 
         fun parseJavascriptResult(raw: String?): AO3WebLoginInspection {
-            if (raw.isNullOrBlank() || raw == "null") return AO3WebLoginInspection(false, null)
-            val payload = raw.trim()
-                .removeSurrounding("\"")
-                .replace("\\\\\"", "\"")
-                .replace("\\\"", "\"")
-            val loggedIn = Regex(""""loggedIn"\s*:\s*true""").containsMatchIn(payload)
-            val username = Regex(""""username"\s*:\s*"([^"]+)"""")
-                .find(payload)
-                ?.groupValues
-                ?.getOrNull(1)
-                ?.takeIf { it.isNotBlank() && it != "null" }
-            return AO3WebLoginInspection(loggedIn = loggedIn, username = username)
+            val payload = loginJavascriptObject(raw) ?: return AO3WebLoginInspection(false, null)
+            return AO3WebLoginInspection(
+                loggedIn = (payload["loggedIn"] as? JsonPrimitive)?.booleanOrNull == true,
+                username = (payload["username"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+                errorMessage = (payload["errorMessage"] as? JsonPrimitive)?.contentOrNull
+                    ?.trim()?.takeIf { it.isNotEmpty() }
+            )
         }
     }
 }
 
-private const val DefaultMessage = "Log in on AO3's page below. Kudos never sees or stores your password."
+private const val DefaultMessage = "Let's finish logging in on AO3's page below."
 private const val StallMessage = "This is taking a while - try Reload, or check your connection."
 private const val PageLoadTimeoutMs = 25_000L
 private const val LoginUrl = "https://archiveofourown.org/users/login"
 
+/** WebView JSON-encodes the result of a script which itself returns JSON.stringify. */
+internal fun loginJavascriptObject(raw: String?): JsonObject? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching {
+        val value = Json.parseToJsonElement(raw)
+        (if (value is JsonPrimitive && value.isString) Json.parseToJsonElement(value.content) else value) as? JsonObject
+    }.getOrNull()
+}

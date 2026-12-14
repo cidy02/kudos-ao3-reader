@@ -3,6 +3,7 @@ package io.github.cidy02.kudos.network.ao3.writes
 import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3HttpResponse
 import io.github.cidy02.kudos.network.ao3.AO3Result
+import io.github.cidy02.kudos.network.ao3.account.AO3CollectionFields
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -84,7 +85,7 @@ class AO3SubscribeRepositoryTest {
     fun subscribedStatePostsDeleteToUnsubscribePath() = runTest {
         val client = FakeAuthenticatedClient(
             getResults = listOf(success(writeResource("ao3/writes/work_subscribed.html"))),
-            postResults = listOf(success("ok"))
+            postResults = listOf(success("""<div class="flash notice">You have successfully unsubscribed from Tide.</div>"""))
         )
         val repository = AO3WriteRepository(client)
 
@@ -119,7 +120,7 @@ class AO3MarkForLaterRepositoryTest {
     fun markForLaterPostsOnlyTheFreshToken() = runTest {
         val client = FakeAuthenticatedClient(
             getResults = listOf(success(writeResource("ao3/writes/work_with_forms.html"))),
-            postResults = listOf(success("ok"))
+            postResults = listOf(success("""<div class="flash notice">This work was added to your Marked for Later list.</div>"""))
         )
         val repository = AO3WriteRepository(client)
 
@@ -132,6 +133,40 @@ class AO3MarkForLaterRepositoryTest {
 }
 
 class AO3BookmarkRepositoryTest {
+    @Test
+    fun workActionLabelsShareOnePageAndSignedOutDoesNotRead() = runTest {
+        val signedIn = FakeAuthenticatedClient(listOf(success(writeResource("ao3/writes/work_bookmarked.html"))), emptyList())
+        val result = (AO3WriteRepository(signedIn).fetchWorkActionStates(123) as AO3Result.Success).value
+        assertEquals(false, result.first.isSubscribed)
+        assertTrue(result.second.exists)
+        assertEquals(1, signedIn.gets.size)
+        val signedOut = FakeAuthenticatedClient(emptyList(), emptyList(), username = null)
+        assertEquals(AO3Error.AuthenticationRequired,
+            (AO3WriteRepository(signedOut).fetchWorkActionStates(123) as AO3Result.Failure).error)
+        assertTrue(signedOut.gets.isEmpty())
+    }
+
+    @Test
+    fun bookmarkRefusalPreservesExactFieldsAndReturnsAO3ReasonWithoutRetry() = runTest {
+        val notes = "n".repeat(5001)
+        val client = FakeAuthenticatedClient(
+            getResults = listOf(success(writeResource("ao3/writes/work_with_forms.html"))),
+            postResults = listOf(success("<div id='error'><ul><li>Notes must be less than 5000 characters long.</li></ul></div>"))
+        )
+        val input = AO3BookmarkInput(notes, " keep, spaces & 星 ", true, true, "99")
+        val result = AO3WriteRepository(client).createBookmark(123, input)
+        assertEquals("Notes must be less than 5000 characters long.",
+            ((result as AO3Result.Failure).error as AO3Error.Validation).message)
+        assertEquals(1, client.gets.size)
+        assertEquals(1, client.posts.size)
+        val fields = client.posts.single().fields.toMap()
+        assertEquals(notes, fields["bookmark[bookmarker_notes]"])
+        assertEquals(input.tags, fields["bookmark[tag_string]"])
+        assertEquals("1", fields["bookmark[private]"])
+        assertEquals("1", fields["bookmark[rec]"])
+        assertEquals("99", fields["bookmark[pseud_id]"])
+    }
+
     @Test
     fun createBookmarkPostsNativeCreateFieldsWhereFeasible() = runTest {
         val client = FakeAuthenticatedClient(
@@ -211,6 +246,33 @@ class AO3BookmarkRepositoryTest {
     }
 }
 
+/** Audit A4-6 and A4-3: what counts as AO3 saying yes, and what as AO3 saying no. */
+class AO3WriteVerdictTest {
+    private fun later(answer: String) = FakeAuthenticatedClient(
+        getResults = listOf(success(writeResource("ao3/writes/work_with_forms.html"))),
+        postResults = listOf(success(answer))
+    )
+
+    @Test
+    fun aPageWithNoNoticeIsNotAO3ConfirmingMarkForLater() = runTest {
+        val client = later("<html><body><p>The Archive is down for maintenance.</p></body></html>")
+        val result = AO3WriteRepository(client).markForLater(123)
+        assertEquals(AO3CollectionFields.UNCONFIRMED, ((result as AO3Result.Failure).error as AO3Error.Validation).message)
+        assertEquals(1, client.posts.size) // never sent again
+    }
+
+    @Test
+    fun ao3sValidationListIsARefusalWithItsReason() = runTest {
+        val refused = """<div id="main"><div id="error" class="error"><h4>Sorry! We couldn't save this bookmark because:</h4>
+            <ul><li>Notes must be less than 5000 characters long.</li></ul></div>
+            <form><textarea>They finished successfully.</textarea></form></div>"""
+        assertEquals("Notes must be less than 5000 characters long.", AO3WriteFormParser().writeErrorMessage(refused))
+        val result = AO3WriteRepository(later(refused)).markForLater(123)
+        assertEquals("Notes must be less than 5000 characters long.",
+            ((result as AO3Result.Failure).error as AO3Error.Validation).message)
+    }
+}
+
 class AO3WriteValidationErrorTest {
     @Test
     fun missingTokenReturnsTypedValidationErrorWithoutPosting() = runTest {
@@ -236,16 +298,23 @@ internal data class RecordedPost(
 internal class FakeAuthenticatedClient(
     getResults: List<AO3Result<AO3HttpResponse>>,
     postResults: List<AO3Result<AO3HttpResponse>>,
-    private val username: String? = "AO3_Reader"
+    private val username: String? = "AO3_Reader",
+    var currentGeneration: Int = 1
 ) : AO3AuthenticatedClient {
     private val getQueue = ArrayDeque<AO3Result<AO3HttpResponse>>().apply { addAll(getResults) }
     private val postQueue = ArrayDeque<AO3Result<AO3HttpResponse>>().apply { addAll(postResults) }
     val posts = mutableListOf<RecordedPost>()
+    val gets = mutableListOf<String>()
+    var afterGet: (String) -> Unit = {}
 
     override fun username(): String? = username
+    override fun sessionGeneration(): Int = currentGeneration
 
     override suspend fun getAuthenticated(url: String): AO3Result<AO3HttpResponse> {
-        return getQueue.removeFirst()
+        gets += url
+        val result = getQueue.removeFirst()
+        afterGet(url)
+        return result
     }
 
     override suspend fun postAuthenticated(

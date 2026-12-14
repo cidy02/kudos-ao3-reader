@@ -19,7 +19,14 @@ data class BackupSettings(
     val appTheme: String = AppThemeSetting.Light.storageValue,
     val readerTheme: String = ReaderThemeSetting.Light.storageValue,
     val matchAppReaderTheme: Boolean = true,
-    val accentColorHex: String = "#990000"
+    val accentColorHex: String? = null,
+    val workSymbolPlacement: String? = null,
+    val autoPreserveSmallSeriesOnSaveForLater: Boolean = false,
+    val autoPreserveSeriesWorkThreshold: Int = 5,
+    /** Null when absent or malformed: a restore then leaves the local layout (iOS 557b0d18). */
+    val libraryPageArrangement: LibraryPageArrangement? = null,
+    /** Null when absent in older archives: a restore then leaves the local preference untouched. */
+    val useEmbeddedCoverArt: Boolean? = null
 ) {
     fun toSettings(): KudosSettings {
         return KudosSettings(
@@ -41,7 +48,15 @@ data class BackupSettings(
             app = AppSettings(
                 confirmBeforeDelete = confirmBeforeDelete,
                 appTheme = AppThemeSetting.fromStorage(appTheme),
-                accentColorHex = KudosSettings.Defaults.app.accentColorHex
+                accentColorHex = readingAccentColorHex(accentColorHex),
+                storedAccentColorHex = accentColorHex,
+                workSymbolPlacement = WorkSymbolPlacement.fromStorage(workSymbolPlacement),
+                storedWorkSymbolPlacement = workSymbolPlacement,
+                autoPreserveSmallSeriesOnSaveForLater = autoPreserveSmallSeriesOnSaveForLater,
+                autoPreserveSeriesWorkThreshold = autoPreserveSeriesWorkThreshold,
+                libraryPageArrangement = libraryPageArrangement,
+                useEmbeddedCoverArt = useEmbeddedCoverArt ?: true,
+                storedUseEmbeddedCoverArt = useEmbeddedCoverArt
             ),
             privacy = PrivacySettings(
                 hideMatureContent = hideMatureContent,
@@ -72,7 +87,14 @@ data class BackupSettings(
                 appTheme = settings.app.appTheme.storageValue,
                 readerTheme = settings.reader.readerTheme.storageValue,
                 matchAppReaderTheme = settings.reader.matchAppReaderTheme,
-                accentColorHex = KudosSettings.Defaults.app.accentColorHex
+                // Omit when the device has no stored accent, matching KudosBackup.swift.
+                accentColorHex = settings.app.chosenAccentColorHex,
+                workSymbolPlacement = settings.app.backupWorkSymbolPlacement,
+                autoPreserveSmallSeriesOnSaveForLater =
+                    settings.app.autoPreserveSmallSeriesOnSaveForLater,
+                autoPreserveSeriesWorkThreshold = settings.app.autoPreserveSeriesWorkThreshold,
+                libraryPageArrangement = settings.app.libraryPageArrangement,
+                useEmbeddedCoverArt = settings.app.backupUseEmbeddedCoverArt
             )
         }
     }

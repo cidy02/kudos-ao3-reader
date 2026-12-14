@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  * [ReaderPreferences]. Documented fallbacks:
  * - `appTheme = System` resolves to Light (Readium has no "follow system" EPUB theme here).
  * - `readerFontPt` becomes a percentage of an 18pt base.
- * - `readerMargin` becomes a multiplier of a 28pt base, clamped to [0.5, 2.0].
+ * - `readerMargin` becomes a multiplier of a 28pt base, covering the iOS 8–64pt range.
  * - Custom font ids other than system/default are passed through by name and registered
  *   with disk font paths via [CustomFontDeclaration]s for Readium font loading.
  */
@@ -27,19 +27,25 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
     ): ReaderPreferences {
         val scroll = reader.readerMode == ReaderMode.Scroll
         val fontDeclarations = buildFontDeclarations(reader.readerFontId, customFonts, fontPathResolver)
+        val layout = if (reader.readerCustomize) reader else ReaderSettings()
+        val theme = resolveTheme(reader, app)
+        val page = theme.pageColors(reader.readerCustomPaperHex)
         return ReaderPreferences(
-            theme = resolveTheme(reader, app),
+            theme = theme,
+            pageBackgroundColor = page.background.takeIf { page.isCustom },
+            pageTextColor = page.text.takeIf { page.isCustom },
             scroll = scroll,
             columnCount = if (!scroll && reader.readerTwoPage) 2 else 1,
             fontSizePercent = fontSizePercent(reader.readerFontPt),
-            lineHeight = reader.readerLineHeight.coerceIn(MIN_LINE_HEIGHT, MAX_LINE_HEIGHT),
-            letterSpacingEm = reader.readerLetterSpacing.coerceAtLeast(0.0),
-            wordSpacingEm = reader.readerWordSpacing.coerceAtLeast(0.0),
-            pageMarginsFactor = marginsFactor(reader.readerMargin),
-            justify = reader.readerJustify,
+            lineHeight = layout.readerLineHeight.coerceIn(MIN_LINE_HEIGHT, MAX_LINE_HEIGHT),
+            letterSpacingEm = layout.readerLetterSpacing.coerceAtLeast(0.0),
+            wordSpacingEm = layout.readerWordSpacing.coerceAtLeast(0.0),
+            pageMarginsFactor = marginsFactor(layout.readerMargin),
+            justify = layout.readerJustify,
             bold = reader.readerBoldText,
             fontFamily = fontFamily(reader.readerFontId, fontDeclarations),
-            publisherStyles = !reader.readerCustomize,
+            // iOS always applies font, bold, text size and its comfortable layout defaults.
+            publisherStyles = false,
             fontDeclarations = fontDeclarations
         )
     }
@@ -81,7 +87,9 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
         if (fontId.startsWith("custom:")) {
             return fontId.takeIf { id -> fontDeclarations.any { it.fontFamily == id } }
         }
-        return fontId
+        // iOS's built-ins (New York, Georgia, …) are not on Android: each reads as the generic
+        // family it belongs to, which Readium writes into the page's CSS as is.
+        return BUILT_IN_GENERIC_FAMILY[fontId.lowercase()] ?: fontId
     }
 
     private fun buildFontDeclarations(
@@ -89,8 +97,12 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
         customFonts: List<CustomFont>,
         fontPathResolver: ((String) -> String?)?
     ): List<CustomFontDeclaration> {
-        if (fontPathResolver == null) return emptyList()
+        // Only fonts with a file are declared: Readium refuses a family with no face ("Check
+        // failed." in toFontFamilyDeclaration; opening the reader crashed once 3fs declared
+        // every built-in). Built-ins resolve to Android's generic family in [fontFamily], so
+        // the list stays the same across built-in picks and the navigator is not rebuilt.
         val declarations = mutableListOf<CustomFontDeclaration>()
+        if (fontPathResolver == null) return declarations
         val registeredFontIds = mutableSetOf<String>()
 
         for (font in customFonts) {
@@ -98,7 +110,7 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
             val decl = CustomFontDeclaration(
                 fontFamily = font.selectionId,
                 fontPath = path,
-                alternates = listOf(font.name, font.fileName).filter { it.isNotBlank() && it != font.selectionId }
+                alternates = listOf("serif")
             )
             declarations.add(decl)
             registeredFontIds.add(font.selectionId)
@@ -112,7 +124,7 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
                     CustomFontDeclaration(
                         fontFamily = selectedFontId,
                         fontPath = path,
-                        alternates = listOf(fileName)
+                        alternates = listOf("serif")
                     )
                 )
             }
@@ -123,11 +135,15 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
 
     companion object {
         const val DEFAULT_BASE_FONT_PT = 18.0
+        val BUILT_IN_GENERIC_FAMILY = mapOf(
+            "nyserif" to "serif", "georgia" to "serif", "palatino" to "serif", "times" to "serif",
+            "helvetica" to "sans-serif", "avenir" to "sans-serif", "menlo" to "monospace"
+        )
         const val DEFAULT_MARGIN_PT = 28.0
         const val MIN_FONT_PERCENT = 50
         const val MAX_FONT_PERCENT = 250
-        const val MIN_MARGIN_FACTOR = 0.5
-        const val MAX_MARGIN_FACTOR = 2.0
+        const val MIN_MARGIN_FACTOR = 8.0 / DEFAULT_MARGIN_PT
+        const val MAX_MARGIN_FACTOR = 64.0 / DEFAULT_MARGIN_PT
         const val MIN_LINE_HEIGHT = 1.0
         const val MAX_LINE_HEIGHT = 3.0
 

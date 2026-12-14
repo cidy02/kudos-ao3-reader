@@ -2,6 +2,7 @@ package io.github.cidy02.kudos.reader.readium
 
 import android.graphics.Color
 import io.github.cidy02.kudos.core.model.ReadingAnnotation
+import io.github.cidy02.kudos.reader.ReadingAnnotationColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.readium.r2.navigator.Decoration
@@ -19,9 +20,33 @@ import org.readium.r2.shared.publication.Locator
 class ReadiumNavigatorController {
     @Volatile
     private var navigator: EpubNavigatorFragment? = null
+    private var pendingScrub: Locator? = null
+    private var scrubInFlight = false
+
+    val currentLocator: Locator? get() = navigator?.currentLocator?.value
 
     internal fun attach(fragment: EpubNavigatorFragment?) {
         navigator = fragment
+        pendingScrub = null
+    }
+
+    /** Readium's own resource-local scroll function; at most one evaluation in flight. */
+    suspend fun scrubTo(target: Locator) {
+        pendingScrub = target
+        if (scrubInFlight) return
+        scrubInFlight = true
+        try {
+            while (true) {
+                val next = pendingScrub ?: break
+                pendingScrub = null
+                val nav = navigator ?: break
+                if (!nav.currentLocator.value.href.isEquivalent(next.href)) continue
+                val progression = next.locations.progression ?: continue
+                nav.evaluateJavascript("readium.scrollToPosition($progression);")
+            }
+        } finally {
+            scrubInFlight = false
+        }
     }
 
     fun go(locator: Locator, animated: Boolean = true): Boolean =
@@ -58,7 +83,11 @@ class ReadiumNavigatorController {
             Decoration(
                 id = annotation.id,
                 locator = locator,
-                style = Decoration.Style.Highlight(tint = tint, isActive = false)
+                style = if (annotation.colorRaw == "underline") {
+                    Decoration.Style.Underline(tint = tint, isActive = false)
+                } else {
+                    Decoration.Style.Highlight(tint = tint, isActive = false)
+                }
             )
         }
         withContext(Dispatchers.Main) {
@@ -88,12 +117,14 @@ class ReadiumNavigatorController {
         }
 
         fun colorForName(name: String): Int {
-            return when (name.lowercase()) {
+            ReadingAnnotationColor.customHex(name)?.let { return Color.parseColor(it) }
+            return when (name) {
                 "green" -> Color.parseColor("#81C784")
                 "pink" -> Color.parseColor("#F48FB1")
                 "purple" -> Color.parseColor("#CE93D8")
                 "blue" -> Color.parseColor("#64B5F6")
                 "orange" -> Color.parseColor("#FFB74D")
+                "underline" -> Color.rgb(89, 140, 242)
                 else -> Color.parseColor("#FFF59D") // yellow default
             }
         }

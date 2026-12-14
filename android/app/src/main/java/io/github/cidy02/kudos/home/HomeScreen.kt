@@ -3,60 +3,53 @@ package io.github.cidy02.kudos.home
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.cidy02.kudos.account.AccountListRepository
 import io.github.cidy02.kudos.app.PrivacyGate
+import io.github.cidy02.kudos.app.ReaderLaunchRequest
 import io.github.cidy02.kudos.auth.AO3AuthRepository
+import io.github.cidy02.kudos.core.model.ReadingQueue
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.library.LibraryDisplayItem
+import io.github.cidy02.kudos.library.LibraryPrivacy
 import io.github.cidy02.kudos.library.LibraryPrivacyVisibility
 import io.github.cidy02.kudos.library.LibraryRepository
+import io.github.cidy02.kudos.library.QueueEditorSheet
 import io.github.cidy02.kudos.library.ReadingQueueRepository
 import io.github.cidy02.kudos.library.readingProgressFraction
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
-import io.github.cidy02.kudos.ui.components.EmptyStateCard
-import io.github.cidy02.kudos.ui.components.KudosScreenHeader
-import io.github.cidy02.kudos.ui.components.KudosSectionHeader
-import io.github.cidy02.kudos.ui.components.LoadingStateCard
-import io.github.cidy02.kudos.ui.components.WorkCoverCard
-import io.github.cidy02.kudos.ui.components.WorkCoverCardMetrics
-import io.github.cidy02.kudos.ui.components.coverCardStats
-import io.github.cidy02.kudos.works.WorkRepository
 import io.github.cidy02.kudos.ui.components.KudosRefreshBox
-import io.github.cidy02.kudos.ui.components.WorkBulkActionBar
-import kotlin.math.roundToInt
-
-import androidx.compose.material3.ExperimentalMaterial3Api
+import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.SubjectWorkCoverCard
+import io.github.cidy02.kudos.ui.subject.rememberWorkDownloadFraction
+import io.github.cidy02.kudos.works.DownloadQueue
+import io.github.cidy02.kudos.works.WorkImporter
+import io.github.cidy02.kudos.works.WorkRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,13 +61,23 @@ fun HomeScreen(
     accountListRepository: AccountListRepository,
     privacyGate: PrivacyGate = PrivacyGate(),
     queueRepository: ReadingQueueRepository? = null,
+    downloadQueue: DownloadQueue? = null,
+    workImporter: WorkImporter? = null,
+    authorRepository: io.github.cidy02.kudos.network.ao3.author.AO3AuthorRepository? = null,
+    inboxRepository: io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository? = null,
+    shellChrome: HomeShellChrome? = null,
+    onOpenAccount: () -> Unit = {},
     onOpenWork: (String) -> Unit,
     onOpenReader: (String) -> Unit,
     onOpenRemoteWork: (AO3WorkSummary) -> Unit,
-    onOpenSubscriptionsList: () -> Unit,
+    onOpenFollowing: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenBrowse: () -> Unit,
-    onOpenSection: (HomeSectionKind, Boolean, Set<String>) -> Unit
+    onOpenSection: (HomeSectionKind, Boolean, Set<String>) -> Unit,
+    onOpenComments: (Long) -> Unit = {},
+    onOpenQueue: (String) -> Unit = {},
+    onOpenQueues: () -> Unit = {},
+    onOpenCollection: (String) -> Unit = {}
 ) {
     val viewModel: HomeViewModel = viewModel(
         factory = HomeViewModel.factory(
@@ -87,509 +90,479 @@ fun HomeScreen(
         )
     )
     val state by viewModel.state.collectAsState()
-    val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val authState by authRepository.state.collectAsState()
+    val signedInUsername = (authState as? io.github.cidy02.kudos.auth.AO3AuthState.SignedIn)?.username
+    val pageCacheChanges by io.github.cidy02.kudos.network.ao3.AO3PageCache.shared.changes.collectAsState()
+    val cachedAvatarUrl = remember(signedInUsername, pageCacheChanges, authorRepository) {
+        signedInUsername?.let {
+            authorRepository?.cachedDashboardAvatarUrl(
+                io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute(it)
+            )
+        }
+    }
+    val cachedUnreadCount = remember(signedInUsername, pageCacheChanges, inboxRepository) {
+        if (signedInUsername != null) inboxRepository?.cachedUnreadCount() else null
+    }
     val privacyState by privacyGate.state.collectAsState()
-    val activity = androidx.compose.ui.platform.LocalContext.current
-        as? androidx.fragment.app.FragmentActivity
-    
-    val collapsedShelves = io.github.cidy02.kudos.ui.components.rememberCollapsedSections()
-    val onReveal: (String) -> Unit = { id -> viewModel.revealWork(id, activity) }
-    
+    val activity = androidx.compose.ui.platform.LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val scope = rememberCoroutineScope()
+    val controller = remember { HomeWorkController() }
+
     var isSelecting by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf<Set<String>>(emptySet()) }
-    
-    val allLocalWorks = remember(state.continueReading, state.recentlyUpdated, state.favorites, state.recentlyOpened) {
-        (state.continueReading.map { it.item.work } + 
-         state.recentlyUpdated.map { it.item.work } + 
-         state.favorites.map { it.item.work } + 
-         state.recentlyOpened.map { it.item.work }).distinctBy { it.id }
+    var showNewQueue by remember { mutableStateOf(false) }
+    var editingQueue by remember { mutableStateOf<ReadingQueue?>(null) }
+    var queues by remember { mutableStateOf(HomeQueuePreview()) }
+    var queueReload by remember { mutableIntStateOf(0) }
+
+    val readingShelf = remember(state.visibleItems) { HomeReadingShelf(state.visibleItems) }
+    val recentlyUpdated = state.recentlyUpdated
+    val selectable = remember(readingShelf, recentlyUpdated) {
+        (readingShelf.ordered + recentlyUpdated).map { it.item.work }.distinctBy { it.id }
     }
-    val selectedWorks = allLocalWorks.filter { it.id in selection }
-    val allLocalSelected = allLocalWorks.isNotEmpty() && selection.containsAll(allLocalWorks.map { it.id })
+    val selectedWorks = selectable.filter { it.id in selection }
+    val allSelected = selectable.isNotEmpty() && selectable.all { it.id in selection }
+    val hideMature = state.hideMatureContent
+
+    suspend fun reloadQueues() {
+        val repo = queueRepository ?: return
+        try {
+            queues = HomeQueuePreview.load(repo.listQueues()) { queueId ->
+                repo.listWorks(queueId).mapNotNull { it.work }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep any previously loaded queues.
+        }
+    }
+
+    LaunchedEffect(queueRepository, queueReload, state.totalSaved) { reloadQueues() }
+
+    SideEffect { controller.onChanged = { reloadQueues() } }
+
+    if (shellChrome != null) {
+        SideEffect {
+            shellChrome.mounted = true
+            shellChrome.hideTabBar = isSelecting
+            shellChrome.selectionTitle = if (isSelecting) HomeSelectionTitle.text(selection.size) else null
+            shellChrome.allSelected = allSelected
+            shellChrome.showOverflow = selectable.isNotEmpty() || hideMature
+            shellChrome.showPrivacy = hideMature
+            shellChrome.revealAll = privacyState.revealAll
+            shellChrome.showSelect = selectable.isNotEmpty()
+            shellChrome.bindAccount(signedInUsername, cachedAvatarUrl, cachedUnreadCount, onOpenAccount)
+            shellChrome.washHue = readingShelf.hero?.item?.work?.let { HomeFacts.workHue(it.workFandoms, it.title) }
+            shellChrome.actions.onNewQueue = { showNewQueue = true }
+            shellChrome.actions.onSelectAll = {
+                selection = if (allSelected) emptySet() else selectable.map { it.id }.toSet()
+            }
+            shellChrome.actions.onEnterSelect = { isSelecting = true }
+            shellChrome.actions.onTogglePrivacy = { privacyGate.toggleRevealAll(activity) }
+        }
+        DisposableEffect(shellChrome) {
+            onDispose { shellChrome.reset() }
+        }
+    }
+
+    fun openLocal(work: SavedWork, startReadAloud: Boolean = false) {
+        if (work.hasEpub) {
+            viewModel.onOpenLocalWork(work.id)
+            ReaderLaunchRequest.request(work.id, startReadAloud = startReadAloud)
+            val token = ReaderLaunchRequest.tokenFor(work.id)
+            try {
+                onOpenReader(work.id)
+            } catch (failure: Exception) {
+                if (token != null) ReaderLaunchRequest.clearIfMatches(work.id, token)
+                throw failure
+            }
+        } else {
+            onOpenWork(work.id)
+        }
+    }
+
+    val queueRepo = queueRepository
+    if (queueRepo != null && (showNewQueue || editingQueue != null)) {
+        QueueEditorSheet(
+            repository = queueRepo,
+            existing = editingQueue,
+            onDismiss = {
+                showNewQueue = false
+                editingQueue = null
+            },
+            onSaved = {
+                showNewQueue = false
+                editingQueue = null
+                queueReload += 1
+            },
+            privacy = state.privacy,
+            reveal = privacyState,
+            onToggleMature = { privacyGate.toggleRevealAll(activity) }
+        )
+    }
+
+    HomeWorkDialogs(
+        controller = controller,
+        workRepository = workRepository,
+        queueRepository = queueRepository,
+        confirmBeforeDelete = state.confirmBeforeDelete,
+        workImporter = workImporter,
+        onDeleted = {
+            isSelecting = false
+            selection = emptySet()
+        }
+    )
+
+    val chapterRow: @Composable (LibraryDisplayItem, Boolean, Boolean) -> Unit = { item, obscured, isNewChapter ->
+        val work = item.item.work
+        LocalFrame(
+            work = work,
+            obscured = obscured,
+            allowSelect = isNewChapter,
+            isSelecting = isSelecting,
+            controller = controller,
+            workRepository = workRepository,
+            queueRepository = queueRepository,
+            downloadQueue = downloadQueue,
+            workImporter = workImporter,
+            onOpen = { openLocal(it) },
+            onDetails = { onOpenWork(it.id) },
+            onComments = onOpenComments,
+            onReveal = { viewModel.revealWork(it.id, activity) },
+            onToggleSelected = {
+                if (isNewChapter) selection = if (it.id in selection) selection - it.id else selection + it.id
+            },
+            onEnterSelect = {
+                selection = selection + it.id
+                isSelecting = true
+            }
+        ) {
+            HomeChapterWorkRow(
+                work = work,
+                obscured = obscured,
+                downloadQueue = downloadQueue,
+                isSelecting = isNewChapter && isSelecting,
+                isSelected = work.id in selection,
+                isNewChapter = isNewChapter
+            )
+        }
+    }
 
     KudosRefreshBox(
-        onRefresh = { viewModel.refreshNow() },
+        onRefresh = {
+            viewModel.refreshNow()
+            reloadQueues()
+        },
         modifier = Modifier.fillMaxSize()
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-        item {
-            HomeHeader(
-                state = state,
-                revealAll = privacyState.revealAll,
-                onToggleRevealAll = { privacyGate.toggleRevealAll(activity) },
-                isSelecting = isSelecting,
-                onToggleSelectMode = { isSelecting = !isSelecting; if (!isSelecting) selection = emptySet() },
-                allLocalSelected = allLocalSelected,
-                onToggleSelectAll = { selection = if (allLocalSelected) emptySet() else allLocalWorks.map { it.id }.toSet() },
-                modifier = Modifier.padding(horizontal = 16.dp)
+        if (state.loading && state.visibleItems.isEmpty()) {
+            Text(
+                text = "Loading your library…",
+                color = LocalKudosTokens.current.secondaryInk,
+                fontSize = 15.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp)
             )
-        }
-
-        if (isSelecting) {
-            item {
-                WorkBulkActionBar(
-                    selectedWorks = selectedWorks,
-                    workRepository = workRepository,
-                    queueRepository = queueRepository,
-                    onDeleted = { isSelecting = false; selection = emptySet(); viewModel.refresh() },
-                    onDone = { isSelecting = false; selection = emptySet() },
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-        }
-
-        if (state.loading) {
-            item {
-                LoadingStateCard(
-                    message = "Loading your reading dashboard",
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-            return@LazyColumn
-        }
-
-        if (!state.hasSavedWorks) {
-            item {
-                EmptyStateCard(
-                    title = "Welcome to Kudos",
-                    message = "Start by searching AO3 for works you love, or browse through fandoms.",
-                    primaryActionLabel = "Find works to read",
-                    onPrimaryAction = onOpenBrowse,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-        }
-
-        // Section order matches iOS Home: Reading Now, Recently Updated,
-        // Subscriptions, Favorites, Recently Opened (no Recently Added).
-        item {
-            HomeShelf(
-                title = "Continue Reading",
-                items = state.continueReading.take(HomeShelfLimit),
-                emptyMessage =
-                    "You're not reading anything right now. Start exploring in Browse or open something from your Library.",
-                isCollapsed = collapsedShelves["reading"],
-                onToggleCollapse = { collapsedShelves.toggle("reading") },
-                onOpenWork = { id ->
-                    viewModel.onOpenLocalWork(id)
-                    onOpenWork(id)
-                },
-                onOpenReader = { id ->
-                    viewModel.onOpenLocalWork(id)
-                    onOpenReader(id)
-                },
-                onReveal = onReveal,
-                footerFor = null,
-                onSeeAll = { onOpenSection(HomeSectionKind.ReadingNow, isSelecting, selection) },
-                isSelecting = isSelecting,
-                selection = selection,
-                onToggleSelection = { id -> selection = if (id in selection) selection - id else selection + id }
-            )
-        }
-        item {
-            HomeShelf(
-                title = "Recently Updated",
-                items = state.recentlyUpdated.take(HomeShelfLimit),
-                emptyMessage = "No recent updates from your library works yet.",
-                isCollapsed = collapsedShelves["updated"],
-                onToggleCollapse = { collapsedShelves.toggle("updated") },
-                onOpenWork = { id ->
-                    viewModel.onOpenLocalWork(id)
-                    onOpenWork(id)
-                },
-                onOpenReader = { id ->
-                    viewModel.onOpenLocalWork(id)
-                    onOpenReader(id)
-                },
-                onReveal = onReveal,
-                footerFor = { work -> updateFooter(work) },
-                onSeeAll = { onOpenSection(HomeSectionKind.RecentlyUpdated, isSelecting, selection) },
-                isSelecting = isSelecting,
-                selection = selection,
-                onToggleSelection = { id -> selection = if (id in selection) selection - id else selection + id }
-            )
-        }
-        item {
-            SubscriptionsShelf(
-                works = state.subscriptions.take(HomeShelfLimit),
-                isLoading = state.subscriptionsLoading,
-                isSignedIn = state.isSignedIn,
-                isCollapsed = collapsedShelves["subscriptions"],
-                onToggleCollapse = { collapsedShelves.toggle("subscriptions") },
-                onOpenRemoteWork = onOpenRemoteWork,
-                onSeeAll = onOpenSubscriptionsList
-            )
-        }
-        item {
-            HomeShelf(
-                title = "Favorites",
-                items = state.favorites.take(HomeShelfLimit),
-                emptyMessage = "No favorites yet. Mark works as favorites to see them here.",
-                isCollapsed = collapsedShelves["favorites"],
-                onToggleCollapse = { collapsedShelves.toggle("favorites") },
-                onOpenWork = { id ->
-                    viewModel.onOpenLocalWork(id)
-                    onOpenWork(id)
-                },
-                onOpenReader = { id ->
-                    viewModel.onOpenLocalWork(id)
-                    onOpenReader(id)
-                },
-                onReveal = onReveal,
-                footerFor = null,
-                onSeeAll = { onOpenSection(HomeSectionKind.Favorites, isSelecting, selection) },
-                isSelecting = isSelecting,
-                selection = selection,
-                onToggleSelection = { id -> selection = if (id in selection) selection - id else selection + id }
-            )
-        }
-        item {
-            HomeShelf(
-                title = "Recently Opened",
-                items = state.recentlyOpened.take(HomeShelfLimit),
-                emptyMessage = "Nothing opened recently. Start reading to see your history here.",
-                isCollapsed = collapsedShelves["opened"],
-                onToggleCollapse = { collapsedShelves.toggle("opened") },
-                onOpenWork = { id ->
-                    viewModel.onOpenLocalWork(id)
-                    onOpenWork(id)
-                },
-                onOpenReader = { id ->
-                    viewModel.onOpenLocalWork(id)
-                    onOpenReader(id)
-                },
-                onReveal = onReveal,
-                footerFor = null,
-                onSeeAll = { onOpenSection(HomeSectionKind.RecentlyOpened, isSelecting, selection) },
-                isSelecting = isSelecting,
-                selection = selection,
-                onToggleSelection = { id -> selection = if (id in selection) selection - id else selection + id }
-            )
-        }
-        item {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = 12.dp,
+                    bottom = 12.dp + if (isSelecting) 72.dp else 0.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
-                OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.weight(1f)) {
-                    Text("Library")
-                }
-                OutlinedButton(onClick = onOpenBrowse, modifier = Modifier.weight(1f)) {
-                    Text("Browse")
-                }
-            }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeHeader(
-    state: HomeUiState,
-    revealAll: Boolean,
-    onToggleRevealAll: () -> Unit,
-    isSelecting: Boolean,
-    onToggleSelectMode: () -> Unit,
-    allLocalSelected: Boolean,
-    onToggleSelectAll: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val hidden = state.hiddenByPrivacyCount.takeIf { it > 0 }?.let {
-        " · $it hidden by privacy"
-    }.orEmpty()
-    // TopAppBar already says "Kudos"; keep saved count / privacy as context only.
-    KudosScreenHeader(
-        subtitle = if (state.loading) "Loading your Library" else "${state.totalSaved} saved$hidden",
-        trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isSelecting) {
-                    TextButton(onClick = onToggleSelectAll) {
-                        Text(if (allLocalSelected) "Deselect All" else "Select All")
-                    }
-                } else if (state.hasSavedWorks) {
-                    IconButton(onClick = onToggleSelectMode) {
-                        Icon(Icons.Outlined.Checklist, "Select")
-                    }
-                }
-                if (state.hiddenByPrivacyCount > 0) {
-                    IconButton(onClick = onToggleRevealAll) {
-                        Icon(
-                            imageVector = if (revealAll) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = if (revealAll) "Hide mature content" else "Reveal all mature content"
-                        )
-                    }
-                }
-            }
-        },
-        modifier = modifier
-    )
-}
-
-@Composable
-private fun HomeShelf(
-    title: String,
-    items: List<LibraryDisplayItem>,
-    emptyMessage: String,
-    isCollapsed: Boolean,
-    onToggleCollapse: () -> Unit,
-    onOpenWork: (String) -> Unit,
-    onOpenReader: (String) -> Unit,
-    onReveal: (String) -> Unit,
-    footerFor: ((SavedWork) -> String?)?,
-    onSeeAll: (() -> Unit)? = null,
-    isSelecting: Boolean = false,
-    selection: Set<String> = emptySet(),
-    onToggleSelection: ((String) -> Unit)? = null
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        KudosSectionHeader(
-            title = title,
-            subtitle = if (items.isEmpty()) null else "${items.size} shown",
-            trailing = {
-                if (onSeeAll != null) {
-                    androidx.compose.material3.TextButton(onClick = onSeeAll) {
-                        androidx.compose.material3.Text("See all")
-                    }
-                }
-                IconButton(onClick = onToggleCollapse) {
-                    Icon(
-                        imageVector = if (isCollapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
-                        contentDescription = if (isCollapsed) "Expand" else "Collapse"
+                item {
+                    ContinueReadingBlock(
+                        shelf = readingShelf,
+                        isSelecting = isSelecting,
+                        selection = selection,
+                        downloadQueue = downloadQueue,
+                        controller = controller,
+                        workRepository = workRepository,
+                        queueRepository = queueRepository,
+                        workImporter = workImporter,
+                        onOpen = { openLocal(it) },
+                        onReadAloud = { openLocal(it, startReadAloud = true) },
+                        onDetails = { onOpenWork(it.id) },
+                        onComments = onOpenComments,
+                        onReveal = { viewModel.revealWork(it.id, activity) },
+                        onToggleSelected = { work ->
+                            selection = if (work.id in selection) selection - work.id else selection + work.id
+                        },
+                        onEnterSelect = { work ->
+                            selection = selection + work.id
+                            isSelecting = true
+                        },
+                        onSeeAll = {
+                            onOpenSection(HomeSectionKind.ReadingNow, isSelecting, selection)
+                        },
+                        onOpenBrowse = onOpenBrowse,
+                        onOpenLibrary = onOpenLibrary
                     )
                 }
-            },
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        if (!isCollapsed) {
-            if (items.isEmpty()) {
-                EmptyStateCard(
-                    title = "Nothing here yet",
-                    message = emptyMessage,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            } else {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(WorkCoverCardMetrics.shelfSpacing),
-                    // Fixed card height: keep cross-axis stable while scrolling.
-                    verticalAlignment = Alignment.Top,
-                    modifier = Modifier.height(WorkCoverCardMetrics.height)
-                ) {
-                    items(items, key = { "${title}-${it.item.work.id}" }) { display ->
-                        HomeWorkCover(
-                            display = display,
-                            footerOverride = footerFor?.invoke(display.item.work),
-                            onOpenWork = { onOpenWork(display.item.work.id) },
-                            onOpenReader = { onOpenReader(display.item.work.id) },
-                            onReveal = { onReveal(display.item.work.id) },
-                            isSelecting = isSelecting,
-                            isSelected = display.item.work.id in selection,
-                            onToggleSelection = { onToggleSelection?.invoke(display.item.work.id) }
+                homeBelowReading(
+                    collections = state.homeCollections,
+                    subscriptions = {
+                        HomeSubscriptionsSection(
+                            state = state,
+                            reveal = privacyState,
+                            downloadQueue = downloadQueue,
+                            onOpenRemote = onOpenRemoteWork,
+                            onRevealRemote = { privacyGate.reveal(it.id.toString(), activity) },
+                            onOpenFollowing = onOpenFollowing,
+                            localRow = { item, obscured -> chapterRow(item, obscured, false) }
                         )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SubscriptionsShelf(
-    works: List<AO3WorkSummary>,
-    isLoading: Boolean,
-    isSignedIn: Boolean,
-    isCollapsed: Boolean,
-    onToggleCollapse: () -> Unit,
-    onOpenRemoteWork: (AO3WorkSummary) -> Unit,
-    onSeeAll: () -> Unit
-) {
-    val showSkeleton = isLoading && works.isEmpty()
-    val emptyMessage = if (isSignedIn) {
-        "You're not subscribed to anything yet. Subscribe to works or series to see updates here."
-    } else {
-        "Log in to AO3 to see the works and series you subscribe to."
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        KudosSectionHeader(
-            title = "Subscriptions",
-            subtitle = when {
-                showSkeleton -> "Loading…"
-                works.isEmpty() -> null
-                else -> "${works.size} shown"
-            },
-            modifier = Modifier.padding(horizontal = 16.dp),
-            trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (works.isNotEmpty()) {
-                        TextButton(onClick = onSeeAll) {
-                            Text("See all")
+                    },
+                    newChapters = {
+                        HomeNewChaptersSection(
+                            works = recentlyUpdated,
+                            onSeeAll = { onOpenSection(HomeSectionKind.RecentlyUpdated, isSelecting, selection) }
+                        ) { item ->
+                            chapterRow(item, item.privacyVisibility == LibraryPrivacyVisibility.Obscured, true)
                         }
-                    }
-                    IconButton(onClick = onToggleCollapse) {
-                        Icon(
-                            imageVector = if (isCollapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
-                            contentDescription = if (isCollapsed) "Expand" else "Collapse"
+                    },
+                    queues = {
+                        HomeQueuesSection(
+                            preview = queues,
+                            visibility = { LibraryPrivacy.visibility(it, state.privacy, privacyState) },
+                            onOrganise = onOpenQueues,
+                            onOpenQueue = onOpenQueue,
+                            onStart = { openLocal(it) },
+                            onEdit = { editingQueue = it },
+                            onPin = { queue ->
+                                scope.launch {
+                                    queueRepo?.setQueuesPinned(listOf(queue.id), !queue.isPinned)
+                                    queueReload += 1
+                                }
+                            },
+                            onDelete = { queue ->
+                                scope.launch {
+                                    queueRepo?.deleteQueue(queue.id)
+                                    queueReload += 1
+                                }
+                            }
                         )
-                    }
-                }
-            }
-        )
-        if (!isCollapsed) {
-            when {
-                showSkeleton -> {
-                    LoadingStateCard(
-                        message = "Loading subscriptions",
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-                works.isEmpty() -> {
-                    EmptyStateCard(
-                        title = "Nothing here yet",
-                        message = emptyMessage,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                }
-                else -> {
-                    // Horizontal remote shelf (Apple AO3WorkCoverCard parity).
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(WorkCoverCardMetrics.shelfSpacing),
-                        verticalAlignment = Alignment.Top,
-                        modifier = Modifier.height(WorkCoverCardMetrics.height)
-                    ) {
-                        items(works, key = { "sub-${it.id}" }) { work ->
-                            RemoteWorkCover(
-                                work = work,
-                                onOpen = { onOpenRemoteWork(work) }
+                    },
+                    pinnedShelf = { shelf ->
+                        HomePinnedShelf(shelf, { onOpenCollection(shelf.id) }) { item, width ->
+                            val work = item.item.work
+                            LocalCard(
+                                item = item,
+                                allowSelect = false,
+                                progress = work.readingProgressFraction().takeUnless { work.isFinished },
+                                isSelecting = isSelecting,
+                                isSelected = work.id in selection,
+                                downloadQueue = downloadQueue,
+                                controller = controller,
+                                workRepository = workRepository,
+                                queueRepository = queueRepository,
+                                workImporter = workImporter,
+                                onOpen = { openLocal(it) },
+                                onDetails = { onOpenWork(it.id) },
+                                onComments = onOpenComments,
+                                onReveal = { viewModel.revealWork(it.id, activity) },
+                                onToggleSelected = {},
+                                onEnterSelect = {},
+                                coverWidth = width
                             )
                         }
                     }
-                }
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun RemoteWorkCover(
-    work: AO3WorkSummary,
-    onOpen: () -> Unit
-) {
-    WorkCoverCard(
-        workId = work.id,
-        title = work.title,
-        author = work.authorText,
-        fandom = work.fandoms.firstOrNull { it.isNotBlank() },
-        stats = coverCardStats(
-            rating = work.rating,
-            chapters = work.chapters,
-            isComplete = work.isComplete == true,
-            wordCount = work.wordCount?.takeIf { it > 0 },
-            kudos = work.kudos?.takeIf { it > 0 }
-        ),
-        onOpen = onOpen,
-        onOpenDetails = onOpen,
-        statusChips = listOfNotNull(
-            if (work.isRestricted) "Restricted" else null
-        ),
-        contentDescription = "Open ${work.title}, by ${work.authorText}"
-    )
-}
-
-@Composable
-private fun HomeWorkCover(
-    display: LibraryDisplayItem,
-    footerOverride: String?,
-    onOpenWork: () -> Unit,
-    onOpenReader: () -> Unit,
-    onReveal: () -> Unit,
-    isSelecting: Boolean = false,
-    isSelected: Boolean = false,
-    onToggleSelection: (() -> Unit)? = null
-) {
-    val work = display.item.work
-    val obscured = display.privacyVisibility == LibraryPrivacyVisibility.Obscured
-    val canRead = work.hasEpub && !obscured
-    val progress = if (footerOverride != null) null else work.readingProgressFraction()?.toFloat()
-    val progressLabel = progress?.let { value ->
-        when {
-            value >= 0.999f -> "Finished"
-            work.isFinished -> "Finished"
-            else -> "${(value * 100).roundToInt()}% · Reading"
+        if (isSelecting) {
+            HomeBulkBar(
+                selectedWorks = selectedWorks,
+                controller = controller,
+                workRepository = workRepository,
+                queueRepository = queueRepository,
+                downloadQueue = downloadQueue,
+                onDone = {
+                    isSelecting = false
+                    selection = emptySet()
+                },
+                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+            )
         }
     }
+}
 
-    WorkCoverCard(
-        workId = io.github.cidy02.kudos.works.WorkTags.ao3WorkIdFromUrl(work.sourceUrl),
-        title = work.title,
-        author = work.author.ifBlank { "Anonymous" },
-        fandom = work.primaryFandom(),
-        stats = if (obscured) {
-            emptyList()
-        } else {
-            coverCardStats(
-                rating = work.rating,
-                chapters = work.chapters,
-                isComplete = work.isComplete,
-                wordCount = work.wordCount.takeIf { it > 0 },
-                kudos = work.kudos.takeIf { it > 0 }
+@Composable
+private fun ContinueReadingBlock(
+    shelf: HomeReadingShelf,
+    isSelecting: Boolean,
+    selection: Set<String>,
+    downloadQueue: DownloadQueue?,
+    controller: HomeWorkController,
+    workRepository: WorkRepository,
+    queueRepository: ReadingQueueRepository?,
+    workImporter: WorkImporter?,
+    onOpen: (SavedWork) -> Unit,
+    onReadAloud: (SavedWork) -> Unit,
+    onDetails: (SavedWork) -> Unit,
+    onComments: (Long) -> Unit,
+    onReveal: (SavedWork) -> Unit,
+    onToggleSelected: (SavedWork) -> Unit,
+    onEnterSelect: (SavedWork) -> Unit,
+    onSeeAll: () -> Unit,
+    onOpenBrowse: () -> Unit,
+    onOpenLibrary: () -> Unit
+) {
+    val heroItem = shelf.hero
+    if (heroItem == null) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            HomeReadingHeader(title = "Continue Reading")
+            HomeSectionEmpty(
+                message = HomeSectionKind.ReadingNow.emptyMessage,
+                icon = HomeEmptyIcons.reading
             )
-        },
-        // This was the actual bug (found in review, confirmed by reading the code):
-        // `obscured` only ever changed what WorkCoverCard *shows* (blurred cover +
-        // "Tap to reveal" label, below) — the click handler stayed `onOpenWork`
-        // regardless, so a tap on a card whose label promised "Tap to reveal" instead
-        // navigated straight into that work's full, unblurred Work Detail page. The
-        // Library screen's own obscured cards already gate correctly (onReveal, not a
-        // navigation callback); Home's didn't. Apple's equivalent blurs the whole card
-        // — including its own ⓘ details button — under one tap target that only
-        // reveals (Features/Privacy/MatureContent.swift's `SensitiveWorkCoverCard`),
-        // so onOpenDetails is gated the same way here, not only the main tap.
-        onOpen = when {
-            obscured -> onReveal
-            canRead -> onOpenReader
-            else -> onOpenWork
-        },
-        onOpenDetails = if (obscured) onReveal else onOpenWork,
-        progress = if (obscured) null else progress,
-        progressLabel = if (obscured) null else progressLabel,
-        statusChips = if (obscured) {
-            listOf(work.rating.ifBlank { "Mature content" })
-        } else {
-            listOfNotNull(
-                footerOverride,
-                if (!work.hasEpub) "Not downloaded" else null,
-                if (work.isFavorite) "Favorite" else null
+            ContinueReadingActions(onOpenBrowse = onOpenBrowse, onOpenLibrary = onOpenLibrary)
+        }
+        return
+    }
+
+    val hero = heroItem.item.work
+    val obscured = heroItem.privacyVisibility == LibraryPrivacyVisibility.Obscured
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        LocalFrame(
+            work = hero,
+            obscured = obscured,
+            allowSelect = true,
+            isSelecting = isSelecting,
+            controller = controller,
+            workRepository = workRepository,
+            queueRepository = queueRepository,
+            downloadQueue = downloadQueue,
+            workImporter = workImporter,
+            onOpen = onOpen,
+            onDetails = onDetails,
+            onComments = onComments,
+            onReveal = onReveal,
+            onToggleSelected = onToggleSelected,
+            onEnterSelect = onEnterSelect
+        ) {
+            HomeResumeHero(
+                work = hero,
+                downloadFraction = rememberWorkDownloadFraction(hero, downloadQueue),
+                obscured = obscured,
+                isSelecting = isSelecting,
+                isSelected = hero.id in selection,
+                onResume = { onOpen(hero) },
+                onReadAloud = { onReadAloud(hero) }
             )
-        },
+        }
+        HomeReadingStrip(shelf, onSeeAll) { item, width ->
+            val work = item.item.work
+            LocalCard(
+                item = item,
+                allowSelect = true,
+                progress = work.readingProgressFraction(),
+                isSelecting = isSelecting,
+                isSelected = work.id in selection,
+                downloadQueue = downloadQueue,
+                controller = controller,
+                workRepository = workRepository,
+                queueRepository = queueRepository,
+                workImporter = workImporter,
+                onOpen = onOpen,
+                onDetails = onDetails,
+                onComments = onComments,
+                onReveal = onReveal,
+                onToggleSelected = onToggleSelected,
+                onEnterSelect = onEnterSelect,
+                coverWidth = width
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocalCard(
+    item: LibraryDisplayItem,
+    allowSelect: Boolean,
+    progress: Double?,
+    isSelecting: Boolean,
+    isSelected: Boolean,
+    downloadQueue: DownloadQueue?,
+    controller: HomeWorkController,
+    workRepository: WorkRepository,
+    queueRepository: ReadingQueueRepository?,
+    workImporter: WorkImporter?,
+    onOpen: (SavedWork) -> Unit,
+    onDetails: (SavedWork) -> Unit,
+    onComments: (Long) -> Unit,
+    onReveal: (SavedWork) -> Unit,
+    onToggleSelected: (SavedWork) -> Unit,
+    onEnterSelect: (SavedWork) -> Unit,
+    coverWidth: Dp? = null
+) {
+    val work = item.item.work
+    val obscured = item.privacyVisibility == LibraryPrivacyVisibility.Obscured
+    LocalFrame(
+        work = work,
         obscured = obscured,
-        contentDescription = if (obscured) {
-            "Mature work hidden. ${work.rating.ifBlank { "Mature content" }}"
-        } else {
-            val action = if (canRead) "Read" else "Open details for"
-            "$action ${work.title}, by ${work.author.ifBlank { "Anonymous" }}"
-        },
+        allowSelect = allowSelect,
         isSelecting = isSelecting,
-        isSelected = isSelected,
-        onToggleSelection = onToggleSelection
+        controller = controller,
+        workRepository = workRepository,
+        queueRepository = queueRepository,
+        downloadQueue = downloadQueue,
+        workImporter = workImporter,
+        onOpen = onOpen,
+        onDetails = onDetails,
+        onComments = onComments,
+        onReveal = onReveal,
+        onToggleSelected = onToggleSelected,
+        onEnterSelect = onEnterSelect
+    ) {
+        SubjectWorkCoverCard(
+            work = work,
+            obscured = obscured,
+            modifier = if (coverWidth != null) Modifier.width(coverWidth) else Modifier,
+            downloadFraction = rememberWorkDownloadFraction(work, downloadQueue),
+            progress = progress,
+            isSelecting = isSelecting,
+            isSelected = isSelected,
+            useChapterLengths = coverWidth != null
+        )
+    }
+}
+
+@Composable
+private fun LocalFrame(
+    work: SavedWork,
+    obscured: Boolean,
+    allowSelect: Boolean,
+    isSelecting: Boolean,
+    controller: HomeWorkController,
+    workRepository: WorkRepository,
+    queueRepository: ReadingQueueRepository?,
+    downloadQueue: DownloadQueue?,
+    workImporter: WorkImporter?,
+    onOpen: (SavedWork) -> Unit,
+    onDetails: (SavedWork) -> Unit,
+    onComments: (Long) -> Unit,
+    onReveal: (SavedWork) -> Unit,
+    onToggleSelected: (SavedWork) -> Unit,
+    onEnterSelect: (SavedWork) -> Unit,
+    content: @Composable () -> Unit
+) {
+    HomeLocalWorkFrame(
+        work = work,
+        obscured = obscured,
+        allowSelect = allowSelect,
+        isSelecting = isSelecting,
+        controller = controller,
+        workRepository = workRepository,
+        queueRepository = queueRepository,
+        downloadQueue = downloadQueue,
+        workImporter = workImporter,
+        onOpen = onOpen,
+        onDetails = onDetails,
+        onComments = onComments,
+        onReveal = onReveal,
+        onToggleSelected = onToggleSelected,
+        onEnterSelect = onEnterSelect,
+        content = content
     )
 }
-
-private fun updateFooter(work: SavedWork): String? {
-    if (!work.hasUpdate) return "Updated"
-    val known = work.knownChapterCount ?: return "Updated"
-    val newCount = work.postedChapterCount - known
-    return if (newCount > 0) "+$newCount new" else "Updated"
-}
-
-private fun SavedWork.primaryFandom(): String? {
-    return workFandoms.firstOrNull { it.isNotBlank() }
-        ?: workTags.firstOrNull { it.isNotBlank() }
-}
-
-private const val HomeShelfLimit = 12

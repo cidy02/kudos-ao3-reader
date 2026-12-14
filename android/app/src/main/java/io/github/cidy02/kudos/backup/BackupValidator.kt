@@ -11,6 +11,10 @@ import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 object BackupValidator {
     // Derived from the enums / catalog so allowlists cannot drift from storage
@@ -20,26 +24,98 @@ object BackupValidator {
     private val appThemes = AppThemeSetting.entries.map { it.storageValue }.toSet()
     private val matureModes = MatureContentMode.entries.map { it.storageValue }.toSet()
     private val builtInFontIds = ReaderFontCatalog.builtInIds
-    private val accentPattern = Regex("^#[0-9A-Fa-f]{6}$")
 
-    fun decodeManifest(bytes: ByteArray): KudosBackupManifest {
+    fun decodeManifest(bytes: ByteArray): KudosBackupManifest = decodeManifestWithRaw(bytes).first
+
+    /**
+     * The validated manifest and the raw JSON object it came from (null when the bytes are not an
+     * object). One parse feeds both: a second parse is a second tree and a second String of the
+     * whole file.
+     */
+    fun decodeManifestWithRaw(bytes: ByteArray): Pair<KudosBackupManifest, JsonObject?> {
         if (bytes.size > BackupLimits.MAX_MANIFEST_BYTES) {
             throw BackupError.EntryTooLarge(BackupPaths.MANIFEST)
         }
 
-        val json = bytes.toString(Charsets.UTF_8)
+        val raw = parseJsonObjectOrNull(bytes)
         val manifest = try {
-            BackupJson.decodeFromString<KudosBackupManifest>(json)
+            if (raw != null) {
+                BackupJson.decodeFromJsonElement(
+                    KudosBackupManifest.serializer(),
+                    sanitizeCoverChoiceForDecode(raw)
+                )
+            } else {
+                BackupJson.decodeFromString<KudosBackupManifest>(bytes.toString(Charsets.UTF_8))
+            }
         } catch (error: SerializationException) {
             throw BackupError.InvalidJson(error)
         } catch (error: IllegalArgumentException) {
             throw BackupError.InvalidJson(error)
         }
 
-        return validateManifest(manifest)
+        return validateManifest(manifest) to raw
     }
 
-    fun validateManifest(manifest: KudosBackupManifest): KudosBackupManifest {
+    /**
+     * Malformed `works[*].coverArtPreference` (non-string JSON such as `42`, `true`, `{}` or `[]`),
+     * `works[*].coverArtPreferenceChangedAt` (non-string or unparseable date), and
+     * `settings.useEmbeddedCoverArt` (non-boolean JSON, including `"true"`/`"false"` strings,
+     * numbers, objects, or arrays) decode as absent (`null`) instead of coercing primitives under
+     * `isLenient` or rejecting the whole manifest.
+     * Mirrors iOS `try? container.decodeIfPresent(...)` in `KudosBackupWork` / `KudosBackupSettings`.
+     */
+    private fun sanitizeCoverChoiceForDecode(raw: JsonObject): JsonObject {
+        var sanitized = raw
+
+        val works = raw["works"] as? JsonArray
+        if (works != null) {
+            var worksChanged = false
+            val cleaned = works.map { element ->
+                val obj = element as? JsonObject ?: return@map element
+                val pref = obj["coverArtPreference"]
+                val stamp = obj["coverArtPreferenceChangedAt"]
+                val badPref = pref != null && (pref !is JsonPrimitive || !pref.isString)
+                val badStamp = stamp != null && (
+                    stamp !is JsonPrimitive ||
+                        !stamp.isString ||
+                        parseClampedOptionalInstant(stamp.content) == null
+                    )
+                if (!badPref && !badStamp) {
+                    element
+                } else {
+                    worksChanged = true
+                    JsonObject(
+                        obj.filterKeys { key ->
+                            !(key == "coverArtPreference" && badPref) &&
+                                !(key == "coverArtPreferenceChangedAt" && badStamp)
+                        }
+                    )
+                }
+            }
+            if (worksChanged) {
+                sanitized = JsonObject(sanitized + ("works" to JsonArray(cleaned)))
+            }
+        }
+
+        val settings = sanitized["settings"] as? JsonObject
+        val useEmbedded = settings?.get("useEmbeddedCoverArt")
+        val badUseEmbedded = useEmbedded != null && (
+            useEmbedded !is JsonPrimitive ||
+                useEmbedded.isString ||
+                useEmbedded.booleanOrNull == null
+            )
+        if (settings != null && badUseEmbedded) {
+            val cleanedSettings = JsonObject(settings.filterKeys { it != "useEmbeddedCoverArt" })
+            sanitized = JsonObject(sanitized + ("settings" to cleanedSettings))
+        }
+
+        return sanitized
+    }
+
+    fun validateManifest(
+        manifest: KudosBackupManifest,
+        now: Instant = Instant.now()
+    ): KudosBackupManifest {
         if (!BackupVersion.isSupported(manifest.version)) {
             throw BackupError.UnsupportedVersion(manifest.version)
         }
@@ -49,7 +125,7 @@ object BackupValidator {
         // to it (a forged "just now" / future lastModifiedAt cannot outrank
         // later genuine backups).
         val exportedAt = if (manifest.exportedAt.isNotBlank()) {
-            parseInstant(manifest.exportedAt, "exportedAt")
+            parseInstant(manifest.exportedAt, "exportedAt", now = now)
         } else {
             null
         }
@@ -61,16 +137,16 @@ object BackupValidator {
             val id = BackupPaths.canonicalUuid(work.id, "works[$index].id")
             if (!workIds.add(id)) throw BackupError.InvalidPackage("Duplicate work id: $id")
             if (work.dateAdded.isNotBlank()) {
-                parseInstant(work.dateAdded, "works[$index].dateAdded", exportedAt)
+                parseInstant(work.dateAdded, "works[$index].dateAdded", exportedAt, now)
             }
             work.lastModifiedAt?.takeIf { it.isNotBlank() }
-                ?.let { parseInstant(it, "works[$index].lastModifiedAt", exportedAt) }
+                ?.let { parseInstant(it, "works[$index].lastModifiedAt", exportedAt, now) }
             work.lastReadDate?.takeIf { it.isNotBlank() }
-                ?.let { parseInstant(it, "works[$index].lastReadDate", exportedAt) }
+                ?.let { parseInstant(it, "works[$index].lastReadDate", exportedAt, now) }
             work.lastUpdateCheck?.takeIf { it.isNotBlank() }
-                ?.let { parseInstant(it, "works[$index].lastUpdateCheck", exportedAt) }
+                ?.let { parseInstant(it, "works[$index].lastUpdateCheck", exportedAt, now) }
             work.progressModifiedAt?.takeIf { it.isNotBlank() }
-                ?.let { parseInstant(it, "works[$index].progressModifiedAt", exportedAt) }
+                ?.let { parseInstant(it, "works[$index].progressModifiedAt", exportedAt, now) }
             if (work.lastSpineIndex < 0) {
                 throw BackupError.InvalidPackage("lastSpineIndex must be non-negative for work $id.")
             }
@@ -96,7 +172,7 @@ object BackupValidator {
             if (bookmark.urlString.isBlank()) {
                 throw BackupError.InvalidPackage("Bookmark urlString must not be blank.")
             }
-            parseInstant(bookmark.dateAdded, "bookmarks[$index].dateAdded", exportedAt)
+            parseInstant(bookmark.dateAdded, "bookmarks[$index].dateAdded", exportedAt, now)
             bookmark
         }
 
@@ -106,19 +182,19 @@ object BackupValidator {
             if (!fontNames.add(BackupPaths.fontFileNameKey(font.fileName))) {
                 throw BackupError.InvalidPackage("Duplicate font file name: ${font.fileName}")
             }
-            parseInstant(font.dateAdded, "fonts[$index].dateAdded", exportedAt)
+            parseInstant(font.dateAdded, "fonts[$index].dateAdded", exportedAt, now)
             font
         }
 
         val collectionIds = mutableSetOf<String>()
-        val collections = manifest.collections.mapIndexed { index, collection ->
+        val collections = manifest.collections?.mapIndexed { index, collection ->
             val id = BackupPaths.canonicalUuid(collection.id, "collections[$index].id")
             if (!collectionIds.add(id)) {
                 throw BackupError.InvalidPackage("Duplicate collection id: $id")
             }
-            parseInstant(collection.dateAdded, "collections[$index].dateAdded", exportedAt)
+            parseInstant(collection.dateAdded, "collections[$index].dateAdded", exportedAt, now)
             collection.lastModifiedAt?.takeIf { it.isNotBlank() }
-                ?.let { parseInstant(it, "collections[$index].lastModifiedAt", exportedAt) }
+                ?.let { parseInstant(it, "collections[$index].lastModifiedAt", exportedAt, now) }
             collection.copy(
                 id = id,
                 workIDs = collection.workIDs.mapIndexed { workIndex, workId ->
@@ -128,12 +204,12 @@ object BackupValidator {
         }
 
         val savedSearchIds = mutableSetOf<String>()
-        val savedSearches = manifest.savedSearches.mapIndexed { index, savedSearch ->
+        val savedSearches = manifest.savedSearches?.mapIndexed { index, savedSearch ->
             val id = BackupPaths.canonicalUuid(savedSearch.id, "savedSearches[$index].id")
             if (!savedSearchIds.add(id)) {
                 throw BackupError.InvalidPackage("Duplicate saved search id: $id")
             }
-            parseInstant(savedSearch.dateAdded, "savedSearches[$index].dateAdded", exportedAt)
+            parseInstant(savedSearch.dateAdded, "savedSearches[$index].dateAdded", exportedAt, now)
             savedSearch.copy(id = id)
         }
 
@@ -144,11 +220,7 @@ object BackupValidator {
             bookmarks = bookmarks,
             fonts = fonts,
             collections = collections,
-            savedSearches = savedSearches,
-            readingQueues = manifest.readingQueues,
-            readingQueueMemberships = manifest.readingQueueMemberships,
-            annotations = manifest.annotations,
-            tombstones = manifest.tombstones
+            savedSearches = savedSearches
         )
     }
 
@@ -196,6 +268,30 @@ object BackupValidator {
     }
 
     /**
+     * Lenient ISO-8601 parse clamped to `now + BackupMergeService.FUTURE_CLOCK_SKEW` (matching iOS
+     * `clampedArchiveDate` + `try? decodeIfPresent` for `coverArtPreferenceChangedAt`). Does not
+     * clamp down to `exportedAt`, so a monotonic per-field stamp written under small clock skew
+     * survives export/re-export; blank or malformed values yield `null` without rejecting the manifest.
+     */
+    fun parseClampedOptionalInstant(
+        value: String?,
+        now: Instant = Instant.now()
+    ): Instant? {
+        val trimmed = value?.takeIf { it.isNotBlank() } ?: return null
+        val parsed = try {
+            Instant.parse(trimmed)
+        } catch (_: DateTimeParseException) {
+            try {
+                OffsetDateTime.parse(trimmed).toInstant()
+            } catch (_: DateTimeParseException) {
+                return null
+            }
+        }
+        val maxAllowed = now.plus(BackupMergeService.FUTURE_CLOCK_SKEW)
+        return if (parsed.isAfter(maxAllowed)) maxAllowed else parsed
+    }
+
+    /**
      * Lead L-2. `Instant.now()` can carry sub-millisecond precision, and
      * `Instant.toString()` then emits six or nine fractional digits. Apple's
      * ISO-8601 decoder accepts at most three, and a single unparseable date
@@ -206,8 +302,16 @@ object BackupValidator {
      * already all the merge rules compare on (`KudosTypeConverters` stores
      * epoch-millis), so no conflict resolution changes.
      */
-    fun formatInstant(instant: Instant): String =
-        instant.truncatedTo(ChronoUnit.MILLIS).toString()
+    /**
+     * Always three fractional digits, as iOS writes them ("2023-11-14T22:13:20.000Z").
+     * `Instant.toString()` drops a zero fraction, so the same instant read the same
+     * but did not round-trip byte-for-byte between the apps.
+     */
+    fun formatInstant(instant: Instant): String = BACKUP_INSTANT_FORMAT.format(instant.truncatedTo(ChronoUnit.MILLIS))
+
+    private val BACKUP_INSTANT_FORMAT: java.time.format.DateTimeFormatter =
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(java.time.ZoneOffset.UTC)
+    private val accentPattern = Regex("^#[0-9A-Fa-f]{6}$")
 
     fun normalizeSettings(
         settings: BackupSettingsPayload,
@@ -229,8 +333,7 @@ object BackupValidator {
                 ?: defaults.matureContentMode,
             appTheme = settings.appTheme.takeIf { it in appThemes } ?: defaults.appTheme,
             readerTheme = settings.readerTheme.takeIf { it in readerThemes } ?: defaults.readerTheme,
-            accentColorHex = settings.accentColorHex.takeIf { accentPattern.matches(it) }
-                ?: defaults.accentColorHex
+            accentColorHex = settings.accentColorHex?.trim()?.takeIf { accentPattern.matches(it) }
         )
     }
 

@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.account
 
 import androidx.lifecycle.ViewModel
+import io.github.cidy02.kudos.network.ao3.AO3PageCache
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.cidy02.kudos.network.ao3.AO3Error
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import io.github.cidy02.kudos.network.ao3.displayMessage
 
@@ -48,7 +50,11 @@ data class AccountInboxUiState(
     val actionNotice: String? = null,
     /** Work id → authors from progressive enrichment (unbounded per VM instance). */
     val workAuthorsById: Map<Long, List<AO3CommentWorkAuthor>> = emptyMap(),
-    val pageUrl: String? = null
+    val pageUrl: String? = null,
+    val isShowingStaleCache: Boolean = false,
+    /** A page that could not be read while another was on screen, and why (iOS `paginationFailed`). */
+    val failedPage: Int? = null,
+    val failedPageMessage: String? = null
 ) {
     enum class Phase {
         Idle,
@@ -65,11 +71,22 @@ data class AccountInboxUiState(
     val selectedItems: List<AO3InboxItem>
         get() = items.filter { it.id in selectedItemIds }
 
+    /**
+     * The filters of the page on screen, which light the pill: [filterValues] is what was asked
+     * for, and a failed request would light its pill over the old rows (iOS
+     * `currentFilterValues`; A59).
+     */
+    val currentFilterValues: Map<String, String>
+        get() = filterForm?.selectedValues.orEmpty()
+
     val allCurrentPageSelected: Boolean
         get() = selectableItemIds.isNotEmpty() && selectableItemIds.all { it in selectedItemIds }
 
     val canSelectItems: Boolean
         get() = bulkForm != null && selectableItemIds.isNotEmpty()
+
+    fun canPerformItemAction(action: AO3InboxBulkAction, item: AO3InboxItem): Boolean =
+        item.id in selectableItemIds && bulkForm?.parameters(listOf(item), action) != null
 
     val canFilter: Boolean
         get() = filterForm != null
@@ -86,25 +103,37 @@ class AccountInboxViewModel(
     private var loadJob: Job? = null
     private var enrichmentJob: Job? = null
     private var bulkJob: Job? = null
+    private val attemptedWorkIds = mutableSetOf<Long>()
 
     init {
-        load(page = 1)
+        load(page = 1, bypassCache = true)
+        viewModelScope.launch {
+            var first = true
+            repository.sessionChanges.collect {
+                if (first) { first = false; return@collect }
+                loadJob?.cancel(); enrichmentJob?.cancel(); bulkJob?.cancel()
+                mutableState.value = AccountInboxUiState()
+                attemptedWorkIds.clear()
+                load(page = 1, bypassCache = true)
+            }
+        }
     }
 
-    fun load(page: Int) {
-        if (mutableState.value.isPerformingBulkAction) return
+    fun load(page: Int, bypassCache: Boolean = false): Job? {
+        if (mutableState.value.isPerformingBulkAction) return null
         loadJob?.cancel()
         enrichmentJob?.cancel()
         val previous = mutableState.value
         loadJob = viewModelScope.launch {
             mutableState.update {
                 it.copy(
-                    phase = if (it.items.isEmpty()) {
+                    phase = if (it.pageUrl == null) {
                         AccountInboxUiState.Phase.Loading
                     } else {
                         AccountInboxUiState.Phase.Loaded
                     },
-                    actionError = null
+                    actionError = null,
+                    failedPage = null, failedPageMessage = null
                 )
             }
             val filterForm = previous.filterForm
@@ -113,10 +142,17 @@ class AccountInboxViewModel(
                 val result = repository.load(
                     page = page,
                     filterForm = filterForm,
-                    filterValues = filterValues
+                    filterValues = filterValues,
+                    bypassCache = bypassCache
                 )
             ) {
                 is AO3Result.Success -> {
+                    if (result.isStale && previous.pageUrl != null && bypassCache) {
+                        mutableState.update { it.copy(phase = AccountInboxUiState.Phase.Loaded,
+                            isShowingStaleCache = true, failedPage = page,
+                            failedPageMessage = "Couldn't refresh your inbox. Showing the page already loaded.") }
+                        return@launch
+                    }
                     val pageData = result.value
                     mutableState.update {
                         it.copy(
@@ -133,43 +169,40 @@ class AccountInboxViewModel(
                             isSelecting = false,
                             selectedItemIds = emptySet(),
                             pageUrl = pageData.pageUrl,
+                            isShowingStaleCache = result.isStale,
                             actionError = null
                         )
                     }
-                    startWorkContextEnrichment(pageData.items)
+                    if (!result.isStale) {
+                        if (bypassCache) attemptedWorkIds.clear()
+                        startWorkContextEnrichment(pageData.items)
+                    }
                 }
                 is AO3Result.Failure -> {
-                    if (result.error == AO3Error.AuthenticationRequired) {
-                        mutableState.update {
-                            it.copy(
-                                phase = AccountInboxUiState.Phase.Failed,
-                                items = emptyList(),
-                                actionError = result.error.displayMessage()
-                            )
-                        }
-                    } else {
-                        mutableState.update {
-                            it.copy(
-                                phase = if (it.items.isEmpty()) {
-                                    AccountInboxUiState.Phase.Failed
-                                } else {
-                                    AccountInboxUiState.Phase.Loaded
-                                },
-                                actionError = result.error.displayMessage()
-                            )
-                        }
+                    mutableState.update {
+                        // A page that failed while another was on screen does not take that one
+                        // away: the reader lost page 1 because page 2 would not load (iOS T91-RF8).
+                        // A session that ended still clears everything: nothing of it stays.
+                        if (it.pageUrl != null && result.error != AO3Error.AuthenticationRequired) {
+                            it.copy(phase = AccountInboxUiState.Phase.Loaded, failedPage = page,
+                                failedPageMessage = result.error.displayMessage())
+                        } else it.copy(phase = AccountInboxUiState.Phase.Failed,
+                            items = emptyList(), bulkForm = null, filterForm = null,
+                            isShowingStaleCache = false, actionError = result.error.displayMessage())
                     }
                 }
             }
         }
+        return loadJob
     }
 
     fun retry() {
-        load(mutableState.value.currentPage)
+        load(mutableState.value.currentPage, bypassCache = true)
     }
 
-    fun refresh() {
-        load(mutableState.value.currentPage)
+    suspend fun refresh() {
+        val job = load(mutableState.value.currentPage, bypassCache = true) ?: return
+        try { job.join() } finally { if (job.isActive) job.cancel() }
     }
 
     fun goToPage(page: Int) {
@@ -214,18 +247,35 @@ class AccountInboxViewModel(
     }
 
     fun applyFilter(fieldName: String, value: String) {
+        applyFilters(mapOf(fieldName to value))
+    }
+
+    /** The sheet can outlive a login change, including a new session with the same username. */
+    internal fun applyStagedFilters(values: Map<String, String>, openedIn: AO3PageCache.Scope) {
+        if (openedIn == viewerScope()) applyFilters(values)
+    }
+
+    fun applyFilters(values: Map<String, String>) {
         val state = mutableState.value
         if (state.isPerformingBulkAction) return
-        val field = state.filterForm?.fields?.firstOrNull { it.name == fieldName } ?: return
-        if (field.options.none { it.value == value }) return
+        if (values.isEmpty()) return
+        val fields = state.filterForm?.fields ?: return
+        if (values.any { (name, value) ->
+                fields.firstOrNull { it.name == name }
+                    ?.options
+                    ?.none { it.value == value } != false
+            }
+        ) {
+            return
+        }
         mutableState.update {
             it.copy(
-                filterValues = it.filterValues + (fieldName to value),
+                filterValues = it.filterValues + values,
                 isSelecting = false,
                 selectedItemIds = emptySet()
             )
         }
-        load(page = 1)
+        load(page = 1, bypassCache = true)
     }
 
     fun clearActionError() {
@@ -236,21 +286,29 @@ class AccountInboxViewModel(
         mutableState.update { it.copy(actionNotice = null) }
     }
 
-    fun canPerformItemAction(action: AO3InboxBulkAction, item: AO3InboxItem): Boolean {
-        val form = mutableState.value.bulkForm ?: return false
-        if (item.id !in mutableState.value.selectableItemIds) return false
-        return form.parameters(listOf(item), action) != null
+    fun canPerformItemAction(action: AO3InboxBulkAction, item: AO3InboxItem): Boolean =
+        mutableState.value.canPerformItemAction(action, item)
+
+    /** The session a confirmation is opened in, so its Confirm can be refused in another. */
+    fun viewerScope(): AO3PageCache.Scope = repository.viewerScope()
+
+    /** [openedIn]: the session a confirmation was shown in; a Confirm from another sends nothing (A59 review). */
+    fun startItemAction(action: AO3InboxBulkAction, item: AO3InboxItem, openedIn: AO3PageCache.Scope? = null) {
+        startAction(action, listOf(item), openedIn)
     }
 
-    fun startItemAction(action: AO3InboxBulkAction, item: AO3InboxItem) {
-        startAction(action, listOf(item))
+    fun startBulkAction(
+        action: AO3InboxBulkAction,
+        openedIn: AO3PageCache.Scope? = null,
+        items: List<AO3InboxItem>? = null
+    ) {
+        // A delete dialog passes the items it showed. Mark read and mark unread
+        // pass none, and send whatever is selected now.
+        startAction(action, items ?: mutableState.value.selectedItems, openedIn)
     }
 
-    fun startBulkAction(action: AO3InboxBulkAction) {
-        startAction(action, mutableState.value.selectedItems)
-    }
-
-    private fun startAction(action: AO3InboxBulkAction, items: List<AO3InboxItem>) {
+    private fun startAction(action: AO3InboxBulkAction, items: List<AO3InboxItem>, openedIn: AO3PageCache.Scope? = null) {
+        if (openedIn != null && openedIn != repository.viewerScope()) return
         val state = mutableState.value
         if (state.isPerformingBulkAction) return
         val form = state.bulkForm ?: return
@@ -259,6 +317,7 @@ class AccountInboxViewModel(
         if (!items.all { it.id in state.selectableItemIds }) return
         if (form.parameters(items, action) == null) return
 
+        val expectedViewer = repository.viewerScope()
         bulkJob?.cancel()
         bulkJob = viewModelScope.launch {
             mutableState.update {
@@ -270,10 +329,12 @@ class AccountInboxViewModel(
                         action = action,
                         form = form,
                         items = items,
-                        referer = referer
+                        referer = referer,
+                        expectedGeneration = expectedViewer.generation
                     )
                 ) {
                     is AO3Result.Success -> {
+                        if (repository.viewerScope() != expectedViewer) return@launch
                         mutableState.update {
                             it.copy(
                                 isSelecting = false,
@@ -286,6 +347,7 @@ class AccountInboxViewModel(
                         reloadAfterWrite(state.currentPage)
                     }
                     is AO3Result.Failure -> {
+                        if (repository.viewerScope() != expectedViewer) return@launch
                         mutableState.update {
                             it.copy(
                                 isPerformingBulkAction = false,
@@ -295,6 +357,7 @@ class AccountInboxViewModel(
                     }
                 }
             } catch (error: CancellationException) {
+                if (repository.viewerScope() != expectedViewer) throw error
                 // POST may have landed — do not silently retry.
                 mutableState.update {
                     it.copy(
@@ -305,12 +368,17 @@ class AccountInboxViewModel(
                 }
                 throw error
             } catch (error: Exception) {
+                if (repository.viewerScope() != expectedViewer) return@launch
                 mutableState.update {
                     it.copy(
                         isPerformingBulkAction = false,
                         actionError = error.message
                             ?: "Couldn't confirm this posted — reload to check AO3's current state."
                     )
+                }
+            } finally {
+                if (repository.viewerScope() == expectedViewer) {
+                    mutableState.update { it.copy(isPerformingBulkAction = false) }
                 }
             }
         }
@@ -322,7 +390,8 @@ class AccountInboxViewModel(
             val result = repository.load(
                 page = page,
                 filterForm = state.filterForm,
-                filterValues = state.filterValues
+                filterValues = state.filterValues,
+                bypassCache = true
             )
         ) {
             is AO3Result.Success -> {
@@ -338,14 +407,17 @@ class AccountInboxViewModel(
                         bulkForm = pageData.bulkForm,
                         filterForm = pageData.filterForm,
                         filterValues = pageData.filterForm?.selectedValues ?: it.filterValues,
-                        pageUrl = pageData.pageUrl
+                        pageUrl = pageData.pageUrl,
+                        isShowingStaleCache = result.isStale
                     )
                 }
                 startWorkContextEnrichment(pageData.items)
             }
             is AO3Result.Failure -> {
                 mutableState.update {
-                    it.copy(actionError = result.error.displayMessage())
+                    it.copy(phase = AccountInboxUiState.Phase.Failed, items = emptyList(),
+                        bulkForm = null, filterForm = null, isShowingStaleCache = false,
+                        actionError = result.error.displayMessage())
                 }
             }
         }
@@ -363,12 +435,14 @@ class AccountInboxViewModel(
         if (workIds.isEmpty()) return
         enrichmentJob = viewModelScope.launch {
             for (workId in workIds) {
-                if (mutableState.value.workAuthorsById.containsKey(workId)) continue
+                if (mutableState.value.workAuthorsById.containsKey(workId) || workId in attemptedWorkIds) continue
+                // Remember the attempt before the read, including a failed or cancelled one.
+                attemptedWorkIds.add(workId)
                 try {
-                    coordinator.coordinate {
+                    val canContinue = coordinator.coordinate {
                         when (
                             val result = commentRepository.loadThread(
-                                AO3CommentTarget.Work(workId)
+                                AO3CommentTarget.Work(workId), useCache = false
                             )
                         ) {
                             is AO3Result.Success -> {
@@ -379,19 +453,21 @@ class AccountInboxViewModel(
                                             (workId to authors)
                                     )
                                 }
+                                true
                             }
                             is AO3Result.Failure -> {
-                                // Leave row without a badge; don't block the page.
-                                if (result.error == AO3Error.AuthenticationRequired) {
-                                    return@coordinate
-                                }
+                                // One unavailable work does not block the rest; a systemic
+                                // failure stops the batch rather than spending more reads.
+                                result.error == AO3Error.NotFound || result.error == AO3Error.Forbidden
                             }
                         }
                     }
+                    if (!canContinue) return@launch
                 } catch (_: CancellationException) {
                     return@launch
                 } catch (_: Exception) {
-                    // Offline / rate-limit / parse — skip this work, continue.
+                    // A systemic failure stops the batch.
+                    return@launch
                 }
             }
         }

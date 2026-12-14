@@ -13,10 +13,14 @@ class AO3AuthRepository(
     private val sessionStore: AO3SessionStore,
     private val cookieStore: AO3CookieStore,
     private val cookieJar: AO3CookieJar = AO3CookieJar(),
-    private val sessionValidator: AO3SessionValidating? = null
+    private val sessionValidator: AO3SessionValidating? = null,
+    private val commentDraftStore: io.github.cidy02.kudos.network.ao3.comments.CommentDraftStore? = null
 ) {
     private val mutableState = MutableStateFlow<AO3AuthState>(AO3AuthState.Restoring)
     val state: StateFlow<AO3AuthState> = mutableState.asStateFlow()
+
+    private val mutableNoticeMessage = MutableStateFlow<String?>(null)
+    val noticeMessage: StateFlow<String?> = mutableNoticeMessage.asStateFlow()
 
     private val mutableSessionHealth = MutableStateFlow<AO3SessionHealth>(AO3SessionHealth.Unknown)
     /**
@@ -35,6 +39,8 @@ class AO3AuthRepository(
      * Port of iOS `AO3AuthService.sessionGeneration`.
      */
     private var sessionGeneration: Int = 0
+    private val mutableGeneration = MutableStateFlow(0)
+    val generation: StateFlow<Int> = mutableGeneration.asStateFlow()
 
     /**
      * Short critical-section lock for generation check + session mutation.
@@ -52,6 +58,50 @@ class AO3AuthRepository(
     suspend fun restoreSession() {
         if (didRestore) return
         didRestore = true
+        try { readAndCheckSavedSession() } finally { savedSessionRead.complete(Unit) }
+    }
+
+    private val savedSessionRead = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+    /**
+     * Returns once [restoreSession] has put the saved session back, or found there is none: the
+     * file's read, not its check against AO3, which can take as long as the network does.
+     *
+     * The session's generation is advanced when the restore *starts*, so a page that reloads on
+     * that asks AO3 before the session is there and is told to log in. The app draws no page
+     * until this returns, so no page is in that position.
+     */
+    suspend fun awaitSavedSession() = savedSessionRead.await()
+
+    /** A warm screenshot launch can enter the fixture session after an ordinary signed-out launch. */
+    internal suspend fun useDebugDemoSession() {
+        if (io.github.cidy02.kudos.BuildConfig.DEBUG &&
+            io.github.cidy02.kudos.network.ao3.DemoNetwork.isActive &&
+            io.github.cidy02.kudos.network.ao3.DemoNetwork.signedIn &&
+            mutableState.value != AO3AuthState.SignedIn("AO3_Reader")) {
+            readAndCheckSavedSession()
+        }
+    }
+
+    private suspend fun readAndCheckSavedSession() {
+        // Design review only (iOS AO3AuthService `DemoNetworkBlock.demoSignedIn`): a local demo
+        // session; every AO3 request in the demo is answered by the fixtures.
+        if (io.github.cidy02.kudos.network.ao3.DemoNetwork.isActive &&
+            io.github.cidy02.kudos.network.ao3.DemoNetwork.signedIn
+        ) {
+            sessionMutex.withLock {
+                advanceSessionGenerationLocked()
+                val demoCookie = AO3StoredCookie(
+                    name = AO3StoredCookie.SessionCookieName,
+                    value = "demo",
+                    domain = "archiveofourown.org",
+                    path = "/"
+                )
+                currentSession = AO3Session(username = "AO3_Reader", cookies = listOf(demoCookie))
+                mutableState.value = AO3AuthState.SignedIn("AO3_Reader")
+            }
+            return
+        }
         val expectedGeneration = sessionMutex.withLock {
             mutableState.value = AO3AuthState.Restoring
             advanceSessionGenerationLocked()
@@ -75,7 +125,7 @@ class AO3AuthRepository(
         // IOException (corrupt/half-written file, disk error) must not crash
         // launch — fall back to signed-out, same as a missing session.
         val restored = try {
-            sessionStore.load()
+            sessionStore.load()?.identityOnly()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -98,6 +148,7 @@ class AO3AuthRepository(
             // only to have this continuation reinstall them immediately after.
             cookieStore.install(restored)
         }
+        savedSessionRead.complete(Unit)
 
         val validator = sessionValidator
         if (validator == null) {
@@ -123,6 +174,7 @@ class AO3AuthRepository(
                         if (sessionGeneration != expectedGeneration) return
                         clearSessionLocked()
                         mutableState.value = AO3AuthState.Expired()
+                        mutableNoticeMessage.value = "Your AO3 session expired. Please log in again."
                         mutableSessionHealth.value = AO3SessionHealth.Expired
                     }
                 }
@@ -180,6 +232,7 @@ class AO3AuthRepository(
                         if (currentSession != session) return
                         // Bump generation so any other in-flight continuation
                         // that captured the pre-refresh generation goes stale.
+                        moveUnnamedDraftsLocked(validation.session, expectedGeneration)
                         advanceSessionGenerationLocked()
                         applyValidSessionLocked(validation.session, markHealthy = true)
                     }
@@ -189,6 +242,7 @@ class AO3AuthRepository(
                         if (sessionGeneration != expectedGeneration) return
                         clearSessionLocked()
                         mutableState.value = AO3AuthState.Expired()
+                        mutableNoticeMessage.value = "Your AO3 session expired. Please log in again."
                         mutableSessionHealth.value = AO3SessionHealth.Expired
                     }
                 }
@@ -209,6 +263,23 @@ class AO3AuthRepository(
             mutableState.value = AO3AuthState.SigningIn
             advanceSessionGenerationLocked()
         }
+        return try {
+            acceptWebLogin(username, expectedGeneration)
+        } catch (cancelled: CancellationException) {
+            // The login screen went away mid-capture: nothing was saved, and "Signing in" must
+            // not stay on screen for good (A61 #1).
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                sessionMutex.withLock {
+                    if (sessionGeneration == expectedGeneration && mutableState.value == AO3AuthState.SigningIn) {
+                        mutableState.value = AO3AuthState.SignedOut
+                    }
+                }
+            }
+            throw cancelled
+        }
+    }
+
+    private suspend fun acceptWebLogin(username: String, expectedGeneration: Int): AO3Result<AO3Session> {
         val trimmed = username.trim()
         if (trimmed.isBlank()) {
             val error = AO3Error.Validation("AO3 username could not be detected.")
@@ -222,7 +293,7 @@ class AO3AuthRepository(
             return AO3Result.Failure(error)
         }
 
-        val session = cookieStore.captureSession(trimmed)
+        val session = cookieStore.captureSession(trimmed)?.identityOnly()
         if (session == null) {
             val error = AO3Error.AuthenticationRequired
             sessionMutex.withLock {
@@ -241,8 +312,21 @@ class AO3AuthRepository(
                 // reinstall this (possibly stale) WebView snapshot.
                 return AO3Result.Failure(AO3Error.AuthenticationRequired)
             }
-            // Fresh login is trusted for gating but has not been re-checked on demand.
-            applyValidSessionLocked(session, markHealthy = false)
+            // Fresh login is trusted for gating but has not been re-checked on demand. Once the
+            // save starts it finishes; a store that cannot save securely is an error shown to
+            // the reader, not an exception out of the login screen (A61 #3).
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    applyValidSessionLocked(session, markHealthy = false)
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                currentSession = null
+                cookieStore.clear()
+                mutableState.value = AO3AuthState.Error("AO3 logged in, but the session could not be saved securely.")
+                mutableSessionHealth.value = AO3SessionHealth.Unknown
+                return AO3Result.Failure(AO3Error.Validation("The session could not be saved securely."))
+            }
         }
         return AO3Result.Success(session)
     }
@@ -256,19 +340,27 @@ class AO3AuthRepository(
 
     fun username(): String? = currentSession?.username
 
-    suspend fun sessionDidExpire() {
+    suspend fun sessionDidExpire(expectedGeneration: Int? = null) {
         sessionMutex.withLock {
+            if (expectedGeneration != null && expectedGeneration != sessionGeneration) return
             clearSessionLocked()
             mutableState.value = AO3AuthState.Expired()
+            mutableNoticeMessage.value = "Your AO3 session expired. Please log in again."
             mutableSessionHealth.value = AO3SessionHealth.Expired
         }
     }
 
     suspend fun logout() {
         sessionMutex.withLock {
-            clearSessionLocked()
+            val deleted = clearSessionLocked()
             mutableState.value = AO3AuthState.SignedOut
             mutableSessionHealth.value = AO3SessionHealth.Unknown
+            mutableNoticeMessage.value = if (!deleted) {
+                "Signed out here, but this device couldn't fully remove the saved AO3 session. " +
+                    "It won't be restored automatically — we'll keep retrying."
+            } else {
+                "Logged out of AO3."
+            }
         }
     }
 
@@ -276,7 +368,9 @@ class AO3AuthRepository(
      * Must be called while [sessionMutex] is held. Writes durable session +
      * installs cookies + updates in-memory state.
      */
-    private suspend fun applyValidSessionLocked(session: AO3Session, markHealthy: Boolean) {
+    private suspend fun applyValidSessionLocked(rawSession: AO3Session, markHealthy: Boolean) {
+        val session = rawSession.identityOnly()
+        moveUnnamedDraftsLocked(session, sessionGeneration)
         sessionStore.save(session)
         // save() also clears removal-pending on file stores; call explicitly so
         // in-memory / custom stores stay consistent.
@@ -284,10 +378,19 @@ class AO3AuthRepository(
         cookieStore.install(session)
         currentSession = session
         mutableState.value = AO3AuthState.SignedIn(session.username)
+        mutableNoticeMessage.value = null
         mutableSessionHealth.value = if (markHealthy) {
             AO3SessionHealth.Healthy(System.currentTimeMillis())
         } else {
             AO3SessionHealth.Unknown
+        }
+    }
+
+    private suspend fun moveUnnamedDraftsLocked(session: AO3Session, generation: Int) {
+        if (currentSession?.username?.isBlank() == true && session.username.isNotBlank()) {
+            commentDraftStore?.move(
+                io.github.cidy02.kudos.network.ao3.comments.CommentDraftIdentity.unnamedSession(generation), session.username
+            )
         }
     }
 
@@ -296,7 +399,10 @@ class AO3AuthRepository(
      * in-flight continuation becomes stale, then clears memory + durable store
      * + cookies. Honours delete failure by marking removal pending.
      */
-    private suspend fun clearSessionLocked() {
+    private suspend fun clearSessionLocked(): Boolean {
+        currentSession?.username?.takeIf { it.isNotBlank() }?.let {
+            io.github.cidy02.kudos.network.ao3.comments.CommentSubmissionStore.shared.clear(it)
+        }
         advanceSessionGenerationLocked()
         currentSession = null
         val deleted = sessionStore.delete()
@@ -306,10 +412,13 @@ class AO3AuthRepository(
             sessionStore.markRemovalPending()
         }
         cookieStore.clear()
+        return deleted
     }
 
     private fun advanceSessionGenerationLocked(): Int {
+        io.github.cidy02.kudos.network.ao3.AO3PageCache.shared.clear()
         sessionGeneration += 1
+        mutableGeneration.value = sessionGeneration
         return sessionGeneration
     }
 
@@ -318,6 +427,10 @@ class AO3AuthRepository(
         val deleted = sessionStore.delete()
         if (deleted) {
             sessionStore.clearRemovalPending()
+        }
+        if (!deleted) {
+            mutableNoticeMessage.value = "Couldn't finish removing a previous AO3 session from this device. " +
+                "We'll keep retrying; you are not signed in."
         }
         // If still failing, leave the marker set so the next launch also refuses.
     }

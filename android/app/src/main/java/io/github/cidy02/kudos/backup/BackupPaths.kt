@@ -1,6 +1,8 @@
 package io.github.cidy02.kudos.backup
 
+import io.github.cidy02.kudos.works.WorkConversionRecord
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
 
@@ -25,6 +27,58 @@ object BackupPaths {
     const val WORKS_DIRECTORY = "Works"
     const val FONTS_DIRECTORY = "Fonts"
 
+    /**
+     * iOS `Originals/`: the file a converted import was made from (`<work>.<ext>`) and the
+     * record of its conversion (`<work>.conversion.json`). In a backup archive and in the
+     * sync folder alike.
+     */
+    const val ORIGINALS_DIRECTORY = "Originals"
+    const val CONVERSION_RECORD_SUFFIX = ".conversion.json"
+
+    /** iOS `Storage.originalDocumentURL`: the work's UUID in capitals, then the extension. */
+    fun iosOriginalFileName(workId: String, extension: String): String =
+        "${canonicalUuid(workId, "work.id").uppercase(Locale.ROOT)}.$extension"
+
+    /** iOS `WorkConversionRecord.url`. */
+    fun iosConversionRecordFileName(workId: String): String =
+        "${canonicalUuid(workId, "work.id").uppercase(Locale.ROOT)}$CONVERSION_RECORD_SUFFIX"
+
+    /**
+     * The work an `Originals/` file belongs to (its id, lowercase), and whether the file is the
+     * conversion record. Null for a name iOS would not have written; such a file is ignored,
+     * as iOS's restore ignores it.
+     */
+    fun parseOriginalFileName(fileName: String): Pair<String, Boolean>? {
+        if (!isSafeFontFileName(fileName) || fileName.length <= 36) return null
+        val id = fileName.take(36)
+        val suffix = fileName.drop(36)
+        val isRecord = suffix == CONVERSION_RECORD_SUFFIX
+        if (!isRecord && (!(suffix.startsWith('.') || suffix.startsWith('-')) ||
+                suffix.substringAfterLast('.', "").isEmpty())) return null
+        // iOS `FolderSyncService.removeOrphanedOriginals` uses UUID(uuidString:).
+        // Java also accepts short components ("1-1-1-1-1"); those are not our files.
+        return runCatching { UUID.fromString(id).toString() }.getOrNull()
+            ?.takeIf { it.equals(id, ignoreCase = true) }?.let { it to isRecord }
+    }
+
+    internal fun groupOriginalFiles(names: Set<String>): Map<String, OriginalEntries> =
+        names.sorted().mapNotNull { name ->
+            parseOriginalFileName(name)?.let { (id, record) -> Triple(id, record, name) }
+        }.groupBy { it.first }.mapValues { (_, files) ->
+            OriginalEntries(
+                documents = files.filterNot { it.second }.map { it.third },
+                record = files.firstOrNull { it.second }?.third
+            )
+        }
+
+    internal data class OriginalEntries(val documents: List<String>, val record: String?) {
+        fun documentName(workId: String, conversion: WorkConversionRecord?): String? {
+            if (documents.size == 1) return documents.single()
+            val extension = conversion?.originalPathExtension ?: return null
+            return documents.firstOrNull { it.equals(iosOriginalFileName(workId, extension), ignoreCase = true) }
+        }
+    }
+
     fun canonicalUuid(value: String, field: String = "id"): String {
         return try {
             UUID.fromString(value).toString()
@@ -43,6 +97,16 @@ object BackupPaths {
 
     fun workEntryName(workId: String): String {
         return "$WORKS_DIRECTORY/${canonicalUuid(workId, "work.id")}.epub"
+    }
+
+    /**
+     * Apple `Storage.defaultEPUBAssetIdentifier` / `UUID.uuidString`: uppercase
+     * UUID plus `.epub`. A new restore row on iOS is born with this name, and
+     * `apply` will not replace a non-empty local identifier, so a custom
+     * archived name does not survive a restore onto an empty library.
+     */
+    fun iosEpubAssetIdentifier(workId: String): String {
+        return "${canonicalUuid(workId, "work.id").uppercase(Locale.ROOT)}.epub"
     }
 
     fun fontEntryName(fileName: String): String {
@@ -107,19 +171,9 @@ object BackupPaths {
         val foldedExistingNames = existingNames.mapTo(mutableSetOf()) { fontFileNameKey(it) }
         if (fontFileNameKey(safeName) !in foldedExistingNames) return safeName
 
-        val dotIndex = safeName.lastIndexOf('.').takeIf { it > 0 }
-        val originalBase = dotIndex?.let { safeName.substring(0, it) } ?: safeName
-        val extension = dotIndex?.let { safeName.substring(it) }.orEmpty()
-
         var index = 1
         while (true) {
-            val suffix = "-restored-$index"
-            // Suffix room comes out of the 128-char cap; otherwise a valid
-            // occupied name of length 118–128 can never produce a safe candidate.
-            val budget = (MAX_FONT_FILE_NAME_LENGTH - suffix.length).coerceAtLeast(0)
-            val extensionToUse = extension.take(budget)
-            val baseToUse = originalBase.take(budget - extensionToUse.length)
-            val candidate = "$baseToUse$suffix$extensionToUse"
+            val candidate = restoredFontFileName(safeName, index)
             if (fontFileNameKey(candidate) !in foldedExistingNames && isSafeFontFileName(candidate)) {
                 return candidate
             }
@@ -127,10 +181,52 @@ object BackupPaths {
         }
     }
 
-    fun fontFileNameKey(fileName: String): String = fileName.lowercase(Locale.ROOT)
+    private fun restoredFontFileName(fileName: String, index: Int): String {
+        val dotIndex = fileName.lastIndexOf('.').takeIf { it > 0 }
+        val base = dotIndex?.let { fileName.substring(0, it) } ?: fileName
+        val extension = dotIndex?.let { fileName.substring(it) }.orEmpty()
+        val suffix = "-restored-$index"
+        val budget = (MAX_FONT_FILE_NAME_LENGTH - suffix.length).coerceAtLeast(0)
+        val extensionToUse = extension.take(budget)
+        return "${base.take(budget - extensionToUse.length)}$suffix$extensionToUse"
+    }
+
+    /** Includes only copies named by our collision path, including its 128-character cap. */
+    fun isRestoredFontFileName(candidate: String, original: String): Boolean {
+        val index = Regex("-restored-([1-9][0-9]*)").findAll(candidate).lastOrNull()
+            ?.groupValues?.get(1)?.toIntOrNull() ?: return false
+        return fontFileNameKey(candidate) == fontFileNameKey(restoredFontFileName(sanitizeFontFileName(original), index))
+    }
+
+    // iOS `KudosBackupService.restore` uses Swift String equality, which treats
+    // composed/decomposed Unicode as the same name. Fold only keys, never wire names.
+    fun fontFileNameKey(fileName: String): String =
+        Normalizer.normalize(fileName, Normalizer.Form.NFC).lowercase(Locale.ROOT)
 
     fun sha256(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    /**
+     * iOS `Storage.fileDigest`: SHA-256 in 1 MiB chunks so a large book is not
+     * one resident array. Lowercase hex. Null when the file cannot be read.
+     */
+    fun sha256(file: java.io.File): String? {
+        if (!file.isFile) return null
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 20)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read > 0) digest.update(buffer, 0, read)
+                }
+            }
+            digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+        } catch (_: java.io.IOException) {
+            null
+        }
     }
 }

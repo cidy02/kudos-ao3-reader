@@ -1,6 +1,12 @@
 package io.github.cidy02.kudos.ui.components
 
+import io.github.cidy02.kudos.works.finishedActionLabel
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,10 +44,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.cidy02.kudos.core.model.SavedWork
+import io.github.cidy02.kudos.core.model.WorkDownloadAction
+import io.github.cidy02.kudos.core.model.WorkDownloadSemantics
 import io.github.cidy02.kudos.core.model.WorkCollection
 import io.github.cidy02.kudos.core.model.ReadingQueue
+import io.github.cidy02.kudos.library.LibraryPrivacyVisibility
 import io.github.cidy02.kudos.library.ReadingQueueRepository
+import io.github.cidy02.kudos.works.DownloadQueue
 import io.github.cidy02.kudos.works.WorkRepository
+import io.github.cidy02.kudos.works.WorkTags
 import kotlinx.coroutines.launch
 
 @Composable
@@ -49,9 +60,11 @@ fun WorkBulkActionBar(
     selectedWorks: List<SavedWork>,
     workRepository: WorkRepository,
     queueRepository: ReadingQueueRepository?,
+    downloadQueue: DownloadQueue? = null,
     onDeleted: () -> Unit = {},
     onDone: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    workImporter: io.github.cidy02.kudos.works.WorkImporter? = null
 ) {
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
@@ -61,8 +74,12 @@ fun WorkBulkActionBar(
     
     val hasSelection = selectedWorks.isNotEmpty()
     val allFavorited = hasSelection && selectedWorks.all { it.isFavorite }
-    val allSaved = hasSelection && selectedWorks.all { it.isSaved }
+    val allDownloaded = hasSelection && selectedWorks.all { it.isDownloaded }
     val allFinished = hasSelection && selectedWorks.all { it.isFinished }
+    val canRemoveDownload = selectedWorks.any { it.isDownloaded && it.keptOfflineBy == null }
+
+    suspend fun setDownloaded(downloaded: Boolean) =
+        setWorksDownloaded(selectedWorks, downloaded, workRepository, downloadQueue)
 
     Surface(
         tonalElevation = 6.dp,
@@ -88,11 +105,11 @@ fun WorkBulkActionBar(
                 }
                 IconButton(onClick = {
                     scope.launch {
-                        val target = !allSaved
-                        selectedWorks.forEach { workRepository.setSaved(it.id, target) }
+                        val target = !allDownloaded
+                        setDownloaded(target)
                         onDone()
                     }
-                }, enabled = hasSelection) {
+                }, enabled = hasSelection && (!allDownloaded || canRemoveDownload)) {
                     Icon(Icons.Outlined.Download, "Download")
                 }
                 IconButton(onClick = { showingAddToQueue = true }, enabled = hasSelection) {
@@ -108,7 +125,7 @@ fun WorkBulkActionBar(
                         onDone()
                     }
                 }, enabled = hasSelection) {
-                    Icon(Icons.Outlined.CheckCircle, "Mark Finished")
+                    Icon(Icons.Outlined.CheckCircle, finishedActionLabel(false))
                 }
             }
             
@@ -136,13 +153,14 @@ fun WorkBulkActionBar(
                             onClick = {
                                 overflowExpanded = false
                                 scope.launch {
-                                    selectedWorks.forEach { workRepository.setSaved(it.id, false) }
+                                    setDownloaded(false)
                                     onDone()
                                 }
-                            }
+                            },
+                            enabled = canRemoveDownload
                         )
                         DropdownMenuItem(
-                            text = { Text("Mark Unfinished") },
+                            text = { Text(finishedActionLabel(true)) },
                             onClick = {
                                 overflowExpanded = false
                                 scope.launch {
@@ -181,10 +199,15 @@ fun WorkBulkActionBar(
         }
     }
     
+    val rowEnv = LocalWorkRowEnvironment.current
     DestructiveConfirmation(
         show = confirmDelete,
         title = if (selectedWorks.size == 1) "Remove 1 work?" else "Remove ${selectedWorks.size} works?",
-        text = "Selected works move to Recently Deleted for 90 days.",
+        text = workDeletionMessage(
+            selectedWorks,
+            fileStore = workRepository.fileStore,
+            visibility = { rowEnv?.visibility?.invoke(it) ?: LibraryPrivacyVisibility.Visible }
+        ),
         confirmText = "Remove",
         confirmBeforeDelete = true,
         onConfirm = {
@@ -198,92 +221,178 @@ fun WorkBulkActionBar(
     )
 
     if (showingAddToQueue) {
-        var queues by remember { mutableStateOf<List<ReadingQueue>?>(null) }
-        LaunchedEffect(Unit) {
-            queues = queueRepository?.listQueues() ?: emptyList<ReadingQueue>()
-        }
-        AlertDialog(
-            onDismissRequest = { showingAddToQueue = false },
-            title = { Text("Add Selection to Queue") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (queues == null) {
-                        Text("Loading...", style = MaterialTheme.typography.bodyMedium)
-                    } else if (queues!!.isEmpty()) {
-                        Text("No custom queues yet.", style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        queues!!.forEach { queue ->
-                            TextButton(
-                                onClick = {
-                                    showingAddToQueue = false
-                                    scope.launch {
-                                        selectedWorks.forEach { runCatching { queueRepository?.addWork(queue.id, it.id) } }
-                                        onDone()
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(queue.displayName, modifier = Modifier.fillMaxWidth())
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showingAddToQueue = false }) { Text("Close") } }
+        io.github.cidy02.kudos.library.QueueMembershipDialog(
+            works = selectedWorks, repository = queueRepository, importer = workImporter,
+            onDismiss = { showingAddToQueue = false }
         )
     }
 
     if (showingAddToCollection) {
-        var newName by remember { mutableStateOf("") }
-        var collections by remember { mutableStateOf<List<WorkCollection>?>(null) }
-        LaunchedEffect(Unit) {
-            collections = workRepository.allCollections()
+        AddSelectionToCollectionDialog(
+            selectedWorks = selectedWorks,
+            workRepository = workRepository,
+            onAdded = {},
+            onDismiss = { showingAddToCollection = false }
+        )
+    }
+}
+
+/** Download, or its removal, for several works: what one work's Download button does, for each. */
+internal suspend fun setWorksDownloaded(
+    works: List<SavedWork>,
+    downloaded: Boolean,
+    workRepository: WorkRepository,
+    downloadQueue: DownloadQueue?
+) {
+    for (selected in works) {
+        val work = workRepository.getWork(selected.id) ?: continue
+        val action = WorkDownloadSemantics.action(
+            work.hasEpub,
+            work.isDownloaded,
+            work.hasAo3WorkId,
+            work.keptOfflineBy
+        ) ?: continue
+        if (downloaded) {
+            workRepository.setSaved(work.id, true)
+            if (!work.hasEpub) {
+                val ao3Id = WorkTags.ao3WorkIdFromUrl(work.sourceUrl) ?: continue
+                downloadQueue?.enqueueLocal(ao3Id, work.title, work.sourceUrl, force = true)
+            }
+        } else if (action == WorkDownloadAction.RemoveDownload) {
+            workRepository.setSaved(work.id, false)
         }
-        AlertDialog(
-            onDismissRequest = { showingAddToCollection = false },
-            title = { Text("Add Selection to Collection") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = { Text("New or existing collection") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (collections != null && collections!!.isNotEmpty()) {
-                        Text("Existing collections:", style = MaterialTheme.typography.labelMedium)
-                        collections!!.forEach { col ->
-                            TextButton(
-                                onClick = {
-                                    showingAddToCollection = false
-                                    scope.launch {
-                                        selectedWorks.forEach { runCatching { workRepository.addToCollection(it.id, col.name) } }
-                                        onDone()
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(col.name, modifier = Modifier.fillMaxWidth())
-                            }
+    }
+}
+
+/** A queue to put a selection in: the picker of Add to Queue and of Move to. */
+@Composable
+internal fun QueuePickerDialog(
+    title: String,
+    queueRepository: ReadingQueueRepository?,
+    /** The queue the selection is in, for Move to: not a place to move it. */
+    excludeQueueId: String? = null,
+    onPick: (ReadingQueue) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var queues by remember { mutableStateOf<List<ReadingQueue>?>(null) }
+    LaunchedEffect(Unit) {
+        queues = queueRepository?.listQueues().orEmpty().filter { it.id != excludeQueueId && !it.isDeleted }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val loaded = queues
+                if (loaded == null) {
+                    Text("Loading...", style = MaterialTheme.typography.bodyMedium)
+                } else if (loaded.isEmpty()) {
+                    Text(if (excludeQueueId == null) "No custom queues yet." else "No other queues yet.",
+                        style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    loaded.forEach { queue ->
+                        TextButton(onClick = { onPick(queue) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(queue.displayName, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = newName.trim().isNotEmpty(),
-                    onClick = {
-                        val name = newName.trim()
-                        showingAddToCollection = false
-                        scope.launch {
-                            selectedWorks.forEach { runCatching { workRepository.addToCollection(it.id, name) } }
-                            onDone()
-                        }
-                    }
-                ) { Text("Add") }
-            },
-            dismissButton = { TextButton(onClick = { showingAddToCollection = false }) { Text("Cancel") } }
-        )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+/** The memberships every selected work has: checked rows, so a tap adds to all or removes from all. */
+internal fun sharedMemberships(memberships: List<Set<String>>): Set<String> =
+    memberships.reduceOrNull { shared, next -> shared intersect next }.orEmpty()
+
+/** A collection, new or existing, for a selection. */
+@Composable
+internal fun AddSelectionToCollectionDialog(
+    selectedWorks: List<SavedWork>,
+    workRepository: WorkRepository,
+    onAdded: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var newName by remember { mutableStateOf("") }
+    var collections by remember { mutableStateOf<List<WorkCollection>>(emptyList()) }
+    var memberIds by remember { mutableStateOf(emptySet<String>()) }
+    var working by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    suspend fun reload() {
+        val ids = selectedWorks.map { it.id }
+        collections = workRepository.allCollections()
+        memberIds = collections.filter { it.workIds.containsAll(ids) }.mapTo(mutableSetOf()) { it.id }
     }
+    fun change(action: suspend () -> Unit) {
+        working = true
+        scope.launch {
+            try { action(); reload(); onAdded() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (failure: Exception) { error = failure.message ?: "Could not change collection membership." } finally { working = false }
+        }
+    }
+    // Opening only reads; onAdded is for a change made here. Calling it on open let a caller
+    // that reloads on it reopen the read, again and again.
+    LaunchedEffect(selectedWorks.map { it.id }) {
+        working = true
+        try { reload() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (failure: Exception) { error = failure.message ?: "Could not read collections." } finally { working = false }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!working) onDismiss() },
+        title = { Text("Add to Collection") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = newName, onValueChange = { newName = it },
+                    label = { Text("New Collection") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                TextButton(enabled = !working && newName.trim().isNotEmpty(), onClick = {
+                    change {
+                        val collection = workRepository.createCollection(newName.trim())
+                        newName = ""
+                        selectedWorks.forEach { workRepository.addWorkToCollection(it.id, collection.id) }
+                    }
+                }) { Text("Add") }
+                if (!working && collections.isEmpty()) {
+                    Text("You have no collections yet. Create one above to group works together.")
+                } else if (collections.isNotEmpty()) {
+                    Text("Collections", style = MaterialTheme.typography.labelLarge)
+                }
+                collections.forEach { collection ->
+                    val member = collection.id in memberIds
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = member,
+                        enabled = !working && selectedWorks.isNotEmpty(), role = androidx.compose.ui.semantics.Role.Checkbox) {
+                        change {
+                            selectedWorks.forEach { work ->
+                                if (member) workRepository.removeFromCollection(work.id, collection.id)
+                                else workRepository.addWorkToCollection(work.id, collection.id)
+                            }
+                        }
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                            Text(collection.name)
+                            val count = collection.workIds.size
+                            Text(
+                                "$count ${if (count == 1) "work" else "works"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val accent = io.github.cidy02.kudos.ui.subject.LocalKudosTokens.current.accent
+                        Checkbox(
+                            checked = member,
+                            onCheckedChange = null,
+                            enabled = !working,
+                            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                                checkedColor = accent,
+                                checkmarkColor = io.github.cidy02.kudos.ui.subject.SubjectPalette.label(accent)
+                            )
+                        )
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss, enabled = !working) { Text("Done") } }
+    )
 }

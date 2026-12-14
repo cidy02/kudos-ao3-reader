@@ -1,8 +1,10 @@
 package io.github.cidy02.kudos.backup
 
 import android.graphics.Typeface
+import io.github.cidy02.kudos.files.CacheStaging
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -14,17 +16,19 @@ object BackupImporter {
         return BackupValidator.decodeManifest(bytes)
     }
 
-    fun importV2Zip(bytes: ByteArray): KudosBackupPackage {
+    fun importV2Zip(bytes: ByteArray, cacheDirectory: File? = null): KudosBackupPackage {
         if (bytes.size.toLong() > BackupLimits.MAX_ARCHIVE_BYTES) {
             throw BackupError.ArchiveTooLarge()
         }
-        if (!hasEndOfCentralDirectory(bytes)) {
-            throw BackupError.InvalidPackage("The backup ZIP appears to be incomplete or truncated.")
-        }
+        // Before any entry is read and before font bytes are staged.
+        ZipCentralDirectory.requireReadable(bytes)
 
         var manifestBytes: ByteArray? = null
         val epubFiles = mutableMapOf<String, ByteArray>()
         val fontFiles = mutableMapOf<String, ByteArray>()
+        val originalFiles = mutableMapOf<String, ByteArray>()
+        val unreadableOriginalIds = mutableSetOf<String>()
+        val unreadableDocumentIds = mutableSetOf<String>()
         var totalFontBytes = 0L
         val seenEntries = mutableSetOf<String>()
         val seenFontFileNames = mutableSetOf<String>()
@@ -41,6 +45,25 @@ object BackupImporter {
                         continue
                     }
                     if (!seenEntries.add(path)) throw BackupError.DuplicateEntry(path)
+
+                    if (path.startsWith("${BackupPaths.ORIGINALS_DIRECTORY}/")) {
+                        // The original of a converted import, and the record of its
+                        // conversion (iOS `KudosBackupExport`). One that is not named as iOS
+                        // names them, or is over this device's per-entry limit, is left
+                        // out: it must not fail the restore of everything else.
+                        val name = path.removePrefix("${BackupPaths.ORIGINALS_DIRECTORY}/")
+                        val original = BackupPaths.parseOriginalFileName(name)
+                        if (original != null) {
+                            try {
+                                originalFiles[name] = zip.readEntryBytes(path)
+                            } catch (_: BackupError.EntryTooLarge) {
+                                unreadableOriginalIds += original.first
+                                if (!original.second) unreadableDocumentIds += original.first
+                            }
+                        }
+                        zip.closeEntry()
+                        continue
+                    }
 
                     val fontFileName = if (path.startsWith("${BackupPaths.FONTS_DIRECTORY}/")) {
                         validateFontEntry(path).also { fileName ->
@@ -81,22 +104,30 @@ object BackupImporter {
             throw BackupError.InvalidPackage("The backup ZIP could not be read: ${error.message}")
         }
 
-        val manifest = BackupValidator.decodeManifest(manifestBytes ?: throw BackupError.MissingManifest)
+        val rawManifestBytes = manifestBytes ?: throw BackupError.MissingManifest
+        val (manifest, rawManifestJson) = BackupValidator.decodeManifestWithRaw(rawManifestBytes)
         // Apple writes ZIP for modern manifests (v2–v8). Accept any supported
         // version so a Flip7 can restore a phone's v8 .kudosbackup.
         if (!BackupVersion.isZipCompatible(manifest.version)) {
             throw BackupError.UnsupportedVersion(manifest.version)
         }
-        BackupFontValidator.validate(fontFiles)
+        BackupFontValidator.validate(fontFiles, cacheDirectory)
 
         return KudosBackupPackage(
             manifest = manifest,
             epubFilesByWorkId = epubFiles,
-            fontFilesByFileName = fontFiles
+            fontFilesByFileName = fontFiles,
+            originalFilesByName = originalFiles.filterKeys {
+                BackupPaths.parseOriginalFileName(it)?.first !in unreadableDocumentIds
+            },
+            rawManifestJson = rawManifestJson,
+            unreadableOriginalIds = unreadableOriginalIds.intersect(
+                manifest.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
+            )
         )
     }
 
-    fun importV1Directory(root: Path): KudosBackupPackage {
+    fun importV1Directory(root: Path, cacheDirectory: File? = null): KudosBackupPackage {
         val normalizedRoot = root.toAbsolutePath().normalize()
         if (!Files.isDirectory(normalizedRoot)) {
             throw BackupError.InvalidPackage("Apple v1 backups must be directory-backed packages.")
@@ -105,7 +136,8 @@ object BackupImporter {
         val manifestPath = resolveInsideRoot(normalizedRoot, BackupPaths.MANIFEST)
         if (!Files.isRegularFile(manifestPath)) throw BackupError.MissingManifest
 
-        val manifest = BackupValidator.decodeManifest(Files.readAllBytes(manifestPath))
+        val rawManifestBytes = Files.readAllBytes(manifestPath)
+        val (manifest, rawManifestJson) = BackupValidator.decodeManifestWithRaw(rawManifestBytes)
         // Directory packages are the legacy Apple shape (typically v1). Still
         // accept any supported version if someone hands us a directory tree.
         if (!BackupVersion.isSupported(manifest.version)) {
@@ -141,12 +173,13 @@ object BackupImporter {
             }
             fontFiles[font.fileName] = payload
         }
-        BackupFontValidator.validate(fontFiles)
+        BackupFontValidator.validate(fontFiles, cacheDirectory)
 
         return KudosBackupPackage(
             manifest = manifest,
             epubFilesByWorkId = epubFiles,
-            fontFilesByFileName = fontFiles
+            fontFilesByFileName = fontFiles,
+            rawManifestJson = rawManifestJson
         )
     }
 
@@ -216,32 +249,19 @@ object BackupImporter {
         return Files.readAllBytes(path)
     }
 
-    private fun hasEndOfCentralDirectory(bytes: ByteArray): Boolean {
-        if (bytes.size < 22) return false
-        val firstPossibleOffset = (bytes.size - 22).coerceAtLeast(0)
-        val lastPossibleOffset = (bytes.size - 22 - 65_535).coerceAtLeast(0)
-        for (index in firstPossibleOffset downTo lastPossibleOffset) {
-            if (
-                bytes[index] == 0x50.toByte() &&
-                bytes[index + 1] == 0x4b.toByte() &&
-                bytes[index + 2] == 0x05.toByte() &&
-                bytes[index + 3] == 0x06.toByte()
-            ) {
-                return true
-            }
-        }
-        return false
-    }
-
 }
 
 internal object BackupFontValidator {
     fun validate(
         fontFiles: Map<String, ByteArray>,
-        temporaryFileFactory: (String, String) -> Path = { prefix, suffix ->
-            Files.createTempFile(prefix, suffix)
-        }
+        cacheDirectory: File? = null,
+        temporaryFileFactory: ((String, String) -> Path)? = null
     ) {
+        val factory = temporaryFileFactory ?: { prefix, suffix ->
+            val directory = cacheDirectory
+            if (directory != null) CacheStaging.path(directory.toPath(), prefix, suffix)
+            else Files.createTempFile(prefix, suffix)
+        }
         var totalBytes = 0L
         fontFiles.forEach { (fileName, bytes) ->
             BackupPaths.requireSafeFontFileName(fileName)
@@ -255,7 +275,7 @@ internal object BackupFontValidator {
             if (totalBytes > BackupLimits.MAX_TOTAL_FONT_BYTES) {
                 throw BackupError.InvalidPackage("Total font size exceeds limit")
             }
-            if (!isLoadableFont(fileName, bytes, temporaryFileFactory)) {
+            if (!isLoadableFont(fileName, bytes, factory)) {
                 throw BackupError.InvalidPackage("Invalid font file")
             }
         }

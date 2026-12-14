@@ -46,15 +46,25 @@ class WorkMetadataMerger(
         val warnings = mergeTagLists(base.workWarnings, canonical?.warnings, summary?.warnings)
         val categories = mergeTagLists(base.workCategories, canonical?.categories, summary?.categories)
 
+        val author = choose(summary?.authorText, base.author)
+
         return base.copy(
             title = choose(summary?.title, base.title, fallback = "Untitled"),
-            author = choose(summary?.authorText, base.author),
+            author = author,
+            // Whose accounts the byline names. A page read now wins. A byline that changed
+            // without saying whose it is (the work is Anonymous now) drops what was known,
+            // rather than keeping the old account under the new name.
+            authorIdentitiesJSON = canonical?.authorIdentitiesJSON?.takeIf { it.isNotEmpty() }
+                ?: summary?.authorIdentitiesJSON?.takeIf { it.isNotEmpty() }
+                ?: base.authorIdentitiesJSON.takeIf { author == base.author }.orEmpty(),
             summary = choose(summary?.summary, base.summary),
             sourceUrl = choose(summary?.workUrl, base.sourceUrl),
             isSaved = base.isSaved || markSaved,
             isQueuedForLater = base.isQueuedForLater || isQueuedForLater,
             hasEpub = hasEpub ?: base.hasEpub,
-            isComplete = summary?.isComplete ?: base.isComplete,
+            isComplete = canonical?.isComplete ?: summary?.isComplete ?: base.isComplete,
+            datePublished = choose(canonical?.datePublished, choose(summary?.publishedDate, base.datePublished)),
+            dateUpdated = choose(canonical?.dateUpdated, choose(summary?.updatedDate, base.dateUpdated)),
             rating = choose(summary?.rating, base.rating),
             language = choose(canonical?.language, choose(summary?.language, base.language)),
             wordCount = canonical?.words ?: summary?.wordCount ?: base.wordCount,
@@ -74,6 +84,7 @@ class WorkMetadataMerger(
             workTags = WorkTags.flattenedWorkTags(fandoms, relationships, characters, freeforms),
             workTagsFetched = if (canonical != null && !canonical.isEmpty) true else base.workTagsFetched,
             isFavorite = base.isFavorite,
+            hasGivenKudos = base.hasGivenKudos || (canonical?.kudosGivenByCurrentUser == true),
             isFinished = base.isFinished,
             lastSpineIndex = base.lastSpineIndex,
             lastScrollFraction = base.lastScrollFraction,

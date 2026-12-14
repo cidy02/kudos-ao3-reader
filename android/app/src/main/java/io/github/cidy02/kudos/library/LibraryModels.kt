@@ -4,11 +4,13 @@ import io.github.cidy02.kudos.core.model.PrivacySettings
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.Tag
 import io.github.cidy02.kudos.core.model.WorkCollection
+import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
 
 data class LibraryWorkListItem(
     val work: SavedWork,
     val userTags: List<Tag> = emptyList(),
-    val collections: List<WorkCollection> = emptyList()
+    val collections: List<WorkCollection> = emptyList(),
+    val inSavedForLater: Boolean = false
 )
 
 data class LibrarySnapshot(
@@ -16,7 +18,8 @@ data class LibrarySnapshot(
     val userTags: List<Tag>,
     val collections: List<WorkCollection>,
     val privacy: PrivacySettings,
-    val confirmBeforeDelete: Boolean = true
+    val confirmBeforeDelete: Boolean = true,
+    val showsZeroStats: Boolean = true
 )
 
 enum class LibraryPrivacyVisibility { Visible, Obscured, Hidden }
@@ -36,7 +39,13 @@ data class LibrarySection(
 data class LibraryQueuePreview(
     val id: String,
     val name: String,
-    val workCount: Int
+    val workCount: Int,
+    val hue: Double? = null,
+    val colorHex: String? = null,
+    val previewWorks: List<SavedWork> = emptyList(),
+    val isSystemQueue: Boolean = false,
+    val notes: String? = null,
+    val tags: List<String> = emptyList()
 )
 
 data class LibraryUiState(
@@ -44,14 +53,22 @@ data class LibraryUiState(
     val error: String? = null,
     val searchQuery: String = "",
     val filters: LibraryFilterState = LibraryFilterState(),
-    val sort: LibrarySort = LibrarySort.RecentlyAdded,
+    val sort: LibrarySort = LibrarySort.Natural,
     val totalSaved: Int = 0,
     val hiddenByPrivacyCount: Int = 0,
     val items: List<LibraryDisplayItem> = emptyList(),
+    /** Collection previews: every active, not-hidden work, queue-only ones too (iOS CollectionCard). */
+    val collectionMembers: List<LibraryDisplayItem> = emptyList(),
     val continueReading: List<LibraryDisplayItem> = emptyList(),
     val readingHistory: List<LibraryDisplayItem> = emptyList(),
+    val historyGrouping: LibraryHistoryGrouping = LibraryHistoryGrouping.Default,
     val recentlyAdded: List<LibraryDisplayItem> = emptyList(),
     val favorites: List<LibraryDisplayItem> = emptyList(),
+    /** Finishing-session count per work, for Favorites → Rereads. */
+    val finishCounts: Map<String, Int> = emptyMap(),
+    val readingSummaries: Map<String, WorkReadingSummary> = emptyMap(),
+    val readingSessions: List<ReadingSessionEntity> = emptyList(),
+    val favoritePreferences: FavoritePreferences = FavoritePreferences(),
     /** iOS Library dashboard shelves (Reading Now / Saved for Later / Finished / Downloaded). */
     val savedForLater: List<LibraryDisplayItem> = emptyList(),
     val finished: List<LibraryDisplayItem> = emptyList(),
@@ -69,6 +86,7 @@ data class LibraryUiState(
     /** Session-only mature reveals (Tap to reveal). */
     val revealedWorkIds: Set<String> = emptySet(),
     val confirmBeforeDelete: Boolean = true,
+    val showsZeroStats: Boolean = true,
     /**
      * Persisted "Hide mature content" setting — what actually drives Obscure/Hide for
      * every item above (`LibraryQuery.buildState` reads it from `snapshot.privacy`).
@@ -83,13 +101,15 @@ data class LibraryUiState(
      * `MatureRevealToggle` / `gate.revealAll`).
      */
     val revealAllActive: Boolean = false,
-    val matureWorkCount: Int = 0
+    val matureWorkCount: Int = 0,
+    val recentlyDeletedCount: Int = 0
 ) {
     val hasSavedWorks: Boolean
         get() = totalSaved > 0
 
+    /** iOS counts a non-default sort as an active filter (LibraryFilters.hasActiveFilters). */
     val hasActiveQueryOrFilters: Boolean
-        get() = searchQuery.isNotBlank() || filters.hasActiveFilters
+        get() = searchQuery.isNotBlank() || filters.hasActiveFilters || sort != LibrarySort.Natural
 
     val selectedCount: Int
         get() = selectedWorkIds.size

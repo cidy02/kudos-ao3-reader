@@ -2,6 +2,8 @@ package io.github.cidy02.kudos.network.ao3.search
 
 import io.github.cidy02.kudos.network.ao3.AO3Constants
 
+/** Serializable for one use: the app keeps the works its open pages were given (`RemoteSummaryCacheSaver`). */
+@kotlinx.serialization.Serializable
 data class AO3WorkSummary(
     val id: Long,
     val title: String,
@@ -27,7 +29,9 @@ data class AO3WorkSummary(
     val isComplete: Boolean? = null,
     val isRestricted: Boolean = false,
     val updatedDate: String = "",
-    val publishedDate: String? = null
+    val publishedDate: String? = null,
+    /** The byline's accounts (`AO3AuthorIdentities.json`); empty when the blurb named none. */
+    val authorIdentitiesJSON: String = ""
 ) {
     val workUrl: String
         get() = "${AO3Constants.BASE_URL}/works/$id"
@@ -41,7 +45,11 @@ data class AO3SearchPage(
     val currentPage: Int,
     val totalPages: Int,
     /** AO3's own result-count heading, when the page carries one. */
-    val summary: AO3ResultSummary? = null
+    val summary: AO3ResultSummary? = null,
+    val bookmarkDetails: List<io.github.cidy02.kudos.network.ao3.author.AO3AuthorBookmark> = emptyList(),
+    val readingEntries: List<io.github.cidy02.kudos.network.ao3.account.AO3ReadingEntry> = emptyList(),
+    /** Actions from each subscription row's adjacent dd, never from a work id. */
+    val unsubscribePaths: Map<Long, String> = emptyMap()
 )
 
 /**

@@ -21,7 +21,8 @@ class AO3CommentParser(
         html: String,
         finalUrl: String,
         target: AO3CommentTarget,
-        page: Int = 1
+        page: Int = 1,
+        isStandaloneThread: Boolean = false
     ): AO3CommentThread {
         if (AO3OverloadDetector.isOverloadPage(html)) throw AO3CommentParseException.Overloaded()
 
@@ -31,13 +32,14 @@ class AO3CommentParser(
         val currentPage = page.coerceAtLeast(1)
         return AO3CommentThread(
             target = target,
-            comments = parseComments(document),
+            comments = parseComments(document, isStandaloneThread),
             form = parseCommentForm(document, html, target),
             commentsLocked = commentsLocked(document),
             workAuthors = parseWorkAuthors(document),
             currentPage = currentPage,
             totalPages = parseTotalPages(document, currentPage),
-            totalComments = parseTotalComments(document)
+            totalComments = parseTotalComments(document),
+            workTitle = parseWorkTitle(document)
         )
     }
 
@@ -81,15 +83,41 @@ class AO3CommentParser(
         return emptyList()
     }
 
+    private fun parseWorkTitle(document: Document): String? {
+        val selectors = listOf(
+            "#workskin > .preface h2.title",
+            "#workskin .preface h2.title",
+            "#main > .preface h2.title",
+            "h2.title.heading"
+        )
+        for (selector in selectors) {
+            val titleEl = document.selectFirst(selector) ?: continue
+            val text = titleEl.normalizedText()
+            if (text.isNotBlank()) return text
+        }
+        return null
+    }
+
     /**
      * Builds a real comment tree from the page's top-level `ol.thread`
      * (iOS `parseThread`). Nested replies hang under [AO3Comment.replies].
      */
-    private fun parseComments(document: Document): List<AO3Comment> {
-        val root = document.selectFirst(
-            "#comments_placeholder ol.thread, #main > ol.thread, main > ol.thread, ol.thread"
-        ) ?: return emptyList()
-        return parseThread(root, depth = 0, parentId = null)
+    private fun parseComments(document: Document, isStandaloneThread: Boolean): List<AO3Comment> {
+        // otwarchive always emits the work/chapter list, even when empty; /comments/<id>
+        // serves a standalone thread instead (iOS parseCommentsPage/parseStandaloneCommentThread).
+        val selector = if (isStandaloneThread) {
+            "#main > ol.thread, main > ol.thread, ol.thread"
+        } else {
+            "#comments_placeholder > ol.thread"
+        }
+        val root = requireNotNull(document.selectFirst(selector)) {
+            "AO3 did not provide the comments list."
+        }
+        val comments = parseThread(root, depth = 0, parentId = null)
+        require(comments.isNotEmpty() || (!isStandaloneThread && root.children().isEmpty())) {
+            "AO3's comments list could not be parsed."
+        }
+        return comments
     }
 
     /**
@@ -146,9 +174,26 @@ class AO3CommentParser(
     }
 
     private fun parseOneComment(element: Element, depth: Int): AO3Comment? {
-        val body = element.selectFirst("blockquote.userstuff, .userstuff")?.normalizedText()
-            ?: element.selectFirst(".comment-text")?.normalizedText()
-            ?: ""
+        // AO3 leaves only its placeholder words when a deleted comment has surviving replies.
+        // Keep the node so parseThread attaches those replies to their original parent (iOS parseComment).
+        if (element.selectFirst("h4.heading.byline") == null) {
+            return AO3Comment(
+                id = element.id().ifBlank { null },
+                author = AO3CommentAuthor(name = ""),
+                date = "",
+                body = element.normalizedText(),
+                depth = depth,
+                isDeletedOrHidden = true,
+                isGuest = false
+            )
+        }
+        // The body first, the older markup's .comment-text only when there is none (as before).
+        val bodyElement = element.selectFirst("blockquote.userstuff, .userstuff")
+            ?: element.selectFirst(".comment-text")
+        // iOS parseComment joins nonempty paragraphs rather than flattening the blockquote.
+        val paragraphs = bodyElement?.select("p").orEmpty().map { it.normalizedText() }.filter { it.isNotEmpty() }
+        val body = if (paragraphs.isNotEmpty()) paragraphs.joinToString("\n\n")
+            else bodyElement?.normalizedText().orEmpty()
         val deleted = element.hasClass("deleted") ||
             element.hasClass("hidden") ||
             body.contains("deleted comment", ignoreCase = true) ||
@@ -166,7 +211,8 @@ class AO3CommentParser(
         val chapterId = chapterLink?.attr("href")?.let { href ->
             Regex("""/chapters/(\d+)""").find(href)?.groupValues?.getOrNull(1)?.toLongOrNull()
         }
-        val chapterLabel = element.selectFirst(".parent")?.normalizedText()?.takeIf { it.isNotBlank() }
+        // AO3 writes "on Chapter 3" after the name; the pill says "Chapter 3", as iOS's does.
+        val chapterLabel = element.selectFirst(".parent")?.normalizedText()?.removePrefix("on ")?.takeIf { it.isNotBlank() }
 
         return AO3Comment(
             id = id,

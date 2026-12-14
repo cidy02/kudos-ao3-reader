@@ -21,6 +21,18 @@ class AO3ErrorDisplayMessageTest {
         assertEquals("AO3 had a server problem (HTTP 500).", server.displayMessage())
     }
 
+    /** iOS `UserFacingErrorTests.transportFailuresReadAsSentences` (A61 #26). */
+    @Test
+    fun transportFailuresReadAsSentences() {
+        assertEquals(AO3Error.TIMEOUT_MESSAGE,
+            AO3Error.networkFromTransport(java.net.SocketTimeoutException("timeout")).displayMessage())
+        assertEquals(AO3Error.TIMEOUT_MESSAGE,
+            AO3Error.networkFromTransport(java.io.InterruptedIOException("timeout")).displayMessage())
+        val other = AO3Error.networkFromTransport(java.io.IOException("unexpected end of stream on https://…"))
+        assertEquals(AO3Error.UNREACHABLE_MESSAGE, other.displayMessage())
+        assertFalse(other.displayMessage().contains("stream"))
+    }
+
     @Test
     fun displayMessageNeverLooksLikeKotlinDataClassToString() {
         val samples = listOf(
@@ -28,6 +40,7 @@ class AO3ErrorDisplayMessageTest {
             AO3Error.AuthenticationRequired,
             AO3Error.Forbidden,
             AO3Error.NotFound,
+            AO3Error.Maintenance,
             AO3Error.RateLimited(null),
             AO3Error.Server(503),
             AO3Error.Http(418),
@@ -52,9 +65,19 @@ class AO3ErrorDisplayMessageTest {
                     error is AO3Error.BadRequest ||
                     error is AO3Error.AuthenticationRequired ||
                     error is AO3Error.Forbidden ||
-                    error is AO3Error.NotFound
+                    error is AO3Error.NotFound ||
+                    error is AO3Error.Maintenance
             )
         }
+    }
+
+    @Test
+    fun maintenanceDisplaysExpectedMessage() {
+        val error = AO3Error.Maintenance
+        assertEquals(
+            "AO3 is down for maintenance. Your saved works still open. Try AO3 again later.",
+            error.displayMessage()
+        )
     }
 
     @Test

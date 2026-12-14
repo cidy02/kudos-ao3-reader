@@ -26,13 +26,21 @@ data class WorkCollection(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val dateAdded: Instant = Instant.now(),
+    val createdAt: Instant? = null,
     val workIds: List<String> = emptyList(),
     val description: String? = null,
     val sortOrder: Int? = null,
     val lastModifiedAt: Instant? = null,
+    val syncStatusRaw: String? = null,
     val isDeleted: Boolean = false,
     val deletedAt: Instant? = null,
-    val permanentDeletionScheduledAt: Instant? = null
+    val permanentDeletionScheduledAt: Instant? = null,
+    val hue: Double? = null,
+    val colorHex: String? = null,
+    val keepsWorksOffline: Boolean? = null,
+    val showsOnHome: Boolean = false,
+    val workOrderRaw: String = "",
+    val lastMembershipChangedAt: Instant? = null
 )
 
 data class CustomFont(

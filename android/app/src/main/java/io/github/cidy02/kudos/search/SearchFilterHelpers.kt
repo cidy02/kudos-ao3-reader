@@ -2,6 +2,8 @@ package io.github.cidy02.kudos.search
 
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.network.ao3.search.AO3Category
+import io.github.cidy02.kudos.network.ao3.search.AO3ChapterCount
+import io.github.cidy02.kudos.network.ao3.search.AO3SortDirection
 import io.github.cidy02.kudos.network.ao3.search.AO3Completion
 import io.github.cidy02.kudos.network.ao3.search.AO3Crossover
 import io.github.cidy02.kudos.network.ao3.search.AO3Language
@@ -10,6 +12,7 @@ import io.github.cidy02.kudos.network.ao3.search.AO3RatingMatch
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchFilters
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchSort
 import io.github.cidy02.kudos.network.ao3.search.AO3Updated
+import io.github.cidy02.kudos.network.ao3.search.SearchSortBySummary
 import io.github.cidy02.kudos.network.ao3.search.AO3Warning
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -27,6 +30,14 @@ enum class FilterSelectionState {
             CLEAR -> INCLUDED
             INCLUDED -> EXCLUDED
             EXCLUDED -> CLEAR
+        }
+
+    /** What the next tap does, for a cycling row's TalkBack click label. */
+    val nextActionLabel: String
+        get() = when (next) {
+            INCLUDED -> "Include"
+            EXCLUDED -> "Exclude"
+            CLEAR -> "Clear"
         }
 }
 
@@ -119,18 +130,16 @@ fun clearedFiltersPreservingQuery(filters: AO3SearchFilters): AO3SearchFilters {
  * filter sheet sections. Empty when [AO3SearchFilters.hasActiveFilters] is false.
  */
 /**
- * How many settings the filter button's badge should report.
- *
- * Not `summaryLabels().size`: that list always ends with the sort so the results
- * card is never empty, whereas the badge must mean "you have narrowed this" — and a
- * default sort has narrowed nothing. Counting the card's rows here would light the
- * badge on a screen with no filters at all.
+ * How many settings the filter button's badge should report: what the hero's
+ * "Filters" cell counts for the same search — every summary label except the
+ * subject, which the heading already names, and the sort, which is always in
+ * effect and has its own control. One function so the two cannot disagree
+ * (iOS SearchResultsHero.swift:320).
  */
-fun activeFilterCount(filters: AO3SearchFilters): Int {
-    if (!filters.hasActiveFilters) return 0
-    val labels = summaryLabels(filters)
-    return if (filters.sort == AO3SearchSort.RELEVANCE) labels.size - 1 else labels.size
-}
+fun activeFilterCount(
+    filters: AO3SearchFilters,
+    excluding: String? = filters.searchSubject().text
+): Int = summaryLabels(filters, excluding = excluding, includesSort = false).size
 
 /**
  * The results card's chips: everything currently narrowing or ordering the list.
@@ -143,7 +152,11 @@ fun activeFilterCount(filters: AO3SearchFilters): Int {
  * [excluding] names the one thing this would otherwise repeat: on a fandom's page the
  * card's own heading is already the fandom.
  */
-fun summaryLabels(filters: AO3SearchFilters, excluding: String? = null): List<SummaryLabel> {
+fun summaryLabels(
+    filters: AO3SearchFilters,
+    excluding: String? = null,
+    includesSort: Boolean = true
+): List<SummaryLabel> {
     val chips = mutableListOf<SummaryLabel>()
     fun add(text: String, icon: ImageVector? = null) {
         chips += SummaryLabel(text, icon)
@@ -160,6 +173,9 @@ fun summaryLabels(filters: AO3SearchFilters, excluding: String? = null): List<Su
     addTagField(SummaryLabel.characterIcon, filters.characters, filters.excludedCharacters)
     addTagField(SummaryLabel.relationshipIcon, filters.relationships, filters.excludedRelationships)
     addTagField(SummaryLabel.freeformIcon, filters.additionalTags, filters.excludedAdditionalTags)
+
+    if (filters.title.isNotBlank()) add("Title: ${filters.title}")
+    if (filters.creators.isNotBlank()) add("By: ${filters.creators}")
 
     if (filters.rating != AO3Rating.ANY) {
         val match = when (filters.ratingMatch) {
@@ -185,30 +201,42 @@ fun summaryLabels(filters: AO3SearchFilters, excluding: String? = null): List<Su
     AO3Category.entries.filter { it in filters.excludedCategories }.forEach { add("−${it.title}") }
 
     if (filters.crossover != AO3Crossover.ANY) {
-        add("Crossover: ${filters.crossover.title}")
+        add(filters.crossover.title)
     }
     if (filters.completion != AO3Completion.ANY) {
         add(filters.completion.title)
     }
 
-    val from = filters.wordsFrom.trim()
-    val to = filters.wordsTo.trim()
-    when {
-        from.isNotEmpty() && to.isNotEmpty() -> add("Words $from–$to")
-        from.isNotEmpty() -> add("Words ≥ $from")
-        to.isNotEmpty() -> add("Words ≤ $to")
+    if (filters.chapterCount != AO3ChapterCount.ANY) add(filters.chapterCount.title)
+    for ((name, from, to) in listOf(
+        Triple("Words", filters.wordsFrom, filters.wordsTo),
+        Triple("Hits", filters.hitsFrom, filters.hitsTo),
+        Triple("Kudos", filters.kudosFrom, filters.kudosTo),
+        Triple("Comments", filters.commentsFrom, filters.commentsTo),
+        Triple("Bookmarks", filters.bookmarksFrom, filters.bookmarksTo)
+    )) {
+        val lower = from.trim()
+        val upper = to.trim()
+        when {
+            lower.isNotEmpty() && upper.isNotEmpty() -> add("$name $lower–$upper")
+            lower.isNotEmpty() -> add("$name ≥ $lower")
+            upper.isNotEmpty() -> add("$name ≤ $upper")
+        }
     }
-
     if (filters.updated != AO3Updated.ANY) {
         add(filters.updated.title)
     }
-    if (filters.language != AO3Language.ANY) {
-        add(filters.language.title)
+    filters.dateFrom?.let { add("After $it") }
+    filters.dateTo?.let { add("Before $it") }
+    if (filters.languageId != null) {
+        add(filters.languageTitle)
     }
-    // Sort last, and unconditionally: unlike every entry above there is always an
-    // order in effect, so this is the one label that is never noise — and it is the
+    // Sort last, and unconditionally where it applies: unlike every entry above there is
+    // always an order in effect, so this is the one label that is never noise — and it is the
     // setting users most often forget they changed.
-    add("Sort: ${filters.sort.title}")
+    if (includesSort) {
+        add("Sort: ${SearchSortBySummary.value(filters)}")
+    }
 
     return chips
 }
@@ -359,13 +387,8 @@ fun applyTagSuggestion(fieldValue: String, suggestion: String): String {
 }
 
 fun defaultSavedSearchName(filters: AO3SearchFilters): String {
-    val query = filters.query.trim()
-    if (query.isNotEmpty()) return query
-    val fandom = filters.fandom.trim()
-    if (fandom.isNotEmpty()) {
-        return AO3SearchFilters.commaSeparatedValues(fandom).firstOrNull() ?: fandom
-    }
-    return "Saved Search"
+    val subject = filters.searchSubject().text
+    return if (subject == SEARCH_RESULTS_FALLBACK) "Saved Search" else subject
 }
 
 fun savedSearchSubtitle(filters: AO3SearchFilters): String? {
@@ -378,6 +401,34 @@ fun savedSearchSubtitle(filters: AO3SearchFilters): String? {
     }
     if (filters.rating != AO3Rating.ANY) parts += filters.rating.title
     if (filters.completion != AO3Completion.ANY) parts += filters.completion.title
-    if (filters.sort != AO3SearchSort.RELEVANCE) parts += filters.sort.title
+    if (filters.loadedWorksRanking.isActive) parts += filters.loadedWorksRanking.rank.title
+    else if (filters.sort != AO3SearchSort.RELEVANCE) parts += filters.sort.title
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/** TagSelectField's include/exclude/clear cycle and count, shared by rows and selected capsules. */
+internal fun tagSelection(tag: String, included: String, excluded: String): FilterSelectionState = when (tag) {
+    in AO3SearchFilters.commaSeparatedValues(included) -> FilterSelectionState.INCLUDED
+    in AO3SearchFilters.commaSeparatedValues(excluded) -> FilterSelectionState.EXCLUDED
+    else -> FilterSelectionState.CLEAR
+}
+
+internal fun cycleFilterTag(tag: String, included: String, excluded: String): Pair<String, String> {
+    val includes = AO3SearchFilters.commaSeparatedValues(included).toMutableSet()
+    val excludes = AO3SearchFilters.commaSeparatedValues(excluded).toMutableSet()
+    when (tagSelection(tag, included, excluded).next) {
+        FilterSelectionState.INCLUDED -> { includes += tag; excludes -= tag }
+        FilterSelectionState.EXCLUDED -> { includes -= tag; excludes += tag }
+        FilterSelectionState.CLEAR -> { includes -= tag; excludes -= tag }
+    }
+    return includes.sorted().joinToString(", ") to excludes.sorted().joinToString(", ")
+}
+
+internal fun tagSelectionSummary(included: String, excluded: String): String {
+    val includes = AO3SearchFilters.commaSeparatedValues(included).size
+    val excludes = AO3SearchFilters.commaSeparatedValues(excluded).size
+    return listOfNotNull(
+        if (includes > 0) "$includes included" else null,
+        if (excludes > 0) "$excludes excluded" else null
+    ).joinToString(" · ").ifEmpty { "Any" }
 }

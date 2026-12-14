@@ -4,19 +4,38 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Login
+import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,11 +47,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.cidy02.kudos.app.ProvidePushedShellChrome
 import io.github.cidy02.kudos.network.ao3.AO3Result
+import io.github.cidy02.kudos.network.ao3.DemoNetwork
+import io.github.cidy02.kudos.settings.SettingsFootnote
+import io.github.cidy02.kudos.settings.SettingsPanel
+import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import kotlinx.coroutines.launch
 
 /**
@@ -46,22 +88,34 @@ import kotlinx.coroutines.launch
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun AO3NativeLoginScreen(
-    authRepository: AO3AuthRepository,
+    authRepository: AO3AuthRepository?,
     onLoginComplete: () -> Unit,
     onCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenAO3: (String) -> Unit = {},
+    demo: Boolean = false
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var message by remember {
-        mutableStateOf("Sign in with your AO3 account. Your password is sent only to AO3 over HTTPS.")
-    }
+    var message by remember { mutableStateOf<String?>(null) }
+    val networkAllowed = loginNetworkAllowed(demo, DemoNetwork.isActive)
+    val tokens = LocalKudosTokens.current
+    val largeType = isAccessibilityFontScale()
     var loading by remember { mutableStateOf(false) }
     var useWebFallback by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pendingSubmit by remember { mutableStateOf(false) }
     var submitTimestamp by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
+
+    fun submit() {
+        if (!networkAllowed || loading || username.isBlank() || password.isBlank()) return
+        loading = true
+        message = null
+        pendingSubmit = true
+        submitTimestamp = System.currentTimeMillis()
+        webViewRef?.loadUrl(LoginUrl)
+    }
 
     // iOS parity: 25s timeout for login submission (Item 7 note).
     LaunchedEffect(loading, submitTimestamp) {
@@ -70,87 +124,136 @@ fun AO3NativeLoginScreen(
         if (loading) {
             loading = false
             useWebFallback = true
-            message = "Login timed out. Showing original AO3 page."
+            message = FallbackPrompt
+        }
+    }
+
+    if (!demo) {
+        // The shell's single-line bar would truncate this title at large type.
+        // Keep its Android Back affordance and let this page lay out its own header.
+        ProvidePushedShellChrome(hasSubjectHeader = true, onBack = onCancel)
+    }
+    val headerInset = if (demo) Modifier.safeDrawingPadding() else Modifier.padding(
+        top = WindowInsets.systemBars.asPaddingValues().calculateTopPadding() + 56.dp
+    )
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.stopLoading()
+            webViewRef = null
             password = ""
         }
     }
 
     if (useWebFallback) {
-        Column(modifier = modifier.fillMaxSize()) {
-            Text(
-                text = "Using alternative method — log in on AO3's page.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp)
-            )
+        Column(modifier = modifier.fillMaxSize().background(tokens.background)
+            .then(headerInset)
+            .then(if (largeType) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+            LoginHeader(onCancel)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Using alternative login method…", style = MaterialTheme.typography.titleMedium,
+                    lineHeight = 22.sp, color = tokens.primaryInk)
+                Text(message ?: FallbackPrompt, style = MaterialTheme.typography.bodySmall,
+                    lineHeight = 18.sp, color = tokens.secondaryInk)
+            }
             AO3WebLoginScreen(
                 authRepository = authRepository,
-                onLoginComplete = onLoginComplete,
+                onLoginComplete = { password = ""; onLoginComplete() },
                 onCancel = onCancel,
-                modifier = Modifier.weight(1f)
+                demo = !networkAllowed,
+                modifier = if (largeType) Modifier.fillMaxWidth() else Modifier.weight(1f),
+                hostShowsPrompt = true
             )
             TextButton(
+                colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk),
                 onClick = { useWebFallback = false },
                 modifier = Modifier.padding(16.dp)
             ) {
-                Text("Back to username/password")
+                Text("Back to username/password", lineHeight = 20.sp)
             }
         }
         return
     }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = modifier.fillMaxSize().background(tokens.background)
+            .then(headerInset)
+            .imePadding().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        OutlinedTextField(
-            value = username,
-            onValueChange = { username = it },
-            label = { Text("Username or email") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !loading
-        )
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Password") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !loading
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onCancel) { Text("Cancel") }
-            Button(
-                enabled = !loading && username.isNotBlank() && password.isNotBlank(),
-                onClick = {
-                    loading = true
-                    message = "Signing in…"
-                    pendingSubmit = true
-                    submitTimestamp = System.currentTimeMillis()
-                    // Reload login page then inject credentials into AO3's form.
-                    webViewRef?.loadUrl(LoginUrl)
+        LoginHeader(onCancel)
+        Column {
+            Row(Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.PersonOutline, contentDescription = null, tint = tokens.secondaryInk)
+                Text("AO3 Account", color = tokens.secondaryInk, fontSize = 15.sp, lineHeight = 21.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            SettingsPanel {
+                LoginField("Username or email", username, { username = it }, !loading)
+                SubjectRowSeparator()
+                LoginField("Password", password, { password = it }, !loading, secure = true,
+                    imeAction = ImeAction.Go, onGo = ::submit)
+            }
+            SettingsFootnote("Kudos submits these credentials only to AO3's official login page. " +
+                "Your password is never saved.")
+        }
+        message?.let { error ->
+            SettingsPanel {
+                Row(Modifier.padding(13.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val errorColor = tokens.destructive
+                    Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = errorColor)
+                    Text(error, color = errorColor, lineHeight = 21.sp)
                 }
-            ) {
-                if (loading) CircularProgressIndicator(modifier = Modifier.height(18.dp))
-                else Text("Sign in")
             }
         }
-        TextButton(onClick = { useWebFallback = true }) {
-            Text("Use alternative method")
+        Button(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = tokens.accent,
+                contentColor = SubjectPalette.label(tokens.accent),
+                disabledContainerColor = tokens.glassFill(0.12),
+                disabledContentColor = tokens.secondaryInk
+            ),
+            enabled = !loading && username.isNotBlank() && password.isNotBlank(),
+            onClick = ::submit
+        ) {
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = tokens.primaryInk)
+                Spacer(Modifier.width(8.dp))
+            }
+            if (!loading) {
+                Icon(Icons.Outlined.Login, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(if (loading) "Logging In…" else "Log In", lineHeight = 22.sp)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsPanel {
+                TextButton(
+                    onClick = { if (networkAllowed) onOpenAO3(PasswordResetUrl) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)
+                ) {
+                    Icon(Icons.Outlined.Key, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Forgot your password?", lineHeight = 22.sp)
+                }
+            }
+            AO3InvitationRequestLink(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                onOpenAO3 = { if (networkAllowed) onOpenAO3(InviteRequestUrl) }
+            )
+            SettingsFootnote("These open AO3 in the Browse tab. Come back here to log in afterwards.")
+        }
+        // Keep the existing explicit fallback entry; it changes no requests.
+        TextButton(onClick = { useWebFallback = true },
+            colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk),
+            modifier = Modifier.padding(horizontal = 16.dp)) {
+            Text("Use alternative method", lineHeight = 22.sp)
         }
 
         // Hidden off-screen WebView — always HTTPS archiveofourown.org.
-        AndroidView(
+        if (networkAllowed) AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp),
@@ -167,41 +270,18 @@ fun AO3NativeLoginScreen(
                         ) {
                             if (loading && request?.isForMainFrame == true) {
                                 loading = false
-                                message = "Network error: ${error?.description ?: "Unknown"}"
-                                password = ""
+                                message = "AO3 could not load. Check your connection and try again."
                             }
                         }
 
                         override fun onPageFinished(view: WebView, url: String?) {
                             if (pendingSubmit && url?.contains("/users/login") == true) {
                                 pendingSubmit = false
-                                val userJs = jsonEscape(username.trim())
-                                val passJs = jsonEscape(password)
-                                // Only fill on https://archiveofourown.org
-                                val script = """
-                                    (function() {
-                                      if (location.protocol !== 'https:' ||
-                                          location.hostname !== 'archiveofourown.org') {
-                                        return JSON.stringify({ok:false, reason:'bad-host'});
-                                      }
-                                      var form = document.querySelector('form#new_user, form[action*="/users/login"]');
-                                      if (!form) return JSON.stringify({ok:false, reason:'no-form'});
-                                      var u = form.querySelector('input[name="user[login]"]');
-                                      var p = form.querySelector('input[name="user[password]"]');
-                                      if (!u || !p) return JSON.stringify({ok:false, reason:'no-fields'});
-                                      u.value = "$userJs";
-                                      p.value = "$passJs";
-                                      form.submit();
-                                      return JSON.stringify({ok:true});
-                                    })();
-                                """.trimIndent()
-                                view.evaluateJavascript(script) { result ->
-                                    if (result?.contains("\"ok\":false") == true ||
-                                        result?.contains("ok\":false") == true
-                                    ) {
+                                view.evaluateJavascript(AO3NativeLoginScript.fill(username.trim(), password)) { result ->
+                                    if (!AO3NativeLoginScript.submitted(result)) {
                                         loading = false
-                                        message = "Couldn't find AO3's login form. Try the alternative method."
-                                        password = ""
+                                        useWebFallback = true
+                                        message = FallbackPrompt
                                     }
                                 }
                                 return
@@ -211,27 +291,26 @@ fun AO3NativeLoginScreen(
                                 val inspection = AO3WebLoginInspection.parseJavascriptResult(raw)
                                 if (inspection.loggedIn && inspection.username != null) {
                                     scope.launch {
-                                        when (authRepository.acceptWebLogin(inspection.username)) {
+                                        when (requireNotNull(authRepository).acceptWebLogin(inspection.username)) {
                                             is AO3Result.Success -> {
                                                 password = ""
                                                 onLoginComplete()
                                             }
                                             is AO3Result.Failure -> {
                                                 loading = false
-                                                message = "Signed in on AO3, but the session could not be saved."
-                                                password = ""
+                                                message = "AO3 logged in, but the session could not be saved securely."
                                             }
                                         }
                                     }
-                                } else if (url?.contains("/users/login") != true && loading) {
-                                    // Still navigating after submit — wait.
-                                } else if (!pendingSubmit && loading &&
-                                    url?.contains("/users/login") == true
-                                ) {
-                                    // Failed login landed back on login page.
+                                } else if (loading && inspection.errorMessage != null) {
                                     loading = false
-                                    message = "Login failed. Check your username and password."
-                                    password = ""
+                                    message = inspection.errorMessage
+                                } else if (loading && AO3NativeLoginScript.requiresFallback(inspection)) {
+                                    // No AO3 error to explain the result: let its visible page handle it.
+                                    pendingSubmit = false
+                                    loading = false
+                                    useWebFallback = true
+                                    message = FallbackPrompt
                                 }
                             }
                         }
@@ -246,22 +325,92 @@ fun AO3NativeLoginScreen(
             update = {}
         )
     }
+}
 
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.stopLoading()
-            webViewRef = null
-            password = ""
+private const val LoginUrl = "https://archiveofourown.org/users/login"
+
+/** The demo never mounts WebView (which bypasses the OkHttp demo interceptor). */
+internal fun loginNetworkAllowed(demo: Boolean, demoNetworkActive: Boolean): Boolean =
+    !demo && !demoNetworkActive
+
+@Composable
+private fun LoginHeader(onCancel: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    val cancel: @Composable () -> Unit = {
+        TextButton(onClick = onCancel,
+            colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk)) {
+            Text("Cancel", lineHeight = 20.sp)
+        }
+    }
+    if (isAccessibilityFontScale()) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Text("Log In to AO3", color = tokens.primaryInk, fontSize = 22.sp, lineHeight = 30.sp)
+            cancel()
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("Log In to AO3", color = tokens.primaryInk, fontSize = 22.sp, lineHeight = 30.sp,
+                modifier = Modifier.weight(1f))
+            cancel()
         }
     }
 }
 
-private fun jsonEscape(value: String): String {
-    return value
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
+@Composable
+internal fun LoginField(label: String, value: String, onValueChange: (String) -> Unit,
+    enabled: Boolean, secure: Boolean = false,
+    imeAction: ImeAction = ImeAction.Next, onGo: () -> Unit = {}) {
+    val tokens = LocalKudosTokens.current
+    Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = tokens.secondaryInk, fontSize = 14.sp, lineHeight = 20.sp)
+        BasicTextField(
+            value = value, onValueChange = onValueChange, enabled = enabled, singleLine = true,
+            textStyle = TextStyle(color = tokens.primaryInk, fontSize = 16.sp, lineHeight = 22.sp),
+            cursorBrush = SolidColor(tokens.accent),
+            visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                imeAction = imeAction,
+                keyboardType = if (secure) KeyboardType.Password else KeyboardType.Text
+            ),
+            keyboardActions = KeyboardActions(onGo = { if (enabled) onGo() }),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }
+        )
+    }
 }
 
-private const val LoginUrl = "https://archiveofourown.org/users/login"
+/**
+ * Subtle text line for readers without an AO3 account (iOS `AO3InvitationRequestLink`, T-470).
+ * AO3 requires an invitation before creating an account, so this opens `/invite_requests`.
+ */
+@Composable
+internal fun AO3InvitationRequestLink(
+    onOpenAO3: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalKudosTokens.current
+    val text = buildAnnotatedString {
+        withStyle(SpanStyle(color = tokens.secondaryInk)) {
+            append("No AO3 account? ")
+        }
+        withStyle(SpanStyle(color = tokens.accentInk, fontWeight = FontWeight.Medium)) {
+            append("Create one")
+        }
+    }
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        lineHeight = 19.sp,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onOpenAO3) // a text line, not a button (iOS T-470); 48 dp keeps it tappable
+            .wrapContentHeight(Alignment.CenterVertically)
+    )
+}
+
+private const val FallbackPrompt = "Let's finish logging in on AO3's page below."
+internal const val InviteRequestUrl = "https://archiveofourown.org/invite_requests"
+private const val PasswordResetUrl = "https://archiveofourown.org/users/password/new"

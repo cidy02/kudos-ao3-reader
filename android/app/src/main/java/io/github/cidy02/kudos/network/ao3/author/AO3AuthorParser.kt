@@ -68,9 +68,21 @@ class AO3AuthorParser(
             pseuds = pseuds,
             fandoms = fandoms,
             subscriptionForm = subscription,
-            actions = actions
+            actions = actions,
+            recentWorks = parseDashboardGroup(doc, "#user-works li.work.blurb") {
+                runCatching { searchParser.parseWorkSummary(it) }.getOrNull()
+            },
+            recentSeries = parseDashboardGroup(doc, "#user-series li.series.blurb", ::parseSeriesBlurb),
+            recentBookmarks = parseDashboardGroup(doc, "#user-bookmarks li.bookmark.blurb", ::parseBookmark)
         )
     }
+
+    /**
+     * As iOS: a missing group is AO3's empty state (an empty list); one blurb that will not
+     * parse makes that group unreadable (null), never a shorter list, and its siblings stand.
+     */
+    private fun <T> parseDashboardGroup(doc: Document, selector: String, parse: (Element) -> T?): List<T>? =
+        doc.select(selector).map { parse(it) ?: return null }
 
     fun parseAbout(html: String, route: AO3AuthorRoute): AO3AuthorAbout {
         val doc = Jsoup.parse(html, AO3Constants.BASE_URL)
@@ -79,8 +91,8 @@ class AO3AuthorParser(
         }
         val title = doc.selectFirst("div.user.home.profile > h3.heading")
             ?.normalizedText().orEmpty()
-        val bio = doc.selectFirst("div.bio blockquote.userstuff")
-            ?.normalizedText().orEmpty()
+        val bioElement = doc.selectFirst("div.bio blockquote.userstuff")
+        val bio = bioElement?.normalizedText().orEmpty()
         val pseuds = parsePseuds(
             doc.select("dl.meta dd.pseuds a[href*=/pseuds/]"),
             route.username
@@ -95,7 +107,8 @@ class AO3AuthorParser(
             pseuds = pseuds,
             joinedDate = metadataValue(doc, "joined"),
             userId = parseUserId(doc),
-            actions = actions
+            actions = actions,
+            bioHtml = bioElement?.html()?.takeIf { bio.isNotEmpty() }.orEmpty()
         )
     }
 
@@ -129,14 +142,41 @@ class AO3AuthorParser(
         )
     }
 
-    fun parseWorksPage(html: String, page: Int) = searchParser.parseSearchPage(html, page)
+    /**
+     * The Totals block of the stats page. Only that block: every work listed under it has a
+     * `dd.kudos` of its own. A figure is found by its whole set of class names, because "user
+     * subscriptions" also carries the class "subscriptions". No block is an account with no
+     * works, not a page that could not be read.
+     */
+    fun parseUserStats(html: String): AO3UserStats {
+        val totals = Jsoup.parse(html).selectFirst("dl.statistics.meta") ?: return AO3UserStats()
+        val figures = totals.select("dd").mapNotNull { dd ->
+            dd.text().filter(Char::isDigit).toIntOrNull()?.let { dd.classNames().sorted().joinToString(" ") to it }
+        }.toMap()
+        return AO3UserStats(
+            wordCount = figures["words"], kudos = figures["kudos"], hits = figures["hits"],
+            bookmarks = figures["bookmarks"], commentThreads = figures["comment count thread"],
+            subscriptions = figures["subscriptions"], userSubscriptions = figures["subscriptions user"]
+        )
+    }
+
+    fun parseWorksPage(html: String, page: Int): io.github.cidy02.kudos.network.ao3.search.AO3SearchPage {
+        val result = searchParser.parseSearchPage(html, page)
+        val doc = Jsoup.parse(html, AO3Constants.BASE_URL)
+        val blurbs = doc.select("li.work.blurb")
+        if ((blurbs.isEmpty() && doc.selectFirst("ol.work.index, h2.heading, p.message, .flash") == null) ||
+            (blurbs.isNotEmpty() && result.works.isEmpty())
+        ) throw AO3AuthorParseException("AO3 author works markup was not recognized.")
+        return result
+    }
 
     private fun parseSeriesBlurb(element: Element): AO3AuthorSeriesSummary? {
         val titleLink = element.selectFirst("h4.heading a[href*=/series/]") ?: return null
         val url = absoluteUrl(titleLink.attr("href")) ?: return null
         val id = Regex("""/series/(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toLongOrNull()
             ?: return null
-        val creators = element.select("h4.heading a[rel=author], h4.heading a[href*=/pseuds/]")
+        val authorLinks = element.select("h4.heading a[rel=author], h4.heading a[href*=/pseuds/]")
+        val creators = authorLinks
             .map { it.normalizedText() }
             .filter { it.isNotBlank() }
             .ifEmpty {
@@ -149,17 +189,25 @@ class AO3AuthorParser(
             id = id,
             title = titleLink.normalizedText(),
             creators = creators,
+            creatorIdentities = if (creators == listOf("Anonymous")) listOf(AO3SeriesCreator("Anonymous", null))
+                else authorLinks.filter { it.normalizedText().isNotBlank() }.map {
+                    AO3SeriesCreator(it.normalizedText(), AO3AuthorRoute.fromUrl(it.attr("href")))
+                },
             fandoms = element.select("h5.fandoms a.tag").map { it.normalizedText() },
             summary = element.selectFirst("blockquote.userstuff.summary")?.normalizedText().orEmpty(),
             words = statInt(element, "words"),
             workCount = statInt(element, "works"),
             dateUpdated = element.selectFirst("p.datetime")?.normalizedText().orEmpty(),
-            isComplete = when {
-                status.contains("complete", true) -> true
-                status.contains("wip", true) || status.contains("progress", true) -> false
-                else -> null
-            },
-            url = url
+            isComplete = seriesCompletion(status),
+            url = url,
+            creatorUsernames = ao3CreatorUsernames(element.select("h4.heading a[rel=author], h4.heading a[href*=/pseuds/]")
+                .mapNotNull { absoluteUrl(it.attr("href")) }),
+            bookmarkCount = statInt(element, "bookmarks"),
+            // The heading's image only, as iOS: a summary that says "restricted" is not a lock.
+            isRestricted = element.select("h4.heading img").any {
+                it.attr("src").contains("lockblue", true) || it.attr("title").equals("Restricted", true) ||
+                    it.attr("alt").contains("restricted", true)
+            }
         )
     }
 
@@ -182,6 +230,7 @@ class AO3AuthorParser(
             work = work,
             notes = notes,
             tags = element.select("div.user.module ul.meta.tags a.tag").map { it.normalizedText() },
+            collections = element.select("div.user.module a[href*=/collections/]").map { it.normalizedText() },
             isRecommendation = element.hasClass("rec") || status.contains("recommend"),
             isPrivate = element.hasClass("private") || status.contains("private"),
             date = element.selectFirst("div.user.module p.datetime")?.normalizedText().orEmpty()
@@ -295,8 +344,25 @@ class AO3AuthorParser(
             .fold(currentPage.coerceAtLeast(1)) { acc, n -> maxOf(acc, n) }
     }
 
+    /**
+     * iOS `seriesCompletion`. AO3 writes "Series Complete: Yes" or "Series Complete: No", and
+     * both say "complete": every unfinished series was read as finished.
+     */
+    private fun seriesCompletion(text: String): Boolean? {
+        val value = text.lowercase()
+        return when {
+            Regex("""\byes\b""").containsMatchIn(value) -> true
+            Regex("""\bno\b""").containsMatchIn(value) -> false
+            "in progress" in value || "incomplete" in value -> false
+            "complete" in value -> true
+            else -> null
+        }
+    }
+
     private fun statInt(element: Element, cssClass: String): Int? {
-        val text = element.selectFirst("dl.stats dd.$cssClass, .stats .$cssClass")
+        // Never the label: where a "Words:" <dt> carries the class too it comes first, and the
+        // figure after it was read as nothing.
+        val text = element.select("dl.stats dd.$cssClass, .stats .$cssClass").firstOrNull { it.tagName() != "dt" }
             ?.normalizedText()
             ?: return null
         return text.filter { it.isDigit() }.toIntOrNull()
@@ -307,12 +373,13 @@ class AO3AuthorParser(
         return match.groupValues[1].replace(",", "").toIntOrNull()
     }
 
+    /**
+     * Resolved, so the names are decoded. A pseud of two words was kept as "Avery%20Writes":
+     * it matched no chosen pseud (listed twice, never ticked), and choosing it asked AO3 for
+     * "Avery%2520Writes", which is nobody.
+     */
     private fun routeFromPath(href: String): AO3AuthorRoute? {
-        val path = href.trim()
-        val match = Regex("""/users/([^/]+)(?:/pseuds/([^/?#]+))?""").find(path) ?: return null
-        val user = match.groupValues[1]
-        val pseud = match.groupValues.getOrNull(2)?.takeIf { it.isNotBlank() }
-        return AO3AuthorRoute(user, pseud)
+        return AO3AuthorRoute.fromUrl(href)
     }
 
     private fun absoluteUrl(href: String?): String? {

@@ -35,6 +35,13 @@ import org.robolectric.shadows.ShadowContentResolver
  *  - openFile → real [ParcelFileDescriptor] (so `FileDescriptor.sync()` works)
  */
 class FakeTempDocumentsProvider : ContentProvider() {
+    /** Zero models the value DocumentFile exposes for an unknown provider date. */
+    var reportedLastModified: Long? = null
+    var beforeOpen: (String, String) -> Unit = { _, _ -> }
+    /** Every rename asked for, as "old -> new": a test can show a file was never renamed away. */
+    val renames = mutableListOf<String>()
+    /** Names passed through actual document deletion, for pruning assertions. */
+    val deletions = mutableListOf<String>()
     private data class Node(
         val id: String,
         val name: String,
@@ -191,6 +198,7 @@ class FakeTempDocumentsProvider : ContentProvider() {
         if (node.directory) {
             throw FileNotFoundException("Cannot open directory $docId")
         }
+        beforeOpen(node.name, mode)
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
         if (!node.file.exists() && (pfdMode and ParcelFileDescriptor.MODE_CREATE) != 0) {
             node.file.parentFile?.mkdirs()
@@ -287,6 +295,7 @@ class FakeTempDocumentsProvider : ContentProvider() {
         if (node.id == ROOT_DOCUMENT_ID) {
             throw IllegalArgumentException("Cannot delete root")
         }
+        deletions += node.name
         nodes.values
             .filter { it.parentId == documentId }
             .map { it.id }
@@ -305,6 +314,7 @@ class FakeTempDocumentsProvider : ContentProvider() {
         if (node.id == ROOT_DOCUMENT_ID) {
             throw IllegalArgumentException("Cannot rename root")
         }
+        renames += "${node.name} -> $displayName"
         val target = File(node.file.parentFile, displayName)
         if (target.absolutePath == node.file.absolutePath) return
 
@@ -359,7 +369,7 @@ class FakeTempDocumentsProvider : ContentProvider() {
                 }
             DocumentsContract.Document.COLUMN_SIZE ->
                 if (node.directory) 0L else node.file.length()
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED -> node.file.lastModified()
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED -> reportedLastModified ?: node.file.lastModified()
             DocumentsContract.Document.COLUMN_FLAGS -> {
                 var flags =
                     DocumentsContract.Document.FLAG_SUPPORTS_WRITE or

@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.reader.readium
 
+import androidx.compose.ui.graphics.Color
 import io.github.cidy02.kudos.reader.settings.CustomFontDeclaration
 import io.github.cidy02.kudos.reader.settings.ReaderColorTheme
 import io.github.cidy02.kudos.reader.settings.ReaderPreferences
@@ -18,6 +19,47 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ReadiumSettingsAdapterTest {
+
+    /** iOS `ReaderTheme.backgroundHex` and `textHex`. Left to its own, Readium's Dark is OLED's black. */
+    @Test
+    fun everyThemeGivesReadiumIosPageAndTextColours() {
+        mapOf(
+            ReaderColorTheme.Light to (0xFFFFFFFF to 0xFF1E1E1E),
+            ReaderColorTheme.Sepia to (0xFFFBF0D9 to 0xFF5B4636),
+            ReaderColorTheme.Dark to (0xFF16161A to 0xFFCFCFD4),
+            ReaderColorTheme.Oled to (0xFF000000 to 0xFFCFCFD4)
+        ).forEach { (theme, colours) ->
+            val prefs = ReadiumSettingsAdapter.toEpubPreferences(ReaderPreferences().copy(theme = theme))
+            assertEquals("$theme page", colours.first.toInt(), prefs.backgroundColor?.int)
+            assertEquals("$theme text", colours.second.toInt(), prefs.textColor?.int)
+        }
+    }
+
+    @Test
+    fun customPaperPicksTheReadiumThemeFromItsLuminance() {
+        val lightOverDark = ReadiumSettingsAdapter.toEpubPreferences(
+            ReaderPreferences(theme = ReaderColorTheme.Dark, pageBackgroundColor = Color(0xFFFFF8E7))
+        )
+        val darkOverLight = ReadiumSettingsAdapter.toEpubPreferences(
+            ReaderPreferences(theme = ReaderColorTheme.Light, pageBackgroundColor = Color(0xFF193B97))
+        )
+        assertEquals(org.readium.r2.navigator.preferences.Theme.LIGHT, lightOverDark.theme)
+        assertEquals(org.readium.r2.navigator.preferences.Theme.DARK, darkOverLight.theme)
+    }
+
+    @Test
+    fun customPaperOverridesThePresetInReadium() {
+        val prefs = ReadiumSettingsAdapter.toEpubPreferences(
+            ReaderPreferences(
+                theme = ReaderColorTheme.Sepia,
+                pageBackgroundColor = Color(0xFF193B97),
+                pageTextColor = Color.White
+            )
+        )
+
+        assertEquals(0xFF193B97.toInt(), prefs.backgroundColor?.int)
+        assertEquals(0xFFFFFFFF.toInt(), prefs.textColor?.int)
+    }
 
     @Test
     fun toEpubPreferencesMapsFontFamilyWhenPresent() {

@@ -12,9 +12,15 @@ import io.github.cidy02.kudos.core.model.SyncTombstone
 import io.github.cidy02.kudos.core.model.SyncTombstoneRecordType
 import io.github.cidy02.kudos.core.model.WorkCollection
 import io.github.cidy02.kudos.core.model.canonicalizeCollectionMembershipRecordId
+import io.github.cidy02.kudos.data.local.entity.FandomReadWatermarkEntity
+import io.github.cidy02.kudos.data.local.entity.ReadingFavoriteEntity
+import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
 import io.github.cidy02.kudos.works.WorkRepository
 import java.time.Instant
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 
@@ -28,6 +34,7 @@ fun BackupLibrarySnapshot.toV2Manifest(
 
     return KudosBackupManifest(
         version = BackupVersion.CURRENT,
+        pronunciations = pronunciations,
         exportedAt = BackupValidator.formatInstant(exportedAt),
         exportedBy = BackupExportedBy(
             platform = "android",
@@ -54,13 +61,28 @@ fun BackupLibrarySnapshot.toV2Manifest(
             .map { it.toBackupSavedSearch() },
         readingQueues = readingQueues
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
-            .map { it.toBackupReadingQueue() },
+            .map { queue ->
+                queue.toBackupReadingQueue(
+                    queueTagNamesByQueueId[queue.id]
+                        ?: queueTagNamesByQueueId[BackupPaths.normalizeIdForComparison(queue.id)]
+                        .orEmpty()
+                )
+            },
         readingQueueMemberships = readingQueueMemberships
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
             .map { it.toBackupReadingQueueMembership() },
         annotations = annotations
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
             .map { it.toBackupAnnotation() },
+        readingSessions = readingSessions
+            .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
+            .map { it.toBackupReadingSession() },
+        readingFavorites = readingFavorites
+            .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
+            .map { it.toBackupReadingFavorite() },
+        fandomReadWatermarks = fandomReadWatermarks
+            .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
+            .map { it.toBackupFandomReadWatermark() },
         tombstones = tombstones
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
             .map { it.toBackupTombstone() },
@@ -85,6 +107,14 @@ fun restoredDeletionState(archivedIsDeleted: Boolean?): RestoredDeletionState {
     )
 }
 
+/**
+ * iOS `archivedDeletionState`: a record already counting down on this device keeps its
+ * countdown. Restarted every time the deleted flag came back round through sync, as it was,
+ * the date moved out for ever and the record never left Recently Deleted.
+ */
+fun keptDeletionSchedule(incoming: Instant?, localIsDeleted: Boolean, local: Instant?): Instant? =
+    if (incoming != null && localIsDeleted && local != null) local else incoming
+
 fun SavedWork.toBackupWork(
     userTags: List<String> = emptyList(),
     collectionIds: List<String> = emptyList()
@@ -96,11 +126,14 @@ fun SavedWork.toBackupWork(
         summary = summary,
         sourceURL = sourceUrl,
         dateAdded = BackupValidator.formatInstant(dateAdded),
+        downloadedAt = downloadedAt?.let(BackupValidator::formatInstant),
+        createdAt = createdAt?.let(BackupValidator::formatInstant),
         isFavorite = isFavorite,
+        hasGivenKudos = hasGivenKudos,
         isSaved = isSaved,
         isQueuedForLater = isQueuedForLater,
         isFinished = isFinished,
-        hasEPUB = hasEpub,
+        hasEPUB = hasEpub || remoteEpubPending,
         isComplete = isComplete,
         rating = rating,
         language = language,
@@ -139,12 +172,31 @@ fun SavedWork.toBackupWork(
             ?.let(BackupValidator::formatInstant),
         // Pass-through only — do not default null to "notPreserved" (would rewrite iOS data).
         epubPreservationStatusRaw = epubPreservationStatusRaw,
+        metadataSyncStatusRaw = metadataSyncStatusRaw,
         preservedAt = preservedAt?.let(BackupValidator::formatInstant),
-        lastPreservationAttemptAt = lastPreservationAttemptAt?.let(BackupValidator::formatInstant)
+        lastPreservationAttemptAt = lastPreservationAttemptAt?.let(BackupValidator::formatInstant),
+        keepInProgressOverride = keepInProgressOverride,
+        bookmarks = bookmarks ?: 0,
+        epubDigest = epubDigest.ifBlank { null },
+        legacyReaderProgress = legacyReaderProgress?.let { JsonPrimitive(it) } ?: JsonNull,
+        hiddenFromHistoryAt = hiddenFromHistoryAt?.let {
+            JsonPrimitive(BackupValidator.formatInstant(it))
+        } ?: JsonNull,
+        datePublished = datePublished,
+        dateUpdated = dateUpdated,
+        ao3SeriesID = ao3SeriesID,
+        ao3WorkID = ao3WorkID,
+        assetIdentifier = assetIdentifier.ifBlank { null },
+        coverArtPreference = coverArtPreferenceRaw,
+        coverArtPreferenceChangedAt = coverArtPreferenceChangedAt?.let(BackupValidator::formatInstant)
     )
 }
 
-fun BackupWork.toSavedWork(hasEpub: Boolean, exportedAt: Instant? = null): SavedWork {
+fun BackupWork.toSavedWork(
+    hasEpub: Boolean,
+    exportedAt: Instant? = null,
+    now: Instant = Instant.now()
+): SavedWork {
     val added = if (dateAdded.isNotBlank()) {
         BackupValidator.parseInstant(dateAdded, "work.dateAdded", exportedAt)
     } else {
@@ -156,6 +208,20 @@ fun BackupWork.toSavedWork(hasEpub: Boolean, exportedAt: Instant? = null): Saved
         exportedAt
     ) ?: added
     val deletionState = restoredDeletionState(isDeleted)
+    val readerProgress = when (val element = legacyReaderProgress) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> element.content.toDoubleOrNull()
+        else -> null
+    }
+    val hiddenAt = when (val element = hiddenFromHistoryAt) {
+        null, is JsonNull -> null
+        is JsonPrimitive -> BackupValidator.parseNullableInstant(
+            element.content.takeIf { it.isNotBlank() },
+            "work.hiddenFromHistoryAt",
+            exportedAt
+        )
+        else -> null
+    }
     return SavedWork(
         id = BackupPaths.canonicalUuid(id, "work.id"),
         title = title,
@@ -164,7 +230,18 @@ fun BackupWork.toSavedWork(hasEpub: Boolean, exportedAt: Instant? = null): Saved
         sourceUrl = io.github.cidy02.kudos.works.WorkTags.canonicalAO3WorkURL(sourceURL)
             ?: sourceURL,
         dateAdded = added,
+        downloadedAt = BackupValidator.parseNullableInstant(
+            downloadedAt?.takeIf { it.isNotBlank() },
+            "work.downloadedAt",
+            exportedAt
+        ),
+        createdAt = BackupValidator.parseNullableInstant(
+            createdAt?.takeIf { it.isNotBlank() },
+            "work.createdAt",
+            exportedAt
+        ),
         isFavorite = isFavorite,
+        hasGivenKudos = hasGivenKudos,
         // Honour the archive's flag exactly, as iOS does (`KudosBackup.swift`
         // `work.isSaved = incomingWins ? archived.isSaved : work.isSaved`).
         // Forcing saved whenever an EPUB was present destroyed the queue-only
@@ -231,6 +308,7 @@ fun BackupWork.toSavedWork(hasEpub: Boolean, exportedAt: Instant? = null): Saved
         permanentDeletionScheduledAt = deletionState.permanentDeletionScheduledAt,
         // Pass-through: blank/absent stays null (never invent "notPreserved").
         epubPreservationStatusRaw = epubPreservationStatusRaw?.takeIf { it.isNotBlank() },
+        metadataSyncStatusRaw = metadataSyncStatusRaw?.takeIf { it.isNotBlank() },
         preservedAt = BackupValidator.parseNullableInstant(
             preservedAt?.takeIf { it.isNotBlank() },
             "work.preservedAt",
@@ -240,7 +318,23 @@ fun BackupWork.toSavedWork(hasEpub: Boolean, exportedAt: Instant? = null): Saved
             lastPreservationAttemptAt?.takeIf { it.isNotBlank() },
             "work.lastPreservationAttemptAt",
             exportedAt
-        )
+        ),
+        keepInProgressOverride = keepInProgressOverride ?: false,
+        hiddenFromHistoryAt = hiddenAt,
+        datePublished = datePublished.orEmpty(),
+        dateUpdated = dateUpdated.orEmpty(),
+        bookmarks = bookmarks,
+        ao3SeriesID = ao3SeriesID,
+        ao3WorkID = ao3WorkID,
+        legacyReaderProgress = readerProgress,
+        epubDigest = epubDigest.orEmpty(),
+        assetIdentifier = assetIdentifier.orEmpty(),
+        coverArtPreferenceRaw = coverArtPreference,
+        coverArtPreferenceChangedAt = if (coverArtPreference != null) {
+            BackupValidator.parseClampedOptionalInstant(coverArtPreferenceChangedAt, now)
+        } else {
+            null
+        }
     )
 }
 
@@ -288,14 +382,21 @@ fun WorkCollection.toBackupCollection(): BackupCollection {
         id = BackupPaths.canonicalUuid(id, "collection.id"),
         name = name,
         dateAdded = BackupValidator.formatInstant(dateAdded),
+        createdAt = createdAt?.let(BackupValidator::formatInstant),
         workIDs = workIds.map { BackupPaths.canonicalUuid(it, "collection.workId") },
         description = description,
         sortOrder = sortOrder,
         lastModifiedAt = lastModifiedAt?.let { BackupValidator.formatInstant(it) },
+        syncStatusRaw = syncStatusRaw,
         deletedAt = deletedAt?.let { BackupValidator.formatInstant(it) },
         isDeleted = isDeleted,
         permanentDeletionScheduledAt = permanentDeletionScheduledAt
-            ?.let { BackupValidator.formatInstant(it) }
+            ?.let { BackupValidator.formatInstant(it) },
+        hue = hue,
+        colorHex = colorHex,
+        keepsWorksOffline = keepsWorksOffline,
+        showsOnHome = showsOnHome,
+        workOrderRaw = workOrderRaw
     )
 }
 
@@ -308,18 +409,29 @@ fun BackupCollection.toWorkCollection(
         id = BackupPaths.canonicalUuid(id, "collection.id"),
         name = nameOverride,
         dateAdded = BackupValidator.parseInstant(dateAdded, "collection.dateAdded", exportedAt),
+        createdAt = BackupValidator.parseNullableInstant(
+            createdAt?.takeIf { it.isNotBlank() },
+            "collection.createdAt",
+            exportedAt
+        ),
         workIds = workIDs.map { BackupPaths.canonicalUuid(it, "collection.workId") },
         description = description,
         sortOrder = sortOrder,
         lastModifiedAt = lastModifiedAt?.takeIf { it.isNotBlank() }
             ?.let { BackupValidator.parseInstant(it, "collection.lastModifiedAt", exportedAt) },
+        syncStatusRaw = syncStatusRaw,
         isDeleted = deletionState.isDeleted,
         deletedAt = if (deletionState.isDeleted) {
             deletedAt?.takeIf { it.isNotBlank() }?.let {
                 BackupValidator.parseInstant(it, "collection.deletedAt", exportedAt)
             }
         } else null,
-        permanentDeletionScheduledAt = deletionState.permanentDeletionScheduledAt
+        permanentDeletionScheduledAt = deletionState.permanentDeletionScheduledAt,
+        hue = hue,
+        colorHex = colorHex,
+        keepsWorksOffline = keepsWorksOffline,
+        showsOnHome = showsOnHome ?: false,
+        workOrderRaw = workOrderRaw.orEmpty()
     )
 }
 
@@ -364,7 +476,12 @@ fun CoreBackupSettings.toBackupSettingsPayload(): BackupSettingsPayload {
         appTheme = appTheme,
         readerTheme = readerTheme,
         matchAppReaderTheme = matchAppReaderTheme,
-        accentColorHex = accentColorHex
+        accentColorHex = accentColorHex,
+        workSymbolPlacement = workSymbolPlacement,
+        autoPreserveSmallSeriesOnSaveForLater = autoPreserveSmallSeriesOnSaveForLater,
+        autoPreserveSeriesWorkThreshold = autoPreserveSeriesWorkThreshold,
+        libraryPageArrangement = libraryPageArrangement?.toJson(),
+        useEmbeddedCoverArt = useEmbeddedCoverArt
     )
 }
 
@@ -388,11 +505,17 @@ fun BackupSettingsPayload.toCoreBackupSettings(): CoreBackupSettings {
         appTheme = appTheme,
         readerTheme = readerTheme,
         matchAppReaderTheme = matchAppReaderTheme,
-        accentColorHex = accentColorHex
+        accentColorHex = accentColorHex,
+        workSymbolPlacement = workSymbolPlacement,
+        autoPreserveSmallSeriesOnSaveForLater = autoPreserveSmallSeriesOnSaveForLater,
+        autoPreserveSeriesWorkThreshold = autoPreserveSeriesWorkThreshold,
+        libraryPageArrangement = io.github.cidy02.kudos.core.model.LibraryPageArrangement
+            .fromJson(libraryPageArrangement),
+        useEmbeddedCoverArt = useEmbeddedCoverArt
     )
 }
 
-fun ReadingQueue.toBackupReadingQueue(): BackupReadingQueue {
+fun ReadingQueue.toBackupReadingQueue(tagNames: List<String> = emptyList()): BackupReadingQueue {
     return BackupReadingQueue(
         id = BackupPaths.canonicalUuid(id, "queue.id"),
         name = name,
@@ -404,7 +527,138 @@ fun ReadingQueue.toBackupReadingQueue(): BackupReadingQueue {
         deletedAt = deletedAt?.let(BackupValidator::formatInstant),
         isDeleted = isDeleted,
         permanentDeletionScheduledAt = permanentDeletionScheduledAt
-            ?.let(BackupValidator::formatInstant)
+            ?.let(BackupValidator::formatInstant),
+        hue = hue,
+        colorHex = colorHex,
+        tagNames = tagNames.normalizedNames().sorted(),
+        isPinned = isPinned,
+        keepsWorksOffline = keepsWorksOffline,
+        notes = notes
+    )
+}
+
+fun ReadingSessionEntity.toBackupReadingSession(): BackupReadingSession {
+    // A sitting from before A-516/T-516 or an older build (rulesVersion 0) recorded none of
+    // these. Leave the keys out, so such an archive re-exports unchanged.
+    val recorded = rulesVersion > 0
+    return BackupReadingSession(
+        id = BackupPaths.canonicalUuid(id, "readingSession.id"),
+        workID = BackupPaths.canonicalUuid(workID, "readingSession.workID"),
+        ao3WorkID = ao3WorkID,
+        sourceURL = sourceURL,
+        workTitle = workTitle,
+        startedAt = BackupValidator.formatInstant(startedAt),
+        endedAt = BackupValidator.formatInstant(endedAt),
+        durationSeconds = durationSeconds,
+        tzOffsetSeconds = tzOffsetSeconds,
+        startProgress = startProgress,
+        startSpineIndex = startSpineIndex,
+        modeRaw = if (recorded) modeRaw else null,
+        playbackRate = playbackRate,
+        activeSeconds = activeSeconds,
+        deviceID = deviceID.ifEmpty { null },
+        rulesVersion = if (recorded) rulesVersion else null,
+        lastSpineIndex = lastSpineIndex,
+        chapterTitle = chapterTitle,
+        endingProgress = endingProgress,
+        wordCount = wordCount,
+        chapterCountAtVisit = chapterCountAtVisit,
+        didFinish = didFinish,
+        lastModifiedAt = BackupValidator.formatInstant(lastModifiedAt)
+    )
+}
+
+fun BackupReadingSession.toReadingSession(exportedAt: Instant? = null): ReadingSessionEntity {
+    val started = startedAt.takeIf { it.isNotBlank() }?.let {
+        BackupValidator.parseInstant(it, "readingSession.startedAt", exportedAt)
+    } ?: Instant.now()
+    val ended = endedAt.takeIf { it.isNotBlank() }?.let {
+        BackupValidator.parseInstant(it, "readingSession.endedAt", exportedAt)
+    } ?: started
+    return ReadingSessionEntity(
+        id = BackupPaths.canonicalUuid(id, "readingSession.id"),
+        workID = workID.takeIf { it.isNotBlank() }?.let {
+            BackupPaths.canonicalUuid(it, "readingSession.workID")
+        } ?: java.util.UUID.randomUUID().toString(),
+        ao3WorkID = ao3WorkID,
+        sourceURL = sourceURL,
+        workTitle = workTitle,
+        startedAt = started,
+        endedAt = ended,
+        durationSeconds = durationSeconds.coerceAtLeast(0.0),
+        tzOffsetSeconds = tzOffsetSeconds,
+        startProgress = startProgress,
+        startSpineIndex = startSpineIndex,
+        modeRaw = modeRaw ?: io.github.cidy02.kudos.data.local.entity.ReadingSessionMode.READ.rawValue,
+        playbackRate = playbackRate,
+        activeSeconds = activeSeconds,
+        deviceID = deviceID.orEmpty(),
+        rulesVersion = rulesVersion ?: 0,
+        lastSpineIndex = lastSpineIndex,
+        chapterTitle = chapterTitle,
+        endingProgress = endingProgress.coerceIn(0.0, 1.0),
+        wordCount = wordCount,
+        chapterCountAtVisit = chapterCountAtVisit,
+        didFinish = didFinish,
+        lastModifiedAt = lastModifiedAt.takeIf { it.isNotBlank() }?.let {
+            BackupValidator.parseInstant(it, "readingSession.lastModifiedAt", exportedAt)
+        } ?: ended
+    )
+}
+
+fun ReadingFavoriteEntity.toBackupReadingFavorite(): BackupReadingFavorite = BackupReadingFavorite(
+    id = BackupPaths.canonicalUuid(id, "readingFavorite.id"),
+    kindRaw = kindRaw,
+    targetKey = targetKey,
+    displayName = displayName,
+    createdAt = BackupValidator.formatInstant(createdAt),
+    lastModifiedAt = BackupValidator.formatInstant(lastModifiedAt)
+)
+
+fun BackupReadingFavorite.toReadingFavorite(exportedAt: Instant? = null): ReadingFavoriteEntity {
+    val created = createdAt.takeIf { it.isNotBlank() }?.let {
+        BackupValidator.parseInstant(it, "readingFavorite.createdAt", exportedAt)
+    } ?: Instant.now()
+    return ReadingFavoriteEntity(
+        id = BackupPaths.canonicalUuid(id, "readingFavorite.id"),
+        kindRaw = when (kindRaw) {
+            "work", "author", "fandom", "tag" -> kindRaw
+            else -> "work"
+        },
+        targetKey = targetKey,
+        displayName = displayName,
+        createdAt = created,
+        lastModifiedAt = lastModifiedAt.takeIf { it.isNotBlank() }?.let {
+            BackupValidator.parseInstant(it, "readingFavorite.lastModifiedAt", exportedAt)
+        } ?: created
+    )
+}
+
+fun FandomReadWatermarkEntity.toBackupFandomReadWatermark(): BackupFandomReadWatermark =
+    BackupFandomReadWatermark(
+        id = BackupPaths.canonicalUuid(id, "fandomReadWatermark.id"),
+        fandomName = fandomName,
+        lastVisitedAt = BackupValidator.formatInstant(lastVisitedAt),
+        newestWorkIDSeen = newestWorkIDSeen,
+        newestWorkTitleSeen = newestWorkTitleSeen,
+        lastModifiedAt = BackupValidator.formatInstant(lastModifiedAt)
+    )
+
+fun BackupFandomReadWatermark.toFandomReadWatermark(
+    exportedAt: Instant? = null
+): FandomReadWatermarkEntity {
+    val visited = lastVisitedAt.takeIf { it.isNotBlank() }?.let {
+        BackupValidator.parseInstant(it, "fandomReadWatermark.lastVisitedAt", exportedAt)
+    } ?: Instant.now()
+    return FandomReadWatermarkEntity(
+        id = BackupPaths.canonicalUuid(id, "fandomReadWatermark.id"),
+        fandomName = fandomName,
+        lastVisitedAt = visited,
+        newestWorkIDSeen = newestWorkIDSeen,
+        newestWorkTitleSeen = newestWorkTitleSeen,
+        lastModifiedAt = lastModifiedAt.takeIf { it.isNotBlank() }?.let {
+            BackupValidator.parseInstant(it, "fandomReadWatermark.lastModifiedAt", exportedAt)
+        } ?: visited
     )
 }
 
@@ -440,7 +694,12 @@ fun BackupReadingQueue.toReadingQueue(exportedAt: Instant? = null): ReadingQueue
             )
         } else null,
         isDeleted = deletionState.isDeleted,
-        permanentDeletionScheduledAt = deletionState.permanentDeletionScheduledAt
+        permanentDeletionScheduledAt = deletionState.permanentDeletionScheduledAt,
+        hue = hue,
+        colorHex = colorHex,
+        isPinned = isPinned ?: false,
+        keepsWorksOffline = keepsWorksOffline,
+        notes = notes
     )
 }
 
@@ -567,17 +826,7 @@ fun BackupTombstone.toSyncTombstone(exportedAt: Instant? = null): SyncTombstone 
         created
     }
     val type = recordTypeRaw.trim()
-    val knownTypes = setOf(
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.SAVED_WORK,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.WORK_COLLECTION,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_QUEUE,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_QUEUE_MEMBERSHIP,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.WORK_COLLECTION_MEMBERSHIP,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.READING_ANNOTATION,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.BOOKMARK,
-        io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.SAVED_SEARCH
-    )
-    if (type.isEmpty() || type !in knownTypes) {
+    if (type.isEmpty() || type !in io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.KNOWN) {
         throw IllegalArgumentException("Invalid or unknown tombstone recordTypeRaw: $recordTypeRaw")
     }
     return SyncTombstone(

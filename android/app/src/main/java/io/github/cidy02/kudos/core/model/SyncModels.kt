@@ -13,6 +13,15 @@ object SyncTombstoneRecordType {
     const val READING_ANNOTATION = "readingAnnotation"
     const val BOOKMARK = "bookmark"
     const val SAVED_SEARCH = "savedSearch"
+    const val READING_SESSION = "readingSession"
+    const val READING_FAVORITE = "readingFavorite"
+    const val FANDOM_READ_WATERMARK = "fandomReadWatermark"
+
+    /** Kinds this build applies. iOS writes more (followedTag, tagAlias, queueSource); merge skips those (owner decision 18 A). */
+    val KNOWN: Set<String> = setOf(
+        SAVED_WORK, WORK_COLLECTION, READING_QUEUE, READING_QUEUE_MEMBERSHIP, WORK_COLLECTION_MEMBERSHIP,
+        READING_ANNOTATION, BOOKMARK, SAVED_SEARCH, READING_SESSION, READING_FAVORITE, FANDOM_READ_WATERMARK
+    )
 }
 
 /**
@@ -99,6 +108,14 @@ object ReadingQueueKind {
     const val SAVED_FOR_LATER = "savedForLater"
     const val CUSTOM = "custom"
     const val SAVED_FOR_LATER_NAME = "Saved for Later"
+
+    /**
+     * Apple `ReadingQueueService.ensureSavedForLaterQueue` pins the system
+     * queue at -1000 so it sorts before every custom queue. Custom queues
+     * start at 0. Not a schema migration: [io.github.cidy02.kudos.library.ReadingQueueRepository.ensureSavedForLaterQueue]
+     * rewrites an existing row the next time it is opened.
+     */
+    const val SAVED_FOR_LATER_SORT_ORDER = -1000
 }
 
 data class ReadingQueue(
@@ -111,7 +128,12 @@ data class ReadingQueue(
     val lastMembershipChangedAt: Instant? = null,
     val deletedAt: Instant? = null,
     val isDeleted: Boolean = false,
-    val permanentDeletionScheduledAt: Instant? = null
+    val permanentDeletionScheduledAt: Instant? = null,
+    val hue: Double? = null,
+    val colorHex: String? = null,
+    val isPinned: Boolean = false,
+    val keepsWorksOffline: Boolean? = null,
+    val notes: String? = null
 ) {
     val displayName: String
         get() = if (kindRaw == ReadingQueueKind.SAVED_FOR_LATER) {

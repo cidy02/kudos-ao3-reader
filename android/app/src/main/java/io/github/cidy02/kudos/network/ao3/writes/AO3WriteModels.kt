@@ -9,7 +9,10 @@ enum class AO3WriteActionKind {
     Unsubscribe,
     MarkForLater,
     Bookmark,
-    Comment
+    Comment,
+    History,
+    /** A mute, a block, or the undoing of one; the outcome's message says which. */
+    Moderation
 }
 
 data class AO3WriteOutcome(

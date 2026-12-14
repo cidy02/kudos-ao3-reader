@@ -19,8 +19,8 @@ import kotlinx.coroutines.flow.map
  * existed; this is the in-session repository the reader UI uses.
  *
  * Same-passage recolor (iOS `ReadingAnnotationMatching`): if a new highlight
- * targets the same selected text + similar progression, update color instead of
- * stacking a second row.
+ * targets the exact stored locator, update its colour instead of stacking a second row.
+ * The reader's Highlight action toggles off an exact same-colour repeat.
  *
  * Deletes mint a signed `readingAnnotation` tombstone so folder-sync RECONCILE
  * cannot resurrect the highlight from an older peer snapshot (iOS
@@ -42,11 +42,10 @@ class AnnotationRepository(
 
     suspend fun deleteAnnotation(id: String) {
         val existing = dao.getById(id)
-        dao.deleteById(id)
         if (existing == null) return
         val now = clock()
-        tombstoneDao.upsert(
-            TombstoneSigning.sign(
+        dao.deleteWithTombstone(
+            id, TombstoneSigning.sign(
                 SyncTombstone(
                     id = uuidFactory(),
                     recordID = id.lowercase(),
@@ -55,7 +54,7 @@ class AnnotationRepository(
                     lastModifiedAt = now,
                     deletionReason = "annotationDeleted"
                 )
-            ).toEntity()
+            ).toEntity(), tombstoneDao
         )
     }
 
@@ -72,6 +71,11 @@ class AnnotationRepository(
         chapterTitle: String = "",
         selectedText: String = ""
     ): ReadingAnnotation {
+        val position = readerLocatorPosition(locatorString)
+        if (locatorString.isNotEmpty()) observeForWork(workId).first().firstOrNull {
+            it.kindRaw.equals("bookmark", ignoreCase = true) &&
+                (it.locatorString == locatorString || position != null && readerLocatorPosition(it.locatorString) == position)
+        }?.let { return it }
         val annotation = ReadingAnnotation(
             workID = workId,
             kindRaw = "bookmark",
@@ -87,20 +91,63 @@ class AnnotationRepository(
         return annotation
     }
 
-    suspend fun removeBookmarkNear(
-        workId: String,
-        spineIndex: Int,
-        progression: Double,
-        tolerance: Double = 0.02
-    ): Boolean {
+    /** Removes the bookmark at exactly this Readium [position] (iOS), or returns false. */
+    suspend fun removeBookmarkAt(workId: String, position: Int?): Boolean {
+        if (position == null) return false
         val existing = observeForWork(workId).first()
             .filter { it.kindRaw.equals("bookmark", ignoreCase = true) }
-            .filter { it.spineIndex == spineIndex }
-            .minByOrNull { kotlin.math.abs(it.progression - progression) }
+            .firstOrNull { readerLocatorPosition(it.locatorString) == position }
             ?: return false
-        if (kotlin.math.abs(existing.progression - progression) > tolerance) return false
         deleteAnnotation(existing.id)
         return true
+    }
+
+    /** Editor recolouring uses identity, not the selection path’s same-passage matcher. */
+    suspend fun addOrRecolorHighlight(id: String, color: String) = recolor(id, ReadingAnnotationColor.normalizedRaw(color))
+
+    /** Cancel in the editor puts back exactly what was stored before the reader's pick. */
+    suspend fun restoreHighlightColor(id: String, storedRaw: String) = recolor(id, storedRaw)
+
+    private suspend fun recolor(id: String, colorRaw: String) {
+        val existing = dao.getById(id)?.toDomain() ?: return
+        if (existing.isPendingDeletion ||
+            (!existing.kindRaw.equals("highlight", ignoreCase = true) &&
+                !existing.kindRaw.equals("note", ignoreCase = true) &&
+                !existing.kindRaw.equals("bookmark", ignoreCase = true))
+        ) return
+        saveAnnotation(existing.copy(colorRaw = colorRaw))
+    }
+
+    /** Result also drives the iOS post-selection editor/colour-bar routing. */
+    data class SelectionResult(val annotation: ReadingAnnotation?, val created: Boolean)
+
+    suspend fun annotateSelection(
+        workId: String, locatorString: String, selectedText: String, color: String,
+        progression: Double, spineIndex: Int, withNote: Boolean
+    ): SelectionResult {
+        val normalizedColor = ReadingAnnotationColor.normalizedRaw(color)
+        val existing = findSamePassage(workId, locatorString)
+        if (existing != null) {
+            // Add Note never toggles or recolours an existing mark, including its saved note.
+            if (withNote) return SelectionResult(existing, created = false)
+            if (ReadingAnnotationColor.normalizedRaw(existing.colorRaw) == normalizedColor) {
+                deleteAnnotation(existing.id)
+                return SelectionResult(null, created = false)
+            }
+        }
+        val annotation = addOrRecolorHighlight(
+            workId, locatorString, selectedText, normalizedColor, progression = progression,
+            spineIndex = spineIndex, kind = existing?.kindRaw ?: "highlight"
+        )
+        return SelectionResult(annotation, created = existing == null)
+    }
+
+    /** iOS: repeating Highlight with the current colour removes that exact passage. */
+    suspend fun toggleHighlight(
+        workId: String, locatorString: String, selectedText: String, color: String,
+        progression: Double, spineIndex: Int
+    ) {
+        annotateSelection(workId, locatorString, selectedText, color, progression, spineIndex, withNote = false)
     }
 
     /**
@@ -117,10 +164,11 @@ class AnnotationRepository(
         chapterTitle: String = "",
         kind: String = "highlight"
     ): ReadingAnnotation {
-        val existing = findSamePassage(workId, selectedText, progression, spineIndex)
+        val normalizedColor = ReadingAnnotationColor.normalizedRaw(color)
+        val existing = findSamePassage(workId, locatorString)
         val annotation = if (existing != null) {
             existing.copy(
-                colorRaw = color,
+                colorRaw = normalizedColor,
                 note = note.ifBlank { existing.note },
                 kindRaw = kind,
                 locatorString = locatorString.ifBlank { existing.locatorString },
@@ -131,7 +179,7 @@ class AnnotationRepository(
                 id = UUID.randomUUID().toString(),
                 workID = workId,
                 kindRaw = kind,
-                colorRaw = color,
+                colorRaw = normalizedColor,
                 locatorString = locatorString,
                 selectedText = selectedText,
                 note = note,
@@ -146,22 +194,16 @@ class AnnotationRepository(
         return annotation
     }
 
-    private suspend fun findSamePassage(
-        workId: String,
-        selectedText: String,
-        progression: Double,
-        spineIndex: Int
-    ): ReadingAnnotation? {
-        val needle = selectedText.trim().lowercase()
-        if (needle.isEmpty()) return null
-        return observeForWork(workId).first()
-            .filter {
-                it.kindRaw.equals("highlight", ignoreCase = true) ||
-                    it.kindRaw.equals("note", ignoreCase = true)
-            }
-            .filter { it.spineIndex == spineIndex }
-            .filter { it.selectedText.trim().equals(needle, ignoreCase = true) }
-            .minByOrNull { kotlin.math.abs(it.progression - progression) }
-            ?.takeIf { kotlin.math.abs(it.progression - progression) < 0.05 }
+    /**
+     * iOS `ReadingAnnotationMatching.isSamePassage`: the same stored locator, nothing looser.
+     * Matching by text and nearness took a second "Harry" a few lines down for the first,
+     * moved the first mark onto it and left the first passage unmarked (audit A5-4).
+     */
+    private suspend fun findSamePassage(workId: String, locatorString: String): ReadingAnnotation? {
+        if (locatorString.isBlank()) return null
+        return observeForWork(workId).first().firstOrNull {
+            (it.kindRaw.equals("highlight", ignoreCase = true) || it.kindRaw.equals("note", ignoreCase = true)) &&
+                it.locatorString == locatorString
+        }
     }
 }

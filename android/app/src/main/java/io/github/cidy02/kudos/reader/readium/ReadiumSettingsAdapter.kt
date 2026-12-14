@@ -1,8 +1,12 @@
 package io.github.cidy02.kudos.reader.readium
 
+import androidx.compose.ui.graphics.toArgb
 import io.github.cidy02.kudos.reader.settings.CustomFontDeclaration
 import io.github.cidy02.kudos.reader.settings.ReaderColorTheme
 import io.github.cidy02.kudos.reader.settings.ReaderPreferences
+import io.github.cidy02.kudos.reader.settings.backgroundColor
+import io.github.cidy02.kudos.reader.settings.textColor
+import io.github.cidy02.kudos.ui.subject.relativeLuminance
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.epub.EpubPreferences
 import org.readium.r2.navigator.preferences.Color
@@ -24,22 +28,23 @@ import org.readium.r2.shared.ExperimentalReadiumApi
  */
 @OptIn(ExperimentalReadiumApi::class)
 object ReadiumSettingsAdapter {
-    /** True-black page for OLED; matches iOS `ReaderTheme.oled.backgroundHex`. */
-    private val OledBackground = Color(android.graphics.Color.BLACK)
-
     fun toEpubPreferences(prefs: ReaderPreferences): EpubPreferences {
         return EpubPreferences(
-            // Readium has no OLED case; use DARK chrome + explicit pure-black page
-            // for Oled so the shell and the page stay true-black together.
-            theme = when (prefs.theme) {
+            // Readium has no OLED case; Oled is DARK with its own black page.
+            // A custom paper picks light/dark from its own luminance (iOS `appearanceTheme`),
+            // so Readium's injected CSS matches the paper rather than the preset underneath.
+            theme = prefs.pageBackgroundColor?.let {
+                if (it.relativeLuminance() > 0.179) Theme.LIGHT else Theme.DARK
+            } ?: when (prefs.theme) {
                 ReaderColorTheme.Light -> Theme.LIGHT
                 ReaderColorTheme.Sepia -> Theme.SEPIA
                 ReaderColorTheme.Dark, ReaderColorTheme.Oled -> Theme.DARK
             },
-            backgroundColor = when (prefs.theme) {
-                ReaderColorTheme.Oled -> OledBackground
-                else -> null
-            },
+            // Every theme's exact page and text colours, as iOS gives them
+            // (`ReadiumReaderStyleMapper`). Left to its own, Readium draws Dark on pure black,
+            // the same as OLED, and no theme's page matched the ground around it.
+            backgroundColor = Color((prefs.pageBackgroundColor ?: prefs.theme.backgroundColor()).toArgb()),
+            textColor = Color((prefs.pageTextColor ?: prefs.theme.textColor()).toArgb()),
             scroll = prefs.scroll,
             columnCount = if (!prefs.scroll && prefs.columnCount >= 2) ColumnCount.TWO else ColumnCount.AUTO,
             fontSize = prefs.fontSizePercent / 100.0,
@@ -62,12 +67,12 @@ object ReadiumSettingsAdapter {
         declarations: List<CustomFontDeclaration>
     ) {
         for (decl in declarations) {
+            // Readium refuses a family declared with no font face (it throws "Check failed.").
+            val path = decl.fontPath ?: continue
             val family = FontFamily(decl.fontFamily)
             val alternates = decl.alternates.map { FontFamily(it) }
             config.addFontFamilyDeclaration(fontFamily = family, alternates = alternates) {
-                addFontFace {
-                    addSource(decl.fontPath)
-                }
+                addFontFace { addSource(path) }
             }
         }
     }

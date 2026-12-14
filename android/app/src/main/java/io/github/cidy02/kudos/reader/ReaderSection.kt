@@ -32,11 +32,32 @@ data class ReaderSection(
     val kind: ReaderSectionKind,
     val spineIndex: Int,
     val storyChapterIndex: Int?
-)
+) {
+    /** iOS's compact paged pill; the iPhone position card uses full words instead. */
+    fun pillLabel(storyChapterTotal: Int): String = when (kind) {
+        ReaderSectionKind.PREFACE -> "P"
+        ReaderSectionKind.SUMMARY -> "S"
+        ReaderSectionKind.AFTERWORD -> "A"
+        ReaderSectionKind.CHAPTER -> {
+            val index = storyChapterIndex ?: 0
+            "$index/${maxOf(storyChapterTotal, index)}"
+        }
+        ReaderSectionKind.OTHER -> ""
+    }
+}
 
 /** Count of real story chapters only (excludes preface/summary/afterword/other). */
 val List<ReaderSection>.storyChapterCount: Int
     get() = count { it.kind == ReaderSectionKind.CHAPTER }
+
+/** iOS's chapter-aware Comments mapping, including front/back matter. */
+internal fun List<ReaderSection>.commentsChapter(spineIndex: Int?): Int? {
+    if (spineIndex == null) return null
+    if (spineIndex !in indices) return 1
+    return this[spineIndex].storyChapterIndex
+        ?: take(spineIndex + 1).lastOrNull { it.kind == ReaderSectionKind.CHAPTER }?.storyChapterIndex
+        ?: 1
+}
 
 /**
  * Reconciles an EPUB's own (possibly incomplete) table of contents against its

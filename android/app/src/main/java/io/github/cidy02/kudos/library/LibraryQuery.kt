@@ -1,12 +1,56 @@
 package io.github.cidy02.kudos.library
 
 import io.github.cidy02.kudos.app.PrivacyRevealState
+import io.github.cidy02.kudos.browse.FandomDisplayName
 import io.github.cidy02.kudos.core.model.PrivacySettings
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.WorkCollection
+import io.github.cidy02.kudos.core.model.readingProgress
+import io.github.cidy02.kudos.network.ao3.search.AO3Warning
+import io.github.cidy02.kudos.search.filterWordBound
+import io.github.cidy02.kudos.search.matchesFacetText
+import io.github.cidy02.kudos.search.matchesRatingText
+import io.github.cidy02.kudos.search.matchesWarningText
+import io.github.cidy02.kudos.works.WorkLibraryIndex
 import java.time.Instant
 
 object LibraryQuery {
+    /** Queues and collections keep their reading order until another sort is explicitly chosen. */
+    fun applyScoped(
+        works: List<SavedWork>,
+        index: WorkLibraryIndex,
+        searchQuery: String,
+        filters: LibraryFilterState,
+        sort: LibrarySort
+    ): List<SavedWork> = applyScoped(scopedItems(works, index), searchQuery, filters, sort)
+
+    internal fun applyScoped(
+        items: List<LibraryDisplayItem>,
+        searchQuery: String,
+        filters: LibraryFilterState,
+        sort: LibrarySort
+    ): List<SavedWork> {
+        val filtered = filterOnly(items, searchQuery, filters)
+        return (if (sort == LibrarySort.Natural) filtered else sortDisplayItems(filtered, sort)).map { it.item.work }
+    }
+
+    internal fun scopedItems(
+        works: List<SavedWork>,
+        index: WorkLibraryIndex,
+        privacy: PrivacySettings? = null,
+        reveal: PrivacyRevealState = PrivacyRevealState()
+    ): List<LibraryDisplayItem> = works.mapNotNull { work ->
+        val visibility = privacy?.let { LibraryPrivacy.visibility(work, it, reveal) }
+            ?: LibraryPrivacyVisibility.Visible
+        if (visibility == LibraryPrivacyVisibility.Hidden) return@mapNotNull null
+        LibraryDisplayItem(LibraryWorkListItem(
+            work,
+            userTags = index.tagsByWork[work.id].orEmpty(),
+            collections = index.collectionsByWork[work.id].orEmpty(),
+            inSavedForLater = work.id in index.savedForLaterIds
+        ), visibility)
+    }
+
     fun buildState(
         snapshot: LibrarySnapshot,
         searchQuery: String,
@@ -22,8 +66,7 @@ object LibraryQuery {
         // it here, alongside the other "what's visible on Library shelves" rules
         // (privacy, mature content) already computed in this function, is where a
         // reader would expect to find it.
-        val savedItems = snapshot.items.filter { !it.work.isQueueOnlyWork }
-        val visible = savedItems.mapNotNull { item ->
+        val visible = snapshot.items.mapNotNull { item ->
             when (
                 val visibility = LibraryPrivacy.visibility(item.work, snapshot.privacy, reveal)
             ) {
@@ -32,8 +75,10 @@ object LibraryQuery {
                 LibraryPrivacyVisibility.Obscured -> LibraryDisplayItem(item, visibility)
             }
         }
-        val hiddenCount = savedItems.size - visible.size
-        val filtered = apply(visible, searchQuery, filters, sort)
+        val visibleSaved = visible.filter { !it.item.work.isQueueOnlyWork }
+        val savedItems = snapshot.items.filter { !it.work.isQueueOnlyWork }
+        val hiddenCount = savedItems.size - visibleSaved.size
+        val filtered = apply(visibleSaved, searchQuery, filters, sort)
         // Fandom chips / facet filters narrow every shelf (Apple LibraryView).
         val shelfSource = filterOnly(visible, searchQuery, filters)
         val matureCount = savedItems.count { isMatureWork(it.work) }
@@ -45,17 +90,21 @@ object LibraryQuery {
             totalSaved = savedItems.size,
             hiddenByPrivacyCount = hiddenCount,
             items = filtered,
+            collectionMembers = visible,
             continueReading = continueReading(shelfSource),
             readingHistory = readingHistory(shelfSource),
-            recentlyAdded = sortDisplayItems(shelfSource, LibrarySort.RecentlyAdded),
+            recentlyAdded = sortDisplayItems(
+                filterOnly(visibleSaved, searchQuery, filters),
+                LibrarySort.RecentlyAdded
+            ),
             favorites = sortDisplayItems(
                 shelfSource.filter { it.item.work.isFavorite },
-                LibrarySort.LastRead
+                LibrarySort.RecentlyAdded
             ),
             savedForLater = savedForLater(shelfSource),
             finished = finished(shelfSource),
             downloaded = downloaded(shelfSource),
-            topFandoms = topFandoms(visible),
+            topFandoms = topFandoms(visibleSaved),
             userTags = snapshot.userTags.sortedBy { it.normalizedName.lowercase() },
             // Newest first, matching iOS's
             // `@Query(sort: \WorkCollection.dateAdded, order: .reverse)`. Sorting
@@ -68,7 +117,8 @@ object LibraryQuery {
             ),
             hideMatureContent = snapshot.privacy.hideMatureContent,
             matureWorkCount = matureCount,
-            confirmBeforeDelete = snapshot.confirmBeforeDelete
+            confirmBeforeDelete = snapshot.confirmBeforeDelete,
+            showsZeroStats = snapshot.showsZeroStats
         )
     }
 
@@ -107,7 +157,7 @@ object LibraryQuery {
         items: List<LibraryDisplayItem>,
         searchQuery: String = "",
         filters: LibraryFilterState = LibraryFilterState(),
-        sort: LibrarySort = LibrarySort.RecentlyAdded
+        sort: LibrarySort = LibrarySort.Natural
     ): List<LibraryDisplayItem> {
         val query = searchQuery.trim()
         return sortDisplayItems(
@@ -120,34 +170,39 @@ object LibraryQuery {
 
     fun continueReading(items: List<LibraryDisplayItem>): List<LibraryDisplayItem> {
         return items
-            .filter { it.item.work.isInProgress }
+            .filter { it.item.work.isInProgress && !it.item.work.isQueueOnlyWork }
             .sortedWith(recencyComparator())
     }
 
     /**
-     * Apple `LibrarySectionKind.savedForLater`: queue members (including queue-only)
-     * plus legacy isSaved works that predate queues and aren't already queued.
+     * Apple `LibrarySectionKind.savedForLater`: native Saved for Later queue members
+     * (including queue-only) plus legacy isSaved works that predate queues and
+     * aren't already queued.
      */
     fun savedForLater(items: List<LibraryDisplayItem>): List<LibraryDisplayItem> {
         return items
             .filter {
-                val w = it.item.work
-                w.isQueuedForLater || (w.isSaved && !w.isQueuedForLater)
+                val item = it.item
+                item.inSavedForLater || (item.work.isSaved && !item.work.isQueuedForLater)
             }
             .sortedWith(recencyComparator())
     }
 
-    /** Apple `LibrarySectionKind.finished`. */
+    /**
+     * Apple `LibrarySectionKind.finished`: `readingState == .finished && !isQueueOnlyWork`
+     * (LibrarySectionKind.swift:127-129). A finished work held only by a queue lives
+     * on that queue, not on this shelf.
+     */
     fun finished(items: List<LibraryDisplayItem>): List<LibraryDisplayItem> {
         return items
-            .filter { it.item.work.isFinished }
+            .filter { it.item.work.isFinished && !it.item.work.isQueueOnlyWork }
             .sortedWith(lastReadComparator())
     }
 
-    /** Apple `LibrarySectionKind.downloaded`: EPUB on disk. */
+    /** Apple `LibrarySectionKind.downloaded`: a copy on-device the reader chose to keep. */
     fun downloaded(items: List<LibraryDisplayItem>): List<LibraryDisplayItem> {
         return items
-            .filter { it.item.work.hasEpub }
+            .filter { it.item.work.isDownloaded && !it.item.work.isQueueOnlyWork }
             .sortedWith(
                 compareByDescending<LibraryDisplayItem> { it.item.work.dateAdded }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.item.work.title }
@@ -156,28 +211,33 @@ object LibraryQuery {
 
     fun readingHistory(items: List<LibraryDisplayItem>): List<LibraryDisplayItem> {
         return items
-            .filter { it.item.work.lastReadDate != null }
+            .filter {
+                val work = it.item.work
+                (work.hasStartedReading || work.isFinished) && work.hiddenFromHistoryAt == null
+            }
             .sortedWith(lastReadComparator())
     }
 
-    private fun isMatureWork(work: SavedWork): Boolean {
-        val rating = work.rating.lowercase()
-        return rating.contains("explicit") ||
-            rating.contains("mature") ||
-            rating == "e" ||
-            rating == "m"
-    }
+    private fun isMatureWork(work: SavedWork): Boolean = LibraryPrivacy.isAdultRating(work.rating)
 
     fun sortDisplayItems(
         items: List<LibraryDisplayItem>,
         sort: LibrarySort
     ): List<LibraryDisplayItem> {
         return when (sort) {
-            LibrarySort.RecentlyAdded -> items.sortedWith(
+            LibrarySort.Natural, LibrarySort.RecentlyAdded -> items.sortedWith(
                 compareByDescending<LibraryDisplayItem> { it.item.work.dateAdded }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.item.work.title }
                     .thenBy { it.item.work.id }
             )
+            LibrarySort.DateDownloaded -> items.sortedWith(
+                compareByDescending<LibraryDisplayItem> {
+                    it.item.work.downloadedAt ?: it.item.work.dateAdded
+                }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.item.work.title }
+                    .thenBy { it.item.work.id }
+            )
+            // Most recently read first; never-read works last (iOS: nil dates last).
             LibrarySort.LastRead -> items.sortedWith(lastReadComparator())
             LibrarySort.Title -> items.sortedWith(
                 compareBy<LibraryDisplayItem, String>(String.CASE_INSENSITIVE_ORDER) {
@@ -200,7 +260,6 @@ object LibraryQuery {
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.item.work.title }
                     .thenBy { it.item.work.id }
             )
-            LibrarySort.Manual -> items
         }
     }
 
@@ -214,8 +273,8 @@ object LibraryQuery {
         }
         when (filters.download) {
             LibraryDownloadFilter.Any -> Unit
-            LibraryDownloadFilter.Downloaded -> if (!work.hasEpub) return false
-            LibraryDownloadFilter.NotDownloaded -> if (work.hasEpub) return false
+            LibraryDownloadFilter.Downloaded -> if (!work.isDownloaded) return false
+            LibraryDownloadFilter.NotDownloaded -> if (work.isDownloaded) return false
         }
         when (filters.completion) {
             LibraryCompletionFilter.Any -> Unit
@@ -225,12 +284,33 @@ object LibraryQuery {
         if (!containsAllIds(item.userTags.map { it.id }, filters.userTagIds)) return false
         if (!containsAllIds(item.collections.map { it.id }, filters.collectionIds)) return false
         if (!matchesTextSet(listOf(work.rating), filters.ratings)) return false
-        if (!matchesTextSet(tagSource(work.workWarnings, work.workTags), filters.warnings)) return false
-        if (!matchesTextSet(tagSource(work.workCategories, work.workTags), filters.categories)) return false
-        if (!matchesTextSet(tagSource(work.workFandoms, work.workTags), filters.fandoms)) return false
-        if (!matchesTextSet(tagSource(work.workRelationships, work.workTags), filters.relationships)) return false
-        if (!matchesTextSet(tagSource(work.workCharacters, work.workTags), filters.characters)) return false
-        if (!matchesTextSet(tagSource(work.workFreeforms, work.workTags), filters.freeforms)) return false
+        if (!filters.rating.matchesRatingText(work.rating)) return false
+        val warnings = tagSource(work.workWarnings, work.workTags)
+        fun matchesWarning(title: String): Boolean {
+            val warning = AO3Warning.entries.firstOrNull { it.title.equals(title, ignoreCase = true) }
+            return warning?.matchesWarningText(warnings) ?: matchesFacetText(warnings, title)
+        }
+        if (!filters.warnings.all(::matchesWarning) || filters.excludedWarnings.any(::matchesWarning)) return false
+        val categories = tagSource(work.workCategories, work.workTags)
+        if (!filters.categories.all { matchesFacetText(categories, it) } ||
+            filters.excludedCategories.any { matchesFacetText(categories, it) }) return false
+        // iOS compares fandom families, and other tag categories as exact set members.
+        if (filters.fandoms.isNotEmpty()) {
+            val fandoms = tagSource(work.workFandoms, work.workTags).map { FandomDisplayName.bareTitle(it) }.toSet()
+            if (!filters.fandoms.all { FandomDisplayName.bareTitle(it) in fandoms }) return false
+        }
+        if (!tagSource(work.workRelationships, work.workTags).containsAll(filters.relationships)) return false
+        if (!tagSource(work.workCharacters, work.workTags).containsAll(filters.characters)) return false
+        if (!tagSource(work.workFreeforms, work.workTags).containsAll(filters.freeforms)) return false
+        if (filters.excludeTags.any { it in work.workTags }) return false
+        if (filters.language.isNotEmpty() && !matchesFacetText(listOf(work.language), filters.language)) return false
+        // A local count <= 0 is unknown. Bounds must never hide an unrefreshed work.
+        if (work.wordCount > 0) {
+            val from = filterWordBound(filters.wordsFrom)
+            val to = filterWordBound(filters.wordsTo)
+            if (from != null && work.wordCount < from) return false
+            if (to != null && work.wordCount > to) return false
+        }
         return true
     }
 
@@ -280,12 +360,5 @@ object LibraryQuery {
     }
 }
 
-fun SavedWork.readingProgressFraction(): Double? {
-    val posted = chapters.substringBefore('/').trim().toIntOrNull()
-    val total = chapters.substringAfter('/', missingDelimiterValue = "").trim().toIntOrNull()
-    if (posted != null && total != null && total > 1 && lastSpineIndex >= 0) {
-        return ((lastSpineIndex + 1).toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
-    }
-    if (lastScrollFraction > 0.0) return lastScrollFraction.coerceIn(0.0, 1.0)
-    return null
-}
+/** Rings and "42%" labels. iOS `SavedWork.readingProgress`, via [readingProgress]. */
+fun SavedWork.readingProgressFraction(): Double? = readingProgress

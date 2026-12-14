@@ -2,8 +2,12 @@ package io.github.cidy02.kudos.account
 
 import io.github.cidy02.kudos.auth.AO3AuthState
 import io.github.cidy02.kudos.auth.AO3SessionHealth
+import io.github.cidy02.kudos.author.AuthorSectionLoad
 import io.github.cidy02.kudos.network.ao3.account.AO3Collection
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorAbout
 import io.github.cidy02.kudos.network.ao3.author.AO3AuthorHeader
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute
+import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxItem
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchPage
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
 import io.github.cidy02.kudos.works.CanonicalWork
@@ -11,9 +15,33 @@ import io.github.cidy02.kudos.works.CanonicalWork
 data class AccountUiState(
     val authState: AO3AuthState = AO3AuthState.Restoring,
     val sessionHealth: AO3SessionHealth = AO3SessionHealth.Unknown,
+    val route: AO3AuthorRoute? = null,
     val header: AO3AuthorHeader? = null,
-    val counts: Map<String, AO3AccountListCountsCache.Count> = emptyMap()
+    val about: AO3AuthorAbout? = null,
+    val aboutLoading: Boolean = false,
+    val aboutError: String? = null,
+    val isShowingStaleCache: Boolean = false,
+    val counts: Map<String, AO3AccountListCountsCache.Count> = emptyMap(),
+    val inboxPreview: AccountInboxPreviewState = AccountInboxPreviewState.Idle
 )
+
+internal val AccountUiState.aboutLoad: AuthorSectionLoad
+    get() = when {
+        aboutError != null -> AuthorSectionLoad.Failed(aboutError)
+        aboutLoading -> AuthorSectionLoad.Loading
+        about != null -> AuthorSectionLoad.Loaded
+        else -> AuthorSectionLoad.Idle
+    }
+
+sealed interface AccountInboxPreviewState {
+    data object Idle : AccountInboxPreviewState
+    data object Loading : AccountInboxPreviewState
+    data class Loaded(
+        val items: List<AO3InboxItem>,
+        val unreadCount: Int? = null
+    ) : AccountInboxPreviewState
+    data class Failed(val message: String) : AccountInboxPreviewState
+}
 
 /** Top segmented control on the Account hub (iOS SoT: Overview | Reading | Writing | Activity). */
 enum class AccountHubTab(val label: String) {
@@ -49,7 +77,9 @@ sealed interface AccountListUiState {
     data object AuthRequired : AccountListUiState
     data class Loaded(
         val page: AO3SearchPage,
-        val canonicalWorks: List<CanonicalWork> = emptyList()
+        val canonicalWorks: List<CanonicalWork> = emptyList(),
+        /** When AO3's answer was accepted (iOS `lastSyncedAt`); null for a state built locally. */
+        val fetchedAt: Long? = null
     ) : AccountListUiState
     data class Failed(val message: String) : AccountListUiState
 }
@@ -60,7 +90,16 @@ val AccountListUiState.works: List<AO3WorkSummary>
 sealed interface AO3CollectionsUiState {
     data object Loading : AO3CollectionsUiState
     data object AuthRequired : AO3CollectionsUiState
-    data class Loaded(val collections: List<AO3Collection>) : AO3CollectionsUiState
+    data class Loaded(
+        val collections: List<AO3Collection>,
+        val currentPage: Int = 1,
+        val totalPages: Int = 1,
+        val wholeIndex: List<AO3Collection>? = null,
+        val wholeIndexLoading: Boolean = false,
+        val wholeIndexError: String? = null,
+        val wholeIndexPartialNote: String? = null,
+        val pageError: String? = null
+    ) : AO3CollectionsUiState
     data class Failed(val message: String) : AO3CollectionsUiState
 }
 

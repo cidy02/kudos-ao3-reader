@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.author
 
+import io.github.cidy02.kudos.ui.subject.SubjectSkeletonList
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.outlined.Checklist
@@ -15,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import io.github.cidy02.kudos.ui.components.navigationEntryState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,20 +34,19 @@ import io.github.cidy02.kudos.network.ao3.AO3Result
 import io.github.cidy02.kudos.network.ao3.author.AO3AuthorWorksRepository
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchPage
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
-import io.github.cidy02.kudos.ui.components.AO3WorkCard
+import io.github.cidy02.kudos.ui.components.LocalWorkRowEnvironment
+import io.github.cidy02.kudos.ui.components.SensitiveWorkRow
+import io.github.cidy02.kudos.ui.components.withoutHiddenRemote
 import io.github.cidy02.kudos.ui.components.EmptyStateCard
 import io.github.cidy02.kudos.ui.components.ErrorStateCard
 import io.github.cidy02.kudos.ui.components.KudosScreenHeader
 import io.github.cidy02.kudos.ui.components.KudosSectionHeader
-import io.github.cidy02.kudos.ui.components.LoadingStateCard
 import io.github.cidy02.kudos.ui.components.MetadataChipRow
 import io.github.cidy02.kudos.works.WorkRepository
 import io.github.cidy02.kudos.works.WorkImporter
 import io.github.cidy02.kudos.library.ReadingQueueRepository
 import io.github.cidy02.kudos.ui.components.rememberRemoteWorkSelection
 import io.github.cidy02.kudos.ui.components.SelectableRemoteWorkRow
-import io.github.cidy02.kudos.ui.components.RemoteWorkSelectionBar
-import io.github.cidy02.kudos.ui.components.RemoteWorkBulkActions
 import kotlinx.coroutines.launch
 import io.github.cidy02.kudos.network.ao3.displayMessage
 
@@ -59,18 +60,21 @@ fun AuthorWorksScreen(
     onOpenWork: (AO3WorkSummary) -> Unit,
     workImporter: WorkImporter? = null,
     readingQueueRepository: ReadingQueueRepository? = null,
-    repository: AO3AuthorWorksRepository = remember { AO3AuthorWorksRepository() }
+    repository: AO3AuthorWorksRepository = remember { AO3AuthorWorksRepository() },
+    settingsRepository: io.github.cidy02.kudos.data.preferences.SettingsRepository? = null,
+    privacyGate: io.github.cidy02.kudos.app.PrivacyGate? = null
 ) {
-    var state by remember(authorName) { mutableStateOf<AuthorWorksState>(AuthorWorksState.Loading) }
+    var state by navigationEntryState<AuthorWorksState>("author:$authorName:state") { AuthorWorksState.Loading }
     // Guards a fast Previous/Next double-tap from letting the first (older) page's
     // response land after the second (newer) one and overwrite it.
-    var loadGeneration by remember(authorName) { mutableIntStateOf(0) }
+    var loadGeneration by navigationEntryState("author:$authorName:loadGeneration") { 0 }
     val scope = rememberCoroutineScope()
-    val savedWorks by workRepository.observeSavedWorks().collectAsState(initial = emptyList())
+    // The badge on a result you already have, and the filter's tag suggestions, are drawn from
+    // the Library: not from a work Hide Mature hides (audit A38; iOS leaves it out of the pairing).
+    val allSavedWorks by workRepository.observeSavedWorks().collectAsState(initial = emptyList())
+    val savedWorks = io.github.cidy02.kudos.library.rememberShownWorks(allSavedWorks, settingsRepository, privacyGate)
     val savedByUrl = remember(savedWorks) { BrowseLocalIndicators.index(savedWorks) }
     val selection = rememberRemoteWorkSelection()
-    var bulkBusy by remember { mutableStateOf(false) }
-    var bulkStatus by remember { mutableStateOf<String?>(null) }
 
     fun load(page: Int = 1) {
         state = AuthorWorksState.Loading
@@ -84,7 +88,7 @@ fun AuthorWorksScreen(
         }
     }
 
-    LaunchedEffect(authorName) { load() }
+    LaunchedEffect(authorName) { if (state == AuthorWorksState.Loading) load() }
 
     Column(
         modifier = Modifier
@@ -110,7 +114,7 @@ fun AuthorWorksScreen(
         )
 
         when (val current = state) {
-            AuthorWorksState.Loading -> LoadingStateCard("Loading author works")
+            AuthorWorksState.Loading -> SubjectSkeletonList("Loading author works", count = 4)
             is AuthorWorksState.Error -> ErrorStateCard(
                 title = "Author works failed",
                 message = current.message,
@@ -118,6 +122,7 @@ fun AuthorWorksScreen(
                 onPrimaryAction = { load(current.page) }
             )
             is AuthorWorksState.Loaded -> {
+                val listed = current.page.works.withoutHiddenRemote(LocalWorkRowEnvironment.current, selection.isSelecting)
                 if (current.page.works.isEmpty()) {
                     EmptyStateCard(
                         title = "No works found",
@@ -138,7 +143,7 @@ fun AuthorWorksScreen(
                                 subtitle = "Page ${current.page.currentPage} of ${current.page.totalPages}"
                             )
                         }
-                        items(current.page.works, key = { it.id }) { work ->
+                        items(listed, key = { it.id }) { work ->
                             if (selection.isSelecting) {
                                 SelectableRemoteWorkRow(
                                     work = work,
@@ -149,7 +154,7 @@ fun AuthorWorksScreen(
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 LocalIndicatorRow(BrowseLocalIndicators.forWork(work, savedByUrl))
-                                AO3WorkCard(work = work, onOpenWork = onOpenWork)
+                                SensitiveWorkRow(work = work, onOpenWork = onOpenWork)
                             }
                         }
                         item {
@@ -157,30 +162,9 @@ fun AuthorWorksScreen(
                         }
                     }
 
-                    if (selection.isSelecting && workImporter != null) {
-                        RemoteWorkSelectionBar(
-                            state = selection,
-                            busy = bulkBusy,
-                            onSaveToLibrary = {
-                                val picked = selection.selectedIn(current.page.works)
-                                scope.launch {
-                                    bulkBusy = true
-                                    bulkStatus = RemoteWorkBulkActions.saveToLibrary(picked, workImporter)
-                                    bulkBusy = false
-                                    selection.exit()
-                                }
-                            },
-                            onSaveForLater = {
-                                val queues = readingQueueRepository ?: return@RemoteWorkSelectionBar
-                                val picked = selection.selectedIn(current.page.works)
-                                scope.launch {
-                                    bulkBusy = true
-                                    bulkStatus = RemoteWorkBulkActions.saveForLater(picked, workImporter, queues)
-                                    bulkBusy = false
-                                    selection.exit()
-                                }
-                            }
-                        )
+                    if (workImporter != null) {
+                        io.github.cidy02.kudos.ui.components.RemoteWorkSelectionActions(
+                            selection, current.page.works, workImporter, readingQueueRepository)
                     }
 
                 }
@@ -188,16 +172,7 @@ fun AuthorWorksScreen(
         }
     }
 
-    bulkStatus?.let { message ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { bulkStatus = null },
-            title = { Text("Selection") },
-            text = { Text(message) },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { bulkStatus = null }) { Text("OK") }
-            }
-        )
-    }
+
 }
 
 @Composable
@@ -208,7 +183,7 @@ private fun LocalIndicatorRow(indicator: BrowseLocalIndicator) {
         // present") that belongs on Work Detail's own toggle, not a scan-list chip —
         // showing both here read as a stale duplicate "Downloaded" after the isSaved
         // wording rename (both used to say different things: "Saved" vs "Downloaded").
-        if (indicator.hasEpub) add("Downloaded")
+        if (indicator.isDownloaded) add("Downloaded")
         if (indicator.isFavorite) add("Favorite")
         if (indicator.isFinished) add("Finished")
     }
@@ -217,6 +192,7 @@ private fun LocalIndicatorRow(indicator: BrowseLocalIndicator) {
 
 @Composable
 private fun PaginationRow(page: AO3SearchPage, onPage: (Int) -> Unit) {
+    if (io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale()) { io.github.cidy02.kudos.ui.components.LargeTextPager(page.currentPage, page.totalPages, onPage); return }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(enabled = page.currentPage > 1, onClick = { onPage(page.currentPage - 1) }) {
             Text("Previous")

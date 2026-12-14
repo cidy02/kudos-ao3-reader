@@ -19,7 +19,8 @@ class AO3SearchParser {
     fun parseWorksListPage(
         html: String,
         page: Int,
-        blurbSelector: String
+        blurbSelector: String,
+        requireParseableBlurbs: Boolean = blurbSelector != "li.bookmark.blurb"
     ): AO3SearchPage {
         if (AO3OverloadDetector.isOverloadPage(html)) {
             throw AO3SearchParseException.Overloaded()
@@ -27,15 +28,19 @@ class AO3SearchParser {
 
         val currentPage = page.coerceAtLeast(1)
         val document = Jsoup.parse(html, AO3Constants.BASE_URL)
-        val works = document.select(blurbSelector)
+        val blurbs = document.select(blurbSelector)
+        val works = blurbs
             .mapNotNull { element ->
                 runCatching { parseWorkSummary(element) }.getOrNull()
             }
+        if (requireParseableBlurbs && blurbs.isNotEmpty() && works.isEmpty()) {
+            throw AO3SearchParseException.MissingRequiredStructure("AO3 work blurbs could not be parsed.")
+        }
 
         return AO3SearchPage(
             works = works,
             currentPage = currentPage,
-            totalPages = parseTotalPages(document, currentPage),
+            totalPages = parseTotalPages(document, if (blurbSelector == "li.bookmark.blurb") 1 else currentPage),
             summary = parseResultSummary(document)
         )
     }
@@ -68,7 +73,8 @@ class AO3SearchParser {
                 ?.takeIf { it.isNotBlank() }
             ?: "Untitled"
 
-        val authors = element.select("h4.heading a[rel=author]").normalizedTexts()
+        val authorLinks = element.select("h4.heading a[rel=author]")
+        val authors = authorLinks.normalizedTexts()
         val fandoms = element.select("h5.fandoms a.tag").normalizedTexts()
         val rating = element.selectFirst("ul.required-tags .rating .text")?.normalizedText().orEmpty()
         // `.category` is a *summary icon*, not a list: one `<span class="text">`
@@ -112,6 +118,7 @@ class AO3SearchParser {
             id = id,
             title = title,
             authors = authors,
+            authorIdentitiesJSON = io.github.cidy02.kudos.network.ao3.author.AO3AuthorIdentities.json(authorLinks),
             fandoms = fandoms,
             rating = rating,
             warnings = warnings,
@@ -144,7 +151,6 @@ class AO3SearchParser {
             ?.let { return it }
 
         val href = element.selectFirst("h4.heading a[href*=/works/]")?.attr("href")
-            ?: element.selectFirst("a[href*=/works/]")?.attr("href")
         return href?.let(::workIdFromPath)
     }
 

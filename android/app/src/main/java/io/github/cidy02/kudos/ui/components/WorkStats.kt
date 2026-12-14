@@ -14,6 +14,10 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,16 +26,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
+
+val LocalShowsZeroStats = staticCompositionLocalOf { true }
+val LocalWorkSymbolPlacement = staticCompositionLocalOf { WorkSymbolPlacement.Default }
+val LocalUseEmbeddedCoverArt = staticCompositionLocalOf { true }
 
 /**
  * Compact work metadata expressed with Material 3 color/type roles.
@@ -72,10 +82,18 @@ fun WorkListStatsRow(
     if (stats.isEmpty()) return
     FlowRow(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        stats.forEach { stat ->
+        stats.forEachIndexed { index, stat ->
+            if (index > 0) {
+                Text(
+                    text = "•",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+            }
             WorkStatLabel(item = stat)
         }
     }
@@ -86,6 +104,7 @@ fun WorkStatLabel(
     item: WorkStatItem,
     modifier: Modifier = Modifier
 ) {
+    val iconSize = with(LocalDensity.current) { 14.sp.toDp() }
     Row(
         modifier = modifier.semantics {
             contentDescription = item.accessibilityLabel ?: item.text
@@ -100,7 +119,7 @@ fun WorkStatLabel(
                 // Secondary — not primary/accent. Language, words, kudos etc. sit
                 // under the category chips as quiet metadata (iOS WorkStatLabel).
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(iconSize)
             )
         }
         Text(
@@ -119,26 +138,26 @@ data class WorkStatItem(
     val icon: ImageVector? = null,
     /** AO3's own colour coding for this value, if it has one — see [AO3StatusTint].
      *  Only [WorkStatusChipRow] paints it; the plain count labels ignore it. */
-    val tint: Color? = null
+    val tint: Color? = null,
+    /** A T-479 vector mark for warning/completion chips; ordinary stat rows keep [icon]. */
+    val symbolMark: WorkSymbolMark? = null
 )
 
 /**
  * AO3's rating and category colour coding, as the site itself uses it, so a rating
  * or a ship category is identifiable before the text is read.
  *
- * Apple's system palette rather than Material's, deliberately: this is product
- * data shared with the iOS client (`WorkStat.ratingColor` / `categoryColor`), not
- * platform styling, and the two apps should agree on what "Explicit" looks like.
- * Every one of these is only ever drawn at low alpha behind [MaterialTheme]'s own
- * `onSurfaceVariant` text, so none of them has to satisfy MD3 contrast on its own.
+ * Product data shared with iOS (`AO3TagPalette`), not platform styling. These
+ * fixed hexes do not shift with Material or system appearance.
  */
 object AO3StatusTint {
-    val green = Color(0xFF34C759)
-    val yellow = Color(0xFFFFCC00)
-    val orange = Color(0xFFFF9500)
-    val red = Color(0xFFFF3B30)
-    val pink = Color(0xFFFF2D55)
-    val blue = Color(0xFF007AFF)
+    val green = AO3TagPalette.General
+    val yellow = AO3TagPalette.Teen
+    val orange = AO3TagPalette.Mature
+    val red = AO3TagPalette.Explicit
+    val femaleFemale = AO3TagPalette.FemaleFemale
+    val pink = AO3TagPalette.FemaleMale
+    val blue = AO3TagPalette.MaleMale
     val purple = Color(0xFFAF52DE)
     val gray = Color(0xFF8E8E93)
 
@@ -154,14 +173,18 @@ object AO3StatusTint {
     }
 
     fun category(category: String): Color? = when (category.trim()) {
-        "F/F" -> red
+        "F/F" -> femaleFemale
         "F/M" -> pink
         "Gen" -> green
         "M/M" -> blue
         "Multi" -> purple
-        "Other" -> gray
+        "Other" -> AO3TagPalette.Other
         else -> null
     }
+
+    /** Retained for callers that still pass appearance; T-479's palette itself never changes. */
+    @Suppress("UNUSED_PARAMETER")
+    fun forAppearance(tint: Color, isDark: Boolean): Color = tint
 }
 
 object WorkStatIcons {
@@ -171,6 +194,10 @@ object WorkStatIcons {
     val inProgress: ImageVector get() = Icons.Outlined.RadioButtonUnchecked
     val words: ImageVector get() = Icons.Outlined.TextFields
     val kudos: ImageVector get() = Icons.Outlined.FavoriteBorder
+    val comments: ImageVector get() = Icons.Outlined.ChatBubbleOutline
+    val bookmarks: ImageVector get() = Icons.Outlined.BookmarkBorder
+    val hits: ImageVector get() = Icons.Outlined.Visibility
+    val language: ImageVector get() = Icons.Outlined.Public
 }
 
 /** AO3 rating → short readable name for cover-card density (not single letters). */
@@ -184,6 +211,21 @@ fun ratingDisplayName(rating: String): String? {
         "Not Rated" -> "Not Rated"
         else -> rating
     }
+}
+
+/**
+ * iOS `WorkStat.ratingLetter`: AO3's own single-letter shorthand, for the row of four chips on
+ * a detailed card, where the names spelled out do not all fit on one line. Cover cards keep
+ * the name. A screen reader is given the full rating either way.
+ */
+fun ratingLetter(rating: String): String? = when (rating.trim()) {
+    "" -> null
+    "General Audiences" -> "G"
+    "Teen And Up Audiences" -> "T"
+    "Mature" -> "M"
+    "Explicit" -> "E"
+    "Not Rated" -> "NR"
+    else -> rating
 }
 
 fun chapterStatText(chapters: String): String {
@@ -214,7 +256,7 @@ fun completionStatText(isComplete: Boolean?): String? {
     return when (isComplete) {
         true -> "Complete"
         false -> "In Progress"
-        null -> null
+        null -> "Unknown"
     }
 }
 
@@ -265,37 +307,55 @@ fun coverCardStats(
 
 /** List-row stats: full rating name, compact numbers (Apple WorkListStatsRow fields). */
 fun listRowStats(
-    rating: String,
+    language: String?,
     wordCount: Int?,
     chapters: String,
-    kudos: Int?
+    comments: Int?,
+    kudos: Int?,
+    bookmarks: Int?,
+    hits: Int?,
+    showsZeroStats: Boolean
 ): List<WorkStatItem> {
-    return listOfNotNull(
-        rating.takeIf { it.isNotBlank() }?.let {
-            WorkStatItem(text = it, icon = WorkStatIcons.rating)
-        },
-        wordCount?.takeIf { it > 0 }?.let {
-            WorkStatItem(
-                text = "%,d".format(it),
-                accessibilityLabel = "%,d words".format(it),
-                icon = WorkStatIcons.words
-            )
-        },
-        chapters.takeIf { it.isNotBlank() }?.let {
-            WorkStatItem(
-                text = it,
-                accessibilityLabel = "Chapters $it",
-                icon = WorkStatIcons.chapters
-            )
-        },
-        kudos?.takeIf { it > 0 }?.let {
-            WorkStatItem(
-                text = "%,d".format(it),
-                accessibilityLabel = "%,d kudos".format(it),
-                icon = WorkStatIcons.kudos
-            )
-        }
-    )
+    val unknownText = "—"
+    val result = mutableListOf<WorkStatItem>()
+    // iOS WorkStatLabel.secondaryItems: only an empty value is unknown ("English", "1/1" show).
+    val lang = language?.takeIf { it.isNotBlank() }
+    val chaps = chapters.takeIf { it.isNotBlank() }
+
+    if (lang != null || showsZeroStats) {
+        result += WorkStatItem(
+            text = lang ?: unknownText,
+            accessibilityLabel = lang?.let { "Language: $it" } ?: "Language unknown",
+            icon = WorkStatIcons.language
+        )
+    }
+
+    fun count(value: Int?, noun: String, icon: ImageVector): WorkStatItem? {
+        if (value == null) return null
+        if (value == 0 && !showsZeroStats) return null
+        return WorkStatItem(
+            text = "%,d".format(value),
+            accessibilityLabel = "%,d $noun".format(value),
+            icon = icon
+        )
+    }
+
+    count(wordCount, "words", WorkStatIcons.words)?.let { result += it }
+
+    if (chaps != null || showsZeroStats) {
+        result += WorkStatItem(
+            text = chaps ?: unknownText,
+            accessibilityLabel = chaps?.let { "Chapters $it" } ?: "Chapter count unknown",
+            icon = WorkStatIcons.chapters
+        )
+    }
+
+    count(comments, "comments", WorkStatIcons.comments)?.let { result += it }
+    count(kudos, "kudos", WorkStatIcons.kudos)?.let { result += it }
+    count(bookmarks, "bookmarks", WorkStatIcons.bookmarks)?.let { result += it }
+    count(hits, "hits", WorkStatIcons.hits)?.let { result += it }
+
+    return result
 }
 
 /**
@@ -320,7 +380,8 @@ fun statusChips(
 
     rating.takeIf { it.isNotBlank() }?.let {
         chips += WorkStatItem(
-            text = ratingDisplayName(it) ?: it,
+            // The letter, as on iOS: with the names spelled out the four chips took two lines.
+            text = ratingLetter(it) ?: it,
             accessibilityLabel = it,
             icon = WorkStatIcons.rating,
             tint = AO3StatusTint.rating(it)
@@ -376,28 +437,28 @@ fun statusChips(
             chips += WorkStatItem(
                 text = warning,
                 accessibilityLabel = "Warning: $warning",
-                icon = Icons.Outlined.WarningAmber,
-                tint = AO3StatusTint.red
+                tint = AO3StatusTint.red,
+                symbolMark = WorkSymbolMark.Exclamation
             )
         }
     } else chips += when {
         real.isNotEmpty() && !chooseNotTo -> WorkStatItem(
             text = if (real.size == 1) "1 Warning" else "${real.size} Warnings",
             accessibilityLabel = "Warnings: ${real.joinToString(", ")}",
-            icon = Icons.Outlined.WarningAmber,
-            tint = AO3StatusTint.red
+            tint = AO3StatusTint.red,
+            symbolMark = WorkSymbolMark.Exclamation
         )
         chooseNotTo -> WorkStatItem(
             text = "Not Disclosed",
             accessibilityLabel = "Creator chose not to use archive warnings",
-            icon = Icons.Outlined.WarningAmber,
-            tint = AO3StatusTint.orange
+            tint = AO3StatusTint.orange,
+            symbolMark = WorkSymbolMark.Question
         )
         else -> WorkStatItem(
             text = "No Warnings",
             accessibilityLabel = "No archive warnings apply",
-            icon = Icons.Outlined.CheckCircle,
-            tint = AO3StatusTint.gray
+            tint = AO3StatusTint.gray,
+            symbolMark = WorkSymbolMark.Dash
         )
     }
 
@@ -405,21 +466,21 @@ fun statusChips(
         true -> WorkStatItem(
             text = "Complete",
             accessibilityLabel = "Status: complete",
-            icon = Icons.Outlined.CheckCircle,
-            tint = AO3StatusTint.green
+            tint = AO3StatusTint.green,
+            symbolMark = WorkSymbolMark.Check
         )
         false -> WorkStatItem(
             text = "WIP",
             accessibilityLabel = "Status: work in progress",
-            icon = Icons.Outlined.Schedule,
-            tint = AO3StatusTint.orange
+            tint = AO3TagPalette.WipInk,
+            symbolMark = WorkSymbolMark.HalfRing
         )
-        // AO3 omits the marker rather than saying "unknown", so neither do we.
+        // An import with no declared status must not become a WIP.
         null -> WorkStatItem(
             text = "Unknown",
             accessibilityLabel = "Status: unknown",
-            icon = Icons.Outlined.Schedule,
-            tint = AO3StatusTint.gray
+            tint = AO3StatusTint.gray,
+            symbolMark = WorkSymbolMark.Question
         )
     }
 
@@ -439,22 +500,13 @@ fun WorkStatusChipRow(
     modifier: Modifier = Modifier
 ) {
     if (stats.isEmpty()) return
+    val iconSize = with(LocalDensity.current) { 13.sp.toDp() }
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        stats.forEachIndexed { index, stat ->
-            if (index > 0) {
-                Text(
-                    text = "•",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .align(Alignment.CenterVertically)
-                        .clearAndSetSemantics {}
-                )
-            }
+        stats.forEach { stat ->
             // The capsule carries AO3's colour coding, not the glyph — a chip is a
             // block of colour, so painting it is what the coding is for. Icon and
             // text stay on the theme's own onSurfaceVariant: legible on every tint
@@ -473,12 +525,18 @@ fun WorkStatusChipRow(
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                         .semantics { contentDescription = stat.accessibilityLabel ?: stat.text }
                 ) {
-                    stat.icon?.let {
+                    stat.symbolMark?.let {
+                        WorkSymbolMarkView(
+                            mark = it,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(iconSize)
+                        )
+                    } ?: stat.icon?.let {
                         Icon(
                             imageVector = it,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(iconSize)
                         )
                     }
                     Text(text = stat.text, style = MaterialTheme.typography.labelSmall)
@@ -486,4 +544,50 @@ fun WorkStatusChipRow(
             }
         }
     }
+}
+
+/**
+ * iOS `AO3WorkRow.ledgerMetadata`: the ledger card's one line of figures, in words.
+ *
+ * A blurb always has a word count. Without one this is a sparse list row (subscriptions,
+ * marked for later) whose figures are unknown, not zero, and are left out. On a full blurb a
+ * missing figure is AO3 leaving out a zero, shown or not as the reader's setting says.
+ */
+fun ledgerMetadata(
+    language: String?,
+    wordCount: Int?,
+    chapters: String,
+    comments: Int?,
+    kudos: Int?,
+    bookmarks: Int?,
+    hits: Int?,
+    showsZeroStats: Boolean,
+    /** False on a bookmark's card (iOS 1q): language, words and chapters only. */
+    includesPerformance: Boolean = true,
+    localLibraryStyle: Boolean = false
+): List<String> = buildList {
+    language?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+    val isFullBlurb = wordCount != null && !localLibraryStyle
+    val showZeros = showsZeroStats && (!localLibraryStyle || (wordCount ?: 0) > 0)
+    val locale = if (localLibraryStyle) java.util.Locale.getDefault() else java.util.Locale.US
+    fun figure(value: Int?, singular: String, plural: String = "${singular}s") {
+        val count = value ?: return
+        if (count > 0 || showZeros && (!localLibraryStyle || count == 0)) {
+            add("${"%,d".format(locale, count)} ${if (count == 1) singular else plural}")
+        }
+    }
+    fun count(value: Int?) = value ?: if (isFullBlurb) 0 else null
+    if (localLibraryStyle && (wordCount ?: 0) > 0) {
+        add("${"%,d".format(locale, wordCount)} words")
+    } else if (!localLibraryStyle) figure(wordCount, "word")
+    chapters.trim().takeIf { it.isNotEmpty() }?.let {
+        add(if (localLibraryStyle && !it.contains("ch", ignoreCase = true)) "$it ch" else it)
+    }
+    if (!includesPerformance) return@buildList
+    figure(count(comments), "comment")
+    if (localLibraryStyle) {
+        if (kudos != null && (kudos > 0 || kudos == 0 && showZeros)) add("♥ ${"%,d".format(locale, kudos)}")
+    } else figure(count(kudos), "kudos", "kudos")
+    figure(count(bookmarks), "bookmark")
+    figure(count(hits), "hit")
 }

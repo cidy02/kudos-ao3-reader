@@ -1,7 +1,16 @@
 package io.github.cidy02.kudos.backup
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.nullable
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonEncoder
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 
@@ -14,15 +23,22 @@ data class KudosBackupManifest(
     val fonts: List<BackupFont> = emptyList(),
     val settings: BackupSettingsPayload = BackupSettingsPayload(),
     val exportedBy: BackupExportedBy? = null,
-    val collections: List<BackupCollection> = emptyList(),
-    val savedSearches: List<BackupSavedSearch> = emptyList(),
+    // For Replace, null leaves this kind alone and an empty array clears it.
+    // BackupLibrarySnapshot.toV2Manifest supplies an array for every kind on export.
+    val collections: List<BackupCollection>? = null,
+    val savedSearches: List<BackupSavedSearch>? = null,
     /** Apple v3+ reading queues — decoded and applied by [io.github.cidy02.kudos.backup.BackupMergeService]. */
-    val readingQueues: List<BackupReadingQueue> = emptyList(),
-    val readingQueueMemberships: List<BackupReadingQueueMembership> = emptyList(),
+    val readingQueues: List<BackupReadingQueue>? = null,
+    val readingQueueMemberships: List<BackupReadingQueueMembership>? = null,
     /** Apple v8+ in-book annotations — decoded and applied by [io.github.cidy02.kudos.backup.BackupMergeService]. */
-    val annotations: List<BackupAnnotation> = emptyList(),
+    val annotations: List<BackupAnnotation>? = null,
+    val readingSessions: List<BackupReadingSession>? = null,
+    val readingFavorites: List<BackupReadingFavorite>? = null,
+    val fandomReadWatermarks: List<BackupFandomReadWatermark>? = null,
     /** Apple sync tombstones — decoded so we do not fail on v5+ archives. */
-    val tombstones: List<BackupTombstone> = emptyList()
+    val tombstones: List<BackupTombstone> = emptyList(),
+    val pronunciations: io.github.cidy02.kudos.reader.speech.PronunciationCorrections =
+        io.github.cidy02.kudos.reader.speech.PronunciationCorrections()
 )
 
 @Serializable
@@ -41,7 +57,9 @@ data class BackupWork(
     val summary: String = "",
     @SerialName("sourceURL") val sourceURL: String = "",
     val dateAdded: String = "",
+    val downloadedAt: String? = null,
     val isFavorite: Boolean = false,
+    val hasGivenKudos: Boolean = false,
     val isSaved: Boolean = false,
     val isFinished: Boolean = false,
     @SerialName("hasEPUB") val hasEPUB: Boolean = false,
@@ -93,7 +111,16 @@ data class BackupWork(
     val preservedAt: String? = null,
     val lastPreservationAttemptAt: String? = null,
     val lastAvailabilityCheck: String? = null,
-    val ao3WorkID: Int? = null
+    val ao3WorkID: Int? = null,
+    val keepInProgressOverride: Boolean? = null,
+    val bookmarks: Int? = null,
+    val epubDigest: String? = null,
+    @Serializable(with = PresentNullJsonSerializer::class) val legacyReaderProgress: JsonElement? = null,
+    @Serializable(with = PresentNullJsonSerializer::class) val hiddenFromHistoryAt: JsonElement? = null,
+    /** Additive v8 per-work cover preference (`"embedded"`, `"generated"`, `"follow"`, or unknown passthrough). Absent = nil. */
+    val coverArtPreference: String? = null,
+    /** Additive v8 ISO-8601 merge stamp for [coverArtPreference]. Absent = nil. */
+    val coverArtPreferenceChangedAt: String? = null
 )
 
 @Serializable
@@ -124,7 +151,12 @@ data class BackupCollection(
     val deletedAt: String? = null,
     val isDeleted: Boolean? = null,
     val permanentDeletionScheduledAt: String? = null,
-    val syncStatusRaw: String? = null
+    val syncStatusRaw: String? = null,
+    val hue: Double? = null,
+    val colorHex: String? = null,
+    val keepsWorksOffline: Boolean? = null,
+    val showsOnHome: Boolean? = null,
+    val workOrderRaw: String? = null
 )
 
 @Serializable
@@ -146,7 +178,60 @@ data class BackupReadingQueue(
     val lastMembershipChangedAt: String? = null,
     val deletedAt: String? = null,
     val isDeleted: Boolean? = null,
-    val permanentDeletionScheduledAt: String? = null
+    val permanentDeletionScheduledAt: String? = null,
+    val hue: Double? = null,
+    val colorHex: String? = null,
+    val tagNames: List<String>? = null,
+    val isPinned: Boolean? = null,
+    val keepsWorksOffline: Boolean? = null,
+    val notes: String? = null
+)
+
+@Serializable
+data class BackupReadingSession(
+    val id: String,
+    @SerialName("workID") val workID: String = "",
+    @SerialName("ao3WorkID") val ao3WorkID: Int? = null,
+    @SerialName("sourceURL") val sourceURL: String = "",
+    val workTitle: String = "",
+    val startedAt: String = "",
+    val endedAt: String = "",
+    val durationSeconds: Double = 0.0,
+    val tzOffsetSeconds: Int? = null,
+    val startProgress: Double? = null,
+    val startSpineIndex: Int? = null,
+    val modeRaw: String? = null,
+    val playbackRate: Double? = null,
+    val activeSeconds: Double? = null,
+    @SerialName("deviceID") val deviceID: String? = null,
+    val rulesVersion: Int? = null,
+    val lastSpineIndex: Int = 0,
+    val chapterTitle: String = "",
+    val endingProgress: Double = 0.0,
+    val wordCount: Int = 0,
+    val chapterCountAtVisit: Int = 0,
+    val didFinish: Boolean = false,
+    val lastModifiedAt: String = ""
+)
+
+@Serializable
+data class BackupReadingFavorite(
+    val id: String,
+    val kindRaw: String = "work",
+    val targetKey: String = "",
+    val displayName: String = "",
+    val createdAt: String = "",
+    val lastModifiedAt: String = ""
+)
+
+@Serializable
+data class BackupFandomReadWatermark(
+    val id: String,
+    val fandomName: String = "",
+    val lastVisitedAt: String = "",
+    @SerialName("newestWorkIDSeen") val newestWorkIDSeen: Int? = null,
+    val newestWorkTitleSeen: String = "",
+    val lastModifiedAt: String = ""
 )
 
 @Serializable
@@ -214,7 +299,28 @@ data class BackupSettingsPayload(
     val appTheme: String = "light",
     val readerTheme: String = "light",
     val matchAppReaderTheme: Boolean = true,
-    val accentColorHex: String = "#990000",
+    val accentColorHex: String? = null,
+    val workSymbolPlacement: String? = null,
     val autoPreserveSmallSeriesOnSaveForLater: Boolean = false,
-    val autoPreserveSeriesWorkThreshold: Int = 5
+    val autoPreserveSeriesWorkThreshold: Int = 5,
+    /** iOS `libraryPageArrangement`: kept as raw JSON so an unknown shelf id survives a round trip. */
+    val libraryPageArrangement: JsonElement? = null,
+    /** iOS `useEmbeddedCoverArt`: absent in older archives so restore leaves local preference untouched. */
+    val useEmbeddedCoverArt: Boolean? = null
 )
+
+/**
+ * iOS's `Double??` / `Date??` keys: a missing key leaves the local value, an
+ * explicit `null` clears it. A plain `JsonElement?` decodes both as Kotlin null;
+ * a nullable descriptor hands the null to this serializer instead, which keeps
+ * it as [JsonNull]. Kotlin null (missing) is still omitted on export.
+ */
+internal object PresentNullJsonSerializer : KSerializer<JsonElement?> {
+    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor.nullable
+
+    override fun deserialize(decoder: Decoder): JsonElement? = (decoder as JsonDecoder).decodeJsonElement()
+
+    override fun serialize(encoder: Encoder, value: JsonElement?) {
+        (encoder as JsonEncoder).encodeJsonElement(value ?: JsonNull)
+    }
+}

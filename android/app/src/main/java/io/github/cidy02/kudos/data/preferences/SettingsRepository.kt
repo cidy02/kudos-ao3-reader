@@ -1,12 +1,20 @@
 package io.github.cidy02.kudos.data.preferences
 
 import androidx.datastore.core.DataStore
+import io.github.cidy02.kudos.library.FavoritePreferences
+import io.github.cidy02.kudos.library.FavoriteScope
+import io.github.cidy02.kudos.library.ReadingAffinities
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import io.github.cidy02.kudos.library.LibraryHistoryGrouping
+import io.github.cidy02.kudos.onboarding.FirstRunState
+import io.github.cidy02.kudos.support.ChangelogEntry
+import io.github.cidy02.kudos.support.Changelog
 import io.github.cidy02.kudos.core.model.AppSettings
 import io.github.cidy02.kudos.core.model.AppThemeSetting
 import io.github.cidy02.kudos.core.model.KudosSettings
@@ -16,11 +24,17 @@ import io.github.cidy02.kudos.core.model.ReaderMode
 import io.github.cidy02.kudos.core.model.ReaderSettings
 import io.github.cidy02.kudos.core.model.ReaderThemeSetting
 import io.github.cidy02.kudos.core.model.SyncSettings
+import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
+import io.github.cidy02.kudos.reader.ReaderLockedOrientation
+import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import io.github.cidy02.kudos.network.ao3.writing.trimWritingTag
 import kotlinx.serialization.json.Json
 import java.time.Instant
 
@@ -49,10 +63,154 @@ private fun encodeTrustedDeviceRecords(records: List<TrustedDeviceRecord>): Stri
     return Json.encodeToString(ListSerializer(TrustedDeviceRecord.serializer()), records)
 }
 
+private fun decodeRecentWritingTags(raw: String?): Map<String, List<String>> {
+    if (raw == null) return emptyMap()
+    return runCatching {
+        val serializer = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
+        val root = Json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject
+        Json.decodeFromJsonElement(serializer, root.getValue("byKind"))
+    }.getOrDefault(emptyMap())
+}
+
 class SettingsRepository(
     private val dataStore: DataStore<Preferences>
 ) {
+    val groupsFandomVariants: Flow<Boolean> = dataStore.data.map { it[booleanPreferencesKey("browse.fandoms.groupsVariants")] ?: true }
+    suspend fun setGroupsFandomVariants(value: Boolean) {
+        dataStore.edit { it[booleanPreferencesKey("browse.fandoms.groupsVariants")] = value }
+    }
+
     val settings: Flow<KudosSettings> = dataStore.data.map(::settingsFromPreferences)
+
+    /** iOS account.shortcuts: ordered device-local layout, outside KudosSettings/backup. */
+    val accountShortcuts: Flow<List<io.github.cidy02.kudos.account.AccountShortcut>> = dataStore.data.map {
+        io.github.cidy02.kudos.account.AccountShortcutStore.decode(it[Keys.AccountShortcuts])
+    }
+
+    suspend fun updateAccountShortcuts(shortcuts: List<io.github.cidy02.kudos.account.AccountShortcut>) {
+        dataStore.edit { it[Keys.AccountShortcuts] = io.github.cidy02.kudos.account.AccountShortcutStore.encode(shortcuts) }
+    }
+
+    /** iOS library.history.grouping: per-device layout, outside KudosSettings/backup/sync. */
+    val historyGrouping: Flow<LibraryHistoryGrouping> = dataStore.data.map { prefs ->
+        LibraryHistoryGrouping.fromId(prefs[Keys.HistoryGrouping]) ?: LibraryHistoryGrouping.Default
+    }
+
+    suspend fun updateHistoryGrouping(grouping: LibraryHistoryGrouping) {
+        dataStore.edit { it[Keys.HistoryGrouping] = grouping.id }
+    }
+
+    /** Favorites layout only: deliberately outside KudosSettings and its backup allowlist. */
+    val favoritePreferences: Flow<FavoritePreferences> = dataStore.data.map { prefs ->
+        FavoritePreferences(FavoriteScope.fromId(prefs[Keys.FavoriteScope]),
+            ReadingAffinities.Order.fromId(prefs[Keys.FavoriteOrder]), prefs[Keys.TagsUnreadOnly] ?: false,
+            io.github.cidy02.kudos.library.FavoriteAuthorQuickFilter.fromId(prefs[Keys.FavoriteAuthorFilter]))
+    }
+
+    suspend fun updateFavoriteScope(scope: FavoriteScope) {
+        dataStore.edit { it[Keys.FavoriteScope] = scope.id }
+    }
+
+    suspend fun updateFavoriteOrder(order: ReadingAffinities.Order) {
+        dataStore.edit { it[Keys.FavoriteOrder] = order.id }
+    }
+
+    suspend fun updateTagsUnreadOnly(unread: Boolean) {
+        dataStore.edit { it[Keys.TagsUnreadOnly] = unread }
+    }
+
+    suspend fun updateFavoriteAuthorFilter(filter: io.github.cidy02.kudos.library.FavoriteAuthorQuickFilter) {
+        dataStore.edit { it[Keys.FavoriteAuthorFilter] = filter.id }
+    }
+
+    /** iOS writing.recentTags.v1: device-local JSON, outside KudosSettings/backup/sync. */
+    val recentWritingTags: Flow<Map<String, List<String>>> = dataStore.data.map { prefs ->
+        decodeRecentWritingTags(prefs[Keys.RecentWritingTags])
+    }
+
+    suspend fun recordWritingTag(kind: String, name: String) {
+        val trimmed = trimWritingTag(name)
+        if (kind !in setOf("fandom", "relationship", "character", "freeform") || trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            // Read inside the atomic edit: another editor's additions survive.
+            val byKind = decodeRecentWritingTags(prefs[Keys.RecentWritingTags]).toMutableMap()
+            byKind[kind] = (listOf(trimmed) + byKind[kind].orEmpty().filterNot {
+                it.equals(trimmed, ignoreCase = true)
+            }).take(20)
+            val serializer = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
+            prefs[Keys.RecentWritingTags] = "{\"byKind\":" + Json.encodeToString(serializer, byKind) + "}"
+        }
+    }
+
+    /** Speech is device-local, outside KudosSettings and the backup settings contract. */
+    val speechPreferences: Flow<ReaderSpeechPreferences> = dataStore.data.map { prefs ->
+        ReaderSpeechPreferences(
+            rate = ReaderSpeechPreferences.clampRate(
+                prefs[Keys.SpeechRate] ?: ReaderSpeechPreferences.DEFAULT_RATE
+            ),
+            voiceIdentifier = prefs[Keys.SpeechVoiceIdentifier]?.takeIf { it.isNotBlank() },
+            readAuthorNotes = prefs[Keys.SpeechReadAuthorNotes] ?: true,
+            pitch = ReaderSpeechPreferences.clampPitch(
+                prefs[Keys.SpeechPitch] ?: ReaderSpeechPreferences.DEFAULT_PITCH
+            ),
+            engine = ReaderSpeechPreferences.normalizeEngine(prefs[Keys.SpeechEngine])
+        )
+    }
+
+    /** iOS `pitchMultiplier`'s setter: stored clamped to 0.75–1.25. */
+    suspend fun updateSpeechPitch(pitch: Float) {
+        dataStore.edit { it[Keys.SpeechPitch] = ReaderSpeechPreferences.clampPitch(pitch) }
+    }
+
+    /** "" (Automatic) or an engine this build does not know leaves no stored choice. */
+    suspend fun updateSpeechEngine(engine: String) {
+        val normalized = ReaderSpeechPreferences.normalizeEngine(engine)
+        dataStore.edit { prefs ->
+            if (normalized == ReaderSpeechPreferences.AUTOMATIC_ENGINE) prefs.remove(Keys.SpeechEngine)
+            else prefs[Keys.SpeechEngine] = normalized
+        }
+    }
+
+    suspend fun updateSpeechReadAuthorNotes(on: Boolean) {
+        dataStore.edit { it[Keys.SpeechReadAuthorNotes] = on }
+    }
+
+    suspend fun updateSpeechRate(rate: Float) {
+        dataStore.edit { it[Keys.SpeechRate] = ReaderSpeechPreferences.clampRate(rate) }
+    }
+
+    suspend fun updateSpeechVoiceIdentifier(id: String?) {
+        dataStore.edit { prefs ->
+            if (id.isNullOrBlank()) prefs.remove(Keys.SpeechVoiceIdentifier)
+            else prefs[Keys.SpeechVoiceIdentifier] = id
+        }
+    }
+
+    suspend fun resetSpeechPreferences() {
+        dataStore.edit {
+            it.remove(Keys.SpeechRate)
+            it.remove(Keys.SpeechVoiceIdentifier)
+            // iOS's Reset Read Aloud also returns Engine to Automatic and Pitch to Default.
+            it.remove(Keys.SpeechEngine)
+            it.remove(Keys.SpeechPitch)
+        }
+    }
+
+    /**
+     * Reader Rotation Lock (iOS BUG-13 parity): device-local, outside [KudosSettings] and the
+     * backup/sync settings contract so a tablet pinned to landscape never pins a phone.
+     * Null means unlocked; non-null is the concrete orientation pinned when the reader opens.
+     */
+    val readerOrientationLock: Flow<ReaderLockedOrientation?> = dataStore.data.map { prefs ->
+        ReaderLockedOrientation.fromStorage(prefs[Keys.ReaderOrientationLock])
+    }
+
+    suspend fun updateReaderOrientationLock(orientation: ReaderLockedOrientation?) {
+        dataStore.edit { prefs ->
+            if (orientation == null) prefs.remove(Keys.ReaderOrientationLock)
+            else prefs[Keys.ReaderOrientationLock] = orientation.storageValue
+        }
+    }
 
     /**
      * First-launch onboarding gate (iOS `@AppStorage("hasCompletedOnboarding")`).
@@ -69,6 +227,35 @@ class SettingsRepository(
 
     val hasPermanentlyDismissedSyncFolderOnboarding: Flow<Boolean> = dataStore.data.map { prefs ->
         prefs[Keys.HasPermanentlyDismissedSyncFolderOnboarding] ?: false
+    }
+
+    val firstRunState: Flow<FirstRunState> = dataStore.data.map { prefs ->
+        FirstRunState(
+            welcomeCompleted = prefs[Keys.HasCompletedOnboarding] ?: false,
+            syncConfigured = prefs[Keys.HasConfiguredSyncFolder] ?: false,
+            syncPermanentlyDismissed = prefs[Keys.HasPermanentlyDismissedSyncFolderOnboarding] ?: false,
+            syncConnected = (prefs[Keys.SyncIsEnabled] ?: false) && prefs[Keys.SyncFolderUri] != null
+        )
+    }
+
+    /** Device-local, excluded from KudosSettings and backups, like the welcome flags. */
+    val lastSeenChangelogVersion: Flow<String?> = dataStore.data.map { it[Keys.LastSeenChangelogVersion] }
+
+    suspend fun unseenChangelogEntries(
+        currentVersion: String = Changelog.currentVersion,
+        entries: List<ChangelogEntry> = Changelog.entries
+    ): List<ChangelogEntry> {
+        var unseen = emptyList<ChangelogEntry>()
+        dataStore.edit { prefs ->
+            val lastSeen = prefs[Keys.LastSeenChangelogVersion]
+            unseen = Changelog.unseenEntries(lastSeen, currentVersion, entries)
+            if (lastSeen == null) prefs[Keys.LastSeenChangelogVersion] = currentVersion
+        }
+        return unseen
+    }
+
+    suspend fun markChangelogSeen(currentVersion: String = Changelog.currentVersion) {
+        dataStore.edit { it[Keys.LastSeenChangelogVersion] = currentVersion }
     }
 
     suspend fun snapshot(): KudosSettings {
@@ -109,11 +296,55 @@ class SettingsRepository(
     }
 
     suspend fun updateAppTheme(theme: AppThemeSetting) {
-        dataStore.edit { it[Keys.AppTheme] = theme.storageValue }
+        dataStore.edit {
+            it[Keys.AppTheme] = theme.storageValue
+            if (it[Keys.MatchAppReaderTheme] ?: KudosSettings.Defaults.reader.matchAppReaderTheme) {
+                it.remove(Keys.ReaderCustomPaperHex)
+            }
+        }
     }
 
     suspend fun updateReaderTheme(theme: ReaderThemeSetting) {
-        dataStore.edit { it[Keys.ReaderTheme] = theme.storageValue }
+        dataStore.edit {
+            it[Keys.ReaderTheme] = theme.storageValue
+            it.remove(Keys.ReaderCustomPaperHex)
+        }
+    }
+
+    /** iOS ThemeManager.readerTheme: swatches write to the app too while linked. */
+    suspend fun updateEffectiveReaderTheme(theme: ReaderThemeSetting) {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.ReaderCustomPaperHex)
+            if (prefs[Keys.MatchAppReaderTheme] ?: KudosSettings.Defaults.reader.matchAppReaderTheme) {
+                prefs[Keys.AppTheme] = theme.storageValue
+            } else {
+                prefs[Keys.ReaderTheme] = theme.storageValue
+            }
+        }
+    }
+
+    /** iOS CustomizeThemeView.reset: text size, selected theme and reading mode stay put. */
+    suspend fun resetReaderTheme() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.ReaderCustomPaperHex)
+            prefs[Keys.ReaderCustomize] = false
+            prefs[Keys.ReaderBoldText] = false
+            prefs[Keys.ReaderFontId] = "system"
+            prefs[Keys.ReaderLineHeight] = 1.65
+            prefs[Keys.ReaderLetterSpacing] = 0.0
+            prefs[Keys.ReaderWordSpacing] = 0.0
+            prefs[Keys.ReaderMargin] = 28.0
+            prefs[Keys.ReaderJustify] = false
+        }
+    }
+
+    suspend fun updateReaderCustomPaperHex(hex: String?) {
+        dataStore.edit { prefs ->
+            val normalized = io.github.cidy02.kudos.reader.ReadingAnnotationColor.customHex(hex)
+            // Only an explicit null clears; a malformed value keeps the stored paper.
+            if (hex == null) prefs.remove(Keys.ReaderCustomPaperHex)
+            else if (normalized != null) prefs[Keys.ReaderCustomPaperHex] = normalized
+        }
     }
 
     /** Persist reader font size in points (settings-contract field). */
@@ -123,15 +354,14 @@ class SettingsRepository(
 
     /**
      * When true, [ReaderSettingsMapper] prefers app theme over [updateReaderTheme].
-     * Display-sheet theme picks must set this false so the choice survives reopen.
+     * Theme picks use updateEffectiveReaderTheme so linked app/reader themes stay linked.
      */
     suspend fun updateMatchAppReaderTheme(match: Boolean) {
         dataStore.edit { it[Keys.MatchAppReaderTheme] = match }
     }
 
     /**
-     * When true, reader applies user style overrides (`publisherStyles = false`).
-     * Display-sheet font/theme changes set this true.
+     * Gates spacing, margins and justification. Font, bold and text size always apply.
      */
     suspend fun updateReaderCustomize(customize: Boolean) {
         dataStore.edit { it[Keys.ReaderCustomize] = customize }
@@ -153,8 +383,44 @@ class SettingsRepository(
         dataStore.edit { it[Keys.ConfirmBeforeDelete] = confirm }
     }
 
+    suspend fun updateShowsZeroStats(shows: Boolean) {
+        dataStore.edit { it[Keys.ShowsZeroStats] = shows }
+    }
+
+    suspend fun updateWorkSymbolPlacement(placement: WorkSymbolPlacement) {
+        dataStore.edit { it[Keys.WorkSymbolPlacement] = placement.storageValue }
+    }
+
+    /** Persist global embedded-cover preference and mark folder sync dirty (iOS `useEmbeddedCoverArt`). */
+    suspend fun updateUseEmbeddedCoverArt(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.UseEmbeddedCoverArt] = enabled
+            it[Keys.SyncHasPendingChanges] = true
+        }
+    }
+
+    suspend fun updateKeepsWorksYouRead(keep: Boolean) {
+        dataStore.edit { it[Keys.KeepsWorksYouRead] = keep }
+    }
+
+    suspend fun updateAutoPreserveSmallSeries(enabled: Boolean) {
+        dataStore.edit { it[Keys.AutoPreserveSmallSeries] = enabled }
+    }
+
+    suspend fun updateAutoPreserveSeriesThreshold(threshold: Int) {
+        dataStore.edit { it[Keys.AutoPreserveSeriesThreshold] = threshold.coerceIn(2, 25) }
+    }
+
     suspend fun updateReaderJustify(justify: Boolean) {
         dataStore.edit { it[Keys.ReaderJustify] = justify }
+    }
+
+    suspend fun updateDownloadOnSubscribe(enabled: Boolean) {
+        dataStore.edit { it[Keys.DownloadOnSubscribe] = enabled }
+    }
+
+    suspend fun updateKeepScreenAwake(keep: Boolean) {
+        dataStore.edit { it[Keys.KeepScreenAwake] = keep }
     }
 
     suspend fun updateReaderMargin(margin: Double) {
@@ -200,6 +466,19 @@ class SettingsRepository(
         dataStore.edit {
             if (instant == null) it.remove(Keys.SyncLastSyncAt)
             else it[Keys.SyncLastSyncAt] = instant.toEpochMilli()
+        }
+    }
+
+    suspend fun updateSyncLastError(message: String?) {
+        dataStore.edit {
+            if (message.isNullOrBlank()) it.remove(Keys.SyncLastError)
+            else it[Keys.SyncLastError] = message
+        }
+    }
+
+    suspend fun updateSyncLastManifestDigest(digest: String?) {
+        dataStore.edit {
+            if (digest == null) it.remove(Keys.SyncLastManifestDigest) else it[Keys.SyncLastManifestDigest] = digest
         }
     }
 
@@ -325,6 +604,11 @@ class SettingsRepository(
         }
     }
 
+    /** iOS `UnknownSignerTracker.reset`: tapping the prompt marks it acted on. */
+    suspend fun clearUnknownSignerTombstoneIds() {
+        dataStore.edit { prefs -> prefs.remove(Keys.UnknownSignerTombstoneIds) }
+    }
+
     suspend fun resetToDefaults() {
         dataStore.edit { it.clear() }
     }
@@ -343,7 +627,9 @@ class SettingsRepository(
             prefs[Keys.ReaderWordSpacing] = settings.reader.readerWordSpacing
             prefs[Keys.ReaderMargin] = settings.reader.readerMargin
             prefs[Keys.ReaderJustify] = settings.reader.readerJustify
-            prefs[Keys.ConfirmBeforeDelete] = settings.app.confirmBeforeDelete
+            // Tighten only, like the privacy gates below: a restore must not switch off the
+            // reader's delete confirmation (A57, iOS `aRestoreCannotRelaxPrivacyGates`).
+            prefs[Keys.ConfirmBeforeDelete] = current.app.confirmBeforeDelete || settings.app.confirmBeforeDelete
             prefs[Keys.HideMatureContent] = current.privacy.hideMatureContent || settings.privacy.hideMatureContent
             
             val newMatureMode = if (current.privacy.matureContentMode == MatureContentMode.Hide) {
@@ -359,11 +645,54 @@ class SettingsRepository(
             prefs[Keys.AppTheme] = settings.app.appTheme.storageValue
             prefs[Keys.ReaderTheme] = settings.reader.readerTheme.storageValue
             prefs[Keys.MatchAppReaderTheme] = settings.reader.matchAppReaderTheme
+            // iOS does not back up readerCustomPaperHex; a restore returns to the preset.
+            prefs.remove(Keys.ReaderCustomPaperHex)
+            // Absent (or JSON null) leaves the local accent. #990000 in any case is the
+            // pre-2026-10-29 default, not a choice. Any other present value applies as stored.
+            val incomingAccent = settings.app.chosenAccentColorHex
+            if (incomingAccent != null && !io.github.cidy02.kudos.core.model.isLegacyUnchosenAccentColorHex(incomingAccent)) {
+                prefs[Keys.AccentColorHex] = incomingAccent
+            }
+            settings.app.restorableWorkSymbolPlacement?.let { prefs[Keys.WorkSymbolPlacement] = it }
+            prefs[Keys.AutoPreserveSmallSeries] = settings.app.autoPreserveSmallSeriesOnSaveForLater
+            prefs[Keys.AutoPreserveSeriesThreshold] = settings.app.autoPreserveSeriesWorkThreshold
+            // Absent or malformed leaves the local layout (iOS 557b0d18).
+            settings.app.libraryPageArrangement?.let {
+                prefs[Keys.LibraryPageArrangement] = it.toJson().toString()
+            }
+            // Absent key in older backups leaves the local cover preference untouched.
+            settings.app.backupUseEmbeddedCoverArt?.let { prefs[Keys.UseEmbeddedCoverArt] = it }
         }
+    }
+
+    /** Apply [transform] to the latest stored layout, so two quick edits both land. */
+    suspend fun editLibraryPageArrangement(
+        transform: (io.github.cidy02.kudos.core.model.LibraryPageArrangement) -> io.github.cidy02.kudos.core.model.LibraryPageArrangement
+    ) {
+        dataStore.edit {
+            val current = io.github.cidy02.kudos.core.model.LibraryPageArrangement
+                .fromJsonString(it[Keys.LibraryPageArrangement])
+                ?: io.github.cidy02.kudos.core.model.LibraryPageArrangement.Default
+            it[Keys.LibraryPageArrangement] = transform(current).toJson().toString()
+            it[Keys.SyncHasPendingChanges] = true
+        }
+    }
+
+    /** Persist the layout and mark folder sync dirty: iOS 2407882d, the layout is a synced setting. */
+    suspend fun updateLibraryPageArrangement(arrangement: io.github.cidy02.kudos.core.model.LibraryPageArrangement) {
+        dataStore.edit {
+            it[Keys.LibraryPageArrangement] = arrangement.toJson().toString()
+            it[Keys.SyncHasPendingChanges] = true
+        }
+    }
+
+    suspend fun updateAccentColor(hex: String) {
+        dataStore.edit { it[Keys.AccentColorHex] = hex }
     }
 
     private fun settingsFromPreferences(preferences: Preferences): KudosSettings {
         val defaults = KudosSettings.Defaults
+        val rawAccent = preferences[Keys.AccentColorHex]
         return KudosSettings(
             reader = ReaderSettings(
                 readerFontId = preferences[Keys.ReaderFontId]
@@ -389,15 +718,37 @@ class SettingsRepository(
                     ?: defaults.reader.readerJustify,
                 readerTheme = ReaderThemeSetting.fromStorage(preferences[Keys.ReaderTheme]),
                 matchAppReaderTheme = preferences[Keys.MatchAppReaderTheme]
-                    ?: defaults.reader.matchAppReaderTheme
+                    ?: defaults.reader.matchAppReaderTheme,
+                readerCustomPaperHex = io.github.cidy02.kudos.reader.ReadingAnnotationColor.customHex(
+                    preferences[Keys.ReaderCustomPaperHex]
+                ),
+                keepScreenAwake = preferences[Keys.KeepScreenAwake]
+                    ?: defaults.reader.keepScreenAwake
             ),
             app = AppSettings(
                 confirmBeforeDelete = preferences[Keys.ConfirmBeforeDelete]
                     ?: defaults.app.confirmBeforeDelete,
+                showsZeroStats = preferences[Keys.ShowsZeroStats]
+                    ?: defaults.app.showsZeroStats,
+                keepsWorksYouRead = preferences[Keys.KeepsWorksYouRead]
+                    ?: defaults.app.keepsWorksYouRead,
+                downloadOnSubscribe = preferences[Keys.DownloadOnSubscribe]
+                    ?: defaults.app.downloadOnSubscribe,
                 appTheme = AppThemeSetting.fromStorage(preferences[Keys.AppTheme]),
-                // Keep decoding the legacy field in backups, but a stored custom
-                // colour no longer changes the app.
-                accentColorHex = defaults.app.accentColorHex
+                // Map a stored legacy #990000 to AO3 Red #821019 on read without rewriting storage.
+                accentColorHex = io.github.cidy02.kudos.core.model.readingAccentColorHex(rawAccent),
+                storedAccentColorHex = rawAccent,
+                workSymbolPlacement = WorkSymbolPlacement.fromStorage(preferences[Keys.WorkSymbolPlacement]),
+                storedWorkSymbolPlacement = preferences[Keys.WorkSymbolPlacement],
+                autoPreserveSmallSeriesOnSaveForLater = preferences[Keys.AutoPreserveSmallSeries]
+                    ?: defaults.app.autoPreserveSmallSeriesOnSaveForLater,
+                autoPreserveSeriesWorkThreshold = preferences[Keys.AutoPreserveSeriesThreshold]
+                    ?: defaults.app.autoPreserveSeriesWorkThreshold,
+                libraryPageArrangement = io.github.cidy02.kudos.core.model.LibraryPageArrangement
+                    .fromJsonString(preferences[Keys.LibraryPageArrangement]),
+                useEmbeddedCoverArt = preferences[Keys.UseEmbeddedCoverArt]
+                    ?: defaults.app.useEmbeddedCoverArt,
+                storedUseEmbeddedCoverArt = preferences[Keys.UseEmbeddedCoverArt]
             ),
             privacy = PrivacySettings(
                 hideMatureContent = preferences[Keys.HideMatureContent]
@@ -412,12 +763,27 @@ class SettingsRepository(
                 folderUri = preferences[Keys.SyncFolderUri],
                 isEnabled = preferences[Keys.SyncIsEnabled] ?: false,
                 lastSyncAt = preferences[Keys.SyncLastSyncAt]?.let { Instant.ofEpochMilli(it) },
+                lastError = preferences[Keys.SyncLastError],
+                lastManifestDigest = preferences[Keys.SyncLastManifestDigest],
                 hasPendingChanges = preferences[Keys.SyncHasPendingChanges] ?: false
             )
         )
     }
 
     private object Keys {
+        val AccountShortcuts = stringPreferencesKey(io.github.cidy02.kudos.account.AccountShortcutStore.key)
+        val FavoriteScope = stringPreferencesKey("library.favorites.scope")
+        val FavoriteOrder = stringPreferencesKey("library.favorites.order")
+        val TagsUnreadOnly = booleanPreferencesKey("library.favorites.tagsUnreadOnly")
+        val FavoriteAuthorFilter = stringPreferencesKey("library.favorites.authorQuickFilter")
+        val HistoryGrouping = stringPreferencesKey("library.history.grouping")
+        val RecentWritingTags = stringPreferencesKey("writing.recentTags.v1")
+        val SpeechRate = floatPreferencesKey("readerSpeechRate")
+        val SpeechVoiceIdentifier = stringPreferencesKey("readerSpeechVoiceID")
+        val SpeechReadAuthorNotes = booleanPreferencesKey("readerSpeechReadAuthorNotes")
+        val SpeechPitch = floatPreferencesKey("readerSpeechPitch")
+        val SpeechEngine = stringPreferencesKey("readerSpeechEngine")
+        val ReaderOrientationLock = stringPreferencesKey("readerOrientationLock")
         val ReaderFontId = stringPreferencesKey("readerFontID")
         val ReaderMode = stringPreferencesKey("readerMode")
         val ReaderTwoPage = booleanPreferencesKey("readerTwoPage")
@@ -429,15 +795,28 @@ class SettingsRepository(
         val ReaderWordSpacing = doublePreferencesKey("readerWordSpacing")
         val ReaderMargin = doublePreferencesKey("readerMargin")
         val ReaderJustify = booleanPreferencesKey("readerJustify")
+        val KeepScreenAwake = booleanPreferencesKey("keepScreenAwake")
+        val DownloadOnSubscribe = booleanPreferencesKey("downloadOnSubscribe")
         val ConfirmBeforeDelete = booleanPreferencesKey("confirmBeforeDelete")
+        val ShowsZeroStats = booleanPreferencesKey("showsZeroStats")
+        val KeepsWorksYouRead = booleanPreferencesKey("keepsWorksYouRead")
         val HideMatureContent = booleanPreferencesKey("hideMatureContent")
         val MatureContentMode = stringPreferencesKey("matureContentMode")
         val RequireBiometricToReveal = booleanPreferencesKey("requireBiometricToReveal")
         val AppTheme = stringPreferencesKey("appTheme")
         val ReaderTheme = stringPreferencesKey("readerTheme")
         val MatchAppReaderTheme = booleanPreferencesKey("matchAppReaderTheme")
+        val ReaderCustomPaperHex = stringPreferencesKey("readerCustomPaperHex")
         val AccentColorHex = stringPreferencesKey("accentColorHex")
+        val WorkSymbolPlacement = stringPreferencesKey("workSymbolPlacement")
+        val UseEmbeddedCoverArt = booleanPreferencesKey("useEmbeddedCoverArt")
+        val LibraryPageArrangement = stringPreferencesKey("library.page.arrangement")
+        val AutoPreserveSmallSeries = booleanPreferencesKey("autoPreserveSmallSeriesOnSaveForLater")
+        val AutoPreserveSeriesThreshold = androidx.datastore.preferences.core.intPreferencesKey(
+            "autoPreserveSeriesWorkThreshold"
+        )
         /** Device-local first-launch flag; not included in backup-compatible settings. */
+        val LastSeenChangelogVersion = stringPreferencesKey("lastSeenChangelogVersion")
         val HasCompletedOnboarding = booleanPreferencesKey("hasCompletedOnboarding")
         val HasConfiguredSyncFolder = booleanPreferencesKey("hasConfiguredSyncFolder")
         val HasPermanentlyDismissedSyncFolderOnboarding = booleanPreferencesKey("hasPermanentlyDismissedSyncFolderOnboarding")
@@ -445,6 +824,8 @@ class SettingsRepository(
         val SyncIsEnabled = booleanPreferencesKey("syncIsEnabled")
         val SyncFolderUri = stringPreferencesKey("syncFolderUri")
         val SyncLastSyncAt = androidx.datastore.preferences.core.longPreferencesKey("syncLastSyncAt")
+        val SyncLastError = stringPreferencesKey("syncLastError")
+        val SyncLastManifestDigest = stringPreferencesKey("syncLastManifestDigest")
         val SyncHasPendingChanges = booleanPreferencesKey("syncHasPendingChanges")
         val TombstoneMigrationComplete = booleanPreferencesKey("tombstoneMigrationComplete")
         val TrustedTombstonePublicKeys = stringSetPreferencesKey("trustedTombstonePublicKeys")

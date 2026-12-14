@@ -2,14 +2,19 @@ package io.github.cidy02.kudos.network.ao3.browse
 
 import io.github.cidy02.kudos.network.ao3.AO3Client
 import io.github.cidy02.kudos.network.ao3.AO3Clock
+import io.github.cidy02.kudos.network.ao3.AO3Constants
 import io.github.cidy02.kudos.network.ao3.AO3Error
 import io.github.cidy02.kudos.network.ao3.AO3Result
+import io.github.cidy02.kudos.network.ao3.DemoNetwork
 import io.github.cidy02.kudos.network.ao3.OkHttpAO3Client
 import io.github.cidy02.kudos.network.ao3.SystemAO3Clock
+import io.github.cidy02.kudos.network.ao3.search.AO3FandomUnion
+import io.github.cidy02.kudos.network.ao3.search.AO3SearchUrlBuilder
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchFilters
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchPage
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchRepository
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchSort
+import io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,10 +31,14 @@ import kotlinx.coroutines.withContext
 class AO3BrowseRepository(
     private val client: AO3Client = OkHttpAO3Client(),
     private val parser: AO3BrowseParser = AO3BrowseParser(),
-    private val searchRepository: AO3SearchRepository = AO3SearchRepository(client),
+    private val authenticatedClient: AO3AuthenticatedClient? = null,
+    private val searchRepository: AO3SearchRepository = AO3SearchRepository(client, authenticatedClient),
     private val cache: FandomCatalogCache? = null,
-    private val clock: AO3Clock = SystemAO3Clock
+    private val clock: AO3Clock = SystemAO3Clock,
+    private val demoActive: () -> Boolean = { DemoNetwork.isActive }
 ) {
+    val exactFamilyCounts = io.github.cidy02.kudos.browse.FandomFamilyExactCountCache()
+
     suspend fun categories(): AO3Result<List<AO3MediaCategory>> {
         return when (val result = client.get(AO3BrowseUrls.mediaIndexUrl())) {
             is AO3Result.Failure -> result
@@ -39,11 +48,15 @@ class AO3BrowseRepository(
         }
     }
 
-    suspend fun fandoms(category: AO3MediaCategory): AO3Result<List<AO3Fandom>> {
-        val cached = cache?.load()
+    suspend fun fandoms(category: AO3MediaCategory, bypassCache: Boolean = false): AO3Result<List<AO3Fandom>> {
+        // Demo pages come from fixtures. A disk cache written by a live session
+        // would replay real AO3 lists, and writing the fixture list back would
+        // poison the next non-demo Browse open.
+        val demo = demoActive()
+        val cached = if (demo) null else cache?.load()
         val entry = cached?.get(category.name)
         val now = Instant.ofEpochMilli(clock.nowMillis())
-        if (entry != null && !FandomCatalogCache.isStale(entry, now)) {
+        if (!bypassCache && entry != null && !FandomCatalogCache.isStale(entry, now)) {
             return AO3Result.Success(entry.fandoms)
         }
         val url = AO3BrowseUrls.resolveAo3Url(category.fandomsPath)
@@ -55,7 +68,7 @@ class AO3BrowseRepository(
             is AO3Result.Success -> runParse(result.value.statusCode) {
                 parser.parseFandomList(result.value.body)
             }.also { parsed ->
-                if (cache != null && parsed is AO3Result.Success) {
+                if (cache != null && !demo && parsed is AO3Result.Success) {
                     val newEntry = FandomCatalogCache.Entry(parsed.value, clock.nowMillis())
                     cache.save((cached ?: emptyMap()) + (category.name to newEntry))
                 }
@@ -86,6 +99,75 @@ class AO3BrowseRepository(
         }
         val searchFilters = (filters ?: browseBaseline()).copy(fandom = trimmed)
         return searchRepository.searchTagWorks(trimmed, searchFilters, page)
+    }
+
+    private val fandomFilterIDs = java.util.Collections.synchronizedMap(LinkedHashMap<String, Long>())
+
+    /** Resolve siblings sequentially through the paced client, then ask for one union page. */
+    suspend fun worksForFandoms(
+        fandomNames: List<String>,
+        page: Int = 1,
+        filters: AO3SearchFilters? = null
+    ): AO3Result<AO3SearchPage> {
+        val names = fandomNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (names.isEmpty()) return AO3Result.Failure(AO3Error.Validation("No fandom selected."))
+        if (names.size == 1) return worksForFandom(names.single(), page, filters)
+        val ids = mutableListOf<Long>()
+        for (name in names) {
+            val cached = fandomFilterIDs[name]
+            if (cached != null) {
+                ids += cached
+                continue
+            }
+            val url = AO3SearchUrlBuilder().buildFandomWorksUrl(name, browseBaseline())!!
+            when (val result = client.get(url)) {
+                is AO3Result.Failure -> return result
+                is AO3Result.Success -> {
+                    val id = AO3FandomUnion.filterID(result.value.body, name)
+                        ?: return searchRepository.search((filters ?: browseBaseline()).copy(fandom = names.joinToString(", ")), page)
+                    synchronized(fandomFilterIDs) {
+                        if (fandomFilterIDs.size >= 128) fandomFilterIDs.remove(fandomFilterIDs.keys.first())
+                        fandomFilterIDs[name] = id
+                    }
+                    ids += id
+                }
+            }
+        }
+        val base = filters ?: browseBaseline()
+        // fandom_names ANDs siblings, so it must not intersect the OR group again.
+        val result = searchRepository.search(base.copy(
+            fandom = "",
+            query = listOf(base.query.trim(), AO3FandomUnion.queryClause(ids)!!).filter { it.isNotEmpty() }.joinToString(" ")
+        ), page)
+        val baseline = browseBaseline()
+        if (result is AO3Result.Success && base.copy(sort = baseline.sort, sortDirection = baseline.sortDirection) == baseline) {
+            result.value.summary?.total?.let { total ->
+                exactFamilyCounts.store(total, io.github.cidy02.kudos.browse.FandomFamily.id(names))
+            }
+        }
+        return result
+    }
+
+    /**
+     * Any tag's works: the tag is in the address and only the reader's own filters are sent,
+     * as iOS's `TagWorksView`. A fandom filter of the tag's name asked AO3 for a fandom called
+     * "Fluff" (A49 F12).
+     */
+    suspend fun worksForTag(
+        tagName: String,
+        page: Int = 1,
+        filters: AO3SearchFilters? = null
+    ): AO3Result<AO3SearchPage> {
+        val trimmed = tagName.trim()
+        if (trimmed.isEmpty()) return AO3Result.Failure(AO3Error.Validation("No tag selected."))
+        val tagAddress = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            trimmed
+        } else {
+            val segment = AO3SearchUrlBuilder().tagPathSegment(trimmed)
+                ?: return AO3Result.Failure(AO3Error.Validation("No tag selected."))
+            "${AO3Constants.BASE_URL}/tags/$segment/works"
+        }
+        return searchRepository.searchTagWorks(tagAddress, filters ?: browseBaseline(), page)
     }
 
     companion object {

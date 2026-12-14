@@ -1,1253 +1,881 @@
 package io.github.cidy02.kudos.account
 
 import android.content.Intent
-import android.net.Uri
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Assignment
-import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Cancel
-import androidx.compose.material.icons.outlined.CardGiftcard
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Collections
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Drafts
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Verified
-import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
-import io.github.cidy02.kudos.R
+import io.github.cidy02.kudos.app.PrivacyRevealState
 import io.github.cidy02.kudos.auth.AO3AuthRepository
 import io.github.cidy02.kudos.auth.AO3AuthState
-import io.github.cidy02.kudos.auth.AO3SessionHealth
+import io.github.cidy02.kudos.auth.AO3InvitationRequestLink
+import io.github.cidy02.kudos.auth.InviteRequestUrl
+import io.github.cidy02.kudos.author.AO3AuthorAvatar
+import io.github.cidy02.kudos.author.AuthorOverview
+import io.github.cidy02.kudos.author.AuthorOverviewHeader
+import io.github.cidy02.kudos.author.AuthorSeeAll
+import io.github.cidy02.kudos.author.redacted
+import io.github.cidy02.kudos.core.model.PrivacySettings
+import io.github.cidy02.kudos.data.preferences.SettingsRepository
+import io.github.cidy02.kudos.home.HomeFacts
+import io.github.cidy02.kudos.library.LibraryPrivacy
+import io.github.cidy02.kudos.library.LibraryPrivacyVisibility
 import io.github.cidy02.kudos.network.ao3.account.AO3Collection
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorHeader
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRepository
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute
+import io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository
+import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxItem
+import io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
-import io.github.cidy02.kudos.ui.components.AO3WorkCard
+import io.github.cidy02.kudos.ui.components.CachedAO3DataRow
 import io.github.cidy02.kudos.ui.components.EmptyStateCard
 import io.github.cidy02.kudos.ui.components.ErrorStateCard
-import io.github.cidy02.kudos.ui.components.KudosSectionHeader
-import io.github.cidy02.kudos.ui.components.LoadingStateCard
-import io.github.cidy02.kudos.ui.components.WorkCoverCard
-import io.github.cidy02.kudos.ui.components.WorkCoverCardMetrics
-import io.github.cidy02.kudos.ui.components.coverCardStats
-import io.github.cidy02.kudos.ui.theme.Ao3Red
+import io.github.cidy02.kudos.ui.components.KudosRefreshBox
+import io.github.cidy02.kudos.ui.components.LocalWorkRowEnvironment
+import io.github.cidy02.kudos.ui.components.LogOutConfirmation
+import io.github.cidy02.kudos.ui.components.WorkRowEnvironment
+import io.github.cidy02.kudos.ui.components.hiddenMatureWorkSemantics
+import io.github.cidy02.kudos.ui.components.withoutHiddenRemote
+import io.github.cidy02.kudos.ui.subject.AccentIconSquare
+import io.github.cidy02.kudos.ui.subject.HomeStatusTray
+import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.LocalSubjectPalette
+import io.github.cidy02.kudos.ui.subject.RevealCapsule
+import io.github.cidy02.kudos.ui.subject.SectionRuleHeader
+import io.github.cidy02.kudos.ui.subject.SubjectKicker
+import io.github.cidy02.kudos.ui.subject.SubjectMetrics
+import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
+import io.github.cidy02.kudos.ui.subject.compactCount
+import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
+import io.github.cidy02.kudos.ui.subject.subjectPanel
+import io.github.cidy02.kudos.ui.subject.subjectScreenWash
 import io.github.cidy02.kudos.works.WorkRepository
-import io.github.cidy02.kudos.library.LibraryWorkListItem
-import io.github.cidy02.kudos.library.LibraryDisplayItem
-import io.github.cidy02.kudos.library.LibraryCarouselCard
-import io.github.cidy02.kudos.library.LibraryCardActions
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.launch
+
+internal const val AccountInboxPreviewLimit = 2
+
+fun showsStartWritingRow(isSignedIn: Boolean = true, showsWritingTab: Boolean): Boolean =
+    isSignedIn && !showsWritingTab
+
+fun startWritingDestination(isSignedIn: Boolean = true, showsWritingTab: Boolean): String? =
+    if (showsStartWritingRow(isSignedIn = isSignedIn, showsWritingTab = showsWritingTab)) {
+        WritingWorkDestination.route()
+    } else {
+        null
+    }
 
 /**
- * Account hub — Material 3 expression of the iOS Account SoT:
- * profile header · Overview/Reading/Writing/Activity tabs · shortcut grid ·
- * inline list browsers that reuse [AccountListRepository] / [AccountListType].
+ * Account sheet (port of iOS `AccountView`, T-470):
+ * author-style header tinted in the user's colour with pseud chooser and bio;
+ * View Profile, Share, Edit; Works · Series · Bookmarks · Subscriptions count strip;
+ * Your Latest card; Inbox card with the two newest messages; AO3 and Kudos groups.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountScreen(
     authRepository: AO3AuthRepository,
-    listRepository: AccountListRepository,
     workRepository: WorkRepository,
     onLogin: () -> Unit,
     onOpenList: (AccountListType) -> Unit,
-    onOpenBackup: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenCollections: () -> Unit = {},
     onOpenAO3Collections: () -> Unit = {},
+    onOpenDrafts: () -> Unit = {},
     onOpenDashboard: () -> Unit = {},
-    onOpenLocalHistory: () -> Unit = {},
-    onOpenLocalFavorites: () -> Unit = {},
-    onOpenAbout: () -> Unit = {},
-    onOpenPrivacy: () -> Unit = {},
     onOpenWeb: (String) -> Unit = {},
     onOpenWork: (AO3WorkSummary) -> Unit = {},
     onOpenCollection: (AO3Collection) -> Unit = {},
     onOpenSeries: (String) -> Unit = {},
-    inboxRepository: io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository? = null,
-    commentRepository: io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository? = null,
-    authorRepository: io.github.cidy02.kudos.network.ao3.author.AO3AuthorRepository? = null,
-    countsCache: io.github.cidy02.kudos.account.AO3AccountListCountsCache? = null,
+    inboxRepository: AO3InboxRepository? = null,
+    commentRepository: AO3CommentRepository? = null,
+    authorRepository: AO3AuthorRepository? = null,
+    countsCache: AO3AccountListCountsCache? = null,
     onOpenWorkComments: (workId: Long, focusedId: Long?) -> Unit = { _, _ -> },
+    onOpenInbox: () -> Unit = {},
+    settingsRepository: SettingsRepository? = null,
+    onEditShortcuts: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenBackup: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
+    privacySettings: PrivacySettings? = null,
+    privacyRevealState: PrivacyRevealState = PrivacyRevealState(),
+    showsWritingTab: Boolean = false,
+    onStartWriting: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: AccountViewModel = viewModel(
         factory = AccountViewModel.factory(
             authRepository,
             authorRepository,
-            countsCache
+            countsCache,
+            inboxRepository
         )
     )
 ) {
     val state by viewModel.uiState.collectAsState()
+    val profileUnavailable by viewModel.profileUnavailable.collectAsState()
+    val profileFailure by viewModel.profileFailure.collectAsState()
+    val pageCacheChanges by io.github.cidy02.kudos.network.ao3.AO3PageCache.shared.changes.collectAsState()
+    val generation by authRepository.generation.collectAsState()
+    val settingsState by (settingsRepository?.settings ?: kotlinx.coroutines.flow.flowOf(null))
+        .collectAsState(initial = null)
+    val profileScope = rememberCoroutineScope()
     val signedIn = state.authState is AO3AuthState.SignedIn
     val username = (state.authState as? AO3AuthState.SignedIn)?.username
+    val tokens = LocalKudosTokens.current
+    val accountPalette = remember(username, tokens.theme) {
+        SubjectPalette.fromHue(HomeFacts.coverHue(username ?: "AO3 account"), tokens.theme)
+    }
+    val activeRoute = state.route ?: username?.let { AO3AuthorRoute(it) }
+    val rowEnv = LocalWorkRowEnvironment.current
+    val effectivePrivacy = privacySettings ?: rowEnv?.privacy ?: settingsState?.privacy
+    val effectivePrivacyLoaded = privacySettings != null || (rowEnv != null && rowEnv.loaded) || settingsState != null
+    val effectiveReveal = if (privacySettings != null) privacyRevealState else (rowEnv?.revealState ?: privacyRevealState)
 
-    var tab by rememberSaveable { mutableStateOf(AccountHubTab.Overview.name) }
-    var readingKind by rememberSaveable { mutableStateOf(AccountReadingKind.MarkedForLater.name) }
-    var writingKind by rememberSaveable { mutableStateOf(AccountWritingKind.Works.name) }
-    var activityKind by rememberSaveable { mutableStateOf(AccountActivityKind.History.name) }
-    var selectedFandom by rememberSaveable { mutableStateOf<String?>(null) }
-    var detailedMode by rememberSaveable { mutableStateOf(false) }
-
-    val selectedTab = AccountHubTab.entries.find { it.name == tab } ?: AccountHubTab.Overview
-    val selectedReading =
-        AccountReadingKind.entries.find { it.name == readingKind } ?: AccountReadingKind.MarkedForLater
-    val selectedWriting =
-        AccountWritingKind.entries.find { it.name == writingKind } ?: AccountWritingKind.Works
-    val selectedActivity =
-        AccountActivityKind.entries.find { it.name == activityKind } ?: AccountActivityKind.History
-
-    // Reset client fandom filter when the active list identity changes.
-    LaunchedEffect(selectedTab, selectedReading, selectedWriting, selectedActivity) {
-        selectedFandom = null
+    // Scope-checked, cache-only count (same source as Home's badge); never fetches.
+    val cachedUnread = remember(username, generation, pageCacheChanges, inboxRepository) {
+        if (username != null) inboxRepository?.cachedUnreadCount() else null
+    }
+    val unreadCount = when (val preview = state.inboxPreview) {
+        is AccountInboxPreviewState.Loaded -> preview.unreadCount
+        else -> cachedUnread
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        AccountProfileHeader(
-            authState = state.authState,
-            sessionHealth = state.sessionHealth,
-            avatarUrl = state.header?.avatarUrl,
-            onLogin = onLogin,
-            onLogout = viewModel::logout,
-            onVerifySession = viewModel::verifySession,
-            onOpenSettings = onOpenSettings,
-            onOpenAbout = onOpenAbout,
-            onOpenPrivacy = onOpenPrivacy,
-            onOpenBackup = onOpenBackup,
-            onOpenLocalHistory = onOpenLocalHistory,
-            onOpenLocalFavorites = onOpenLocalFavorites,
-            onOpenCollections = onOpenCollections,
-            onOpenAuthorProfile = { onOpenWeb("native:profile") }
-        )
+    var confirmingLogout by remember { mutableStateOf(false) }
 
-        AccountHubTabRow(
-            selected = selectedTab,
-            onSelect = { tab = it.name }
-        )
-
-        when (selectedTab) {
-            AccountHubTab.Overview -> {
-                OverviewTabContent(
-                    signedIn = signedIn,
-                    username = username,
-                    counts = state.counts,
-                    onOpenDashboard = onOpenDashboard,
-                    onOpenList = onOpenList,
-                    onOpenAO3Collections = onOpenAO3Collections,
-                    onOpenWeb = onOpenWeb
-                )
-            }
-            AccountHubTab.Reading -> {
-                ReadingTabContent(
-                    signedIn = signedIn,
-                    kind = selectedReading,
-                    onKindChange = { readingKind = it.name },
-                    listRepository = listRepository,
-                    workRepository = workRepository,
-                    detailedMode = detailedMode,
-                    onToggleDetailed = { detailedMode = !detailedMode },
-                    onLogin = onLogin,
-                    onOpenWork = onOpenWork,
-                    onOpenCollection = onOpenCollection,
-                    onOpenAO3Collections = onOpenAO3Collections
-                )
-            }
-            AccountHubTab.Writing -> {
-                WritingTabContent(
-                    signedIn = signedIn,
-                    username = username,
-                    kind = selectedWriting,
-                    onKindChange = { writingKind = it.name },
-                    selectedFandom = selectedFandom,
-                    onFandomChange = { selectedFandom = it },
-                    listRepository = listRepository,
-                    workRepository = workRepository,
-                    authorRepository = authorRepository,
-                    detailedMode = detailedMode,
-                    onToggleDetailed = { detailedMode = !detailedMode },
-                    onLogin = onLogin,
-                    onOpenWork = onOpenWork,
-                    onOpenSeries = onOpenSeries,
-                    onOpenWeb = onOpenWeb
-                )
-            }
-            AccountHubTab.Activity -> {
-                ActivityTabContent(
-                    signedIn = signedIn,
-                    kind = selectedActivity,
-                    onKindChange = { activityKind = it.name },
-                    listRepository = listRepository,
-                    workRepository = workRepository,
-                    onLogin = onLogin,
-                    onOpenWork = onOpenWork,
-                    username = username,
-                    inboxRepository = inboxRepository,
-                    commentRepository = commentRepository,
-                    onOpenWorkComments = onOpenWorkComments
-                )
-            }
-        }
-    }
-}
-
-// region Profile + tabs
-
-@Composable
-private fun AccountProfileHeader(
-    authState: AO3AuthState,
-    sessionHealth: AO3SessionHealth,
-    avatarUrl: String?,
-    onLogin: () -> Unit,
-    onLogout: () -> Unit,
-    onVerifySession: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenAbout: () -> Unit,
-    onOpenPrivacy: () -> Unit,
-    onOpenBackup: () -> Unit,
-    onOpenLocalHistory: () -> Unit,
-    onOpenLocalFavorites: () -> Unit,
-    onOpenCollections: () -> Unit,
-    onOpenAuthorProfile: () -> Unit = {}
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        shape = MaterialTheme.shapes.large
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.clickable(enabled = authState is AO3AuthState.SignedIn) {
-                onOpenAuthorProfile()
-            }) {
-                AccountAvatar(avatarUrl = avatarUrl)
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+    CompositionLocalProvider(LocalSubjectPalette provides accountPalette) {
+        KudosRefreshBox(onRefresh = { viewModel.refreshProfile() }) {
+            LazyColumn(
+                modifier = modifier
+                    .fillMaxSize()
+                    .then(if (signedIn) Modifier.subjectScreenWash(accountPalette) else Modifier)
+                    .padding(horizontal = SubjectMetrics.accountGutter),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                when (authState) {
-                    AO3AuthState.Restoring, AO3AuthState.SigningIn -> {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = if (authState is AO3AuthState.SigningIn) {
-                                    "Signing in…"
-                                } else {
-                                    "Checking session…"
-                                },
-                                style = MaterialTheme.typography.titleMedium
+                item(key = "account-profile") {
+                    when {
+                        signedIn && username != null && activeRoute != null -> {
+                            AccountSignedInProfileSection(
+                                username = username,
+                                route = activeRoute,
+                                state = state,
+                                palette = accountPalette,
+                                profileUnavailable = profileUnavailable,
+                                profileFailure = profileFailure,
+                                onSelectScope = viewModel::selectScope,
+                                onRetryAbout = viewModel::retryAbout,
+                                onRetryProfile = { profileScope.launch { viewModel.refreshProfile() } },
+                                onOpenProfile = { onOpenWeb("native:profile") },
+                                onOpenWeb = onOpenWeb
+                            )
+                        }
+                        state.authState is AO3AuthState.Restoring -> {
+                            AccountRestoringHeader()
+                        }
+                        else -> {
+                            AccountSignedOutCard(
+                                authState = state.authState,
+                                onLogin = onLogin,
+                                onOpenWeb = onOpenWeb
                             )
                         }
                     }
-                    is AO3AuthState.SignedIn -> {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = authState.username,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                }
+
+                if (signedIn && activeRoute != null) {
+                    val header = state.header
+                    if (header != null) {
+                        item(key = "account-count-strip") {
+                            AccountProfileCountStrip(
+                                header = header,
+                                route = activeRoute,
+                                counts = state.counts,
+                                onOpenList = onOpenList,
+                                onOpenSeries = onOpenSeries
                             )
-                            SessionHealthIcon(sessionHealth)
                         }
-                        Text(
-                            text = sessionHealthDetailText(sessionHealth),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = when (sessionHealth) {
-                                AO3SessionHealth.Expired -> MaterialTheme.colorScheme.error
-                                AO3SessionHealth.Unreachable -> Color(0xFFFF9500)
-                                else -> MaterialTheme.colorScheme.primary
-                            }
+                        item(key = "account-latest") {
+                            AccountLatestSection(
+                                header = header,
+                                env = rowEnv,
+                                privacyLoaded = effectivePrivacyLoaded,
+                                privacy = effectivePrivacy ?: LibraryPrivacy.UNREAD_SETTING,
+                                reveal = effectiveReveal,
+                                onOpenWork = onOpenWork
+                            )
+                        }
+                    }
+
+                    item(key = "account-inbox") {
+                        AccountInboxSection(
+                            inboxPreview = state.inboxPreview,
+                            unreadCount = unreadCount,
+                            palette = accountPalette,
+                            onOpenInbox = onOpenInbox,
+                            onOpenWorkComments = onOpenWorkComments,
+                            onOpenWeb = onOpenWeb,
+                            onRetry = viewModel::retryInbox
                         )
                     }
-                    AO3AuthState.SignedOut -> {
-                        Text(
-                            text = "Not signed in",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
-                        TextButton(
-                            onClick = onLogin,
-                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
-                        ) {
-                            Text("Log In to AO3…")
-                        }
-                    }
-                    is AO3AuthState.Expired -> {
-                        Text(
-                            text = "Session expired",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold
+
+                    item(key = "account-ao3-group") {
+                        AccountAO3Section(
+                            unreadCount = unreadCount,
+                            palette = accountPalette,
+                            showStartWriting = showsStartWritingRow(
+                                isSignedIn = signedIn,
+                                showsWritingTab = showsWritingTab
                             ),
-                            color = MaterialTheme.colorScheme.error
+                            onStartWriting = onStartWriting,
+                            onOpenInbox = onOpenInbox,
+                            onOpenPreferences = { onOpenWeb("native:preferences") },
+                            onOpenDashboard = onOpenDashboard,
+                            onOpenMoreOnAO3 = { onOpenWeb("native:more-on-ao3") },
+                            onOpenAO3 = { onOpenWeb("https://archiveofourown.org") }
                         )
-                        TextButton(
-                            onClick = onLogin,
-                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
-                        ) {
-                            Text("Log In Again")
-                        }
-                    }
-                    is AO3AuthState.Error -> {
-                        Text(
-                            text = "Account error",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.error
-                        )
-                        TextButton(
-                            onClick = onLogin,
-                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
-                        ) {
-                            Text("Log In")
-                        }
                     }
                 }
-            }
 
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreHoriz,
-                        contentDescription = "Account menu"
+                item(key = "account-kudos-group") {
+                    AccountKudosSection(
+                        palette = accountPalette,
+                        onOpenSettings = onOpenSettings,
+                        onOpenBackup = onOpenBackup,
+                        onOpenAbout = onOpenAbout
                     )
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (authState is AO3AuthState.SignedIn) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (sessionHealth.isChecking) "Checking…" else "Verify Session"
-                                )
-                            },
-                            leadingIcon = {
-                                if (sessionHealth.isChecking) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Refresh,
-                                        contentDescription = null
-                                    )
-                                }
-                            },
-                            enabled = !sessionHealth.isChecking,
-                            onClick = {
-                                menuOpen = false
-                                onVerifySession()
-                            }
-                        )
-                        HorizontalDivider()
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Settings") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenSettings()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Privacy & Local Data") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenPrivacy()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Backup") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenBackup()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Local Reading History") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenLocalHistory()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Favorites") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenLocalFavorites()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Local Collections") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenCollections()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("About Kudos") },
-                        onClick = {
-                            menuOpen = false
-                            onOpenAbout()
-                        }
-                    )
-                    if (authState is AO3AuthState.SignedIn) {
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = {
-                                Text("Log Out", color = MaterialTheme.colorScheme.error)
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.Logout,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            },
-                            onClick = {
-                                menuOpen = false
-                                onLogout()
-                            }
-                        )
+
+                if (signedIn) {
+                    item(key = "account-logout") {
+                        AccountLogOutSection(onLogoutClick = { confirmingLogout = true })
                     }
                 }
             }
         }
     }
+
+    LogOutConfirmation(
+        show = confirmingLogout,
+        onConfirm = {
+            confirmingLogout = false
+            viewModel.logout()
+        },
+        onDismissRequest = { confirmingLogout = false }
+    )
 }
 
 @Composable
-private fun SessionHealthIcon(health: AO3SessionHealth) {
-    when (health) {
-        AO3SessionHealth.Unknown -> {
-            Icon(
-                imageVector = Icons.Outlined.CheckCircle,
-                contentDescription = "Signed in",
-                tint = Color(0xFF34C759),
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        AO3SessionHealth.Verifying -> {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp
-            )
-        }
-        is AO3SessionHealth.Healthy -> {
-            Icon(
-                imageVector = Icons.Outlined.Verified,
-                contentDescription = "Session verified",
-                tint = Color(0xFF34C759),
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        AO3SessionHealth.Expired -> {
-            Icon(
-                imageVector = Icons.Outlined.Cancel,
-                contentDescription = "Session expired",
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        AO3SessionHealth.Unreachable -> {
-            Icon(
-                imageVector = Icons.Outlined.WifiOff,
-                contentDescription = "Couldn't verify session",
-                tint = Color(0xFFFF9500),
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-private fun sessionHealthDetailText(health: AO3SessionHealth): String {
-    return when (health) {
-        AO3SessionHealth.Unknown -> "Signed in to AO3"
-        AO3SessionHealth.Verifying -> "Checking session…"
-        is AO3SessionHealth.Healthy -> {
-            val ageMs = (System.currentTimeMillis() - health.verifiedAtEpochMillis).coerceAtLeast(0L)
-            val minutes = TimeUnit.MILLISECONDS.toMinutes(ageMs)
-            when {
-                minutes < 1L -> "Signed in · verified just now"
-                minutes == 1L -> "Signed in · verified 1 minute ago"
-                minutes < 60L -> "Signed in · verified $minutes minutes ago"
-                else -> {
-                    val hours = TimeUnit.MILLISECONDS.toHours(ageMs)
-                    if (hours == 1L) {
-                        "Signed in · verified 1 hour ago"
-                    } else {
-                        "Signed in · verified $hours hours ago"
-                    }
-                }
-            }
-        }
-        AO3SessionHealth.Expired -> "Session expired"
-        AO3SessionHealth.Unreachable -> "Signed in · couldn't verify"
-    }
-}
-
-@Composable
-private fun AccountAvatar(avatarUrl: String?) {
-    val context = LocalContext.current
-    Surface(
-        modifier = Modifier
-            .size(56.dp)
-            .semantics { contentDescription = "Account avatar" },
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            if (avatarUrl != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(avatarUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_kudos_mark),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AccountHubTabRow(
-    selected: AccountHubTab,
-    onSelect: (AccountHubTab) -> Unit
-) {
-    val tabs = AccountHubTab.entries
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        tabs.forEachIndexed { index, hubTab ->
-            SegmentedButton(
-                selected = selected == hubTab,
-                onClick = { onSelect(hubTab) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                label = {
-                    Text(
-                        text = hubTab.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            )
-        }
-    }
-}
-
-// endregion
-
-// region Overview
-
-@Composable
-private fun OverviewTabContent(
-    signedIn: Boolean,
-    username: String?,
-    counts: Map<String, AO3AccountListCountsCache.Count>,
-    onOpenDashboard: () -> Unit,
-    onOpenList: (AccountListType) -> Unit,
-    onOpenAO3Collections: () -> Unit,
+internal fun AccountSignedInProfileSection(
+    username: String,
+    route: AO3AuthorRoute,
+    state: AccountUiState,
+    palette: SubjectPalette,
+    profileUnavailable: Boolean,
+    profileFailure: String?,
+    onSelectScope: (AO3AuthorRoute) -> Unit,
+    onRetryAbout: () -> Unit,
+    onRetryProfile: () -> Unit,
+    onOpenProfile: () -> Unit,
     onOpenWeb: (String) -> Unit
 ) {
-    val context = LocalContext.current
-    var moreOnAo3MenuOpen by remember { mutableStateOf(false) }
-    val moreOnAo3Enabled = !username.isNullOrBlank()
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(bottom = 24.dp)
+    val tokens = LocalKudosTokens.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            KudosSectionHeader(title = "Shortcuts")
-            Spacer(Modifier.height(8.dp))
-            AccountShortcutsGrid(
-                signedIn = signedIn,
-                counts = counts,
-                onOpenDashboard = onOpenDashboard,
-                onOpenList = onOpenList,
-                onOpenAO3Collections = onOpenAO3Collections
+        if (state.isShowingStaleCache) {
+            CachedAO3DataRow(inPanel = true)
+        }
+        val header = state.header
+        if (header != null) {
+            AuthorOverviewHeader(
+                header = header,
+                route = route,
+                about = state.about,
+                aboutLoad = state.aboutLoad,
+                isOwnProfile = true,
+                subscriptionBusy = false,
+                moderationBusy = false,
+                onSubscription = {},
+                onModeration = {},
+                onSelectScope = onSelectScope,
+                onOpenWeb = onOpenWeb,
+                onRetryAbout = onRetryAbout
             )
-        }
-        item {
-            KudosSectionHeader(title = "Account")
-            Spacer(Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AccountLinkRow(
-                    title = "Preferences",
-                    icon = Icons.Outlined.Tune,
-                    onClick = {
-                        if (signedIn) {
-                            onOpenWeb("native:preferences")
-                        } else {
-                            onOpenWeb("https://archiveofourown.org/preferences")
-                        }
-                    }
-                )
-                // Curated account-scoped AO3 destinations (iOS AccountMoreOnAO3View parity).
-                // Opens a menu first; each item hits the WebView fallback with the user path.
-                Box {
-                    AccountLinkRow(
-                        title = "More on AO3",
-                        icon = Icons.Outlined.Public,
-                        onClick = { moreOnAo3MenuOpen = true }
-                    )
-                    DropdownMenu(
-                        expanded = moreOnAo3MenuOpen,
-                        onDismissRequest = { moreOnAo3MenuOpen = false }
-                    ) {
-                        val destinations = listOf(
-                            Triple("Drafts", Icons.Outlined.Drafts, "works/drafts"),
-                            Triple("Pseuds", Icons.Outlined.People, "pseuds"),
-                            Triple("Skins", Icons.Outlined.Palette, "skins"),
-                            Triple("Statistics", Icons.Outlined.BarChart, "stats"),
-                            Triple("Co-Creator Requests", Icons.Outlined.PersonAdd, "creatorships"),
-                            Triple("Sign-ups", Icons.Outlined.EditNote, "signups"),
-                            Triple("Assignments", Icons.AutoMirrored.Outlined.Assignment, "assignments"),
-                            Triple("Claims", Icons.Outlined.Flag, "claims"),
-                            Triple("Related Works", Icons.AutoMirrored.Outlined.CallSplit, "related_works"),
-                            Triple("Gifts", Icons.Outlined.CardGiftcard, "gifts")
-                        )
-                        destinations.forEach { (title, icon, pathSuffix) ->
-                            DropdownMenuItem(
-                                text = { Text(title) },
-                                leadingIcon = {
-                                    Icon(imageVector = icon, contentDescription = null)
-                                },
-                                enabled = moreOnAo3Enabled,
-                                onClick = {
-                                    moreOnAo3MenuOpen = false
-                                    val user = username
-                                    if (!user.isNullOrBlank()) {
-                                        // Drafts shares the same helper as Writing → Drafts.
-                                        val url = if (pathSuffix == "works/drafts") {
-                                            io.github.cidy02.kudos.network.ao3.author.AO3AuthorUrls
-                                                .userDraftsUrl(user)
-                                        } else {
-                                            "https://archiveofourown.org/users/$user/$pathSuffix"
-                                        }
-                                        if (url != null) onOpenWeb(url)
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (!signedIn) {
-            item {
-                Text(
-                    text = "Log in to use AO3 subscriptions, bookmarks, history, and your reading list.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-            }
-        }
-        item {
-            // Quiet help affordance — iOS keeps bug/source off the overview face.
-            TextButton(
-                onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/cidy02/kudos-ao3-reader"))
-                    runCatching { context.startActivity(intent) }
-                }
+            AccountProfileActions(
+                username = username,
+                route = route,
+                palette = palette,
+                onOpenProfile = onOpenProfile,
+                onOpenWeb = onOpenWeb
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Source on GitHub", style = MaterialTheme.typography.labelLarge)
+                AO3AuthorAvatar(url = null, name = username, size = 56.dp, isCircular = true)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SubjectKicker(
+                        text = "AO3 Account",
+                        palette = palette,
+                        ruleWidth = SubjectMetrics.pageRuleWidth,
+                        ruleSpacing = 6.dp
+                    )
+                    Text(
+                        text = username,
+                        color = tokens.primaryInk,
+                        fontSize = 24.sp,
+                        lineHeight = 30.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            when {
+                profileUnavailable -> {
+                    EmptyStateCard(
+                        title = "Profile unavailable",
+                        message = "AO3 could not load your profile. It may be temporarily unavailable."
+                    )
+                }
+                profileFailure != null -> {
+                    ErrorStateCard(
+                        title = "Couldn't load your profile",
+                        message = profileFailure,
+                        primaryActionLabel = "Try Again",
+                        onPrimaryAction = onRetryProfile
+                    )
+                }
+                else -> {
+                    Text(
+                        text = "Loading your AO3 profile…",
+                        color = tokens.secondaryInk,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AccountShortcutsGrid(
-    signedIn: Boolean,
-    counts: Map<String, AO3AccountListCountsCache.Count>,
-    onOpenDashboard: () -> Unit,
-    onOpenList: (AccountListType) -> Unit,
-    onOpenAO3Collections: () -> Unit
+internal fun AccountProfileActions(
+    username: String,
+    route: AO3AuthorRoute,
+    palette: SubjectPalette,
+    onOpenProfile: () -> Unit,
+    onOpenWeb: (String) -> Unit
 ) {
-    val shortcuts = listOf(
-        ShortcutItem(
-            "My Dashboard",
-            Icons.Outlined.GridView,
-            enabled = signedIn,
-            onClick = onOpenDashboard
-        ),
-        ShortcutItem(
-            "My Subscriptions",
-            Icons.Outlined.NotificationsNone,
-            enabled = signedIn,
-            count = counts[AccountListType.Subscriptions.listKey],
-            onClick = { onOpenList(AccountListType.Subscriptions) }
-        ),
-        ShortcutItem(
-            "My Works",
-            Icons.Outlined.Description,
-            enabled = signedIn,
-            count = counts[AccountListType.MyWorks.listKey],
-            onClick = { onOpenList(AccountListType.MyWorks) }
-        ),
-        ShortcutItem(
-            "My Bookmarks",
-            Icons.Outlined.BookmarkBorder,
-            enabled = signedIn,
-            count = counts[AccountListType.Bookmarks.listKey],
-            onClick = { onOpenList(AccountListType.Bookmarks) }
-        ),
-        ShortcutItem(
-            "My Collections",
-            Icons.Outlined.Collections,
-            enabled = signedIn,
-            onClick = onOpenAO3Collections
-        ),
-        ShortcutItem(
-            "My History",
-            Icons.Outlined.History,
-            enabled = signedIn,
-            count = counts[AccountListType.History.listKey],
-            onClick = { onOpenList(AccountListType.History) }
-        )
-    )
+    val tokens = LocalKudosTokens.current
+    val context = LocalContext.current
+    val editUrl = MoreOnAO3.url(MoreOnAO3.Target.User("profile/edit"), username)
+    val shareProfile: () -> Unit = {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, route.dashboardUrl)
+        runCatching { context.startActivity(Intent.createChooser(send, null)) }
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        shortcuts.chunked(3).forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+    if (isAccessibilityFontScale()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onOpenProfile,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.tint,
+                    contentColor = SubjectPalette.label(palette.tint)
+                ),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
             ) {
-                row.forEach { item ->
-                    AccountShortcutTile(
-                        item = item,
-                        modifier = Modifier.weight(1f)
-                    )
+                Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("View Profile", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = shareProfile,
+                shape = CircleShape,
+                border = BorderStroke(0.5.dp, tokens.glassStroke(0.22)),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
+            ) {
+                Icon(Icons.Outlined.Share, contentDescription = null, tint = tokens.primaryInk, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share", color = tokens.primaryInk, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+            if (editUrl != null) {
+                OutlinedButton(
+                    onClick = { onOpenWeb(editUrl) },
+                    shape = CircleShape,
+                    border = BorderStroke(0.5.dp, tokens.glassStroke(0.22)),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = tokens.primaryInk, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Edit", color = tokens.primaryInk, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
-                // Pad incomplete final rows so tiles keep equal width.
-                repeat(3 - row.size) {
-                    Spacer(Modifier.weight(1f))
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onOpenProfile,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.tint,
+                    contentColor = SubjectPalette.label(palette.tint)
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 40.dp)
+            ) {
+                Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("View Profile", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = shareProfile,
+                shape = CircleShape,
+                border = BorderStroke(0.5.dp, tokens.glassStroke(0.22)),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.heightIn(min = 40.dp)
+            ) {
+                Icon(Icons.Outlined.Share, contentDescription = null, tint = tokens.primaryInk, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share", color = tokens.primaryInk, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+            if (editUrl != null) {
+                OutlinedButton(
+                    onClick = { onOpenWeb(editUrl) },
+                    shape = CircleShape,
+                    border = BorderStroke(0.5.dp, tokens.glassStroke(0.22)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 40.dp)
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = tokens.primaryInk, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Edit", color = tokens.primaryInk, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
         }
     }
 }
 
-private data class ShortcutItem(
-    val title: String,
-    val icon: ImageVector,
-    val enabled: Boolean,
-    val count: AO3AccountListCountsCache.Count? = null,
+private data class AccountStripCell(
+    val label: String,
+    val countText: String,
     val onClick: () -> Unit
 )
 
+/** iOS `accountProfileCountStrip`: Works · Series · Bookmarks · Subscriptions. */
 @Composable
-private fun AccountShortcutTile(
-    item: ShortcutItem,
-    modifier: Modifier = Modifier
+internal fun AccountProfileCountStrip(
+    header: AO3AuthorHeader,
+    route: AO3AuthorRoute,
+    counts: Map<String, AO3AccountListCountsCache.Count>,
+    onOpenList: (AccountListType) -> Unit,
+    onOpenSeries: (String) -> Unit
 ) {
-    val iconTint = if (item.enabled) Ao3Red else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-    val textColor = if (item.enabled) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-    }
-    Card(
-        onClick = item.onClick,
-        enabled = item.enabled,
-        modifier = modifier.aspectRatio(1f),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.7f)
-        ),
-        shape = MaterialTheme.shapes.large
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = item.icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = textColor,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+    val tokens = LocalKudosTokens.current
+    val worksCount = AuthorOverview.listCount(header, route, AuthorSeeAll.Works)?.compactCount() ?: "—"
+    val seriesCount = AuthorOverview.listCount(header, route, AuthorSeeAll.Series)?.compactCount() ?: "—"
+    val bookmarksCount = AuthorOverview.listCount(header, route, AuthorSeeAll.Bookmarks)?.compactCount() ?: "—"
+    val subscriptionsCount = counts[AccountListType.Subscriptions.listKey]?.displayText ?: "—"
+
+    val cells = listOf(
+        AccountStripCell("Works", worksCount) { onOpenList(AccountListType.MyWorks) },
+        AccountStripCell("Series", seriesCount) { onOpenSeries(route.seriesUrl) },
+        AccountStripCell("Bookmarks", bookmarksCount) { onOpenList(AccountListType.Bookmarks) },
+        AccountStripCell("Subscriptions", subscriptionsCount) { onOpenList(AccountListType.Subscriptions) }
+    )
+    val columns = if (isAccessibilityFontScale()) 2 else cells.size
+    Column(Modifier.fillMaxWidth().subjectPanel()) {
+        cells.chunked(columns).forEachIndexed { rowIndex, rowItems ->
+            if (rowIndex > 0) {
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(tokens.glassStroke(0.13)))
             }
-            item.count?.displayText?.let { count ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    shape = RoundedCornerShape(topStart = 8.dp, bottomEnd = 0.dp),
-                    modifier = Modifier.align(Alignment.BottomEnd)
-                ) {
-                    Text(
-                        text = count,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                rowItems.forEachIndexed { index, item ->
+                    val spoken = if (item.countText != "—") "${item.countText} ${item.label.lowercase()}" else item.label
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = item.onClick)
+                            .semantics { contentDescription = spoken }
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = item.countText,
+                            color = tokens.primaryInk,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = item.label,
+                            color = tokens.secondaryInk,
+                            fontSize = 11.sp
+                        )
+                    }
+                    if (index < rowItems.lastIndex) {
+                        Box(
+                            Modifier
+                                .width(0.5.dp)
+                                .fillMaxHeight()
+                                .padding(vertical = 8.dp)
+                                .background(tokens.glassStroke(0.13))
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+/** iOS `accountLatestSection`: the newest work under the reader's privacy rules. */
 @Composable
-private fun AccountLinkRow(
-    title: String,
-    icon: ImageVector,
-    onClick: () -> Unit
+internal fun AccountLatestSection(
+    header: AO3AuthorHeader,
+    env: WorkRowEnvironment?,
+    privacyLoaded: Boolean = env != null && env.loaded,
+    privacy: PrivacySettings = env?.privacy ?: LibraryPrivacy.UNREAD_SETTING,
+    reveal: PrivacyRevealState = env?.revealState ?: PrivacyRevealState(),
+    onOpenWork: (AO3WorkSummary) -> Unit
 ) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        shape = MaterialTheme.shapes.large
-    ) {
-        ListItem(
-            headlineContent = { Text(title) },
-            leadingContent = {
-                Icon(imageVector = icon, contentDescription = null, tint = Ao3Red)
-            },
-            trailingContent = {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            colors = ListItemDefaults.colors(
-                containerColor = Color.Transparent
+    val tokens = LocalKudosTokens.current
+    var locallyRevealedIds by remember { mutableStateOf(emptySet<String>()) }
+    val combinedReveal = remember(reveal, locallyRevealedIds) {
+        if (locallyRevealedIds.isEmpty()) reveal
+        else reveal.copy(revealedIds = reveal.revealedIds + locallyRevealedIds)
+    }
+
+    val rawLatest = AuthorOverview.latest(header)
+    if (rawLatest != null) {
+        val keptByEnv = if (env != null) {
+            listOf(rawLatest).withoutHiddenRemote(env).isNotEmpty()
+        } else {
+            LibraryPrivacy.keepsRemoteRow(
+                rawLatest.id.toString(),
+                rawLatest.rating,
+                null,
+                if (privacyLoaded) privacy else LibraryPrivacy.UNREAD_SETTING,
+                if (privacyLoaded) combinedReveal else PrivacyRevealState()
             )
+        }
+        val localMatch = if (env != null && env.loaded) env.index.findMatch(rawLatest) else null
+        val visibility = AuthorOverview.workVisibility(
+            work = rawLatest,
+            loaded = privacyLoaded,
+            privacy = privacy,
+            reveal = combinedReveal,
+            local = localMatch
         )
-    }
-}
-
-// endregion
-
-// region Reading / Writing / Activity tabs
-
-@Composable
-private fun ReadingTabContent(
-    signedIn: Boolean,
-    kind: AccountReadingKind,
-    onKindChange: (AccountReadingKind) -> Unit,
-    listRepository: AccountListRepository,
-    workRepository: WorkRepository,
-    detailedMode: Boolean,
-    onToggleDetailed: () -> Unit,
-    onLogin: () -> Unit,
-    onOpenWork: (AO3WorkSummary) -> Unit,
-    onOpenCollection: (AO3Collection) -> Unit,
-    onOpenAO3Collections: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AccountListKindPicker(
-                label = kind.label,
-                icon = when (kind) {
-                    AccountReadingKind.MarkedForLater -> Icons.Outlined.Schedule
-                    AccountReadingKind.Subscriptions -> Icons.Outlined.NotificationsNone
-                    AccountReadingKind.Bookmarks -> Icons.Outlined.BookmarkBorder
-                    AccountReadingKind.Collections -> Icons.Outlined.Collections
-                },
-                options = AccountReadingKind.entries.map { it.label to it },
-                onSelect = onKindChange,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = onToggleDetailed) {
-                Icon(
-                    imageVector = if (detailedMode) Icons.Outlined.GridView else Icons.AutoMirrored.Outlined.List,
-                    contentDescription = if (detailedMode) "Show Compact" else "Show Detailed"
-                )
-            }
-        }
-
-        if (!signedIn) {
-            SignInRequiredCard(onLogin)
+        if (!keptByEnv || visibility == LibraryPrivacyVisibility.Hidden) {
             return
         }
-
-        when (kind) {
-            AccountReadingKind.Collections -> {
-                HubCollectionsPane(
-                    listRepository = listRepository,
-                    onLogin = onLogin,
-                    onOpenCollection = onOpenCollection,
-                    onOpenFullIndex = onOpenAO3Collections
-                )
-            }
-            else -> {
-                val listType = kind.toAccountListType() ?: return
-                HubWorksPane(
-                    listType = listType,
-                    listRepository = listRepository,
-                    workRepository = workRepository,
-                    detailedMode = detailedMode,
-                    onLogin = onLogin,
-                    onOpenWork = onOpenWork,
-                    sectionTitle = kind.label
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun WritingTabContent(
-    signedIn: Boolean,
-    username: String?,
-    kind: AccountWritingKind,
-    onKindChange: (AccountWritingKind) -> Unit,
-    selectedFandom: String?,
-    onFandomChange: (String?) -> Unit,
-    listRepository: AccountListRepository,
-    workRepository: WorkRepository,
-    authorRepository: io.github.cidy02.kudos.network.ao3.author.AO3AuthorRepository?,
-    detailedMode: Boolean,
-    onToggleDetailed: () -> Unit,
-    onLogin: () -> Unit,
-    onOpenWork: (AO3WorkSummary) -> Unit,
-    onOpenSeries: (String) -> Unit,
-    onOpenWeb: (String) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AccountListKindPicker(
-                label = kind.label,
-                icon = when (kind) {
-                    AccountWritingKind.Works -> Icons.Outlined.Description
-                    AccountWritingKind.Series -> Icons.Outlined.Collections
-                    AccountWritingKind.Drafts -> Icons.Outlined.Drafts
-                },
-                options = AccountWritingKind.entries.map { it.label to it },
-                onSelect = onKindChange,
-                modifier = Modifier.weight(1f)
-            )
-            // Density toggle only applies to native work lists (Works).
-            if (kind == AccountWritingKind.Works) {
-                IconButton(onClick = onToggleDetailed) {
-                    Icon(
-                        imageVector = if (detailedMode) {
-                            Icons.Outlined.GridView
+        val obscured = visibility == LibraryPrivacyVisibility.Obscured
+        val shownWork = if (obscured) rawLatest.redacted() else rawLatest
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionRuleHeader(title = "Your Latest", gutter = 0.dp)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (obscured) {
+                            val ids = buildSet {
+                                localMatch?.let { add(it.id) }
+                                add(rawLatest.id.toString())
+                            }
+                            if (env != null) env.revealIds(ids) else locallyRevealedIds = locallyRevealedIds + ids
                         } else {
-                            Icons.AutoMirrored.Outlined.List
-                        },
-                        contentDescription = if (detailedMode) "Show Compact" else "Show Detailed"
-                    )
-                }
+                            onOpenWork(rawLatest)
+                        }
+                    }
+            ) {
+                AccountLatestCard(work = shownWork, obscured = obscured)
             }
         }
-
-        if (!signedIn) {
-            SignInRequiredCard(onLogin)
-            return
-        }
-
-        when (kind) {
-            AccountWritingKind.Works -> {
-                HubWorksPane(
-                    listType = AccountListType.MyWorks,
-                    listRepository = listRepository,
-                    workRepository = workRepository,
-                    detailedMode = detailedMode,
-                    onLogin = onLogin,
-                    onOpenWork = onOpenWork,
-                    sectionTitle = "Works",
-                    fandomFilter = selectedFandom,
-                    onFandomFilterChange = onFandomChange,
-                    showFandomChips = true
-                )
-            }
-            AccountWritingKind.Series -> {
-                // iOS: Writing → Series reuses the signed-in user's author-profile
-                // series tab (`syncProfileTab(.series)`). Same parser/source here.
-                if (username.isNullOrBlank() || authorRepository == null) {
-                    EmptyStateCard(
-                        title = "Series unavailable",
-                        message = "Couldn't load your series. Try signing in again."
-                    )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionRuleHeader(title = "Your Latest", gutter = 0.dp)
+            Text(
+                text = if (header.recentWorks == null) {
+                    "Couldn't read your latest work. Open Works to try again."
                 } else {
-                    HubSeriesPane(
-                        username = username,
-                        authorRepository = authorRepository,
-                        onLogin = onLogin,
-                        onOpenSeries = onOpenSeries
-                    )
-                }
-            }
-            AccountWritingKind.Drafts -> {
-                // iOS: Writing → Drafts opens AO3 web (`works/drafts`), not a
-                // native list. Same destination as Overview → More on AO3 → Drafts.
-                DraftsWebCard(
-                    username = username,
-                    onOpenWeb = onOpenWeb
-                )
-            }
+                    "No recent works visible on AO3."
+                },
+                color = tokens.secondaryInk,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                modifier = Modifier.fillMaxWidth().subjectPanel().padding(16.dp)
+            )
         }
     }
 }
 
 /**
- * Writing → Drafts: open the signed-in user's AO3 drafts page in the in-app web
- * surface (iOS `AccountExternalNavCard` parity). No native drafts parser.
+ * iOS `AuthorProfileLatestCard(work: work, opensInReader: false)`:
+ * feature card for the newest work; concealed cards redact text and apply [hiddenMatureWorkSemantics].
  */
 @Composable
-private fun DraftsWebCard(
-    username: String?,
-    onOpenWeb: (String) -> Unit
-) {
-    val draftsUrl = username
-        ?.takeIf { it.isNotBlank() }
-        ?.let { io.github.cidy02.kudos.network.ao3.author.AO3AuthorUrls.userDraftsUrl(it) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AccountLinkRow(
-            title = "Open Drafts on AO3",
-            icon = Icons.Outlined.Drafts,
-            onClick = {
-                if (draftsUrl != null) onOpenWeb(draftsUrl)
+internal fun AccountLatestCard(work: AO3WorkSummary, obscured: Boolean) {
+    val tokens = LocalKudosTokens.current
+    val palette = remember(work.fandoms, work.title, tokens.theme) {
+        SubjectPalette.fromHue(HomeFacts.workHue(work.fandoms, work.title), tokens.theme)
+    }
+    val shape = RoundedCornerShape(SubjectMetrics.panelRadius)
+    val kicker = listOfNotNull(
+        HomeFacts.primaryFandom(work.fandoms),
+        work.chapters.takeIf { it.isNotBlank() }?.let { if (it.contains("/")) "Ch. $it" else it }
+    ).joinToString(" · ")
+    val stats = listOfNotNull(
+        work.updatedDate.takeIf { it.isNotBlank() }?.let { "Updated $it" },
+        work.wordCount?.let { "%,d words".format(it) },
+        work.kudos?.let { "♥ ${it.compactCount()}" },
+        work.hits?.let { "${it.compactCount()} hits" }
+    ).joinToString(" · ")
+
+    Box(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .then(if (obscured) Modifier.blur(10.dp).hiddenMatureWorkSemantics(true) else Modifier)
+                .background(tokens.theme.cardSurface, shape)
+                .background(palette.cardWash, shape)
+                .border(0.5.dp, palette.cardBorder, shape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f).padding(end = 44.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (kicker.isNotEmpty()) SubjectKicker(kicker, palette = palette)
+                    Text(
+                        text = work.title,
+                        color = tokens.primaryInk,
+                        fontSize = 22.sp,
+                        lineHeight = 28.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Serif,
+                        maxLines = if (isAccessibilityFontScale()) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-        )
-        Text(
-            text = "Drafts still open on the Archive until a native editor ships.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
+            if (work.summary.isNotBlank()) {
+                Text(
+                    text = work.summary,
+                    color = tokens.primaryInk.copy(alpha = 0.92f),
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                    maxLines = if (isAccessibilityFontScale()) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            HomeStatusTray(
+                rating = work.rating,
+                categories = work.categories,
+                warnings = work.warnings,
+                isComplete = work.isComplete,
+                tileSize = 24.dp,
+                announces = !obscured
+            )
+            if (stats.isNotEmpty()) {
+                Text(stats, color = tokens.secondaryInk, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+        }
+        if (!obscured) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(14.dp)
+                    .size(40.dp)
+                    .background(Color.White, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = tokens.accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        } else {
+            // The card's own semantics already say "hidden mature work"; the capsule would repeat it.
+            RevealCapsule(Modifier.align(Alignment.Center).clearAndSetSemantics {})
+        }
     }
 }
 
+/** iOS `accountInboxSection`: Inbox header row + at most two latest messages. */
 @Composable
-private fun HubSeriesPane(
-    username: String,
-    authorRepository: io.github.cidy02.kudos.network.ao3.author.AO3AuthorRepository,
-    onLogin: () -> Unit,
-    onOpenSeries: (String) -> Unit,
-    viewModel: AccountSeriesViewModel = viewModel(
-        key = "hub-series-$username",
-        factory = AccountSeriesViewModel.factory(username, authorRepository)
-    )
+internal fun AccountInboxSection(
+    inboxPreview: AccountInboxPreviewState,
+    unreadCount: Int?,
+    palette: SubjectPalette,
+    onOpenInbox: () -> Unit,
+    onOpenWorkComments: (workId: Long, focusedId: Long?) -> Unit,
+    onOpenWeb: (String) -> Unit,
+    onRetry: () -> Unit
 ) {
-    val state by viewModel.uiState.collectAsState()
-    when (val current = state) {
-        AccountSeriesUiState.Loading -> LoadingStateCard("Loading series")
-        AccountSeriesUiState.AuthRequired -> SignInRequiredCard(onLogin)
-        is AccountSeriesUiState.Failed -> ErrorStateCard(
-            title = "Couldn't load series",
-            message = current.message,
-            primaryActionLabel = "Retry",
-            onPrimaryAction = { viewModel.load(1) }
+    val tokens = LocalKudosTokens.current
+    Column(Modifier.fillMaxWidth().subjectPanel()) {
+        AccountPanelNavRow(
+            title = "Inbox",
+            icon = Icons.Outlined.Inbox,
+            palette = palette,
+            badgeCount = unreadCount,
+            onClick = onOpenInbox,
+            testTag = "Account Inbox Card Header"
         )
-        is AccountSeriesUiState.Loaded -> {
-            val page = current.page
-            if (page.series.isEmpty()) {
-                EmptyStateCard(
-                    title = "No series yet",
-                    message = "Series you create on AO3 show up here."
+        SubjectRowSeparator()
+        when (inboxPreview) {
+            AccountInboxPreviewState.Idle,
+            AccountInboxPreviewState.Loading -> {
+                Text(
+                    text = "Loading recent messages…",
+                    color = tokens.secondaryInk,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                 )
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    item {
-                        KudosSectionHeader(
-                            title = "Series",
-                            subtitle = if (page.totalPages > 1) {
-                                "Page ${page.currentPage} of ${page.totalPages}"
-                            } else {
-                                null
+            }
+            is AccountInboxPreviewState.Loaded -> {
+                val items = inboxPreview.items.take(AccountInboxPreviewLimit)
+                if (items.isEmpty()) {
+                    Text(
+                        text = "No messages in your AO3 inbox.",
+                        color = tokens.secondaryInk,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    )
+                } else {
+                    items.forEachIndexed { index, item ->
+                        if (index > 0) SubjectRowSeparator()
+                        AccountInboxPreviewRow(
+                            item = item,
+                            palette = palette,
+                            onClick = {
+                                val workId = item.workId
+                                if (workId != null) {
+                                    onOpenWorkComments(workId, item.id)
+                                } else {
+                                    onOpenWeb(commentThreadUrl(item.id))
+                                }
                             }
                         )
                     }
-                    items(page.series, key = { it.id }) { item ->
-                        Card(
-                            onClick = { onOpenSeries(item.url) },
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            ListItem(
-                                headlineContent = {
-                                    Text(
-                                        text = item.title,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                supportingContent = {
-                                    val meta = buildList {
-                                        item.workCount?.let { add("$it works") }
-                                        item.words?.let { add("$it words") }
-                                        if (item.dateUpdated.isNotBlank()) add(item.dateUpdated)
-                                    }.joinToString(" · ")
-                                    if (meta.isNotBlank()) {
-                                        Text(
-                                            text = meta,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                },
-                                trailingContent = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                            )
-                        }
-                    }
-                    if (page.totalPages > 1) {
-                        item {
-                            PaginationControls(
-                                page = page.currentPage,
-                                totalPages = page.totalPages,
-                                onLoadPage = viewModel::load
-                            )
-                        }
+                }
+            }
+            is AccountInboxPreviewState.Failed -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = inboxPreview.message,
+                        color = tokens.secondaryInk,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onRetry) {
+                        Text(
+                            text = "Try Again",
+                            color = palette.controlInk,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -1256,516 +884,486 @@ private fun HubSeriesPane(
 }
 
 @Composable
-private fun ActivityTabContent(
-    signedIn: Boolean,
-    kind: AccountActivityKind,
-    onKindChange: (AccountActivityKind) -> Unit,
-    listRepository: AccountListRepository,
-    workRepository: WorkRepository,
-    onLogin: () -> Unit,
-    onOpenWork: (AO3WorkSummary) -> Unit,
-    onOpenWorkComments: (Long, Long?) -> Unit,
-    username: String? = null,
-    inboxRepository: io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository? = null,
-    commentRepository: io.github.cidy02.kudos.network.ao3.comments.AO3CommentRepository? = null
+private fun AccountInboxPreviewRow(
+    item: AO3InboxItem,
+    palette: SubjectPalette,
+    onClick: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
-        AccountListKindPicker(
-            label = kind.label,
-            icon = when (kind) {
-                AccountActivityKind.History -> Icons.Outlined.History
-                AccountActivityKind.Inbox -> Icons.Outlined.Inbox
-            },
-            options = AccountActivityKind.entries.map { it.label to it },
-            onSelect = onKindChange
-        )
-
-        if (!signedIn) {
-            SignInRequiredCard(onLogin)
-            return
+    val tokens = LocalKudosTokens.current
+    val initial = item.commenterName.trim().firstOrNull()?.uppercase() ?: "?"
+    val targetTitle = item.workTitle.takeIf { it.isNotBlank() } ?: item.subjectTitle
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .background(palette.accent.copy(alpha = 0.16f), CircleShape)
+                .clearAndSetSemantics {},
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initial,
+                color = palette.controlInk,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
-
-        when (kind) {
-            AccountActivityKind.History -> {
-                HubWorksPane(
-                    listType = AccountListType.History,
-                    listRepository = listRepository,
-                    workRepository = workRepository,
-                    detailedMode = false, // History always compact in activity tab
-                    onLogin = onLogin,
-                    onOpenWork = onOpenWork,
-                    sectionTitle = "My AO3 History"
-                )
-            }
-            AccountActivityKind.Inbox -> {
-                if (inboxRepository != null && commentRepository != null) {
-                    AccountInboxPane(
-                        inboxRepository = inboxRepository,
-                        commentRepository = commentRepository,
-                        currentUsername = username,
-                        onOpenWorkComments = onOpenWorkComments,
-                        settingsRepository = listRepository.settingsRepository
-                    )
-                } else {
-                    EmptyStateCard(
-                        title = "Inbox not available yet",
-                        message = "AO3 inbox messages stay on the website for now."
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> AccountListKindPicker(
-    label: String,
-    icon: ImageVector,
-    options: List<Pair<String, T>>,
-    onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box(modifier = modifier.fillMaxWidth()) {
-        Card(
-            onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ),
-            shape = MaterialTheme.shapes.large
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(imageVector = icon, contentDescription = null, tint = Ao3Red)
+                if (item.isUnread) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(tokens.accent, CircleShape)
+                    )
+                }
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
+                    text = item.commenterName,
+                    color = tokens.primaryInk,
+                    fontSize = 13.sp,
+                    fontWeight = if (item.isUnread) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Icon(
-                    imageVector = Icons.Outlined.ExpandMore,
-                    contentDescription = "Choose list",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (targetTitle.isNotBlank()) {
+                    Text(
+                        text = "on $targetTitle",
+                        color = tokens.secondaryInk,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (item.postedAgo.isNotBlank()) {
+                    Text(
+                        text = item.postedAgo,
+                        color = tokens.tertiaryInk,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
             }
+            Text(
+                text = if (item.isUnavailable) "A comment here is unavailable" else item.excerpt,
+                color = if (item.isUnavailable) tokens.tertiaryInk else tokens.secondaryInk,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                fontStyle = if (item.isUnavailable) FontStyle.Italic else FontStyle.Normal,
+                maxLines = if (isAccessibilityFontScale()) 4 else 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (optionLabel, value) ->
-                DropdownMenuItem(
-                    text = { Text(optionLabel) },
-                    onClick = {
-                        expanded = false
-                        onSelect(value)
-                    }
+    }
+}
+
+/** iOS `accountAO3Section`: Start Writing (when Writing tab is hidden), Inbox, AO3 Preferences, My Dashboard, More on AO3, Open AO3. */
+@Composable
+internal fun AccountAO3Section(
+    unreadCount: Int?,
+    palette: SubjectPalette,
+    showStartWriting: Boolean = false,
+    onStartWriting: () -> Unit = {},
+    onOpenInbox: () -> Unit,
+    onOpenPreferences: () -> Unit,
+    onOpenDashboard: () -> Unit,
+    onOpenMoreOnAO3: () -> Unit,
+    onOpenAO3: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionRuleHeader(title = "AO3", gutter = 0.dp)
+        Column(Modifier.fillMaxWidth().subjectPanel()) {
+            if (showStartWriting) {
+                AccountPanelNavRow(
+                    title = "Start Writing",
+                    icon = Icons.Outlined.Edit,
+                    palette = palette,
+                    onClick = onStartWriting
                 )
+                SubjectRowSeparator()
             }
+            AccountPanelNavRow(
+                title = "Inbox",
+                icon = Icons.Outlined.Inbox,
+                palette = palette,
+                badgeCount = unreadCount,
+                onClick = onOpenInbox
+            )
+            SubjectRowSeparator()
+            AccountPanelNavRow(
+                title = "AO3 Preferences",
+                icon = Icons.Outlined.Tune,
+                palette = palette,
+                onClick = onOpenPreferences
+            )
+            SubjectRowSeparator()
+            AccountPanelNavRow(
+                title = "My Dashboard",
+                icon = Icons.Outlined.GridView,
+                palette = palette,
+                onClick = onOpenDashboard
+            )
+            SubjectRowSeparator()
+            AccountPanelNavRow(
+                title = "More on AO3",
+                icon = Icons.Outlined.Explore,
+                palette = palette,
+                onClick = onOpenMoreOnAO3
+            )
+            SubjectRowSeparator()
+            AccountPanelNavRow(
+                title = "Open AO3",
+                icon = Icons.Outlined.Public,
+                palette = palette,
+                onClick = onOpenAO3
+            )
+        }
+    }
+}
+
+/** iOS `accountKudosSection`: Settings, Backup & Sync, About. */
+@Composable
+internal fun AccountKudosSection(
+    palette: SubjectPalette,
+    onOpenSettings: () -> Unit,
+    onOpenBackup: () -> Unit,
+    onOpenAbout: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionRuleHeader(title = "Kudos", gutter = 0.dp)
+        Column(Modifier.fillMaxWidth().subjectPanel()) {
+            AccountPanelNavRow(
+                title = "Settings",
+                icon = Icons.Outlined.Settings,
+                palette = palette,
+                onClick = onOpenSettings
+            )
+            SubjectRowSeparator()
+            AccountPanelNavRow(
+                title = "Backup & Sync",
+                icon = Icons.Outlined.Sync,
+                palette = palette,
+                onClick = onOpenBackup
+            )
+            SubjectRowSeparator()
+            AccountPanelNavRow(
+                title = "About",
+                icon = Icons.Outlined.Info,
+                palette = palette,
+                onClick = onOpenAbout
+            )
+        }
+    }
+}
+
+/** iOS `accountLogOutSection`: destructive Log Out row with confirmation. */
+@Composable
+internal fun AccountLogOutSection(onLogoutClick: () -> Unit) {
+    val tokens = LocalKudosTokens.current
+    Column(Modifier.fillMaxWidth().subjectPanel()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onLogoutClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.Logout,
+                contentDescription = null,
+                tint = tokens.destructive,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "Log Out",
+                color = tokens.destructive,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
 
 @Composable
-private fun SignInRequiredCard(onLogin: () -> Unit) {
-    EmptyStateCard(
-        title = "AO3 session required",
-        message = "Log in to AO3 to browse this account list.",
-        primaryActionLabel = "Log In to AO3",
-        onPrimaryAction = onLogin
-    )
-}
-
-@Composable
-private fun HubWorksPane(
-    listType: AccountListType,
-    listRepository: AccountListRepository,
-    workRepository: WorkRepository,
-    onLogin: () -> Unit,
-    onOpenWork: (AO3WorkSummary) -> Unit,
-    sectionTitle: String,
-    fandomFilter: String? = null,
-    onFandomFilterChange: (String?) -> Unit = {},
-    showFandomChips: Boolean = false,
-    detailedMode: Boolean = false,
-    viewModel: AccountListViewModel = viewModel(
-        key = "hub-${listType.listKey}",
-        factory = AccountListViewModel.factory(listType, listRepository, workRepository)
-    )
+private fun AccountPanelNavRow(
+    title: String,
+    icon: ImageVector,
+    palette: SubjectPalette,
+    badgeCount: Int? = null,
+    testTag: String? = null,
+    onClick: () -> Unit
 ) {
-    val state by viewModel.uiState.collectAsState()
-
-    when (val current = state) {
-        AccountListUiState.Loading -> LoadingStateCard("Loading ${listType.title}")
-        AccountListUiState.AuthRequired -> SignInRequiredCard(onLogin)
-        is AccountListUiState.Failed -> ErrorStateCard(
-            title = "Could not load ${listType.title}",
-            message = current.message,
-            primaryActionLabel = "Retry",
-            onPrimaryAction = { viewModel.load(1) }
+    val tokens = LocalKudosTokens.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.controlInk,
+            modifier = Modifier.size(20.dp)
         )
-        is AccountListUiState.Loaded -> {
-            val allWorks = current.canonicalWorks
-            if (allWorks.isEmpty() && current.page.works.isEmpty()) {
-                EmptyStateCard(title = listType.emptyTitle, message = listType.emptyMessage)
-                return
-            }
-
-            val fandomCounts = remember(allWorks) {
-                allWorks
-                    .flatMap { it.remote.fandoms }
-                    .filter { it.isNotBlank() }
-                    .groupingBy { it }
-                    .eachCount()
-                    .entries
-                    .sortedByDescending { it.value }
-            }
-            val works = if (fandomFilter.isNullOrBlank()) {
-                allWorks
-            } else {
-                allWorks.filter { work -> work.remote.fandoms.any { it == fandomFilter } }
-            }
-
-            if (detailedMode) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = WorkCoverCardMetrics.width),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (showFandomChips && fandomCounts.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Fandom",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    item {
-                                        FilterChip(
-                                            selected = fandomFilter == null,
-                                            onClick = { onFandomFilterChange(null) },
-                                            label = { Text("All") }
-                                        )
-                                    }
-                                    items(fandomCounts, key = { it.key }) { entry ->
-                                        val label = if (entry.value > 1) {
-                                            "${entry.key} (${entry.value})"
-                                        } else {
-                                            entry.key
-                                        }
-                                        FilterChip(
-                                            selected = fandomFilter == entry.key,
-                                            onClick = { onFandomFilterChange(entry.key) },
-                                            label = {
-                                                Text(
-                                                    text = label,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        KudosSectionHeader(
-                            title = sectionTitle,
-                            subtitle = if (current.page.totalPages > 1) {
-                                "Page ${current.page.currentPage} of ${current.page.totalPages}"
-                            } else {
-                                null
-                            }
-                        )
-                    }
-
-                    if (works.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            EmptyStateCard(
-                                title = "No works in this fandom",
-                                message = "Try another fandom chip or clear the filter."
-                            )
-                        }
-                    } else {
-                        gridItems(works, key = { "${listType.listKey}-${it.id}" }) { work ->
-                            if (work.local != null) {
-                                LibraryCarouselCard(
-                                    display = LibraryDisplayItem(
-                                        item = LibraryWorkListItem(
-                                            work = work.local,
-                                            userTags = emptyList(), // Later: pair tags too
-                                            collections = emptyList()
-                                        )
-                                    ),
-                                    showProgress = true,
-                                    footerOverride = null,
-                                    actions = LibraryCardActions(
-                                        onOpenWork = { onOpenWork(work.remote) },
-                                        onOpenReader = { onOpenWork(work.remote) }, // Detail handles read
-                                        onToggleFavorite = { },
-                                        onToggleFinished = { },
-                                        onRemove = { },
-                                        onSetSaved = { _, _ -> },
-                                        onSelect = { },
-                                        onReveal = { },
-                                        onAddToQueue = { },
-                                        onAddToCollection = { },
-                                        onOpenComments = { }
-                                    )
-                                )
-                            } else {
-                                AccountRemoteWorkCover(work = work.remote, onOpen = { onOpenWork(work.remote) })
-                            }
-                        }
-                    }
-
-                    if (current.page.totalPages > 1) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            PaginationControls(
-                                page = current.page.currentPage,
-                                totalPages = current.page.totalPages,
-                                onLoadPage = viewModel::load
-                            )
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (showFandomChips && fandomCounts.isNotEmpty()) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Fandom",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    item {
-                                        FilterChip(
-                                            selected = fandomFilter == null,
-                                            onClick = { onFandomFilterChange(null) },
-                                            label = { Text("All") }
-                                        )
-                                    }
-                                    items(fandomCounts, key = { it.key }) { entry ->
-                                        FilterChip(
-                                            selected = fandomFilter == entry.key,
-                                            onClick = { onFandomFilterChange(entry.key) },
-                                            label = { Text(entry.key) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        KudosSectionHeader(title = sectionTitle)
-                    }
-                    items(works, key = { "${listType.listKey}-${it.id}" }) { work ->
-                        AO3WorkCard(
-                            work = work.remote,
-                            onOpenWork = onOpenWork,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (current.page.totalPages > 1) {
-                        item {
-                            PaginationControls(
-                                page = current.page.currentPage,
-                                totalPages = current.page.totalPages,
-                                onLoadPage = viewModel::load
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HubCollectionsPane(
-    listRepository: AccountListRepository,
-    onLogin: () -> Unit,
-    onOpenCollection: (AO3Collection) -> Unit,
-    onOpenFullIndex: () -> Unit,
-    viewModel: AO3CollectionsViewModel = viewModel(
-        key = "hub-collections",
-        factory = AO3CollectionsViewModel.factory(listRepository)
-    )
-) {
-    val state by viewModel.uiState.collectAsState()
-    when (val current = state) {
-        AO3CollectionsUiState.Loading -> LoadingStateCard("Loading collections")
-        AO3CollectionsUiState.AuthRequired -> SignInRequiredCard(onLogin)
-        is AO3CollectionsUiState.Failed -> ErrorStateCard(
-            title = "Couldn't load collections",
-            message = current.message,
-            primaryActionLabel = "Retry",
-            onPrimaryAction = viewModel::load
+        Text(
+            text = title,
+            color = tokens.primaryInk,
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            modifier = Modifier.weight(1f)
         )
-        is AO3CollectionsUiState.Loaded -> {
-            if (current.collections.isEmpty()) {
-                EmptyStateCard(
-                    title = "No collections yet",
-                    message = "Collections you create or maintain on AO3 show up here."
-                )
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)
-                ) {
-                    item {
-                        KudosSectionHeader(
-                            title = "Collections",
-                            trailing = {
-                                TextButton(onClick = onOpenFullIndex) {
-                                    Text("See all")
-                                }
-                            }
-                        )
-                    }
-                    items(current.collections, key = { it.name }) { collection ->
-                        Card(
-                            onClick = { onOpenCollection(collection) },
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            ListItem(
-                                headlineContent = { Text(collection.title) },
-                                supportingContent = if (collection.byline.isNotBlank()) {
-                                    {
-                                        Text(
-                                            text = collection.byline,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                leadingContent = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Collections,
-                                        contentDescription = null,
-                                        tint = Ao3Red
-                                    )
-                                },
-                                trailingContent = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                        contentDescription = null
-                                    )
-                                },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                            )
-                        }
-                    }
-                }
-            }
+        if (badgeCount != null && badgeCount > 0) {
+            Text(
+                text = badgeCount.compactCount(),
+                color = SubjectPalette.label(tokens.accent),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier
+                    .background(tokens.accent, CircleShape)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            )
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = tokens.tertiaryInk,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
+/** iOS `signedOutCard` (T-470): heading, description, Log In to AO3 button, invitation link, footnote. */
 @Composable
-private fun AccountRemoteWorkCover(
-    work: AO3WorkSummary,
-    onOpen: () -> Unit
-) {
-    WorkCoverCard(
-        workId = work.id,
-        title = work.title,
-        author = work.authorText,
-        fandom = work.fandoms.firstOrNull { it.isNotBlank() },
-        stats = coverCardStats(
-            rating = work.rating,
-            chapters = work.chapters,
-            isComplete = work.isComplete == true,
-            wordCount = work.wordCount?.takeIf { it > 0 },
-            kudos = work.kudos?.takeIf { it > 0 }
-        ),
-        onOpen = onOpen,
-        onOpenDetails = onOpen,
-        modifier = Modifier.fillMaxWidth(),
-        statusChips = listOfNotNull(
-            if (work.isRestricted) "Restricted" else null
-        ),
-        contentDescription = "Open ${work.title}, by ${work.authorText}"
-    )
-}
-
-// endregion
-
-// region Full-page list (existing destinations)
-
-@Composable
-fun AccountListScreen(
-    type: AccountListType,
-    repository: AccountListRepository,
-    workRepository: WorkRepository,
+internal fun AccountSignedOutCard(
+    authState: AO3AuthState,
     onLogin: () -> Unit,
-    onOpenWork: (AO3WorkSummary) -> Unit,
-    modifier: Modifier = Modifier,
-    viewModel: AccountListViewModel = viewModel(
-        key = type.listKey,
-        factory = AccountListViewModel.factory(type, repository, workRepository)
-    )
+    onOpenWeb: (String) -> Unit
 ) {
-    val state by viewModel.uiState.collectAsState()
-
+    val tokens = LocalKudosTokens.current
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .subjectPanel()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        when (val current = state) {
-            AccountListUiState.Loading -> LoadingStateCard("Loading ${type.title}")
-            AccountListUiState.AuthRequired -> EmptyStateCard(
-                title = "AO3 session required",
-                message = "Your AO3 session needs to be refreshed.",
-                primaryActionLabel = "Log In Again",
-                onPrimaryAction = onLogin
-            )
-            is AccountListUiState.Failed -> {
-                ErrorStateCard(
-                    title = "Could not load ${type.title}",
-                    message = current.message,
-                    primaryActionLabel = "Retry",
-                    onPrimaryAction = { viewModel.load(1) }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AO3AuthorAvatar(url = null, name = "AO3 account", size = 52.dp, isCircular = true)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "Bring your AO3 account along",
+                    color = tokens.primaryInk,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() }
                 )
             }
-            is AccountListUiState.Loaded -> {
-                if (current.canonicalWorks.isEmpty() && current.page.works.isEmpty()) {
-                    EmptyStateCard(
-                        title = type.emptyTitle,
-                        message = type.emptyMessage
+        }
+
+        Text(
+            text = "Your bookmarks, history, subscriptions, inbox and works appear here. Your library works without an account.",
+            color = tokens.secondaryInk,
+            fontSize = 13.sp,
+            lineHeight = 18.sp
+        )
+
+        Button(
+            onClick = onLogin,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = tokens.accent,
+                contentColor = SubjectPalette.label(tokens.accent)
+            ),
+            enabled = authState !is AO3AuthState.SigningIn,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Key,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (authState is AO3AuthState.SigningIn) "Logging In…" else "Log In to AO3",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        AO3InvitationRequestLink(
+            onOpenAO3 = { onOpenWeb(InviteRequestUrl) }
+        )
+
+        Text(
+            text = "Your sign-in stays on this device. Kudos never sees your password.",
+            color = tokens.tertiaryInk,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        )
+    }
+}
+
+@Composable
+private fun AccountRestoringHeader() {
+    val tokens = LocalKudosTokens.current
+    val alpha by rememberInfiniteTransition(label = "accountRestoring").animateFloat(
+        initialValue = 0.08f, targetValue = 0.18f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "skeletonAlpha"
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .testTag("Restoring account header")
+            .clearAndSetSemantics { contentDescription = "Restoring AO3 session" },
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(72.dp).background(tokens.primaryInk.copy(alpha = alpha), RoundedCornerShape(8.dp)))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Box(Modifier.fillMaxWidth(0.72f).height(20.dp).background(tokens.primaryInk.copy(alpha = alpha), RoundedCornerShape(4.dp)))
+            Box(Modifier.fillMaxWidth(0.53f).height(13.dp).background(tokens.primaryInk.copy(alpha = alpha), RoundedCornerShape(4.dp)))
+            Box(Modifier.fillMaxWidth(0.86f).height(13.dp).background(tokens.primaryInk.copy(alpha = alpha), RoundedCornerShape(4.dp)))
+        }
+    }
+}
+
+@Composable
+private fun AccountShortcutGridTile(
+    title: String,
+    icon: ImageVector,
+    count: String? = null,
+    onClick: () -> Unit
+) {
+    val tokens = LocalKudosTokens.current
+    val accessibility = isAccessibilityFontScale()
+    Card(
+        onClick = onClick,
+        colors = CardDefaults.cardColors(containerColor = LocalKudosTokens.current.glassFill(0.09)),
+        border = BorderStroke(0.5.dp, LocalKudosTokens.current.glassStroke(0.13)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                AccentIconSquare(icon = icon, contentDescription = null)
+                if (count != null) {
+                    Text(
+                        text = count,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium, lineHeight = 17.sp
+                        ),
+                        color = tokens.secondaryInk
                     )
-                } else {
-                    AccountListContent(
-                        type = type,
-                        page = current.page.currentPage,
-                        totalPages = current.page.totalPages,
-                        works = current.canonicalWorks,
-                        onLoadPage = viewModel::load,
-                        onOpenWork = onOpenWork
-                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, lineHeight = 17.sp),
+                color = tokens.primaryInk,
+                maxLines = if (accessibility) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun AccountScopeRow(
+    title: String,
+    icon: ImageVector,
+    subtitle: String? = null,
+    count: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        AccentIconSquare(icon = icon, contentDescription = null)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (count != null) {
+            Text(
+                text = count,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+fun AccountScopeGroup(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    var collapsed by rememberSaveable { mutableStateOf(false) }
+    Column(modifier = Modifier.padding(horizontal = 12.dp)) {
+        SectionRuleHeader(
+            title = title,
+            isCollapsed = collapsed,
+            onToggleCollapse = { collapsed = !collapsed }
+        )
+        AnimatedVisibility(visible = !collapsed) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = LocalKudosTokens.current.glassFill(0.09)),
+                border = BorderStroke(0.5.dp, LocalKudosTokens.current.glassStroke(0.13)),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column {
+                    content()
                 }
             }
         }
@@ -1773,117 +1371,82 @@ fun AccountListScreen(
 }
 
 @Composable
-private fun AccountListContent(
-    type: AccountListType,
-    page: Int,
-    totalPages: Int,
-    works: List<io.github.cidy02.kudos.works.CanonicalWork>,
-    onLoadPage: (Int) -> Unit,
-    onOpenWork: (AO3WorkSummary) -> Unit
+internal fun AccountHubShortcuts(
+    shortcuts: List<AccountShortcut>,
+    counts: Map<String, AO3AccountListCountsCache.Count>,
+    onEdit: () -> Unit,
+    onOpen: (AccountShortcut) -> Unit
 ) {
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            if (totalPages > 1) {
-                PaginationControls(page, totalPages, onLoadPage)
-            }
-        }
-        items(works, key = { "${type.listKey}-${it.id}" }) { work ->
-            if (work.local != null) {
-                LibraryCarouselCard(
-                    display = LibraryDisplayItem(
-                        item = LibraryWorkListItem(
-                            work = work.local,
-                            userTags = emptyList(), // Later: pair tags too
-                            collections = emptyList()
-                        )
-                    ),
-                    showProgress = true,
-                    footerOverride = null,
-                    actions = LibraryCardActions(
-                        onOpenWork = { onOpenWork(work.remote) },
-                        onOpenReader = { onOpenWork(work.remote) }, // Detail handles read
-                        onToggleFavorite = { },
-                        onToggleFinished = { },
-                        onRemove = { },
-                        onSetSaved = { _, _ -> },
-                        onSelect = { },
-                        onReveal = { },
-                        onAddToQueue = { },
-                        onAddToCollection = { },
-                        onOpenComments = { }
-                    )
-                )
-            } else {
-                EnrichingAO3WorkCard(work = work.remote, onOpenWork = onOpenWork)
-            }
-        }
-        item {
-            if (totalPages > 1) {
-                PaginationControls(page, totalPages, onLoadPage)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PaginationControls(page: Int, totalPages: Int, onLoadPage: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        OutlinedButton(
-            enabled = page > 1,
-            onClick = { onLoadPage(page - 1) },
-            modifier = Modifier.weight(1f)
-        ) {
-            Text("Previous")
-        }
-        Text(
-            text = "Page $page of $totalPages",
-            modifier = Modifier
-                .weight(1f)
-                .padding(top = 12.dp),
-            style = MaterialTheme.typography.labelLarge,
-            textAlign = TextAlign.Center
+    if (shortcuts.isEmpty()) return
+    Column(modifier = Modifier.padding(horizontal = 12.dp)) {
+        SectionRuleHeader(
+            title = "Shortcuts",
+            onSeeAll = onEdit
         )
-        OutlinedButton(
-            enabled = page < totalPages,
-            onClick = { onLoadPage(page + 1) },
-            modifier = Modifier.weight(1f)
-        ) {
-            Text("Next")
+        val columns = if (isAccessibilityFontScale()) 2 else 3
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            shortcuts.chunked(columns).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    row.forEach { item ->
+                        Box(modifier = Modifier.weight(1f)) {
+                            AccountShortcutGridTile(
+                                title = item.title,
+                                icon = item.icon,
+                                count = (if (item == AccountShortcut.Series) AO3AccountListCountsCache.SERIES
+                                    else item.listType?.listKey)?.let { counts[it]?.displayText },
+                                onClick = { onOpen(item) }
+                            )
+                        }
+                    }
+                    repeat(columns - row.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
         }
     }
 }
 
-// endregion
+internal data class AccountOverviewReadingRow(
+    val title: String,
+    val icon: ImageVector,
+    val countKey: String?,
+    val listType: AccountListType?
+)
 
-/**
- * An AO3 work card that fills itself in when the listing it came from was sparse.
- *
- * AO3's subscriptions page lists only title, id and author, so those cards would
- * otherwise show no tags, no stats and no summary. The fetch happens per card as it
- * appears rather than for the whole page up front: 20 works would be 20 politeness
- * slots before anything could render, and scrolling past a work you didn't care
- * about would still have cost one.
- *
- * A card that is already complete — every other list — does no work at all;
- * `enrich` returns null immediately and this stays exactly [AO3WorkCard].
- */
+internal fun accountOverviewReadingRows(): List<AccountOverviewReadingRow> = listOf(
+    AccountOverviewReadingRow(
+        "Bookmarks",
+        Icons.Outlined.BookmarkBorder,
+        AccountListType.Bookmarks.listKey,
+        AccountListType.Bookmarks
+    ),
+    AccountOverviewReadingRow(
+        "Collections",
+        Icons.Outlined.FilterNone,
+        AO3AccountListCountsCache.COLLECTIONS,
+        null
+    ),
+    AccountOverviewReadingRow(
+        "Subscriptions",
+        Icons.Outlined.NotificationsNone,
+        AccountListType.Subscriptions.listKey,
+        AccountListType.Subscriptions
+    )
+)
+
+internal const val SIGNED_OUT_ACCOUNT_LINE =
+    "When you sign in, this page shows your AO3 account and activity."
+
 @Composable
-private fun EnrichingAO3WorkCard(
-    work: AO3WorkSummary,
-    onOpenWork: (AO3WorkSummary) -> Unit
-) {
-    val context = LocalContext.current
-    val enricher = remember {
-        (context.applicationContext as? io.github.cidy02.kudos.KudosApplication)
-            ?.container?.sparseWorkEnricher
-    }
-    var enriched by remember(work.id) { mutableStateOf<AO3WorkSummary?>(null) }
-
-    // Keyed on the id so recycling this slot onto a different work restarts the
-    // effect instead of showing the previous work's metadata.
-    LaunchedEffect(work.id) {
-        enriched = enricher?.enrich(work)
-    }
-
-    AO3WorkCard(work = enriched ?: work, onOpenWork = onOpenWork)
+internal fun AccountDraftsRow(onOpen: () -> Unit) {
+    AccountScopeRow(
+        title = "Drafts",
+        subtitle = "Deleted by AO3 after 30 days",
+        icon = Icons.Outlined.Drafts,
+        onClick = onOpen
+    )
 }

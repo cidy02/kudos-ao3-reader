@@ -5,8 +5,29 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 class AO3WriteFormParser {
-    fun parseAuthenticityToken(html: String, formSelector: String? = null): String? {
+    /** Work flashes are layout evidence, never the writer's chapter/preview HTML. */
+    fun workWriteError(html: String): String? {
         val document = Jsoup.parse(html)
+        if (document.selectFirst("#main > #previewpane") != null) return null
+        return document.select("#main .flash.error, #main #error li")
+            .firstOrNull { element ->
+                element.parents().none { it.id() == "workskin" || it.id() == "previewpane" || it.hasClass("userstuff") } &&
+                    element.normalizedText().isNotEmpty()
+            }?.let { evidence ->
+                // Scope first, then use the shared AO3 validation-list reader (A4-3).
+                if (evidence.tagName() == "li") writeErrorMessage("<div id='error'><ul>${evidence.outerHtml()}</ul></div>")
+                else writeErrorMessage(evidence.outerHtml())
+            }
+    }
+
+    fun workWriteNotice(html: String): String? = Jsoup.parse(html)
+        .selectFirst("#main > .flash.notice")?.normalizedText()?.takeIf { it.isNotEmpty() }
+
+    fun parseAuthenticityToken(html: String, formSelector: String? = null, metaOnly: Boolean = false): String? {
+        val document = Jsoup.parse(html)
+        // iOS fetchCSRFPage uses the page's csrf-token meta, not another row's input.
+        if (metaOnly) return document.selectFirst("meta[name=csrf-token]")?.attr("content")?.trim()
+            ?.takeIf { it.isNotEmpty() }
         if (formSelector != null) {
             document.selectFirst(formSelector)?.authenticityToken()?.let { return it }
         }
@@ -21,6 +42,11 @@ class AO3WriteFormParser {
 
     fun parseDefaultPseudId(html: String, field: String = "comment[pseud_id]"): String? {
         val document = Jsoup.parse(html)
+        // iOS `parseDefaultPseudID`: a single-pseud account gets a hidden input, not a select, and
+        // it wins over one. Only the select was read, so such a comment went without its pseud,
+        // which AO3 refuses for a signed-in reader (A55).
+        document.selectFirst("input[name=\"$field\"]")?.attr("value")?.trim()
+            ?.takeIf { it.isNotEmpty() }?.let { return it }
         val select = document.selectFirst("select[name=\"$field\"]") ?: return null
         val selected = select.selectFirst("option[selected]")?.attr("value")?.trim()
         if (!selected.isNullOrEmpty()) return selected
@@ -87,9 +113,11 @@ class AO3WriteFormParser {
                 ?.attr("value")
                 ?.trim()
                 .orEmpty(),
-            isPrivate = form.selectFirst("input[name=\"bookmark[private]\"]")
+            // The checkbox itself: AO3 puts a hidden "0" of the same name before it, which is never
+            // checked, so a private bookmark read as public and an edit sent it back public (A55).
+            isPrivate = form.selectFirst("input[type=checkbox][name=\"bookmark[private]\"]")
                 ?.hasAttr("checked") == true,
-            isRecommendation = form.selectFirst("input[name=\"bookmark[rec]\"]")
+            isRecommendation = form.selectFirst("input[type=checkbox][name=\"bookmark[rec]\"]")
                 ?.hasAttr("checked") == true,
             pseudId = parseDefaultPseudId(html, "bookmark[pseud_id]")
         )
@@ -114,11 +142,94 @@ class AO3WriteFormParser {
         }
     }
 
+    /**
+     * iOS `AO3Client.commentWriteVerdict`: a refusal AO3 names; "done" only with AO3's own
+     * notice; any other page that came back fine (a maintenance page, an interstitial) is
+     * neither. Null is done; otherwise the reason to show. Comment and Inbox writes counted
+     * every such page as done, and the composer then threw the typed text away (audit A17-1).
+     */
+    fun commentWriteFailure(statusCode: Int, body: String, fallback: String): String? {
+        writeErrorMessage(body)?.let { return it }
+        if (statusCode !in 200..399) return fallback
+        return if (writeSuccessMessage(body) != null) null else io.github.cidy02.kudos.network.ao3.account.AO3CollectionFields.UNCONFIRMED
+    }
+
+    fun writeSuccessMessage(html: String): String? = Jsoup.parse(html)
+        .selectFirst(".flash.comment_notice, .flash.notice")?.normalizedText()?.takeIf { it.isNotBlank() }
+
+    /**
+     * iOS `AO3Client.writeErrorMessage`. `#error li` is AO3's validation list
+     * (`error_messages_for`: a `div#error.error` holding an `h4` and a `ul`), which nothing else
+     * here matches: a form AO3 re-rendered with its reasons read as "no error", and a refused
+     * bookmark said "Bookmarked." (audit A4-3).
+     */
     fun writeErrorMessage(html: String): String? {
         val document = Jsoup.parse(html)
-        return document.selectFirst(".errorlist li, .error p, .flash.error")
+        return document.selectFirst("#error li, .errorlist li, .error p, .flash.error, .flash.comment_error, .flash.caution")
             ?.normalizedText()
             ?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * iOS `parseAuthorModerationForm`: the form on AO3's confirm page for a mute or a block. Null
+     * when the page carries no such form or no token. AO3's refusal (a flash) is the caller's to
+     * report first, with [writeErrorMessage].
+     */
+    fun parseAuthorModerationForm(
+        html: String,
+        referer: String,
+        webKind: io.github.cidy02.kudos.network.ao3.author.AO3AuthorWebAction.Kind,
+        targetUsername: String
+    ): io.github.cidy02.kudos.network.ao3.author.AO3AuthorModerationForm? {
+        val document = Jsoup.parse(html)
+        val csrf = document.selectFirst("meta[name=csrf-token]")?.attr("content")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: document.selectFirst("input[name=authenticity_token]")?.attr("value")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val pageTitle = document.selectFirst("h2.heading, h2")?.normalizedText().orEmpty()
+        for (form in document.select("form")) {
+            val action = AO3WriteUrls.absoluteUrl(form.attr("action")) ?: continue
+            val fields = form.select("input[name]").mapNotNull { input ->
+                input.attr("name").takeIf { it.isNotEmpty() }?.let { it to input.attr("value") }
+            }
+            val path = action.substringBefore('?').lowercase()
+            val isModeration = "/blocked/" in path || "/muted/" in path ||
+                fields.any { it.first == "blocked_id" || it.first == "muted_id" }
+            if (!isModeration) continue
+            val submit = form.selectFirst("input[type=submit], button[type=submit]")
+            val submitLabel = submit?.attr("value")?.trim()?.takeIf { it.isNotEmpty() } ?: submit?.normalizedText().orEmpty()
+            val cancelLabel = form.selectFirst("p.actions a, .actions a")?.normalizedText().orEmpty()
+            val isUndo = fields.any { it.first == "_method" && it.second.equals("delete", ignoreCase = true) } ||
+                submitLabel.contains("unblock", ignoreCase = true) || submitLabel.contains("unmute", ignoreCase = true)
+            val kind = io.github.cidy02.kudos.network.ao3.author.AO3AuthorModerationKind.of(webKind, isUndo) ?: continue
+            val notice = form.selectFirst("div.caution.notice, div.notice.caution, div.caution, div.notice")
+            return io.github.cidy02.kudos.network.ao3.author.AO3AuthorModerationForm(
+                kind = kind,
+                targetUsername = targetUsername,
+                title = pageTitle.ifEmpty { "${kind.word.replaceFirstChar(Char::uppercase)} $targetUsername" },
+                message = plainNotice(notice),
+                submitLabel = submitLabel.ifEmpty { "Confirm" },
+                cancelLabel = cancelLabel.ifEmpty { "Cancel" },
+                actionUrl = action,
+                fields = fields,
+                csrfToken = csrf,
+                referer = referer
+            )
+        }
+        return null
+    }
+
+    /** iOS `plainAlertMessage`: AO3's notice as a dialog can show it, its lists kept as lists. */
+    private fun plainNotice(notice: Element?): String {
+        notice ?: return ""
+        val parts = notice.children().mapNotNull { child ->
+            when (child.tagName().lowercase()) {
+                "ul", "ol" -> child.select("li").map { it.normalizedText() }.filter { it.isNotEmpty() }
+                    .takeIf { it.isNotEmpty() }?.joinToString("\n") { "\u2022 $it" }
+                "p", "div" -> child.normalizedText().takeIf { it.isNotEmpty() }
+                else -> null
+            }
+        }
+        return if (parts.isEmpty()) notice.normalizedText() else parts.joinToString("\n\n")
     }
 
     fun alreadyKudosed(html: String): Boolean {

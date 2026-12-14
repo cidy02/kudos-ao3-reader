@@ -56,7 +56,7 @@ class LibraryRepositoryFinishedFilterTest {
 
 class LibraryRepositoryDownloadedFilterTest {
     @Test
-    fun downloadedFilterUsesHasEpub() {
+    fun downloadedFilterUsesKeptCopySemantics() {
         val downloaded = LibraryQuery.apply(
             sampleItems(),
             filters = LibraryFilterState(download = LibraryDownloadFilter.Downloaded)
@@ -68,6 +68,31 @@ class LibraryRepositoryDownloadedFilterTest {
 
         assertEquals(listOf("alpha", "gamma", "delta"), downloaded.ids())
         assertEquals(listOf("beta"), notDownloaded.ids())
+    }
+
+    @Test
+    fun readingCopyIsNotDownloaded() {
+        val readingCopy = LibraryDisplayItem(
+            LibraryWorkListItem(
+                SavedWork(
+                    id = "reading-copy",
+                    title = "Reading Copy",
+                    author = "Author",
+                    sourceUrl = "https://archiveofourown.org/works/123",
+                    isSaved = false,
+                    hasEpub = true,
+                    hasAo3WorkId = true
+                )
+            )
+        )
+
+        assertTrue(LibraryQuery.downloaded(listOf(readingCopy)).isEmpty())
+        assertTrue(
+            LibraryQuery.apply(
+                listOf(readingCopy),
+                filters = LibraryFilterState(download = LibraryDownloadFilter.NotDownloaded)
+            ).isNotEmpty()
+        )
     }
 }
 
@@ -121,12 +146,46 @@ class LibraryRepositorySortByDateAddedTest {
     }
 }
 
-class LibraryRepositorySortByLastReadTest {
+class LibraryRepositorySortByDateDownloadedTest {
     @Test
-    fun lastReadSortsNullDatesLast() {
-        val result = LibraryQuery.apply(sampleItems(), sort = LibrarySort.LastRead)
+    fun dateDownloadedFallsBackToDateAddedAndSortsNewestFirst() {
+        val items = sampleItems().map { item ->
+            if (item.item.work.id == "gamma") {
+                item.copy(item = item.item.copy(work = item.item.work.copy(downloadedAt = baseTime.plusSeconds(1_000))))
+            } else {
+                item
+            }
+        }
 
-        assertEquals(listOf("alpha", "gamma", "delta", "beta"), result.ids())
+        assertEquals(
+            listOf("gamma", "alpha", "beta", "delta"),
+            LibraryQuery.apply(items, sort = LibrarySort.DateDownloaded).ids()
+        )
+    }
+}
+
+class LibrarySortOptionsMatchIosTest {
+    @Test
+    fun sortOptionsAreIosLibrarySort() {
+        // iOS LibraryFilters.swift LibrarySort, in the same order on both apps.
+        assertEquals(
+            listOf(
+                "Default", "Date Added", "Date Downloaded", "Last Read", "Title", "Author",
+                "Word Count", "Kudos"
+            ),
+            LibrarySort.entries.map { it.label }
+        )
+    }
+
+    @Test
+    fun lastReadSortsNullDatesLastAndKudosSortsHighestFirst() {
+        assertEquals(
+            listOf("alpha", "gamma", "delta", "beta"),
+            LibraryQuery.apply(sampleItems(), sort = LibrarySort.LastRead).ids()
+        )
+        val byKudos = LibraryQuery.apply(sampleItems(), sort = LibrarySort.Kudos)
+        val kudos = byKudos.map { it.item.work.kudos }
+        assertEquals(kudos.sortedDescending(), kudos)
     }
 }
 
@@ -168,6 +227,20 @@ class ReadingHistoryQueryTest {
         val result = LibraryQuery.readingHistory(sampleItems())
 
         assertEquals(listOf("alpha", "gamma", "delta"), result.ids())
+    }
+
+    @Test
+    fun readingHistoryOmitsWorksTheReaderRemoved() {
+        val items = sampleItems().map { display ->
+            if (display.item.work.id != "alpha") display
+            else display.copy(
+                item = display.item.copy(
+                    work = display.item.work.copy(hiddenFromHistoryAt = baseTime)
+                )
+            )
+        }
+
+        assertEquals(listOf("gamma", "delta"), LibraryQuery.readingHistory(items).ids())
     }
 }
 
@@ -399,7 +472,7 @@ private fun sampleItems(): List<LibraryDisplayItem> {
                 isFavorite = true,
                 hasEpub = true,
                 isComplete = true,
-                rating = "Teen",
+                rating = "Teen And Up Audiences",
                 wordCount = 40_000,
                 kudos = 20,
                 lastReadOffset = 60,
@@ -418,7 +491,7 @@ private fun sampleItems(): List<LibraryDisplayItem> {
                 summary = "Mystery summary",
                 dateAddedOffset = 200,
                 hasEpub = false,
-                rating = "General",
+                rating = "General Audiences",
                 wordCount = 10_000,
                 kudos = 4,
                 fandoms = listOf("Fandom Two")
@@ -449,7 +522,7 @@ private fun sampleItems(): List<LibraryDisplayItem> {
                 author = "D Writer",
                 dateAddedOffset = 0,
                 hasEpub = true,
-                rating = "Teen",
+                rating = "Teen And Up Audiences",
                 wordCount = 25_000,
                 kudos = 7,
                 lastReadOffset = 10,
@@ -520,12 +593,16 @@ class QueueOnlyWorkSemanticsTest {
         val queueOnly = SavedWork(
             title = "Queue Only",
             author = "Author",
+            sourceUrl = "https://archiveofourown.org/works/123",
             isQueuedForLater = true,
             isSaved = false,
-            isFavorite = false
+            isFavorite = false,
+            isKeptOffline = true,
+            hasAo3WorkId = true
         )
         assertTrue(queueOnly.isQueueOnlyWork)
-        assertTrue("queued works are protected from EPUB cleanup too", queueOnly.isProtected)
+        assertTrue("a keep-offline queue protects its works", queueOnly.isProtected)
+        assertFalse(queueOnly.copy(isKeptOffline = false).isProtected)
 
         val savedAndQueued = queueOnly.copy(isSaved = true)
         assertFalse(savedAndQueued.isQueueOnlyWork)
@@ -565,5 +642,10 @@ class QueueOnlyWorkSemanticsTest {
 
         assertEquals(1, state.totalSaved)
         assertEquals(listOf("saved-1"), state.items.map { it.item.work.id })
+        // iOS CollectionCard / HomeCollectionShelves count a collection's queue-only works.
+        assertEquals(
+            setOf("saved-1", "queue-1"),
+            state.collectionMembers.map { it.item.work.id }.toSet()
+        )
     }
 }

@@ -2,6 +2,9 @@ package io.github.cidy02.kudos.app
 
 import android.content.Context
 import androidx.room.Room
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import io.github.cidy02.kudos.BuildConfig
 import io.github.cidy02.kudos.account.AO3AccountListCountsCache
 import io.github.cidy02.kudos.account.AccountListRepository
@@ -41,6 +44,7 @@ import io.github.cidy02.kudos.network.ao3.search.AO3SearchRepository
 import io.github.cidy02.kudos.network.ao3.search.AO3TagAutocompleteRepository
 import io.github.cidy02.kudos.network.github.GitHubReleaseClient
 import io.github.cidy02.kudos.reader.ReaderRepository
+import io.github.cidy02.kudos.reader.ReadingLogService
 import io.github.cidy02.kudos.search.SavedSearchRepository
 import io.github.cidy02.kudos.update.AppUpdateInstaller
 import io.github.cidy02.kudos.update.AppUpdateNotifier
@@ -51,7 +55,10 @@ import io.github.cidy02.kudos.works.DownloadQueue
 import io.github.cidy02.kudos.works.WorkImporter
 import io.github.cidy02.kudos.works.WorkRepository
 
-class KudosAppContainer(context: Context) {
+class KudosAppContainer(
+    context: Context,
+    appScope: CoroutineScope? = null
+) {
     private val appContext = context.applicationContext
 
     val database: KudosDatabase by lazy {
@@ -68,13 +75,26 @@ class KudosAppContainer(context: Context) {
                 KudosDatabaseMigrations.MIGRATION_5_6,
                 KudosDatabaseMigrations.MIGRATION_6_7,
                 KudosDatabaseMigrations.MIGRATION_7_8,
-                KudosDatabaseMigrations.MIGRATION_8_9
+                KudosDatabaseMigrations.MIGRATION_8_9,
+                KudosDatabaseMigrations.MIGRATION_9_10,
+                KudosDatabaseMigrations.MIGRATION_10_11,
+                KudosDatabaseMigrations.MIGRATION_11_12,
+                KudosDatabaseMigrations.MIGRATION_12_13,
+                KudosDatabaseMigrations.MIGRATION_13_14,
+                KudosDatabaseMigrations.MIGRATION_14_15,
+                KudosDatabaseMigrations.MIGRATION_15_16
             )
             .build()
     }
 
     val workFileStore: WorkFileStore by lazy {
-        WorkFileStore(appContext.filesDir.toPath())
+        WorkFileStore(appContext.filesDir.toPath(), persistenceGate)
+    }
+
+    val localDataFootprintScanner by lazy {
+        io.github.cidy02.kudos.settings.LocalDataFootprintScanner(
+            database, workRepository, appContext.filesDir.toPath(), appContext.cacheDir.toPath()
+        )
     }
 
     val fontFileStore: FontFileStore by lazy {
@@ -86,13 +106,19 @@ class KudosAppContainer(context: Context) {
     }
 
     /** One shared instance app-wide — see PrivacyGate's doc comment for why. */
-    val privacyGate: PrivacyGate by lazy { PrivacyGate() }
+    val privacyGate: PrivacyGate by lazy {
+        PrivacyGate().also { gate ->
+            // iOS PrivacyGate.noteSignedInAccount: another account starts with nothing revealed.
+            appScope?.launch { authorRepository.sessionChanges.drop(1).collect { gate.clearReveals() } }
+        }
+    }
 
     val customFontRepository: CustomFontRepository by lazy {
         CustomFontRepository(
             customFontDao = database.customFontDao(),
             fontFileStore = fontFileStore,
-            settingsRepository = settingsRepository
+            settingsRepository = settingsRepository,
+            cacheDirectory = appContext.cacheDir
         )
     }
 
@@ -104,7 +130,22 @@ class KudosAppContainer(context: Context) {
         AO3AuthRepository(
             sessionStore = EncryptedFileAO3SessionStore(appContext),
             cookieStore = AndroidAO3CookieStore(),
-            sessionValidator = LiveAO3SessionValidator(client = ao3Client)
+            sessionValidator = LiveAO3SessionValidator(client = ao3Client),
+            commentDraftStore = commentDraftStore
+        )
+    }
+    val collectionDetailRepository: io.github.cidy02.kudos.account.AO3CollectionDetailRepository by lazy {
+        io.github.cidy02.kudos.account.AO3CollectionDetailRepository(
+            ao3Client = ao3Client,
+            authRepository = authRepository
+        )
+    }
+
+    val writingDraftsRepository: io.github.cidy02.kudos.account.WritingDraftsRepository by lazy {
+        io.github.cidy02.kudos.account.WritingDraftsRepository(
+            authenticatedClient,
+            authRepository,
+            countsCache = accountListCountsCache
         )
     }
 
@@ -136,6 +177,20 @@ class KudosAppContainer(context: Context) {
         )
     }
 
+    /** Favorites › Authors: each author's newest work, asked for only while that list is open. */
+    val authorNewestWorkStore: io.github.cidy02.kudos.library.AuthorNewestWorkStore by lazy {
+        io.github.cidy02.kudos.library.AuthorNewestWorkStore(
+            sessionScope = { "${authenticatedClient.username().orEmpty()}|${authenticatedClient.sessionGeneration()}" },
+            sessionChanges = authorRepository.sessionChanges
+        ) { username ->
+            authorRepository.loadWorks(
+                io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute(username),
+                sort = io.github.cidy02.kudos.network.ao3.author.AO3AuthorWorksSort(
+                    io.github.cidy02.kudos.network.ao3.author.AO3AuthorWorksSortColumn.DatePosted)
+            )
+        }
+    }
+
     val preferencesRepository: AO3PreferencesRepository by lazy {
         AO3PreferencesRepository(client = authenticatedClient)
     }
@@ -146,6 +201,33 @@ class KudosAppContainer(context: Context) {
 
     val accountListCountsCache: AO3AccountListCountsCache by lazy {
         AO3AccountListCountsCache()
+    }
+
+    val writingTabStateStore: WritingTabStateStore by lazy {
+        SharedPreferencesWritingTabStateStore(
+            appContext.getSharedPreferences("ao3_writing_tab_state", Context.MODE_PRIVATE)
+        )
+    }
+
+    val writingTextRecovery: io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery by lazy {
+        io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery.inFilesDir(
+            appContext.filesDir.toPath()
+        ) { username ->
+            WritingTabEvents.notifyDraftSaved(username)
+        }
+    }
+
+    val writingTabController: WritingTabController by lazy {
+        WritingTabController(
+            writingStateStore = writingTabStateStore,
+            recoveryStore = writingTextRecovery,
+            countsCache = accountListCountsCache,
+            cachedHeaderForUser = { username ->
+                authorRepository.cachedDashboard(
+                    io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute(username)
+                )
+            }
+        )
     }
 
     val commentRepository: AO3CommentRepository by lazy {
@@ -162,7 +244,7 @@ class KudosAppContainer(context: Context) {
     }
 
     val inboxRepository: AO3InboxRepository by lazy {
-        AO3InboxRepository(authenticatedClient)
+        AO3InboxRepository(authenticatedClient, sessionScope = appScope)
     }
 
     val tagAutocompleteRepository: io.github.cidy02.kudos.network.ao3.search.AO3TagAutocompleteRepository by lazy {
@@ -170,7 +252,7 @@ class KudosAppContainer(context: Context) {
     }
 
     val searchRepository: AO3SearchRepository by lazy {
-        AO3SearchRepository(ao3Client)
+        AO3SearchRepository(ao3Client, authenticatedClient)
     }
 
     val workRepository: WorkRepository by lazy {
@@ -178,7 +260,7 @@ class KudosAppContainer(context: Context) {
     }
 
     val metadataRepository: AO3WorkMetadataRepository by lazy {
-        AO3WorkMetadataRepository(ao3Client)
+        AO3WorkMetadataRepository(ao3Client, authRepository = authRepository)
     }
 
     /** Fills in subscription cards, which AO3's own listing leaves bare. */
@@ -192,7 +274,7 @@ class KudosAppContainer(context: Context) {
     }
 
     val tagsRepository: io.github.cidy02.kudos.network.ao3.work.WorkTagsRepository by lazy {
-        io.github.cidy02.kudos.network.ao3.work.WorkTagsRepository(ao3Client)
+        io.github.cidy02.kudos.network.ao3.work.WorkTagsRepository(ao3Client, authRepository = authRepository)
     }
 
     val epubDownloader: AO3EpubDownloader by lazy {
@@ -204,12 +286,16 @@ class KudosAppContainer(context: Context) {
             workRepository = workRepository,
             metadataRepository = metadataRepository,
             downloader = epubDownloader,
-            fileStore = workFileStore
+            fileStore = workFileStore,
+            cacheDir = appContext.cacheDir,
+            originalPreservationMessage = {
+                appContext.getString(io.github.cidy02.kudos.R.string.original_import_preservation_failed)
+            }
         )
     }
 
     val seriesRepository: AO3SeriesRepository by lazy {
-        AO3SeriesRepository(client = ao3Client)
+        AO3SeriesRepository(client = ao3Client, authenticatedClient = authenticatedClient)
     }
 
     val downloadQueue: DownloadQueue by lazy {
@@ -221,11 +307,15 @@ class KudosAppContainer(context: Context) {
     }
 
     val libraryRepository: LibraryRepository by lazy {
-        LibraryRepository(workRepository, settingsRepository.settings)
+        LibraryRepository(workRepository, settingsRepository.settings, appScope)
     }
 
     val readingQueueRepository: ReadingQueueRepository by lazy {
-        ReadingQueueRepository(database)
+        ReadingQueueRepository(
+            database,
+            epubOnDisk = { workFileStore.workEpubExists(it) },
+            enqueueDownloads = { items -> downloadQueue.enqueue(items) }
+        )
     }
 
     val readerRepository: ReaderRepository by lazy {
@@ -234,6 +324,14 @@ class KudosAppContainer(context: Context) {
             fileStore = workFileStore,
             settingsProvider = { settingsRepository.snapshot() },
             customFontRepository = customFontRepository
+        )
+    }
+
+    val readingLogService: ReadingLogService by lazy {
+        val prefs = appContext.getSharedPreferences("reading-log", Context.MODE_PRIVATE)
+        ReadingLogService(
+            dao = database.readingLogDao(),
+            deviceIdProvider = { ReadingLogService.deviceId(prefs) }
         )
     }
 
@@ -250,7 +348,7 @@ class KudosAppContainer(context: Context) {
 
     val chapterIndexRepository:
         io.github.cidy02.kudos.network.ao3.chapters.AO3ChapterIndexRepository by lazy {
-        io.github.cidy02.kudos.network.ao3.chapters.AO3ChapterIndexRepository(ao3Client)
+        io.github.cidy02.kudos.network.ao3.chapters.AO3ChapterIndexRepository(ao3Client, authenticatedClient)
     }
 
     val persistenceGate: io.github.cidy02.kudos.backup.PersistenceGate by lazy {
@@ -258,7 +356,7 @@ class KudosAppContainer(context: Context) {
     }
 
     val browseRepository: AO3BrowseRepository by lazy {
-        AO3BrowseRepository(client = ao3Client, cache = fandomCatalogCache)
+        AO3BrowseRepository(client = ao3Client, authenticatedClient = authenticatedClient, cache = fandomCatalogCache)
     }
 
     val backupRepository: BackupRepository by lazy {
@@ -267,7 +365,8 @@ class KudosAppContainer(context: Context) {
             workFileStore = workFileStore,
             fontFileStore = fontFileStore,
             settingsRepository = settingsRepository,
-            persistenceGate = persistenceGate
+            persistenceGate = persistenceGate,
+            cacheDirectory = appContext.cacheDir
         )
     }
 

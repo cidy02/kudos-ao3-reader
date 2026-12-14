@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.backup
 
 import io.github.cidy02.kudos.core.model.Bookmark
+import io.github.cidy02.kudos.core.model.CoverArtResolution
 import io.github.cidy02.kudos.core.model.CustomFont
 import io.github.cidy02.kudos.core.model.ReadingAnnotation
 import io.github.cidy02.kudos.core.model.ReadingQueue
@@ -13,11 +14,21 @@ import io.github.cidy02.kudos.core.model.SyncTombstoneRecordType
 import io.github.cidy02.kudos.core.model.WorkCollection
 import io.github.cidy02.kudos.core.model.canonicalizeCollectionMembershipRecordId
 import io.github.cidy02.kudos.core.model.collectionMembershipRecordId
+import io.github.cidy02.kudos.core.model.readiumProgress
+import io.github.cidy02.kudos.core.model.totalProgressionIn
+import io.github.cidy02.kudos.data.local.entity.FandomReadWatermarkEntity
+import io.github.cidy02.kudos.data.local.entity.ReadingFavoriteEntity
+import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
+import io.github.cidy02.kudos.reader.ReaderProgressGate
+import io.github.cidy02.kudos.works.EpubImportMetadata
 import io.github.cidy02.kudos.works.WorkIdentityIndex
 import io.github.cidy02.kudos.works.WorkRepository
 import io.github.cidy02.kudos.works.WorkTags
+import java.io.File
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
+import kotlin.math.abs
 
 /**
  * Restore semantics aligned with Apple `KudosBackup` + `SyncMerge`:
@@ -35,15 +46,27 @@ object BackupMergeService {
         backup: KudosBackupPackage,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
         now: Instant = Instant.now(),
-        trustedPublicKeys: Set<String> = emptySet()
+        trustedPublicKeys: Set<String> = emptySet(),
+        /**
+         * False for every batch of a sync but its last. The batches are one restore: iOS
+         * selects every asset, restores once, and marks queued works preserved at the end.
+         * Marked after an earlier batch, a queued work's old EPUB was protected from the
+         * corrected one a later batch carried.
+         */
+        normalizeQueuePreservation: Boolean = true,
+        /** Apply-only identity decisions from capture; does not rewrite archive record IDs. */
+        workIdRemapForApply: Map<String, String> = emptyMap(),
+        /** Where an incoming EPUB is staged while its package is checked. Null keeps the process temp dir. */
+        cacheDirectory: File? = null
     ): BackupMergeResult {
-        val manifest = BackupValidator.validateManifest(backup.manifest)
+        val manifest = BackupValidator.validateManifest(backup.manifest, now)
         val exportedAt = parseOptionalInstant(manifest.exportedAt)
         val epubFilesById = backup.epubFilesByWorkId.normalizedWorkFileMap()
         val currentEpubIds = current.epubWorkIds.map(BackupPaths::normalizeIdForComparison).toSet()
 
         var summary = BackupRestoreSummary()
         val epubFilesToWrite = linkedMapOf<String, ByteArray>()
+        val epubIncomingModifiedAt = linkedMapOf<String, Instant?>()
 
         // Phase 1: unsigned incoming still drop. Phase 2: verify + already-trusted
         // signer → adopt into the local store and this batch's TombstoneIndex.
@@ -59,6 +82,10 @@ object BackupMergeService {
         // SettingsRepository.recordUnknownSignerTombstoneIds after the merge.
         val unknownSignerIds = linkedSetOf<String>()
         manifest.tombstones.forEach { archived ->
+            // A kind this build does not apply (iOS followedTag/tagAlias/queueSource, or a newer app's kind) is
+            // skipped like iOS does; a blank kind still fails the import (owner decision 18 A, 2026-11-25).
+            val kind = archived.recordTypeRaw.trim()
+            if (kind.isNotEmpty() && kind !in io.github.cidy02.kudos.core.model.SyncTombstoneRecordType.KNOWN) return@forEach
             // Only createdAt is inside the signed payload. lastModifiedAt
             // decides suppression, so never let an unsigned wire field set it.
             // Then min(createdAt, exportedAt) so a pinned tombstone still
@@ -80,7 +107,25 @@ object BackupMergeService {
             val incomingKey = BackupPaths.normalizeIdForComparison(incoming.id)
             // `id` is not in the signed payload — a trusted signature must never
             // overwrite a local tombstone row (spec §2: local deletes still suppress).
-            if (tombstonesById.containsKey(incomingKey)) return@forEach
+            //
+            // One exception, iOS `NewestTombstoneWinsTests`: the same record, deleted
+            // again later. `lastModifiedAt` is the suppression key, so keeping the
+            // earlier row keeps the narrower window, and a snapshot dated between
+            // the two deletions walks through it and brings the record back. It
+            // only ever widens what the row already suppresses.
+            val held = tombstonesById[incomingKey]
+            if (held != null) {
+                val sameRecordDeletedLater = held.recordTypeRaw == incoming.recordTypeRaw &&
+                    BackupPaths.normalizeIdForComparison(held.recordID) ==
+                    BackupPaths.normalizeIdForComparison(incoming.recordID) &&
+                    // iOS `KudosBackupService.restore` replaces the signed identity too.
+                    // Keep all suppressors here: matching an unsigned row id alone cannot
+                    // justify removing a local deletion's AO3/URL identity (see Brief 5c F6).
+                    held.ao3WorkID == incoming.ao3WorkID &&
+                    held.sourceURL.trim().equals(incoming.sourceURL.trim(), ignoreCase = true) &&
+                    incoming.lastModifiedAt.isAfter(held.lastModifiedAt)
+                if (!sameRecordDeletedLater) return@forEach
+            }
             tombstonesById[incomingKey] = incoming
             adoptedIncoming += incoming
         }
@@ -95,6 +140,9 @@ object BackupMergeService {
             exportedAt = exportedAt,
             now = now
         )
+        // Provenance before any Replace omission mints a deletion. Captured and
+        // adopted records must never be cancelled by an apply-time keep decision.
+        val tombstoneIdsBeforeOmissions = tombstonesById.keys.toSet()
 
         val worksById = current.works
             .associateByTo(linkedMapOf()) { BackupPaths.normalizeIdForComparison(it.id) }
@@ -108,7 +156,7 @@ object BackupMergeService {
 
         manifest.works.forEach { archived ->
             val archivedId = BackupPaths.canonicalUuid(archived.id, "work.id")
-            val existing = identity.existingWork(
+            val existing = workIdRemapForApply[archivedId]?.let { worksById[it] } ?: identity.existingWork(
                 ao3WorkId = archived.ao3WorkID?.toLong(),
                 sourceUrl = archived.sourceURL,
                 recordId = archivedId
@@ -119,11 +167,9 @@ object BackupMergeService {
                 summary = summary.copy(worksSuppressed = summary.worksSuppressed + 1)
                 return@forEach
             }
+            // iOS `summary.works` is every archived work that was not suppressed.
+            summary = summary.copy(worksRestored = summary.worksRestored + 1)
             workIdRemap[archivedId] = targetId
-
-            val incomingEpub = epubFilesById[archivedId] ?: epubFilesById[targetId]
-            val existingHasEpub = targetId in currentEpubIds || existing?.hasEpub == true
-            val restoredHasEpub = incomingEpub != null || existingHasEpub
 
             val incomingModifiedAt = resolveIncomingLastModifiedAt(
                 lastModifiedAt = archived.lastModifiedAt,
@@ -131,58 +177,91 @@ object BackupMergeService {
                 exportedAt = exportedAt,
                 now = now
             )
-            val restoredBase = archived.toSavedWork(hasEpub = restoredHasEpub, exportedAt = exportedAt)
+
+            // Whether the archive's EPUB may be written over this work's (iOS
+            // `KudosBackupService.restore`, around `mayReplaceEPUB`).
+            //
+            // The file on disk decides, not the `hasEpub` flag: a flag with no file
+            // has nothing to protect, and "a work with no local file can always be
+            // filled in" (iOS marks such a work `.missingFile` at launch).
+            val existingHasFile = targetId in currentEpubIds
+            val mayReplace = mayRestoreEpub(existing, existingHasFile, mode, incomingModifiedAt)
+            // Check only what would be written, and never let bytes that are not a
+            // readable EPUB replace a file or claim one. iOS stages and inspects the
+            // asset the same way and skips an invalid one, leaving the existing
+            // file, `hasEPUB` and preservation as they were.
+            val packagedEpub = epubFilesById[archivedId] ?: epubFilesById[targetId]
+            val incomingEpub = packagedEpub
+                ?.takeIf { mayReplace && EpubImportMetadata.isReadablePackage(it, cacheDirectory) }
+            // iOS counts a promised EPUB only when nothing usable arrived and
+            // this device has no file. Bytes that are present but unreadable are
+            // refused above and are not this absence.
+            if (packagedEpub == null && archived.hasEPUB && !existingHasFile) {
+                summary = summary.copy(
+                    worksMissingPromisedEPUB = summary.worksMissingPromisedEPUB + 1
+                )
+            }
+            val existingHasEpub = existingHasFile || existing?.hasEpub == true
+            val restoredHasEpub = incomingEpub != null || existingHasEpub
+
+            val restoredBase = archived.toSavedWork(
+                hasEpub = restoredHasEpub,
+                exportedAt = exportedAt,
+                now = now
+            )
             val restored = restoredBase.copy(
                 id = existing?.id ?: restoredBase.id,
                 lastModifiedAt = incomingModifiedAt ?: restoredBase.dateAdded
             )
             worksById[targetId] = if (existing == null) {
                 summary = summary.copy(worksCreated = summary.worksCreated + 1)
-                restored
-            } else if (mode == BackupImportMode.MERGE && existing.isDeleted) {
-                // Recently Deleted is not in the active library. File Merge
-                // adds it back without planting a tombstone, matching iOS.
+                // iOS `SavedWork.init` names the file `<UUID>.epub` and `apply`
+                // keeps that non-empty local identifier. A custom archived name
+                // does not survive a restore onto an empty library.
+                restored.copy(assetIdentifier = BackupPaths.iosEpubAssetIdentifier(restored.id))
+            } else if (mode == BackupImportMode.MERGE && existing.isDeleted && archived.isDeleted != true) {
+                // A live archive copy can undo a Replace that parked this work.
+                // An archived deletion keeps the local recovery window and tombstone intact.
+                // The clocks decide the fields, as iOS's `apply` does: copying the archive
+                // row put last month's reading position over today's (audit A3-2).
                 summary = summary.copy(worksUpdated = summary.worksUpdated + 1)
-                restored.copy(
-                    id = existing.id,
-                    isDeleted = false,
-                    deletedAt = null,
-                    permanentDeletionScheduledAt = null
+                val retracted = WorkRepository.retractWorkTombstone(
+                    tombstonesById.values.toList(), existing.id,
+                    existing.ao3WorkID ?: archived.ao3WorkID ?: WorkTags.ao3WorkIdFromUrl(existing.sourceUrl)
+                        ?.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt(),
+                    existing.sourceUrl.ifEmpty { archived.sourceURL }
                 )
+                val retainedIds = retracted.mapTo(mutableSetOf()) { BackupPaths.normalizeIdForComparison(it.id) }
+                tombstonesById.keys.retainAll(retainedIds)
+                mergeWork(
+                    existing.copy(isDeleted = false, deletedAt = null, permanentDeletionScheduledAt = null),
+                    restored, archived, incomingModifiedAt, exportedAt, now
+                ).copy(isDeleted = false, deletedAt = null, permanentDeletionScheduledAt = null)
             } else if (mode == BackupImportMode.MERGE) {
-                existing
+                existing.copy(downloadedAt = existing.downloadedAt ?: restored.downloadedAt)
             } else if (mode == BackupImportMode.REPLACE_LIBRARY) {
                 summary = summary.copy(worksUpdated = summary.worksUpdated + 1)
-                applyReplaceWork(existing, restored)
+                applyReplaceWork(existing, restored, archived, now)
             } else {
                 summary = summary.copy(worksUpdated = summary.worksUpdated + 1)
-                mergeWork(existing, restored, archived, incomingModifiedAt, exportedAt)
+                mergeWork(existing, restored, archived, incomingModifiedAt, exportedAt, now)
             }
+            // Asset state is device-local and follows disk, independently of which
+            // metadata snapshot won (including add-only File Merge).
+            val merged = worksById.getValue(targetId)
+            worksById[targetId] = merged.copy(
+                hasEpub = incomingEpub != null || existingHasFile,
+                remoteEpubPending = when {
+                    incomingEpub != null -> false
+                    archived.hasEPUB && !existingHasFile -> true
+                    else -> existing?.remoteEpubPending ?: false
+                }
+            )
             identity.index(worksById.getValue(targetId))
 
-            // Only replace a local EPUB when the archive's copy is genuinely the
-            // newer one. Writing it whenever the archive carried a file — which is
-            // what this used to do, ungated by the LWW result above — means folder
-            // sync *destroys* a locally changed EPUB rather than merely failing to
-            // propagate it: sync-down runs before sync-up, so the stale remote copy
-            // is restored over the fresh local file and then exported back out.
-            //
-            // Strictly newer, not >=: when neither side's metadata moved, the two
-            // clocks are equal and there is nothing to justify overwriting bytes
-            // this device holds. The font merge already treats differing content as
-            // something to preserve rather than clobber.
-            // Replace treats the snapshot as this device's library, so a file that
-            // actually carries the EPUB still wins even when clocks are equal.
-            val incomingEpubWins = existing == null ||
-                mode == BackupImportMode.REPLACE_LIBRARY ||
-                (mode == BackupImportMode.MERGE && existing.isDeleted) ||
-                (
-                    mode != BackupImportMode.MERGE &&
-                    incomingModifiedAt != null &&
-                        existing.effectiveLastModifiedAt.isBefore(incomingModifiedAt)
-                    )
-            if (incomingEpub != null && (!existingHasEpub || incomingEpubWins)) {
+            if (incomingEpub != null) {
                 epubFilesToWrite[targetId] = incomingEpub
+                epubIncomingModifiedAt[targetId] = incomingModifiedAt
             }
 
             val mergedTags = if (mode == BackupImportMode.REPLACE_LIBRARY) {
@@ -243,28 +322,24 @@ object BackupMergeService {
         )
 
         val collections = if (mode == BackupImportMode.REPLACE_LIBRARY) {
-            replaceCollections(current.collections, manifest.collections, workIdRemap, exportedAt).also {
-                summary = summary.copy(
-                    collectionsCreated = it.created,
-                    collectionsUpdated = it.updated
-                )
-            }.items
+            manifest.collections?.let { replaceCollections(current.collections, it, workIdRemap, exportedAt) }
+                ?: MergeItems(current.collections, 0, 0)
         } else {
             mergeCollections(
                 current.collections,
-                manifest.collections,
+                manifest.collections.orEmpty(),
                 tombstoneIndex,
                 mode,
                 exportedAt,
                 now,
                 workIdRemap
-            ).also {
-                summary = summary.copy(
-                    collectionsCreated = it.created,
-                    collectionsUpdated = it.updated
-                )
-            }.items
-        }
+            )
+        }.also {
+            summary = summary.copy(
+                collectionsCreated = it.created,
+                collectionsUpdated = it.updated
+            )
+        }.items
 
         val savedSearches = mergeSavedSearches(
             current.savedSearches,
@@ -284,6 +359,7 @@ object BackupMergeService {
         val queueMerge = mergeQueues(
             currentQueues = current.readingQueues,
             currentMemberships = current.readingQueueMemberships,
+            currentQueueTagNames = current.queueTagNamesByQueueId,
             incomingQueues = manifest.readingQueues,
             incomingMemberships = manifest.readingQueueMemberships,
             worksById = worksById,
@@ -298,7 +374,68 @@ object BackupMergeService {
             queuesUpdated = queueMerge.queuesUpdated,
             membershipsCreated = queueMerge.membershipsCreated,
             membershipsUpdated = queueMerge.membershipsUpdated,
-            membershipsSuppressed = queueMerge.membershipsSuppressed
+            membershipsSuppressed = queueMerge.membershipsSuppressed,
+            suppressedQueues = queueMerge.suppressedQueues,
+            revivedQueues = queueMerge.revivedQueues,
+            ambiguousQueueConflicts = queueMerge.ambiguousQueueConflicts
+        )
+        val restoredEpubIds = (currentEpubIds + epubFilesToWrite.keys)
+            .map(BackupPaths::normalizeIdForComparison)
+            .toSet()
+        // iOS `ReadingQueueService.normalize` runs at the end of restore.
+        // Port the queued-work half: membership implies isQueuedForLater, a
+        // queued file is preserved, and unknown metadata that still needs an
+        // AO3 refresh becomes pending. Unqueued preservation stays pass-through
+        // (BackupEpubPreservationPassThroughTest): Android must not invent
+        // `notPreserved` for a work the archive did not queue.
+        normalizeQueuedWorks(
+            worksById = worksById,
+            memberships = queueMerge.memberships,
+            epubIds = restoredEpubIds,
+            now = now,
+            reconcilePreservation = normalizeQueuePreservation
+        )
+        val finishedQueues = if (mode == BackupImportMode.REPLACE_LIBRARY && manifest.readingQueues == null) {
+            queueMerge.queues
+        } else {
+            // Replace's absence cleanup never changes the omitted system queue.
+            finishRestoredQueues(queueMerge.queues, queueMerge.memberships).map { queue ->
+                if (mode == BackupImportMode.REPLACE_LIBRARY && queue.kindRaw == ReadingQueueKind.SAVED_FOR_LATER &&
+                    manifest.readingQueues.orEmpty().none { it.kindRaw == ReadingQueueKind.SAVED_FOR_LATER }
+                ) {
+                    current.readingQueues.firstOrNull { it.id == queue.id } ?: queue
+                } else queue
+            }
+        }
+
+        val readingSessions = mergeReadingSessions(
+            current = current.readingSessions,
+            incoming = manifest.readingSessions,
+            tombstoneIndex = tombstoneIndex,
+            mode = mode,
+            exportedAt = exportedAt,
+            workIdRemap = workIdRemap,
+            now = now,
+            tombstonesById = tombstonesById
+        )
+        val readingFavorites = mergeReadingFavorites(
+            current = current.readingFavorites,
+            incoming = manifest.readingFavorites,
+            tombstoneIndex = tombstoneIndex,
+            mode = mode,
+            exportedAt = exportedAt,
+            workIdRemap = workIdRemap,
+            now = now,
+            tombstonesById = tombstonesById
+        )
+        val fandomReadWatermarks = mergeFandomReadWatermarks(
+            current = current.fandomReadWatermarks,
+            incoming = manifest.fandomReadWatermarks,
+            tombstoneIndex = tombstoneIndex,
+            mode = mode,
+            exportedAt = exportedAt,
+            now = now,
+            tombstonesById = tombstonesById
         )
 
         val annotationMerge = mergeAnnotations(
@@ -309,7 +446,8 @@ object BackupMergeService {
             mode = mode,
             exportedAt = exportedAt,
             now = now,
-            workIdRemap = workIdRemap
+            workIdRemap = workIdRemap,
+            tombstonesById = tombstonesById
         )
         summary = summary.copy(
             annotationsCreated = annotationMerge.created,
@@ -320,14 +458,18 @@ object BackupMergeService {
         val settings = if (mode == BackupImportMode.REPLACE_LIBRARY) {
             current.settings
         } else {
-            val settingsPayload = manifest.settings.retargetRenamedFont(fontMerge.renamedFonts)
+            // iOS `KudosBackup.swift` keeps `custom:<name>` only when that exact
+            // file is on disk (or about to be written). A `-restored-N` copy or
+            // a case-variant beside it is not the font the reader picked.
+            val presentFontFiles = current.fontFilesByFileName.keys + fontMerge.filesToWrite.keys
             BackupValidator
-                .normalizeSettings(settingsPayload, fontMerge.items.map { it.fileName }.toSet())
+                .normalizeSettings(manifest.settings, presentFontFiles)
                 .toCoreBackupSettings()
         }
 
         return BackupMergeResult(
             snapshot = BackupLibrarySnapshot(
+                pronunciations = current.pronunciations.merging(manifest.pronunciations),
                 works = worksById.values.sortedByDescending { it.dateAdded },
                 userTagsByWorkId = userTagsByWorkId,
                 bookmarks = bookmarks,
@@ -338,18 +480,281 @@ object BackupMergeService {
                 epubWorkIds = currentEpubIds + epubFilesToWrite.keys,
                 fontFilesByFileName = current.fontFilesByFileName + fontMerge.filesToWrite,
                 tombstones = tombstonesById.values.sortedBy { it.id },
-                readingQueues = queueMerge.queues,
+                readingQueues = finishedQueues,
                 readingQueueMemberships = queueMerge.memberships,
-                annotations = annotationMerge.items
+                annotations = annotationMerge.items,
+                readingSessions = readingSessions,
+                readingFavorites = readingFavorites,
+                fandomReadWatermarks = fandomReadWatermarks,
+                queueTagNamesByQueueId = queueMerge.queueTagNamesByQueueId
             ),
             summary = summary,
+            capturedSnapshot = current,
+            sourceManifest = manifest,
+            mergedAt = now,
+            normalizeQueuePreservationForApply = normalizeQueuePreservation,
+            replaceOmissionTombstoneIds = tombstonesById.keys - tombstoneIdsBeforeOmissions,
             epubFilesToWriteByWorkId = epubFilesToWrite,
+            epubIncomingModifiedAtByWorkId = epubIncomingModifiedAt,
             fontFilesToWriteByFileName = fontMerge.filesToWrite,
             mode = mode,
             unknownSignerTombstoneIds = unknownSignerIds,
             adoptedIncomingTombstoneIds = adoptedIncoming
                 .map { BackupPaths.normalizeIdForComparison(it.id) }
-                .toSet()
+                .toSet(),
+            removedSavedSearches = current.savedSearches.filter { local ->
+                savedSearches.none { merged ->
+                    BackupPaths.normalizeIdForComparison(merged.id) ==
+                        BackupPaths.normalizeIdForComparison(local.id)
+                }
+            },
+            removedBookmarks = current.bookmarks.filter { local ->
+                bookmarks.none { it.urlString == local.urlString }
+            },
+            removedCollections = current.collections.filter { local ->
+                collections.none {
+                    BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id)
+                }
+            },
+            removedReadingQueues = current.readingQueues.filter { local ->
+                finishedQueues.none {
+                    BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id)
+                }
+            },
+            removedAnnotations = current.annotations.filter { local ->
+                annotationMerge.items.none {
+                    BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id)
+                }
+            },
+            removedReadingSessions = current.readingSessions.filter { local ->
+                readingSessions.none { it.id == local.id }
+            },
+            removedReadingFavorites = current.readingFavorites.filter { local ->
+                readingFavorites.none { it.id == local.id }
+            },
+            removedFandomReadWatermarks = current.fandomReadWatermarks.filter { local ->
+                fandomReadWatermarks.none { it.id == local.id }
+            },
+            workIdRemap = workIdRemap
+        )
+    }
+
+    /**
+     * Called with the database locked by apply. Reuse the original archive (not the
+     * already-merged rows, which contain stale local values) for clocked conflicts.
+     * Replace becomes reconcile only for changed rows; unchanged rows still replace.
+     */
+    internal fun refreshForApply(result: BackupMergeResult, stored: BackupLibrarySnapshot): BackupMergeResult {
+        val captured = result.capturedSnapshot
+        val fresh = stored.copy(
+            settings = captured.settings,
+            epubWorkIds = captured.epubWorkIds + result.epubFilesToWriteByWorkId.keys,
+            fontFilesByFileName = captured.fontFilesByFileName
+        )
+        val conflicts = mutableSetOf<String>()
+        val deferred = mutableSetOf<String>()
+        // Assets have already been planned. This pass only resolves database rows;
+        // it neither installs bytes nor creates another restored-font identity.
+        val remerged by lazy {
+            merge(
+                current = fresh.copy(tombstones = if (result.mode == BackupImportMode.REPLACE_LIBRARY) {
+                    emptyList()
+                } else result.snapshot.tombstones),
+                backup = KudosBackupPackage(result.sourceManifest.copy(fonts = emptyList(), tombstones = emptyList())),
+                mode = if (result.mode == BackupImportMode.MERGE) result.mode else BackupImportMode.RECONCILE,
+                now = result.mergedAt,
+                normalizeQueuePreservation = result.normalizeQueuePreservationForApply,
+                workIdRemapForApply = result.workIdRemap
+            ).snapshot
+        }
+        fun <T> retain(
+            kind: String, originals: List<T>, merged: List<T>, held: List<T>,
+            id: (T) -> String, resolve: (T) -> T = { it }
+        ): List<T> {
+            val before = originals.associateBy { BackupPaths.normalizeIdForComparison(id(it)) }
+            val current = held.associateBy { BackupPaths.normalizeIdForComparison(id(it)) }
+            return merged.mapNotNull { row ->
+                val key = BackupPaths.normalizeIdForComparison(id(row))
+                val original = before[key]
+                val live = current[key]
+                when {
+                    live == original -> row
+                    live == null -> null // Deleted since capture: do not resurrect it.
+                    else -> {
+                        conflicts += "$kind:$key"
+                        if (kind in setOf("bookmark", "search", "font", "tombstone")) deferred += "$kind:$key"
+                        if (original == null) live else resolve(live)
+                    }
+                }
+            }
+        }
+        fun <T> unchanged(kind: String, removed: List<T>, held: List<T>, id: (T) -> String): List<T> {
+            val current = held.associateBy { BackupPaths.normalizeIdForComparison(id(it)) }
+            return removed.filter {
+                val key = BackupPaths.normalizeIdForComparison(id(it))
+                val live = current[key]
+                if (live != null && live != it) conflicts += "$kind:$key"
+                live == it
+            }
+        }
+        fun <T> resolved(
+            kind: String, rows: List<T>, live: T, id: (T) -> String,
+            clock: (T) -> Instant?, onTie: () -> T = { live }
+        ): T {
+            val candidate = rows.firstOrNull {
+                BackupPaths.normalizeIdForComparison(id(it)) == BackupPaths.normalizeIdForComparison(id(live))
+            } ?: live
+            // The existing >= rule is right for an unchanged row, but an edit made
+            // during this import owns an equal clock tick. Retain existing fills.
+            if (clock(live) != null && clock(candidate) == clock(live)) {
+                val kept = onTie()
+                if (kept != candidate) deferred += "$kind:${BackupPaths.normalizeIdForComparison(id(live))}"
+                return kept
+            }
+            return candidate
+        }
+
+        val displacedDuringApply = linkedMapOf<String, ReadingAnnotation>()
+        val snapshot = result.snapshot.copy(
+            works = retain("work", captured.works, result.snapshot.works, fresh.works, { it.id }) { live ->
+                var merged = remerged.works.firstOrNull {
+                    BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(live.id)
+                } ?: live
+                val original = captured.works.firstOrNull {
+                    BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(live.id)
+                }
+                val archived = result.sourceManifest.works.firstOrNull {
+                    result.workIdRemap[BackupPaths.normalizeIdForComparison(it.id)] ==
+                        BackupPaths.normalizeIdForComparison(live.id)
+                }
+                if (original != null && archived != null && live.copy(
+                    progressModifiedAt = original.progressModifiedAt, lastReadDate = original.lastReadDate,
+                    readiumLocator = original.readiumLocator, lastSpineIndex = original.lastSpineIndex,
+                    lastScrollFraction = original.lastScrollFraction, legacyReaderProgress = original.legacyReaderProgress,
+                    coverArtPreferenceRaw = original.coverArtPreferenceRaw,
+                    coverArtPreferenceChangedAt = original.coverArtPreferenceChangedAt
+                ) != original && resolveIncomingLastModifiedAt(archived.lastModifiedAt, archived.dateAdded,
+                    parseOptionalInstant(result.sourceManifest.exportedAt), result.mergedAt) == live.effectiveLastModifiedAt
+                ) {
+                    val kept = mergeWork(live, merged, archived, incomingModifiedAtOverride = null,
+                        exportedAt = parseOptionalInstant(result.sourceManifest.exportedAt), now = result.mergedAt)
+                    if (kept != merged) deferred += "work:${BackupPaths.normalizeIdForComparison(live.id)}"
+                    merged = kept
+                }
+                // Progress saves can leave lastModifiedAt alone, or share a clock tick.
+                // A position saved during this import must never move back, in any mode.
+                if (original != null && (live.progressModifiedAt != original.progressModifiedAt ||
+                    live.lastReadDate != original.lastReadDate || live.readiumLocator != original.readiumLocator ||
+                    live.lastSpineIndex != original.lastSpineIndex || live.lastScrollFraction != original.lastScrollFraction ||
+                    live.legacyReaderProgress != original.legacyReaderProgress)
+                ) {
+                    if (merged.progressModifiedAt != live.progressModifiedAt || merged.lastReadDate != live.lastReadDate ||
+                        merged.readiumLocator != live.readiumLocator || merged.lastSpineIndex != live.lastSpineIndex ||
+                        merged.lastScrollFraction != live.lastScrollFraction || merged.legacyReaderProgress != live.legacyReaderProgress
+                    ) deferred += "work:${BackupPaths.normalizeIdForComparison(live.id)}"
+                    merged.copy(
+                        progressModifiedAt = live.progressModifiedAt, lastReadDate = live.lastReadDate,
+                        readiumLocator = live.readiumLocator, lastSpineIndex = live.lastSpineIndex,
+                        lastScrollFraction = live.lastScrollFraction, legacyReaderProgress = live.legacyReaderProgress
+                    )
+                } else merged
+            },
+            bookmarks = retain("bookmark", captured.bookmarks, result.snapshot.bookmarks, fresh.bookmarks, { it.id }),
+            fonts = retain("font", captured.fonts, result.snapshot.fonts, fresh.fonts, { it.id }),
+            savedSearches = retain("search", captured.savedSearches, result.snapshot.savedSearches, fresh.savedSearches, { it.id }),
+            collections = retain("collection", captured.collections, result.snapshot.collections, fresh.collections, { it.id }) {
+                val live = it
+                resolved("collection", remerged.collections, live, { row -> row.id }, { row -> row.lastModifiedAt ?: row.dateAdded }) {
+                    result.sourceManifest.collections?.firstOrNull { archived ->
+                        BackupPaths.normalizeIdForComparison(archived.id) == BackupPaths.normalizeIdForComparison(live.id)
+                    }?.let { archived -> fillCollectionFields(live, archived, incomingWins = false,
+                        exportedAt = parseOptionalInstant(result.sourceManifest.exportedAt)) } ?: live
+                }
+            },
+            readingQueues = retain("queue", captured.readingQueues, result.snapshot.readingQueues, fresh.readingQueues, { it.id }) {
+                val live = it
+                resolved("queue", remerged.readingQueues, live, { row -> row.id }, { row ->
+                    SyncMerge.effectiveQueueModifiedAt(row.dateUpdated, row.lastMembershipChangedAt,
+                        fresh.readingQueueMemberships.filter { member -> member.queueID == row.id }
+                            .map { member -> member.lastModifiedAt ?: member.queuedAt })
+                }) {
+                    result.sourceManifest.readingQueues?.firstOrNull { archived ->
+                        BackupPaths.normalizeIdForComparison(archived.id) == BackupPaths.normalizeIdForComparison(live.id) ||
+                            (live.kindRaw == ReadingQueueKind.SAVED_FOR_LATER && archived.kindRaw == live.kindRaw)
+                    }?.let { archived -> fillQueueFields(live, archived, incomingWins = false,
+                        exportedAt = parseOptionalInstant(result.sourceManifest.exportedAt)) } ?: live
+                }
+            },
+            readingQueueMemberships = retain("membership", captured.readingQueueMemberships,
+                result.snapshot.readingQueueMemberships, fresh.readingQueueMemberships, { it.id }) {
+                resolved("membership", remerged.readingQueueMemberships, it, { row -> row.id }, { row -> row.lastModifiedAt ?: row.queuedAt })
+            },
+            annotations = retain("annotation", captured.annotations, result.snapshot.annotations, fresh.annotations, { it.id }) { live ->
+                val chosen = resolved("annotation", remerged.annotations, live, { row -> row.id }, { row -> row.effectiveLastModifiedAt })
+                if (live.note.isNotEmpty() && chosen.note != live.note) {
+                    parkDisplacedNote(live, chosen.workID, displacedDuringApply, result.mergedAt)
+                }
+                chosen
+            } + displacedDuringApply.values,
+            readingSessions = retain("session", captured.readingSessions, result.snapshot.readingSessions, fresh.readingSessions, { it.id }) {
+                resolved("session", remerged.readingSessions, it, { row -> row.id }, { row -> row.lastModifiedAt })
+            },
+            readingFavorites = retain("favorite", captured.readingFavorites, result.snapshot.readingFavorites, fresh.readingFavorites, { it.id }) {
+                resolved("favorite", remerged.readingFavorites, it, { row -> row.id }, { row -> row.lastModifiedAt })
+            },
+            fandomReadWatermarks = retain("watermark", captured.fandomReadWatermarks,
+                result.snapshot.fandomReadWatermarks, fresh.fandomReadWatermarks, { it.id }) {
+                resolved("watermark", remerged.fandomReadWatermarks, it, { row -> row.id }, { row -> row.lastModifiedAt })
+            },
+            // Adopted archive deletions are not local apply conflicts to cancel.
+            tombstones = retain("tombstone", captured.tombstones, result.snapshot.tombstones.filterNot {
+                BackupPaths.normalizeIdForComparison(it.id) in result.adoptedIncomingTombstoneIds
+            }, fresh.tombstones, { it.id }) + result.snapshot.tombstones.filter {
+                BackupPaths.normalizeIdForComparison(it.id) in result.adoptedIncomingTombstoneIds
+            },
+            userTagsByWorkId = result.snapshot.userTagsByWorkId.mapValues { (id, names) ->
+                val before = captured.userTagsByWorkId[id].orEmpty()
+                val live = fresh.userTagsByWorkId[id].orEmpty()
+                if (before == live) names else (live + (names - before.toSet())).normalizedNames()
+            },
+            queueTagNamesByQueueId = result.snapshot.queueTagNamesByQueueId.mapValues { (id, names) ->
+                val before = captured.queueTagNamesByQueueId[id].orEmpty()
+                val live = fresh.queueTagNamesByQueueId[id].orEmpty()
+                if (before == live) names else (live + (names - before.toSet())).normalizedNames()
+            }
+        )
+        val refreshed = result.copy(
+            snapshot = snapshot,
+            removedBookmarks = unchanged("bookmark", result.removedBookmarks, fresh.bookmarks) { it.id },
+            removedSavedSearches = unchanged("search", result.removedSavedSearches, fresh.savedSearches) { it.id },
+            removedCollections = unchanged("collection", result.removedCollections, fresh.collections) { it.id },
+            removedReadingQueues = unchanged("queue", result.removedReadingQueues, fresh.readingQueues) { it.id },
+            removedAnnotations = unchanged("annotation", result.removedAnnotations, fresh.annotations) { it.id },
+            removedReadingSessions = unchanged("session", result.removedReadingSessions, fresh.readingSessions) { it.id },
+            removedReadingFavorites = unchanged("favorite", result.removedReadingFavorites, fresh.readingFavorites) { it.id },
+            removedFandomReadWatermarks = unchanged("watermark", result.removedFandomReadWatermarks, fresh.fandomReadWatermarks) { it.id }
+        )
+        val omissionKinds = mapOf(
+            SyncTombstoneRecordType.BOOKMARK to "bookmark",
+            SyncTombstoneRecordType.SAVED_SEARCH to "search",
+            SyncTombstoneRecordType.READING_SESSION to "session",
+            SyncTombstoneRecordType.READING_FAVORITE to "favorite",
+            SyncTombstoneRecordType.FANDOM_READ_WATERMARK to "watermark"
+        )
+        val keptTombstones = refreshed.snapshot.tombstones.filterNot { tombstone ->
+            val id = BackupPaths.normalizeIdForComparison(tombstone.id)
+            val recordId = BackupPaths.normalizeIdForComparison(tombstone.recordID)
+            // Only this merge's own omission records. An archive or another device's
+            // deletion for the very same row remains intact, including its signature.
+            id in result.replaceOmissionTombstoneIds &&
+                "${omissionKinds[tombstone.recordTypeRaw]}:$recordId" in conflicts
+        }
+        return refreshed.copy(
+            snapshot = refreshed.snapshot.copy(tombstones = keptTombstones),
+            deferredRecordKeysForApply = deferred,
+            summary = result.summary.copy(
+                concurrentRowsChanged = conflicts.size, concurrentRowsDeferred = deferred.size
+            )
         )
     }
 
@@ -383,7 +788,15 @@ object BackupMergeService {
             willRemove = localActive.count {
                 BackupPaths.normalizeIdForComparison(it.id) !in matchedLocalIds
             },
-            inBoth = matchedLocalIds.size
+            inBoth = matchedLocalIds.size,
+            // iOS SettingsBackupPage.hasAnythingReplaceWouldRemove. Collections come
+            // back including deleted rows, so a deleted shelf is not something Replace
+            // would take. Saved for Later is excluded: it is always there.
+            hasReplaceableRecords = localActive.isNotEmpty() ||
+                current.bookmarks.isNotEmpty() ||
+                current.savedSearches.isNotEmpty() ||
+                current.collections.any { !it.isDeleted } ||
+                current.readingQueues.any { it.kindRaw != ReadingQueueKind.SAVED_FOR_LATER }
         )
     }
 
@@ -396,7 +809,8 @@ object BackupMergeService {
         restored: SavedWork,
         archived: BackupWork,
         incomingModifiedAtOverride: Instant? = null,
-        exportedAt: Instant? = null
+        exportedAt: Instant? = null,
+        now: Instant = Instant.now()
     ): SavedWork {
         // Null means the archive clock was missing or rejected as future skew.
         val incomingModifiedAt = incomingModifiedAtOverride
@@ -411,15 +825,45 @@ object BackupMergeService {
                 // No hasEpub coercion: an EPUB on disk is what `isQueuedForLater`
                 // already protects, and promoting it to `isSaved` silently
                 // converted every queue-only work into a library work on merge.
-                isSaved = restored.isSaved || existing.isSaved,
+                // iOS `apply`: the winning snapshot's kept flag, so a work un-kept on one
+                // device is un-kept here. ORed, as it was, the flag could never turn off.
+                isSaved = restored.isSaved,
+                // ORed on iOS too, where membership then decides it; see `normalizeQueuedWorks`.
                 isQueuedForLater = restored.isQueuedForLater || existing.isQueuedForLater,
+                permanentDeletionScheduledAt = keptDeletionSchedule(
+                    restored.permanentDeletionScheduledAt,
+                    existing.isDeleted,
+                    existing.permanentDeletionScheduledAt
+                ),
                 dateAdded = minInstant(existing.dateAdded, restored.dateAdded),
+                createdAt = minNullableInstant(existing.createdAt, restored.createdAt),
                 lastModifiedAt = maxInstant(existing.lastModifiedAt, incomingModifiedAt)
                     ?: incomingModifiedAt,
                 comments = archived.comments ?: existing.comments,
                 hits = archived.hits ?: existing.hits,
                 knownChapterCount = archived.knownChapterCount ?: existing.knownChapterCount,
-                lastUpdateCheck = restored.lastUpdateCheck ?: existing.lastUpdateCheck
+                lastUpdateCheck = restored.lastUpdateCheck ?: existing.lastUpdateCheck,
+                hasGivenKudos = existing.hasGivenKudos || restored.hasGivenKudos,
+                freedAt = existing.freedAt,
+                authorIdentitiesJSON = existing.authorIdentitiesJSON,
+                keepInProgressOverride = archived.keepInProgressOverride ?: existing.keepInProgressOverride,
+                hiddenFromHistoryAt = if (archived.hiddenFromHistoryAt != null) restored.hiddenFromHistoryAt else existing.hiddenFromHistoryAt,
+                datePublished = restored.datePublished.ifBlank { existing.datePublished },
+                dateUpdated = restored.dateUpdated.ifBlank { existing.dateUpdated },
+                epubDigest = restored.epubDigest.ifBlank { existing.epubDigest },
+                assetIdentifier = existing.assetIdentifier.ifEmpty { restored.assetIdentifier },
+                // iOS `apply` merges the seven AO3 tag lists whoever wins: a fandom only this
+                // device had fetched was dropped by a newer archive (audit A23-4).
+                workWarnings = mergeStringLists(existing.workWarnings, restored.workWarnings),
+                workCategories = mergeStringLists(existing.workCategories, restored.workCategories),
+                workTags = mergeStringLists(existing.workTags, restored.workTags),
+                workFandoms = mergeStringLists(existing.workFandoms, restored.workFandoms),
+                workCharacters = mergeStringLists(existing.workCharacters, restored.workCharacters),
+                workRelationships = mergeStringLists(existing.workRelationships, restored.workRelationships),
+                workFreeforms = mergeStringLists(existing.workFreeforms, restored.workFreeforms),
+                bookmarks = archived.bookmarks ?: existing.bookmarks,
+                ao3SeriesID = archived.ao3SeriesID ?: existing.ao3SeriesID,
+                ao3WorkID = archived.ao3WorkID ?: existing.ao3WorkID
             )
         } else {
             // Keep local flags/metadata; still absorb non-destructive fills.
@@ -430,6 +874,7 @@ object BackupMergeService {
                 author = existing.author.ifBlank { restored.author },
                 summary = existing.summary.ifBlank { restored.summary },
                 sourceUrl = existing.sourceUrl.ifBlank { restored.sourceUrl },
+                createdAt = minNullableInstant(existing.createdAt, restored.createdAt),
                 comments = existing.comments ?: archived.comments,
                 hits = existing.hits ?: archived.hits,
                 knownChapterCount = existing.knownChapterCount ?: archived.knownChapterCount,
@@ -446,27 +891,102 @@ object BackupMergeService {
                 workFreeforms = mergeStringLists(existing.workFreeforms, restored.workFreeforms),
                 workTagsFetched = existing.workTagsFetched || restored.workTagsFetched,
                 lastModifiedAt = maxInstant(existing.lastModifiedAt, incomingModifiedAt)
-                    ?: existing.effectiveLastModifiedAt
+                    ?: existing.effectiveLastModifiedAt,
+                hasGivenKudos = existing.hasGivenKudos || restored.hasGivenKudos,
+                datePublished = existing.datePublished.ifBlank { restored.datePublished },
+                dateUpdated = existing.dateUpdated.ifBlank { restored.dateUpdated },
+                epubDigest = existing.epubDigest.ifBlank { restored.epubDigest },
+                assetIdentifier = existing.assetIdentifier.ifEmpty { restored.assetIdentifier },
+                bookmarks = existing.bookmarks ?: archived.bookmarks,
+                ao3SeriesID = existing.ao3SeriesID ?: archived.ao3SeriesID,
+                ao3WorkID = existing.ao3WorkID ?: archived.ao3WorkID
             )
         }
+
+        // A-573 / iOS T-573: cover choice merges ONLY on its own clock, never on lastModifiedAt.
+        val (mergedCoverPreference, mergedCoverChangedAt) = mergeCoverArtPreference(
+            existing = existing,
+            archived = archived,
+            mode = BackupImportMode.RECONCILE,
+            now = now
+        )
 
         // Preservation trio: store/re-emit only. Never invent a status. Prefer the
         // non-null side when one is absent so a local-wins merge does not wipe
         // values that only arrived on the archive (and vice versa).
         val withPreservation = base.copy(
-            epubPreservationStatusRaw = if (incomingWins) {
-                restored.epubPreservationStatusRaw ?: existing.epubPreservationStatusRaw
+            dateAdded = minInstant(existing.dateAdded, restored.dateAdded),
+            // iOS `apply`: `newest(work.lastAvailabilityCheck, archived.lastAvailabilityCheck)`
+            // whichever side wins (A68 #6): an older or absent date made the sweep re-ask AO3.
+            lastAvailabilityCheck = maxInstant(existing.lastAvailabilityCheck, restored.lastAvailabilityCheck),
+            ao3Unavailable = existing.ao3Unavailable || restored.ao3Unavailable,
+            downloadedAt = if (archived.downloadedAt != null &&
+                (incomingWins || existing.downloadedAt == null)
+            ) {
+                restored.downloadedAt
             } else {
-                existing.epubPreservationStatusRaw ?: restored.epubPreservationStatusRaw
+                existing.downloadedAt
+            },
+            // iOS `apply`: preservation is monotonic under merge. An archive may promote a work
+            // to "preserved", never demote one: the demoted status let the next restore
+            // replace the bytes `mayReplaceEpub` protects (audit A3-1).
+            epubPreservationStatusRaw = when {
+                existing.epubPreservationStatusRaw == "preserved" -> "preserved"
+                incomingWins || existing.epubPreservationStatusRaw == "notPreserved" ->
+                    restored.epubPreservationStatusRaw ?: existing.epubPreservationStatusRaw
+                else -> existing.epubPreservationStatusRaw ?: restored.epubPreservationStatusRaw
+            },
+            metadataSyncStatusRaw = if (incomingWins) {
+                restored.metadataSyncStatusRaw ?: existing.metadataSyncStatusRaw
+            } else {
+                existing.metadataSyncStatusRaw ?: restored.metadataSyncStatusRaw
             },
             preservedAt = maxInstant(existing.preservedAt, restored.preservedAt),
             lastPreservationAttemptAt = maxInstant(
                 existing.lastPreservationAttemptAt,
                 restored.lastPreservationAttemptAt
-            )
+            ),
+            coverArtPreferenceRaw = mergedCoverPreference,
+            coverArtPreferenceChangedAt = mergedCoverChangedAt
         )
 
         return applyProgressLww(withPreservation, existing, restored, archived, exportedAt)
+    }
+
+    /**
+     * A-573 / iOS T-573 (`KudosBackup.swift:6341-6354`): the per-work cover choice is its own
+     * field with its own clock ([CoverArtResolution.incomingWins]); `lastModifiedAt` (reading,
+     * refreshing, favouriting) plays no part. [BackupImportMode.REPLACE_LIBRARY] adopts any
+     * present archived value whatever the stamps so a restore rolls back; an absent key never
+     * clears a local choice or stamp in any mode.
+     */
+    internal fun mergeCoverArtPreference(
+        existing: SavedWork,
+        archived: BackupWork,
+        mode: BackupImportMode = BackupImportMode.RECONCILE,
+        now: Instant = Instant.now()
+    ): Pair<String?, Instant?> {
+        val archivedPreference = archived.coverArtPreference
+            ?: return existing.coverArtPreferenceRaw to existing.coverArtPreferenceChangedAt
+        val incomingStamp = BackupValidator.parseClampedOptionalInstant(
+            archived.coverArtPreferenceChangedAt,
+            now
+        )
+        val adopt = mode == BackupImportMode.REPLACE_LIBRARY || CoverArtResolution.incomingWins(
+            localRaw = existing.coverArtPreferenceRaw,
+            localStamp = existing.coverArtPreferenceChangedAt,
+            incomingRaw = archivedPreference,
+            incomingStamp = incomingStamp,
+            now = now
+        )
+        return if (adopt) {
+            archivedPreference to incomingStamp
+        } else {
+            // A fast clock's stamp is healed to the ceiling, so it cannot outrank every later peer edit (iOS T-573).
+            existing.coverArtPreferenceRaw to existing.coverArtPreferenceChangedAt?.let {
+                minOf(it, now.plus(FUTURE_CLOCK_SKEW))
+            }
+        }
     }
 
     /**
@@ -490,6 +1010,7 @@ object BackupMergeService {
                 lastScrollFraction = existing.lastScrollFraction,
                 lastReadDate = existing.lastReadDate,
                 readiumLocator = existing.readiumLocator ?: restored.readiumLocator,
+                legacyReaderProgress = existing.legacyReaderProgress,
                 progressModifiedAt = existing.progressModifiedAt
             )
         }
@@ -506,6 +1027,7 @@ object BackupMergeService {
                     lastScrollFraction = existing.lastScrollFraction,
                     lastReadDate = existing.lastReadDate,
                     readiumLocator = existing.readiumLocator ?: restored.readiumLocator,
+                    legacyReaderProgress = existing.legacyReaderProgress,
                     progressModifiedAt = existing.progressModifiedAt
                 )
             }
@@ -515,6 +1037,7 @@ object BackupMergeService {
                     lastScrollFraction = existing.lastScrollFraction,
                     lastReadDate = existing.lastReadDate,
                     readiumLocator = existing.readiumLocator ?: restored.readiumLocator,
+                    legacyReaderProgress = existing.legacyReaderProgress,
                     progressModifiedAt = existing.progressModifiedAt
                 )
             }
@@ -525,8 +1048,27 @@ object BackupMergeService {
             lastScrollFraction = restored.lastScrollFraction,
             lastReadDate = restored.lastReadDate,
             readiumLocator = restored.readiumLocator ?: existing.readiumLocator,
+            // The macOS reader's percent travels with the progress, not with the
+            // metadata (iOS `SyncMerge.applyProgress`). The key present is a percent or
+            // an explicit null from a device that read past it. No key at all (an
+            // older build) is not a clear, unless the locator actually moved: the
+            // card prefers the percent, and must not stay on a stale one.
+            legacyReaderProgress = when {
+                archived.legacyReaderProgress != null -> restored.legacyReaderProgress
+                keylessLocatorMoved(
+                    restored.readiumLocator,
+                    existing.readiumProgress ?: existing.legacyReaderProgress
+                ) -> null
+                else -> existing.legacyReaderProgress
+            },
             progressModifiedAt = incomingProgressAt ?: restored.lastReadDate
         )
+    }
+
+    /** iOS `keylessLocatorMoved`: by at least the reader's own delta from this device's place. */
+    private fun keylessLocatorMoved(locator: String?, local: Double?): Boolean {
+        val incoming = totalProgressionIn(locator) ?: return false
+        return local != null && abs(incoming - local) >= ReaderProgressGate.MIN_DELTA
     }
 
     private fun mergeBookmarks(
@@ -554,6 +1096,12 @@ object BackupMergeService {
                 if (tombstoneIndex.bookmarkResolution(archivedId, incomingModified) ==
                     TombstoneResolution.SUPPRESS_STALE
                 ) {
+                    val local = byUrl[archived.urlString]
+                    if (local != null && tombstoneIndex.bookmarkResolution(archivedId, local.dateAdded) ==
+                        TombstoneResolution.SUPPRESS_STALE
+                    ) {
+                        byUrl.remove(archived.urlString)
+                    }
                     return@forEach
                 }
             }
@@ -571,6 +1119,13 @@ object BackupMergeService {
                         exportedAt
                     )
                 )
+            }
+        }
+        // iOS applyTombstonesToExisting: ask with the retained row's own clock.
+        // Replace deliberately bypasses tombstones, including on repeated imports.
+        if (mode != BackupImportMode.REPLACE_LIBRARY) {
+            byUrl.entries.removeAll { (_, link) ->
+                tombstoneIndex.bookmarkResolution(link.id, link.dateAdded) == TombstoneResolution.SUPPRESS_STALE
             }
         }
         if (mode == BackupImportMode.REPLACE_LIBRARY) {
@@ -608,11 +1163,30 @@ object BackupMergeService {
             BackupPaths.fontFileNameKey(it.key)
         }
         val filesToWrite = linkedMapOf<String, ByteArray>()
-        val renamedFonts = mutableMapOf<String, String>()
         var created = 0
         var updated = 0
 
         fun restoreWithSuffix(archived: BackupFont, incomingBytes: ByteArray) {
+            val reusableName = (currentFontFiles + filesToWrite).entries.firstOrNull { (name, bytes) ->
+                BackupPaths.isRestoredFontFileName(name, archived.fileName) &&
+                    bytes.size == incomingBytes.size && bytes.isNotEmpty() &&
+                    BackupPaths.sha256(bytes) == BackupPaths.sha256(incomingBytes)
+            }?.key
+            if (reusableName != null) {
+                val existing = fontsByName[reusableName]
+                fontsByName[reusableName] = if (existing == null) {
+                    created += 1
+                    archived.toCustomFont(fileNameOverride = reusableName, exportedAt = exportedAt)
+                } else {
+                    updated += 1
+                    existing.copy(name = archived.name, dateAdded = BackupValidator.parseInstant(
+                        archived.dateAdded, "font.dateAdded", exportedAt
+                    ))
+                }
+                val names = fontNamesByFoldedName.getOrPut(BackupPaths.fontFileNameKey(reusableName)) { mutableListOf() }
+                if (reusableName !in names) names.add(reusableName)
+                return
+            }
             val newFileName = BackupPaths.uniqueSuffixedFontFileName(
                 archived.fileName,
                 fontsByName.keys + currentFontFiles.keys + filesToWrite.keys
@@ -625,7 +1199,6 @@ object BackupMergeService {
                 mutableListOf()
             }.add(newFileName)
             filesToWrite[newFileName] = incomingBytes
-            renamedFonts[archived.fileName] = newFileName
             created += 1
         }
 
@@ -637,17 +1210,17 @@ object BackupMergeService {
             val existing = existingName?.let(fontsByName::get)
             val matchingFiles = currentFilesByFoldedName[foldedName].orEmpty()
 
-            // Multiple local DB rows that differ only by case are already
-            // ambiguous. Preserve every row and file, and give the archive its
-            // own unoccupied name instead of selecting an arbitrary winner.
-            if (existingNames.size > 1) {
+            // iOS asks this before any byte compare: two case-folded rows, or
+            // two case-variant files, are ambiguous. Keep every row and file,
+            // and install the archive under `-restored-N`.
+            if (existingNames.size > 1 || matchingFiles.size > 1) {
                 restoreWithSuffix(archived, incomingBytes)
                 return@forEach
             }
 
             if (existing == null) {
                 val reusableFile = matchingFiles.singleOrNull()
-                if (reusableFile != null && reusableFile.value.isNotEmpty() &&
+                if (reusableFile != null && reusableFile.value.size == incomingBytes.size && reusableFile.value.isNotEmpty() &&
                     BackupPaths.sha256(reusableFile.value) == BackupPaths.sha256(incomingBytes)
                 ) {
                     val localFileName = reusableFile.key
@@ -656,9 +1229,6 @@ object BackupMergeService {
                         exportedAt = exportedAt
                     )
                     fontNamesByFoldedName.getOrPut(foldedName) { mutableListOf() }.add(localFileName)
-                    if (localFileName != archived.fileName) {
-                        renamedFonts[archived.fileName] = localFileName
-                    }
                     created += 1
                     return@forEach
                 }
@@ -691,9 +1261,6 @@ object BackupMergeService {
                         )
                     )
                     filesToWrite[canonicalExistingName] = incomingBytes
-                    if (canonicalExistingName != archived.fileName) {
-                        renamedFonts[archived.fileName] = canonicalExistingName
-                    }
                     updated += 1
                 } else {
                     // A differently-cased file occupies the folded name. Do not
@@ -705,7 +1272,7 @@ object BackupMergeService {
             }
 
             if (
-                exactExistingBytes.isNotEmpty() &&
+                exactExistingBytes.size == incomingBytes.size && exactExistingBytes.isNotEmpty() &&
                 BackupPaths.sha256(exactExistingBytes) == BackupPaths.sha256(incomingBytes)
             ) {
                 fontsByName[canonicalExistingName] = existing.copy(
@@ -716,9 +1283,6 @@ object BackupMergeService {
                         exportedAt
                     )
                 )
-                if (canonicalExistingName != archived.fileName) {
-                    renamedFonts[archived.fileName] = canonicalExistingName
-                }
                 updated += 1
             } else {
                 restoreWithSuffix(archived, incomingBytes)
@@ -728,7 +1292,6 @@ object BackupMergeService {
         return FontMerge(
             items = fontsByName.values.sortedBy { it.fileName },
             filesToWrite = filesToWrite,
-            renamedFonts = renamedFonts,
             created = created,
             updated = updated
         )
@@ -740,11 +1303,49 @@ object BackupMergeService {
      * new-to-this-device deleted collection is suppressed by its own tombstone
      * rather than silently recreated.
      */
-    private fun applyReplaceWork(existing: SavedWork, restored: SavedWork): SavedWork {
+    private fun applyReplaceWork(
+        existing: SavedWork,
+        restored: SavedWork,
+        archived: BackupWork,
+        now: Instant
+    ): SavedWork {
+        val (coverArtPreferenceRaw, coverArtPreferenceChangedAt) = mergeCoverArtPreference(
+            existing = existing,
+            archived = archived,
+            mode = BackupImportMode.REPLACE_LIBRARY,
+            now = now
+        )
         return restored.copy(
             id = existing.id,
             hasEpub = existing.hasEpub || restored.hasEpub,
-            dateAdded = minInstant(existing.dateAdded, restored.dateAdded)
+            downloadedAt = restored.downloadedAt ?: existing.downloadedAt,
+            dateAdded = minInstant(existing.dateAdded, restored.dateAdded),
+            ao3Unavailable = existing.ao3Unavailable || restored.ao3Unavailable,
+            assetIdentifier = existing.assetIdentifier.ifEmpty { restored.assetIdentifier },
+            // Replace takes the archive's word for what the archive carries. What it does not
+            // carry is not wiped: iOS runs the same `apply` in Replace. This copy used to
+            // clear the date a finished copy's hold began (a new 60 days), forget that kudos
+            // had been given, and null every key an older archive lacks (audit A23-2).
+            hasGivenKudos = existing.hasGivenKudos || restored.hasGivenKudos,
+            freedAt = existing.freedAt,
+            authorIdentitiesJSON = existing.authorIdentitiesJSON,
+            keepInProgressOverride = archived.keepInProgressOverride ?: existing.keepInProgressOverride,
+            coverArtPreferenceRaw = coverArtPreferenceRaw,
+            coverArtPreferenceChangedAt = coverArtPreferenceChangedAt,
+            hiddenFromHistoryAt = if (archived.hiddenFromHistoryAt != null) restored.hiddenFromHistoryAt else existing.hiddenFromHistoryAt,
+            comments = archived.comments ?: existing.comments,
+            hits = archived.hits ?: existing.hits,
+            knownChapterCount = archived.knownChapterCount ?: existing.knownChapterCount,
+            bookmarks = archived.bookmarks ?: existing.bookmarks,
+            ao3SeriesID = archived.ao3SeriesID ?: existing.ao3SeriesID,
+            ao3WorkID = archived.ao3WorkID ?: existing.ao3WorkID,
+            workWarnings = mergeStringLists(existing.workWarnings, restored.workWarnings),
+            workCategories = mergeStringLists(existing.workCategories, restored.workCategories),
+            workTags = mergeStringLists(existing.workTags, restored.workTags),
+            workFandoms = mergeStringLists(existing.workFandoms, restored.workFandoms),
+            workCharacters = mergeStringLists(existing.workCharacters, restored.workCharacters),
+            workRelationships = mergeStringLists(existing.workRelationships, restored.workRelationships),
+            workFreeforms = mergeStringLists(existing.workFreeforms, restored.workFreeforms)
         )
     }
 
@@ -771,6 +1372,7 @@ object BackupMergeService {
             val existing = collectionsById[id]
             val restored = archived.toWorkCollection(exportedAt = exportedAt)
             collectionsById[id] = restored.copy(
+                dateAdded = existing?.let { minInstant(it.dateAdded, restored.dateAdded) } ?: restored.dateAdded,
                 workIds = restored.workIds.map { remapWorkId(it, workIdRemap) }.distinct()
             )
             if (existing == null) created += 1 else updated += 1
@@ -796,6 +1398,7 @@ object BackupMergeService {
         val names = current.filterNot { it.isDeleted }.mapTo(mutableSetOf()) { it.name }
         var created = 0
         var updated = 0
+        val affirmedMemberships = mutableMapOf<String, Set<String>>()
 
         incoming.forEach { archived ->
             val id = BackupPaths.canonicalUuid(archived.id, "collection.id")
@@ -805,22 +1408,33 @@ object BackupMergeService {
                 now
             ) ?: parseOptionalInstant(archived.dateAdded, exportedAt)
             val existing = collectionsById[id]
+            // What this archive itself says is in the collection, and no deletion record
+            // newer than the archive's copy contradicts (iOS `archiveAffirmedMemberships`).
+            affirmedMemberships[id] = archived.workIDs
+                .map { remapWorkId(it, workIdRemap) }
+                .filterNot { workId ->
+                    tombstoneIndex.collectionMembershipResolution(
+                        collectionMembershipRecordId(id, workId), incomingModified
+                    ) == TombstoneResolution.SUPPRESS_STALE
+                }
+                .mapTo(mutableSetOf()) { BackupPaths.normalizeIdForComparison(it) }
 
             if (existing == null) {
-                if (archived.isDeleted == true) return@forEach
                 when (tombstoneIndex.collectionResolution(id, incomingModified)) {
                     TombstoneResolution.SUPPRESS_STALE -> return@forEach
                     TombstoneResolution.REVIVE_NEWER,
                     TombstoneResolution.PRESERVE_AMBIGUOUS,
                     TombstoneResolution.NO_TOMBSTONE -> Unit
                 }
-                val restoredName = archived.name.uniqueName(names)
+                val restoredName = if (archived.isDeleted == true) archived.name else archived.name.uniqueName(names)
                 val restored = archived.toWorkCollection(
                     nameOverride = restoredName,
                     exportedAt = exportedAt
                 )
-                collectionsById[id] = restored
-                names += restoredName
+                collectionsById[id] = restored.copy(
+                    workIds = restored.workIds.map { remapWorkId(it, workIdRemap) }.distinct()
+                )
+                if (!restored.isDeleted) names += restoredName
                 created += 1
             } else if (mode == BackupImportMode.MERGE) {
                 // Add-only: keep the local name/fields. Still attach incoming
@@ -838,13 +1452,31 @@ object BackupMergeService {
                     .map { BackupPaths.normalizeIdForComparison(it) }
                     .toSet()
                 val added = incomingWorkIds.filter { it !in existingIds }
-                if (added.isNotEmpty()) {
-                    collectionsById[id] = existing.copy(workIds = existing.workIds + added)
+                val filled = fillCollectionFields(
+                    if (existing.isDeleted && archived.isDeleted != true) {
+                        existing.copy(isDeleted = false, deletedAt = null, permanentDeletionScheduledAt = null)
+                    } else existing,
+                    archived, incomingWins = false, exportedAt = exportedAt
+                )
+                val target = if (added.isNotEmpty()) {
+                    filled.copy(workIds = filled.workIds + added)
+                } else {
+                    filled
+                }
+                if (target != existing) {
+                    collectionsById[id] = target
                     updated += 1
                 }
             } else {
                 val localModified = existing.lastModifiedAt ?: existing.dateAdded
                 if (!SyncMerge.shouldApplyIncoming(localModified, incomingModified)) {
+                    val filled = fillCollectionFields(
+                        existing, archived, incomingWins = false, exportedAt = exportedAt
+                    )
+                    if (filled != existing) {
+                        collectionsById[id] = filled
+                        updated += 1
+                    }
                     return@forEach
                 }
                 val archivedIsDeleted = archived.isDeleted == true
@@ -861,42 +1493,126 @@ object BackupMergeService {
                         ) == TombstoneResolution.SUPPRESS_STALE
                     }
                 val deletionState = restoredDeletionState(archived.isDeleted)
-                collectionsById[id] = existing.copy(
+                val base = existing.copy(
                     name = if (archivedIsDeleted) existing.name else archived.name,
-                    dateAdded = BackupValidator.parseInstant(
+                    dateAdded = minInstant(existing.dateAdded, BackupValidator.parseInstant(
                         archived.dateAdded,
                         "collection.dateAdded",
                         exportedAt
+                    )),
+                    createdAt = minNullableInstant(
+                        existing.createdAt,
+                        parseOptionalInstant(archived.createdAt, exportedAt)
                     ),
                     workIds = mergedWorkIds,
                     description = archived.description ?: existing.description,
                     sortOrder = archived.sortOrder ?: existing.sortOrder,
                     lastModifiedAt = incomingModified ?: existing.lastModifiedAt,
+                    syncStatusRaw = archived.syncStatusRaw ?: existing.syncStatusRaw,
                     isDeleted = deletionState.isDeleted,
                     deletedAt = if (deletionState.isDeleted) {
                         parseOptionalInstant(archived.deletedAt, exportedAt) ?: incomingModified
                     } else {
                         null
                     },
-                    permanentDeletionScheduledAt = deletionState.permanentDeletionScheduledAt
+                    permanentDeletionScheduledAt = keptDeletionSchedule(
+                        deletionState.permanentDeletionScheduledAt,
+                        existing.isDeleted,
+                        existing.permanentDeletionScheduledAt
+                    )
+                )
+                collectionsById[id] = fillCollectionFields(
+                    base, archived, incomingWins = true, exportedAt = exportedAt
                 )
                 if (!archivedIsDeleted) names += archived.name
                 updated += 1
             }
         }
 
+        // iOS's second pass, in every mode but Replace: a work already in a collection here is
+        // taken out by a trusted deletion record newer than the collection's last membership
+        // change, unless this archive affirms it. Without it a removal made on another device
+        // never arrived when File Merge only added, or when this device's copy of the
+        // collection was the newer one, and the next export published the work again
+        // (audit A23-3; queue memberships and annotations already have this pass).
+        if (mode != BackupImportMode.REPLACE_LIBRARY) {
+            collectionsById.entries.forEach { entry ->
+                // Only a collection this archive carries, as on iOS, where the pass belongs
+                // to that collection's own restore.
+                val affirmed = affirmedMemberships[entry.key] ?: return@forEach
+                val collection = entry.value
+                val changedAt = collection.lastMembershipChangedAt ?: collection.lastModifiedAt
+                val kept = collection.workIds.filterNot { workId ->
+                    BackupPaths.normalizeIdForComparison(workId) !in affirmed &&
+                        tombstoneIndex.collectionMembershipResolution(
+                            collectionMembershipRecordId(entry.key, workId), changedAt
+                        ) == TombstoneResolution.SUPPRESS_STALE
+                }
+                if (kept.size != collection.workIds.size) entry.setValue(collection.copy(workIds = kept))
+            }
+        }
+
         return MergeItems(collectionsById.values.sortedBy { it.name.lowercase() }, created, updated)
+    }
+
+    private fun fillCollectionFields(
+        existing: WorkCollection,
+        archived: BackupCollection,
+        incomingWins: Boolean,
+        exportedAt: Instant?
+    ): WorkCollection {
+        val (chosenHue, chosenHex) = SyncMerge.chosenColor(
+            local = existing.hue to existing.colorHex,
+            incoming = archived.hue to archived.colorHex,
+            incomingWins = incomingWins
+        )
+        val keepsOffline = if (archived.keepsWorksOffline != null && (incomingWins || existing.keepsWorksOffline == null)) {
+            archived.keepsWorksOffline
+        } else {
+            existing.keepsWorksOffline
+        }
+        val onHome = if (archived.showsOnHome != null && (incomingWins || !existing.showsOnHome)) {
+            archived.showsOnHome
+        } else {
+            existing.showsOnHome
+        }
+        val orderRaw = if (!archived.workOrderRaw.isNullOrEmpty() && (incomingWins || existing.workOrderRaw.isEmpty())) {
+            archived.workOrderRaw
+        } else {
+            existing.workOrderRaw
+        }
+        return existing.copy(
+            dateAdded = minInstant(existing.dateAdded, BackupValidator.parseInstant(
+                archived.dateAdded, "collection.dateAdded", exportedAt
+            )),
+            createdAt = minNullableInstant(
+                existing.createdAt,
+                parseOptionalInstant(archived.createdAt, exportedAt)
+            ),
+            syncStatusRaw = if (incomingWins) {
+                archived.syncStatusRaw ?: existing.syncStatusRaw
+            } else {
+                existing.syncStatusRaw ?: archived.syncStatusRaw
+            },
+            hue = chosenHue,
+            colorHex = chosenHex,
+            keepsWorksOffline = keepsOffline,
+            showsOnHome = onHome,
+            workOrderRaw = orderRaw
+        )
     }
 
     private fun mergeSavedSearches(
         current: List<SavedSearch>,
-        incoming: List<BackupSavedSearch>,
+        incoming: List<BackupSavedSearch>?,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
         exportedAt: Instant? = null,
         now: Instant = Instant.now(),
         tombstonesById: MutableMap<String, SyncTombstone>
     ): MergeItems<SavedSearch> {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return MergeItems(current, 0, 0)
+
         val searchesById = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
@@ -904,7 +1620,7 @@ object BackupMergeService {
         var created = 0
         var updated = 0
 
-        incoming.forEach { archived ->
+        incoming.orEmpty().forEach { archived ->
             val id = BackupPaths.canonicalUuid(archived.id, "savedSearch.id")
             if (mode != BackupImportMode.REPLACE_LIBRARY) {
                 val incomingModified = BackupValidator.parseInstant(
@@ -942,8 +1658,21 @@ object BackupMergeService {
             }
         }
 
+        // A search this device still has that a trusted tombstone says was deleted
+        // elsewhere (iOS `applyTombstonesToExisting`). The loop above only declines
+        // to add one back: the copy already here stayed visible, and was published
+        // again on the next export, so the deletion could never settle between two
+        // devices. The reading-log merges below already make this pass. Never in
+        // Replace, which is "make this device look like the archive".
+        if (mode != BackupImportMode.REPLACE_LIBRARY) {
+            searchesById.entries.removeAll { (id, search) ->
+                tombstoneIndex.savedSearchResolution(id, search.dateAdded) ==
+                    TombstoneResolution.SUPPRESS_STALE
+            }
+        }
+
         if (mode == BackupImportMode.REPLACE_LIBRARY) {
-            val incomingIds = incoming.mapTo(mutableSetOf()) {
+            val incomingIds = incoming.orEmpty().mapTo(mutableSetOf()) {
                 BackupPaths.canonicalUuid(it.id, "savedSearch.id")
             }
             searchesById.keys.toList().forEach { id ->
@@ -985,8 +1714,9 @@ object BackupMergeService {
     private fun mergeQueues(
         currentQueues: List<ReadingQueue>,
         currentMemberships: List<ReadingQueueMembership>,
-        incomingQueues: List<BackupReadingQueue>,
-        incomingMemberships: List<BackupReadingQueueMembership>,
+        currentQueueTagNames: Map<String, List<String>>,
+        incomingQueues: List<BackupReadingQueue>?,
+        incomingMemberships: List<BackupReadingQueueMembership>?,
         worksById: Map<String, SavedWork>,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
@@ -999,13 +1729,16 @@ object BackupMergeService {
         }
         var queuesCreated = 0
         var queuesUpdated = 0
+        var suppressedQueues = 0
+        var revivedQueues = 0
+        var ambiguousQueueConflicts = 0
 
         // iOS folds each queue's *membership* timestamps into the conflict clock
         // (`ReadingQueue.effectiveModifiedAt(memberships:)`). Passing an empty list
         // here — which is what this used to do — makes a queue whose memberships
         // changed but whose `dateUpdated` did not pick a different winner on
         // Android than on iOS, from the very same file.
-        val incomingMembershipTimes = incomingMemberships
+        val incomingMembershipTimes = incomingMemberships.orEmpty()
             .groupBy { BackupPaths.normalizeIdForComparison(it.queueID) }
             .mapValues { (_, memberships) ->
                 memberships.mapNotNull { membership ->
@@ -1029,8 +1762,11 @@ object BackupMergeService {
             .firstOrNull { it.kindRaw == ReadingQueueKind.SAVED_FOR_LATER }
             ?.let { BackupPaths.normalizeIdForComparison(it.id) }
         val queueIdRemap = mutableMapOf<String, String>()
+        val queueTagNamesByQueueId = currentQueueTagNames
+            .mapKeys { BackupPaths.normalizeIdForComparison(it.key) }
+            .mapValuesTo(linkedMapOf()) { it.value.normalizedNames() }
 
-        incomingQueues.forEach { archived ->
+        incomingQueues.orEmpty().forEach { archived ->
             val incomingId = BackupPaths.canonicalUuid(archived.id, "queue.id")
             val isSystemQueue = archived.kindRaw == ReadingQueueKind.SAVED_FOR_LATER
             val id = if (isSystemQueue && localSystemQueueId != null) localSystemQueueId else incomingId
@@ -1050,27 +1786,49 @@ object BackupMergeService {
 
             val existing = queuesById[id]
             if (existing == null) {
+                // Same branches as before. The counts are the decision this
+                // restore already made; an existing queue is not re-checked.
                 when (tombstoneIndex.queueResolution(id, incomingModified)) {
-                    TombstoneResolution.SUPPRESS_STALE -> return@forEach
-                    TombstoneResolution.REVIVE_NEWER,
-                    TombstoneResolution.PRESERVE_AMBIGUOUS,
+                    TombstoneResolution.SUPPRESS_STALE -> {
+                        suppressedQueues += 1
+                        return@forEach
+                    }
+                    TombstoneResolution.REVIVE_NEWER -> revivedQueues += 1
+                    TombstoneResolution.PRESERVE_AMBIGUOUS -> ambiguousQueueConflicts += 1
                     TombstoneResolution.NO_TOMBSTONE -> Unit
                 }
-                queuesById[id] = archived.toReadingQueue(exportedAt)
+                val created = archived.toReadingQueue(exportedAt)
+                queuesById[id] = if (isSystemQueue) {
+                    // iOS `ensureSavedForLaterQueue` creates the system queue at
+                    // -1000 and does not copy an archived sort onto it.
+                    created.copy(sortOrder = ReadingQueueKind.SAVED_FOR_LATER_SORT_ORDER)
+                } else {
+                    created
+                }
                 queuesCreated += 1
             } else if (mode == BackupImportMode.MERGE) {
                 // Keep local queue name / fields. New memberships still insert below.
+                val filled = fillQueueFields(
+                    if (existing.isDeleted && archived.isDeleted != true) {
+                        existing.copy(isDeleted = false, deletedAt = null, permanentDeletionScheduledAt = null)
+                    } else existing,
+                    archived, incomingWins = false, exportedAt = exportedAt
+                )
+                if (filled != existing) {
+                    queuesById[id] = filled
+                    queuesUpdated += 1
+                }
             } else {
                 val localModified = SyncMerge.effectiveQueueModifiedAt(
                     queueUpdatedAt = existing.dateUpdated,
                     lastMembershipChangedAt = existing.lastMembershipChangedAt,
                     membershipModifiedAts = localMembershipTimes[id].orEmpty()
                 )
-                if (SyncMerge.shouldApplyIncoming(localModified, incomingModified)) {
+                if (mode == BackupImportMode.REPLACE_LIBRARY || SyncMerge.shouldApplyIncoming(localModified, incomingModified)) {
                     val restored = archived.toReadingQueue(exportedAt)
                     val finalIsDeleted = !isSystemQueue && restored.isDeleted
                     val deletionState = restoredDeletionState(finalIsDeleted)
-                    queuesById[id] = restored.copy(
+                    val base = restored.copy(
                         // Keep the local identity: local memberships already point
                         // at it, and for the system queue the incoming id is a
                         // different platform's UUID entirely.
@@ -1080,12 +1838,49 @@ object BackupMergeService {
                         // there is no UI that could ever bring it back.
                         name = if (isSystemQueue) ReadingQueueKind.SAVED_FOR_LATER_NAME else restored.name,
                         kindRaw = if (isSystemQueue) ReadingQueueKind.SAVED_FOR_LATER else restored.kindRaw,
+                        // Archived sort is not applied to Saved for Later. iOS
+                        // keeps `min(local, -1000)` from ensure.
+                        sortOrder = if (isSystemQueue) {
+                            minOf(existing.sortOrder, ReadingQueueKind.SAVED_FOR_LATER_SORT_ORDER)
+                        } else {
+                            restored.sortOrder
+                        },
                         isDeleted = deletionState.isDeleted,
                         deletedAt = if (deletionState.isDeleted) restored.deletedAt else null,
-                        permanentDeletionScheduledAt = deletionState.permanentDeletionScheduledAt,
-                        dateCreated = minInstant(existing.dateCreated, restored.dateCreated)
+                        permanentDeletionScheduledAt = keptDeletionSchedule(
+                            deletionState.permanentDeletionScheduledAt,
+                            existing.isDeleted,
+                            existing.permanentDeletionScheduledAt
+                        ),
+                        dateCreated = minInstant(existing.dateCreated, restored.dateCreated),
+                        // Swift takes snapshot contents in Replace, while retaining
+                        // the newest existing edit clocks rather than lowering them.
+                        dateUpdated = maxOf(existing.dateUpdated, restored.dateUpdated),
+                        lastMembershipChangedAt = maxInstant(existing.lastMembershipChangedAt, restored.lastMembershipChangedAt)
+                    )
+                    val filled = fillQueueFields(existing, archived, incomingWins = true, exportedAt = exportedAt)
+                    queuesById[id] = base.copy(
+                        hue = filled.hue,
+                        colorHex = filled.colorHex,
+                        isPinned = filled.isPinned,
+                        keepsWorksOffline = filled.keepsWorksOffline,
+                        notes = filled.notes
                     )
                     queuesUpdated += 1
+                } else {
+                    val filled = fillQueueFields(existing, archived, incomingWins = false, exportedAt = exportedAt)
+                    if (filled != existing) {
+                        queuesById[id] = filled
+                        queuesUpdated += 1
+                    }
+                }
+            }
+            if (id in queuesById) {
+                queueTagNamesByQueueId[id] = if (mode == BackupImportMode.REPLACE_LIBRARY) {
+                    archived.tagNames.orEmpty().normalizedNames()
+                } else {
+                    (queueTagNamesByQueueId[id].orEmpty() + archived.tagNames.orEmpty())
+                        .normalizedNames()
                 }
             }
         }
@@ -1097,7 +1892,7 @@ object BackupMergeService {
         var membershipsUpdated = 0
         var membershipsSuppressed = 0
 
-        incomingMemberships.forEach { archived ->
+        incomingMemberships.orEmpty().forEach { archived ->
             val id = BackupPaths.canonicalUuid(archived.id, "membership.id")
             val incomingQueueId = BackupPaths.canonicalUuid(archived.queueID, "membership.queueID")
             // Follow the system-queue remap above, or these memberships would point
@@ -1121,6 +1916,8 @@ object BackupMergeService {
                     membershipsSuppressed += 1
                     return@forEach
                 }
+                // Still applied. iOS records the ambiguity and keeps the membership.
+                TombstoneResolution.PRESERVE_AMBIGUOUS -> ambiguousQueueConflicts += 1
                 else -> Unit
             }
 
@@ -1131,14 +1928,22 @@ object BackupMergeService {
                 membershipsById[id] = restored
                 membershipsCreated += 1
             } else if (mode != BackupImportMode.MERGE &&
-                SyncMerge.shouldApplyIncoming(existing.lastModifiedAt ?: existing.queuedAt, incomingModified)
+                (mode == BackupImportMode.REPLACE_LIBRARY ||
+                    SyncMerge.shouldApplyIncoming(existing.lastModifiedAt ?: existing.queuedAt, incomingModified))
             ) {
                 membershipsById[id] = restored
                 membershipsUpdated += 1
             }
         }
 
-        if (mode == BackupImportMode.REPLACE_LIBRARY) {
+        if (mode != BackupImportMode.REPLACE_LIBRARY) {
+            membershipsById.entries.removeAll { (id, membership) ->
+                tombstoneIndex.membershipResolution(id, membership.lastModifiedAt ?: membership.queuedAt) ==
+                    TombstoneResolution.SUPPRESS_STALE
+            }
+        }
+
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incomingQueues != null) {
             val incomingQueueIds = incomingQueues.mapTo(mutableSetOf()) { archived ->
                 val incomingId = BackupPaths.canonicalUuid(archived.id, "queue.id")
                 queueIdRemap[incomingId] ?: incomingId
@@ -1148,44 +1953,328 @@ object BackupMergeService {
                 val existing = queuesById[id] ?: return@forEach
                 if (existing.kindRaw == ReadingQueueKind.SAVED_FOR_LATER) return@forEach
                 queuesById.remove(id)
+                queueTagNamesByQueueId.remove(id)
             }
+        }
+
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incomingMemberships != null) {
             val incomingMembershipIds = incomingMemberships.mapTo(mutableSetOf()) {
                 BackupPaths.canonicalUuid(it.id, "membership.id")
             }
+            val systemQueueIds = queuesById.values
+                .filter { it.kindRaw == ReadingQueueKind.SAVED_FOR_LATER }
+                .mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
             membershipsById.keys.toList().forEach { id ->
-                if (id !in incomingMembershipIds) membershipsById.remove(id)
+                val membership = membershipsById.getValue(id)
+                if (id !in incomingMembershipIds &&
+                    BackupPaths.normalizeIdForComparison(membership.queueID) !in systemQueueIds
+                ) membershipsById.remove(id)
             }
         }
 
         return QueueMerge(
             queues = queuesById.values.sortedBy { it.sortOrder },
             memberships = membershipsById.values.sortedBy { it.sortOrderInQueue },
+            queueTagNamesByQueueId = queueTagNamesByQueueId,
             queuesCreated = queuesCreated,
             queuesUpdated = queuesUpdated,
             membershipsCreated = membershipsCreated,
             membershipsUpdated = membershipsUpdated,
-            membershipsSuppressed = membershipsSuppressed
+            membershipsSuppressed = membershipsSuppressed,
+            suppressedQueues = suppressedQueues,
+            revivedQueues = revivedQueues,
+            ambiguousQueueConflicts = ambiguousQueueConflicts
         )
+    }
+
+    private fun fillQueueFields(
+        existing: ReadingQueue,
+        archived: BackupReadingQueue,
+        incomingWins: Boolean,
+        exportedAt: Instant?
+    ): ReadingQueue {
+        val (chosenHue, chosenHex) = SyncMerge.chosenColor(
+            local = existing.hue to existing.colorHex,
+            incoming = archived.hue to archived.colorHex,
+            incomingWins = incomingWins
+        )
+        val pinned = if (archived.isPinned != null && (incomingWins || !existing.isPinned)) {
+            archived.isPinned
+        } else {
+            existing.isPinned
+        }
+        val keepsOffline = if (archived.keepsWorksOffline != null && (incomingWins || existing.keepsWorksOffline == null)) {
+            archived.keepsWorksOffline
+        } else {
+            existing.keepsWorksOffline
+        }
+        val queueNotes = if (archived.notes != null && (incomingWins || existing.notes == null)) {
+            archived.notes
+        } else {
+            existing.notes
+        }
+        return existing.copy(
+            dateCreated = minInstant(existing.dateCreated, BackupValidator.parseInstant(
+                archived.dateCreated, "queue.dateCreated", exportedAt
+            )),
+            hue = chosenHue,
+            colorHex = chosenHex,
+            isPinned = pinned,
+            keepsWorksOffline = keepsOffline,
+            notes = queueNotes
+        )
+    }
+
+    private fun mergeReadingSessions(
+        current: List<ReadingSessionEntity>,
+        incoming: List<BackupReadingSession>?,
+        tombstoneIndex: TombstoneIndex,
+        mode: BackupImportMode,
+        exportedAt: Instant?,
+        workIdRemap: Map<String, String>,
+        now: Instant,
+        tombstonesById: MutableMap<String, SyncTombstone>
+    ): List<ReadingSessionEntity> {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return current
+
+        val byId = current.associateByTo(linkedMapOf()) {
+            BackupPaths.normalizeIdForComparison(it.id)
+        }
+        val resolvedLocalIds = mutableSetOf<String>()
+        incoming.orEmpty().forEach { archived ->
+            val id = BackupPaths.canonicalUuid(archived.id, "readingSession.id")
+            val restored = archived.toReadingSession(exportedAt).let { session ->
+                val archivedWorkId = BackupPaths.normalizeIdForComparison(session.workID)
+                session.copy(workID = workIdRemap[archivedWorkId] ?: session.workID)
+            }
+            val incomingModified = parseOptionalInstant(archived.lastModifiedAt, exportedAt)
+                ?: restored.lastModifiedAt
+            if (mode != BackupImportMode.REPLACE_LIBRARY &&
+                tombstoneIndex.readingSessionResolution(id, incomingModified) ==
+                TombstoneResolution.SUPPRESS_STALE
+            ) return@forEach
+
+            val existing = byId[id]
+            if (existing == null) {
+                byId[id] = restored
+                resolvedLocalIds += id
+            } else {
+                resolvedLocalIds += id
+                if (mode != BackupImportMode.MERGE &&
+                    SyncMerge.shouldApplyIncoming(existing.lastModifiedAt, incomingModified)
+                ) {
+                    byId[id] = restored.copy(
+                        id = existing.id,
+                        tzOffsetSeconds = archived.tzOffsetSeconds ?: existing.tzOffsetSeconds,
+                        startProgress = archived.startProgress ?: existing.startProgress,
+                        startSpineIndex = archived.startSpineIndex ?: existing.startSpineIndex,
+                        modeRaw = archived.modeRaw ?: existing.modeRaw,
+                        playbackRate = archived.playbackRate ?: existing.playbackRate,
+                        activeSeconds = archived.activeSeconds ?: existing.activeSeconds,
+                        deviceID = archived.deviceID ?: existing.deviceID,
+                        rulesVersion = archived.rulesVersion ?: existing.rulesVersion
+                    )
+                }
+            }
+        }
+
+        if (mode != BackupImportMode.REPLACE_LIBRARY) {
+            byId.entries.removeAll { (id, session) ->
+                tombstoneIndex.readingSessionResolution(id, session.lastModifiedAt) ==
+                    TombstoneResolution.SUPPRESS_STALE
+            }
+        } else {
+            current.forEach { session ->
+                val id = BackupPaths.normalizeIdForComparison(session.id)
+                if (id !in resolvedLocalIds) {
+                    byId.remove(id)
+                    mintImmediateTombstone(
+                        session.id,
+                        SyncTombstoneRecordType.READING_SESSION,
+                        "readingSessionDeleted",
+                        now,
+                        tombstonesById
+                    )
+                }
+            }
+        }
+        return byId.values.sortedByDescending { it.startedAt }
+    }
+
+    private fun mergeReadingFavorites(
+        current: List<ReadingFavoriteEntity>,
+        incoming: List<BackupReadingFavorite>?,
+        tombstoneIndex: TombstoneIndex,
+        mode: BackupImportMode,
+        exportedAt: Instant?,
+        workIdRemap: Map<String, String>,
+        now: Instant,
+        tombstonesById: MutableMap<String, SyncTombstone>
+    ): List<ReadingFavoriteEntity> {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return current
+
+        val byId = current.associateByTo(linkedMapOf()) {
+            BackupPaths.normalizeIdForComparison(it.id)
+        }
+        val byTarget = current.associateByTo(linkedMapOf()) { "${it.kindRaw}|${it.targetKey}" }
+        val resolvedLocalIds = mutableSetOf<String>()
+        incoming.orEmpty().forEach { archived ->
+            val archivedId = BackupPaths.canonicalUuid(archived.id, "readingFavorite.id")
+            val resolvedTarget = if (archived.kindRaw == "work") {
+                runCatching { BackupPaths.canonicalUuid(archived.targetKey, "readingFavorite.targetKey") }
+                    .getOrNull()
+                    ?.let { workIdRemap[it] }
+                    ?: archived.targetKey
+            } else {
+                archived.targetKey
+            }
+            val incomingFavorite = archived.toReadingFavorite(exportedAt)
+                .copy(targetKey = resolvedTarget)
+            val incomingModified = parseOptionalInstant(archived.lastModifiedAt, exportedAt)
+                ?: incomingFavorite.lastModifiedAt
+            if (mode != BackupImportMode.REPLACE_LIBRARY &&
+                tombstoneIndex.readingFavoriteResolution(archivedId, incomingModified) ==
+                TombstoneResolution.SUPPRESS_STALE
+            ) return@forEach
+
+            val targetKey = "${archived.kindRaw}|$resolvedTarget"
+            val direct = byId[archivedId]
+            val existing = direct ?: byTarget[targetKey]
+            if (existing == null) {
+                byId[archivedId] = incomingFavorite
+                byTarget[targetKey] = incomingFavorite
+                resolvedLocalIds += archivedId
+            } else {
+                val localId = BackupPaths.normalizeIdForComparison(existing.id)
+                resolvedLocalIds += localId
+                if ((mode != BackupImportMode.MERGE || direct == null) &&
+                    SyncMerge.shouldApplyIncoming(existing.lastModifiedAt, incomingModified)
+                ) {
+                    val restored = incomingFavorite.copy(
+                        id = existing.id,
+                        kindRaw = archived.kindRaw,
+                        targetKey = resolvedTarget,
+                        createdAt = minInstant(existing.createdAt, incomingFavorite.createdAt)
+                    )
+                    byId[localId] = restored
+                    byTarget[targetKey] = restored
+                }
+            }
+        }
+
+        if (mode != BackupImportMode.REPLACE_LIBRARY) {
+            byId.entries.removeAll { (id, favorite) ->
+                tombstoneIndex.readingFavoriteResolution(id, favorite.lastModifiedAt) ==
+                    TombstoneResolution.SUPPRESS_STALE
+            }
+        } else {
+            current.forEach { favorite ->
+                val id = BackupPaths.normalizeIdForComparison(favorite.id)
+                if (id !in resolvedLocalIds) {
+                    byId.remove(id)
+                    mintImmediateTombstone(
+                        favorite.id,
+                        SyncTombstoneRecordType.READING_FAVORITE,
+                        "readingFavoriteDeleted",
+                        now,
+                        tombstonesById
+                    )
+                }
+            }
+        }
+        return byId.values.sortedByDescending { it.createdAt }
+    }
+
+    private fun mergeFandomReadWatermarks(
+        current: List<FandomReadWatermarkEntity>,
+        incoming: List<BackupFandomReadWatermark>?,
+        tombstoneIndex: TombstoneIndex,
+        mode: BackupImportMode,
+        exportedAt: Instant?,
+        now: Instant,
+        tombstonesById: MutableMap<String, SyncTombstone>
+    ): List<FandomReadWatermarkEntity> {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return current
+
+        val byId = current.associateByTo(linkedMapOf()) {
+            BackupPaths.normalizeIdForComparison(it.id)
+        }
+        val byName = current.associateByTo(linkedMapOf()) { it.fandomName }
+        val resolvedLocalIds = mutableSetOf<String>()
+        incoming.orEmpty().forEach { archived ->
+            val archivedId = BackupPaths.canonicalUuid(archived.id, "fandomReadWatermark.id")
+            val incomingWatermark = archived.toFandomReadWatermark(exportedAt)
+            val incomingModified = parseOptionalInstant(archived.lastModifiedAt, exportedAt)
+                ?: incomingWatermark.lastModifiedAt
+            if (mode != BackupImportMode.REPLACE_LIBRARY &&
+                tombstoneIndex.fandomReadWatermarkResolution(archivedId, incomingModified) ==
+                TombstoneResolution.SUPPRESS_STALE
+            ) return@forEach
+
+            val direct = byId[archivedId]
+            val existing = direct ?: byName[archived.fandomName]
+            if (existing == null) {
+                byId[archivedId] = incomingWatermark
+                byName[archived.fandomName] = incomingWatermark
+                resolvedLocalIds += archivedId
+            } else {
+                val localId = BackupPaths.normalizeIdForComparison(existing.id)
+                resolvedLocalIds += localId
+                if ((mode != BackupImportMode.MERGE || direct == null) &&
+                    SyncMerge.shouldApplyIncoming(existing.lastModifiedAt, incomingModified)
+                ) {
+                    val restored = incomingWatermark.copy(id = existing.id)
+                    byId[localId] = restored
+                    byName[archived.fandomName] = restored
+                }
+            }
+        }
+
+        if (mode != BackupImportMode.REPLACE_LIBRARY) {
+            byId.entries.removeAll { (id, watermark) ->
+                tombstoneIndex.fandomReadWatermarkResolution(id, watermark.lastModifiedAt) ==
+                    TombstoneResolution.SUPPRESS_STALE
+            }
+        } else {
+            current.forEach { watermark ->
+                val id = BackupPaths.normalizeIdForComparison(watermark.id)
+                if (id !in resolvedLocalIds) {
+                    byId.remove(id)
+                    mintImmediateTombstone(
+                        watermark.id,
+                        SyncTombstoneRecordType.FANDOM_READ_WATERMARK,
+                        "fandomReadWatermarkDeleted",
+                        now,
+                        tombstonesById
+                    )
+                }
+            }
+        }
+        return byId.values.sortedBy { it.fandomName }
     }
 
     private fun mergeAnnotations(
         current: List<ReadingAnnotation>,
-        incoming: List<BackupAnnotation>,
+        incoming: List<BackupAnnotation>?,
         worksById: Map<String, SavedWork>,
         tombstoneIndex: TombstoneIndex,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
         exportedAt: Instant? = null,
         now: Instant = Instant.now(),
-        workIdRemap: Map<String, String> = emptyMap()
+        workIdRemap: Map<String, String> = emptyMap(),
+        tombstonesById: MutableMap<String, SyncTombstone>
     ): AnnotationMerge {
+        if (mode == BackupImportMode.REPLACE_LIBRARY && incoming == null) return AnnotationMerge(current, 0, 0, 0)
+
         val byId = current.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
+        val preexistingIds = byId.keys.toSet()
         var created = 0
         var updated = 0
         var suppressed = 0
 
-        incoming.forEach { archived ->
+        incoming.orEmpty().forEach { archived ->
             val id = BackupPaths.canonicalUuid(archived.id, "annotation.id")
             val workId = remapWorkId(
                 BackupPaths.canonicalUuid(archived.workID, "annotation.workID"),
@@ -1218,11 +2307,19 @@ object BackupMergeService {
             if (existing == null) {
                 byId[id] = restored
                 created += 1
-            } else if (mode == BackupImportMode.MERGE) {
+            } else if (mode == BackupImportMode.MERGE &&
+                tombstoneIndex.annotationResolution(id, existing.effectiveLastModifiedAt) != TombstoneResolution.SUPPRESS_STALE
+            ) {
                 // Keep local note / locator / color. New ids still insert above.
+                // Not when the copy here is one the sweep below removes (it is older than the deletion)
+                // and the archive's is the one made after that deletion: skipped, the old copy was swept
+                // and the newer one never installed, so neither was left (audit A30-4, iOS T-376).
             } else if (mode == BackupImportMode.REPLACE_LIBRARY ||
                 SyncMerge.shouldApplyIncoming(existing.effectiveLastModifiedAt, incomingModified)
             ) {
+                if (id in preexistingIds && existing.note.isNotEmpty() && existing.note != restored.note) {
+                    parkDisplacedNote(existing, workId, byId, now)
+                }
                 byId[id] = restored.copy(
                     createdAt = minInstant(existing.createdAt, restored.createdAt)
                 )
@@ -1230,13 +2327,24 @@ object BackupMergeService {
             }
         }
 
+        if (mode != BackupImportMode.REPLACE_LIBRARY) {
+            byId.entries.removeAll { (id, annotation) ->
+                tombstoneIndex.annotationResolution(id, annotation.effectiveLastModifiedAt) ==
+                    TombstoneResolution.SUPPRESS_STALE
+            }
+        }
         if (mode == BackupImportMode.REPLACE_LIBRARY) {
-            val incomingIds = incoming.mapTo(mutableSetOf()) {
+            val incomingIds = incoming.orEmpty().mapTo(mutableSetOf()) {
                 BackupPaths.canonicalUuid(it.id, "annotation.id")
             }
             byId.keys.toList().forEach { id ->
-                if (id !in incomingIds) byId.remove(id)
+                if (id in preexistingIds && id !in incomingIds) byId.remove(id)
             }
+        }
+
+        // iOS runs this only after restoring at least one archived annotation.
+        if (!incoming.isNullOrEmpty()) {
+            dedupeSamePassageAnnotations(byId, preexistingIds, worksById.keys, tombstonesById, now)
         }
 
         return AnnotationMerge(
@@ -1247,17 +2355,64 @@ object BackupMergeService {
         )
     }
 
-    private fun Map<String, ByteArray>.normalizedWorkFileMap(): Map<String, ByteArray> {
-        return mapKeys { BackupPaths.normalizeIdForComparison(it.key) }
+    /** iOS parkDisplacedNote: born hidden, original anchor/colour/creation, fresh UUID and edit/delete clocks. */
+    private fun parkDisplacedNote(
+        original: ReadingAnnotation,
+        workId: String,
+        byId: MutableMap<String, ReadingAnnotation>,
+        now: Instant
+    ) {
+        if (original.note.isEmpty()) return
+        val parked = original.copy(
+            id = UUID.randomUUID().toString(), workID = workId,
+            kindRaw = original.kindRaw.takeIf { it == "bookmark" || it == "highlight" } ?: "bookmark",
+            colorRaw = original.colorRaw,
+            isPendingDeletion = true, deletedAt = now, lastModifiedAt = now
+        )
+        byId[parked.id] = parked
     }
 
-    private fun BackupSettingsPayload.retargetRenamedFont(
-        renamedFonts: Map<String, String>
-    ): BackupSettingsPayload {
-        if (!readerFontID.startsWith("custom:")) return this
-        val fileName = readerFontID.removePrefix("custom:")
-        val newFileName = renamedFonts[fileName] ?: return this
-        return copy(readerFontID = "custom:$newFileName")
+    private fun dedupeSamePassageAnnotations(
+        byId: MutableMap<String, ReadingAnnotation>,
+        preexistingIds: Set<String>,
+        workIds: Set<String>,
+        tombstonesById: MutableMap<String, SyncTombstone>,
+        now: Instant
+    ) {
+        // Not a row with no locator: iOS has none, and Android's oldest builds stored some.
+        // Grouped by an empty string they would all be "the same passage" and collapse to one.
+        val groups = byId.values.filter {
+            !it.isPendingDeletion && it.deletedAt == null && it.locatorString.isNotBlank() &&
+                BackupPaths.normalizeIdForComparison(it.workID) in workIds
+        }
+            .groupBy { Triple(BackupPaths.normalizeIdForComparison(it.workID), it.kindRaw, it.locatorString) }
+        for (group in groups.values.filter { it.size > 1 }) {
+            val ranked = group.sortedWith(compareByDescending<ReadingAnnotation> { it.effectiveLastModifiedAt }
+                .thenBy { BackupPaths.normalizeIdForComparison(it.id) })
+            var winner = ranked.first()
+            for (loser in ranked.drop(1)) {
+                if (loser.note.isNotEmpty() && loser.note != winner.note) {
+                    if (winner.note.isEmpty()) {
+                        winner = winner.copy(note = loser.note, lastModifiedAt = now)
+                        byId[BackupPaths.normalizeIdForComparison(winner.id)] = winner
+                    } else {
+                        parkDisplacedNote(loser, loser.workID, byId, now)
+                    }
+                }
+                mintImmediateTombstone(loser.id, SyncTombstoneRecordType.READING_ANNOTATION,
+                    "samePassageDeduped", now, tombstonesById)
+                val id = BackupPaths.normalizeIdForComparison(loser.id)
+                if (id in preexistingIds) {
+                    byId[id] = loser.copy(isPendingDeletion = true, deletedAt = now, lastModifiedAt = now)
+                } else {
+                    byId.remove(id)
+                }
+            }
+        }
+    }
+
+    private fun Map<String, ByteArray>.normalizedWorkFileMap(): Map<String, ByteArray> {
+        return mapKeys { BackupPaths.normalizeIdForComparison(it.key) }
     }
 
     private fun String.uniqueName(existingNames: Set<String>): String {
@@ -1316,6 +2471,12 @@ object BackupMergeService {
 
     private fun minInstant(a: Instant, b: Instant): Instant = if (a.isBefore(b)) a else b
 
+    private fun minNullableInstant(a: Instant?, b: Instant?): Instant? = when {
+        a == null -> b
+        b == null -> a
+        else -> minInstant(a, b)
+    }
+
     private fun maxInstant(a: Instant?, b: Instant?): Instant? {
         return when {
             a == null -> b
@@ -1334,7 +2495,6 @@ object BackupMergeService {
     private data class FontMerge(
         val items: List<CustomFont>,
         val filesToWrite: Map<String, ByteArray>,
-        val renamedFonts: Map<String, String>,
         val created: Int,
         val updated: Int
     )
@@ -1342,11 +2502,15 @@ object BackupMergeService {
     private data class QueueMerge(
         val queues: List<ReadingQueue>,
         val memberships: List<ReadingQueueMembership>,
+        val queueTagNamesByQueueId: Map<String, List<String>>,
         val queuesCreated: Int,
         val queuesUpdated: Int,
         val membershipsCreated: Int,
         val membershipsUpdated: Int,
-        val membershipsSuppressed: Int
+        val membershipsSuppressed: Int,
+        val suppressedQueues: Int,
+        val revivedQueues: Int,
+        val ambiguousQueueConflicts: Int
     )
 
     private data class AnnotationMerge(
@@ -1356,11 +2520,106 @@ object BackupMergeService {
         val suppressed: Int
     )
 
-    private val FUTURE_CLOCK_SKEW: Duration = Duration.ofHours(24)
+    /** Maximum future clock skew allowed on backup/sync timestamps (iOS `maxFutureTimestampSkew`). */
+    val FUTURE_CLOCK_SKEW: Duration = Duration.ofHours(24)
+
+    /**
+     * Queued-work half of Apple `ReadingQueueService.normalize`. A membership
+     * sets `isQueuedForLater`. A queued work whose EPUB is in this restore
+     * becomes `preserved` (and gains `preservedAt` only when the archive had
+     * none). Unknown metadata that still needs an AO3 refresh becomes
+     * `pending`. Works with no membership are left alone so a pass-through
+     * preservation status is not rewritten to `notPreserved`.
+     *
+     * ponytail: iOS's second pass is not ported. iOS also clears the flag of a
+     * work that claims it and is in no queue, so a work taken out of its last
+     * queue on another device stops being queued. Older Android data holds
+     * queued works that carry the flag and no membership at all
+     * (`restoreKeepsAQueueOnlyWorkOutOfTheLibrary`); cleared, they would be in
+     * neither the library nor a queue. Port it once those have memberships.
+     */
+    private fun normalizeQueuedWorks(
+        worksById: MutableMap<String, SavedWork>,
+        memberships: List<ReadingQueueMembership>,
+        epubIds: Set<String>,
+        now: Instant,
+        reconcilePreservation: Boolean
+    ) {
+        val queuedIds = memberships.mapTo(mutableSetOf()) {
+            BackupPaths.normalizeIdForComparison(it.workID)
+        }
+        for ((id, work) in worksById) {
+            if (BackupPaths.normalizeIdForComparison(id) !in queuedIds) continue
+            if (!reconcilePreservation) {
+                worksById[id] = work.copy(isQueuedForLater = true)
+                continue
+            }
+            val hasFile = work.hasEpub &&
+                BackupPaths.normalizeIdForComparison(work.id) in epubIds
+            var status = work.epubPreservationStatusRaw
+            var preservedAt = work.preservedAt
+            if (hasFile) {
+                if (status != "preserving") status = "preserved"
+                if (preservedAt == null) preservedAt = now
+            } else if (status == null || status == "notPreserved") {
+                status = "queued"
+            }
+            var metadata = work.metadataSyncStatusRaw
+            if ((metadata == null || metadata == "unknown") && work.needsAO3Refresh(now)) {
+                metadata = "pending"
+            }
+            worksById[id] = work.copy(
+                isQueuedForLater = true,
+                epubPreservationStatusRaw = status,
+                preservedAt = preservedAt,
+                metadataSyncStatusRaw = metadata
+            )
+        }
+    }
+
+    /**
+     * Apple restore derives `lastMembershipChangedAt` from membership clocks
+     * and pins Saved for Later at [ReadingQueueKind.SAVED_FOR_LATER_SORT_ORDER].
+     */
+    private fun finishRestoredQueues(
+        queues: List<ReadingQueue>,
+        memberships: List<ReadingQueueMembership>
+    ): List<ReadingQueue> {
+        val byQueue = memberships.groupBy { BackupPaths.normalizeIdForComparison(it.queueID) }
+        return queues.map { queue ->
+            val pinned = if (queue.kindRaw == ReadingQueueKind.SAVED_FOR_LATER) {
+                val sort = minOf(queue.sortOrder, ReadingQueueKind.SAVED_FOR_LATER_SORT_ORDER)
+                if (sort == queue.sortOrder) queue else queue.copy(sortOrder = sort)
+            } else {
+                queue
+            }
+            val times = byQueue[BackupPaths.normalizeIdForComparison(pinned.id)]
+                .orEmpty()
+                .map { it.lastModifiedAt ?: it.queuedAt }
+            val bumped = (listOfNotNull(pinned.lastMembershipChangedAt) + times).maxOrNull()
+            if (bumped != null && bumped != pinned.lastMembershipChangedAt) {
+                pinned.copy(lastMembershipChangedAt = bumped)
+            } else {
+                pinned
+            }
+        }.sortedBy { it.sortOrder }
+    }
 }
 
 /** Apple `SyncMerge` helpers used by backup restore. */
 object SyncMerge {
+    fun chosenColor(
+        local: Pair<Double?, String?>,
+        incoming: Pair<Double?, String?>,
+        incomingWins: Boolean
+    ): Pair<Double?, String?> {
+        val incomingHue = incoming.first ?: return local
+        if (!incomingWins && local.first != null) return local
+        if (incoming.second == null && local.second != null && local.first != null &&
+            kotlin.math.abs(local.first!! - incomingHue) < 0.01) return local
+        return incomingHue to incoming.second
+    }
+
     fun shouldApplyIncoming(localModifiedAt: Instant?, incomingModifiedAt: Instant?): Boolean {
         if (incomingModifiedAt == null) return false
         if (localModifiedAt == null) return true
@@ -1416,6 +2675,9 @@ internal class TombstoneIndex(
     private val collectionMembershipById = mutableMapOf<String, SyncTombstone>()
     private val bookmarkById = mutableMapOf<String, SyncTombstone>()
     private val savedSearchById = mutableMapOf<String, SyncTombstone>()
+    private val readingSessionById = mutableMapOf<String, SyncTombstone>()
+    private val readingFavoriteById = mutableMapOf<String, SyncTombstone>()
+    private val fandomReadWatermarkById = mutableMapOf<String, SyncTombstone>()
 
     init {
         tombstones.forEach { tombstone ->
@@ -1453,6 +2715,12 @@ internal class TombstoneIndex(
                     indexNewest(bookmarkById, recordId, tombstone)
                 SyncTombstoneRecordType.SAVED_SEARCH ->
                     indexNewest(savedSearchById, recordId, tombstone)
+                SyncTombstoneRecordType.READING_SESSION ->
+                    indexNewest(readingSessionById, recordId, tombstone)
+                SyncTombstoneRecordType.READING_FAVORITE ->
+                    indexNewest(readingFavoriteById, recordId, tombstone)
+                SyncTombstoneRecordType.FANDOM_READ_WATERMARK ->
+                    indexNewest(fandomReadWatermarkById, recordId, tombstone)
                 else -> Unit
             }
         }
@@ -1539,6 +2807,30 @@ internal class TombstoneIndex(
         )
     }
 
+    fun readingSessionResolution(id: String, incomingModifiedAt: Instant?): TombstoneResolution {
+        return SyncMerge.tombstoneResolution(
+            incomingModifiedAt,
+            readingSessionById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
+        )
+    }
+
+    fun readingFavoriteResolution(id: String, incomingModifiedAt: Instant?): TombstoneResolution {
+        return SyncMerge.tombstoneResolution(
+            incomingModifiedAt,
+            readingFavoriteById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
+        )
+    }
+
+    fun fandomReadWatermarkResolution(
+        id: String,
+        incomingModifiedAt: Instant?
+    ): TombstoneResolution {
+        return SyncMerge.tombstoneResolution(
+            incomingModifiedAt,
+            fandomReadWatermarkById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
+        )
+    }
+
     private fun canonicalSourceUrl(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
@@ -1556,4 +2848,37 @@ internal class TombstoneIndex(
         }
         map[key] = tombstone
     }
+}
+
+/**
+ * iOS `KudosBackupService.mayReplaceEPUB`: whether a restore may overwrite a local work's EPUB
+ * with an archived one. A new record has nothing to lose and a work with no file can always be
+ * filled in. A preserved work that still has its file is never replaced: preservation is the
+ * promise that this exact copy is kept, often of a work that no longer exists upstream.
+ * Otherwise only a newer archive replaces it.
+ */
+internal fun mayReplaceEpub(
+    hasLocalFile: Boolean,
+    isPreserved: Boolean,
+    isNewRecord: Boolean,
+    incomingIsNewer: Boolean
+): Boolean = isNewRecord || !hasLocalFile || (!isPreserved && incomingIsNewer)
+
+/** Shared merge/install policy, including iOS File Merge's add-only overlap rule. */
+internal fun mayRestoreEpub(
+    local: SavedWork?,
+    hasLocalFile: Boolean,
+    mode: BackupImportMode,
+    incomingModifiedAt: Instant?
+): Boolean = if (mode == BackupImportMode.MERGE && local != null && !local.isDeleted) {
+    !hasLocalFile
+} else {
+    mayReplaceEpub(
+        hasLocalFile = hasLocalFile,
+        isPreserved = local?.epubPreservationStatusRaw == "preserved",
+        isNewRecord = local == null || mode == BackupImportMode.REPLACE_LIBRARY,
+        incomingIsNewer = local != null && SyncMerge.shouldApplyIncoming(
+            local.effectiveLastModifiedAt, incomingModifiedAt
+        )
+    )
 }

@@ -1,5 +1,7 @@
 package io.github.cidy02.kudos.reader.settings
 
+import androidx.compose.ui.graphics.Color
+
 /**
  * Engine-agnostic declaration of an imported custom font file on disk.
  */
@@ -7,7 +9,7 @@ data class CustomFontDeclaration(
     /** Selection ID or family name, matching [ReaderPreferences.fontFamily] (e.g. "custom:uuid.ttf"). */
     val fontFamily: String,
     /** Absolute path to the font file on disk. */
-    val fontPath: String,
+    val fontPath: String? = null,
     /** Optional alternate font family identifiers (e.g. display name or raw filename). */
     val alternates: List<String> = emptyList()
 )
@@ -19,6 +21,9 @@ data class CustomFontDeclaration(
  */
 data class ReaderPreferences(
     val theme: ReaderColorTheme = ReaderColorTheme.Light,
+    /** Exact custom paper/body colours; null keeps [theme]'s preset colours. */
+    val pageBackgroundColor: Color? = null,
+    val pageTextColor: Color? = null,
     /** true = continuous scroll, false = paged. */
     val scroll: Boolean = true,
     /** 1 or 2 columns (two-page only meaningful in paged mode). */
@@ -41,6 +46,8 @@ data class ReaderPreferences(
     /** TTS speech pitch (1.0 = normal). */
     val speechPitch: Float = 1.0f,
     val speechVoiceIdentifier: String? = null,
+    /** Settings › Listening's Engine: a [ReaderTTSEngineKind.rawValue], or "" for Automatic. */
+    val speechEngine: String = ReaderSpeechPreferences.AUTOMATIC_ENGINE,
     /** Registered custom font declarations from disk. */
     val fontDeclarations: List<CustomFontDeclaration> = emptyList()
 )

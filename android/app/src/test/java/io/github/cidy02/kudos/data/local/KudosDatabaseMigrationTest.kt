@@ -1,5 +1,11 @@
 package io.github.cidy02.kudos.data.local
 
+import java.io.File
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.Json
 import android.content.Context
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -234,17 +240,402 @@ class KudosDatabaseMigrationTest {
     }
 
     @Test
-    fun roomOpensFreshDatabaseAtVersion9WithMigrationRegistered() {
+    fun migrate9To10_addsHasGivenKudosDefaultingToFalse() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name("kudos-migration-9-10")
+                .callback(object : SupportSQLiteOpenHelper.Callback(9) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        createLegacyWorkFixture(db, 9)
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        try {
+            val columnsBefore = columnNames(db, "works")
+            assertFalse(columnNames(db, "works").contains("hasGivenKudos"))
+
+            KudosDatabaseMigrations.MIGRATION_9_10.migrate(db)
+            db.version = 10
+
+            db.query("SELECT hasGivenKudos FROM works WHERE id = ?", arrayOf("work-pre")).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
+            }
+            assertEquals(columnsBefore + "hasGivenKudos", columnNames(db, "works"))
+            assertLegacyWorkSurvived(db)
+            assertEquals(10, db.version)
+        } finally {
+            db.close()
+            helper.close()
+        }
+    }
+
+    /**
+     * The strongest check short of a device: build the database exactly as an
+     * exported schema describes it, then let Room migrate it to the current
+     * version and validate every table against the entities. A column with the
+     * wrong type, nullability or default fails here, not on a user's phone.
+     * Released 0.2.1 and 0.2.2 are schema 7.
+     */
+    @Test
+    fun releasedSchema7MigratesToCurrentAndPassesRoomValidation() = migrateFromExportedSchema(7)
+
+    @Test
+    fun schema10MigratesToCurrentAndPassesRoomValidation() = migrateFromExportedSchema(10)
+
+    @Test
+    fun schema12MigratesToCurrentAndPassesRoomValidation() = migrateFromExportedSchema(12)
+
+    @Test
+    fun migrate12To13AddsNullableDownloadedAtWithoutBackfill() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name("kudos-migration-12-13")
+                .callback(object : SupportSQLiteOpenHelper.Callback(12) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        createLegacyWorkFixture(db, 12)
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        try {
+            val columnsBefore = columnNames(db, "works")
+            KudosDatabaseMigrations.MIGRATION_12_13.migrate(db)
+            db.version = 13
+
+            assertTrue(columnNames(db, "works").contains("downloadedAt"))
+            db.query("SELECT downloadedAt FROM works WHERE id = 'work-pre'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.isNull(0))
+            }
+            assertEquals(columnsBefore + "downloadedAt", columnNames(db, "works"))
+            assertLegacyWorkSurvived(db)
+            assertEquals(13, db.version)
+        } finally {
+            db.close()
+            helper.close()
+        }
+    }
+
+    @Test
+    fun schema13MigratesTo14AndPassesRoomValidation() = migrateFromExportedSchema(13)
+
+    @Test
+    fun schema14MigratesToCurrentAndPassesRoomValidation() = migrateFromExportedSchema(14)
+
+    @Test
+    fun schema15MigratesToCurrentAndPassesRoomValidation() = migrateFromExportedSchema(15)
+
+    @Test
+    fun migrate15To16AddsNullableCoverArtPreferenceWithoutBackfill() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "kudos-migration-15-16"
+        context.deleteDatabase(dbName)
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(15) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        createLegacyWorkFixture(db, 15)
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        try {
+            val columnsBefore = columnNames(db, "works")
+            assertFalse(columnsBefore.contains("coverArtPreferenceRaw"))
+            assertFalse(columnsBefore.contains("coverArtPreferenceChangedAt"))
+
+            KudosDatabaseMigrations.MIGRATION_15_16.migrate(db)
+            db.version = 16
+
+            assertEquals(
+                columnsBefore + "coverArtPreferenceRaw" + "coverArtPreferenceChangedAt",
+                columnNames(db, "works")
+            )
+            db.query("SELECT coverArtPreferenceRaw, coverArtPreferenceChangedAt FROM works WHERE id = 'work-pre'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.isNull(0))
+                assertTrue(cursor.isNull(1))
+            }
+            db.execSQL(
+                "UPDATE works SET coverArtPreferenceRaw = 'generated', coverArtPreferenceChangedAt = 1700000000123 WHERE id = 'work-pre'"
+            )
+            db.query("SELECT coverArtPreferenceRaw, coverArtPreferenceChangedAt FROM works WHERE id = 'work-pre'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("generated", cursor.getString(0))
+                assertEquals(1700000000123L, cursor.getLong(1))
+            }
+            db.execSQL(
+                "UPDATE works SET coverArtPreferenceRaw = 'follow', coverArtPreferenceChangedAt = 1700000000124 WHERE id = 'work-pre'"
+            )
+            db.query("SELECT coverArtPreferenceRaw, coverArtPreferenceChangedAt FROM works WHERE id = 'work-pre'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("follow", cursor.getString(0))
+                assertEquals(1700000000124L, cursor.getLong(1))
+            }
+            db.execSQL(
+                "UPDATE works SET coverArtPreferenceRaw = 'future-mode', coverArtPreferenceChangedAt = NULL WHERE id = 'work-pre'"
+            )
+            db.query("SELECT coverArtPreferenceRaw, coverArtPreferenceChangedAt FROM works WHERE id = 'work-pre'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("future-mode", cursor.getString(0))
+                assertTrue(cursor.isNull(1))
+            }
+            assertLegacyWorkSurvived(db)
+            assertEquals(16, db.version)
+        } finally {
+            db.close()
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun migrate14To15AddsSittingMetadataDefaultsAndKeepsExistingRows() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "kudos-migration-14-15"
+        context.deleteDatabase(dbName)
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(14) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        val schema = Json.parseToJsonElement(
+                            File("schemas/io.github.cidy02.kudos.data.local.KudosDatabase/14.json").readText()
+                        ).jsonObject.getValue("database").jsonObject
+                        val sessions = schema.getValue("entities").jsonArray.single {
+                            it.jsonObject.getValue("tableName").jsonPrimitive.content == "reading_sessions"
+                        }.jsonObject
+                        db.execSQL(
+                            sessions.getValue("createSql").jsonPrimitive.content
+                                .replace("\${TABLE_NAME}", "reading_sessions")
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        try {
+            db.execSQL(
+                """
+                INSERT INTO reading_sessions (
+                    id, workID, ao3WorkID, sourceURL, workTitle,
+                    startedAt, endedAt, durationSeconds, lastSpineIndex,
+                    chapterTitle, endingProgress, wordCount, chapterCountAtVisit,
+                    didFinish, lastModifiedAt
+                ) VALUES (
+                    'session-pre', 'work-1', 42, 'https://archiveofourown.org/works/42', 'Pre-migration work',
+                    1000, 1600, 600.0, 2,
+                    'Chapter 3', 0.5, 12000, 3,
+                    0, 1600
+                )
+                """.trimIndent()
+            )
+            val newColumns = listOf(
+                "tzOffsetSeconds", "startProgress", "startSpineIndex", "modeRaw",
+                "playbackRate", "activeSeconds", "deviceID", "rulesVersion"
+            )
+            val before = columnNames(db, "reading_sessions")
+            newColumns.forEach { assertFalse(before.contains(it)) }
+
+            KudosDatabaseMigrations.MIGRATION_14_15.migrate(db)
+            db.version = 15
+
+            val after = columnNames(db, "reading_sessions")
+            newColumns.forEach { assertTrue(after.contains(it)) }
+            db.query(
+                """
+                SELECT workID, durationSeconds, tzOffsetSeconds, startProgress, startSpineIndex,
+                       modeRaw, playbackRate, activeSeconds, deviceID, rulesVersion
+                FROM reading_sessions WHERE id = ?
+                """.trimIndent(),
+                arrayOf("session-pre")
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("work-1", cursor.getString(0))
+                assertEquals(600.0, cursor.getDouble(1), 0.0)
+                assertTrue(cursor.isNull(2))
+                assertTrue(cursor.isNull(3))
+                assertTrue(cursor.isNull(4))
+                assertEquals("read", cursor.getString(5))
+                assertTrue(cursor.isNull(6))
+                assertTrue(cursor.isNull(7))
+                assertEquals("", cursor.getString(8))
+                assertEquals(0, cursor.getInt(9))
+            }
+            assertEquals(15, db.version)
+        } finally {
+            db.close()
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun migrate13To14DefaultsRemoteEpubPendingToFalseAndKeepsExistingRows() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name("kudos-migration-13-14")
+                .callback(object : SupportSQLiteOpenHelper.Callback(13) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE works (id TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY(id))")
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        try {
+            db.execSQL("INSERT INTO works (id, title) VALUES ('work-pre', 'Kept title')")
+            assertFalse(columnNames(db, "works").contains("remoteEpubPending"))
+            KudosDatabaseMigrations.MIGRATION_13_14.migrate(db)
+            db.version = 14
+            db.query("SELECT title, remoteEpubPending FROM works WHERE id = 'work-pre'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Kept title", cursor.getString(0))
+                assertEquals(0, cursor.getInt(1))
+            }
+            db.execSQL("UPDATE works SET remoteEpubPending = 1 WHERE id = 'work-pre'")
+            db.query("SELECT remoteEpubPending FROM works WHERE id = 'work-pre'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(1, cursor.getInt(0))
+            }
+            assertEquals(14, db.version)
+        } finally {
+            db.close()
+            helper.close()
+        }
+    }
+
+    /** Use the committed real table, with a title/progress sentinel, not an id-only substitute. */
+    private fun createLegacyWorkFixture(db: SupportSQLiteDatabase, version: Int) {
+        val schema = Json.parseToJsonElement(
+            File("schemas/io.github.cidy02.kudos.data.local.KudosDatabase/$version.json").readText()
+        ).jsonObject.getValue("database").jsonObject
+        val work = schema.getValue("entities").jsonArray.single {
+            it.jsonObject.getValue("tableName").jsonPrimitive.content == "works"
+        }.jsonObject
+        db.execSQL(work.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", "works"))
+        val fields = work.getValue("fields").jsonArray.map { it.jsonObject }
+        val names = fields.map { it.getValue("columnName").jsonPrimitive.content }
+        val values = fields.map { field ->
+            when (field.getValue("columnName").jsonPrimitive.content) {
+                "id" -> "work-pre"
+                "title" -> "Kept title"
+                "lastSpineIndex" -> 7
+                "lastScrollFraction" -> 0.4
+                "readiumLocator" -> "kept-locator"
+                else -> when {
+                    field["notNull"]?.jsonPrimitive?.content != "true" -> null
+                    field.getValue("affinity").jsonPrimitive.content == "TEXT" -> ""
+                    else -> 0
+                }
+            }
+        }
+        val columns = names.joinToString(",") { "`$it`" }
+        val placeholders = names.joinToString(",") { "?" }
+        db.execSQL("INSERT INTO works ($columns) VALUES ($placeholders)", values.toTypedArray<Any?>())
+    }
+
+    private fun assertLegacyWorkSurvived(db: SupportSQLiteDatabase) {
+        db.query("SELECT title,lastSpineIndex,lastScrollFraction,readiumLocator FROM works WHERE id = 'work-pre'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Kept title", cursor.getString(0))
+            assertEquals(7, cursor.getInt(1))
+            assertEquals(0.4, cursor.getDouble(2), 0.0)
+            assertEquals("kept-locator", cursor.getString(3))
+        }
+    }
+
+    private fun migrateFromExportedSchema(version: Int) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "kudos-validate-from-$version"
+        context.deleteDatabase(name)
+        val schema = Json.parseToJsonElement(
+            File("schemas/io.github.cidy02.kudos.data.local.KudosDatabase/$version.json").readText()
+        ).jsonObject.getValue("database").jsonObject
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(name)
+                .callback(object : SupportSQLiteOpenHelper.Callback(version) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        for (entity in schema.getValue("entities").jsonArray) {
+                            val table = entity.jsonObject.getValue("tableName").jsonPrimitive.content
+                            fun sql(element: JsonElement) =
+                                element.jsonPrimitive.content.replace("\${TABLE_NAME}", table)
+                            db.execSQL(sql(entity.jsonObject.getValue("createSql")))
+                            entity.jsonObject["indices"]?.jsonArray?.forEach {
+                                db.execSQL(sql(it.jsonObject.getValue("createSql")))
+                            }
+                        }
+                        schema["setupQueries"]?.jsonArray?.forEach { db.execSQL(it.jsonPrimitive.content) }
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        helper.writableDatabase.close()
+        helper.close()
+
+        val room = Room.databaseBuilder(context, KudosDatabase::class.java, name)
+            .allowMainThreadQueries()
+            .addMigrations(
+                KudosDatabaseMigrations.MIGRATION_7_8,
+                KudosDatabaseMigrations.MIGRATION_8_9,
+                KudosDatabaseMigrations.MIGRATION_9_10,
+                KudosDatabaseMigrations.MIGRATION_10_11,
+                KudosDatabaseMigrations.MIGRATION_11_12,
+                KudosDatabaseMigrations.MIGRATION_12_13,
+                KudosDatabaseMigrations.MIGRATION_13_14,
+                KudosDatabaseMigrations.MIGRATION_14_15,
+                KudosDatabaseMigrations.MIGRATION_15_16
+            )
+            .build()
+        try {
+            assertEquals(16, room.openHelper.writableDatabase.version)
+        } finally {
+            room.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun roomOpensFreshDatabaseAtCurrentVersionWithMigrationsRegistered() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java)
             .allowMainThreadQueries()
             .addMigrations(
                 KudosDatabaseMigrations.MIGRATION_7_8,
-                KudosDatabaseMigrations.MIGRATION_8_9
+                KudosDatabaseMigrations.MIGRATION_8_9,
+                KudosDatabaseMigrations.MIGRATION_9_10,
+                KudosDatabaseMigrations.MIGRATION_10_11,
+                KudosDatabaseMigrations.MIGRATION_11_12,
+                KudosDatabaseMigrations.MIGRATION_12_13,
+                KudosDatabaseMigrations.MIGRATION_13_14,
+                KudosDatabaseMigrations.MIGRATION_14_15,
+                KudosDatabaseMigrations.MIGRATION_15_16
             )
             .build()
         try {
-            assertEquals(9, db.openHelper.readableDatabase.version)
+            assertEquals(16, db.openHelper.readableDatabase.version)
         } finally {
             db.close()
         }

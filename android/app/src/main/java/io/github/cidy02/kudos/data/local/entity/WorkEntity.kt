@@ -3,6 +3,7 @@ package io.github.cidy02.kudos.data.local.entity
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
 import java.time.Instant
 
 @Entity(
@@ -20,10 +21,14 @@ data class WorkEntity(
     val summary: String,
     val sourceUrl: String,
     val dateAdded: Instant,
-    val isFavorite: Boolean,
-    val isSaved: Boolean,
+    val downloadedAt: Instant? = null,
+    val createdAt: Instant? = null,
+    val isFavorite: Boolean = false,
+    @ColumnInfo(name = "hasGivenKudos", defaultValue = "0") val hasGivenKudos: Boolean = false,
+    val isSaved: Boolean = false,
     val isFinished: Boolean,
     val hasEpub: Boolean,
+    @ColumnInfo(defaultValue = "0") val remoteEpubPending: Boolean = false,
     val isComplete: Boolean,
     val rating: String,
     val language: String,
@@ -62,11 +67,31 @@ data class WorkEntity(
 
     val lastTagRefreshAttemptAt: Instant? = null,
     /**
-     * Cross-platform backup pass-through only (see [io.github.cidy02.kudos.core.model.SavedWork]).
+     * Queue preservation state and cross-platform backup (see [io.github.cidy02.kudos.core.model.SavedWork]).
      * Nullable with no backfill — existing rows simply have no preservation history.
-     * Android must not act on these values.
+     * Statuses never authorize removing files or memberships.
      */
     val epubPreservationStatusRaw: String? = null,
+    val metadataSyncStatusRaw: String? = null,
     val preservedAt: Instant? = null,
-    val lastPreservationAttemptAt: Instant? = null
+    val lastPreservationAttemptAt: Instant? = null,
+    // v11 (Phase 2, iOS parity). Device-local or pass-through until each
+    // behaviour is ported; see docs/android-port/LIVING-PROMPT.md §4 Phase 2.
+    @ColumnInfo(defaultValue = "0") val keepInProgressOverride: Boolean = false,
+    val hiddenFromHistoryAt: Instant? = null,
+    /** T-347: when finishing freed this un-kept copy into Recently Deleted (60 days). */
+    val freedAt: Instant? = null,
+    @ColumnInfo(defaultValue = "") val datePublished: String = "",
+    @ColumnInfo(defaultValue = "") val dateUpdated: String = "",
+    val bookmarks: Int? = null,
+    val ao3SeriesID: Int? = null,
+    val ao3WorkID: Int? = null,
+    val legacyReaderProgress: Double? = null,
+    @ColumnInfo(defaultValue = "") val authorIdentitiesJSON: String = "",
+    @ColumnInfo(defaultValue = "") val epubDigest: String = "",
+    @ColumnInfo(defaultValue = "") val assetIdentifier: String = "",
+    /** A-573 / T-573 per-work cover choice: `"embedded"`, `"generated"`, `"follow"`, or null (follow Settings). */
+    val coverArtPreferenceRaw: String? = null,
+    /** A-573 / T-573 per-field merge clock for [coverArtPreferenceRaw] (nullable INTEGER epoch millis). */
+    val coverArtPreferenceChangedAt: Instant? = null
 )

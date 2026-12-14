@@ -3,7 +3,9 @@ package io.github.cidy02.kudos.works
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,11 +33,15 @@ object ExternalFileImport {
      * Extracts any importable URIs from [intent] and queues them.
      *
      * The URIs come from another app and are untrusted: they are only ever read,
-     * and `WorkImporter` still applies its own extension allowlist and ZIP-magic
-     * validation before anything is written to the library.
+     * and document preparation checks size/format before the importer validates
+     * the EPUB and writes anything to the library.
      */
     fun offer(intent: Intent?) {
-        val uris = extractUris(intent ?: return)
+        offer(extractUris(intent ?: return))
+    }
+
+    /** Queues picked files (Settings > Import) for the same confirmation and import. */
+    fun offer(uris: List<Uri>) {
         if (uris.isNotEmpty()) {
             _pending.value = _pending.value + uris
         }
@@ -94,4 +100,29 @@ object ExternalFileImport {
         }.getOrNull()
         return fromResolver?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment
     }
+
+    /** A missing provider size is allowed, but every read still has a streaming bound. */
+    fun sizeFor(context: Context, uri: Uri): Long? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (index < 0 || cursor.isNull(index)) null else cursor.getLong(index).takeIf { it >= 0 }
+        }
+    }.getOrNull()
+
+    /** SAF usually exposes modification time but not creation time. */
+    fun lastModifiedFor(context: Context, uri: Uri): Instant? = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val index = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+            if (index < 0 || cursor.isNull(index)) return@use null
+            cursor.getLong(index).takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+        }
+    }.getOrNull()
 }

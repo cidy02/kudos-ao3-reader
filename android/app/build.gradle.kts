@@ -34,6 +34,18 @@ val gitCommitSha: String = try {
     ""
 }
 
+// Opt-in, as iOS's Scripts/build-unsigned-ipa.sh writes its branch: About names a non-main branch only
+// on a build made with -Pkudos.branchBuild, never on a plain debug or release build (A89: a release built
+// from a local branch named it to everyone who installed it, and every debug shot gained a difference).
+val gitBranch: String = if (!providers.gradleProperty("kudos.branchBuild").isPresent) "" else try {
+    val result = providers.exec {
+        commandLine("git", "branch", "--show-current")
+        workingDir(rootProject.rootDir)
+        isIgnoreExitValue = true
+    }
+    if (result.result.get().exitValue == 0) result.standardOutput.asText.get().trim() else ""
+} catch (_: Exception) { "" }
+
 android {
     namespace = "io.github.cidy02.kudos"
     compileSdk = 37
@@ -46,6 +58,7 @@ android {
         versionName = "0.2.1"
         // Escaped for a Java string literal inside generated BuildConfig.
         buildConfigField("String", "GIT_COMMIT_SHA", "\"${gitCommitSha.replace("\"", "\\\"")}\"")
+        buildConfigField("String", "GIT_BRANCH", "\"${gitBranch.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 
     signingConfigs {
@@ -141,10 +154,19 @@ dependencies {
     testImplementation(libs.androidx.room.testing)
     testImplementation(libs.androidx.navigation.testing)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Cross-platform golden backups (docs/android-port/briefs/2x-cross-platform.md): ordinary runs only
+// read the committed fixtures; `./gradlew … -Dkudos.writeGolden=true` rewrites Android's export.
+tasks.withType<Test>().configureEach {
+    System.getProperty("kudos.writeGolden")?.let { systemProperty("kudos.writeGolden", it) }
 }

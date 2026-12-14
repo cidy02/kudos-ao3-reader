@@ -2,27 +2,51 @@ package io.github.cidy02.kudos.search
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.network.ao3.search.AO3ResultSummary
+import io.github.cidy02.kudos.network.ao3.search.AO3SearchSort
+import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.SubjectChip
+import io.github.cidy02.kudos.ui.subject.SubjectChipStyle
 import java.text.NumberFormat
+
+/**
+ * `.Card` is the tappable summary Browse still uses.
+ * `.SubjectPage` is the shared Search and Browse result-list header.
+ */
+enum class SearchHeroPresentation { Card, SubjectPage }
 
 /**
  * AO3's own result-count line plus the filters producing it:
@@ -42,7 +66,7 @@ import java.text.NumberFormat
  */
 @Composable
 fun SearchResultsHero(
-    summary: AO3ResultSummary,
+    summary: AO3ResultSummary?,
     modifier: Modifier = Modifier,
     filterLabels: List<SummaryLabel> = emptyList(),
     /**
@@ -51,8 +75,33 @@ fun SearchResultsHero(
      * the heading unlabelled rather than guessing.
      */
     subjectCategory: AO3ResultSummary.SubjectCategory? = null,
-    onEditFilters: (() -> Unit)? = null
+    onEditFilters: (() -> Unit)? = null,
+    presentation: SearchHeroPresentation = SearchHeroPresentation.Card,
+    sort: AO3SearchSort? = null,
+    sortOptions: List<AO3SearchSort> = AO3SearchSort.entries,
+    onSortSelected: ((AO3SearchSort) -> Unit)? = null,
+    query: String? = null,
+    rankedCount: Int? = null,
+    rankStatus: String? = null,
+    fallbackSubject: String? = null
 ) {
+    if (presentation == SearchHeroPresentation.SubjectPage) {
+        SearchSubjectPageHeader(
+            summary = summary,
+            filterLabels = filterLabels,
+            sort = sort,
+            sortOptions = sortOptions,
+            onSortSelected = onSortSelected,
+            query = query,
+            rankedCount = rankedCount,
+            rankStatus = rankStatus,
+            onEditFilters = onEditFilters,
+            modifier = modifier,
+            fallbackSubject = fallbackSubject
+        )
+        return
+    }
+    if (summary == null) return
     val count = "${NumberFormat.getIntegerInstance().format(summary.total)} " +
         if (summary.total == 1) "work" else "works"
     val spoken = buildList {
@@ -69,7 +118,7 @@ fun SearchResultsHero(
         shape = MaterialTheme.shapes.medium,
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onEditFilters != null) Modifier.clickable { onEditFilters() } else Modifier)
+            .then(if (onEditFilters != null) Modifier.clickable(onClickLabel = "open filters") { onEditFilters() } else Modifier)
             .semantics { contentDescription = spoken }
     ) {
         Column(
@@ -165,6 +214,104 @@ fun SearchResultsHero(
  * than silently dropped, so the card never implies it listed everything.
  */
 private const val VISIBLE_CHIP_LIMIT = 6
+
+@Composable
+internal fun SearchSubjectPageHeader(
+    summary: AO3ResultSummary?,
+    filterLabels: List<SummaryLabel>,
+    sort: AO3SearchSort?,
+    sortOptions: List<AO3SearchSort>,
+    onSortSelected: ((AO3SearchSort) -> Unit)?,
+    query: String?,
+    rankedCount: Int?,
+    rankStatus: String?,
+    onEditFilters: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    fallbackSubject: String? = null
+) {
+    val tokens = LocalKudosTokens.current
+    val title = (summary?.subject ?: fallbackSubject)?.trim().orEmpty()
+    val typed = query?.trim().orEmpty()
+    val headingText = when {
+        typed.isNotEmpty() && (title.isEmpty() || title == typed) -> "“$typed”"
+        title.isNotEmpty() -> title
+        else -> "Search Results"
+    }
+    val rangeText = summary?.let {
+        val count = NumberFormat.getIntegerInstance()
+        val range = rankedCount?.takeIf { ranked -> ranked > 0 && it.total > 0 }
+            ?.let { ranked -> 1..minOf(ranked, it.total) } ?: it.range
+        val works = if (it.total == 1) "work" else "works"
+        val total = "${count.format(it.total)} $works on AO3"
+        range?.let { "${count.format(it.first)}–${count.format(it.last)} of $total" } ?: total
+    }
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                headingText, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold,
+                color = tokens.primaryInk, modifier = Modifier.semantics { heading() }
+            )
+            if (rangeText != null) Text(rangeText, fontSize = 15.sp, color = tokens.secondaryInk)
+        }
+        if (sort != null) SortChip(sort, sortOptions, onSortSelected)
+        val activeLabels = filterLabels.filter { !it.text.startsWith("Sort: ") }
+        if (activeLabels.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                activeLabels.forEach { label ->
+                    SubjectChip(
+                        text = label.text, style = SubjectChipStyle.Tinted, leadingIcon = label.icon,
+                        modifier = if (onEditFilters == null) Modifier
+                        else Modifier.clickable(onClick = onEditFilters)
+                    )
+                }
+            }
+        }
+        if (rankStatus != null) {
+            Text(
+                rankStatus, fontSize = 12.sp, lineHeight = 16.sp, color = tokens.secondaryInk,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortChip(
+    sort: AO3SearchSort,
+    options: List<AO3SearchSort>,
+    onSelected: ((AO3SearchSort) -> Unit)?
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        SubjectChip(
+            text = sort.title,
+            style = SubjectChipStyle.Neutral,
+            trailingIcon = if (onSelected != null) Icons.Filled.KeyboardArrowDown else null,
+            modifier = if (onSelected != null) {
+                Modifier.clickable { open = true }
+            } else {
+                Modifier
+            }
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.title) },
+                    onClick = {
+                        open = false
+                        if (option != sort) onSelected?.invoke(option)
+                    }
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun FilterSummaryChip(label: SummaryLabel) {
