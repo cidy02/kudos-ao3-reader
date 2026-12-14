@@ -1,6 +1,6 @@
 # Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
 """A tiny PDF writer for the layout tests: base-14 fonts, two Type 3 fonts with odd glyph boxes, a Type 3 font for
-Hebrew, Japanese and emoji, raw content streams.
+Hebrew, Arabic, Japanese, digits, Latin letters and emoji, raw content streams.
 
 Every string these tests draw is invented example text."""
 
@@ -99,6 +99,12 @@ UNI_GROUPS = [
      "\u3068\u304b\u3089\u3066\u304d\u306a\u304f\u6d77\u3092\u706f\u53f0\u5b88\u591c\u8239\u6e2f"
      "\u5e30\u6570\u3048\u9727\u9060\u9418\u9cf4\u65e5\u672c\u8a9e", 1000, "330 -80 670 760"),
     ("\u2728\U0001f49c\U0001f600\U0001d504", 1250, "0 -150 1250 850"),  # emoji and an astral letter
+    # Appended later (so the codes above stay put): digits and a hyphen, Arabic letters, Latin letters, each with an
+    # ordinary half-em advance, for mixed-direction lines.
+    ("0123456789-", 500, "40 0 460 700"),
+    ("\u0627\u0628\u062a\u062b\u062c\u062d\u062e\u062f\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637"
+     "\u0644\u0645\u0646\u0647\u0648\u064a", 500, "40 0 460 700"),
+    ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 500, "40 0 460 700"),
 ]
 UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
 

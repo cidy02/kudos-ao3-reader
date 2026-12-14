@@ -3,6 +3,7 @@
 // matters most: italics and bold from Google Docs survive, even though they arrive as inline styles AO3 would drop.
 // Everything happens on a parse5 tree; nothing touches the page's DOM, and nothing is fetched (P7).
 import { parse, serialize } from 'parse5';
+import { cssRuleMatches, dropCssComments, dropImportant, hasMsoProperty } from '../scan.ts';
 
 export type PasteSource = 'google-docs' | 'word' | 'apple' | 'ao3' | 'web';
 
@@ -68,7 +69,7 @@ function declarations(style: string): [string, string][] {
     const i = part.indexOf(':');
     if (i < 0) continue;
     const prop = part.slice(0, i).trim().toLowerCase();
-    const value = part.slice(i + 1).trim().toLowerCase().replace(/\s*!important$/, '');
+    const value = dropImportant(part.slice(i + 1).trim().toLowerCase());
     if (prop) out.push([prop, value]);
   }
   return out;
@@ -77,12 +78,12 @@ function declarations(style: string): [string, string][] {
 /** `p.p1, span.s1 { … }` and `.s2 { … }` rules from <style> blocks: class -> declarations, per tag or any tag. */
 function classRules(css: string): Map<string, string> {
   const rules = new Map<string, string>();
-  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--|-->/g, '');
-  for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    for (const sel of m[1]!.split(',')) {
+  const clean = dropCssComments(css).replace(/<!--|-->/g, '');
+  for (const m of cssRuleMatches(clean)) {
+    for (const sel of m[0].split(',')) {
       const s = sel.trim();
       const k = /^([a-z0-9]*)\.([\w-]+)$/i.exec(s);
-      if (k) rules.set(`${k[1]!.toLowerCase()}.${k[2]}`, `${rules.get(`${k[1]!.toLowerCase()}.${k[2]}`) ?? ''};${m[2]}`);
+      if (k) rules.set(`${k[1]!.toLowerCase()}.${k[2]}`, `${rules.get(`${k[1]!.toLowerCase()}.${k[2]}`) ?? ''};${m[1]}`);
     }
   }
   return rules;
@@ -189,7 +190,7 @@ function wordLists(parent: P5, listStyles: WeakMap<P5, string>, markers: WeakSet
 
 export function detectSource(html: string): PasteSource {
   if (/id=["']?docs-internal-guid/i.test(html)) return 'google-docs';
-  if (/urn:schemas-microsoft-com:office|class=["']?Mso|mso-[a-z-]+\s*:/i.test(html)) return 'word';
+  if (/urn:schemas-microsoft-com:office|class=["']?Mso/i.test(html) || hasMsoProperty(html)) return 'word'; // see scan.ts
   if (/Cocoa HTML Writer|CocoaVersion/i.test(html)) return 'apple';
   if (/class=["']?userstuff\b/i.test(html)) return 'ao3';
   return 'web';

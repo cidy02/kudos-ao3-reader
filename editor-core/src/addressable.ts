@@ -9,6 +9,7 @@
 // Only the parts the sanitizer needs are covered.
 
 import { strip } from './ruby.ts';
+import { userinfoMatch } from './scan.ts';
 
 /** Raised where either library would raise its InvalidURIError. */
 export class InvalidUriError extends Error {}
@@ -431,14 +432,15 @@ function build(parts: {
 function splitAuthority(authority: string): { user: string | null; password: string | null; host: string; port: string | null } {
   let user: string | null = null;
   let password: string | null = null;
-  const ui = /^([^\[\]]*)@/m.exec(authority);
+  // /^([^\[\]]*)@/m, as a scan (the regex is quadratic over many lines with no `@`)
+  const ui = userinfoMatch(authority);
   if (ui) {
-    const s = strip(ui[1]);
+    const s = strip(authority.slice(ui[0], ui[1]));
     user = /^([^:]*):?/m.exec(s)![1];
     const pw = /:([^\n]*)$/m.exec(s);
     password = pw ? pw[1] : null;
   }
-  const host = authority.replace(/^([^\[\]]*)@/m, '').replace(/:([^:@\[\]]*?)$/m, '');
+  const host = (ui ? authority.slice(0, ui[0]) + authority.slice(ui[1] + 1) : authority).replace(/:([^:@\[\]]*?)$/m, '');
   const pm = /:([^:@\[\]]*?)$/m.exec(authority);
   let port: string | null = pm ? pm[1] : null;
   if (port === '') port = null;

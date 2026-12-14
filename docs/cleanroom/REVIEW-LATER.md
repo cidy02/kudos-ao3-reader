@@ -25,7 +25,9 @@ review afterwards. Highest risk first. Nothing here has had a second model's rev
 ## Clean-room and licence questions
 10. Editor v2 similarity: runs of 60+ tokens shared with the old port (attribute allowlist table, attribute escaping
     after Sanitize's MIT `clean_element`, INLINE tag list, path merge after Ruby uri's BSD `merge_path`). Judged as
-    facts or permissive-sourced; a second opinion is welcome. See `editor-process-record.md`.
+    facts or permissive-sourced; a second opinion is welcome. The analysis is section 6, "Similarity check", of
+    `docs/audits/editor-clean-room-record.md` on branch `claude/rd-license-editor` (commit 722c4949e). That file is
+    not on this branch, and `editor-process-record.md` has no similarity section.
 11. otwarchive citations (`otwarchive-citations-check.md`): densest files `Models/AO3ExtraSearchFilters.swift`,
     `Services/AO3WorkUpdateSearch.swift`, `Models/AO3Markup.swift`. Android was not checked (other lane).
 12. Read Aloud data licences (`tts-licences.md`): Kokoro voices, the Misaki lexicon and the BART G2P model are
@@ -47,3 +49,18 @@ These are what was left open on purpose:
     KokoroCastPreflight still treats the ONNX engine as having no scan frontend.
 19. `docs/WRITING_EDITOR_ARCHITECTURE.md` still calls editor-core "ports" and names otwarchive functions; it must stay
     byte-identical with the Android branch, so it changes there and here together.
+
+### Round 2 (2026-12-14)
+20. LuxTTS: its espeak-derived lexicon is now left out of the build (see `tts-licences.md`), but FluidAudio's LuxTTS
+    Swift code is still compiled though never called. Dropping it needs patching `TtsBackend.swift` and
+    `ModelNames.swift` too.
+21. Licence texts: KleidiAI's NOTICE (Apache-2.0, built into ONNX Runtime via XNNPACK) could not be fetched; the
+    copyright lines of the small Rust crates inside NemoTextProcessing need `cargo tree` for text-processing-rs
+    v0.3.0.
+22. PDF layout, known limits after round 2: 32-bit float coordinates break lines on pages around 2e9 points wide;
+    PDFium orders "ב-1990" as "ב1990-" and Kudos keeps its order; glyphs put back more than 512 characters behind
+    start a new line; wide tab stops inside a line give two lines; a short line of single-letter words with no space
+    glyphs can be read as letter-spaced.
+23. Editor: a paste just under the 8 × 510,000-byte output cap still takes about 3 s.
+24. `android/Scripts/fetch-sherpa-onnx.sh` still names the deleted `build-mupdf.sh` (Android lane).
+25. SWCompression and BitByteData are still linked in project.pbxproj though nothing imports them (see item 14).

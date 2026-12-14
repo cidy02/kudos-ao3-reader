@@ -9,7 +9,8 @@ import { offsetsFor } from './decode.ts';
 import { parseBody } from './html5.ts';
 import { fixBadCharacters } from './clean.ts';
 import { REMOVE_CONTENTS } from './paragraph-maker.ts';
-import { POSIX_SPACE, lstrip, rstrip } from './ruby.ts';
+import { lstrip, rstrip } from './ruby.ts';
+import { isHtmlSpace, newlineRuns, trimEndBy } from './scan.ts';
 import type { Variant } from './sanitize.ts';
 import { serializeBlock } from './serialize.ts';
 import { schema } from './schema.ts';
@@ -19,7 +20,6 @@ const INLINE = new Set(['a', 'abbr', 'acronym', 'b', 'big', 'br', 'cite', 'code'
 const SENTINEL = '\n<p>kudos</p>';
 let sentinel: PMNode | null = null;
 const sentinelBlock = () => (sentinel ??= schema.nodes.paragraph!.create(null, schema.text('kudos')));
-const SEPARATOR = new RegExp(`[${POSIX_SPACE}]*\\n[${POSIX_SPACE}]*`, 'g');
 const PRESERVED = new Set([...REMOVE_CONTENTS, 'table', 'pre', 'dl', 'figure', 'address', 'ruby', 'rt', 'rp', 'audio', 'video', 'source', 'track', 'embed', 'object', 'param', 'dd', 'dt', 'caption', 'colgroup', 'tbody', 'tfoot', 'thead', 'tr', 'td', 'th']);
 
 /** Offsets between the text HTML mode shows (original) and its character-fixed view (spec A; the slice source). */
@@ -169,7 +169,7 @@ export class Sources implements SourceInfo {
       if (segStart >= 0) {
         const raw = F.slice(segStart, segEnd);
         const trimmedStart = segStart + (raw.length - raw.replace(/^[ \t\r\n\f]+/, '').length);
-        const trimmedEnd = segEnd - (raw.length - raw.replace(/[ \t\r\n\f]+$/, '').length);
+        const trimmedEnd = segEnd - (raw.length - trimEndBy(raw, isHtmlSpace).length);
         if (trimmedEnd > trimmedStart) chunks.push({ start: trimmedStart, end: trimmedEnd });
       }
       segStart = segEnd = -1;
@@ -184,12 +184,12 @@ export class Sources implements SourceInfo {
       if (n.kind === Kind.Text) {
         const src = F.slice(n.start, n.end);
         let last = 0;
-        for (const m of src.matchAll(SEPARATOR)) {
-          const newlines = (m[0].match(/\n/g) ?? []).length;
-          if (newlines < 2) continue;
-          if (m.index! > last) touch(n.start + last, n.start + m.index!);
-          separate(newlines, n.start + m.index! + m[0].length);
-          last = m.index! + m[0].length;
+        // runs of POSIX space holding a newline (scan.ts; the regex for them was quadratic in a long run without one)
+        for (const m of newlineRuns(src)) {
+          if (m.newlines < 2) continue;
+          if (m.index > last) touch(n.start + last, n.start + m.index);
+          separate(m.newlines, n.start + m.index + m.text.length);
+          last = m.index + m.text.length;
         }
         if (last < src.length) touch(n.start + last, n.end);
       } else if (n.kind === Kind.Element && n.name === 'br') {

@@ -8,11 +8,17 @@ import { Kind, N, Ns, fragment } from './dom.ts';
 export const MAX_TREE_DEPTH = 400;
 export const MAX_ATTRIBUTES = 400;
 
-/** Thrown where Nokogiri raises (tree too deep, too many attributes). AO3 would answer with an error page. */
+/**
+ * Thrown where Nokogiri raises (tree too deep, too many attributes). AO3 would answer with an error page. Also thrown,
+ * as `output-size`, where the paragraph stage would blow a deeply nested text up past MAX_SPLIT_OUTPUT (see
+ * paragraph-maker.ts): AO3 has no such limit, but its result could never be saved in a field anyway.
+ */
 export class ParseLimitError extends Error {
-  readonly code: 'tree-depth' | 'attributes';
-  constructor(code: 'tree-depth' | 'attributes') {
-    super(code === 'tree-depth' ? 'Document tree depth limit exceeded' : 'Attributes per element limit exceeded');
+  readonly code: 'tree-depth' | 'attributes' | 'output-size';
+  constructor(code: 'tree-depth' | 'attributes' | 'output-size') {
+    super(code === 'tree-depth' ? 'Document tree depth limit exceeded'
+      : code === 'attributes' ? 'Attributes per element limit exceeded'
+      : 'Document too large after adding paragraphs');
     this.code = code;
   }
 }

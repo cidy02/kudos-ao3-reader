@@ -11,6 +11,7 @@ import { activate as mapCaret, lint, load, schema } from '../index.ts';
 import type { LoadResult, LossReport, Variant } from '../index.ts';
 import * as cmd from './commands.ts';
 import { decodeText, refCovering, refLength } from '../decode.ts';
+import { isJsSpace, trimEndBy, trimStartBy } from '../scan.ts';
 import type { FormatAlignment, FormatBlock, FormatDirection, FormatMark, SceneBreakStyle } from './commands.ts';
 import { IncrementalSerializer } from './incremental.ts';
 import { insertPaste, pasteContent, sliceHtml, sliceText } from './paste.ts';
@@ -677,7 +678,7 @@ export class Editor {
       const $p = doc.resolve(pos);
       if (!$p.parent.inlineContent) return 0;
       const text = before ? $p.parent.textBetween(0, $p.parentOffset, undefined, '\ufffc') : $p.parent.textBetween($p.parentOffset, $p.parent.content.size, undefined, '\ufffc');
-      return (before ? /\s*$/u : /^\s*/u).exec(text)![0].length;
+      return text.length - (before ? trimEndBy(text, isJsSpace) : trimStartBy(text, isJsSpace)).length; // not /\s*$/u: quadratic
     };
     // the character we land on must be the one in the source there
     const placed = (k: number, ch: string) => {

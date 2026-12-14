@@ -5,6 +5,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { Kind } from './dom.ts';
 import type { N } from './dom.ts';
 import { GLOBAL_ATTRS, MARK_TAGS, schema } from './schema.ts';
+import { isSpaceOrTab, trimEndBy } from './scan.ts';
 
 export type BuildReport = { unwrapped: Record<string, number>; normalized: number; preserved: number };
 
@@ -125,7 +126,7 @@ class Walker {
       out.shift();
     }
     for (let l = out[out.length - 1]; l?.isText; l = out[out.length - 1]) {
-      const t = l.text!.replace(/[ \t]+$/, '');
+      const t = trimEndBy(l.text!, isSpaceOrTab); // not /[ \t]+$/, which is quadratic in a run of them mid-text
       if (t === l.text) break;
       changed = true;
       if (t) { out[out.length - 1] = schema.text(t, l.marks); break; }

@@ -27,31 +27,62 @@ own clean-room code, written from `docs/cleanroom/specs/pdf-pdfium-spec.md` with
 How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
 
 - **Characters above U+FFFF** (emoji, mathematical letters) come from PDFium as two indices holding UTF-16
-  surrogate halves at one origin. They are joined into one character; a lone half becomes U+FFFD.
+  surrogate halves at one origin: high then low, or low then high inside right-to-left text, where PDFium reverses
+  the run unit by unit. Either order is joined into one character (low then high only at one origin); a lone half
+  becomes U+FFFD.
 - **Fallback-font glyphs.** Word processors draw a glyph the main font lacks (an emoji, a dingbat) after the rest of
   its line, back in a gap left for it. A character on the open line's baseline whose box falls inside the line and
-  fits a gap there without covering a neighbouring glyph is put into the line at its place. Anything else that moves
-  backwards still starts a new line, as before (so overprinted copies and columns are never glued).
+  fits a gap there without covering a neighbouring glyph is put into the line at its place, as long as that place
+  is within the last 512 characters of the line (real lines are far shorter; the bound keeps a page with tens of
+  thousands of such glyphs on one baseline linear). Anything else that moves backwards still starts a new line, as
+  before, so overprinted copies are not glued.
+- **Columns.** Text that moves backwards on one baseline starts a new line, and so does a gap of more than 2.5 em
+  between two letters on one baseline, even where PDFium hints only a space (two columns whose lines share a
+  baseline). In right-to-left lines that gap is measured only between two right-to-left letters, because at a change
+  of direction the next character in logical order is not the visual neighbour. A wide tab stop inside one line
+  (a name and a value set far apart) therefore also comes out as two lines.
+- **Drop caps.** An outsized initial (one or two glyphs with a letter, at least 1.8 times the text size) set beside
+  the opening lines of a paragraph is joined to the start of the topmost line that starts just right of it and lies
+  within its height, whether it was drawn before or after them, with no space unless the gap is a word space or
+  more. That line keeps its own box, baseline and sizes, so the paragraph is not split at its indent and is not
+  flagged larger or as a heading. Left-to-right text only.
 - **Right-to-left text** (Hebrew, Arabic and their presentation forms) arrives in logical order with x decreasing.
-  A line holding such a letter may run leftward; the text stays in logical order; gaps are measured in whichever
-  direction the next character lies; a line is marked right-to-left when it has more right-to-left than
-  left-to-right letters, and a right-to-left paragraph's first-line indent is looked for at the right edge.
+  A line may run leftward once it holds such a letter, or when the next letter of a strong direction ahead (up to
+  PDFium's next line break) is one, so a line that opens with a dash, digits or a Latin word is not split there. The
+  text stays in logical order. Inside a run of one direction gaps are measured between neighbouring glyphs; where a
+  word changes direction (a Hebrew prefix letter on a year, digits inside an Arabic word, a Hebrew word between Latin
+  letters) the gap is measured between the two runs' extents, the distance a reader sees, so no space is invented
+  there. Digits, Arabic-Indic digits included, count as left to right. A line is marked right-to-left when it has
+  more right-to-left than left-to-right letters, and a right-to-left paragraph's first-line indent is looked for at
+  the right edge.
 - **Chinese and Japanese** (Han, kana, Bopomofo, CJK punctuation, fullwidth and halfwidth forms) never get a space
   between two such characters, inside a line or where wrapped lines join. Hangul is deliberately not in that set:
   Korean spaces its words, and its gaps are measured like any other script's.
 - **Word gaps** are measured between the glyphs' advances (PDFium's loose boxes), not their ink, so narrow or round
-  glyphs do not look like separate words. A letter-spaced line (median gap between letters clearly above zero) only
-  takes a space where the gap is wider than its letter spacing, even where PDFium hints a space between every
-  letter.
+  glyphs do not look like separate words. A letter-spaced line only takes a space where the gap is wider than its
+  letter spacing, even where PDFium hints a space between every letter. A line is letter-spaced when the median gap
+  between its letters is clearly above zero (six or more gaps), or, for a short heading ("THE END", "Act II"), when
+  two to five gaps are all clearly positive and equal, as tracking makes them.
 - **Small caps.** A line's leading is compared with its largest character size (`KPLLine.maxSize`), and a type-size
   change needs both the median and the largest sizes to differ, so small caps lines stay one paragraph.
 - **Rotated text.** Each character's direction comes from its text matrix (`FPDFText_GetMatrix`) mapped to the page.
-  When most of a page's characters run in one other direction (a landscape page drawn turned without `/Rotate`),
-  the whole page is read in that direction. Characters more than about 10 degrees off the page's reading direction
-  (a sideways margin stamp, a diagonal watermark) are page furniture: they are marked `KPL_CHAR_ROTATED` and kept out
-  of lines and blocks, so they never become paragraphs or set the larger/heading flag. Decision taken on
-  2026-12-14: dropping them loses nothing a fanfic reader needs, while grouping them would add blocks in a
-  coordinate system the paragraph rules do not understand.
+  When most of a page's characters run in one other direction (a landscape page drawn turned without `/Rotate`, or a
+  portrait page with `/Rotate 90`), the whole page is read in that direction. On such a turned page PDFium lists the
+  lines of a column by their place across the screen, which for text running down the screen is last line first; a
+  run of lines of one column that each sit above the one before is therefore put back top first (columns and
+  separate runs keep their order). `/Rotate 180` and `270` pages already come in order.
+- **Sideways groups.** Text running in one other quarter-turn direction that holds at least a fifth of the page's
+  characters (a page half set sideways) is read too, in its own turned frame: its lines and blocks come after the
+  main text's (before them when it comes first in the text stream), with boxes in that frame, so the paragraph rules
+  see ordinary left-to-right lines. Smaller groups (a sideways margin stamp) and text more than about 10 degrees off
+  any quarter turn (a diagonal watermark) are page furniture: marked `KPL_CHAR_ROTATED` and kept out of lines and
+  blocks, so they never become paragraphs or set the larger/heading flag. Decided 2026-12-14 and revised the same
+  day after review: dropping a small group loses nothing a fanfic reader needs, but dropping half a page does.
+  Centring and margin tests for a sideways group still use the main text's page box.
+- **Huge pages.** A page too large for 64 device units per point in an int is mapped at fewer units per point.
+  Coordinates are single-precision floats, so on a page tens of millions of points across, text far from the top
+  left corner loses position detail and its lines may break wrongly; nothing overflows.
+
 The process record is `docs/cleanroom/pdf-process-record.md`.
 
 ## Tests

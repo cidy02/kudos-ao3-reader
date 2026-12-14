@@ -146,9 +146,17 @@ code, unchanged.
 
 **G2P crash guard.** BART G2P is the one Core ML model this engine runs (only
 for words no lexicon knows, on `.cpuAndGPU`, patch 2). `KokoroOnnxG2PHealth`
-brackets each phonemization with a marker file like `KokoroAneHealth`; a
-marker surviving to the next launch turns neural G2P off on that device, and
-unknown words are then skipped rather than guessed.
+keeps a marker file like `KokoroAneHealth`'s, but only around the G2P Core ML
+steps: loading the G2P models and guessing each unknown word (patch 8's
+`setNeuralFallbackBracket` hook), not the lexicon work around them. Brackets
+can overlap (an old and a new speak task, the Settings preview engine and the
+reader engine), so a process-wide, lock-protected counter writes the marker
+on 0 → 1 and removes it on 1 → 0. A marker surviving to the next launch turns
+neural G2P off, and unknown words are then skipped rather than guessed. The
+switch-off is recorded against the app version and build and the OS version
+and build (`kern.osversion`), and lapses when either changes. Only words
+actually sent to G2P are reported to the pronunciation list, and a cancelled
+sentence (stop, skip) phonemizes and guesses nothing more.
 
 **Packs.** Both are pinned by URL, size and SHA-256 in
 `KokoroModelConfiguration.swift`:

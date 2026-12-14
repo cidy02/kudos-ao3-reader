@@ -196,6 +196,70 @@ def check_rotated_text(doc):
     check(len(pages) == 2 and texts(pages[1]) == m.PROSE[2:4], "rotated: page drawn turned without /Rotate not read")
 
 
+def check_rtl_line_openers(doc):
+    expected = ["- " + m.HEB_A, "12 " + m.ARABIC, "Lantern " + m.HEB_B, "- " + m.HEB_B]
+    check(texts(doc["pages"][0]) == ["\n".join(expected)],
+          "rtl openers: a right-to-left line opening with a dash, digits or a Latin word was split or reordered")
+
+
+def check_rtl_mixed_spacing(doc):
+    shalom = m.SHALOM
+    expected = ["בשנה ב1990 היה",
+                "سلام123من",
+                "abc" + shalom + "def\nhello " + shalom + " world"]
+    check(texts(doc["pages"][0]) == expected, "rtl spacing: space invented (or lost) at a change of direction")
+
+
+def check_rtl_astral(doc):
+    line = m.SHALOM + " \U0001f600 " + m.SHALOM
+    check(texts(doc["pages"][0]) == [line, line], "rtl astral: emoji in right-to-left text not joined or placed")
+
+
+def check_turned_page_order(doc):
+    pages = doc["pages"]
+    expected = [" ".join(para) for para in m.TURNED_PARAGRAPHS]
+    check(len(pages) == 5, "turned: page count")
+    for index in range(min(4, len(pages))):
+        got = [t.replace("\n", " ") for t in texts(pages[index])]
+        check(got == expected, f"turned: page {index + 1} paragraphs out of order or split")
+    if len(pages) == 5:
+        got = [t.replace("\n", " ") for t in texts(pages[4])]
+        check(got == [m.PROSE[0], m.PROSE[1]], "turned: columns of a /Rotate 90 page out of order")
+
+
+def check_letter_spaced_headings(doc):
+    check(texts(doc["pages"][0]) == [h for h, _, _ in m.SPACED_HEADINGS],
+          "letter spacing: short letter-spaced heading split into letters")
+
+
+def check_drop_cap(doc):
+    for index, page in enumerate(doc["pages"]):
+        check(texts(page) == [m.PROSE[0]], f"drop cap: page {index + 1} initial not joined to its paragraph")
+        check(not any(b["larger"] for b in page["blocks"]), f"drop cap: page {index + 1} flagged larger")
+
+
+def check_same_baseline_columns(doc):
+    pages = doc["pages"]
+    check(len(pages) == 3, "columns: page count")
+    if len(pages) == 3:
+        got = [t.replace("\n", " ") for t in texts(pages[0])]
+        right = " ".join(textwrap.wrap(m.PROSE[1], 40)[:3])
+        check(got == [m.PROSE[0], right], "columns: columns sharing a baseline glued")
+        check(texts(pages[1]) == [" ".join(m.JUSTIFIED)], "columns: justified paragraph split at wide word spaces")
+        check(texts(pages[2]) == [m.SHALOM + " " + m.SHALOM, m.SHALOM + "\n" + m.SHALOM],
+              "columns: right-to-left columns sharing a baseline glued")
+
+
+def check_half_sideways(doc):
+    got = [t.replace("\n", " ") for t in texts(doc["pages"][0])]
+    check(got == [" ".join(m.HALF_SIDEWAYS), " ".join(m.SIDEWAYS)], "half sideways: one orientation's text lost")
+
+
+def check_huge_media_box(doc):
+    for index, page in enumerate(doc["pages"]):
+        check(texts(page) == ["Hello there big page\nand a second line"], f"huge media box: page {index + 1} wrong")
+
+
 CHECKS = {
     "req1_paragraph_lines_one_block": check_req1,
     "req2_no_letters_lost": check_req2,
@@ -216,6 +280,15 @@ CHECKS = {
     "cjk_spacing": check_cjk_spacing,
     "small_caps_and_letter_spacing": check_small_caps_and_letter_spacing,
     "rotated_text": check_rotated_text,
+    "rtl_line_openers": check_rtl_line_openers,
+    "rtl_mixed_spacing": check_rtl_mixed_spacing,
+    "rtl_astral": check_rtl_astral,
+    "turned_page_order": check_turned_page_order,
+    "letter_spaced_headings": check_letter_spaced_headings,
+    "drop_cap": check_drop_cap,
+    "same_baseline_columns": check_same_baseline_columns,
+    "half_sideways": check_half_sideways,
+    "huge_media_box": check_huge_media_box,
 }
 
 

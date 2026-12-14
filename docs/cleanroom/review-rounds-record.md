@@ -1,0 +1,33 @@
+# Adversarial review rounds: who changed the clean-room files, and what they had seen
+
+After the clean-room writers finished (2026-12-13), the branch `claude/rd-license-cleanroom` went through rounds of
+adversarial review on 2026-12-14, at the owner's request ("you can use adversarial review subagents with fresh
+context to find bugs and inaccuracies in your code. until you can't find any other"). Each round had separate
+fresh-context reviewer sessions, which reported findings and edited nothing, then separate fixer sessions, which
+edited the code. The coordinating session (the license thread) committed the results. No reviewer or fixer was the
+original writer of the file it touched.
+
+Every reviewer and fixer prompt carried the same rules as the writers had:
+
+- PDF: never read MuPDF source; never look at old contents of the deleted files (`KudosMuPDF.*`,
+  `build-mupdf.sh`, `PDF_ENGINE_MUPDF.md`). Work from `specs/pdf-pdfium-spec.md`, the current clean-room code,
+  PDFium's public API and their own test PDFs.
+- Editor and word counter: never read `editor-core/test/golden/generate/upstream/` or any otwarchive source (its
+  LICENSE file only, to state its licence), and never read versions of `src/{clean,sanitize,paragraph-maker,
+  addressable}.ts`, `src/words/index.ts` or `AO3WordCounter.swift` from before this branch. Work from
+  `specs/editor-v2-spec.md`, the goldens and the current code.
+- Read Aloud: never read eSpeak or espeak-ng source.
+- Never open archiveofourown.org.
+
+Each fixer reported what it read. Summary:
+
+| Round | Area | Fixer read | Clean-room files changed |
+|---|---|---|---|
+| 1 | PDF | spec, `PDF_ENGINE_PDFIUM.md`, current `KudosPDFLayout.*`, `KudosPDFParagraphs.*`, `KudosPDFText.*`, `Tests/pdf-layout`, the reviewer's repro PDFs | `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` |
+| 1 | Editor | spec, goldens, current `editor-core/src`, otwarchive's LICENSE file | `clean.ts`, `sanitize.ts`, `paragraph-maker.ts`, `ruby.ts` |
+| 2 | PDF | spec, `PDF_ENGINE_PDFIUM.md`, current layout files (and this branch's own earlier versions of them, to build a "before" binary), `Tests/pdf-layout`, the reviewer's repros | `KudosPDFLayout.c/.h` |
+| 2 | Editor | current `editor-core/src` files it changed, `docs/cleanroom` records, headings of section 6 of `docs/audits/editor-clean-room-record.md` on `claude/rd-license-editor` | `paragraph-maker.ts`, `addressable.ts` (one regex), new `scan.ts`, `html5.ts` |
+
+None of them opened MuPDF, otwarchive code, the pre-branch versions of the rewritten files, or AO3.
+
+Findings that were left open are in `REVIEW-LATER.md` ("From the adversarial review").

@@ -10,6 +10,7 @@ read from the repositories' LICENSE files.
 | Kokoro voices (voices-v1.0.bin, 28 English voices) | same release | Apache-2.0 (assumed from the repository licence) | The voices live in the Apache-2.0 hexgrad/Kokoro-82M repository; VOICES.md states no separate licence. Kokoro was trained on "permissive/non-copyrighted audio", including CC BY 3.0 and CC BY 4.0 sets, so no voice is a clone of a real person's licensed voice |
 | Kokoro Core ML graphs (iOS 27+ engine) | FluidInference/kokoro-82m-coreml, re-hosted as a Kudos GitHub release | Apache-2.0 | model card body "License: apache-2.0"; derived with permission from laishere/kokoro-coreml (Apache-2.0 LICENSE) |
 | English phonemizer code | FluidAudio (pinned, patched) | Apache-2.0 | FluidAudio LICENSE; the pinned sources contain no eSpeak |
+| Other code FluidAudio compiles into the app | FluidAudio's FastClusterWrapper target, its VBx port, its NemoTextProcessing binary target | fastcluster BSD-2-Clause; VBx Apache-2.0; NemoTextProcessing Apache-2.0 (NeMo Text Processing Apache-2.0; rustfst, flate2 and other crates MIT OR Apache-2.0, taken as Apache-2.0) | FluidAudio's `ThirdPartyLicenses/` (fastcluster-LICENSE.md, vbx-LICENSE.md, NemoTextProcessing-LICENSE.md) at commit 4dbf4f9 |
 | Misaki lexicon (us_lexicon_cache.json) | FluidInference/kokoro-82m-coreml, built from Misaki's us_gold/us_silver | Apache-2.0 | hexgrad/misaki LICENSE (Apache-2.0) and the misaki dataset card (`apache-2.0`) |
 | BART G2P model (G2PEncoder/G2PDecoder) | FluidInference/kokoro-82m-coreml | Apache-2.0 (repository licence) | No separate card names its training data |
 | ONNX Runtime | csukuangfj/onnxruntime-libs 1.27.1 (prebuilt static xcframework of microsoft/onnxruntime v1.27.1) | MIT | microsoft/onnxruntime LICENSE at tag v1.27.1. The onnxruntime-libs repository has no LICENSE file; its iOS workflow builds Microsoft's tag with Microsoft's iOS framework settings (Core ML + XNNPACK, `--no_kleidiai`) |
@@ -20,8 +21,29 @@ Components built into the ONNX Runtime static library (iOS framework build): abs
 eigen-mirror commit 1d8b82b0 plus ORT's two s390x build patches), FlatBuffers (Apache-2.0), FP16 (MIT), FXdiv (MIT), KleidiAI (Apache-2.0; pulled in by XNNPACK on arm64 —
 `--no_kleidiai` only turns it off in MLAS), Microsoft GSL (MIT), nlohmann/json (MIT), ONNX (Apache-2.0), protobuf
 (BSD-3-Clause), psimd (MIT), pthreadpool (BSD-2-Clause), RE2 (BSD-3-Clause), SafeInt (MIT), XNNPACK (BSD-3-Clause).
-FP16, FXdiv, psimd and pthreadpool are not in ORT's ThirdPartyNotices.txt; their texts are in each project's LICENSE.
 This list is from the build files, not from inspecting the binary's symbols.
+
+Licence texts in the app (decision 2026-12-14: reproduce them, since the static xcframework ships no licence files):
+`kudos-ao3-reader/Legal/ThirdPartyNotices.txt` reproduces, under ONNX Runtime, the full text and copyright lines of
+every non-Apache component above (Boost.Mp11, coremltools, cpuinfo, date, FP16, FXdiv, GSL, nlohmann/json, protobuf,
+psimd, pthreadpool, RE2, SafeInt, XNNPACK), each taken from the project's own licence file at the version ORT v1.27.1
+pins in `cmake/deps.txt` (Boost's from ORT's ThirdPartyNotices.txt), and the full MPL-2.0 text for Eigen with where its
+source, as built, is available (eigen-mirror commit 1d8b82b0 plus ORT's `cmake/patches/eigen`). The Apache-2.0
+components (abseil, FlatBuffers, KleidiAI, ONNX) are covered by the Apache-2.0 text already in the file; abseil,
+FlatBuffers and ONNX have no NOTICE file at their pinned tags, and ORT's notices carry none for KleidiAI (its tag could
+not be opened from the cloud machine to check). Under FluidAudio the file reproduces the fastcluster BSD text and
+names VBx's and NemoTextProcessing's Apache-2.0 attributions (with text-processing-rs's NOTICE, read at its v0.3.0
+tag), from FluidAudio's `ThirdPartyLicenses/`.
+
+Open point: NemoTextProcessing also links small Rust crates through rustfst and flate2, some MIT-only (for example
+nom). The MIT text is in the file, but each crate's own copyright line is not, because which crates end up in the
+xcframework could not be established from here (it needs `cargo tree` for the `fst-engine` feature at v0.3.0).
+
+Excluded (best-effort decision, 2026-12-14): FluidAudio's LuxTTS G2P lexicon (`TTS/LuxTts/G2p/Resources`).
+FluidAudio's own source comments describe it as harvested from espeak-ng output. Kudos never uses LuxTTS, so
+`Scripts/fetch-fluidaudio.sh` deletes that folder, the patch drops the target's resource rule, and `LuxTtsG2p()`
+throws. FluidAudio's LuxTTS Swift code (which mirrors espeak's clause rules in its own words) is still compiled
+but never called; dropping it entirely needs a bigger patch and is listed in REVIEW-LATER.md.
 
 Removed: sherpa-onnx (Apache-2.0, but it linked espeak-ng, GPL-3.0) and the Kokoro v0.19 pack with
 espeak-ng-data.

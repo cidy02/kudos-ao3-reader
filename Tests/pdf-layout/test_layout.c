@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "KudosPDFLayout.h"
 #include "KudosPDFParagraphs.h"
@@ -387,6 +388,34 @@ static void test_letter_spaced_words(void) {
     kpl_page_free(page);
 }
 
+/// Glyphs drawn after their line into gaps left for them are put back in place one at a time. A pathological page
+/// with tens of thousands of them on one baseline must stay fast (it took seconds when every put-back scanned and
+/// shifted the whole line), and must lose no letters.
+static void test_many_put_back_glyphs_stay_fast(void) {
+    KPLPage *page = new_page();
+    const size_t pairs = 30000;
+    const float size = 2.0f;
+    const float advance = size * 0.5f;
+    for (size_t index = 0; index < pairs; index++) {
+        add_char(page, 'a', (KPLRect){ 10.0f + 2.0f * advance * (float)index, 99.0f,
+                                       10.0f + 2.0f * advance * (float)index + advance, 101.0f }, 100.0f, size, 0);
+    }
+    for (size_t index = 0; index < pairs; index++) {
+        add_char(page, 'b', (KPLRect){ 10.0f + advance + 2.0f * advance * (float)index, 99.0f,
+                                       10.0f + 2.0f * advance * (float)(index + 1), 101.0f }, 100.0f, size, 0);
+    }
+    clock_t start = clock();
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "put-back glyphs: layout failed");
+    double seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+    CHECK(seconds < 2.0, "put-back glyphs: layout took %.2f s", seconds);
+    size_t letters = 0;
+    for (size_t index = 0; index < page->charCount; index++) {
+        letters += page->chars[index].code == 'a' || page->chars[index].code == 'b';
+    }
+    CHECK(letters == 2 * pairs, "put-back glyphs: %zu of %zu letters kept", letters, 2 * pairs);
+    kpl_page_free(page);
+}
+
 int main(void) {
     test_bad_box_keeps_line_and_measure();
     test_zero_size_boxes_count();
@@ -400,6 +429,7 @@ int main(void) {
     test_cjk_takes_no_spaces();
     test_right_to_left_lines();
     test_letter_spaced_words();
+    test_many_put_back_glyphs_stay_fast();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

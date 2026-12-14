@@ -5,12 +5,17 @@
 //   - characters in the order the PDF's text stream gives them, each with its code point, a box, its size and
 //     its style (italic, bold, drawn bold);
 //   - lines (characters sharing a baseline in one run of reading order) and blocks (what a reader sees as one
-//     paragraph), both built here from geometry, never by reordering text (the one exception: a glyph drawn
-//     after its line, back into a gap left for it, as word processors draw fallback-font emoji, joins the line
-//     at its place); right-to-left lines keep logical order; sideways text is left out (KPL_CHAR_ROTATED);
+//     paragraph), both built here from geometry, never by reordering text except where geometry proves the order
+//     (a glyph drawn after its line, back into a gap left for it, as word processors draw fallback-font emoji,
+//     joins the line at its place; a drop cap joins the start of its paragraph's first line; on a turned page, a
+//     column whose lines PDFium lists bottom first is put top first); right-to-left lines keep logical order;
 //   - vector drawings as boxes, marked when they are a plain rectangle or straight axis-aligned stroke.
 // Coordinates are points with the origin at the page's top left and y growing downward. A page whose text mostly
 // runs another way (drawn turned without /Rotate) is turned in quarter turns until that text runs left to right.
+// Text in one other quarter-turn direction that holds at least a fifth of the page's characters (a page half set
+// sideways) is read in its own turned frame: its characters, lines and blocks come after the main ones (before
+// them when it comes first in the PDF's text stream), with boxes in that frame, which `pageBox` does not describe.
+// Smaller sideways groups and text at any other angle are left out (KPL_CHAR_ROTATED).
 //
 // Portable C11 with no Apple frameworks, so an Android build can call it through JNI. All PDFium calls are
 // serialized by an internal lock, because PDFium is not thread-safe.
@@ -53,7 +58,8 @@ enum {
     KPL_CHAR_GENERATED = 1u << 3,   // a space PDFium or this layer inserted between words; not in the PDF
     KPL_CHAR_BOX_REPAIRED = 1u << 4,// the glyph's own box was degenerate; `box` was rebuilt from other data
     KPL_CHAR_ROTATED = 1u << 5      // drawn in another direction than the page's text (a sideways margin note, a
-                                    // diagonal watermark); kept out of lines and blocks (see PDF_ENGINE_PDFIUM.md)
+                                    // diagonal watermark); kept out of lines and blocks of this frame (see
+                                    // PDF_ENGINE_PDFIUM.md)
 };
 
 typedef struct {
@@ -75,6 +81,8 @@ typedef struct {
     int bold;         // classified bold
 } KPLFont;
 
+/// A line's box, baseline and sizes come from its own text: a drop cap joined to the start of a line (see the top
+/// of this file) is among its characters but not in its box or sizes.
 typedef struct {
     KPLRect box;
     float baseline;
@@ -99,7 +107,7 @@ typedef struct {
 } KPLVector;
 
 typedef struct {
-    KPLRect pageBox;     // (0, 0, width, height) after the page's crop box, rotation and any turn to its text
+    KPLRect pageBox;     // (0, 0, width, height) after the page's crop box, rotation and any turn to its main text
     KPLChar *chars;
     size_t charCount;
     KPLLine *lines;
@@ -132,9 +140,10 @@ float kpl_document_line_pitch(KPLDocument *document);
 void kpl_document_close(KPLDocument *document);
 void kpl_page_free(KPLPage *page);
 
-/// Builds `lines` and `blocks` for a page whose `chars`, `vectors` and `pageBox` are filled in. Called by
-/// kpl_document_load_page; exposed so tests can run it over made-up characters. `documentPitch` is the
-/// in-paragraph pitch ratio to fall back on (0 for "unknown"). Returns KPL_OK or KPL_ERR_MEMORY.
+/// Builds `lines` and `blocks` for a page whose `chars`, `vectors` and `pageBox` are filled in, as for a page read
+/// unturned. Called (in its turned-page form) by kpl_document_load_page; exposed so tests can run it over made-up
+/// characters. `documentPitch` is the in-paragraph pitch ratio to fall back on (0 for "unknown"). Returns KPL_OK or
+/// KPL_ERR_MEMORY.
 KPLError kpl_build_layout(KPLPage *page, float documentPitch);
 
 /// Appends a character to a page that is being filled by hand (tests only). Returns KPL_OK or KPL_ERR_MEMORY.
@@ -143,7 +152,8 @@ KPLError kpl_page_append_char(KPLPage *page, const KPLChar *ch);
 /// True for space, tab, CR, LF and no-break space.
 int kpl_is_whitespace(uint32_t code);
 
-/// True for a strong right-to-left letter (Hebrew, Arabic and their presentation forms).
+/// True for a strong right-to-left letter (Hebrew, Arabic and their presentation forms). Arabic-Indic digits are
+/// not: numbers run left to right inside right-to-left text.
 int kpl_is_strong_rtl(uint32_t code);
 
 /// True for characters of scripts written without spaces between words (Han, Hiragana, Katakana, Bopomofo, CJK

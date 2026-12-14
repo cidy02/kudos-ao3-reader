@@ -4,7 +4,8 @@ editor-core: third-party notices
    src/addressable.ts, src/words/index.ts) are Kudos's own code. They were rewritten clean-room on 2026-12-13
    from a behaviour-only specification (docs/cleanroom/specs/editor-v2-spec.md) by a separate writer that saw only
    that spec, the rest of editor-core and the goldens, never otwarchive's code or any earlier version of these
-   files. Its process record is docs/cleanroom/editor-process-record.md. They contain no otwarchive code.
+   files. Its process record is docs/cleanroom/editor-process-record.md. Later bug fixes (2026-12-14) were made
+   under the same rule; see docs/cleanroom/review-rounds-record.md. They contain no otwarchive code.
 
    Test tooling only (not part of the app or of editor.js): the golden generator in test/golden/generate/ runs
    otwarchive's own Ruby (https://github.com/otwcode/otwarchive, commit

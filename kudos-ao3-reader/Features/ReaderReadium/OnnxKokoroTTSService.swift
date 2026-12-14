@@ -2,6 +2,7 @@
 import AVFoundation
 import Foundation
 import OSLog
+import os
 import ReadiumNavigator
 import ReadiumShared
 
@@ -997,7 +998,9 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
     }
 
     /// A just-created session on its way from the synthesis queue to `load`.
-    private struct OnnxSession: @unchecked Sendable {
+    /// `nonisolated`: built on the synthesis queue by `createSession`, and a
+    /// nested type does not take its enclosing type's isolation.
+    private nonisolated struct OnnxSession: @unchecked Sendable {
         let handle: OpaquePointer
         let provider: KokoroExecutionProvider
     }
@@ -1058,11 +1061,16 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
         var queue = [text]
         var pieces: [[Int32]] = []
         while !queue.isEmpty {
+            // Stop, skip or a newer `speak`: the caller drops these pieces, so
+            // do not phonemize (or guess words with G2P for) the rest.
+            guard !Task.isCancelled else { return [] }
             let piece = queue.removeFirst()
             guard piece.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
             let ipa: String
             do {
                 ipa = try await frontend.phonemes(for: piece)
+            } catch is CancellationError {
+                return []
             } catch {
                 Log.tts.error("Kokoro phonemization failed: \(error.localizedDescription, privacy: .public)")
                 continue
@@ -1178,11 +1186,15 @@ nonisolated enum OnnxKokoroError: Error, LocalizedError {
 
 /// Crash guard for the one Core ML model the ONNX engine runs: BART G2P,
 /// used only for words no lexicon knows. Same idea as `KokoroAneHealth` — a
-/// marker written immediately before and removed immediately after each
-/// G2P model load and each guessed word (the frontend's bracket hook); a
-/// marker still on disk at the next launch means the process died inside
-/// Core ML, and neural G2P is switched off (unknown words are skipped, every
-/// other word still reads).
+/// marker on disk while any G2P model load or guessed word (the frontend's
+/// bracket hook) is running; a marker still on disk at the next launch means
+/// the process died inside Core ML, and neural G2P is switched off (unknown
+/// words are skipped, every other word still reads).
+///
+/// Brackets can overlap — an old and a new speak task interleave at their
+/// awaits, and the Settings preview engine and the reader engine each have
+/// their own frontend — so `begin`/`end` keep a process-wide count: the
+/// marker is written when it goes 0 → 1 and removed when it goes 1 → 0.
 ///
 /// The switch-off is not permanent: it is recorded against this app build
 /// and OS build, and lapses when either changes — an OS update can fix the
@@ -1198,12 +1210,26 @@ nonisolated enum KokoroOnnxG2PHealth: Sendable {
     }
 
     /// App version and build plus the OS version and build, e.g.
-    /// `1.4 (212) | Version 26.4 (Build 23E224)`.
+    /// `1.4 (212) | 26.4.0 (23E224)`. Built from the numeric version and
+    /// `kern.osversion`, not `operatingSystemVersionString`, which is
+    /// localised and so would change with the device language.
     static var environmentStamp: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(version) (\(build)) | \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        let systemVersion = "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)"
+        return "\(version) (\(build)) | \(systemVersion) (\(osBuild))"
+    }
+
+    /// The OS build, e.g. `23E224`; `?` if it cannot be read.
+    private static var osBuild: String {
+        var size = 0
+        guard sysctlbyname("kern.osversion", nil, &size, nil, 0) == 0, size > 0 else { return "?" }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.osversion", &buffer, &size, nil, 0) == 0 else { return "?" }
+        let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return bytes.isEmpty ? "?" : String(decoding: bytes, as: UTF8.self)
     }
 
     /// The whole rule, free of `UserDefaults` and the filesystem.
@@ -1233,17 +1259,30 @@ nonisolated enum KokoroOnnxG2PHealth: Sendable {
         )
     }
 
+    /// Brackets running now, across every frontend in the process. The file
+    /// work happens inside the lock so a write and a removal cannot reorder.
+    private static let inFlight = OSAllocatedUnfairLock(initialState: 0)
+
     static func begin() {
         _ = audited
-        try? FileManager.default.createDirectory(
-            at: markerURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? Data().write(to: markerURL, options: .atomic)
+        inFlight.withLock { count in
+            count += 1
+            guard count == 1 else { return }
+            try? FileManager.default.createDirectory(
+                at: markerURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? Data().write(to: markerURL, options: .atomic)
+        }
     }
 
     static func end() {
-        try? FileManager.default.removeItem(at: markerURL)
+        inFlight.withLock { count in
+            guard count > 0 else { return }
+            count -= 1
+            guard count == 0 else { return }
+            try? FileManager.default.removeItem(at: markerURL)
+        }
     }
 }
 #endif

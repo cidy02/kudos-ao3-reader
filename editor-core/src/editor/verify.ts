@@ -14,6 +14,7 @@ import { load, sanitizeValue, schema } from '../index.ts';
 import type { LoadResult, Variant } from '../index.ts';
 import { IncrementalSerializer } from './incremental.ts';
 import type { BlockSerializer, Serialized } from './incremental.ts';
+import { isAsciiSpace, isSpaceOrTab, trimBy, trimEndBy } from '../scan.ts';
 
 export type VerifyResult = { ok: boolean; candidateHtml: string; reason?: string };
 export type VerifyDeps = {
@@ -43,7 +44,7 @@ export function trimListEdges(node: PMNode): PMNode {
       kids.shift();
     }
     for (let l = kids[kids.length - 1]; l?.isText; l = kids[kids.length - 1]) {
-      const t = l.text!.replace(/[ \t]+$/, '');
+      const t = trimEndBy(l.text!, isSpaceOrTab); // not /[ \t]+$/, which is quadratic in a run of them mid-text
       if (t === l.text) break;
       changed = true;
       if (t) { kids[kids.length - 1] = schema.text(t, l.marks); break; }
@@ -118,12 +119,11 @@ function firstDifference(want: PMNode, got: PMNode, offset = 0): string {
   return 'documents differ';
 }
 
-const POSIX_EDGES = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
 
 /** Whether the untouched-block slices of `loaded` reassemble into its document in place (see the top of the file). */
 export function layoutIsSound(loaded: LoadResult, variant: Variant, inc: IncrementalSerializer, deps: VerifyDeps = {}): boolean {
   const unedited = inc.serialize(loaded.doc).html;
-  if (unedited === loaded.sources.text.replace(POSIX_EDGES, '')) return true;
+  if (unedited === trimBy(loaded.sources.text, isAsciiSpace)) return true;
   try { return sameDocument((deps.parse ?? load)(unedited, variant).doc, loaded.doc, variant); } catch { return false; }
 }
 

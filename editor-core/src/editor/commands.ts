@@ -9,6 +9,7 @@ import { redo, undo } from 'prosemirror-history';
 import { liftListItem, wrapInList } from 'prosemirror-schema-list';
 import { wrapIn } from 'prosemirror-commands';
 import { schema, TOOLBAR_TAG } from '../index.ts';
+import { imageUrlOk } from '../scan.ts';
 
 export type FormatMark = 'bold' | 'italic' | 'underline' | 'strikethrough' | 'superscript' | 'subscript' | 'smaller' | 'code';
 export type FormatBlock = 'body' | 'heading' | 'subheading' | 'centred' | 'quote' | 'bulletedList' | 'numberedList' | 'foldOut';
@@ -321,7 +322,6 @@ export const directionOf = (state: EditorState): FormatDirection => (dirAt(state
 
 /** The link sheet allows http, https and mailto only (spec 6.4). */
 export const LINK_URL = /^(?:https?:\/\/[^\s<>"]+|mailto:[^\s<>"]+)$/i;
-const IMAGE_URL = /^https?:\/\/[^\s<>"/]+[^\s<>"]*$/i;
 
 /** The extent of the link mark around a caret (a caret just after a link counts as in it). */
 export function linkAround($pos: ResolvedPos): { from: number; to: number; mark: Mark } | null {
@@ -391,7 +391,7 @@ const dimension = (v: unknown): string | null => (typeof v === 'number' && Numbe
 
 export const insertImage = (img: ImageSpec): Command => (state, dispatch) => {
   const src = img.address.trim();
-  if (!IMAGE_URL.test(src)) return false;
+  if (!imageUrlOk(src)) return false;
   const node = N.image!.create({ src, alt: img.description?.trim() || null, width: dimension(img.width), height: dimension(img.height) });
   if (dispatch) dispatch(state.tr.replaceSelectionWith(node, false).scrollIntoView());
   return true;

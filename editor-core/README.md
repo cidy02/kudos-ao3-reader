@@ -84,7 +84,9 @@ schema, SCHEMA_VERSION                                      // ProseMirror schem
   document written back through `serialize` normalizes those and nothing else in untouched blocks.
 * `appUrl` is the base for relative `img src` (default `https://archiveofourown.org`; otwarchive's own default config says
   `example.org`, production sets its own value, and the goldens use the production one).
-* Errors: `ParseLimitError` (Nokogiri's tree depth of 400 and 400 attributes per element, which raise in AO3 too) and
+* Errors: `ParseLimitError` (Nokogiri's tree depth of 400 and 400 attributes per element, which raise in AO3 too, and
+  `output-size`: a text whose paragraph splits would add more than 4,080,000 characters of copied tags, e.g. `<b>` 300 deep
+  around tens of thousands of blank lines; AO3 has no such limit but could not store the result) and
   `SanitizerFailure` (an audio/video `src` Ruby's Addressable cannot parse raises in AO3 too). Callers should treat both as
   "Rich Text can't open this text".
 * Top-level blocks come out as `raw_block`/`raw_inline` for the Preserved tier (6.2); their `source` is the cleaned HTML

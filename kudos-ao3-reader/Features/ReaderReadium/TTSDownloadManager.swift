@@ -90,11 +90,18 @@ public final class TTSDownloadManager: NSObject {
             // Deleting the old packs (~100–420 MB) runs off the main actor so
             // it never delays launch. Only legacy folder names are touched.
             let root = modelsRoot
+            let int8Directory: URL = self.modelDirectory
             let noteKey = Self.removedLegacyPackDefaultsKey
             Task.detached(priority: .utility) {
-                if TTSDownloadManager.removeLegacySherpaPacks(in: root) {
-                    UserDefaults.standard.set(true, forKey: noteKey)
-                }
+                guard TTSDownloadManager.removeLegacySherpaPacks(in: root) else { return }
+                // Checked here, after the delete, not in `init`: this task can
+                // finish after `init` cleared the note for an installed Int8
+                // pack, and must not set it back.
+                guard !TTSDownloadManager.hasRequiredFiles(
+                    for: .int8V10,
+                    in: int8Directory
+                ) else { return }
+                UserDefaults.standard.set(true, forKey: noteKey)
             }
         }
 
@@ -345,8 +352,20 @@ public final class TTSDownloadManager: NSObject {
     }
 
     func isModelDownloaded(for pack: KokoroModelPack) -> Bool {
-        let fm = FileManager.default
         let modelDirectory = modelDirectory(for: pack)
+        guard Self.hasRequiredFiles(for: pack, in: modelDirectory) else { return false }
+        guard pack.validationMarkerFileName != nil else { return true }
+        return isVerifiedPack(pack, in: modelDirectory)
+    }
+
+    /// The pack's files and folders are all present (and no file is empty).
+    /// For the Int8 pack, which has no validation marker, this is the whole
+    /// installed check; `nonisolated` so the launch cleanup can ask it.
+    nonisolated static func hasRequiredFiles(
+        for pack: KokoroModelPack,
+        in modelDirectory: URL
+    ) -> Bool {
+        let fm = FileManager.default
         let requiredFiles = pack.requiredFileNames
         let requiredDirs = KokoroRuntimeFingerprint.supportDirectoryNames
 
@@ -361,9 +380,7 @@ public final class TTSDownloadManager: NSObject {
             let path = modelDirectory.appendingPathComponent(dir).path
             if !fm.fileExists(atPath: path, isDirectory: &isDir) || !isDir.boolValue { return false }
         }
-
-        guard pack.validationMarkerFileName != nil else { return true }
-        return isVerifiedPack(pack, in: modelDirectory)
+        return true
     }
 
     func refreshStatus(for pack: KokoroModelPack) {

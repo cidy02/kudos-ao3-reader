@@ -148,7 +148,10 @@ test('switch check, leaving Rich Text: only edited blocks are reparsed, once eac
   assert.equal(h.bridge.editor.verifySwitch('richToSource', undefined, counting).ok, true);
   const ms = performance.now() - t;
   assert.equal(parses, 1, 'one window for the one edited block');
-  assert.ok(ms < 150, `${ms} ms`);
+  // B11 is 150 ms, but that is a device budget measured in E3. Here the check runs beside every other test file in
+  // parallel and has been seen at 170 ms (0.6 ms alone, PERF.md). The parse count above is what proves the work stays
+  // local; this bound only catches a gross slowdown (e.g. something quadratic in the 510,000-character fixture).
+  assert.ok(ms < 500, `${ms} ms`);
 });
 
 // Part 1's serializer is not yet S15-stable on every document loaded from fuzz input (README, "Open issues"). The

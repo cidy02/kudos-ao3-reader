@@ -413,6 +413,166 @@ def case_rotated_text():
     return [Page(content), Page(sideways)]
 
 
+# Cases for defects found in review (2026-12-14).
+
+def u_text(txt, x, y, size=12):
+    """Text in the "U" Type 3 font, drawn left to right in the order given (visual order for right-to-left text)."""
+    return f"BT /U {size} Tf {x:.2f} {y} Td {uni_encode(txt)} Tj ET\n"
+
+
+def u_right(txt, y, right=540, size=12):
+    """Right-aligned "U" text: `txt` in visual order, ending at `right`."""
+    return u_text(txt, right - uni_width(txt, size), y, size)
+
+
+def visual_rtl(logical):
+    """Visual (left-to-right drawing) order of a right-to-left line: digit and Latin runs keep their own order,
+    everything else is mirrored, and the runs come right to left. Enough for the simple lines drawn here."""
+    import re
+    pieces = re.findall(r"[0-9A-Za-z]+|[^0-9A-Za-z]+", logical)
+    return "".join(p if re.match(r"[0-9A-Za-z]", p) else p[::-1] for p in reversed(pieces))
+
+
+HEB_A = "שלום אמר האיש לשכנו"
+HEB_B = "והוא ענה לו בשמחה"
+ARABIC = "سلام من البحر"
+SHALOM = "שלום"
+
+
+def case_rtl_line_openers():
+    # Right-to-left lines that open with a dash, with digits, or with a Latin word: each is one line (here each
+    # its own paragraph), never split at the opener.
+    content = ""
+    y = TOP
+    for logical in ["- " + HEB_A, "12 " + ARABIC, "Lantern " + HEB_B, "- " + HEB_B]:
+        content += u_right(visual_rtl(logical), y)
+        y -= 30
+    return [Page(content)]
+
+
+def case_rtl_mixed_spacing():
+    # Words that change direction with no space between them get none: a Hebrew prefix letter on a year, digits
+    # inside an Arabic word, and a Hebrew word between Latin letters, all drawn as one text object each. Real
+    # spaces at a change of direction stay.
+    content = ""
+    y = TOP
+    for line in [visual_rtl("בשנה ב1990 היה"),
+                 visual_rtl("سلام123من"),
+                 "abc" + SHALOM[::-1] + "def",
+                 "hello " + SHALOM[::-1] + " world"]:
+        content += u_text(line, 300, y)
+        y -= 30
+    return [Page(content)]
+
+
+def case_rtl_astral():
+    # An emoji inside right-to-left lines: PDFium hands back its surrogate halves low first there. Line 1 draws it
+    # in the stream, line 2 draws it afterwards into a gap left for it.
+    content = u_text(SHALOM[::-1] + " \U0001f600 " + SHALOM[::-1], 300, TOP)
+    width = uni_width(SHALOM, 12)
+    emoji = uni_width("\U0001f600", 12)
+    y = TOP - 30
+    content += u_text(SHALOM[::-1], 300, y) + u_text(SHALOM[::-1], 300 + width + emoji + 6, y)
+    content += u_text("\U0001f600", 300 + width + 3, y)
+    return [Page(content)]
+
+
+TURNED_PARAGRAPHS = [
+    ["First paragraph line one goes here and is long enough", "first paragraph line two continues the same"],
+    ["Second paragraph begins after a gap here and is long", "second paragraph line two ends it"],
+]
+
+
+def turned_paragraphs(top=500):
+    content = ""
+    y = top
+    for para in TURNED_PARAGRAPHS:
+        for line in para:
+            content += text(line, LEFT, y)
+            y -= 14
+        y -= 16
+    return content
+
+
+def case_turned_page_order():
+    # Pages whose text runs down the screen (PDFium lists their lines last first): upright content on a /Rotate 90
+    # page, and content turned with a matrix on a page with no /Rotate. Then /Rotate 180 and 270 pages, which already
+    # read right, and a /Rotate 90 page with two columns, whose order must stay.
+    columns = (paragraph(wrap(PROSE[0], 30), LEFT, 540)[0]
+               + paragraph(wrap(PROSE[1], 30), 330, 540)[0])
+    return [Page(turned_paragraphs(), rotate=90),
+            Page("q 0 -1 1 0 0 792 cm\n" + turned_paragraphs() + "Q\n"),
+            Page(turned_paragraphs(), rotate=180),
+            Page(turned_paragraphs(), rotate=270),
+            Page(columns, rotate=90)]
+
+
+SPACED_HEADINGS = [("THE END", 6, 18), ("PART ONE", 6, 18), ("ONE", 6, 18), ("Act II", 5, 14), ("Ten", 3, 9)]
+
+
+def case_letter_spaced_headings():
+    # Short letter-spaced headings (2 to 5 gaps between letters), each its own paragraph.
+    content = ""
+    y = TOP
+    for heading, tracking, size in SPACED_HEADINGS:
+        content += f"BT /F1 {size} Tf {tracking} Tc 200 {y} Td ({heading}) Tj 0 Tc ET\n"
+        y -= 40
+    return [Page(content)]
+
+
+def drop_cap_lines():
+    out = ""
+    y = TOP
+    for index, line in enumerate(wrap(PROSE[0][1:], 70)):
+        out += text(line, 110 if index < 3 else LEFT, y)
+        y -= 14
+    return out
+
+
+def case_drop_cap():
+    # A three-line drop cap, drawn before its paragraph (page 1) and after it (page 2).
+    cap = text(PROSE[0][0], LEFT, TOP - 28, size=40)
+    return [Page(cap + drop_cap_lines()), Page(drop_cap_lines() + cap)]
+
+
+JUSTIFIED = wrap(PROSE[2], 60)
+
+
+def case_same_baseline_columns():
+    # Page 1: two columns; the right one starts on the baseline of the left one's last line. Page 2: a justified
+    # paragraph whose word spaces are stretched by a full em, which must stay one paragraph.
+    left = wrap(PROSE[0], 40)
+    content, last = paragraph(left, LEFT, TOP)
+    content += paragraph(wrap(PROSE[1], 40)[:3], 330, last)[0]
+    justified = ""
+    y = TOP
+    for index, line in enumerate(JUSTIFIED):
+        spacing = 12 if index < len(JUSTIFIED) - 1 else 0
+        justified += f"BT /F1 12 Tf {spacing} Tw {LEFT} {y} Td ({line}) Tj 0 Tw ET\n"
+        y -= 14
+    # Page 3: right-to-left columns on one baseline: two Hebrew words at the right, one more far to the left.
+    rtl = u_text(SHALOM[::-1] + " " + SHALOM[::-1], 400, TOP) + u_text(SHALOM[::-1], 100, TOP)
+    rtl += u_text(SHALOM[::-1], 100, TOP - 14)
+    return [Page(content), Page(justified), Page(rtl)]
+
+
+HALF_SIDEWAYS = [f"Upright line number {n} of the body text here" for n in range(8)]
+SIDEWAYS = [f"Sideways line number {n} of the turned text here" for n in range(8)]
+
+
+def case_half_sideways():
+    # Half the page's text runs up the page: both halves are read, each in its own direction.
+    content = paragraph(HALF_SIDEWAYS, LEFT, TOP)[0]
+    content += "q 0 1 -1 0 612 0 cm\n" + paragraph(SIDEWAYS, LEFT, 540)[0] + "Q\n"
+    return [Page(content)]
+
+
+def case_huge_media_box():
+    # Media boxes so large that 64 device units per point overflow an int (2^26 points wraps to zero).
+    body = text("Hello there big page", LEFT, 700) + text("and a second line", LEFT, 686)
+    return [Page(body, mediabox=(0, 0, 67108864, 792)), Page(body, mediabox=(0, 0, 40000000, 40000000))]
+
+
 CASES = {
     "req1_paragraph_lines_one_block": case_req1_paragraph_lines_one_block,
     "req2_no_letters_lost": case_req2_no_letters_lost,
@@ -433,6 +593,15 @@ CASES = {
     "cjk_spacing": case_cjk_spacing,
     "small_caps_and_letter_spacing": case_small_caps_and_letter_spacing,
     "rotated_text": case_rotated_text,
+    "rtl_line_openers": case_rtl_line_openers,
+    "rtl_mixed_spacing": case_rtl_mixed_spacing,
+    "rtl_astral": case_rtl_astral,
+    "turned_page_order": case_turned_page_order,
+    "letter_spaced_headings": case_letter_spaced_headings,
+    "drop_cap": case_drop_cap,
+    "same_baseline_columns": case_same_baseline_columns,
+    "half_sideways": case_half_sideways,
+    "huge_media_box": case_huge_media_box,
 }
 
 

@@ -1,7 +1,7 @@
 // Kudos original code, written from a behaviour specification (clean-room). Contains no otwarchive code.
 // Adding paragraphs to user HTML the way AO3 stores it (spec section B). Works on the small DOM of dom.ts.
 import { Kind, N } from './dom.ts';
-import { childrenToHtml, parseIn } from './html5.ts';
+import { ParseLimitError, childrenToHtml, parseIn } from './html5.ts';
 import { lstrip, rstrip } from './ruby.ts';
 
 /** Elements that are dropped together with everything inside them. */
@@ -32,6 +32,14 @@ const TEXT_ONLY = new Set(['title']);
 
 /** The marker element for a paragraph boundary. A `long` attribute marks the kind with an empty paragraph. */
 const MARK = 'split';
+
+/**
+ * The most markup the boundary splits may add, in characters: eight times the largest field (content, 510,000). Each
+ * split copies every element between the boundary and its paragraph, so the added markup is about nesting depth times
+ * boundaries: `<b>` 300 deep around 33,333 blank lines would add 70 MB and take more than a minute. Past this the
+ * stage throws ParseLimitError('output-size') before splitting anything.
+ */
+export const MAX_SPLIT_OUTPUT = 8 * 510_000;
 
 /** Whitespace that goes with a newline. A no-break space is not part of it (the goldens keep it as text). */
 const NEWLINE_GROUP = new RegExp('[\\t-\\r \\u0085\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+', 'g');
@@ -142,7 +150,9 @@ class Paragrapher {
 
   /** Rule 7: every boundary marker splits the paragraph around it, then becomes newlines. */
   boundaries(root: N): void {
-    for (const m of root.descendants(isMark)) {
+    const marks = root.descendants(isMark);
+    checkSplitOutput(marks, root);
+    for (const m of marks) {
       if (!isUnder(m, root)) continue; // inside a marker already replaced
       // The paragraph that is split is the outermost one around the marker.
       let p: N | null = null;
@@ -162,6 +172,28 @@ class Paragrapher {
 }
 
 const generated = new WeakSet<N>();
+
+/** The open and close tags a copy of `e` adds when a split duplicates it. */
+const tagSize = (e: N): number => {
+  let n = 2 * e.name.length + 5;
+  for (const a of e.attrs) n += a.name.length + a.value.length + 4;
+  return n;
+};
+
+/** Throws if splitting at `marks` would add more than MAX_SPLIT_OUTPUT of copied tags (an upper bound: an end moves, it is not copied). */
+function checkSplitOutput(marks: N[], root: N): void {
+  let added = 0;
+  for (const m of marks) {
+    let upToP = 0;
+    let cost = 0;
+    for (let x = m.parent; x && x !== root; x = x.parent) {
+      cost += tagSize(x);
+      if (x.kind === Kind.Element && x.name === 'p') upToP = cost;
+    }
+    added += upToP;
+    if (added > MAX_SPLIT_OUTPUT) throw new ParseLimitError('output-size');
+  }
+}
 
 const isBr = (n: N): boolean => n.kind === Kind.Element && n.name === 'br';
 const isInline = (n: N): boolean => n.kind === Kind.Text || (n.kind === Kind.Element && INLINE.has(n.name));

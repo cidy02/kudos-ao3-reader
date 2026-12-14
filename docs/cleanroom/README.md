@@ -4,8 +4,12 @@ Kudos replaced three pieces of code in December 2026 so that none of it depends 
 copyleft code it does not own: the PDF engine (MuPDF, AGPL-3.0, replaced by PDFium plus Kudos's own layout code),
 the editor's AO3 cleaning code in editor-core (earlier a port of otwarchive's GPL Ruby), and the word counter.
 
-Each piece was written by a separate writer that saw only a behaviour-only spec and the inputs listed in its record,
-never the code being replaced.
+Each piece was written by a separate writer that saw only a behaviour-only spec and the inputs listed in its record.
+No writer saw the copyleft code or a port of it: not MuPDF's source, headers or documentation, not otwarchive's Ruby,
+not the old editor-core port and not the old word counter. One input is Kudos's own code that was being replaced: the PDF writer read `KudosMuPDF.h` and
+`KudosMuPDF.m`, Kudos's wrapper around MuPDF that held Kudos's paragraph rules and thresholds, which its spec permits
+(pdf-process-record.md, "What was opened", 03:13:15). Its paragraph rules were rewritten in C from that file with the
+same thresholds; `KudosMuPDF.h/.m` were then deleted.
 
 | Piece | Spec | Process record | Writer log |
 |---|---|---|---|
@@ -24,9 +28,18 @@ The code each writer produced (`.agents/skills/ao3-ground-truth/SKILL.md` refers
 | Word counter | `kudos-ao3-reader/Models/AO3WordCounter.swift` |
 
 Only these five editor-core files were rewritten clean-room. The rest of `editor-core/src/` (load, build, serializer,
-editor, paste cleaner, bridge) was not part of the rewrite.
+editor, paste cleaner, bridge) was not part of the rewrite. Two review fixes made later to these files on 2026-12-14
+(a linear-time scan for the URL authority in `addressable.ts`, an output-size limit in `paragraph-maker.ts`) were
+written without opening the old port or otwarchive.
 
-`pdfium-xcodeproj.patch` is the Xcode project change for PDFium (MuPDF.xcframework to PDFium.xcframework, an
-Embed Frameworks phase, and the header path). It is kept as a patch because another task owns the project file.
+Two Xcode project changes were written as patches and then applied to `AO3_App_OpenSource.xcodeproj` in commit
+5806d2a75; the patches stay here as the record of what changed:
+
+- `pdfium-xcodeproj.patch`: PDFium (MuPDF.xcframework to PDFium.xcframework, an Embed Frameworks phase, and the
+  header path).
+- `tts-onnx-xcodeproj.patch`: Read Aloud's ONNX Runtime engine (the sherpa-onnx package removed, the
+  onnxruntime-libs 1.27.1 package's OnnxRuntimeKit product added for iOS, the sherpa-onnx pin dropped from
+  `Package.resolved`). It was made against the tree with the PDFium patch already applied. The Read Aloud licence
+  check is `tts-licences.md`.
 
 These records describe how the code was written. They are not a legal opinion.

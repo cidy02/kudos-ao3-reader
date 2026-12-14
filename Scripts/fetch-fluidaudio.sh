@@ -56,6 +56,10 @@ rm -rf "$WORKDIR/FluidAudio/Sources/FluidAudioCLI"
 rm -rf "$WORKDIR/FluidAudio/Tests"
 rm -f  "$WORKDIR/FluidAudio/Sources/FluidAudio/ASR/Parakeet/Unified/benchmark.md"
 rm -f  "$WORKDIR/FluidAudio/Sources/FastClusterWrapper/README.md"
+# LuxTTS's G2P lexicon was harvested from espeak-ng output. Kudos never runs
+# LuxTTS, so the data stays out of the app; the patch drops the resource rule
+# and makes LuxTtsG2p() throw.
+rm -rf "$WORKDIR/FluidAudio/Sources/FluidAudio/TTS/LuxTts/G2p/Resources"
 
 echo "Applying Scripts/fluidaudio-kudos.patch…"
 git -C "$WORKDIR/FluidAudio" apply --verbose "$PATCH"
@@ -75,7 +79,10 @@ Pinned at upstream commit \`$COMMIT\`.
 1. **Package.swift** — drop the \`fluidaudiocli\` executable product, the
    \`FluidAudioCLI\` target, and the upstream test target. Kudos links the
    library only; building a CLI into an iOS app target is pointless and the
-   test target drags in resources the app does not ship.
+   test target drags in resources the app does not ship. The library target
+   also loses its resource rule: the only bundled resource was LuxTTS's G2P
+   lexicon, harvested from espeak-ng output, which Kudos does not ship
+   (\`LuxTtsG2p()\` now throws; Kudos never uses LuxTTS).
 2. **G2P** (\`G2PModel.swift\`) — load encoder/decoder \`.cpuAndGPU\` instead
    of \`.cpuOnly\`. \`cpuOnly\` *is* BNNS, and fanfic OOV words run a 64-step
    BART decode with a new shape every step.
@@ -113,7 +120,9 @@ Pinned at upstream commit \`$COMMIT\`.
    Core ML stages. Kudos's ONNX Runtime Kokoro engine (iOS 26) uses it, and
    can switch the BART G2P fallback off after a crash. It also adds
    \`setNeuralFallbackBracket(begin:end:)\`, so Kudos can mark just the
-   G2P model load and each per-word G2P call as a crash-risk region.
+   G2P model load and each per-word G2P call as a crash-risk region. It
+   checks for task cancellation before each word goes to G2P, and reports a
+   word to the observer only when it is actually sent to G2P.
 
 Patches 2–4 exist to route around the iOS 26.x libBNNS \`SIGSEGV\`
 (FluidAudio #817 / #844). Kudos additionally does not run the Core ML engine

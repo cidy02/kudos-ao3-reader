@@ -11,15 +11,24 @@
      ],
      dependencies: [],
      targets: [
-@@ -28,7 +24,6 @@
+@@ -27,12 +23,10 @@
+                 "MachTaskSelfWrapper",
                  "NemoTextProcessing",
              ],
-             path: "Sources/FluidAudio",
+-            path: "Sources/FluidAudio",
 -            exclude: ["ASR/Parakeet/Unified/benchmark.md"],
-             resources: [
-                 // Keep .process: .copy of a Resources-named directory breaks Apple code signing on iOS.
-                 .process("TTS/LuxTts/G2p/Resources")
-@@ -52,25 +47,6 @@
+-            resources: [
+-                // Keep .process: .copy of a Resources-named directory breaks Apple code signing on iOS.
+-                .process("TTS/LuxTts/G2p/Resources")
+-            ]
++            path: "Sources/FluidAudio"
++            // Kudos: no bundled resources. LuxTTS is unused, and its G2P lexicon
++            // (TTS/LuxTts/G2p/Resources, removed by Scripts/fetch-fluidaudio.sh)
++            // was harvested from espeak-ng output, so it stays out of the app.
+         ),
+         // Byte-exact NeMo text normalization (FST engine, all 7 languages).
+         // Prebuilt xcframework from FluidInference/text-processing-rs v0.3.0.
+@@ -52,25 +46,6 @@
              path: "Sources/MachTaskSelfWrapper",
              publicHeadersPath: "include"
          ),
@@ -452,7 +461,7 @@
 +
 +    /// Derive a regular inflection from a known stem.
 +    ///
-+    /// Ported from `misaki/en.py` (MIT) `stem_s` / `stem_ed` / `stem_ing`,
++    /// Ported from `misaki/en.py` (Apache-2.0) `stem_s` / `stem_ed` / `stem_ing`,
 +    /// tried in that order, US-only. Possessive `X's` is the `"'s"` branch
 +    /// of `stem_s`; it is not special-cased here. The stem is looked up
 +    /// through the same four maps a normal word uses; G2P is never
@@ -744,12 +753,33 @@
              timing = milliseconds(start.duration(to: clock.now))
              return out
          } catch let error as CancellationError {
+--- a/Sources/FluidAudio/TTS/LuxTts/G2p/LuxTtsG2p.swift
++++ b/Sources/FluidAudio/TTS/LuxTts/G2p/LuxTtsG2p.swift
+@@ -75,15 +75,9 @@
+ 
+     /// Load the bundled lexicon + aux tables.
+     public init() throws {
+-        guard
+-            let lexiconURL = Bundle.module.url(
+-                forResource: "luxtts_en_us_lexicon.tsv", withExtension: "zz"),
+-            let auxURL = Bundle.module.url(
+-                forResource: "luxtts_en_us_g2p_aux", withExtension: "json")
+-        else {
+-            throw LuxTtsError.tokenizerFailed("bundled G2P resources missing")
+-        }
+-        try self.init(lexiconURL: lexiconURL, auxURL: auxURL)
++        // Kudos: the bundled lexicon is not shipped (it was harvested from
++        // espeak-ng output), and the package has no resource bundle.
++        throw LuxTtsError.tokenizerFailed("bundled G2P resources are not included in Kudos")
+     }
+ 
+     init(lexiconURL: URL, auxURL: URL) throws {
 diff --git a/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift b/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift
 new file mode 100644
 index 0000000..27cb166
 --- /dev/null
 +++ b/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,123 @@
 +import Foundation
 +
 +/// English text → Misaki IPA without the 7-stage Core ML chain.
@@ -840,8 +870,13 @@ index 0000000..27cb166
 +        let begin = neuralFallbackBegin
 +        let end = neuralFallbackEnd
 +        return try await phonemizer.phonemize(normalized) { word in
-+            observer?(word)
++            // With G2P off the word is skipped, not guessed: report only
++            // words that really go to the model.
 +            guard neural else { return nil }
++            // A cancelled request (stop, skip, a newer sentence) guesses no
++            // more words; the phonemizer passes the error on.
++            try Task.checkCancellation()
++            observer?(word)
 +            begin?()
 +            defer { end?() }
 +            return try await G2PModel.shared.phonemize(word: word)

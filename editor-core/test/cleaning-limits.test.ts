@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { fixBadCharacters, newReport, paragraphStage, sanitizeValue } from '../src/clean.ts';
 import { protocolOf } from '../src/sanitize.ts';
 import { strip } from '../src/ruby.ts';
+import { ParseLimitError } from '../src/html5.ts';
+import { load } from '../src/load.ts';
 
 // Guards against work that grows with the square of the input. The bounds are generous: each case takes a few
 // milliseconds to about a hundred on a laptop, and took seconds before.
@@ -60,4 +62,16 @@ test('a class of only U+FEFF is not blank: it becomes class="" and is counted', 
   const blank = newReport();
   assert.equal(sanitizeValue('content', '<p class=" \u00a0\u3000">x</p>', { report: blank }), '<p class=" \u00a0\u3000">x</p>');
   assert.equal(blank.attributes.class, undefined);
+});
+
+test('paragraph splits that would copy deep nesting into tens of MB fail fast with ParseLimitError(output-size)', () => {
+  // 300 nested <b> around 33,333 blank lines: each split copies all 300, about 70 MB of tags (over a minute before).
+  const value = '<b>'.repeat(300) + 'x\n\n'.repeat(33_333);
+  const t = performance.now();
+  assert.throws(() => sanitizeValue('content', value), (e: unknown) => e instanceof ParseLimitError && e.code === 'output-size');
+  assert.throws(() => load(value, 'content'), ParseLimitError);
+  assert.ok(performance.now() - t < 2_000, `${performance.now() - t} ms`);
+  // the same nesting with few boundaries, and many boundaries with shallow nesting, still clean
+  assert.ok(sanitizeValue('content', '<b>'.repeat(300) + 'x\n\n'.repeat(100)).length > 0);
+  assert.equal(sanitizeValue('content', '<b>' + 'x\n\n'.repeat(33_333)).split('<p>').length - 1, 33_333);
 });
