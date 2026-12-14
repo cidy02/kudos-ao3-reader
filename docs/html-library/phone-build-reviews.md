@@ -435,6 +435,61 @@ Two reviewers found the same P1, so 12 distinct P1s.
 
 `anHTMLPlaceGivesStoryProgressAndAnOlderPlaceDecodes`.
 
+## Round 7 (2026-12-14)
+
+Four new reviewers, each fresh, none from rounds 1 to 6.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| Regressions and compile, rounds 5 and 6 | 0 | 3 |
+| Flaky network, subway tester | 0 | 3 |
+| Hostile download content, rendering | 0 | 0 |
+| Big library and sync | 0 | 3 |
+
+Two reviewers found the same Want to Read P1, so 8 distinct P1s.
+
+### P1 findings and fixes
+
+1. Want to Read and Keep offline made an EPUB request (AO3 answers /404) and a
+   work-page check for works that already had an HTML copy, then marked them
+   failed. Fixed: a readable HTML copy needs no request; the EPUB status is left.
+2. Round 6 made adding one work to Want to Read check AO3 anonymously, so a
+   restricted work could read as deleted for a signed-in user. Fixed: the card
+   and Work Detail pass the signed-in fetch; runs over many works stay anonymous.
+3. Round 6's remote-reader stub cleanup ran on disappear, which also fires when a
+   screen is pushed on top. Fixed: removed.
+4. `AO3HTMLLibraryStore.progress` was main-actor but read from nonisolated
+   insights code (possible compile error). Fixed: `nonisolated`.
+5. A bulk download that skipped every work ended with no message. Fixed: "Saved X
+   of Y"; TLS failures and bad responses now stop the run.
+6. Left: killing the app during a Want to Read download leaves the work
+   "preserving" for good, which disables its Want to Read toggle (older than this
+   build).
+7. Left: queue screens, What Fits and Keep offline counts still count only EPUB
+   files, so they disagree with Library about HTML copies.
+8. Left: shelf sorts read the HTML read time per comparison (lock and dictionary
+   lookup); estimated, not measured, cost on very large libraries.
+
+### P2 findings left
+
+- An author can write text that looks like an `[Image: ...]` placeholder, and
+  chapter titles in Contents are not cleaned of bidi or zero-width characters.
+- One huge chapter is built and laid out on the main thread.
+- A stored copy is not depth-checked again on open (only the sanitiser writes it).
+- An install racing a delete can leave the deleted work's text on disk.
+- A cut-off download is reported as "didn't look like this work".
+- A single Download and a bulk run can fetch the same work; no progress shows on
+  Work Detail; a failed open has no Try Again; Low Data Mode is not checked.
+- Temp files from refused EPUB attempts are not deleted.
+- Card bar and chapter label can come from different readers; insights mix
+  synced and local read dates; finished HTML copies are never freed; some
+  wording still says "not downloaded".
+- Bulk Want to Read counts the work that met pushback as skipped (off by one).
+
+### Tests
+
+No tests added or changed this round.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
