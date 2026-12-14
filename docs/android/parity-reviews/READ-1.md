@@ -144,4 +144,18 @@ Kept passing unchanged: `TxtPdfAuthorNoteConversionTest`, `CalibreMetadataTest`.
 
 ## CI
 
-CI_RESULT_PLACEHOLDER
+Android workflow run 49369636320 on 9f43d2c6 (the code commit; this note's commit
+touches only `docs/`):
+
+- Attempt 2: 4206 tests, 1 failed, 9 skipped; the failure is the known flaky
+  storage test (`SettingsSet1ParityTest.storageLegendUsesTheSameFootprintAndOnlyOpensAvailabilityOnTap`),
+  and `lintDebug` reports the base's 19 errors (first in `ShakeDetector.kt`). Both
+  are the base run's failures (49217278995), fixed elsewhere. `assembleDebug` and
+  `assembleRelease` passed. The base ran 4174 tests; this adds 33 and removes the
+  one MuPDF-only test.
+- Attempt 1 also failed `packageRelease` with no cause printed and a Compose
+  timeout in `Brief3caScreenTest`; neither recurred on the rerun, so both read as
+  runner flakiness. If `packageRelease` fails again, look there first.
+
+The "CI" workflow's macOS lint job (run 49369636229) never got a runner, twice
+("not acquired by Runner"); it does not build `android/`.
