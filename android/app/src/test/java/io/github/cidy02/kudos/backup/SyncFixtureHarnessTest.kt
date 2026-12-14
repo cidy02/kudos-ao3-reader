@@ -150,7 +150,7 @@ class SyncFixtureHarnessTest {
             if (androidMismatches.isNotEmpty()) report.appendLine("  vs android: $androidMismatches")
         }
         println("DATA-9 sync fixture report\n$report")
-        assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        assertTrue(failures.joinToString("\n") + "\n\nReport:\n" + report, failures.isEmpty())
     }
 
     // region Running a case

@@ -192,8 +192,11 @@ class CrossPlatformRestoreTest {
             afterOne.entries.joinToString("\n") { "  ${it.key}: ${it.value}" })
         println("DATA-9 golden key diff after a second Android device:\n" +
             afterTwo.entries.joinToString("\n") { "  ${it.key}: ${it.value}" })
-        assertEquals("after one Android export", GOLDEN_KEY_DIFFS, afterOne)
-        assertEquals("after a second Android device", GOLDEN_KEY_DIFFS, afterTwo)
+        fun shown(diffs: Map<String, String>) = diffs.entries.joinToString("\n") { "  ${it.key}: ${it.value}" }
+        assertTrue(
+            "after one Android export:\n${shown(afterOne)}\nafter a second Android device:\n${shown(afterTwo)}",
+            afterOne == GOLDEN_KEY_DIFFS && afterTwo == GOLDEN_KEY_DIFFS
+        )
     }
 
     private suspend fun trustGoldenSigners(device: Harness) {
