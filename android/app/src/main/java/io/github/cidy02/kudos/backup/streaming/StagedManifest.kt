@@ -173,8 +173,8 @@ class StagedManifest internal constructor(
             "works" -> BackupPaths.canonicalUuid(partial.works.single().id, "works[$ord].id")
             "fonts" -> partial.fonts.single().fileName.also(BackupPaths::requireSafeFontFileName)
                 .let(BackupPaths::fontFileNameKey)
-            "collections" -> BackupPaths.canonicalUuid(partial.collections.single().id, "collections[$ord].id")
-            "savedSearches" -> BackupPaths.canonicalUuid(partial.savedSearches.single().id, "savedSearches[$ord].id")
+            "collections" -> BackupPaths.canonicalUuid(partial.collections!!.single().id, "collections[$ord].id")
+            "savedSearches" -> BackupPaths.canonicalUuid(partial.savedSearches!!.single().id, "savedSearches[$ord].id")
             else -> null
         }
         if (key != null) {
@@ -198,8 +198,8 @@ class StagedManifest internal constructor(
             "works" -> canonical.works.single()
             "bookmarks" -> canonical.bookmarks.single()
             "fonts" -> canonical.fonts.single()
-            "collections" -> canonical.collections.single()
-            else -> canonical.savedSearches.single()
+            "collections" -> canonical.collections!!.single()
+            else -> canonical.savedSearches!!.single()
         })
     }
 
