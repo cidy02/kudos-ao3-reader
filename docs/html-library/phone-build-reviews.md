@@ -36,10 +36,17 @@ Every added test is unrun until a Mac runs the suite.
 - Bulk downloads (the library's Download Missing Copies, bulk Save, Want to Read
   preservation): anonymous, 2 s between works, skip works that already have a
   copy, stop on a cancel, 429, maintenance, 403, 5xx, a non-work page or the phone
-  being offline; skip a work that is missing or has downloads off. Availability
-  checks run anonymous too.
+  being offline; skip a work that is missing, has downloads off, or is for
+  registered users (a login redirect, `loginRequired`). Availability checks run
+  anonymous too. Only one bulk run goes at a time; a second says so, and a run that
+  stops early says how many copies it made and why. Bulk Want to Read pauses 2 s
+  between live lookups and stops when a 429 hold starts.
+- The download queue waits out a shared 429 hold and puts the item back in line,
+  instead of failing every item left. Rank Top 100 checks the hold before it
+  spends a request.
 - Download on one work keeps it Finished if it was, saves it to the library only
-  once the copy lands, and shows an alert when it fails.
+  once the copy lands, and shows an app-wide notice when it fails (an alert inside
+  a menu was lost). A failed Download from a remote card drops the unsaved stub.
 - `AO3HTMLLibraryStore` (T-677, minimal): `Works/<work uuid>.html`, installed by
   `AO3HTMLDownloadCommit`; reading place and text size in `UserDefaults`. No
   SwiftData schema change, so the build installs over a normal build and back.
@@ -55,8 +62,10 @@ Every added test is unrun until a Mac runs the suite.
   `progressModifiedAt`, which sync uses to pick whose EPUB place wins. A work with
   an HTML place shows in Reading Now (`hasStartedReading`). The place keeps its own
   local read time, which orders the shelves on this device (`shelfLastReadDate`),
-  so reading an HTML copy moves it up Continue Reading here only. Clear Reading
-  Positions clears it.
+  so reading an HTML copy moves it up Continue Reading here only. The place is
+  cached in memory and every change bumps an observable revision, so Home and the
+  Library re-sort without a relaunch. Clear Reading Positions clears the place and
+  keeps the read time. Rotating the phone keeps the reading place.
 - `AO3HTMLLibraryGate.isEnabled = true` in this branch only.
 
 ## Not in this build
@@ -310,6 +319,55 @@ Added `rawInputDropsAPlaceholderSpanAStoredCopyKeepsIt` and
 `scanReadsSurface429WithoutTheClientRetry` to use a fresh client per case, since a
 429 now holds the client, and the sanitiser idempotence checks to pass
 `storedCopy: true`.
+
+## Round 5 (2026-12-14)
+
+Four new reviewers, each fresh, none from rounds 1 to 4.
+
+| Reviewer focus | P0 | P1 |
+| --- | --- | --- |
+| Regressions from round 4 | 0 | 1 |
+| Compile check and tests | 0 | 1 |
+| Existing features | 1 | 4 |
+| First-hour tester | 0 | 6 |
+
+### P0 and P1 findings and fixes
+
+1. Pacing (P0): bulk Want to Read made a live lookup per work with no pause and
+   kept going through a 429 hold. Fixed: 2 s between live lookups, stop on a hold.
+2. A restricted work (AO3 sends a login page) stopped every bulk run. Fixed: it is
+   `loginRequired` and is skipped.
+3. The download queue failed every remaining item after one 429. Fixed: it waits
+   out the hold.
+4. Rank Top 100 could spend a request during a hold and lock itself out. Fixed.
+5. Bulk Download could not be cancelled, said nothing when it stopped, and could run
+   twice at once. Fixed: one run at a time, with a notice when it stops early.
+6. Rotating the phone lost the reading place. Fixed.
+7. Shelves did not re-sort after reading an HTML copy until a relaunch. Fixed.
+8. Clear Reading Positions also wiped the local read time. Fixed.
+9. A Download button's failure alert was lost inside menus. Fixed: app-wide notice.
+10. Compile: `PreservationAvailabilityTests`' `Calls` class picked up main-actor
+    isolation. Fixed: `nonisolated`.
+11. Existing features (left, from the merged T-684 lane): a backup or Folder Sync
+    merge lets the newer availability check decide the Last Copy flag. Every path
+    that sets the flag stamps the check, so this needs a clock skew to go wrong;
+    left for the T-684 owner.
+
+### P2 findings left
+
+- Read and Download can fetch the same work at the same moment.
+- A very long chapter is still laid out on the main thread.
+- Work imports check availability with the signed-in session.
+- The series re-check revisits flagged works on every run.
+- The macOS reader fallback is plain; the layout cache ignores text size category.
+- VoiceOver says "Restoring EPUB" in the HTML reader.
+- "Couldn't Open Reader" has no Retry button.
+- A single Download does not show the queue banner.
+
+### Added and changed tests (unrun)
+
+`aLoginRedirectIsNotAWorkPage` now expects `loginRequired`, and checks that bulk
+runs skip it. `PreservationAvailabilityTests.Calls` is `nonisolated`.
 
 ## Mac needs
 
