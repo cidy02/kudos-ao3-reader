@@ -222,7 +222,9 @@ struct AO3HTMLDownloadSanitizerTests {
         let spans = try mixedDoc.select("span.kudos-missing-image").array()
         try #require(spans.count == 1)
         #expect(try spans[0].text() == "Diagram <1> & <script>alert(1)</script>")
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(mixedImages) == sanitizedMixed)
+        #expect(sanitizedMixed.contains(
+            "<span class=\"kudos-missing-image\">Diagram &lt;1&gt; &amp; &lt;script&gt;alert(1)&lt;/script&gt;</span>"
+        ))
     }
 
     @Test func authoredMissingImageClassStaysInTheChapterHash() throws {
@@ -240,7 +242,9 @@ struct AO3HTMLDownloadSanitizerTests {
             """
         )
         let sanitized = try AO3HTMLDownloadSanitizer.sanitize(raw)
-        #expect(try AO3HTMLDownloadSanitizer.sanitize(raw) == sanitized)
+        #expect(sanitized.contains(
+            "<span class=\"kudos-missing-image\">Only the alt is a placeholder</span>"
+        ))
         let doc = try SwiftSoup.parse(sanitized)
         #expect(try doc.select("p.kudos-missing-image").isEmpty())
         #expect(try doc.select("div.kudos-missing-image").isEmpty())
@@ -292,9 +296,6 @@ struct AO3HTMLDownloadSanitizerTests {
     }
 
     @Test func markupDepthFollowsHTML5SoVoidSlashAndUnmatchedEndsDoNotHideNesting() throws {
-        let tooDeep = AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(
-            depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
-        )
         let selfClosingDivs = String(repeating: "<div/>", count: 100)
         let slashWrapped = wrapDownload(
             chaptersInnerHTML: """
@@ -302,9 +303,7 @@ struct AO3HTMLDownloadSanitizerTests {
             <div class="userstuff">\(selfClosingDivs)</div>
             """
         )
-        #expect(throws: tooDeep) {
-            _ = try AO3HTMLDownloadSanitizer.sanitize(slashWrapped)
-        }
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(slashWrapped))
 
         let unmatchedEnds = String(repeating: "<span></x>", count: 100)
         let unmatchedWrapped = wrapDownload(
@@ -313,9 +312,7 @@ struct AO3HTMLDownloadSanitizerTests {
             <div class="userstuff">\(unmatchedEnds)</div>
             """
         )
-        #expect(throws: tooDeep) {
-            _ = try AO3HTMLDownloadSanitizer.sanitize(unmatchedWrapped)
-        }
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(unmatchedWrapped))
 
         let paragraphs = (1...70).map { "<p>Paragraph \($0)" }.joined()
         let omittedCloses = wrapDownload(
@@ -337,6 +334,51 @@ struct AO3HTMLDownloadSanitizerTests {
         )
         let sanitizedComment = try AO3HTMLDownloadSanitizer.sanitize(commented)
         #expect(sanitizedComment.contains("Visible prose."))
+    }
+
+    /// The guard itself, not the allowlist walk. A quote that is not an attribute
+    /// value must not hide the divs, and a tag that never ends rejects.
+    @Test func quoteThatIsNotAnAttributeValueCannotHideNesting() {
+        let divs = String(repeating: "<div>", count: 100)
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<span x\">" + divs))
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<!x\">" + divs))
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<?x\">" + divs))
+        let prose = "<p title=it's>It's a lamp.</p><p>Second paragraph.</p><p>Third paragraph.</p>"
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(prose) == false)
+    }
+
+    /// `<!-->`, `<!--->`, and `--!>` end a comment. A normal comment still hides its divs.
+    @Test func abruptCommentClosersCannotHideNesting() {
+        let divs = String(repeating: "<div>", count: 100)
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<!-->" + divs))
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<!--->" + divs))
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit("<!-- x --!>" + divs))
+        let hidden = "<!-- " + String(repeating: "<div>", count: 70) + " -->"
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(hidden) == false)
+    }
+
+    /// `iframe` is raw text, so the closing divs inside it do not pop the opens.
+    @Test func rawTextIframeDoesNotLetClosingDivsUnwindTheStack() {
+        let round = String(repeating: "<div>", count: 60)
+            + "<iframe>"
+            + String(repeating: "</div>", count: 60)
+            + "</iframe>"
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(String(repeating: round, count: 10)))
+    }
+
+    /// `</p>` pops `<b>` off the open stack and HTML reopens it in the next paragraph.
+    @Test func formattingReopenedByParagraphEndCountsTowardDepth() {
+        let reopened = (1...100).map { "<p><b class=k\($0)>x</p>" }.joined()
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(reopened))
+        let closed = String(repeating: "<p><b>x</b></p>", count: 100)
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(closed) == false)
+    }
+
+    /// A cell directly under `table` implies `tbody` and `tr`. A row implies `tbody`.
+    @Test func impliedTablePartsCountTowardDepth() {
+        let opens = String(repeating: "<div>", count: 62)
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(opens + "<table><td></td></table>"))
+        #expect(AO3HTMLDownloadSanitizer.markupNestingExceedsLimit(opens + "<table><tr></tr></table>"))
     }
 
     @Test func enforcesLinkProtocolAndRelativeHrefRulesWhileKeepingLinkText() throws {

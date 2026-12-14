@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Post-sanitiser commit decision and atomic durable file installation for AO3 HTML
@@ -79,12 +80,11 @@ nonisolated enum AO3HTMLDownloadCommit {
                rawSourceToDiscard.standardizedFileURL != destinationURL.standardizedFileURL {
                 try? FileManager.default.removeItem(at: rawSourceToDiscard)
             }
-            let digest = Storage.fileDigest(at: destinationURL) ?? ""
             return .committed(CommittedFile(
                 updatedAt: updatedAt,
                 chapterIndex: accepted.chapterIndex,
                 chapterIndexJSON: accepted.chapterIndexJSON,
-                digest: digest
+                digest: sha256Hex(sanitizedData)
             ))
         }
     }
@@ -102,7 +102,12 @@ nonisolated enum AO3HTMLDownloadCommit {
             appropriateFor: parentDirectory,
             create: true
         )
-        defer { try? fileManager.removeItem(at: replacementDirectory) }
+        var preserveReplacementDirectory = false
+        defer {
+            if !preserveReplacementDirectory {
+                try? fileManager.removeItem(at: replacementDirectory)
+            }
+        }
 
         var scratchValues = URLResourceValues()
         scratchValues.isExcludedFromBackup = true
@@ -128,27 +133,37 @@ nonisolated enum AO3HTMLDownloadCommit {
             try fileManager.copyItem(at: destinationURL, to: rollbackURL)
         }
 
-        if hadPrevious {
-            _ = try fileManager.replaceItemAt(
-                destinationURL,
-                withItemAt: stagedURL,
-                backupItemName: nil,
-                options: .usingNewMetadataOnly
-            )
-        } else {
-            try fileManager.moveItem(at: stagedURL, to: destinationURL)
-        }
-
         do {
+            if hadPrevious {
+                _ = try fileManager.replaceItemAt(
+                    destinationURL,
+                    withItemAt: stagedURL,
+                    backupItemName: nil,
+                    options: .usingNewMetadataOnly
+                )
+            } else {
+                try fileManager.moveItem(at: stagedURL, to: destinationURL)
+            }
             try confirmIncludedInBackup(destinationURL, values: durableValues)
         } catch {
-            try restorePreviousHTMLFile(
-                hadPrevious: hadPrevious,
-                rollbackURL: rollbackURL,
-                destinationURL: destinationURL
-            )
+            do {
+                try restorePreviousHTMLFile(
+                    hadPrevious: hadPrevious,
+                    rollbackURL: rollbackURL,
+                    destinationURL: destinationURL
+                )
+            } catch {
+                // The rollback copy still lives in this directory.
+                preserveReplacementDirectory = true
+                throw error
+            }
             throw error
         }
+    }
+
+    /// Same hex SHA-256 `Storage.fileDigest` writes, from the bytes just installed.
+    private static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     private static func confirmIncludedInBackup(_ destinationURL: URL, values: URLResourceValues) throws {

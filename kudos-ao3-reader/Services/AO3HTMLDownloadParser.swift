@@ -392,8 +392,27 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
         "source", "track", "wbr"
     ]
 
+    /// Same raw-text elements the depth guard skips. `plaintext` runs to EOF.
     private static let rawTextTags: Set<String> = [
-        "plaintext", "script", "style", "textarea", "title", "xmp"
+        "iframe", "noembed", "noframes", "plaintext", "script", "style", "textarea", "title", "xmp"
+    ]
+
+    /// Room for `html` / `body` / landmark wrappers above a chapter at the depth cap.
+    private static let maxOpenTags = AO3HTMLDownloadSanitizer.maxMarkupDepth + 8
+
+    /// Start tags that close a `p` in button scope. Keeps a chapter of omitted
+    /// `</p>` from filling the stack; the depth guard counts the HTML tree.
+    private static let closesOpenParagraph: Set<String> = [
+        "address", "article", "aside", "blockquote", "center", "dd", "details",
+        "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer",
+        "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li",
+        "listing", "main", "menu", "nav", "ol", "p", "pre", "section", "summary",
+        "table", "ul"
+    ]
+
+    private static let paragraphScopeStops: Set<String> = [
+        "applet", "button", "caption", "html", "marquee", "object", "table", "td",
+        "template", "th"
     ]
 
     private static func handleOpeningTag(
@@ -409,6 +428,10 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
 
         let isLeaf = openTag.isSelfClosing || voidTags.contains(openTag.tag)
 
+        if closesOpenParagraph.contains(openTag.tag) {
+            closeOpenParagraph(state: &state)
+        }
+
         if state.activeLandmark == nil,
            openTag.tag == "div",
            let kind = landmarkKind(forID: openTag.id) {
@@ -417,9 +440,12 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
                 recordLandmark(kind, range: tagStart..<openTag.endOffset, state: &state)
             } else {
                 state.activeLandmark = ActiveLandmark(kind: kind, depth: state.stack.count, startOffset: tagStart)
-                state.stack.append(OpenTagEntry(
-                    tag: openTag.tag, id: openTag.id, classes: openTag.classes, startOffset: tagStart
-                ))
+                try pushOpenTag(
+                    OpenTagEntry(
+                        tag: openTag.tag, id: openTag.id, classes: openTag.classes, startOffset: tagStart
+                    ),
+                    state: &state
+                )
             }
             return openTag.endOffset
         }
@@ -435,10 +461,37 @@ nonisolated enum AO3HTMLDownloadRegionScanner {
             return openTag.endOffset
         }
 
-        state.stack.append(OpenTagEntry(
-            tag: openTag.tag, id: openTag.id, classes: openTag.classes, startOffset: tagStart
-        ))
+        try pushOpenTag(
+            OpenTagEntry(
+                tag: openTag.tag, id: openTag.id, classes: openTag.classes, startOffset: tagStart
+            ),
+            state: &state
+        )
         return openTag.endOffset
+    }
+
+    private static func pushOpenTag(_ entry: OpenTagEntry, state: inout ScannerState) throws {
+        state.stack.append(entry)
+        if state.stack.count > maxOpenTags {
+            throw AO3HTMLDownloadSanitizer.SanitizeError.markupTooDeep(
+                depthLimit: AO3HTMLDownloadSanitizer.maxMarkupDepth
+            )
+        }
+    }
+
+    /// Drops an open `p` and whatever it contains when the next start tag would
+    /// close it. The landmark `div` sits below that `p` and stays put.
+    private static func closeOpenParagraph(state: inout ScannerState) {
+        var index = state.stack.count - 1
+        while index >= 0 {
+            let name = state.stack[index].tag
+            if name == "p" {
+                state.stack.removeSubrange(index..<state.stack.count)
+                return
+            }
+            if paragraphScopeStops.contains(name) { return }
+            index -= 1
+        }
     }
 
     private static func appendDirectChapterChildIfAtRoot(
@@ -550,19 +603,12 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
         let count = bytes.count
         guard start + 1 < count else { return nil }
         if bytes[start + 1] == 0x3F {
-            return scanToTagClose(in: bytes, from: start + 2)
+            return scanToFirstGreaterThan(in: bytes, from: start + 2)
         }
         guard bytes[start + 1] == 0x21 else { return nil }
 
         if start + 3 < count, bytes[start + 2] == 0x2D, bytes[start + 3] == 0x2D {
-            var cursor = start + 4
-            while cursor + 2 < count {
-                if bytes[cursor] == 0x2D, bytes[cursor + 1] == 0x2D, bytes[cursor + 2] == 0x3E {
-                    return cursor + 3
-                }
-                cursor += 1
-            }
-            return count
+            return endOfHTMLComment(in: bytes, from: start + 4) ?? count
         }
 
         let cdataPrefix: [UInt8] = [0x5B, 0x43, 0x44, 0x41, 0x54, 0x41, 0x5B]
@@ -578,7 +624,41 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
             return count
         }
 
-        return scanToTagClose(in: bytes, from: start + 2)
+        return scanToFirstGreaterThan(in: bytes, from: start + 2)
+    }
+
+    /// First byte after `<!--`. `<!-->` and `<!--->` are empty comments. `--!>` closes too.
+    private static func endOfHTMLComment(in bytes: [UInt8], from contentStart: Int) -> Int? {
+        let count = bytes.count
+        if contentStart < count, bytes[contentStart] == 0x3E { return contentStart + 1 }
+        if contentStart + 1 < count,
+           bytes[contentStart] == 0x2D,
+           bytes[contentStart + 1] == 0x3E {
+            return contentStart + 2
+        }
+        var cursor = contentStart
+        while cursor < count {
+            if bytes[cursor] == 0x2D, cursor + 1 < count, bytes[cursor + 1] == 0x2D {
+                if cursor + 2 < count, bytes[cursor + 2] == 0x3E { return cursor + 3 }
+                if cursor + 3 < count,
+                   bytes[cursor + 2] == 0x21,
+                   bytes[cursor + 3] == 0x3E {
+                    return cursor + 4
+                }
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    /// `<!` and `<?` end at the first `>`, whatever the quotes. EOF consumes the rest.
+    private static func scanToFirstGreaterThan(in bytes: [UInt8], from start: Int) -> Int {
+        var cursor = start
+        while cursor < bytes.count {
+            if bytes[cursor] == 0x3E { return cursor + 1 }
+            cursor += 1
+        }
+        return bytes.count
     }
 
     fileprivate static func skipRawTextElement(tag: String, in bytes: [UInt8], from contentStart: Int) -> Int {
@@ -713,20 +793,45 @@ nonisolated extension AO3HTMLDownloadRegionScanner {
         return cursor
     }
 
+    /// A quote starts a value only immediately after `=`. No `>` means the tag
+    /// runs to the end of the buffer.
     fileprivate static func scanToTagClose(in bytes: [UInt8], from start: Int) -> Int {
         let count = bytes.count
         var cursor = start
-        var activeQuote: UInt8 = 0
         while cursor < count {
-            let byte = bytes[cursor]
-            if activeQuote != 0 {
-                if byte == activeQuote { activeQuote = 0 }
-            } else if byte == 0x22 || byte == 0x27 {
-                activeQuote = byte
-            } else if byte == 0x3E {
-                return cursor + 1
+            while cursor < count, isASCIIWhitespace(bytes[cursor]) { cursor += 1 }
+            guard cursor < count else { return count }
+            if bytes[cursor] == 0x3E { return cursor + 1 }
+            if bytes[cursor] == 0x2F {
+                cursor += 1
+                continue
             }
-            cursor += 1
+            while cursor < count {
+                let byte = bytes[cursor]
+                if isASCIIWhitespace(byte) || byte == 0x3D || byte == 0x3E || byte == 0x2F { break }
+                cursor += 1
+            }
+            var equalsAt = cursor
+            while equalsAt < count, isASCIIWhitespace(bytes[equalsAt]) { equalsAt += 1 }
+            guard equalsAt < count, bytes[equalsAt] == 0x3D else {
+                cursor = equalsAt
+                continue
+            }
+            var valueAt = equalsAt + 1
+            while valueAt < count, isASCIIWhitespace(bytes[valueAt]) { valueAt += 1 }
+            guard valueAt < count else { return count }
+            let quote = bytes[valueAt]
+            if quote == 0x22 || quote == 0x27 {
+                valueAt += 1
+                while valueAt < count, bytes[valueAt] != quote { valueAt += 1 }
+                guard valueAt < count else { return count }
+                cursor = valueAt + 1
+                continue
+            }
+            cursor = valueAt
+            while cursor < count, !isASCIIWhitespace(bytes[cursor]), bytes[cursor] != 0x3E {
+                cursor += 1
+            }
         }
         return count
     }
