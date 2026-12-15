@@ -2,6 +2,7 @@ package io.github.cidy02.kudos.backup
 
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
 import io.github.cidy02.kudos.core.model.SavedWork
+import io.github.cidy02.kudos.core.model.SyncTombstoneRecordType
 import io.github.cidy02.kudos.reader.speech.PronunciationCorrections
 import io.github.cidy02.kudos.works.WorkIdentityIndex
 import java.io.ByteArrayInputStream
@@ -59,8 +60,19 @@ private val recordListDescriptors: Map<String, SerialDescriptor> by lazy {
         "fandomReadWatermarks" to BackupFandomReadWatermark.serializer().descriptor,
         // Both apps sign fixed typed fields, not the JSON object. Extra keys do not
         // change TombstoneSigning.payloadBytes / iOS TombstoneSigning.payload(for:).
-        "tombstones" to BackupTombstone.serializer().descriptor
+        "tombstones" to BackupTombstone.serializer().descriptor,
+        "insightsEventTombstones" to BackupTombstone.serializer().descriptor
     )
+}
+
+/** The two lists iOS writes deletion markers to (`KudosBackupManifest.tombstones` / `.insightsEventTombstones`). */
+private val tombstoneListNames = listOf("tombstones", "insightsEventTombstones")
+
+/** iOS's tombstone identity, `recordTypeRaw|recordID`, with the record id normalized. */
+private fun JsonObject.tombstoneRecordKey(): String? {
+    val kind = text("recordTypeRaw")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val record = text("recordID")?.let(BackupPaths::normalizeIdForComparison) ?: return null
+    return "$kind|$record"
 }
 
 // Parsed straight from the bytes: a String of the whole manifest would be one more full copy.
@@ -188,7 +200,8 @@ private fun mergeJsonObjectWithMaps(
  * Carries unmodeled fields from [replaced] into [outgoing] across all manifest levels:
  * top-level unknown keys/arrays, `settings` (including `modifiedAt` and `extras` map entries),
  * `pronunciations` (including `stamps`), and every record list Android writes.
- * Records absent from [outgoing] (deleted) are never resurrected.
+ * Records absent from [outgoing] (deleted) are never resurrected, with one exception: a
+ * deletion marker of a kind this build does not apply, which it never removes (DATA-1).
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal fun carryUnknownRecordKeys(outgoing: JsonObject, replaced: JsonObject?): JsonObject {
@@ -233,12 +246,45 @@ internal fun carryUnknownRecordKeys(outgoing: JsonObject, replaced: JsonObject?)
         )
     }
 
+    carryPassThroughTombstones(result, replaced)
+
     replaced.forEach { (key, value) ->
         if (key !in knownManifestKeys && key !in result) {
             result[key] = value
         }
     }
     return JsonObject(result)
+}
+
+/**
+ * DATA-1, the A-541a rule for deletion markers: a marker of a kind this build does not apply
+ * ([SyncTombstoneRecordType.isPassThrough]) that the replaced manifest held stays in the list it
+ * was in, unchanged, unless [result] already carries a marker for the same `recordTypeRaw|recordID`
+ * (this device's own copy, adopted under the trust rule, wins and is not duplicated).
+ *
+ * This build never removes such a marker, so its absence from [result] is not a deletion. Markers
+ * of a kind this build applies are not carried: the merge already decided those.
+ */
+private fun carryPassThroughTombstones(result: MutableMap<String, JsonElement>, replaced: JsonObject) {
+    val present = HashSet<String>()
+    tombstoneListNames.forEach { name ->
+        (result[name] as? JsonArray)?.forEach { element ->
+            (element as? JsonObject)?.tombstoneRecordKey()?.let(present::add)
+        }
+    }
+    tombstoneListNames.forEach { name ->
+        val carried = (replaced[name] as? JsonArray).orEmpty().mapNotNull { element ->
+            val record = element as? JsonObject ?: return@mapNotNull null
+            val kind = record.text("recordTypeRaw") ?: return@mapNotNull null
+            if (!SyncTombstoneRecordType.isPassThrough(kind)) return@mapNotNull null
+            val key = record.tombstoneRecordKey() ?: return@mapNotNull null
+            record.takeIf { present.add(key) }
+        }
+        if (carried.isEmpty()) return@forEach
+        val existing = result[name] as? JsonArray
+        if (existing == null && result[name] != null && result[name] !is JsonNull) return@forEach
+        result[name] = JsonArray(existing.orEmpty() + carried)
+    }
 }
 
 /**

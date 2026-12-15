@@ -83,9 +83,17 @@ fun BackupLibrarySnapshot.toV2Manifest(
         fandomReadWatermarks = fandomReadWatermarks
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
             .map { it.toBackupFandomReadWatermark() },
+        // iOS `KudosBackupManifest.init` splits the list the same way: insights-event markers
+        // go under their own key (absent when there are none), every other kind stays here.
         tombstones = tombstones
+            .filterNot { SyncTombstoneRecordType.isInsightsEvent(it.recordTypeRaw) }
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
             .map { it.toBackupTombstone() },
+        insightsEventTombstones = tombstones
+            .filter { SyncTombstoneRecordType.isInsightsEvent(it.recordTypeRaw) }
+            .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
+            .map { it.toBackupTombstone() }
+            .takeIf { it.isNotEmpty() },
         settings = settings.toBackupSettingsPayload()
     )
 }
@@ -845,6 +853,44 @@ fun BackupTombstone.toSyncTombstone(exportedAt: Instant? = null): SyncTombstone 
         signerPublicKey = signerPublicKey,
         signature = signature
     )
+}
+
+/**
+ * A marker of a kind this build keeps but does not apply ([SyncTombstoneRecordType.isPassThrough]),
+ * as iOS `KudosBackupService.makeTombstone` builds it: every signed field exactly as written
+ * (`createdAt` is not capped at `exportedAt`, or the signature would stop verifying), and
+ * `lastModifiedAt`, which is unsigned, pinned to `createdAt` and then clamped to the
+ * manifest's `exportedAt` (TOMB-1, G5).
+ *
+ * Null when the marker cannot be kept: a known or blank kind, an id or record id that is not
+ * a UUID, or a `createdAt` that is missing, unreadable or more than 24h ahead of [now]. Such
+ * a marker is skipped on its own, as it was before DATA-1; it never fails the import.
+ */
+fun BackupTombstone.toPassThroughSyncTombstone(
+    exportedAt: Instant?,
+    now: Instant = Instant.now()
+): SyncTombstone? {
+    val kind = recordTypeRaw.trim()
+    if (!SyncTombstoneRecordType.isPassThrough(kind)) return null
+    return try {
+        val created = BackupValidator.parseInstant(createdAt, "tombstone.createdAt", exportedAt = null, now = now)
+        val pinned = if (exportedAt != null && created.isAfter(exportedAt)) exportedAt else created
+        SyncTombstone(
+            id = BackupPaths.canonicalUuid(id, "tombstone.id"),
+            recordID = BackupPaths.canonicalUuid(recordID, "tombstone.recordID"),
+            recordTypeRaw = kind,
+            createdAt = created,
+            lastModifiedAt = pinned,
+            sourceURL = sourceURL,
+            ao3WorkID = ao3WorkID,
+            deletedOnDeviceID = deletedOnDeviceID,
+            deletionReason = deletionReason,
+            signerPublicKey = signerPublicKey,
+            signature = signature
+        )
+    } catch (_: BackupError) {
+        null
+    }
 }
 
 /**

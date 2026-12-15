@@ -37,6 +37,12 @@ data class KudosBackupManifest(
     val fandomReadWatermarks: List<BackupFandomReadWatermark>? = null,
     /** Apple sync tombstones — decoded so we do not fail on v5+ archives. */
     val tombstones: List<BackupTombstone> = emptyList(),
+    /**
+     * Apple `insightsEventTombstones`: deletion markers for `chapterUpdateEvent` and
+     * `ownAO3ActionEvent`, kept out of [tombstones] so older importers never meet those
+     * kinds. Omitted when empty, as iOS writes it. Kept and re-emitted, never applied (DATA-1).
+     */
+    val insightsEventTombstones: List<BackupTombstone>? = null,
     val pronunciations: io.github.cidy02.kudos.reader.speech.PronunciationCorrections =
         io.github.cidy02.kudos.reader.speech.PronunciationCorrections()
 )
