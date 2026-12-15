@@ -1,5 +1,7 @@
 package io.github.cidy02.kudos.works
 
+import io.github.cidy02.kudos.backup.BackupPaths
+import io.github.cidy02.kudos.backup.WorkRecordFieldsMerge
 import io.github.cidy02.kudos.backup.readLimitedBytes
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.files.FileWriteResult
@@ -544,8 +546,10 @@ class WorkImporter(
             is FileWriteResult.Success -> {
                 val current = workRepository.getWork(work.id)
                     ?: return WorkImportResult.Failure(null, AO3Error.Validation("This local work no longer exists."))
+                // DATA-2, iOS `replaceEPUB`: chapter counts measured from the old bytes go.
                 val saved = workRepository.upsert(
-                    current.copy(hasEpub = true, remoteEpubPending = false, lastModifiedAt = Instant.now())
+                    WorkRecordFieldsMerge.clearCountsIfBytesChanged(current, current.epubDigest, BackupPaths.sha256(rebuilt))
+                        .copy(hasEpub = true, remoteEpubPending = false, lastModifiedAt = Instant.now())
                 )
                 val previous = WorkConversionRecord.decode(fileStore.readConversionRecord(work.id))
                 recordConversion(
@@ -593,8 +597,9 @@ class WorkImporter(
                 // came down is what is kept.
                 val current = workRepository.getWork(work.id) ?: work
                 val now = workRepository.currentInstant()
+                // DATA-2, iOS `replaceEPUB`: chapter counts measured from the old bytes go.
                 val updated = workRepository.upsert(
-                    current.copy(
+                    WorkRecordFieldsMerge.clearCountsIfBytesChanged(current, current.epubDigest, BackupPaths.sha256(bytes)).copy(
                         hasEpub = true,
                         remoteEpubPending = false,
                         downloadedAt = current.downloadedAt ?: now,

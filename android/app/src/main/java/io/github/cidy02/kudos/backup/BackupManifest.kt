@@ -3,6 +3,7 @@ package io.github.cidy02.kudos.backup
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.nullable
 import kotlinx.serialization.encoding.Decoder
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
 @Serializable
@@ -126,7 +128,40 @@ data class BackupWork(
     /** Additive v8 per-work cover preference (`"embedded"`, `"generated"`, `"follow"`, or unknown passthrough). Absent = nil. */
     val coverArtPreference: String? = null,
     /** Additive v8 ISO-8601 merge stamp for [coverArtPreference]. Absent = nil. */
-    val coverArtPreferenceChangedAt: String? = null
+    val coverArtPreferenceChangedAt: String? = null,
+    // DATA-2: iOS `KudosBackupWork` keys (additive on v8). Every one is optional and an absent key
+    // never clears a local value; [WorkRecordFieldsMerge] holds the per-field rules.
+    /**
+     * iOS T-534 reading status. Written only for a work whose status was recorded
+     * ([io.github.cidy02.kudos.core.model.SavedWork.hasRecordedStatus]), and then every key,
+     * defaults included. [statusChangedAt] and [stoppedAt] are then always present, a cleared date
+     * as JSON null (iOS `Date??`), which clears the value on a winning record.
+     */
+    val readingStatusRaw: String? = null,
+    @Serializable(with = PresentNullJsonSerializer::class) val statusChangedAt: JsonElement? = null,
+    @Serializable(with = PresentNullJsonSerializer::class) val stoppedAt: JsonElement? = null,
+    val stopReasonRaw: String? = null,
+    val stopTag: String? = null,
+    val stopNote: String? = null,
+    val stackThreshold: Int? = null,
+    val stackBaselineChapterCount: Int? = null,
+    val statusWasRecorded: Boolean? = null,
+    /** iOS T-541 AO3 byline identities; omitted when empty. A malformed value decodes as absent (iOS `try?`). */
+    @Serializable(with = LenientOptionalStringSerializer::class) val authorIdentitiesJSON: String? = null,
+    /** iOS pinned cover recipe (raw JSON, own `pinnedAt` clock); omitted when the work has none. */
+    val coverRecipeJSON: String? = null,
+    /** iOS D3 chapter counts (a JSON `[Int]`) and their unit; omitted when empty. */
+    val chapterWordCountsJSON: String? = null,
+    val wordUnitRaw: String? = null,
+    /** iOS D8/D9 provenance; each key written only when recorded. */
+    val importSourceRaw: String? = null,
+    val importSourceSince: String? = null,
+    val kudosAtSave: Int? = null,
+    val hitsAtSave: Int? = null,
+    val bookmarksAtSave: Int? = null,
+    val statsSavedAt: String? = null,
+    val ageDaysAtSave: Int? = null,
+    val fandomWorksAtSave: Int? = null
 )
 
 @Serializable
@@ -321,6 +356,22 @@ data class BackupSettingsPayload(
  * a nullable descriptor hands the null to this serializer instead, which keeps
  * it as [JsonNull]. Kotlin null (missing) is still omitted on export.
  */
+/**
+ * An optional string that decodes as absent when the JSON holds anything but a string (iOS
+ * `try? container.decodeIfPresent(String.self, ...)`), so one malformed value does not reject the
+ * archive. Encodes as a plain string.
+ */
+internal object LenientOptionalStringSerializer : KSerializer<String?> {
+    override val descriptor: SerialDescriptor = String.serializer().descriptor.nullable
+
+    override fun deserialize(decoder: Decoder): String? =
+        ((decoder as JsonDecoder).decodeJsonElement() as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    override fun serialize(encoder: Encoder, value: String?) {
+        (encoder as JsonEncoder).encodeJsonElement(value?.let { JsonPrimitive(it) } ?: JsonNull)
+    }
+}
+
 internal object PresentNullJsonSerializer : KSerializer<JsonElement?> {
     override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor.nullable
 

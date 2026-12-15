@@ -404,6 +404,92 @@ class KudosDatabaseMigrationTest {
     }
 
     @Test
+    fun schema16MigratesToCurrentAndPassesRoomValidation() = migrateFromExportedSchema(16)
+
+    /**
+     * DATA-2: the iOS work fields (reading status, cover pin, D3 counts, D8/D9 provenance) arrive
+     * as iOS's defaults on every existing row: empty text, threshold 3, zero, false, and null for
+     * the optional dates, figures and pin. Nothing is backfilled.
+     */
+    @Test
+    fun migrate16To17AddsDataTwoWorkFieldsWithIosDefaults() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "kudos-migration-16-17"
+        context.deleteDatabase(dbName)
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(16) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        createLegacyWorkFixture(db, 16)
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        val added = listOf(
+            "readingStatusRaw", "statusChangedAt", "stoppedAt", "stopReasonRaw", "stopTag", "stopNote",
+            "stackThreshold", "stackBaselineChapterCount", "statusWasRecorded", "coverRecipeJSON",
+            "chapterWordCountsJSON", "wordUnitRaw", "importSourceRaw", "importSourceSince",
+            "kudosAtSave", "hitsAtSave", "bookmarksAtSave", "statsSavedAt", "ageDaysAtSave",
+            "fandomWorksAtSave"
+        )
+        try {
+            val columnsBefore = columnNames(db, "works")
+            added.forEach { assertFalse(it, columnsBefore.contains(it)) }
+
+            KudosDatabaseMigrations.MIGRATION_16_17.migrate(db)
+            db.version = 17
+
+            assertEquals(columnsBefore + added, columnNames(db, "works"))
+            db.query("SELECT ${added.joinToString(",")} FROM works WHERE id = 'work-pre'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                val row = added.withIndex().associate { (index, name) ->
+                    name to if (cursor.isNull(index)) null else cursor.getString(index)
+                }
+                assertEquals(
+                    mapOf(
+                        "readingStatusRaw" to "", "statusChangedAt" to null, "stoppedAt" to null,
+                        "stopReasonRaw" to "", "stopTag" to "", "stopNote" to "",
+                        "stackThreshold" to "3", "stackBaselineChapterCount" to "0",
+                        "statusWasRecorded" to "0", "coverRecipeJSON" to null,
+                        "chapterWordCountsJSON" to "", "wordUnitRaw" to "", "importSourceRaw" to null,
+                        "importSourceSince" to null, "kudosAtSave" to null, "hitsAtSave" to null,
+                        "bookmarksAtSave" to null, "statsSavedAt" to null, "ageDaysAtSave" to null,
+                        "fandomWorksAtSave" to null
+                    ),
+                    row
+                )
+            }
+            db.execSQL(
+                "UPDATE works SET readingStatusRaw = 'stopped', stoppedAt = 1700000000123, " +
+                    "stopNote = 'Lost the thread', chapterWordCountsJSON = '[1200,2300]', " +
+                    "importSourceRaw = 'search', kudosAtSave = 42 WHERE id = 'work-pre'"
+            )
+            db.query(
+                "SELECT readingStatusRaw, stoppedAt, stopNote, chapterWordCountsJSON, importSourceRaw, kudosAtSave " +
+                    "FROM works WHERE id = 'work-pre'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("stopped", cursor.getString(0))
+                assertEquals(1700000000123L, cursor.getLong(1))
+                assertEquals("Lost the thread", cursor.getString(2))
+                assertEquals("[1200,2300]", cursor.getString(3))
+                assertEquals("search", cursor.getString(4))
+                assertEquals(42, cursor.getInt(5))
+            }
+            assertLegacyWorkSurvived(db)
+            assertEquals(17, db.version)
+        } finally {
+            db.close()
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
     fun migrate14To15AddsSittingMetadataDefaultsAndKeepsExistingRows() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "kudos-migration-14-15"
@@ -606,11 +692,12 @@ class KudosDatabaseMigrationTest {
                 KudosDatabaseMigrations.MIGRATION_12_13,
                 KudosDatabaseMigrations.MIGRATION_13_14,
                 KudosDatabaseMigrations.MIGRATION_14_15,
-                KudosDatabaseMigrations.MIGRATION_15_16
+                KudosDatabaseMigrations.MIGRATION_15_16,
+                KudosDatabaseMigrations.MIGRATION_16_17
             )
             .build()
         try {
-            assertEquals(16, room.openHelper.writableDatabase.version)
+            assertEquals(17, room.openHelper.writableDatabase.version)
         } finally {
             room.close()
             context.deleteDatabase(name)
@@ -631,11 +718,12 @@ class KudosDatabaseMigrationTest {
                 KudosDatabaseMigrations.MIGRATION_12_13,
                 KudosDatabaseMigrations.MIGRATION_13_14,
                 KudosDatabaseMigrations.MIGRATION_14_15,
-                KudosDatabaseMigrations.MIGRATION_15_16
+                KudosDatabaseMigrations.MIGRATION_15_16,
+                KudosDatabaseMigrations.MIGRATION_16_17
             )
             .build()
         try {
-            assertEquals(16, db.openHelper.readableDatabase.version)
+            assertEquals(17, db.openHelper.readableDatabase.version)
         } finally {
             db.close()
         }

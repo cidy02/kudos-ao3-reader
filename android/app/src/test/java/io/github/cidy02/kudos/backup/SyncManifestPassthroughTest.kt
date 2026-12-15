@@ -220,6 +220,75 @@ class SyncManifestPassthroughTest {
         assertArrayEquals(firstBytes, readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!))
     }
 
+    /**
+     * DATA-2 device check, simulated: iPhone stops a work with a note, the folder syncs to Android,
+     * Android edits the work, and the next sync sends the status (and every other DATA-2 field) back
+     * as iOS wrote it. Mirrors iOS `ReadingLogBackupTests.sessionsFavoritesAndWatermarksRoundTrip`
+     * and `InsightsP3BackupTests.provenanceRoundTripsAndAnUntouchedWorkExportsNoKeys` over folder sync.
+     */
+    @Test
+    fun iosStoppedStatusAndWorkFieldsSurviveSyncAndAnAndroidEdit() = runTest {
+        val fixture = iosT541ManifestJson()
+        val pin = "{\"rendererVersion\":1,\"salt\":4,\"pinnedAt\":1782468000,\"hues\":[150],\"lightness\":0.42," +
+            "\"ground\":0,\"motif\":\"rings\",\"tier\":1,\"closedRing\":false,\"hasRing\":true,\"placement\":1," +
+            "\"titleStyle\":0,\"rotation\":0.1,\"scale\":1,\"lineWidth\":1.5,\"opacity\":0.8,\"shapeSeed\":7," +
+            "\"title\":\"iOS Work One\",\"subtitle\":\"\",\"author\":\"Alice\",\"fandom\":\"Fandom\",\"part\":0," +
+            "\"groundChroma\":0.085}"
+        val iosFields = mapOf(
+            "readingStatusRaw" to JsonPrimitive("stopped"),
+            "statusChangedAt" to JsonPrimitive("2026-06-25T09:00:00.000Z"),
+            "stoppedAt" to JsonPrimitive("2026-06-25T09:00:00.000Z"),
+            "stopReasonRaw" to JsonPrimitive("other"),
+            "stopTag" to JsonPrimitive(""),
+            "stopNote" to JsonPrimitive("Lost the thread after chapter 4"),
+            "stackThreshold" to JsonPrimitive(3),
+            "stackBaselineChapterCount" to JsonPrimitive(0),
+            "statusWasRecorded" to JsonPrimitive(true),
+            "coverRecipeJSON" to JsonPrimitive(pin),
+            "chapterWordCountsJSON" to JsonPrimitive("[1200,2300]"),
+            "wordUnitRaw" to JsonPrimitive("words"),
+            "importSourceRaw" to JsonPrimitive("series"),
+            "importSourceSince" to JsonPrimitive("2026-06-20T10:00:00.000Z"),
+            "kudosAtSave" to JsonPrimitive(310),
+            "hitsAtSave" to JsonPrimitive(4000),
+            "bookmarksAtSave" to JsonPrimitive(12),
+            "statsSavedAt" to JsonPrimitive("2026-06-20T10:00:00.000Z"),
+            "ageDaysAtSave" to JsonPrimitive(30),
+            "fandomWorksAtSave" to JsonPrimitive(9000)
+        )
+        val works = fixture.getValue("works").jsonArray.map { it.jsonObject }
+        val ios = JsonObject(
+            fixture + mapOf("works" to JsonArray(listOf(JsonObject(works[0] + iosFields)) + works.drop(1)))
+        )
+        writeChild(
+            ensureKudosLibrary(), BackupPaths.MANIFEST, "application/json",
+            BackupJson.encodeToString(JsonObject.serializer(), ios).toByteArray(Charsets.UTF_8)
+        )
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        val stored = checkNotNull(database.workDao().getById(WORK_ONE)).toDomain()
+        assertEquals("stopped", stored.readingStatusRaw)
+        assertEquals("Lost the thread after chapter 4", stored.stopNote)
+        assertEquals(Instant.parse("2026-06-25T09:00:00Z"), stored.stoppedAt)
+        assertEquals(pin, stored.coverRecipeJSON)
+        assertEquals(310, stored.kudosAtSave)
+
+        // Android's own edit: a newer clock, a field DATA-2 does not touch.
+        clockInstant = FIXED_CLOCK.plusSeconds(120)
+        database.workDao().upsert(stored.copy(title = "Edited on Android", lastModifiedAt = clockInstant).toEntity())
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        val written = Json.parseToJsonElement(
+            readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
+        ).jsonObject
+        val work = workJson(written, WORK_ONE)
+        assertEquals(JsonPrimitive("Edited on Android"), work["title"])
+        iosFields.forEach { (key, value) -> assertEquals(key, value, work[key]) }
+        // The other work never had a status or provenance and still writes none.
+        val other = workJson(written, WORK_TWO)
+        iosFields.keys.forEach { key -> assertFalse(key, key in other) }
+    }
+
     @Test
     fun knownFieldsChangedByAndroidAreUpdatedWhileUnknownFieldsSurvive() = runTest {
         val fixture = iosT541ManifestJson()
@@ -484,10 +553,9 @@ class SyncManifestPassthroughTest {
             written.getValue("settings").jsonObject["extras"]
         )
         assertEquals(JsonNull, written.getValue("settings").jsonObject["futureNull"])
-        assertEquals(
-            malformed.getValue("works").jsonArray[0].jsonObject["authorIdentitiesJSON"],
-            written.getValue("works").jsonArray.single().jsonObject["authorIdentitiesJSON"]
-        )
+        // DATA-2: `authorIdentitiesJSON` is a typed key now. A non-string value decodes as absent, as
+        // iOS's `try? decodeIfPresent(String.self, ...)` does, so it is neither stored nor written back.
+        assertNull(written.getValue("works").jsonArray.single().jsonObject["authorIdentitiesJSON"])
         assertEquals(
             malformed.getValue("works").jsonArray[0].jsonObject["futureMalformedWork"],
             written.getValue("works").jsonArray.single().jsonObject["futureMalformedWork"]
@@ -889,7 +957,7 @@ class SyncManifestPassthroughTest {
         val modifiedAt = settings.getValue("modifiedAt").jsonObject
         val works = fixture.getValue("works").jsonArray.map { it.jsonObject }.toMutableList()
         works[0] = JsonObject(
-            works[0].filterKeys { it != "authorIdentitiesJSON" } + mapOf(
+            works[0].filterKeys { it != "futureWorkInsights" && it != "authorIdentitiesJSON" } + mapOf(
                 "lastModifiedAt" to JsonPrimitive("2026-06-26T18:00:00.000Z")
             )
         )
@@ -923,10 +991,13 @@ class SyncManifestPassthroughTest {
         val drafts = writtenExtras["ao3CommentDrafts"]?.jsonObject?.get("map")?.jsonObject
         assertTrue(drafts == null || "42" !in drafts)
         val work = workJson(written, WORK_ONE)
-        assertFalse("authorIdentitiesJSON" in work)
+        // An unknown key the newer record dropped goes with it.
+        assertFalse("futureWorkInsights" in work)
+        // DATA-2 / X-2c: `authorIdentitiesJSON` is typed and stored now, and iOS's rule is that an
+        // absent value never clears bylines already learned, so the newer record leaves it in place.
         assertEquals(
-            fixture.getValue("works").jsonArray[0].jsonObject["futureWorkInsights"],
-            work["futureWorkInsights"]
+            fixture.getValue("works").jsonArray[0].jsonObject["authorIdentitiesJSON"],
+            work["authorIdentitiesJSON"]
         )
     }
 
@@ -1050,7 +1121,12 @@ class SyncManifestPassthroughTest {
         // Folder A's synced pass-through data is folder-scoped: it stays out of an empty Folder B.
         assertNull(written["writingRecovery"])
         assertNull(written.getValue("settings").jsonObject["extras"]?.jsonObject?.get("readerHighlightColor"))
-        assertNull(workJson(written, WORK_ONE)["authorIdentitiesJSON"])
+        // DATA-2: the bylines are typed work data now, stored with the work, so like the title they
+        // reach any folder the library syncs to (iOS keeps them on `SavedWork` too).
+        assertEquals(
+            fixture.getValue("works").jsonArray[0].jsonObject["authorIdentitiesJSON"],
+            workJson(written, WORK_ONE)["authorIdentitiesJSON"]
+        )
         // The manual import is this device's own and still reaches it.
         assertEquals(
             listOf("notes/backup-one.json"),
@@ -2113,7 +2189,9 @@ class SyncManifestPassthroughTest {
         val exported = exportedManifest()
         assertNull("the old library's documents must not be exported", exported["documents"])
         assertTrue(Files.list(filesRoot).use { it.noneMatch { p -> p.fileName.toString().endsWith(".replace-aside") } })
-        assertNull(workJson(exported, workId)["authorIdentitiesJSON"])
+        // DATA-2: the replacement's own bylines are typed and committed with the works, so they are
+        // the new library's data, not the old library's opaque data, and export from the database.
+        assertEquals(JsonPrimitive("[{\"username\":\"bob\"}]"), workJson(exported, workId)["authorIdentitiesJSON"])
     }
 
     @Test

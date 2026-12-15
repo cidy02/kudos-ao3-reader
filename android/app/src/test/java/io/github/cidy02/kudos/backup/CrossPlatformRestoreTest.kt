@@ -304,7 +304,8 @@ class CrossPlatformRestoreTest {
         }
         CrossPlatformFixtureFields.assertManifest(manifest.toByteArray())
         assertFalse(manifest.contains("\"freedAt\""))
-        assertFalse(manifest.contains("\"authorIdentitiesJSON\""))
+        // DATA-2: `authorIdentitiesJSON` is no longer device-local. iOS exports it since T-541 (X-2c),
+        // and Android now types it, so it is covered by WorkRecordFieldsBackupTest instead.
     }
 
     private fun resourceBytes(name: String): ByteArray {

@@ -93,5 +93,27 @@ data class WorkEntity(
     /** A-573 / T-573 per-work cover choice: `"embedded"`, `"generated"`, `"follow"`, or null (follow Settings). */
     val coverArtPreferenceRaw: String? = null,
     /** A-573 / T-573 per-field merge clock for [coverArtPreferenceRaw] (nullable INTEGER epoch millis). */
-    val coverArtPreferenceChangedAt: Instant? = null
+    val coverArtPreferenceChangedAt: Instant? = null,
+    // v17 (DATA-2): iOS work fields carried through backup and folder sync. Additive with
+    // defaults that match iOS's (`stackThreshold` 3); no backfill.
+    @ColumnInfo(defaultValue = "") val readingStatusRaw: String = "",
+    val statusChangedAt: Instant? = null,
+    val stoppedAt: Instant? = null,
+    @ColumnInfo(defaultValue = "") val stopReasonRaw: String = "",
+    @ColumnInfo(defaultValue = "") val stopTag: String = "",
+    @ColumnInfo(defaultValue = "") val stopNote: String = "",
+    @ColumnInfo(defaultValue = "3") val stackThreshold: Int = 3,
+    @ColumnInfo(defaultValue = "0") val stackBaselineChapterCount: Int = 0,
+    @ColumnInfo(defaultValue = "0") val statusWasRecorded: Boolean = false,
+    val coverRecipeJSON: String? = null,
+    @ColumnInfo(defaultValue = "") val chapterWordCountsJSON: String = "",
+    @ColumnInfo(defaultValue = "") val wordUnitRaw: String = "",
+    val importSourceRaw: String? = null,
+    val importSourceSince: Instant? = null,
+    val kudosAtSave: Int? = null,
+    val hitsAtSave: Int? = null,
+    val bookmarksAtSave: Int? = null,
+    val statsSavedAt: Instant? = null,
+    val ageDaysAtSave: Int? = null,
+    val fandomWorksAtSave: Int? = null
 )

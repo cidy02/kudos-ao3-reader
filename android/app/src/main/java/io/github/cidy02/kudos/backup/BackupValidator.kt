@@ -147,6 +147,7 @@ object BackupValidator {
                 ?.let { parseInstant(it, "works[$index].lastUpdateCheck", exportedAt, now) }
             work.progressModifiedAt?.takeIf { it.isNotBlank() }
                 ?.let { parseInstant(it, "works[$index].progressModifiedAt", exportedAt, now) }
+            WorkRecordFieldsMerge.validateDates(work, index, now)
             if (work.lastSpineIndex < 0) {
                 throw BackupError.InvalidPackage("lastSpineIndex must be non-negative for work $id.")
             }
