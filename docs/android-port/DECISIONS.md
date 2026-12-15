@@ -2,6 +2,11 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-15: Android parity task, wave 1 base (Claude, under the owner's grant of 2026-12-13)
+
+- **Wave 1 builds on `claude/android-parity-wave0`**, which merges every wave 0 package onto the merge branch (conflicts and fixes in `docs/android/parity-reviews/WAVE0.md`). Wave 1 packages need wave 0's tokens, link router, notices and request limits, and none of wave 0 has landed yet. Reverse: rebase wave 1 branches onto the integration branch once wave 0 lands there.
+- **Wave 1 runs foundations first**: SHELL-2, DATA-2, DATA-5 and WRITE-1, plus a fix for the `ReadingLogServiceTest` timing failure that shows only on the combined branch. Independent screens follow once SHELL-2 is pushed, so they use its components.
+
 ## 2026-12-15: Android parity task, wave 0 decisions (Claude, under the owner's grant of 2026-12-13)
 
 Each package's own decisions, with how to reverse them, are in `docs/android/parity-reviews/<ID>.md` on its branch. These are the cross-package calls.
