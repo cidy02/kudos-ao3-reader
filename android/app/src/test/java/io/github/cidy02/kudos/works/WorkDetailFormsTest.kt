@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.Density
 import io.github.cidy02.kudos.app.LocalPushedShellChrome
 import io.github.cidy02.kudos.app.PushedShellChrome
 import io.github.cidy02.kudos.library.*
-import io.github.cidy02.kudos.network.ao3.AO3Result
 import io.github.cidy02.kudos.network.ao3.displayMessage
 import io.github.cidy02.kudos.network.ao3.writes.*
 import io.github.cidy02.kudos.works.detail.*
@@ -106,8 +105,9 @@ class WorkDetailFormsTest {
     @Test fun bookmarkOledAtAccessibilitySize() = bookmarkInventory(KudosThemeMode.Oled)
 
     @Test fun bookmarkFieldsReachExistingWriteUnchangedAndRefusalKeepsDraftOpen() {
-        val form = """<meta name='csrf-token' content='local-token'><form action='/works/123/bookmarks'>
-            <input name='bookmark[pseud_id]' value='99'></form>"""
+        val form = """<meta name='csrf-token' content='local-token'><body class='logged-in'>
+            <form action='/works/123/bookmarks' method='post'>
+            <input name='bookmark[pseud_id]' value='99'></form></body>"""
         val client = FakeAuthenticatedClient(listOf(success(form)), listOf(success(
             "<div id='error'><ul><li>Notes must be less than 5000 characters long.</li></ul></div>")))
         val writes = AO3WriteRepository(client)
@@ -120,8 +120,8 @@ class WorkDetailFormsTest {
             if (open) WorkDetailBookmarkForm(input, false, working, error, { input = it }, onSave = {
                 scope.launch {
                     working = true
-                    val result = writes.createBookmark(123, input)
-                    if (result is AO3Result.Failure) error = result.error.displayMessage() else open = false
+                    val result = writes.saveBookmark(123, input, expected = null)
+                    if (result is AO3BookmarkSaveResult.Failed) error = result.error.displayMessage() else open = false
                     working = false
                 }
             }, onClose = { open = false })

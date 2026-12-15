@@ -101,7 +101,10 @@ import io.github.cidy02.kudos.network.ao3.series.AO3SeriesRepository
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadata
 import io.github.cidy02.kudos.network.ao3.work.AO3WorkMetadataRepository
 import io.github.cidy02.kudos.network.ao3.writes.AO3BookmarkInput
+import io.github.cidy02.kudos.network.ao3.writes.AO3BookmarkSaveResult
 import io.github.cidy02.kudos.network.ao3.writes.AO3BookmarkState
+import io.github.cidy02.kudos.network.ao3.writes.AO3ExistingBookmark
+import io.github.cidy02.kudos.network.ao3.writes.existingBookmark
 import io.github.cidy02.kudos.network.ao3.writes.AO3WriteActionKind
 import io.github.cidy02.kudos.network.ao3.writes.AO3WriteOutcome
 import io.github.cidy02.kudos.network.ao3.writes.AO3WriteRepository
@@ -186,6 +189,9 @@ fun WorkDetailScreen(
     var kudosGivenWorkId by remember(source) { mutableStateOf<Long?>(null) }
     var advisoryBookmark by remember(source) { mutableStateOf<AO3BookmarkState?>(null) }
     var bookmarkPseudId by remember { mutableStateOf<String?>(null) }
+    // The saved bookmark the open composer shows (null: it shows none). A save sends nothing
+    // unless AO3 still shows exactly this one (iOS `bookmarkExisting` / `AO3BookmarkChanged`).
+    var bookmarkExpected by remember { mutableStateOf<AO3ExistingBookmark?>(null) }
     var queuePickerOpen by remember { mutableStateOf(false) }
     var createQueueDraft by remember { mutableStateOf("") }
     var availableQueues by remember { mutableStateOf<List<ReadingQueue>>(emptyList()) }
@@ -231,6 +237,23 @@ fun WorkDetailScreen(
     val seriesWorks = localSeriesWorks(state.local, allLocalWorks, settings.privacy, reveal)
     val downloadFraction = io.github.cidy02.kudos.ui.subject.rememberDownloadFraction(
         state.local?.id, state.ao3WorkId, downloadQueue)
+
+    /**
+     * Fills the composer from a work-page read (iOS `prepareBookmark`): the values AO3 shows for
+     * the user's bookmark, or blank ones, and the bookmark the save must still find on AO3. The
+     * pseud is left to the save, which uses the stored "Posting As" choice or the form's default
+     * as iOS does; the composer offers no pseud picker.
+     */
+    fun showBookmarkComposer(from: AO3BookmarkState?) {
+        val existing = from?.existingBookmark
+        bookmarkNotes = existing?.notes.orEmpty()
+        bookmarkTags = existing?.tags.orEmpty()
+        bookmarkPrivate = existing?.isPrivate == true
+        bookmarkRecommendation = existing?.isRecommendation == true
+        bookmarkPseudId = null
+        bookmarkExpected = existing
+        bookmarkIsEdit = existing != null
+    }
 
     suspend fun refreshLocal(workId: String, remote: AO3WorkSummary? = state.remote) {
         val local = workRepository.getWork(workId)
@@ -373,13 +396,7 @@ fun WorkDetailScreen(
                 showingSeriesPrompt = true
             }
             "bookmarkform" -> {
-                val input = advisoryBookmark?.input ?: AO3BookmarkInput()
-                bookmarkNotes = input.notes
-                bookmarkTags = input.tags
-                bookmarkPrivate = input.isPrivate
-                bookmarkRecommendation = input.isRecommendation
-                bookmarkPseudId = input.pseudId
-                bookmarkIsEdit = advisoryBookmark?.exists == true
+                showBookmarkComposer(advisoryBookmark)
                 bookmarkDialog = true
             }
             else -> Unit
@@ -405,8 +422,12 @@ fun WorkDetailScreen(
     fun runWorkAction(block: suspend () -> Unit) {
         scope.launch {
             state = state.copy(working = true, error = null, ao3Message = null)
-            block()
-            state = state.copy(working = false)
+            // A write whose session moved ends by cancelling itself; the screen must not stay busy.
+            try {
+                block()
+            } finally {
+                state = state.copy(working = false)
+            }
         }
     }
 
@@ -646,13 +667,17 @@ fun WorkDetailScreen(
         }
     }
 
-    fun runAo3Write(action: suspend (Long) -> AO3Result<AO3WriteOutcome>) {
+    fun runAo3Write(action: suspend (Long, Int?) -> AO3Result<AO3WriteOutcome>) {
         val workId = state.ao3WorkId ?: run {
             state = state.copy(error = "This action needs a canonical AO3 work URL.")
             return
         }
+        // iOS `AO3WorkActionsModel.run`: the session at the tap; an answer that arrives in
+        // another session is not shown.
+        val generation = writeRepository.sessionGeneration()
         runWorkAction {
-            handleWriteResult(action(workId))
+            val result = action(workId, generation)
+            if (writeRepository.sessionGeneration() == generation) handleWriteResult(result)
         }
     }
 
@@ -961,29 +986,47 @@ fun WorkDetailScreen(
                 val workId = state.ao3WorkId
                 if (workId != null && !state.working) {
                     val input = AO3BookmarkInput(bookmarkNotes, bookmarkTags, bookmarkPrivate, bookmarkRecommendation, bookmarkPseudId)
+                    val expected = bookmarkExpected
+                    // iOS `submitBookmark`: the session at the tap; a save that finishes in
+                    // another session changes nothing here.
+                    val generation = writeRepository.sessionGeneration()
                     scope.launch {
                         state = state.copy(working = true)
                         bookmarkError = null
-                        // AO3WorkActionsModel.swift:146–162: refusal keeps the draft and sheet.
-                        when (val result = writeRepository.createBookmark(workId, input, postingPseudStore)) {
-                            is AO3Result.Failure -> {
-                                bookmarkError = result.error.displayMessage()
-                                haptics.error() // AO3WorkActionsModel.submitBookmark: writeFailures += 1
-                            }
-                            is AO3Result.Success -> {
-                                bookmarkDialog = false
-                                bookmarkIsEdit = true
-                                handleWriteResult(result)
-                                when (val refreshed = writeRepository.fetchWorkActionStates(workId)) {
-                                    is AO3Result.Success -> {
-                                        advisoryBookmark = refreshed.value.second
-                                        state = state.copy(isSubscribed = refreshed.value.first.isSubscribed)
+                        try {
+                            // AO3WorkActionsModel.swift `submitBookmark`: refusal keeps the draft and sheet.
+                            val result = writeRepository.saveBookmark(workId, input, expected, postingPseudStore, generation)
+                            if (writeRepository.sessionGeneration() != generation) return@launch
+                            when (result) {
+                                is AO3BookmarkSaveResult.Failed -> {
+                                    bookmarkError =
+                                        if (result.error == AO3Error.AuthenticationRequired) {
+                                            "Your AO3 session expired. Log in again to continue."
+                                        } else result.error.displayMessage()
+                                    haptics.error() // AO3WorkActionsModel.submitBookmark: writeFailures += 1
+                                }
+                                is AO3BookmarkSaveResult.Changed -> {
+                                    // Nothing was sent. Show what AO3 has now, for review.
+                                    advisoryBookmark = result.current
+                                    showBookmarkComposer(result.current)
+                                    bookmarkError = "The bookmark changed on AO3. Review the current values before saving."
+                                }
+                                is AO3BookmarkSaveResult.Saved -> {
+                                    bookmarkDialog = false
+                                    bookmarkIsEdit = true
+                                    handleWriteResult(AO3Result.Success(result.outcome))
+                                    when (val refreshed = writeRepository.fetchWorkActionStates(workId)) {
+                                        is AO3Result.Success -> if (writeRepository.sessionGeneration() == generation) {
+                                            advisoryBookmark = refreshed.value.second
+                                            state = state.copy(isSubscribed = refreshed.value.first.isSubscribed)
+                                        }
+                                        is AO3Result.Failure -> Unit
                                     }
-                                    is AO3Result.Failure -> Unit
                                 }
                             }
+                        } finally {
+                            state = state.copy(working = false)
                         }
-                        state = state.copy(working = false)
                     }
                 }
             },
@@ -1347,8 +1390,12 @@ fun WorkDetailScreen(
         },
         onKudos = {
             val ao3Id = state.ao3WorkId ?: return@WorkDetailContent
+            // iOS disables Kudos once given: a second tap must never post again.
+            if (state.local?.hasGivenKudos == true || kudosGivenWorkId == ao3Id) return@WorkDetailContent
+            val generation = writeRepository.sessionGeneration()
             runWorkAction {
-                val result = writeRepository.giveKudos(ao3Id)
+                val result = writeRepository.giveKudos(ao3Id, generation)
+                if (writeRepository.sessionGeneration() != generation) return@runWorkAction
                 handleWriteResult(result)
                 if (result is AO3Result.Success) {
                     kudosGivenWorkId = ao3Id
@@ -1364,8 +1411,12 @@ fun WorkDetailScreen(
                 }
             }
         },
-        onSubscribe = { runAo3Write { writeRepository.toggleSubscribe(it) } },
-        onMarkForLater = { runAo3Write { writeRepository.markForLater(it) } },
+        onSubscribe = {
+            // iOS sends the state the reader asked for, so a stale label cannot send the opposite write.
+            val want = state.isSubscribed != true
+            runAo3Write { id, generation -> writeRepository.toggleSubscribe(id, want, generation) }
+        },
+        onMarkForLater = { runAo3Write { id, _ -> writeRepository.markForLater(id) } },
         onAddToSavedForLater = {
             ensureLocalThen(queueOnly = true) { work ->
                 if (state.inSavedForLater) {
@@ -1399,13 +1450,7 @@ fun WorkDetailScreen(
             // AO3WorkActionsModel.swift:130–140 uses advisory values; opening adds no GET.
             showingMyCopy = false
             bookmarkError = null
-            val input = advisoryBookmark?.input ?: AO3BookmarkInput()
-            bookmarkNotes = input.notes
-            bookmarkTags = input.tags
-            bookmarkPrivate = input.isPrivate
-            bookmarkRecommendation = input.isRecommendation
-            bookmarkPseudId = input.pseudId
-            bookmarkIsEdit = advisoryBookmark?.exists == true
+            showBookmarkComposer(advisoryBookmark)
             bookmarkDialog = true
         },
         onComments = {
@@ -1630,8 +1675,9 @@ private fun WorkDetailContent(
                     if (state.ao3WorkId != null) {
                         HorizontalDivider()
                         DropdownMenuItem(
-                            text = { Text("Give Kudos") },
-                            enabled = !busy,
+                            // iOS `AO3WorkActionsMenu`: "Kudos Given" and disabled once given.
+                            text = { Text(if (kudosGiven) "Kudos Given" else "Give Kudos") },
+                            enabled = !busy && !kudosGiven,
                             onClick = {
                                 menuExpanded = false
                                 onKudos()

@@ -101,9 +101,10 @@ class AO3SubscribeRepositoryTest {
 
     @Test
     fun unsubscribedStatePostsSubscribeBodyWithCurrentUsername() = runTest {
+        // Subscribing needs AO3's notice (iOS `readingsWriteResult`), not just a 200.
         val client = FakeAuthenticatedClient(
             getResults = listOf(success(writeResource("ao3/writes/work_with_forms.html"))),
-            postResults = listOf(success("ok"))
+            postResults = listOf(success("""<div class="flash notice">You are now following Tide.</div>"""))
         )
         val repository = AO3WriteRepository(client)
 
@@ -154,9 +155,9 @@ class AO3BookmarkRepositoryTest {
             postResults = listOf(success("<div id='error'><ul><li>Notes must be less than 5000 characters long.</li></ul></div>"))
         )
         val input = AO3BookmarkInput(notes, " keep, spaces & 星 ", true, true, "99")
-        val result = AO3WriteRepository(client).createBookmark(123, input)
+        val result = AO3WriteRepository(client).saveBookmark(123, input, expected = null)
         assertEquals("Notes must be less than 5000 characters long.",
-            ((result as AO3Result.Failure).error as AO3Error.Validation).message)
+            ((result as AO3BookmarkSaveResult.Failed).error as AO3Error.Validation).message)
         assertEquals(1, client.gets.size)
         assertEquals(1, client.posts.size)
         val fields = client.posts.single().fields.toMap()
@@ -164,7 +165,9 @@ class AO3BookmarkRepositoryTest {
         assertEquals(input.tags, fields["bookmark[tag_string]"])
         assertEquals("1", fields["bookmark[private]"])
         assertEquals("1", fields["bookmark[rec]"])
-        assertEquals("99", fields["bookmark[pseud_id]"])
+        // iOS: a pseud id is only ever scraped from the form, never sent when the form did not
+        // offer it. 99 is not on this page, so its default goes instead.
+        assertEquals("44", fields["bookmark[pseud_id]"])
     }
 
     @Test
@@ -175,10 +178,11 @@ class AO3BookmarkRepositoryTest {
         )
         val repository = AO3WriteRepository(client)
 
-        val outcome = (repository.createBookmark(
+        val outcome = (repository.saveBookmark(
             123,
-            AO3BookmarkInput(notes = "Loved it", tags = "favorite", isPrivate = true)
-        ) as AO3Result.Success).value
+            AO3BookmarkInput(notes = "Loved it", tags = "favorite", isPrivate = true),
+            expected = null
+        ) as AO3BookmarkSaveResult.Saved).outcome
 
         assertEquals(AO3WriteActionKind.Bookmark, outcome.kind)
         assertEquals("Bookmarked.", outcome.message)
@@ -217,15 +221,17 @@ class AO3BookmarkRepositoryTest {
         )
         val repository = AO3WriteRepository(client)
 
-        val outcome = (repository.createBookmark(
+        val shown = AO3WriteFormParser().parseBookmarkState(writeResource("ao3/writes/work_bookmarked.html"))
+        val outcome = (repository.saveBookmark(
             123,
             AO3BookmarkInput(
                 notes = "Updated notes",
                 tags = "favorite",
                 isPrivate = false,
                 isRecommendation = true
-            )
-        ) as AO3Result.Success).value
+            ),
+            expected = shown.existingBookmark
+        ) as AO3BookmarkSaveResult.Saved).outcome
 
         assertEquals(AO3WriteActionKind.Bookmark, outcome.kind)
         assertEquals("Bookmark updated.", outcome.message)

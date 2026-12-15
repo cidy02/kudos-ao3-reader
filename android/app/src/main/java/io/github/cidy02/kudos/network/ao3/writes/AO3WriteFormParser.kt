@@ -68,9 +68,53 @@ class AO3WriteFormParser {
         }
     }
 
+    /**
+     * iOS `LiveAO3SessionValidator.isLoggedIn(html:)`: AO3's application layout declares the
+     * session on `<body>`, and an explicit `logged-out` wins over a logout link that a work's own
+     * text could carry. Public pages still answer 200 with a guest CSRF token when the session has
+     * expired, so a write reads this before trusting any form on the page.
+     */
+    fun isSignedInPage(html: String): Boolean {
+        val document = Jsoup.parse(html)
+        val body = document.body()
+        if (body.hasClass("logged-out")) return false
+        if (body.hasClass("logged-in")) return true
+        return document.selectFirst("a[href='/users/logout'], form[action='/users/logout']") != null
+    }
+
+    /**
+     * iOS `AO3Client.hasSubscribeForm`: the first `/subscriptions` form is a create form (no
+     * `_method=delete`) whose action path ends in `/subscriptions`, not `/subscriptions/<id>`.
+     */
+    fun hasSubscribeForm(html: String): Boolean {
+        val form = Jsoup.parse(html).selectFirst("form[action*=/subscriptions]") ?: return false
+        val method = form.selectFirst("input[name=_method]")?.attr("value")?.trim()?.lowercase().orEmpty()
+        if (method == "delete") return false
+        val path = actionPath(form.attr("action"), encoded = false) ?: return false
+        return path.endsWith("/subscriptions")
+    }
+
+    /**
+     * iOS `AO3Client.hasCreateBookmarkForm`: a POST form to exactly `/works/<id>/bookmarks` with no
+     * `_method` override. A form for another work, a GET form or a re-pointed edit form is not one.
+     */
+    fun hasCreateBookmarkForm(html: String, workId: Long): Boolean =
+        Jsoup.parse(html).select("form[action*=/bookmarks]").any { form ->
+            form.attr("method").trim().equals("post", ignoreCase = true) &&
+                form.selectFirst("input[name=_method]")?.attr("value")?.trim().isNullOrEmpty() &&
+                actionPath(form.attr("action"), encoded = true) == "/works/$workId/bookmarks"
+        }
+
+    /** The path of a form action as iOS `URLComponents` reads it; null when it does not parse. */
+    private fun actionPath(action: String, encoded: Boolean): String? = runCatching {
+        val uri = java.net.URI(action.trim())
+        if (encoded) uri.rawPath else uri.path
+    }.getOrNull()
+
     fun parseSubscription(html: String): AO3SubscriptionState {
         val document = Jsoup.parse(html)
-        val form = document.selectFirst("form[action*=subscriptions]")
+        // iOS `parseSubscription`: the first form whose action holds `/subscriptions`.
+        val form = document.selectFirst("form[action*=/subscriptions]")
             ?: return AO3SubscriptionState(isSubscribed = false, unsubscribePath = null)
         val action = form.attr("action").trim()
         val method = form.selectFirst("input[name=_method]")?.attr("value")?.trim()?.lowercase()
@@ -96,7 +140,8 @@ class AO3WriteFormParser {
      */
     fun parseBookmarkState(html: String): AO3BookmarkState {
         val document = Jsoup.parse(html)
-        val form = document.selectFirst("form[action*=bookmarks]")
+        // iOS `parseExistingBookmark`: the first form whose action holds `/bookmarks`.
+        val form = document.selectFirst("form[action*=/bookmarks]")
             ?: return AO3BookmarkState(exists = false, editPath = null)
         val action = form.attr("action").trim()
         val method = form.selectFirst("input[name=_method]")?.attr("value")?.trim()?.lowercase()
@@ -122,7 +167,8 @@ class AO3WriteFormParser {
             pseudId = parseDefaultPseudId(html, "bookmark[pseud_id]")
         )
         val availablePseuds = parsePostingPseuds(html, "bookmark[pseud_id]")
-        return if (method == "put" && action.isNotEmpty()) {
+        // An edit form is `/bookmarks/<id>` with `_method=put`; anything else is not a saved bookmark.
+        return if (method == "put" && action.contains("/bookmarks/")) {
             AO3BookmarkState(
                 exists = true,
                 editPath = action,

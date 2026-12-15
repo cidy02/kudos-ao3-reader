@@ -1000,15 +1000,28 @@ class AO3WriteRepository(
         return AO3Result.Success(Unit)
     }
 
-    suspend fun giveKudos(workId: Long): AO3Result<AO3WriteOutcome> {
+    /** The session a screen captures at the tap and passes to a write, as iOS's models do. */
+    fun sessionGeneration(): Int? = client.sessionGeneration()
+
+    /**
+     * iOS `giveKudos(workID:)`: signed in, one work-page read for the token in the tap's session,
+     * then one AJAX POST, never retried. A session that moved before the POST sends nothing.
+     */
+    suspend fun giveKudos(
+        workId: Long,
+        expectedGeneration: Int? = client.sessionGeneration()
+    ): AO3Result<AO3WriteOutcome> {
+        if (client.username() == null) return AO3Result.Failure(AO3Error.AuthenticationRequired)
+        requireGeneration(expectedGeneration)
         val workUrl = AO3WriteUrls.workUrl(workId)
         val html = when (val page = client.getAuthenticated(workUrl)) {
             is AO3Result.Failure -> return page
             is AO3Result.Success -> page.value.body
         }
+        requireGeneration(expectedGeneration)
         val token = parseToken(html) ?: return missingToken()
 
-        val response = client.postAuthenticated(
+        val response = client.postAuthenticatedInSession(
             url = AO3WriteUrls.kudosEndpoint(),
             formFields = listOf(
                 "authenticity_token" to token,
@@ -1020,7 +1033,8 @@ class AO3WriteRepository(
                 "Referer" to workUrl,
                 "X-Requested-With" to "XMLHttpRequest",
                 "Accept" to "text/javascript, application/javascript, */*"
-            )
+            ),
+            generation = expectedGeneration
         )
         return when (response) {
             is AO3Result.Failure -> response
@@ -1037,19 +1051,25 @@ class AO3WriteRepository(
     }
 
     /**
-     * Reads the live Subscribe/Unsubscribe form on the work page without writing.
-     * Used by Work Detail so the overflow menu label matches AO3 before the user taps.
+     * iOS `workActionStates(workID:)`: one signed-in work-page read serving the Subscribe label and
+     * the bookmark composer. A signed-out page is [AO3Error.AuthenticationRequired]; a page with
+     * neither the user's bookmark nor a create form for this work is not read as "no bookmark".
+     * Writes still read the page again at submit.
      */
-    /** AO3WriteActions.swift:342–351: one signed-in advisory page, serving both labels. */
     suspend fun fetchWorkActionStates(workId: Long): AO3Result<Pair<AO3SubscriptionState, AO3BookmarkState>> {
         if (client.username() == null) return AO3Result.Failure(AO3Error.AuthenticationRequired)
         val html = when (val page = client.getAuthenticated(AO3WriteUrls.workUrl(workId))) {
             is AO3Result.Failure -> return page
             is AO3Result.Success -> page.value.body
         }
-        return AO3Result.Success(withContext(Dispatchers.Default) {
-            parser.parseSubscription(html) to parser.parseBookmarkState(html)
-        })
+        return withContext(Dispatchers.Default) {
+            if (!parser.isSignedInPage(html)) return@withContext AO3Result.Failure(AO3Error.AuthenticationRequired)
+            val bookmark = parser.parseBookmarkState(html)
+            if (bookmark.existingBookmark == null && !parser.hasCreateBookmarkForm(html, workId)) {
+                return@withContext AO3Result.Failure(pageNotRecognised())
+            }
+            AO3Result.Success(parser.parseSubscription(html) to bookmark)
+        }
     }
 
     suspend fun fetchSubscriptionState(workId: Long): AO3Result<AO3SubscriptionState> {
@@ -1063,42 +1083,78 @@ class AO3WriteRepository(
         )
     }
 
-    suspend fun toggleSubscribe(workId: Long): AO3Result<AO3WriteOutcome> {
+    /**
+     * iOS `toggleSubscribe(workID:to:)`. [want] is the state the reader asked for: AO3's fresh page
+     * decides only whether a write is needed, never which one, so a stale label or a second tap
+     * after a lost answer cannot send the opposite write. Null keeps the plain toggle.
+     *
+     * The page must be signed in and carry a recognised Subscribe or Unsubscribe form, or nothing
+     * is written or claimed. Subscribing counts as done only on AO3's own notice or a redirect
+     * (iOS `readingsWriteResult`); AO3's refusal that names "already subscribed" is the benign case.
+     */
+    suspend fun toggleSubscribe(
+        workId: Long,
+        want: Boolean? = null,
+        expectedGeneration: Int? = client.sessionGeneration()
+    ): AO3Result<AO3WriteOutcome> {
         val username = client.username() ?: return AO3Result.Failure(AO3Error.AuthenticationRequired)
+        requireGeneration(expectedGeneration)
         val workUrl = AO3WriteUrls.workUrl(workId)
         val html = when (val page = client.getAuthenticated(workUrl)) {
             is AO3Result.Failure -> return page
             is AO3Result.Success -> page.value.body
         }
+        requireGeneration(expectedGeneration)
         val token = parseToken(html) ?: return missingToken()
-        val state = withContext(Dispatchers.Default) { parser.parseSubscription(html) }
+        val page = withContext(Dispatchers.Default) {
+            if (!parser.isSignedInPage(html)) return@withContext null
+            val state = parser.parseSubscription(html)
+            state to (!state.isSubscribed && parser.hasSubscribeForm(html))
+        }
+        requireGeneration(expectedGeneration)
+        val (state, hasSubscribeForm) = page ?: return AO3Result.Failure(AO3Error.AuthenticationRequired)
+
+        val unsubscribeUrl = state.unsubscribePath
+            ?.let(AO3WriteUrls::absoluteUrl)
+            ?.takeIf { AO3RedirectCookieRelay.isTrustedUrl(it) }
+        // otwarchive subscriptions/_form.html.erb renders a create-or-delete form; with neither
+        // recognised the state is unknown, and nothing is written or claimed.
+        val recognised = if (state.isSubscribed) unsubscribeUrl != null else hasSubscribeForm
+        if (!recognised) return AO3Result.Failure(pageNotRecognised())
+        if (want != null && want == state.isSubscribed) {
+            return if (want) success(AO3WriteActionKind.Subscribe, "You're already subscribed.")
+            else success(AO3WriteActionKind.Unsubscribe, "Unsubscribed.")
+        }
 
         return if (state.isSubscribed) {
-            val unsubscribeUrl = state.unsubscribePath?.let(AO3WriteUrls::absoluteUrl)
-                ?: return AO3Result.Failure(AO3Error.Validation("Couldn't find AO3's unsubscribe form."))
-            val response = client.postAuthenticated(
-                url = unsubscribeUrl,
+            val response = client.postAuthenticatedInSession(
+                url = checkNotNull(unsubscribeUrl),
                 formFields = listOf("_method" to "delete", "authenticity_token" to token),
-                headers = writeHeaders(token, workUrl)
+                headers = writeHeaders(token, workUrl),
+                generation = expectedGeneration
             )
             response.toOutcome(AO3WriteActionKind.Unsubscribe, "Unsubscribed.", "Couldn't unsubscribe.", needsEvidence = true)
         } else {
-            val response = client.postAuthenticated(
+            val response = client.postAuthenticatedInSession(
                 url = AO3WriteUrls.subscriptionsEndpoint(username),
                 formFields = listOf(
                     "authenticity_token" to token,
                     "subscription[subscribable_id]" to workId.toString(),
                     "subscription[subscribable_type]" to "Work"
                 ),
-                headers = writeHeaders(token, workUrl)
+                headers = writeHeaders(token, workUrl),
+                generation = expectedGeneration
             )
             when (response) {
                 is AO3Result.Failure -> response
                 is AO3Result.Success -> {
-                    if (response.value.body.contains("already subscribed", ignoreCase = true)) {
+                    // Only AO3's own refusal says this: prose on a flashless page is not it.
+                    val refusal = parser.writeErrorMessage(response.value.body)
+                    if (refusal?.contains("already subscribed", ignoreCase = true) == true) {
                         success(AO3WriteActionKind.Subscribe, "You're already subscribed.")
                     } else {
-                        response.toOutcome(AO3WriteActionKind.Subscribe, "Subscribed.", "Couldn't subscribe.")
+                        response.toOutcome(AO3WriteActionKind.Subscribe, "Subscribed.", "Couldn't subscribe.",
+                            needsEvidence = true)
                     }
                 }
             }
@@ -1324,69 +1380,113 @@ class AO3WriteRepository(
         return AO3Result.Success(parser.parseBookmarkState(html))
     }
 
-    suspend fun createBookmark(
+    /**
+     * iOS `saveBookmark(workID:input:expectedBookmark:)`. Creates, or when AO3's fresh page carries
+     * the user's bookmark updates, the bookmark. [expected] is the bookmark the composer showed (null
+     * when it showed none, including when its read failed). The page is read again at submit; if
+     * the bookmark there is not [expected], nothing is sent and the current one comes back as
+     * [AO3BookmarkSaveResult.Changed] for review, so a stale or failed read can never overwrite
+     * notes and tags or turn an update into a second bookmark. A signed-out page, or one with
+     * neither the user's bookmark nor a create form for this work, writes nothing.
+     *
+     * The pseud is the stored "Posting As" choice when the fresh form offers it, else the form's
+     * own default (iOS `resolvePostingPseudID`). An [AO3BookmarkInput.pseudId] is used only when
+     * the fresh form offers that id; it is never sent otherwise.
+     */
+    suspend fun saveBookmark(
         workId: Long,
         input: AO3BookmarkInput,
-        pseudStore: io.github.cidy02.kudos.auth.AO3PostingPseudStore? = null
-    ): AO3Result<AO3WriteOutcome> {
+        expected: AO3ExistingBookmark?,
+        pseudStore: io.github.cidy02.kudos.auth.AO3PostingPseudStore? = null,
+        expectedGeneration: Int? = client.sessionGeneration()
+    ): AO3BookmarkSaveResult {
+        requireGeneration(expectedGeneration)
+        val username = client.username()
+            ?: return AO3BookmarkSaveResult.Failed(AO3Error.AuthenticationRequired)
+        // Adult works answer this URL with the real edit form; the plain work URL is the
+        // interstitial, where the POST below would create a second bookmark.
         val workUrl = AO3WriteUrls.workUrl(workId)
         val html = when (val page = client.getAuthenticated(workUrl)) {
-            is AO3Result.Failure -> return page
+            is AO3Result.Failure -> return AO3BookmarkSaveResult.Failed(page.error)
             is AO3Result.Success -> page.value.body
         }
-        val token = parseToken(html) ?: return missingToken()
-        val state = parser.parseBookmarkState(html)
-
-        // Preference resolution: caller-provided (UI dropdown) > persisted > AO3 default.
-        val preferredPseudId = if (!input.pseudId.isNullOrEmpty()) {
-            input.pseudId
-        } else {
-            val username = client.username()
-            val persisted = if (username != null) pseudStore?.pseudName(username) else null
-            state.availablePseuds.find { it.name.equals(persisted, true) }?.id
+        requireGeneration(expectedGeneration)
+        val token = parseToken(html)
+            ?: return AO3BookmarkSaveResult.Failed((missingToken()).error)
+        val persistedName = pseudStore?.pseudName(username)
+        val page = withContext(Dispatchers.Default) {
+            if (!parser.isSignedInPage(html)) return@withContext null
+            val state = parser.parseBookmarkState(html)
+            val recognised = state.existingBookmark != null || parser.hasCreateBookmarkForm(html, workId)
+            val offered = state.availablePseuds.map { it.id }.toSet() +
+                listOfNotNull(parser.parseDefaultPseudId(html, field = "bookmark[pseud_id]"))
+            val chosen = input.pseudId?.takeIf { it.isNotEmpty() && it in offered }
+            val pseud = chosen
+                ?: persistedName?.let { name -> state.availablePseuds.find { it.name.equals(name, true) }?.id }
                 ?: parser.parseDefaultPseudId(html, field = "bookmark[pseud_id]")
+            BookmarkPage(state, recognised, pseud, chosen)
         }
+        requireGeneration(expectedGeneration)
+        page ?: return AO3BookmarkSaveResult.Failed(AO3Error.AuthenticationRequired)
+        if (!page.recognised) return AO3BookmarkSaveResult.Failed(pageNotRecognised())
+        val state = page.state
+        val existing = state.existingBookmark
+        if (existing != expected) return AO3BookmarkSaveResult.Changed(state)
 
         val fields = buildList {
-            if (state.exists) {
-                add("_method" to "put")
-            }
+            if (existing != null) add("_method" to "put")
             add("authenticity_token" to token)
             add("bookmark[bookmarker_notes]" to input.notes)
             add("bookmark[tag_string]" to input.tags)
-            // Always re-scrape collection_names at submit time (iOS saveBookmark).
-            // Never trust the caller's composer — it doesn't edit collections.
-            add("bookmark[collection_names]" to state.collectionNames)
+            // Collections aren't edited in the composer: carry the form's current value through so
+            // an update never strips them (iOS saveBookmark).
+            add("bookmark[collection_names]" to (existing?.collectionNames ?: ""))
             add("bookmark[private]" to if (input.isPrivate) "1" else "0")
             add("bookmark[rec]" to if (input.isRecommendation) "1" else "0")
-            preferredPseudId?.let {
-                add("bookmark[pseud_id]" to it)
-            }
+            page.pseud?.let { add("bookmark[pseud_id]" to it) }
         }
-        val postUrl = if (state.exists) {
-            state.editPath?.let(AO3WriteUrls::absoluteUrl)
-                ?: return AO3Result.Failure(AO3Error.Validation("Couldn't find AO3's bookmark edit form."))
+        val postUrl = if (existing != null) {
+            AO3WriteUrls.absoluteUrl(existing.editPath)?.takeIf { AO3RedirectCookieRelay.isTrustedUrl(it) }
+                ?: return AO3BookmarkSaveResult.Failed(pageNotRecognised())
         } else {
             AO3WriteUrls.bookmarksEndpoint(workId)
         }
-        val response = client.postAuthenticated(
+        val response = client.postAuthenticatedInSession(
             url = postUrl,
             formFields = fields,
-            headers = writeHeaders(token, workUrl)
+            headers = writeHeaders(token, workUrl),
+            generation = expectedGeneration
         )
-        val successMessage = if (state.exists) "Bookmark updated." else "Bookmarked."
-        
-        // Persist the pseud choice on success.
-        if (response is AO3Result.Success && preferredPseudId != null && !state.exists) {
-            val chosenName = state.availablePseuds.find { it.id == preferredPseudId }?.name
-            val username = client.username()
-            if (chosenName != null && username != null) {
-                pseudStore?.setPseudName(chosenName, username)
+        val outcome = response.toOutcome(
+            AO3WriteActionKind.Bookmark,
+            if (existing == null) "Bookmarked." else "Bookmark updated.",
+            if (existing == null) "Couldn't bookmark this work." else "Couldn't update the bookmark."
+        )
+        return when (outcome) {
+            is AO3Result.Failure -> AO3BookmarkSaveResult.Failed(outcome.error)
+            is AO3Result.Success -> {
+                // Only a pseud the reader picked becomes the stored choice; iOS stores none here.
+                val chosenName = page.chosenPseud?.let { id -> state.availablePseuds.find { it.id == id }?.name }
+                if (chosenName != null && existing == null) pseudStore?.setPseudName(chosenName, username)
+                AO3BookmarkSaveResult.Saved(outcome.value)
             }
         }
-
-        return response.toOutcome(AO3WriteActionKind.Bookmark, successMessage, "Couldn't bookmark this work.")
     }
+
+    private class BookmarkPage(
+        val state: AO3BookmarkState,
+        val recognised: Boolean,
+        val pseud: String?,
+        val chosenPseud: String?
+    )
+
+    /** iOS `requireSessionGeneration`: a write prepared in one session is never sent in another. */
+    private fun requireGeneration(expectedGeneration: Int?) {
+        if (client.sessionGeneration() != expectedGeneration) throw CancellationException()
+    }
+
+    /** iOS `AO3Error.parse`: AO3 showed no form the write recognises, so nothing was sent. */
+    private fun pageNotRecognised(): AO3Error = AO3Error.Parse(PAGE_NOT_RECOGNISED)
 
     private suspend fun parseToken(html: String): String? {
         return withContext(Dispatchers.Default) { parser.parseAuthenticityToken(html) }
@@ -1429,5 +1529,10 @@ class AO3WriteRepository(
 
     private fun missingToken(): AO3Result.Failure {
         return AO3Result.Failure(AO3Error.Validation("Couldn't prepare the AO3 request. Open the work on AO3 and try there."))
+    }
+
+    companion object {
+        /** iOS `AO3Error.parse`'s words. */
+        const val PAGE_NOT_RECOGNISED = "AO3's page format wasn't what the app expected."
     }
 }

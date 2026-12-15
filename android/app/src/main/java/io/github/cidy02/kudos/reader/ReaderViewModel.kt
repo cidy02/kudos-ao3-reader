@@ -429,9 +429,14 @@ class ReaderViewModel(
         val writes = writeRepository ?: return
         // Set before launching so two taps before recomposition cannot start two writes.
         _kudosWorking.value = true
+        // iOS `AO3WorkActionsModel.giveKudos`: the session at the tap. A write prepared in it is
+        // never sent in another, and an answer that arrives after a switch changes nothing here.
+        val generation = writes.sessionGeneration()
         viewModelScope.launch {
             try {
-                when (val result = writes.giveKudos(ao3Id)) {
+                val result = writes.giveKudos(ao3Id, generation)
+                if (writes.sessionGeneration() != generation) return@launch
+                when (result) {
                     is AO3Result.Success -> {
                         _writeMessage.value = result.value.message
                         val updated = repository.markKudosGiven(workId)
