@@ -31,7 +31,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -40,7 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.os.ConfigurationCompat
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.ui.components.ChapterBarScale
 import io.github.cidy02.kudos.ui.components.ChapterBars
@@ -64,7 +62,7 @@ import io.github.cidy02.kudos.works.rememberChapterLengths
 import io.github.cidy02.kudos.works.rememberWorkEmbeddedCoverArt
 import java.text.NumberFormat
 import java.time.Instant
-import java.util.Locale
+import io.github.cidy02.kudos.ui.components.observableLocale
 
 private val heroInk = Color.White
 private val heroSecondaryInk = Color.White.copy(alpha = 0.85f)
@@ -189,7 +187,7 @@ private fun HomeResumeIdentity(
 ) {
     val fandom = HomeFacts.primaryFandom(work.workFandoms)
     val extraFandoms = work.workFandoms.count { it.isNotBlank() } - 1
-    val locale = ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: Locale.getDefault()
+    val locale = observableLocale()
     val figures = remember(work.wordCount, work.kudos, locale) {
         val number = NumberFormat.getIntegerInstance(locale)
         buildList {
@@ -242,7 +240,7 @@ private fun HomeResumeIdentity(
 @Composable
 private fun HomeResumeChapterCaption(model: ResumeCardModel, stacked: Boolean) {
     val place = listOf(model.displayedChapterName, model.postedLabel).filter { it.isNotBlank() }.joinToString(" · ")
-    val locale = ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: Locale.getDefault()
+    val locale = observableLocale()
     val updated = model.updated.takeIf { it.isNotBlank() }?.let {
         "Updated ${WorkDetailDates.displayAbbreviatedDate(it, locale)}"
     }

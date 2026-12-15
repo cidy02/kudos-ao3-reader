@@ -10,6 +10,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import io.github.cidy02.kudos.ui.components.KudosHaptic
+import io.github.cidy02.kudos.ui.components.KudosHaptics
 import kotlin.math.sqrt
 
 /**
@@ -172,9 +175,10 @@ object ShakeMath {
 @Composable
 fun ShakeToReportEffect(onShake: () -> Unit) {
     val context = LocalContext.current
+    val view = LocalView.current
     val latestOnShake by rememberUpdatedState(onShake)
 
-    DisposableEffect(context.applicationContext) {
+    DisposableEffect(context.applicationContext, view) {
         val sensorManager = context.applicationContext
             .getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -187,7 +191,6 @@ fun ShakeToReportEffect(onShake: () -> Unit) {
         // constant needs no re-tuning.
         val linearAccelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
 
-        val vibrator = ShakeHaptics.from(context.applicationContext)
         var lastFireMs = 0L
         var lastLinearSample: FloatArray? = null
         val reversalTimestamps = ArrayDeque<Long>()
@@ -221,9 +224,11 @@ fun ShakeToReportEffect(onShake: () -> Unit) {
                 if (linearAccelerometer != null &&
                     ShakeMath.pruneAndCountReversals(reversalTimestamps, now) < ShakeMath.REQUIRED_REVERSALS) return
                 lastFireMs = now
-                // Confirm the gesture was accepted before the report UI appears
-                // (iOS fires a success notification haptic at the same point).
-                vibrator?.confirm()
+                // Confirm the gesture was accepted before the report UI appears: iOS plays
+                // UINotificationFeedbackGenerator .success at the same point (ShakeDetector.swift
+                // motionEnded). A view haptic needs no VIBRATE permission and honours the system
+                // touch-feedback setting; the listener runs on the main thread (no Handler given).
+                KudosHaptics.perform(view, KudosHaptic.Success)
                 latestOnShake()
             }
 
@@ -244,37 +249,6 @@ fun ShakeToReportEffect(onShake: () -> Unit) {
         }
         onDispose {
             sensorManager.unregisterListener(listener)
-        }
-    }
-}
-
-/**
- * Short confirmation buzz when a shake is accepted. Silently absent on devices
- * without a vibrator — feedback is a nicety, never a requirement for reporting.
- */
-private object ShakeHaptics {
-    fun from(context: Context): Buzzer? {
-        val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE)
-                as? android.os.VibratorManager
-            manager?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-        }
-        return vibrator?.takeIf { it.hasVibrator() }?.let { Buzzer(it) }
-    }
-
-    class Buzzer(private val vibrator: android.os.Vibrator) {
-        fun confirm() {
-            runCatching {
-                vibrator.vibrate(
-                    android.os.VibrationEffect.createOneShot(
-                        40L,
-                        android.os.VibrationEffect.DEFAULT_AMPLITUDE
-                    )
-                )
-            }
         }
     }
 }

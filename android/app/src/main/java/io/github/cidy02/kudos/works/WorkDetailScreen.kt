@@ -110,6 +110,7 @@ import io.github.cidy02.kudos.ui.components.KudosRefreshBox
 import io.github.cidy02.kudos.ui.components.generatedCoverRecipe
 import io.github.cidy02.kudos.ui.components.LoadingStateCard
 import io.github.cidy02.kudos.ui.components.rememberStoredBool
+import io.github.cidy02.kudos.ui.components.rememberKudosHaptics
 import io.github.cidy02.kudos.ui.components.workCardZoomDestination
 import io.github.cidy02.kudos.ui.subject.HomeStatusArrangement
 import io.github.cidy02.kudos.ui.subject.HomeStatusTray
@@ -215,6 +216,9 @@ fun WorkDetailScreen(
     var missingOriginal by remember(state.local?.id, showingMyCopy) { mutableStateOf(false) }
     var rebuildWork by remember { mutableStateOf<SavedWork?>(null) }
     val scope = rememberCoroutineScope()
+    // iOS T-582: the favourite star ticks; kudos, subscribe, Mark for Later and bookmark writes
+    // buzz success or error (WorkDetailView favoriteToggles, AO3WorkActionsModel write counters).
+    val haptics = rememberKudosHaptics()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val uriHandler = LocalUriHandler.current
     var downloadWatchJob by remember { mutableStateOf<Job?>(null) }
@@ -223,7 +227,7 @@ fun WorkDetailScreen(
 
     val allLocalWorks by remember(workRepository) { workRepository.observeLibraryWorks() }.collectAsState(initial = emptyList())
     val reveal by privacyGate.state.collectAsState()
-    val activity = LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     val seriesWorks = localSeriesWorks(state.local, allLocalWorks, settings.privacy, reveal)
     val downloadFraction = io.github.cidy02.kudos.ui.subject.rememberDownloadFraction(
         state.local?.id, state.ao3WorkId, downloadQueue)
@@ -619,6 +623,8 @@ fun WorkDetailScreen(
     }
 
     fun handleWriteResult(result: AO3Result<AO3WriteOutcome>) {
+        // AO3WorkActionsModel: `.sensoryFeedback(.success, trigger: writeSuccesses)` and `.error`.
+        if (result is AO3Result.Success) haptics.success() else haptics.error()
         state = when (result) {
             is AO3Result.Success -> {
                 val subscribedAfter = when (result.value.kind) {
@@ -960,7 +966,10 @@ fun WorkDetailScreen(
                         bookmarkError = null
                         // AO3WorkActionsModel.swift:146–162: refusal keeps the draft and sheet.
                         when (val result = writeRepository.createBookmark(workId, input, postingPseudStore)) {
-                            is AO3Result.Failure -> bookmarkError = result.error.displayMessage()
+                            is AO3Result.Failure -> {
+                                bookmarkError = result.error.displayMessage()
+                                haptics.error() // AO3WorkActionsModel.submitBookmark: writeFailures += 1
+                            }
                             is AO3Result.Success -> {
                                 bookmarkDialog = false
                                 bookmarkIsEdit = true
@@ -1281,7 +1290,11 @@ fun WorkDetailScreen(
         onToggleFavorite = {
             ensureLocalThen { work ->
                 val updated = workRepository.toggleFavorite(work.id)
-                if (updated != null) refreshLocal(updated.id, state.remote)
+                // WorkDetailView: favoriteToggles += 1 with the toggle, `.sensoryFeedback(.selection)`.
+                if (updated != null) {
+                    haptics.selection()
+                    refreshLocal(updated.id, state.remote)
+                }
             }
         },
         onToggleSaved = ::toggleSaved,

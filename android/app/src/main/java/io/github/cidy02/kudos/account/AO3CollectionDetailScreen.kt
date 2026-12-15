@@ -44,7 +44,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -125,7 +124,7 @@ fun AO3CollectionDetailScreen(
     val scope = rememberCoroutineScope()
     val settings by settingsRepository.settings.collectAsState(initial = KudosSettings.Defaults)
     val reveal by privacyGate.state.collectAsState()
-    val activity = LocalContext.current as? FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? FragmentActivity
     val tokens = LocalKudosTokens.current
     val rowEnv = LocalWorkRowEnvironment.current
     val paletteTitle = show?.collection?.title ?: title

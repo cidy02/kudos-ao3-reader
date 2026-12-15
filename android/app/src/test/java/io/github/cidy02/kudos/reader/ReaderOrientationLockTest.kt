@@ -12,7 +12,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -57,7 +56,7 @@ class ReaderOrientationLockTest {
 
     private fun mountHost(lifecycleOwner: LifecycleOwner? = null) {
         compose.setContent {
-            activity = LocalContext.current as Activity
+            activity = checkNotNull(androidx.activity.compose.LocalActivity.current)
             val content: @Composable () -> Unit = {
                 if (reading) {
                     key(session) {

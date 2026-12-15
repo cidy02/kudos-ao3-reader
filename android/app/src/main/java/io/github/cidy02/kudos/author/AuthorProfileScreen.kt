@@ -4,6 +4,7 @@ import io.github.cidy02.kudos.app.PrivacyRevealState
 import io.github.cidy02.kudos.app.DebugShotEffect
 import io.github.cidy02.kudos.ui.subject.SubjectSkeletonList
 import io.github.cidy02.kudos.ui.components.rememberStoredChoice
+import io.github.cidy02.kudos.ui.components.rememberKudosHaptics
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -171,6 +172,7 @@ fun AuthorProfileScreen(
     var tabTask by remember { mutableStateOf<Job?>(null) }
     var headerTask by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    val haptics = rememberKudosHaptics()
     val tokens = LocalKudosTokens.current
 
     val selection = rememberRemoteWorkSelection()
@@ -425,9 +427,17 @@ fun AuthorProfileScreen(
                     // Every kept page of this account shows the old button, the pseuds' too.
                     io.github.cidy02.kudos.network.ao3.AO3PageCache.shared.removeAuthorDashboards(expectedRoute.username,
                         io.github.cidy02.kudos.network.ao3.AO3PageCache.Scope(signedInUsername, expectedSession))
-                    loadHeader(bypassCache = true)
+                    // iOS toggleSubscription: buzz success when the reloaded header shows the
+                    // flipped state, error when it does not (AuthorProfileView subscription counters).
+                    loadHeader(bypassCache = true) {
+                        if (header?.subscriptionForm?.isSubscribed == !form.isSubscribed) haptics.success()
+                        else haptics.error()
+                    }
                 }
-                is AO3Result.Failure -> profileMessage = result.error.displayMessage()
+                is AO3Result.Failure -> {
+                    profileMessage = result.error.displayMessage()
+                    haptics.error()
+                }
             }
         }
     }

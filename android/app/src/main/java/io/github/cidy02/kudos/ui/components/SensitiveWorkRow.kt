@@ -1074,7 +1074,7 @@ fun SensitiveWorkRow(
         ledger = ledger,
         dateText = if (libraryLedger != null) {
             io.github.cidy02.kudos.works.detail.WorkDetailDates.displayAbbreviatedDate(
-                work.dateUpdated.trim(), java.util.Locale.getDefault()
+                work.dateUpdated.trim(), observableLocale()
             )
         } else "",
         footer = footer,

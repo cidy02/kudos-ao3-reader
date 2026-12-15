@@ -44,7 +44,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
-import java.util.Locale
+import io.github.cidy02.kudos.ui.components.observableLocale
 
 /** A user-opened AO3 work form; edits stay here until AO3 confirms Save. */
 @Composable
@@ -539,13 +539,14 @@ internal fun WorkFormChoiceSheet(title: String, options: List<AO3FormOption>, se
 @Composable
 internal fun WorkFormDateSheet(date: LocalDate, onChange: (LocalDate) -> Unit, bounded: Boolean = true, onDismiss: () -> Unit) {
     val tokens = LocalKudosTokens.current
+    val locale = observableLocale()
     val today = LocalDate.now()
     var component by remember { mutableStateOf<String?>(null) }
     val part = component
     val choices = when (part) {
         "Year" -> (if (bounded) (1950..today.year).reversed() else (date.year downTo 1).toList() + ((date.year + 1)..9999).toList()).map { AO3FormOption("$it", "$it") }
         "Month" -> (1..if (bounded && date.year == today.year) today.monthValue else 12).map {
-            AO3FormOption("$it", java.time.Month.of(it).getDisplayName(TextStyle.FULL, Locale.getDefault()))
+            AO3FormOption("$it", java.time.Month.of(it).getDisplayName(TextStyle.FULL, locale))
         }
         "Day" -> (1..if (bounded && date.year == today.year && date.monthValue == today.monthValue) today.dayOfMonth else date.lengthOfMonth())
             .map { AO3FormOption("$it", "$it") }
@@ -555,7 +556,7 @@ internal fun WorkFormDateSheet(date: LocalDate, onChange: (LocalDate) -> Unit, b
         containerColor = tokens.cardFill, contentColor = tokens.primaryInk, scrimColor = tokens.primaryInk.copy(alpha = 0.32f), dragHandle = null) {
         Text(part ?: "Publication date", fontSize = 18.sp, lineHeight = 25.sp, modifier = Modifier.padding(16.dp))
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).navigationBarsPadding()) {
-            if (part == null) itemsIndexed(listOf("Year" to date.year.toString(), "Month" to date.month.getDisplayName(TextStyle.FULL, Locale.getDefault()),
+            if (part == null) itemsIndexed(listOf("Year" to date.year.toString(), "Month" to date.month.getDisplayName(TextStyle.FULL, locale),
                 "Day" to date.dayOfMonth.toString())) { index, (label, value) ->
                 if (index > 0) SubjectRowSeparator()
                 SubjectFormRow(label, value = value, onClick = { component = label }, valueMaxLines = Int.MAX_VALUE, showsChoice = true)

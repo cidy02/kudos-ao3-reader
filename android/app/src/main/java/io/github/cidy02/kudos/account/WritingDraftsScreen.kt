@@ -83,7 +83,7 @@ import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.time.Clock
 import java.time.LocalDate
-import java.util.Locale
+import io.github.cidy02.kudos.ui.components.observableLocale
 
 /** iOS WritingDraftsView (1x). Post/Delete belong in the editor, never on these cards. */
 @Composable
@@ -274,9 +274,10 @@ private fun DraftCard(work: AO3WorkSummary, deletion: LocalDate?, today: LocalDa
         if (work.summary.isNotEmpty()) Text(work.summary, color = tokens.secondaryInk, fontSize = 13.5.sp,
             lineHeight = 19.sp, maxLines = if (accessibility) Int.MAX_VALUE else 3)
         val words = work.wordCount?.let { "${NumberFormat.getIntegerInstance().format(it)} word${if (it == 1) "" else "s"}" }
+        val locale = observableLocale()
         val created = deletion?.let {
-            "Created ${android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "dMMMy").let { pattern ->
-                DraftExpiry.createdDate(it).format(java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+            "Created ${android.text.format.DateFormat.getBestDateTimePattern(locale, "dMMMy").let { pattern ->
+                DraftExpiry.createdDate(it).format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
             }}"
         }
         val metadata: @Composable () -> Unit = {

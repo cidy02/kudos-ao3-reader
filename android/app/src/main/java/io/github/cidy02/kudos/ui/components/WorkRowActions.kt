@@ -11,7 +11,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
 import io.github.cidy02.kudos.app.PrivacyRevealState
 import io.github.cidy02.kudos.app.PrivacyGate
 import io.github.cidy02.kudos.core.model.KudosSettings
@@ -70,7 +69,7 @@ internal fun ProvideWorkRowActions(
         .collectAsState(initial = emptySet())
     val currentSettings = settings ?: KudosSettings()
     val reveal by privacyGate.state.collectAsState()
-    val activity = LocalContext.current as? androidx.fragment.app.FragmentActivity
+    val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     // Hide mode deliberately leaves a remote listing unmatched, as on iOS.
     val index = remember(works, currentSettings.privacy, reveal) {
         WorkIdentityIndexInstance(LibraryPrivacy.withoutHidden(works.orEmpty(), currentSettings.privacy, reveal))
