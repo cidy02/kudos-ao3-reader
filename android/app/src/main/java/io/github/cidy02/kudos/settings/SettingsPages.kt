@@ -254,11 +254,13 @@ private fun <T> SettingsThemeTiles(
                 row.forEach { option ->
                     val name = title(option)
                     val checked = option == selection
+                    // iOS `ReaderThemeTile`: each theme's own page and text colours
+                    // (ReaderTheme.backgroundColor / textColor, ReaderStyle.swift).
                     val (paper, ink) = when (name) {
-                        "Sepia" -> Color(0xFFF4E8D7) to Color(0xFF574434)
-                        "Dark" -> Color(0xFF16161A) to Color.White
-                        "OLED" -> Color.Black to Color.White
-                        else -> Color.White to Color.Black
+                        "Sepia" -> Color(0xFFFBF0D9) to Color(0xFF5B4636)
+                        "Dark" -> Color(0xFF16161B) to Color(0xFFCFCFD4)
+                        "OLED" -> Color.Black to Color(0xFFCFCFD4)
+                        else -> Color.White to Color(0xFF1E1E1E)
                     }
                     val border = if (checked) tokens.accentInk else tokens.theme.separator
                     Column(
