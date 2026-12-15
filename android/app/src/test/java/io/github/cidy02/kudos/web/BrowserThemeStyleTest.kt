@@ -42,7 +42,8 @@ class BrowserThemeStyleTest {
         val css = BrowserThemeStyle.css(AppThemeSetting.Dark)
         assertNotNull(css)
         // Exact hex from iOS BrowserThemeStyle.palette(for: .dark)
-        assertTrue(css!!.contains("#16161A"))
+        assertTrue(css!!.contains("#16161B")) // ReaderTheme.dark.backgroundHex
+        assertFalse(css.contains("#16161A"))
         assertTrue(css.contains("#222228"))
         assertTrue(css.contains("#111115"))
         assertTrue(css.contains("#CFCFD4"))

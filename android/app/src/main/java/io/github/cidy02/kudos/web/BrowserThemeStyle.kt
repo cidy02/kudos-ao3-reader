@@ -179,7 +179,7 @@ object BrowserThemeStyle {
         )
         AppThemeSetting.Dark -> Palette(
             scheme = "dark",
-            background = "#16161A",
+            background = "#16161B", // iOS: theme.backgroundHex (ReaderStyle.swift), the reader page since T-641
             raised = "#222228",
             recessed = "#111115",
             text = "#CFCFD4",
