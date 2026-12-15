@@ -278,13 +278,23 @@ class SyncManifestPassthroughTest {
         val writtenPron = written.getValue("pronunciations").jsonObject
         assertEquals(JsonPrimitive("nˈikoʊ"), writtenPron.getValue("global").jsonObject["Nico"])
 
-        // Unmodeled T-541 keys remain identical.
+        // Unmodeled T-541 keys remain identical. DATA-5: the settings and the correction edited
+        // here go out with this device's own stamps (iOS SyncedSettingsClock); the rest of the
+        // folder's stamps and extras pass on unchanged.
         val fixtureSettings = fixture.getValue("settings").jsonObject
         assertEquals(fixture["writingRecovery"], written["writingRecovery"])
         assertEquals(fixture["documents"], written["documents"])
-        assertEquals(fixtureSettings["modifiedAt"], writtenSettings["modifiedAt"])
+        val fixtureStamps = fixtureSettings.getValue("modifiedAt").jsonObject
+        val writtenStamps = writtenSettings.getValue("modifiedAt").jsonObject
+        assertEquals(fixtureStamps["keepScreenAwake"], writtenStamps["keepScreenAwake"])
+        assertEquals(fixtureStamps["[\"ao3CommentDrafts\",\"42\"]"], writtenStamps["[\"ao3CommentDrafts\",\"42\"]"])
+        assertFalse(fixtureStamps["readerMode"] == writtenStamps["readerMode"])
+        assertNotNull(writtenStamps["readerFontPt"])
         assertEquals(fixtureSettings["extras"], writtenSettings["extras"])
-        assertEquals(fixture.getValue("pronunciations").jsonObject["stamps"], writtenPron["stamps"])
+        val fixturePronStamps = fixture.getValue("pronunciations").jsonObject.getValue("stamps").jsonObject
+        val writtenPronStamps = writtenPron.getValue("stamps").jsonObject
+        fixturePronStamps.forEach { (id, stamp) -> assertEquals(id, stamp, writtenPronStamps[id]) }
+        assertNotNull(writtenPronStamps["[\"g\",\"Nico\"]"])
         assertEquals(fixture.getValue("works").jsonArray[0].jsonObject["authorIdentitiesJSON"], writtenWork["authorIdentitiesJSON"])
         assertEquals(fixture.getValue("collections").jsonArray.single().jsonObject["lastMembershipChangedAt"], writtenCollection["lastMembershipChangedAt"])
         assertEquals(
@@ -350,10 +360,9 @@ class SyncManifestPassthroughTest {
             JsonPrimitive("2026-11-16T02:00:00.000Z"),
             settings.getValue("modifiedAt").jsonObject["readerMode"]
         )
-        assertEquals(
-            JsonPrimitive("2026-11-16T01:00:00.000Z"),
-            settings.getValue("modifiedAt").jsonObject["keepScreenAwake"]
-        )
+        // DATA-5: the folder's stamp dated `true`; this device sends `false` without a stamp of
+        // its own, so the stamp does not travel on with a value it does not belong to.
+        assertNull(settings.getValue("modifiedAt").jsonObject["keepScreenAwake"])
         assertEquals(JsonPrimitive(false), settings.getValue("extras").jsonObject["keepScreenAwake"])
         assertEquals(JsonPrimitive("yellow"), settings.getValue("extras").jsonObject["readerHighlightColor"])
 
@@ -932,7 +941,15 @@ class SyncManifestPassthroughTest {
 
     @Test
     fun mergeImportOlderStampDoesNotOverwriteNewerStoredValue() = runTest {
-        val fixture = iosT541ManifestJson()
+        val ios = iosT541ManifestJson()
+        val iosSettings = ios.getValue("settings").jsonObject
+        // DATA-5: keepScreenAwake is now a setting this build applies, and an explicit import
+        // takes the file's value as on iOS; the stamp rule for opaque data is checked on a key
+        // it only passes through.
+        val fixture = JsonObject(ios + mapOf("settings" to JsonObject(iosSettings + mapOf(
+            "modifiedAt" to JsonObject(iosSettings.getValue("modifiedAt").jsonObject +
+                mapOf("readerHighlightColor" to JsonPrimitive("2026-06-26T10:00:00.000Z")))
+        ))))
         backupRepository.importV2ZipBytes(zipManifest(fixture), mode = BackupImportMode.REPLACE_LIBRARY)
         val settings = fixture.getValue("settings").jsonObject
         val works = fixture.getValue("works").jsonArray.map { it.jsonObject }.toMutableList()
@@ -948,12 +965,14 @@ class SyncManifestPassthroughTest {
                     settings + mapOf(
                         "modifiedAt" to JsonObject(
                             settings.getValue("modifiedAt").jsonObject + mapOf(
-                                "keepScreenAwake" to JsonPrimitive("2026-06-26T08:00:00.000Z")
+                                "keepScreenAwake" to JsonPrimitive("2026-06-26T08:00:00.000Z"),
+                                "readerHighlightColor" to JsonPrimitive("2026-06-26T08:00:00.000Z")
                             )
                         ),
                         "extras" to JsonObject(
                             settings.getValue("extras").jsonObject + mapOf(
-                                "keepScreenAwake" to JsonPrimitive(false)
+                                "keepScreenAwake" to JsonPrimitive(false),
+                                "readerHighlightColor" to JsonPrimitive("blue")
                             )
                         )
                     )
@@ -965,7 +984,9 @@ class SyncManifestPassthroughTest {
 
         val written = exportedManifest()
         val writtenExtras = written.getValue("settings").jsonObject.getValue("extras").jsonObject
-        assertEquals(JsonPrimitive(true), writtenExtras["keepScreenAwake"])
+        assertEquals(JsonPrimitive("yellow"), writtenExtras["readerHighlightColor"])
+        // iOS `apply(fromSync: false)`: the reader's own import takes the file's value.
+        assertEquals(JsonPrimitive(false), writtenExtras["keepScreenAwake"])
         assertEquals(fixture["writingRecovery"], written["writingRecovery"])
         assertEquals(
             fixture.getValue("works").jsonArray[0].jsonObject["authorIdentitiesJSON"],
@@ -1366,7 +1387,11 @@ class SyncManifestPassthroughTest {
         ).jsonObject
         assertFalse("writingRecovery" in written)
         assertFalse("documents" in written)
-        assertNull(written.getValue("settings").jsonObject["extras"])
+        // DATA-5: the extras this device holds are its own settings and go out; the old folder's
+        // pass-through extras do not.
+        val newFolderExtras = written.getValue("settings").jsonObject["extras"]?.jsonObject.orEmpty()
+        assertFalse("readerHighlightColor" in newFolderExtras)
+        assertFalse("ao3CommentDrafts" in newFolderExtras)
     }
 
     @Test
