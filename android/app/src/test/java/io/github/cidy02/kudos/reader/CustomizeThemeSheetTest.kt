@@ -126,7 +126,7 @@ class CustomizeThemeSheetTest {
         assertTrue(customPaper.contains("background: #112233; color: #FFFFFF"))
     }
 
-    @Test fun readerAndCustomizeThemeTokensUseChosenAccentExceptSepia() {
+    @Test fun readerAndCustomizeThemeTokensUseChosenAccentOnEveryTheme() {
         val plum = KudosSettings.Defaults.copy(
             app = KudosSettings.Defaults.app.copy(accentColorHex = "#7B2D6B", storedAccentColorHex = "#7B2D6B")
         )
@@ -140,7 +140,8 @@ class CustomizeThemeSheetTest {
             customizeThemeTokens(io.github.cidy02.kudos.reader.settings.ReaderColorTheme.Dark, plum).accent)
         org.junit.Assert.assertEquals(expectedDarkInk,
             customizeThemeTokens(io.github.cidy02.kudos.reader.settings.ReaderColorTheme.Dark, plum).accentInk)
-        org.junit.Assert.assertEquals(io.github.cidy02.kudos.ui.theme.SepiaTint,
+        // T-641: Sepia applies the chosen accent too (iOS `SubjectPalette.controlColor`).
+        org.junit.Assert.assertEquals(expectedFill,
             customizeThemeTokens(io.github.cidy02.kudos.reader.settings.ReaderColorTheme.Sepia, plum).accent)
 
         val customPaper = plum.copy(reader = plum.reader.copy(readerCustomPaperHex = "#101820"))

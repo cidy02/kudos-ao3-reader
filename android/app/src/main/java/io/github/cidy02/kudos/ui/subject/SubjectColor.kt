@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.ui.subject
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.pow
 
@@ -31,6 +32,30 @@ fun hsb(hue: Double, saturation: Double, brightness: Double, alpha: Double = 1.0
         green = green.toFloat(),
         blue = blue.toFloat(),
         alpha = alpha.toFloat().coerceIn(0f, 1f)
+    )
+}
+
+/**
+ * sRGB from hue / saturation / lightness, matching iOS `CoverArt.hsl` (CarouselCardStyle.swift).
+ * [hueDegrees] is in degrees (0…360), unlike [hsb]'s fraction.
+ */
+fun hsl(hueDegrees: Double, saturation: Double, lightness: Double): Color {
+    val chroma = (1 - abs(2 * lightness - 1)) * saturation
+    val sector = ((hueDegrees % 360.0) + 360.0) % 360.0 / 60.0
+    val second = chroma * (1 - abs(sector % 2.0 - 1))
+    val (red, green, blue) = when {
+        sector < 1 -> Triple(chroma, second, 0.0)
+        sector < 2 -> Triple(second, chroma, 0.0)
+        sector < 3 -> Triple(0.0, chroma, second)
+        sector < 4 -> Triple(0.0, second, chroma)
+        sector < 5 -> Triple(second, 0.0, chroma)
+        else -> Triple(chroma, 0.0, second)
+    }
+    val match = lightness - chroma / 2
+    return Color(
+        red = (red + match).toFloat().coerceIn(0f, 1f),
+        green = (green + match).toFloat().coerceIn(0f, 1f),
+        blue = (blue + match).toFloat().coerceIn(0f, 1f)
     )
 }
 
@@ -93,6 +118,24 @@ fun Color.readableOn(page: Color, minimum: Double = 4.5): Color {
             red = red + (1f - red) * t, green = green + (1f - green) * t,
             blue = blue + (1f - blue) * t, alpha = alpha
         )
+    }
+    return mixed
+}
+
+/**
+ * iOS `Color.legible(on:minimum:)` (Utilities/ColorHex.swift): this colour where it already reads
+ * at [minimum] on [page]; otherwise a step of it that does. [readableOn] only lifts toward white,
+ * which suits a dark page and washes a colour out on a light one, so a light page (luminance
+ * 0.5 or more) darkens the colour in 5% steps instead.
+ */
+fun Color.legibleOn(page: Color, minimum: Double = 4.5): Color {
+    if (contrastRatio(this, page) >= minimum) return this
+    if (page.relativeLuminance() < 0.5) return readableOn(page, minimum)
+    var mixed = this
+    for (step in 1..20) {
+        val keep = 1f - step / 20f
+        mixed = Color(red = red * keep, green = green * keep, blue = blue * keep, alpha = alpha)
+        if (contrastRatio(mixed, page) >= minimum) break
     }
     return mixed
 }
