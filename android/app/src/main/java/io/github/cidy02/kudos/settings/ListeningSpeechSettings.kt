@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.sp
 import androidx.work.WorkManager
 import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
 import io.github.cidy02.kudos.reader.settings.ReaderTTSEngineKind
-import io.github.cidy02.kudos.reader.speech.TTSDownloadWorker
+import io.github.cidy02.kudos.reader.speech.kokoro.KokoroEngineSwitch
+import io.github.cidy02.kudos.reader.speech.kokoro.KokoroV1Pack
 import io.github.cidy02.kudos.reader.speech.VoicePackState
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.SubjectFormRow
@@ -53,7 +54,7 @@ import java.util.Locale
 /** The Listening page's view of the pack download and the two things it can do to it. */
 internal class VoicePackUi(
     val state: VoicePackState,
-    /** The pack's files are on the device (TTSDownloadWorker.isModelDownloaded). */
+    /** The pack's files are on the device (KokoroEngineSwitch.isPackInstalled). */
     val installed: Boolean,
     val onDownload: () -> Unit,
     val onCancel: () -> Unit
@@ -70,18 +71,18 @@ internal class VoicePackUi(
 }
 
 /**
- * Watches the reader's own download ([TTSDownloadWorker]'s unique work, as
+ * Watches the reader's own download (the unique work [KokoroEngineSwitch] names, as
  * ReaderSpeechController does), so a download started in either place shows in both. The disk
  * is read again whenever the work changes: the pack it installs shows at once.
  */
 @Composable
 internal fun rememberVoicePackUi(context: Context): VoicePackUi {
     val infos by remember(context) {
-        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(TTSDownloadWorker.WORK_NAME)
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(KokoroEngineSwitch.downloadWorkName)
     }.collectAsState(initial = emptyList())
     val info = infos.firstOrNull()
     var cancelling by remember { mutableStateOf(false) }
-    val installed = remember(info?.state) { TTSDownloadWorker.isModelDownloaded(context) }
+    val installed = remember(info?.state) { KokoroEngineSwitch.isPackInstalled(context) }
     LaunchedEffect(info?.state) {
         if (info == null || info.state.isFinished) cancelling = false
     }
@@ -90,11 +91,11 @@ internal fun rememberVoicePackUi(context: Context): VoicePackUi {
         installed = installed,
         onDownload = {
             cancelling = false
-            TTSDownloadWorker.enqueue(context)
+            KokoroEngineSwitch.enqueueDownload(context)
         },
         onCancel = {
             cancelling = true
-            TTSDownloadWorker.cancel(context)
+            KokoroEngineSwitch.cancelDownload(context)
         }
     )
 }
@@ -115,6 +116,22 @@ internal const val VOICE_PACK_DISCLOSURE = "The Int8 Voice Pack downloads its pu
     "can receive your IP address and basic connection details under its privacy policy."
 
 /**
+ * KOKORO-ENGINE's v1.0 pack, shown only in a build with [KokoroEngineSwitch.v1Enabled]: iOS's
+ * wording for its Core ML pack, which comes from the same place (this project's GitHub Releases).
+ * iOS's title names the Neural Engine; Android's ONNX Runtime engine runs on the processor.
+ */
+internal const val V1_VOICE_PACK_CONFIRM_TITLE = "Download Kokoro Voice Pack?"
+internal const val V1_VOICE_PACK_CONFIRM_MESSAGE = "Kudos downloads the Kokoro voice pack from this project's " +
+    "GitHub Releases (cidy02/kudos-ao3-reader). Nothing about your reading or library is sent, " +
+    "but GitHub receives your IP address and basic connection details."
+internal const val V1_VOICE_PACK_DISCLOSURE = "The first install downloads the voice pack from this project's " +
+    "GitHub Releases. Kudos sends none of your book text, audio or library, but GitHub sees your IP " +
+    "address and basic connection details."
+
+private val packDisclosure: String
+    get() = if (KokoroEngineSwitch.v1Enabled) V1_VOICE_PACK_DISCLOSURE else VOICE_PACK_DISCLOSURE
+
+/**
  * iOS `coreMLDownloadSection`: "Kokoro Neural Engine", with Download (confirmed first), progress and
  * Cancel, Retry after a failure, and the installed state. [packFailedToOpen] keeps Android's
  * note for a pack that is here but would not open.
@@ -126,8 +143,8 @@ internal fun ListeningVoicePackSection(voicePack: VoicePackUi, packFailedToOpen:
     SettingsSection(
         label = "Kokoro Neural Engine",
         footnote = if (packFailedToOpen) {
-            "The installed voice pack could not be opened. $VOICE_PACK_DISCLOSURE"
-        } else VOICE_PACK_DISCLOSURE
+            "The installed voice pack could not be opened. $packDisclosure"
+        } else packDisclosure
     ) {
         when (val state = voicePack.state) {
             is VoicePackState.Downloading -> Column(
@@ -177,11 +194,11 @@ internal fun ListeningVoicePackSection(voicePack: VoicePackUi, packFailedToOpen:
             containerColor = tokens.theme.cardSurface,
             titleContentColor = tokens.primaryInk,
             textContentColor = tokens.secondaryInk,
-            title = { Text(VOICE_PACK_CONFIRM_TITLE) },
-            text = { Text(VOICE_PACK_CONFIRM_MESSAGE) },
+            title = { Text(if (KokoroEngineSwitch.v1Enabled) V1_VOICE_PACK_CONFIRM_TITLE else VOICE_PACK_CONFIRM_TITLE) },
+            text = { Text(if (KokoroEngineSwitch.v1Enabled) V1_VOICE_PACK_CONFIRM_MESSAGE else VOICE_PACK_CONFIRM_MESSAGE) },
             confirmButton = {
                 TextButton(onClick = { confirming = false; voicePack.onDownload() }) {
-                    Text("Download $VOICE_PACK_SIZE_LABEL", color = tokens.scopePalette.controlInk)
+                    Text("Download ${if (KokoroEngineSwitch.v1Enabled) KokoroV1Pack.SIZE_LABEL else VOICE_PACK_SIZE_LABEL}", color = tokens.scopePalette.controlInk)
                 }
             },
             dismissButton = {

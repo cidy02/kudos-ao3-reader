@@ -12,6 +12,7 @@ import io.github.cidy02.kudos.backup.TombstoneLocalMigration
 import io.github.cidy02.kudos.backup.TombstoneSigning
 import io.github.cidy02.kudos.network.ao3.DemoNetwork
 import io.github.cidy02.kudos.network.ao3.installDemoNetworkBlock
+import io.github.cidy02.kudos.reader.speech.kokoro.KokoroEngineSwitch
 import io.github.cidy02.kudos.works.KudosWorkerFactory
 import io.github.cidy02.kudos.works.WorkAvailabilitySweep
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,10 @@ class KudosApplication : Application(), Configuration.Provider {
             }.collect { (state, generation) ->
                 container.writingTabController.onAuthStateChanged(state, generation)
             }
+        }
+        // KOKORO-ENGINE: a Kokoro v1.0 build names voices; the stored sherpa index moves once.
+        if (KokoroEngineSwitch.v1Enabled) {
+            applicationScope.launch { runCatching { container.settingsRepository.migrateSpeechVoiceToKokoroV1() } }
         }
         // Start the library snapshot before the first frame so Home does not
         // open on an empty loading state and then recompute it.

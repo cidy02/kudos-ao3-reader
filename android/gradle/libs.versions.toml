@@ -20,6 +20,8 @@ ksp = "2.3.9"
 lifecycle = "2.10.0"
 navigationCompose = "2.9.5"
 okhttp = "5.4.0"
+# MIT (POM <licenses>: "MIT License"). Kokoro v1.0 engine, KOKORO-ENGINE; see app/build.gradle.kts.
+onnxruntime = "1.32.0"
 readium = "3.3.0"
 robolectric = "4.16.1"
 room = "2.8.4"
@@ -64,6 +66,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
 readium-navigator = { module = "org.readium.kotlin-toolkit:readium-navigator", version.ref = "readium" }
 readium-shared = { module = "org.readium.kotlin-toolkit:readium-shared", version.ref = "readium" }
