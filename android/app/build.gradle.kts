@@ -1,4 +1,6 @@
 import java.util.Properties
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -199,4 +201,143 @@ tasks.withType<Test>().configureEach {
     System.getProperty("kudos.writeGolden")?.let { systemProperty("kudos.writeGolden", it) }
     // A-567 P1 opt-in harness only: unset in ordinary runs, so the default test heap is unchanged.
     System.getenv("A567_TEST_HEAP")?.let { maxHeapSize = it }
+}
+
+// Third-party notices audit (docs/android/parity-reviews/NOTICES.md). Opt-in:
+// `./gradlew :app:thirdPartyLicenceReport` lists every release runtime dependency (and the
+// desugaring library) with the licence its POM declares, following parent POMs; each artifact's
+// NOTICE text, non-Apache LICENSE files and fonts; and which native code and phonemizer markers
+// the vendored sherpa-onnx AAR carries. Compare its output with res/raw/third_party_notices.txt
+// after any dependency change.
+val thirdPartyLicenceReport by tasks.registering {
+    group = "verification"
+    description = "Lists release runtime dependencies with their declared licences and bundled notices."
+    val sherpaAar = layout.projectDirectory.file("libs/sherpa-onnx-1.13.6.aar").asFile
+    doLast {
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        fun pomLicences(pom: File, depth: Int = 0): List<String> {
+            val doc = factory.newDocumentBuilder().parse(pom)
+            val names = doc.getElementsByTagName("license").let { list ->
+                (0 until list.length).map { i ->
+                    val element = list.item(i) as org.w3c.dom.Element
+                    val name = element.getElementsByTagName("name").item(0)?.textContent?.trim().orEmpty()
+                    val url = element.getElementsByTagName("url").item(0)?.textContent?.trim().orEmpty()
+                    "$name <$url>"
+                }
+            }
+            if (names.isNotEmpty() || depth >= 4) return names
+            val parent = doc.getElementsByTagName("parent").item(0) as? org.w3c.dom.Element ?: return names
+            fun field(tag: String) = parent.getElementsByTagName(tag).item(0)?.textContent?.trim().orEmpty()
+            val coordinate = "${field("groupId")}:${field("artifactId")}:${field("version")}@pom"
+            val parentPom = runCatching {
+                configurations.detachedConfiguration(dependencies.create(coordinate)).resolve().firstOrNull()
+            }.getOrNull() ?: return listOf("(parent $coordinate unresolved)")
+            return pomLicences(parentPom, depth + 1).map { "$it (from parent ${field("artifactId")})" }
+        }
+        // Printable runs of at least five characters that contain a key (case-sensitive), read
+        // as single bytes and as UTF-16BE (font name tables), at most twelve per key.
+        fun markers(bytes: ByteArray, keys: List<String>): Map<String, Set<String>> {
+            val found = keys.associateWith { linkedSetOf<String>() }
+            val current = StringBuilder()
+            fun flush() {
+                if (current.length >= 5) {
+                    val text = current.toString()
+                    keys.forEach { key -> if (text.contains(key) && found.getValue(key).size < 12) found.getValue(key).add(text.take(160)) }
+                }
+                current.setLength(0)
+            }
+            for (b in bytes) {
+                val c = b.toInt() and 0xFF
+                if (c in 0x20..0x7E) current.append(c.toChar()) else flush()
+            }
+            flush()
+            for (start in 0..1) {
+                var i = start
+                while (i + 1 < bytes.size) {
+                    val c = bytes[i + 1].toInt() and 0xFF
+                    if (bytes[i].toInt() == 0 && c in 0x20..0x7E) current.append(c.toChar()) else flush()
+                    i += 2
+                }
+                flush()
+            }
+            return found
+        }
+        fun printMarkers(found: Map<String, Set<String>>) =
+            found.forEach { (key, hits) -> if (hits.isNotEmpty()) println("    [$key] ${hits.joinToString(" ;; ")}") }
+        val fontKeys = listOf("Copyright", "License", "license", "OFL", "Open Font", "Creative Commons", "Bitstream")
+        fun scanZip(input: java.io.InputStream, nested: Boolean = false) {
+            ZipInputStream(input).use { zip ->
+                generateSequence { zip.nextEntry }.forEach { entry ->
+                    val name = entry.name
+                    val lower = name.lowercase()
+                    val base = lower.substringAfterLast('/')
+                    when {
+                        entry.isDirectory || lower.endsWith(".class") -> Unit
+                        lower.endsWith(".jar") && !nested -> scanZip(zip.readBytes().inputStream(), nested = true)
+                        base.contains("notice") || base.contains("license") || base.contains("licence") || base.contains("copying") -> {
+                            val text = zip.readBytes().toString(Charsets.UTF_8)
+                            val apacheOnly = text.length in 10000..12000 && text.contains("Apache License") && !lower.contains("notice")
+                            println("    file $name (${text.length} chars)")
+                            if (!apacheOnly) text.lines().take(24).forEach { println("      | $it") }
+                        }
+                        base.endsWith(".ttf") || base.endsWith(".otf") || base.endsWith(".woff") || base.endsWith(".woff2") -> {
+                            println("    font $name")
+                            printMarkers(markers(zip.readBytes(), fontKeys))
+                        }
+                    }
+                }
+            }
+        }
+        fun report(configurationName: String) {
+            val configuration = configurations.getByName(configurationName)
+            val artifacts = configuration.incoming.artifactView { lenient(true) }.artifacts.artifacts
+            val filesById = artifacts.groupBy({ it.id.componentIdentifier }, { it.file })
+            val modules = configuration.incoming.resolutionResult.allComponents
+                .mapNotNull { it.id as? org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+                .sortedBy { "${it.group}:${it.module}" }
+            val poms = dependencies.createArtifactResolutionQuery()
+                .forComponents(modules)
+                .withArtifacts(org.gradle.maven.MavenModule::class.java, org.gradle.maven.MavenPomArtifact::class.java)
+                .execute().resolvedComponents
+                .associate { component ->
+                    component.id to component.getArtifacts(org.gradle.maven.MavenPomArtifact::class.java)
+                        .filterIsInstance<org.gradle.api.artifacts.result.ResolvedArtifactResult>().firstOrNull()?.file
+                }
+            println("== KUDOS-LICENCE-REPORT: $configurationName, ${modules.size} modules ==")
+            modules.forEach { id ->
+                val licences = poms[id]?.let { runCatching { pomLicences(it) }.getOrElse { e -> listOf("(pom unreadable: ${e.message})") } }
+                    ?: listOf("(no pom)")
+                println("MODULE ${id.group}:${id.module}:${id.version} :: ${licences.joinToString(" | ").ifEmpty { "(no licence in pom)" }}")
+                filesById[id].orEmpty().forEach { file ->
+                    if (file.extension == "jar" || file.extension == "aar") runCatching { scanZip(file.inputStream()) }
+                }
+            }
+        }
+        report("releaseRuntimeClasspath")
+        // The desugaring library is dexed into the APK but sits outside the runtime classpath.
+        configurations.getByName("coreLibraryDesugaring").dependencies.forEach { dep ->
+            val coordinate = "${dep.group}:${dep.name}:${dep.version}"
+            val pom = runCatching {
+                configurations.detachedConfiguration(dependencies.create("$coordinate@pom")).resolve().firstOrNull()
+            }.getOrNull()
+            println("MODULE $coordinate (desugaring) :: ${pom?.let { runCatching { pomLicences(it) }.getOrNull() } ?: "(no pom)"}")
+            runCatching {
+                configurations.detachedConfiguration(dependencies.create(coordinate)).resolve().forEach { scanZip(it.inputStream()) }
+            }.onFailure { println("    (jar unresolved: ${it.message})") }
+        }
+        println("== KUDOS-LICENCE-REPORT: vendored ${sherpaAar.name} (exists=${sherpaAar.exists()}) ==")
+        if (sherpaAar.exists()) {
+            val keys = listOf("espeak", "eSpeak", "phondata", "phonindex", "intonations", "_dict", "espeak_", "piper_phonemize",
+                "cppjieba", "fbank", "ucd", "Copyright", "GNU", "GPL", "Licensed under")
+            ZipFile(sherpaAar).use { zip ->
+                zip.entries().asSequence().forEach { entry ->
+                    println("  entry ${entry.name} ${entry.size}")
+                    if (entry.name.endsWith(".so") && entry.name.contains("arm64")) {
+                        printMarkers(markers(zip.getInputStream(entry).readBytes(), keys))
+                    }
+                }
+            }
+        }
+        println("== KUDOS-LICENCE-REPORT end ==")
+    }
 }

@@ -768,7 +768,8 @@ fun AppNavHost(
         }
         sharedComposable(Routes.About) {
             AboutScreen(
-                onReportBug = { navController.navigate(Routes.BugReport) }
+                onReportBug = { navController.navigate(Routes.BugReport) },
+                onMarkChangelogSeen = { container.settingsRepository.markChangelogSeen() }
             )
         }
         sharedComposable(Routes.BugReport) {

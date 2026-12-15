@@ -68,4 +68,19 @@ grep -q 'minDelayBetweenRequestsMillis: Long = 600' \
   "$SRC/io/github/cidy02/kudos/network/ao3/AO3NetworkConfig.kt" || \
   fail "AO3NetworkConfig default pace must be 600ms"
 
+# 6) Bundled legal texts (iOS check-invariants rule 9's Android half). About's Licence page shows
+#    res/raw/license.txt, which must stay the repository LICENSE byte for byte; the third-party
+#    notices must exist and name every vendored binary the build links. ThirdPartyNoticesTest
+#    checks the Maven dependencies and their pinned versions.
+RAW="$ROOT/app/src/main/res/raw"
+[ -f "$RAW/license.txt" ] || fail "app/src/main/res/raw/license.txt (About › Licence) is missing"
+if [ -f "$ROOT/../LICENSE" ] && ! cmp -s "$ROOT/../LICENSE" "$RAW/license.txt"; then
+  fail "app/src/main/res/raw/license.txt has drifted from the repository LICENSE; copy it again"
+fi
+[ -f "$RAW/third_party_notices.txt" ] || fail "app/src/main/res/raw/third_party_notices.txt is missing"
+for aar in $(sed -n 's/.*files("libs\/\([^"]*\)").*/\1/p' "$ROOT/app/build.gradle.kts"); do
+  grep -q "Vendored: android/app/libs/$aar\$" "$RAW/third_party_notices.txt" || \
+    fail "vendored $aar has no entry in third_party_notices.txt"
+done
+
 echo "check-invariants: OK"
