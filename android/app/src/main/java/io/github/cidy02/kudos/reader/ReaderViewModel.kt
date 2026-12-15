@@ -289,6 +289,20 @@ class ReaderViewModel(
         }
     }
 
+    /**
+     * Tests: returns once every session step queued so far has run. Each step reads the reading
+     * log's clock when it runs, after the steps before it, so a test that moves its clock must
+     * wait here first (docs/android/parity-reviews/READINGLOG-FLAKE.md). Call it on the main
+     * thread, the only thread that queues steps.
+     */
+    internal suspend fun awaitSessionLifecycleIdle() {
+        while (true) {
+            val tail = sessionLifecycleJob ?: return
+            tail.join()
+            if (sessionLifecycleJob === tail) return
+        }
+    }
+
     fun reloadAfterRebuild() {
         enqueueSessionLifecycle {
             flushDeferredProgress()
