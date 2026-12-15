@@ -83,4 +83,15 @@ for aar in $(sed -n 's/.*files("libs\/\([^"]*\)").*/\1/p' "$ROOT/app/build.gradl
     fail "vendored $aar has no entry in third_party_notices.txt"
 done
 
+# 7) The Rich Text editor page (WRITE-3). The copyEditorCoreBundle Gradle task packages editor-core's committed
+#    bundle (kudos-ao3-reader/Resources/EditorCore/, written by editor-core's `npm run bundle`) and editor-core/NOTICE
+#    as assets/editor/; About shows both notices. RichEditorAssetsTest checks versions and the notices entry.
+EDITOR_BUNDLE="$ROOT/../kudos-ao3-reader/Resources/EditorCore"
+for f in editor.html editor.css editor.js THIRD-PARTY-NOTICES.txt; do
+  [ -s "$EDITOR_BUNDLE/$f" ] || fail "editor-core bundle file $f is missing; run npm run bundle in editor-core/"
+done
+[ -s "$ROOT/../editor-core/NOTICE" ] || fail "editor-core/NOTICE (shown in About) is missing"
+grep -q '^   Bundled: ' "$RAW/third_party_notices.txt" || \
+  fail "third_party_notices.txt has no Bundled: lines for the editor bundle"
+
 echo "check-invariants: OK"

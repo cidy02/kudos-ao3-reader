@@ -27,6 +27,12 @@ internal object AboutBoardCopy {
     const val MISSING_DOCUMENT: String = "This notice file is missing from the app bundle. Please report this as a bug."
 
     /**
+     * Legal Notices › the Rich Text editor's own notices (WRITE-3): `editor-core/NOTICE` and the bundle's
+     * `THIRD-PARTY-NOTICES.txt`, which iOS ships but does not show (audit 07-writing, possible iOS gap 3).
+     */
+    const val EDITOR_NOTICES_TITLE: String = "Rich Text Editor Notices"
+
+    /**
      * Open-Source Components: everything Android ships or downloads, one row per entry in the
      * bundled notices (same names, in the same order), then ao3_api, which iOS also credits as a
      * reference rather than a shipped part.
@@ -104,7 +110,7 @@ internal object AboutBoardCopy {
         ),
         OpenSourceCredit(
             "Other AndroidX libraries", "Apache-2.0",
-            "Biometric, Security, DocumentFile, Fragment, Lifecycle, Navigation and the libraries they use.",
+            "Biometric, Security, DocumentFile, Fragment, Lifecycle, Navigation, WebKit and the libraries they use.",
             "https://developer.android.com/jetpack/androidx"
         ),
         OpenSourceCredit(
@@ -156,6 +162,11 @@ internal object AboutBoardCopy {
             "Desugared Java library", "GPL-2.0 with Classpath Exception",
             "Lets newer Java features run on older Android versions.",
             "https://github.com/google/desugar_jdk_libs"
+        ),
+        OpenSourceCredit(
+            "Rich Text editor: ProseMirror, parse5 and entities", "MIT and BSD-2-Clause",
+            "The Rich Text editor page, built with Kudos's own editor-core. Rich Text Editor Notices lists each part.",
+            "https://prosemirror.net"
         ),
         OpenSourceCredit(
             "ao3_api", "Reference",
