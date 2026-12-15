@@ -86,7 +86,7 @@ class Parity3heSheetsTest {
                 bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                 view.draw(Canvas(bitmap))
             }
-            val expected = palette.washStops.first().color.compositeOver(palette.theme.cardBackdrop)
+            val expected = palette.washStops.first().color.compositeOver(palette.theme.contentBackdrop)
             val actual = Color(bitmap.getPixel(2, 2))
             assertTrue("Queue wash in $theme: $actual", maxOf(abs(actual.red - expected.red),
                 abs(actual.green - expected.green), abs(actual.blue - expected.blue)) < 0.012f)

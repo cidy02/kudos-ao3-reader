@@ -15,13 +15,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.cidy02.kudos.ui.subject.subjectControlShape
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 val LocalSharedTransitionScope = compositionLocalOf<SharedTransitionScope?> { null }
@@ -156,7 +154,8 @@ fun MetadataChip(
     val surface: @Composable (Modifier) -> Unit = { surfaceModifier ->
         Surface(
             modifier = surfaceModifier,
-            shape = MaterialTheme.shapes.small,
+            // T-484: chips are capsules, with the card corner once a large text size can wrap them.
+            shape = subjectControlShape(),
             color = if (prominent) {
                 MaterialTheme.colorScheme.primaryContainer
             } else {
@@ -347,23 +346,20 @@ private fun StateCard(
             if ((primaryActionLabel != null && onPrimaryAction != null) ||
                 (secondaryActionLabel != null && onSecondaryAction != null)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // The shared button styles (T-485): the accent for the one main action, grey for the other.
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (primaryActionLabel != null && onPrimaryAction != null) {
-                        val tokens = io.github.cidy02.kudos.ui.subject.LocalKudosTokens.current
-                        Button(
-                            onClick = onPrimaryAction,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = tokens.accent,
-                                contentColor = io.github.cidy02.kudos.ui.subject.SubjectPalette.label(tokens.accent)
-                            )
-                        ) {
-                            Text(primaryActionLabel)
-                        }
+                        KudosButton(primaryActionLabel, onClick = onPrimaryAction)
                     }
                     if (secondaryActionLabel != null && onSecondaryAction != null) {
-                        OutlinedButton(onClick = onSecondaryAction) {
-                            Text(secondaryActionLabel)
-                        }
+                        KudosButton(
+                            secondaryActionLabel,
+                            onClick = onSecondaryAction,
+                            variant = KudosButtonVariant.Secondary
+                        )
                     }
                 }
             }
