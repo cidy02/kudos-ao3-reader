@@ -188,5 +188,40 @@ package) and the `kokoro-v1` job (`assembleDebug testDebugUnitTest -Pkudos.kokor
     a `RuntimeException` from a Robolectric `Handler`. No wave 0 package touches the chapter form
     or its test, so it was rerun.
 
-The final result is in the report for this branch. The final run's numbers are added when it
-completes.
+- **Run 49620710056, attempt 2.** The default job stopped while resolving a Gradle plugin,
+  before any build or test ran. The pushes below cancelled the Kokoro job.
+- **Run 49626066099 on 168bc349: the fixes above plus this note.** Every job compiled.
+  - Attempt 1:
+    - Default job: 4,596 tests, 2 failed. Both are known flakes: `ReadingLogServiceTest` and
+      `SettingsSet1ParityTest`, a Compose timeout.
+    - Kokoro v1.0 job: 4,596 tests, 4 failed: `ReadingLogServiceTest`,
+      `CommentsViewModelDraftTest`, `OwnWorksScreenTest`, and
+      `Parity3hgControlsTest.compactQueueCardsShare…`. That last one is a Compose `waitUntil`
+      that passed in every other job.
+  - Attempt 2:
+    - Default job: Robolectric could not fetch its `android-all` jar from Maven, so the screen
+      tests failed in class setup.
+    - Kokoro v1.0 job: 4,596 tests, 1 failed (`ReadingLogServiceTest`).
+  - Attempt 3:
+    - Default job: 4,596 tests, 1 failed (`ReadingLogServiceTest`). Lint passed with 0 errors
+      (125 warnings, 16 hints).
+    - Kokoro v1.0 job: Maven Central answered 429 for a Robolectric jar before any test ran.
+
+Across these runs every test except one has passed in both variants. The exception is
+`ReadingLogServiceTest.readerViewModelRecordsLocatorActivityAndClampedListeningMode`. It is on
+the known-flaky list, but on this branch it failed in 5 of the 6 jobs that ran tests. It fails
+sometimes on an assertion and sometimes on its 5-second `withTimeout`. On the base branch and on
+the KOKORO, WORK-1 and HAPTICS branch runs it passed.
+
+No wave 0 package changes the code it drives:
+- `ReadingLogService`, `ReaderRepository`, `WorkRepository`, `AnnotationRepository` and the
+  database are unchanged since the base.
+- `ReaderViewModel` changes only in WORK-1's kudos session check, which the test does not call.
+- `SettingsRepository` changes only in KOKORO's voice migration, which the test does not call.
+- No new test leaves `Dispatchers.Main` set.
+
+The likeliest cause is timing. The test moves its clock while `ReaderViewModel`'s
+session-lifecycle queue may still be running, and the combined suite has 200 more tests in one
+JVM. It needs a device-free look by a person. One way to make it deterministic is to wait for
+the queue before each `advance`. It is not fixed here, because the cause could not be confirmed
+without running the suite.
