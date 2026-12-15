@@ -204,7 +204,8 @@ frontend, 29 tokens of af_heart gave 2.6 s of 24 kHz audio with a 0.45 peak. The
 6. **Speed is clamped to 0.5–2.0** (iOS `setRate`). An int32 speed input, if a future export has
    one, is rounded.
 7. **No frontend means Unavailable**, not a crash or eSpeak. Automatic then uses the device
-   voice, as with a broken pack.
+   voice, as with a broken pack. In a v1 build before KOKORO-G2P is joined, the Listening page
+   therefore says that the installed pack could not be opened.
 8. **Voice migration**:
    - Only in a v1 build, once, through the marker key `readerSpeechVoiceID.kokoroV1`.
    - Only an all-digit stored value is rewritten. An index becomes its speaker's v1.0 name, and the

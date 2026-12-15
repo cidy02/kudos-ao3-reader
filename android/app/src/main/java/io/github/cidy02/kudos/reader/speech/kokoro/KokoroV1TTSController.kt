@@ -75,7 +75,7 @@ class KokoroV1TTSController(
 
     // Kudos logs with android.util.Log; Timber comes in only as another library's dependency.
     @android.annotation.SuppressLint("LogNotTimber")
-    private fun initEngine() = synchronized(engineLock) {
+    private fun initEngine(): Unit = synchronized(engineLock) {
         if (synthesizer != null || disposed || failedToOpen) return
         if (!KokoroV1Pack.isInstalled(context)) {
             _status.value = SpeechStatus.UNAVAILABLE
