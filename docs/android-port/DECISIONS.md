@@ -2,6 +2,21 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-15: Android parity task, wave 0 decisions (Claude, under the owner's grant of 2026-12-13)
+
+Each package's own decisions, with how to reverse them, are in `docs/android/parity-reviews/<ID>.md` on its branch. These are the cross-package calls.
+
+- **Where packages branch from.** Every wave 0 package is cut from `claude/android-parity-merge`, because the integration branch does not yet hold the merged Android code. WRITE-3 is stacked on `claude/android-parity-notices` (it extends the rebuilt About and notices) and must land after it. Reverse: rebase onto the integration branch once the merge lands.
+- **Lint.** The base's 19 lint errors are fixed only on `claude/android-parity-haptics`. Every other wave 0 branch shows the same 19 errors until HAPTICS lands; none adds a new one.
+- **Duplicate base fix.** DATA-1, WORK-1, NET and HAPTICS each carry the same two-line `ManifestStagingTest` `.orEmpty()` fix as 5382dde4. Whichever lands second takes either side; the lines are identical.
+- **desugar_jdk_libs (GPL-2.0 with the Classpath Exception) is accepted.** The exception lets it be linked into a program under any licence, so it does not make Android copyleft-dependent in the sense of the permissive-only rule. Reverse: turn off core library desugaring and raise minSdk to where the needed java.time APIs exist natively.
+- **eSpeak NG is not decided here.** READ-15 found it statically linked in the sherpa-onnx AAR and inside the Kokoro voice pack (GPL-3.0+). The choice between removing on-device neural voices now and rebuilding them on a permissive frontend later is put to the owner; see `parity-reviews/READ-15.md` on `claude/android-parity-read-15`.
+- **AO3 link routing follows iOS, not the audit wording.** SHELL-5 keeps series, collection and search links in the in-app web view, as iOS `openAO3Link` does. Changing that is a both-platform decision for the owner.
+- **No Android VIEW intent filter for AO3 links yet.** Left as an owner question (SHELL-5 note).
+- **Backup spelling differences stay.** Android writes lowercase UUIDs and `33.0` for whole-number doubles; iOS writes uppercase and `33`. Both decoders read either, so DATA-9 records them and no package changes them. Reverse: an iOS-style number encoder and uppercase UUIDs on export, which changes every Android-written manifest.
+- **DATA-7 scope grows by two rules** that DATA-9's fixtures found unassigned: X-6 (a trusted, non-permanent tombstone inside the Recently Deleted window must not suppress the restored copy) and X-5 present-empty Replace for annotations. Reverse: give them their own package.
+- **MuPDF credit.** READ-1 removes MuPDF; when READ-1 and NOTICES both land, NOTICES' MuPDF entry and vendored line go and a PdfBox-Android entry (with its bundled CMap, AFM, Unicode and Liberation Sans licences) is added.
+
 ## 2026-12-14: Android parity task, consolidation (Claude, under the owner's grant of 2026-12-13)
 
 The owner asked for Android to reach full parity with iOS (iOS is the source of truth) and, on
