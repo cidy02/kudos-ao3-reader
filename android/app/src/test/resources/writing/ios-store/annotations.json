@@ -1,0 +1,31 @@
+{
+  "annotations" : [
+    {
+      "chapterID" : "1A2B3C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D",
+      "createdAt" : "2026-03-02T18:00:00.000Z",
+      "id" : "5E6F7081-92A3-4EBF-80D1-4C5D6E7F8091",
+      "kind" : "note",
+      "prefix" : "<p>The lamp turned once, ",
+      "quote" : "<em>slowly<\/em>",
+      "suffix" : ", over the black water.<\/p>",
+      "text" : "Too slow? Check pacing.",
+      "updatedAt" : "2026-03-02T18:00:00.000Z",
+      "updatedBy" : "0D9E8F7A-6B5C-4D3E-A2F1-0E9D8C7B6A59",
+      "utf16Offset" : 25
+    },
+    {
+      "chapterID" : "1A2B3C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D",
+      "createdAt" : "2026-03-02T18:01:00.000Z",
+      "id" : "6F708192-A3B4-4FC0-91E2-5D6E7F8091A2",
+      "kind" : "tk",
+      "prefix" : "once, <em>slowly<\/em>, over the ",
+      "quote" : "black water",
+      "resolvedAt" : "2026-03-02T18:40:00.500Z",
+      "suffix" : ".<\/p>",
+      "text" : "TK",
+      "updatedAt" : "2026-03-02T18:40:00.500Z",
+      "updatedBy" : "0D9E8F7A-6B5C-4D3E-A2F1-0E9D8C7B6A59",
+      "utf16Offset" : 51
+    }
+  ]
+}
