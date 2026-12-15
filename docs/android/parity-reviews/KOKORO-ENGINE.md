@@ -264,4 +264,24 @@ frontend, 29 tokens of af_heart gave 2.6 s of 24 kHz audio with a 0.45 peak. The
 
 ## CI
 
-Final run: _to be filled in after the push._
+The final Android run is **49445342039** on `79df3ff9`, the last code commit. It failed three
+times, each time only on the base's known problems:
+
+- **`lintDebug`** fails with the base's 19 errors, the first in `support/ShakeDetector.kt`. That
+  is fixed on another branch, and this branch adds no lint error.
+- **Unit tests** ran 4,218 tests with 9 skipped. Each attempt had 1–2 failures, in different
+  timing-sensitive Robolectric tests every time, and none in speech code:
+  - attempt 1: `SettingsA66ParityTest.appearanceShowsSixNamedAccentsAndWarnsBeforeCustomPicker`,
+    a DataStore `IOException` at `FileStorage.kt:114`;
+  - attempt 2: the same test again;
+  - attempt 3: `CommentsViewModelDraftTest.aPageChosenWhileChapterCommentsLoadIsNotOverwrittenByThem`
+    and `ReadingLogServiceTest.readerViewModelRecordsLocatorActivityAndClampedListeningMode`
+    (a timeout).
+
+All of these also fail on other parity branches' runs.
+
+The run before it, **49442425908** on `118603ef`, had the same code apart from an explicit
+`: Unit` on `KokoroV1TTSController.initEngine`. It passed every unit test (`testDebugUnitTest`
+green) and failed only on the base's `lintDebug`. The new Kokoro tests passed in every attempt.
+`assembleDebug` and `assembleRelease` succeeded in all runs. `sh android/Scripts/check-invariants.sh`
+passes locally.
