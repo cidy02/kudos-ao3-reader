@@ -7,6 +7,7 @@ import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import io.github.cidy02.kudos.app.AppScenePhase
 import io.github.cidy02.kudos.app.KudosAppContainer
 import io.github.cidy02.kudos.backup.TombstoneLocalMigration
 import io.github.cidy02.kudos.backup.TombstoneSigning
@@ -122,6 +123,11 @@ class KudosApplication : Application(), Configuration.Provider {
                 startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
                 if (startedActivityCount == 0) {
                     maybeRunFolderSync()
+                    // iOS PrivacyGate.handleScenePhase(.background): leaving Kudos re-hides every
+                    // revealed mature work. A recreate for a configuration change is not leaving.
+                    if (!activity.isChangingConfigurations) {
+                        container.privacyGate.handleScenePhase(AppScenePhase.Background)
+                    }
                 }
             }
 

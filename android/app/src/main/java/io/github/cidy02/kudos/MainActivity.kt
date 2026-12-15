@@ -1,18 +1,23 @@
 package io.github.cidy02.kudos
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import io.github.cidy02.kudos.app.DemoLibrary
 import io.github.cidy02.kudos.app.KudosApp
+import io.github.cidy02.kudos.app.MatureContentSnapshotCover
 import io.github.cidy02.kudos.network.ao3.DemoNetwork
 import io.github.cidy02.kudos.ui.subject.DebugRoutes
 import io.github.cidy02.kudos.ui.theme.KudosThemeMode
 import io.github.cidy02.kudos.app.toAppTheme
 import io.github.cidy02.kudos.works.ExternalFileImport
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 // FragmentActivity (not bare ComponentActivity) so Readium's Fragment-based EPUB
@@ -20,6 +25,9 @@ import java.util.Locale
 class MainActivity : FragmentActivity() {
     private val debugRoute = mutableStateOf<String?>(null)
     private val debugRouteRequest = mutableStateOf(0)
+
+    // iOS MatureContentSnapshotCover: no recents thumbnail while a mature work is revealed.
+    private val snapshotCover = MatureContentSnapshotCover(::setRecentsThumbnailCovered)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before super, and before the startup metadata refresh can leave the device.
@@ -45,6 +53,9 @@ class MainActivity : FragmentActivity() {
         DemoNetwork.applyCachedPagesExtra(intent)
         publishDebugRoute(intent)
         val container = (application as KudosApplication).container
+        lifecycleScope.launch {
+            container.privacyGate.state.collect { snapshotCover.onRevealsChanged(it.hasActiveReveals) }
+        }
 
         var sessionTheme: KudosThemeMode? = null
         var skipOnboarding = false
@@ -104,6 +115,28 @@ class MainActivity : FragmentActivity() {
                 debugRoute = debugRoute.value,
                 debugRouteRequest = debugRouteRequest.value
             )
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        snapshotCover.onStarted()
+    }
+
+    override fun onStop() {
+        // First: super.onStop() reports the background that clears the reveals
+        // (KudosApplication), and the cover must stay up through that.
+        snapshotCover.onStopped()
+        super.onStop()
+    }
+
+    private fun setRecentsThumbnailCovered(covered: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!covered)
+        } else if (covered) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 
