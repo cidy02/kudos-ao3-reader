@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
 import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
+import io.github.cidy02.kudos.reader.speech.KokoroPronunciationStore
 import io.github.cidy02.kudos.reader.speech.SpeechStatus
 import io.github.cidy02.kudos.reader.speech.TTSService
 import io.github.cidy02.kudos.reader.speech.TTSVoice
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 
 /**
  * Kokoro v1.0 on ONNX Runtime, the engine iOS 27 runs through FluidAudio
@@ -31,24 +34,32 @@ import kotlinx.coroutines.launch
  * stop rules, and the same status flow, so the reader and Automatic see no difference.
  *
  * What differs is synthesis: [KokoroV1Synthesizer] (phonemes from [KokoroPhonemizer], `[0, ids…, 0]`,
- * the voice's style row by token count) on [KokoroInference]. With no frontend yet
- * ([KokoroV1Frontend] returns null until KOKORO-G2P lands) the engine is unavailable.
+ * the voice's style row by token count) on [KokoroInference]. The frontend is KOKORO-G2P's English
+ * phonemizer over the pack's Misaki lexicon ([KokoroV1Frontend]); a pack without it, or whose
+ * lexicon will not load, makes the engine unavailable.
+ *
+ * Pronunciation corrections (READ-8) are read from [KokoroPronunciationStore] before each reading
+ * and handed to the frontend ([KokoroPhonemizer.useCorrections]): global, the reader's fandom and
+ * the reader's work, as Android's sherpa engine passes them (iOS speaks global only; see
+ * docs/android/parity-reviews/KOKORO-JOIN.md).
  */
 class KokoroV1TTSController(
     private val context: Context,
     private val frontend: (File, KokoroV1Pack.Manifest) -> KokoroPhonemizer? = KokoroV1Frontend::create,
     private val inferenceFactory: (File) -> KokoroInference = { OrtKokoroInference(it) }
 ) : TTSService {
+    private val pronunciations = KokoroPronunciationStore(context.filesDir)
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val engineLock = Any()
     @Volatile private var synthesizer: KokoroV1Synthesizer? = null
+    @Volatile private var phonemizer: KokoroPhonemizer? = null
     @Volatile private var packDirectory: File? = null
     /** The voice whose table is loaded; one at a time (each is 522 KB). */
     private var loadedVoice: Pair<String, KokoroVoiceStyle>? = null
     @Volatile private var disposed = false
     /** The pack is here but would not open: not tried again for every stretch (A49 F4). */
     @Volatile private var failedToOpen = false
-    /** Kept for the frontend: KOKORO-G2P applies corrections through its custom lexicon (READ-8). */
+    /** The reader's fandom and work, whose corrections are spoken with the global ones (READ-8). */
     @Volatile var pronunciationScope: Pair<String?, String?> = null to null
         private set
 
@@ -87,7 +98,7 @@ class KokoroV1TTSController(
             val manifest = KokoroV1Pack.Manifest.parse(File(dir, KokoroV1Pack.MANIFEST).readText())
             val phonemizer = frontend(dir, manifest)
             if (phonemizer == null) {
-                Log.w(TAG, "No Kokoro v1.0 frontend in this build")
+                Log.w(TAG, "The Kokoro v1.0 pack has no English lexicon")
                 failedToOpen = true
                 _status.value = SpeechStatus.UNAVAILABLE
                 return
@@ -95,6 +106,7 @@ class KokoroV1TTSController(
             val vocab = KokoroVocab.parse(File(dir, manifest.vocab).readText())
             inference = inferenceFactory(File(dir, manifest.model))
             synthesizer = KokoroV1Synthesizer(vocab, phonemizer, inference)
+            this.phonemizer = phonemizer
             packDirectory = dir
             _availableVoices.value = KokoroV1Voices.installed(manifest.voices)
             _status.value = SpeechStatus.STOPPED
@@ -132,9 +144,22 @@ class KokoroV1TTSController(
         stop()
         previous?.join() // Never run two syntheses together.
         if (disposed || synthesizer == null) return
+        val frontend = phonemizer ?: return
+        // iOS reads its corrections once per playback (`resolved()` then `setEnglishCustomLexicon`).
+        withContext(Dispatchers.IO) { frontend.useCorrections(corrections()) }
 
         _status.value = SpeechStatus.PLAYING
         synthesisJob = scope.launch {
+            // The Misaki lexicon loads in the background on first open; wait for it here, off
+            // the main thread and cancellable, rather than inside the engine lock.
+            try {
+                runInterruptible { frontend.awaitReady() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                frontendFailed(e)
+                return@launch
+            }
             val chunks = TextChunker.chunk(text)
             val sampleRate = KokoroInference.SAMPLE_RATE
             val track = AudioTrack.Builder()
@@ -177,6 +202,10 @@ class KokoroV1TTSController(
                         }
                     } catch (e: Exception) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
+                        if (e is KokoroV1FrontendException) {
+                            frontendFailed(e)
+                            break
+                        }
                         Log.e(TAG, "Error synthesizing chunk: ${e.javaClass.simpleName}")
                     }
                 }
@@ -192,6 +221,23 @@ class KokoroV1TTSController(
             }
         }
         synthesisJob?.join()
+    }
+
+    /** The corrections for the reader's scope; an unreadable file reads as none. */
+    private fun corrections(): KokoroCustomLexicon.Resolved {
+        val (fandom, workID) = pronunciationScope
+        return KokoroCustomLexicon.resolve(pronunciations, fandom, workID)
+    }
+
+    /**
+     * The pack's lexicon will not load: unavailable, as a pack that will not open (A49 F4), so
+     * Automatic reads the rest with the device's voice instead of skipping silently.
+     */
+    @android.annotation.SuppressLint("LogNotTimber")
+    private fun frontendFailed(e: Exception) {
+        Log.e(TAG, "Kokoro v1.0 frontend unavailable: ${(e.cause ?: e).javaClass.simpleName}")
+        failedToOpen = true
+        _status.value = SpeechStatus.UNAVAILABLE
     }
 
     override fun pause() {

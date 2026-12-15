@@ -18,7 +18,8 @@ class MiniBartG2PTest {
     }
 
     @Test fun anythingThatIsNotArpabetIsNotSpoken() {
-        assertNull(misaki("HH AX0 L OW1"))
+        // KOKORO-G2P's table also takes the non-CMUdict AX; an unknown phone is refused.
+        assertNull(misaki("HH XX0 L OW1"))
         assertNull(misaki("h ə l"))
         assertNull(ArpabetToMisaki.convert(emptyList()))
         assertNull(ArpabetToMisaki.convert(listOf(" ")))

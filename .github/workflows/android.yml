@@ -65,3 +65,22 @@ jobs:
             android/app/build/test-results/
           if-no-files-found: ignore
           retention-days: 14
+
+      # The Kokoro v1.0 engine (ONNX Runtime, no eSpeak NG) is a build-time variant until it
+      # replaces sherpa-onnx (docs/android/parity-reviews/KOKORO-ENGINE.md, KOKORO-JOIN.md).
+      # Build and unit-test it too, so the variant cannot rot. It runs even when the default
+      # build failed, and after that build's reports were uploaded, because it rewrites them.
+      - name: ./gradlew assembleDebug testDebugUnitTest (Kokoro v1.0 variant)
+        if: ${{ !cancelled() }}
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest -Pkudos.kokoroV1=true --continue --console=plain
+
+      - name: Upload Kokoro v1.0 variant test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports-kokoro-v1
+          path: |
+            android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14

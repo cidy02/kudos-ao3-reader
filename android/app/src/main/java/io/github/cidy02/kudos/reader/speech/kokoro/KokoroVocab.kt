@@ -19,6 +19,12 @@ import kotlinx.serialization.json.jsonObject
 class KokoroVocab(private val ids: Map<Int, Long>) {
     val size: Int get() = ids.size
 
+    /**
+     * Every symbol the model can encode, one code point each: the English frontend's lexicon
+     * filter and its kept punctuation (iOS `LexiconAssetCache.ensureLoaded(allowedTokens:)`).
+     */
+    val symbols: Set<String> get() = ids.keys.mapTo(HashSet(ids.size * 2)) { String(Character.toChars(it)) }
+
     /** Token ids for [phonemes], symbols outside the vocabulary dropped. No BOS/EOS. */
     fun tokenize(phonemes: String): LongArray {
         val out = LongArray(phonemes.length)

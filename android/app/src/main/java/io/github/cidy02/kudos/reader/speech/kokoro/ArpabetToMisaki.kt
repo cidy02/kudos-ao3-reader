@@ -35,6 +35,12 @@ object ArpabetToMisaki {
         return out.toString().ifEmpty { null }
     }
 
+    /**
+     * The same, one phone per element: [MiniBartG2P]'s tokenizer output. (KOKORO-ENGINE had its own
+     * `ArpabetToMisaki` taking a list; KOKORO-JOIN kept this one and added this overload.)
+     */
+    fun convert(phones: List<String>): String? = convert(phones.joinToString(" "))
+
     /** One phone, upper- or lower-case, with an optional stress digit. */
     fun phone(phone: String): String? {
         val upper = phone.uppercase()
