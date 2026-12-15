@@ -7,98 +7,88 @@ import java.io.File
 /**
  * PDF → EPUB.
  *
- * **Preferred path: MuPDF structured text.** MuPDF returns ordered blocks with
- * reliable bounding boxes, which is the data a converter actually needs. The
- * platform text APIs on both platforms are *text* APIs, not *layout* ones —
- * iOS's docs/PDF_ENGINE_MUPDF.md records five defects that came out of
- * reconstructing paragraphs from PDFKit, the worst being prose silently
- * relocated into the wrong paragraph, which is the worst failure mode a
- * preservation app can have.
+ * Text comes from [PdfTextExtractor] (PdfBox-Android, Apache-2.0), which replaced
+ * the MuPDF shim (AGPL-3.0) in READ-1. It hands over paragraphs per page in reading
+ * order, built from line geometry rather than from the text API's run order — the
+ * lesson of iOS's docs/PDF_ENGINE_MUPDF.md, whose worst defect was prose silently
+ * relocated into the wrong paragraph.
  *
- * Without MuPDF, refuse the import. PDF literals may be document metadata rather
- * than text streams, so guessing at them can silently import the wrong content.
- * OCR for scans is not yet available on Android.
+ * A PDF with no text layer is refused honestly: OCR for scans is not yet available
+ * on Android (READ-2).
  *
- * Either way, [AuthorNoteDetector] marks author's notes the same way as
- * plain-text import (iOS's PDF path uses the same detector via
- * `HTMLWorkSanitizer.paragraphs`).
+ * [AuthorNoteDetector] marks author's notes the same way as plain-text import
+ * (iOS's PDF path uses the same detector via `HTMLWorkSanitizer.paragraphs`).
+ *
+ * [scratchDir] is where PdfBox may spill a large document's buffers.
  */
-class PDFWorkConverter(private val cacheDir: File? = null) {
+class PDFWorkConverter(private val scratchDir: File? = null) {
 
-    // MuPDF's structured-text walk is blocking native work — real PDFs run to
-    // the hundreds of pages, and every caller reaches this through a suspend
-    // function, so dispatching here once covers all of them rather than
-    // relying on each call site to remember Dispatchers.IO itself.
-    suspend fun convert(title: String, bytes: ByteArray): ByteArray? = withContext(Dispatchers.IO) {
-        val pages = muPdfPages(bytes) ?: return@withContext null
-        val body = body(title, pages)
-        if (body.isBlank()) null else EpubBuilder.buildEpub(title, body)
+    /** Why a PDF didn't convert; `WorkImporter` turns each into iOS's message. */
+    enum class Failure { UNREADABLE, PASSWORD_PROTECTED, NO_TEXT }
+
+    sealed interface Outcome {
+        /** [metadataLines] are the first page's raw display lines (see [metadataLines]). */
+        class Converted(val epub: ByteArray, val metadataLines: List<String>) : Outcome
+        data class Failed(val failure: Failure) : Outcome
     }
 
-    /** MuPDF's paragraphs in reading order, or null when MuPDF can't read the file. */
-    private fun muPdfPages(bytes: ByteArray): List<List<String>>? {
-        if (!KudosMuPDF.isAvailable) return null
-        val temp = writeTemp(bytes) ?: return null
-        return try {
-            KudosMuPDF.paragraphsPerPage(temp.absolutePath)
-        } finally {
-            temp.delete()
+    // PdfBox's parse and text walk are blocking — real PDFs run to the hundreds of
+    // pages, and every caller reaches this through a suspend function, so dispatching
+    // here once covers all of them.
+    suspend fun convertDocument(title: String, bytes: ByteArray): Outcome = withContext(Dispatchers.IO) {
+        when (val read = PdfTextExtractor.read(bytes, scratchDir)) {
+            is PdfTextExtractor.Result.Failed -> Outcome.Failed(
+                when (read.failure) {
+                    PdfTextExtractor.Failure.PASSWORD_PROTECTED -> Failure.PASSWORD_PROTECTED
+                    PdfTextExtractor.Failure.UNREADABLE -> Failure.UNREADABLE
+                }
+            )
+            is PdfTextExtractor.Result.Text -> {
+                val body = body(title, read.paragraphsPerPage)
+                if (body.isBlank()) {
+                    Outcome.Failed(Failure.NO_TEXT)
+                } else {
+                    Outcome.Converted(
+                        EpubBuilder.buildEpub(title, body),
+                        read.linesPerPage.firstOrNull().orEmpty()
+                    )
+                }
+            }
         }
     }
 
-    /** iOS withoutRunningHeadersAndFooters / withoutEchoedTitle / line reflow. */
+    /** The EPUB, or null when the PDF can't be read or has no text. */
+    suspend fun convert(title: String, bytes: ByteArray): ByteArray? =
+        (convertDocument(title, bytes) as? Outcome.Converted)?.epub
+
+    /**
+     * iOS `withoutRunningHeadersAndFooters` / `withoutEchoedTitle` / line reflow.
+     *
+     * [pages] holds each page's paragraphs, each keeping its display-line seams as
+     * `\n`: a word hyphenated across a seam is rejoined, then the lines are reflowed
+     * into one.
+     */
     internal fun body(title: String, pages: List<List<String>>): String {
         val normalized = pages.map { page -> page.map { block ->
             block.replace(Regex("([\\p{L}])-\\s*\\n\\s*(?=[\\p{L}])"), "$1")
                 .replace(Regex("[ \\t]*\\n[ \\t]*"), " ").trim()
         }.filter { it.isNotEmpty() } }
-        val edgeCounts = normalized.flatMap { page -> listOfNotNull(page.firstOrNull(), page.lastOrNull()).distinct() }
-            .groupingBy { it }.eachCount()
-        val repeated = edgeCounts.filterValues { it >= maxOf(3, pages.size / 3) }.keys
-        val pageNumber = Regex("^[\\-–—\\s]*[0-9]{1,4}[.\\-–—\\s]*$")
-        val paragraphs = normalized.flatMap { page -> page.filter { text ->
-            pages.size < 4 || (text !in repeated && !pageNumber.matches(text))
-        } }.toMutableList()
+        val paragraphs = PDFParagraphRepair.withoutRunningHeadersAndFooters(normalized)
+            .flatten()
+            .toMutableList()
         if (paragraphs.firstOrNull() == title) paragraphs.removeAt(0)
         return paragraphsWithAuthorNotes(paragraphs)
     }
 
     /**
-     * The document's text as *lines*, for the calibre/FanFicFare label block.
+     * The first page's text as *lines*, for the calibre/FanFicFare label block.
      *
-     * Deliberately not paragraphs: assembling a block joins its lines, which
+     * Deliberately not paragraphs: assembling a paragraph joins its lines, which
      * merges `Label: value` rows into one blob and makes the parser read
      * `Storylink:` as part of `Story:`'s value.
      */
     suspend fun metadataLines(bytes: ByteArray): List<String> = withContext(Dispatchers.IO) {
-        if (!KudosMuPDF.isAvailable) return@withContext emptyList()
-        val temp = writeTemp(bytes) ?: return@withContext emptyList()
-        try {
-            KudosMuPDF.linesPerPage(temp.absolutePath)?.firstOrNull().orEmpty()
-        } finally {
-            temp.delete()
-        }
+        (PdfTextExtractor.read(bytes, scratchDir) as? PdfTextExtractor.Result.Text)
+            ?.linesPerPage?.firstOrNull().orEmpty()
     }
-
-    /**
-     * MuPDF opens a path, not a buffer, so the bytes land in the cache dir
-     * briefly. Explicit directory, not the bare 2-arg overload: Android doesn't
-     * reliably populate `java.io.tmpdir`, so that version can throw — every
-     * other temp-file write in this codebase (`WorkFileStore`, `FontFileStore`,
-     * `FandomCatalogCache`) passes its directory explicitly for the same reason.
-     */
-    private fun writeTemp(bytes: ByteArray): File? {
-        val dir = cacheDir ?: return null
-        return runCatching {
-            val file = File.createTempFile("kudos-import-", ".pdf", dir)
-            try {
-                file.writeBytes(bytes)
-                file
-            } catch (e: Exception) {
-                file.delete()
-                throw e
-            }
-        }.getOrNull()
-    }
-
 }

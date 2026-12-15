@@ -110,6 +110,13 @@ android {
         textReport = true
         textOutput = File("stdout")
     }
+
+    packaging {
+        // READ-1 removed MuPDF (AGPL-3.0). A checkout that once ran the old
+        // build-mupdf.sh still has the library in src/main/jniLibs, which would be
+        // packaged unused; never ship it.
+        jniLibs.excludes += "**/libkudosmupdf.so"
+    }
 }
 
 kotlin {
@@ -151,6 +158,14 @@ dependencies {
     // dependency-free (zero transitive deps) writer+reader-only "core" jar —
     // deliberately not zxing-android-embedded or any camera/scanning artifact.
     implementation(libs.zxing.core)
+    // PDF import's text engine (READ-1; replaced AGPL MuPDF). Apache-2.0, checked in the
+    // artifact's POM. Bouncy Castle is left out: PdfBox needs it only for certificate-
+    // encrypted PDFs (PublicKeySecurityHandler), which import then refuses as unreadable;
+    // password-encrypted ones use the platform's own crypto. It would add megabytes of
+    // dex to an unminified APK for that one case.
+    implementation(libs.pdfbox.android) {
+        exclude(group = "org.bouncycastle")
+    }
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.readium.shared)
