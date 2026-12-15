@@ -199,4 +199,12 @@ voices (`bf_*`, `bm_*`); so does Android.
 
 ## CI
 
-(filled in after the run)
+Android workflow run 49442113215 on `13f78967` (two attempts). Both attempts: 4,337 tests
+(the base's 4,174 plus this package's 163), none of this package's tests failed, and no compiler
+warning in the new files. The job still ends red for reasons that are not this package's:
+
+- `lintDebug`: the same 19 errors as the base (first in `support/ShakeDetector.kt`).
+- Robolectric/Compose timeouts that change from attempt to attempt: attempt 1
+  `OwnWorksScreenTest` and `ReadingLogServiceTest`; attempt 2 `CoverArtBackupTest`,
+  `ActionParityFormsTest` and `LibraryHistoryScreenTest` (each passed in the other attempt). The
+  base's last Android run failed the same way (`SettingsA66ParityTest`).
