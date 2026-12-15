@@ -128,8 +128,15 @@ internal const val V1_VOICE_PACK_DISCLOSURE = "The first install downloads the v
     "GitHub Releases. Kudos sends none of your book text, audio or library, but GitHub sees your IP " +
     "address and basic connection details."
 
-private val packDisclosure: String
+/** The footer, the confirmation and its button for the pack this build downloads (tests read these too). */
+internal val packDisclosure: String
     get() = if (KokoroEngineSwitch.v1Enabled) V1_VOICE_PACK_DISCLOSURE else VOICE_PACK_DISCLOSURE
+internal val packConfirmTitle: String
+    get() = if (KokoroEngineSwitch.v1Enabled) V1_VOICE_PACK_CONFIRM_TITLE else VOICE_PACK_CONFIRM_TITLE
+internal val packConfirmMessage: String
+    get() = if (KokoroEngineSwitch.v1Enabled) V1_VOICE_PACK_CONFIRM_MESSAGE else VOICE_PACK_CONFIRM_MESSAGE
+internal val packSizeLabel: String
+    get() = if (KokoroEngineSwitch.v1Enabled) KokoroV1Pack.SIZE_LABEL else VOICE_PACK_SIZE_LABEL
 
 /**
  * iOS `coreMLDownloadSection`: "Kokoro Neural Engine", with Download (confirmed first), progress and
@@ -194,11 +201,11 @@ internal fun ListeningVoicePackSection(voicePack: VoicePackUi, packFailedToOpen:
             containerColor = tokens.theme.cardSurface,
             titleContentColor = tokens.primaryInk,
             textContentColor = tokens.secondaryInk,
-            title = { Text(if (KokoroEngineSwitch.v1Enabled) V1_VOICE_PACK_CONFIRM_TITLE else VOICE_PACK_CONFIRM_TITLE) },
-            text = { Text(if (KokoroEngineSwitch.v1Enabled) V1_VOICE_PACK_CONFIRM_MESSAGE else VOICE_PACK_CONFIRM_MESSAGE) },
+            title = { Text(packConfirmTitle) },
+            text = { Text(packConfirmMessage) },
             confirmButton = {
                 TextButton(onClick = { confirming = false; voicePack.onDownload() }) {
-                    Text("Download ${if (KokoroEngineSwitch.v1Enabled) KokoroV1Pack.SIZE_LABEL else VOICE_PACK_SIZE_LABEL}", color = tokens.scopePalette.controlInk)
+                    Text("Download $packSizeLabel", color = tokens.scopePalette.controlInk)
                 }
             },
             dismissButton = {

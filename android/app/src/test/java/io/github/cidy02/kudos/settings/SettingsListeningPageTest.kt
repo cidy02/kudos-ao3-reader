@@ -239,15 +239,15 @@ class SettingsListeningPageTest {
             )
         }
 
-        compose.onNodeWithText(VOICE_PACK_DISCLOSURE).assertExists()
+        compose.onNodeWithText(packDisclosure).assertExists()
         compose.onNodeWithText("Download Kokoro (Neural Engine)").performScrollTo().performClick()
-        compose.onNodeWithText(VOICE_PACK_CONFIRM_TITLE).assertExists()
-        compose.onNodeWithText(VOICE_PACK_CONFIRM_MESSAGE).assertExists()
+        compose.onNodeWithText(packConfirmTitle).assertExists()
+        compose.onNodeWithText(packConfirmMessage).assertExists()
         compose.onNodeWithText("Cancel").performClick()
         assertEquals(0, downloads)
 
         compose.onNodeWithText("Download Kokoro (Neural Engine)").performScrollTo().performClick()
-        compose.onNodeWithText("Download $VOICE_PACK_SIZE_LABEL").performClick()
+        compose.onNodeWithText("Download $packSizeLabel").performClick()
         assertEquals(1, downloads)
 
         compose.runOnIdle { packState = VoicePackState.Downloading(0.42f) }
@@ -266,7 +266,7 @@ class SettingsListeningPageTest {
         compose.runOnIdle { packState = VoicePackState.Failed("Network lost.") }
         compose.onNodeWithText("Network lost.").assertExists()
         compose.onNodeWithText("Retry Download").performScrollTo().performClick()
-        compose.onNodeWithText("Download $VOICE_PACK_SIZE_LABEL").performClick()
+        compose.onNodeWithText("Download $packSizeLabel").performClick()
         assertEquals(2, downloads)
 
         compose.runOnIdle { packState = VoicePackState.Downloaded }
