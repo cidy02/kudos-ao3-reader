@@ -1263,7 +1263,7 @@ fun AuthorProfileScreen(
                                                 fontSize = 15.sp, modifier = Modifier.padding(14.dp))
                                         } else {
                                             io.github.cidy02.kudos.ui.components.AO3RichText(
-                                                a.bioHtml, onOpenAo3 = onOpenWeb, modifier = Modifier.padding(14.dp))
+                                                a.bioHtml, modifier = Modifier.padding(14.dp))
                                         }
                                     }
                                 }

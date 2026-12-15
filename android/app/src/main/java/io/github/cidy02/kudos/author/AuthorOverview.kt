@@ -238,7 +238,7 @@ internal fun AuthorOverviewHeader(
                 Text("User ID  ${"%,d".format(it)}", color = tokens.secondaryInk, fontSize = 12.sp)
             }
             if (about.bioHtml.isNotBlank()) {
-                io.github.cidy02.kudos.ui.components.AO3RichText(about.bioHtml, onOpenAo3 = onOpenWeb)
+                io.github.cidy02.kudos.ui.components.AO3RichText(about.bioHtml)
             }
         } else if (aboutLoad is AuthorSectionLoad.Failed) {
             ErrorStateCard("Couldn't load About", aboutLoad.message, primaryActionLabel = "Retry", onPrimaryAction = onRetryAbout)

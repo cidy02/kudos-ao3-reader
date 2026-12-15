@@ -1,7 +1,5 @@
 package io.github.cidy02.kudos.account
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,7 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +37,9 @@ import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
  */
 @Composable
 fun AboutScreen(onReportBug: () -> Unit) {
-    val context = LocalContext.current
+    // Every link goes through the app's link router (iOS `router.open`): http(s) only, AO3 pages in
+    // the app's web view, the rest in the browser.
+    val linkOpener = io.github.cidy02.kudos.app.LocalAO3LinkOpener.current
     val tokens = LocalKudosTokens.current
 
     SettingsPage(title = "About") {
@@ -127,7 +126,7 @@ fun AboutScreen(onReportBug: () -> Unit) {
                 SubjectRowSeparator()
                 SettingsActionRow(
                     label = "View on GitHub",
-                    onClick = { openUrl(context, REPOSITORY) },
+                    onClick = { linkOpener.open(REPOSITORY) },
                     icon = Icons.Outlined.Code
                 )
             }
@@ -151,7 +150,7 @@ fun AboutScreen(onReportBug: () -> Unit) {
 
 @Composable
 private fun CreditRow(name: String, license: String, detail: String, url: String) {
-    val context = LocalContext.current
+    val linkOpener = io.github.cidy02.kudos.app.LocalAO3LinkOpener.current
     val tokens = LocalKudosTokens.current
     Column(
         Modifier
@@ -176,7 +175,7 @@ private fun CreditRow(name: String, license: String, detail: String, url: String
         Text(detail, color = tokens.secondaryInk, fontSize = 12.sp, lineHeight = 16.sp)
         Text(
             text = url.removePrefix("https://"),
-            modifier = Modifier.clickable { openUrl(context, url) },
+            modifier = Modifier.clickable { linkOpener.open(url) },
             color = tokens.accentInk,
             fontSize = 12.sp
         )
@@ -184,12 +183,6 @@ private fun CreditRow(name: String, license: String, detail: String, url: String
 }
 
 private const val REPOSITORY = "https://github.com/cidy02/kudos-ao3-reader"
-
-private fun openUrl(context: android.content.Context, url: String) {
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    }
-}
 
 internal fun aboutBranchSuffix(branch: String): String =
     branch.trim().takeIf { it.isNotEmpty() && it != "main" }?.let { " · $it" }.orEmpty()

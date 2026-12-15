@@ -1,6 +1,5 @@
 package io.github.cidy02.kudos.app
 
-import io.github.cidy02.kudos.reader.ReaderLinkDestination
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -107,10 +106,33 @@ fun AppNavHost(
         }
     }
 
-    fun openExternalWeb(url: String) {
-        val (root, destination) = Routes.externalWebJump(url)
-        leaveAccount(root, destination)
+    // The app-wide link router (iOS `AppRouter.open` / `openAO3Link`). Every tapped link goes
+    // through [AO3LinkRouter]: refused unless http(s), AO3 pages in the app, others in the
+    // phone's browser. Rebuilt each composition so it sees the current Writing-tab state.
+    val linkContext = androidx.compose.ui.platform.LocalContext.current
+    val dispatchLink by androidx.compose.runtime.rememberUpdatedState<(AO3LinkAction) -> Unit>({ action ->
+        when (val step = AO3LinkRouter.navigation(action, onAccountSheet = accountRoutesOnly,
+            isDemo = io.github.cidy02.kudos.network.ao3.DemoNetwork.isActive)) {
+            is AO3LinkRouter.Navigation.Push -> navController.navigate(step.route)
+            is AO3LinkRouter.Navigation.LeaveAccount -> leaveAccount(step.rootRoute, step.route)
+            is AO3LinkRouter.Navigation.External -> runCatching {
+                linkContext.startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(step.url))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            AO3LinkRouter.Navigation.None -> Unit
+        }
+    })
+    val linkOpener = remember {
+        object : AO3LinkOpener {
+            override fun open(url: String) = dispatchLink(AO3LinkRouter.open(url))
+            override fun openAO3Link(url: String) = dispatchLink(AO3LinkRouter.openAO3Link(url))
+        }
     }
+
+    /** iOS `router.open`: AO3 pages in the app's web view (via Browse from Account), others outside. */
+    fun openExternalWeb(url: String) = linkOpener.open(url)
 
     fun openLibraryFilter(prepare: () -> Unit) {
         prepare()
@@ -163,7 +185,7 @@ fun AppNavHost(
         openComments = { navController.navigate(Routes.comments(it)) }
     ) {
     SharedTransitionLayout {
-        CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+        CompositionLocalProvider(LocalSharedTransitionScope provides this, LocalAO3LinkOpener provides linkOpener) {
             NavHost(
                 navController = navController,
                 startDestination = startDestination,
@@ -417,7 +439,7 @@ fun AppNavHost(
                     navController.navigate(Routes.browseWorks(fandomName))
                 },
                 onOpenWebFallback = { url ->
-                    navController.navigate(Routes.webFallback(url))
+                    linkOpener.open(url)
                 }
             )
         }
@@ -448,7 +470,7 @@ fun AppNavHost(
                         navController.navigate(Routes.browseWorks(family.parsedTitle, family.includedFilterNames))
                     },
                     onOpenWebFallback = { url ->
-                        navController.navigate(Routes.webFallback(url))
+                        linkOpener.open(url)
                     }
                 )
             }
@@ -858,7 +880,7 @@ fun AppNavHost(
                 writes = container.writeRepository,
                 onClose = { navController.popBackStack() },
                 onDeleted = { navController.popBackStack(Routes.AO3Collections, inclusive = false) },
-                onOpenWeb = { navController.navigate(Routes.webFallback(it)) },
+                onOpenWeb = { linkOpener.open(it) },
                 onChanged = { navController.collectionsChanged() }
             )
         }
@@ -894,7 +916,7 @@ fun AppNavHost(
                         navigateToWorkDetail(WorkDetailSource.RemoteSummary(work))
                     },
                     onOpenWebFallback = { url ->
-                        navController.navigate(Routes.webFallback(url))
+                        linkOpener.open(url)
                     }
                 )
             }
@@ -910,7 +932,6 @@ fun AppNavHost(
         ) { entry ->
             val slug = Routes.routeArg(entry, "collectionSlug")
             val challengeKind = Routes.challengeKindFromRoute(Routes.routeArg(entry, "kind"))
-            val context = androidx.compose.ui.platform.LocalContext.current
             var editingSettings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
             var settingsOpening by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
             val settingsGeneration by container.authRepository.generation.collectAsState()
@@ -921,7 +942,7 @@ fun AppNavHost(
                 slug = slug, title = Routes.routeArg(entry, "collectionTitle") ?: slug,
                 viewerIsOwner = entry.arguments?.getBoolean("owner") == true,
                 repository = container.collectionDetailRepository, writes = container.writeRepository,
-                onOpenWeb = { navController.navigate(Routes.webFallback(it)) },
+                onOpenWeb = { linkOpener.open(it) },
                 onOpenTagSet = { id, title -> navController.navigate(Routes.ao3TagSet(id, title, isModerator = true)) },
                 onOpenCollection = { navController.navigate(Routes.ao3CollectionForm(slug)) },
                 onBack = { editingSettings = false }, openingKey = settingsOpening, kind = challengeKind,
@@ -933,7 +954,7 @@ fun AppNavHost(
                 repository = container.collectionDetailRepository,
                 challengeKind = challengeKind,
                 onOpenEditSettings = { count -> settingsSignUpTotal = count; settingsOpening += 1; editingSettings = true },
-                onOpenWeb = { navController.navigate(Routes.webFallback(it)) },
+                onOpenWeb = { linkOpener.open(it) },
                 onOpenTagSet = { id, title -> navController.navigate(Routes.ao3TagSet(id, title, isModerator = true)) },
                 onOpenAssignments = { listSlug, listTitle, closed -> navController.navigate(Routes.ao3ChallengeAssignments(listSlug, listTitle,
                     viewerIsOwner = entry.arguments?.getBoolean("owner") == true,
@@ -944,12 +965,9 @@ fun AppNavHost(
                 onOpenPrompts = { slug, title ->
                     navController.navigate(Routes.ao3PromptMeme(slug, title, entry.arguments?.getBoolean("owner") == true, challengeKind))
                 },
-                onOpenExternal = { url ->
-                    // The fixture-only demo must never launch an OS browser that can contact AO3.
-                    if (io.github.cidy02.kudos.network.ao3.DemoNetwork.isActive) navController.navigate(Routes.webFallback(url))
-                    else runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse(url))) }
-                }
+                // iOS `router.open`: AO3 pages in the app's web view; the router never launches the
+                // phone's browser in the fixture-only demo.
+                onOpenExternal = { url -> linkOpener.open(url) }
             )
         }
         sharedComposable(
@@ -970,7 +988,7 @@ fun AppNavHost(
                 viewerIsMaintainer = entry.arguments?.getBoolean("maintainer") == true,
                 knownClosed = entry.arguments?.getString("closed")?.toBooleanStrictOrNull(),
                 repository = container.collectionDetailRepository, writes = container.writeRepository,
-                onOpenWeb = { navController.navigate(Routes.webFallback(it)) },
+                onOpenWeb = { linkOpener.open(it) },
                 kind = Routes.challengeKindFromRoute(Routes.routeArg(entry, "kind")))
         }
         sharedComposable(
@@ -1029,7 +1047,7 @@ fun AppNavHost(
                 viewerIsOwner = entry.arguments?.getBoolean("owner") == true,
                 repository = container.collectionDetailRepository, writes = container.writeRepository,
                 onOpenSignUp = { navController.navigate(Routes.ao3ChallengeSignUp(slug, Routes.routeArg(entry, "collectionTitle").orEmpty())) },
-                onOpenWeb = { navController.navigate(Routes.webFallback(it)) },
+                onOpenWeb = { linkOpener.open(it) },
                 kind = Routes.challengeKindFromRoute(Routes.routeArg(entry, "kind"))
             )
         }
@@ -1047,7 +1065,7 @@ fun AppNavHost(
                 isModerator = entry.arguments?.getBoolean("moderator") == true,
                 repository = container.collectionDetailRepository,
                 writes = container.writeRepository,
-                onOpenWeb = { navController.navigate(Routes.webFallback(it)) }
+                onOpenWeb = { linkOpener.open(it) }
             )
         }
         sharedComposable(
@@ -1153,7 +1171,7 @@ fun AppNavHost(
                         onOpenWork = { navigateToWorkDetail(WorkDetailSource.RemoteSummary(it)) },
                         onOpenSeries = { navController.navigate(Routes.seriesWorks(it)) },
                         onOpenSeriesSummary = { navController.navigate(Routes.seriesWorks(it)) },
-                        onOpenWeb = { navController.navigate(Routes.webFallback(it)) },
+                        onOpenWeb = { linkOpener.open(it) },
                         countsCache = container.accountListCountsCache
                     )
                 } else AccountWorksListScreen(
@@ -1182,7 +1200,7 @@ fun AppNavHost(
                 workRepository = container.workRepository,
                 settingsRepository = container.settingsRepository,
                 privacyGate = container.privacyGate,
-                onOpenUrl = { url -> navController.navigate(Routes.webFallback(url)) },
+                onOpenUrl = { url -> linkOpener.open(url) },
                 onOpenSeries = { url -> navController.navigate(Routes.seriesWorks(url)) },
                 sessionGeneration = container.authRepository.generation,
                 fandomCatalogCache = container.fandomCatalogCache,
@@ -1306,16 +1324,7 @@ fun AppNavHost(
                     },
                     settingsRepository = container.settingsRepository,
                     customFontRepository = container.customFontRepository,
-                    onOpenAo3Link = { destination ->
-                        when (destination) {
-                            is ReaderLinkDestination.WorkDetail ->
-                                navigateToWorkDetail(WorkDetailSource.Ao3WorkId(destination.workId))
-                            is ReaderLinkDestination.TagSearch -> navController.navigate(Routes.tagWorks(destination.tag))
-                            is ReaderLinkDestination.Author -> navController.navigate(Routes.authorProfile(destination.username))
-                            is ReaderLinkDestination.AO3Page -> navController.navigate(Routes.webFallback(destination.url))
-                            else -> Unit
-                        }
-                    }
+                    onOpenLink = linkOpener::openAO3Link
                 )
             }
         }
@@ -1350,7 +1359,7 @@ fun AppNavHost(
                 currentUsername = commentsAuthState.usernameOrNull,
                 sessionGeneration = commentsSession,
                 onLogin = { navController.navigate(Routes.AccountLogin) },
-                onOpenWeb = { url -> navController.navigate(Routes.webFallback(url)) },
+                onOpenWeb = { url -> linkOpener.open(url) },
                 onOpenAuthor = { username ->
                     navController.navigate(Routes.authorProfile(username))
                 },
@@ -1483,7 +1492,7 @@ fun AppNavHost(
                     },
                     onOpenSeriesSummary = { navController.navigate(Routes.seriesWorks(it)) },
                     onOpenWeb = { url ->
-                        navController.navigate(Routes.webFallback(url))
+                        linkOpener.open(url)
                     },
                     countsCache = container.accountListCountsCache
                 )
@@ -1511,7 +1520,7 @@ fun AppNavHost(
                     writes = container.writeRepository,
                     workImporter = container.workImporter,
                     readingQueueRepository = container.readingQueueRepository,
-                    onOpenAo3 = { url -> navController.navigate(Routes.webFallback(url)) },
+                    onOpenAo3 = { url -> linkOpener.open(url) },
                     onOpenWork = { work ->
                         navigateToWorkDetail(WorkDetailSource.RemoteSummary(work))
                     }
