@@ -8,6 +8,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
 import io.github.cidy02.kudos.reader.settings.ReaderTTSEngineKind
+import io.github.cidy02.kudos.reader.speech.kokoro.KokoroEngineSwitch
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
@@ -31,9 +32,9 @@ import kotlinx.coroutines.flow.stateIn
  */
 class AutomaticTTSService(
     context: Context,
-    private val kokoro: TTSService = KokoroTTSController(context.applicationContext),
+    private val kokoro: TTSService = KokoroEngineSwitch.newEngine(context.applicationContext),
     private val device: TTSService = SystemTTSService(context),
-    private val packInstalled: () -> Boolean = { TTSDownloadWorker.isModelDownloaded(context.applicationContext) }
+    private val packInstalled: () -> Boolean = { KokoroEngineSwitch.isPackInstalled(context.applicationContext) }
 ) : TTSService {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     /**

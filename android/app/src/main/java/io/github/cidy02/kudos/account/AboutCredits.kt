@@ -140,7 +140,7 @@ internal object AboutBoardCopy {
         ),
         OpenSourceCredit(
             "ONNX Runtime", "MIT",
-            "Runs the voice model for sherpa-onnx.",
+            "Runs the voice model, inside sherpa-onnx or, in the Kokoro v1.0 build, on its own.",
             "https://github.com/microsoft/onnxruntime"
         ),
         OpenSourceCredit(
@@ -152,6 +152,21 @@ internal object AboutBoardCopy {
             "Kokoro TTS voices", "Apache-2.0",
             "The natural voices, downloaded when you ask for them.",
             "https://huggingface.co/hexgrad/Kokoro-82M"
+        ),
+        OpenSourceCredit(
+            "kokoro-onnx", "MIT",
+            "The Kokoro v1.0 voice model export, downloaded when you ask for the v1.0 voices.",
+            "https://github.com/thewh1teagle/kokoro-onnx"
+        ),
+        OpenSourceCredit(
+            "Misaki", "Apache-2.0",
+            "The pronunciation dictionaries for the Kokoro v1.0 voices, downloaded with them.",
+            "https://github.com/hexgrad/misaki"
+        ),
+        OpenSourceCredit(
+            "FluidAudio", "Apache-2.0",
+            "The Kokoro v1.0 voices' English pronunciation rules are ported from it.",
+            "https://github.com/FluidInference/FluidAudio"
         ),
         OpenSourceCredit(
             "PdfBox-Android", "Apache-2.0",

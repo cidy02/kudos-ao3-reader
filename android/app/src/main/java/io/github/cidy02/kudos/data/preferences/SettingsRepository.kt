@@ -27,6 +27,7 @@ import io.github.cidy02.kudos.core.model.SyncSettings
 import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
 import io.github.cidy02.kudos.reader.ReaderLockedOrientation
 import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
+import io.github.cidy02.kudos.reader.speech.kokoro.KokoroV1Voices
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -183,6 +184,26 @@ class SettingsRepository(
         dataStore.edit { prefs ->
             if (id.isNullOrBlank()) prefs.remove(Keys.SpeechVoiceIdentifier)
             else prefs[Keys.SpeechVoiceIdentifier] = id
+        }
+    }
+
+    /**
+     * KOKORO-ENGINE, once, in a build that reads with Kokoro v1.0: the sherpa engine stored the
+     * chosen voice as its speaker index ("0"–"10"), v1.0 names its voices. An index becomes its
+     * v1.0 voice ([KokoroV1Voices.migrate]: the blended "0" becomes af_heart); an index v1.0 cannot
+     * place is cleared, so the default voice reads. A name is left alone. Device-local only: the
+     * key is outside KudosSettings and the backup (docs/DATA_AND_PERSISTENCE_INVARIANTS.md).
+     */
+    suspend fun migrateSpeechVoiceToKokoroV1() {
+        dataStore.edit { prefs ->
+            if (prefs[Keys.SpeechVoiceKokoroV1] == true) return@edit
+            val stored = prefs[Keys.SpeechVoiceIdentifier]
+            if (stored != null && stored.isNotEmpty() && stored.all { it in '0'..'9' }) {
+                val migrated = KokoroV1Voices.migrate(stored)
+                if (migrated == null) prefs.remove(Keys.SpeechVoiceIdentifier)
+                else prefs[Keys.SpeechVoiceIdentifier] = migrated
+            }
+            prefs[Keys.SpeechVoiceKokoroV1] = true
         }
     }
 
@@ -780,6 +801,8 @@ class SettingsRepository(
         val RecentWritingTags = stringPreferencesKey("writing.recentTags.v1")
         val SpeechRate = floatPreferencesKey("readerSpeechRate")
         val SpeechVoiceIdentifier = stringPreferencesKey("readerSpeechVoiceID")
+        /** KOKORO-ENGINE: the stored voice is a Kokoro v1.0 name, not a sherpa index. */
+        val SpeechVoiceKokoroV1 = booleanPreferencesKey("readerSpeechVoiceID.kokoroV1")
         val SpeechReadAuthorNotes = booleanPreferencesKey("readerSpeechReadAuthorNotes")
         val SpeechPitch = floatPreferencesKey("readerSpeechPitch")
         val SpeechEngine = stringPreferencesKey("readerSpeechEngine")

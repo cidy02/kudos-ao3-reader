@@ -101,7 +101,7 @@ class ReaderSpeechSettingsSheetTest {
         compose.onNodeWithContentDescription("Keep screen awake").assertExists()
         compose.onNodeWithText("Audition Voice").performScrollTo().assertExists()
         compose.onNodeWithText("Voice Pack Downloaded").performScrollTo().assertExists()
-        compose.onNodeWithText(io.github.cidy02.kudos.settings.VOICE_PACK_DISCLOSURE).performScrollTo().assertExists()
+        compose.onNodeWithText(io.github.cidy02.kudos.settings.packDisclosure).performScrollTo().assertExists()
         compose.onNodeWithText("Read author's notes").performScrollTo().assertExists()
         compose.onNodeWithText("Reset Read Aloud").performScrollTo().assertExists()
         compose.onNodeWithText("Voice").performScrollTo().performClick()

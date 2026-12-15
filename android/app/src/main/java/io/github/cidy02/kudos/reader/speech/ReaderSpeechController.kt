@@ -13,6 +13,7 @@ import io.github.cidy02.kudos.reader.ReaderPlaybackClock
 import io.github.cidy02.kudos.reader.ReaderSpeechSource
 import io.github.cidy02.kudos.reader.ReaderTimeEstimate
 import io.github.cidy02.kudos.reader.settings.ReaderPreferences
+import io.github.cidy02.kudos.reader.speech.kokoro.KokoroEngineSwitch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +52,7 @@ class ReaderSpeechController(
     private val scope = CoroutineScope(Dispatchers.Main + Job())
 
     private fun resolveStatus(ttsStatus: SpeechStatus): SpeechStatus =
-        if (ttsStatus == SpeechStatus.UNAVAILABLE && !TTSDownloadWorker.isModelDownloaded(appContext)) {
+        if (ttsStatus == SpeechStatus.UNAVAILABLE && !KokoroEngineSwitch.isPackInstalled(appContext)) {
             SpeechStatus.MODEL_NOT_DOWNLOADED
         } else {
             ttsStatus
@@ -125,7 +126,7 @@ class ReaderSpeechController(
         
         scope.launch {
             WorkManager.getInstance(appContext)
-                .getWorkInfosForUniqueWorkFlow(TTSDownloadWorker.WORK_NAME)
+                .getWorkInfosForUniqueWorkFlow(KokoroEngineSwitch.downloadWorkName)
                 .collectLatest { infos ->
                     val info = infos.firstOrNull()
                     if (info != null && info.state == WorkInfo.State.RUNNING) {
@@ -141,7 +142,7 @@ class ReaderSpeechController(
                             info.outputData.getString(TTSDownloadWorker.KEY_ERROR) ?: "Could not download the voice pack." else null
                         // Only a player waiting for the pack is ready now; a reading under way
                         // goes on (A49 F3: it was marked stopped while the device spoke).
-                        if (TTSDownloadWorker.isModelDownloaded(appContext) &&
+                        if (KokoroEngineSwitch.isPackInstalled(appContext) &&
                             _status.value == SpeechStatus.MODEL_NOT_DOWNLOADED) {
                             _status.value = SpeechStatus.STOPPED
                         }
@@ -155,11 +156,11 @@ class ReaderSpeechController(
     fun enqueueDownload() {
         _downloadFailure.value = null
         _downloadProgress.value = 0f
-        TTSDownloadWorker.enqueue(appContext)
+        KokoroEngineSwitch.enqueueDownload(appContext)
     }
 
     fun cancelDownload() {
-        TTSDownloadWorker.cancel(appContext)
+        KokoroEngineSwitch.cancelDownload(appContext)
     }
 
     fun configure(preferences: ReaderPreferences, title: String = workTitle) {

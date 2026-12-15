@@ -48,6 +48,14 @@ val gitBranch: String = if (!providers.gradleProperty("kudos.branchBuild").isPre
     if (result.result.get().exitValue == 0) result.standardOutput.asText.get().trim() else ""
 } catch (_: Exception) { "" }
 
+// KOKORO-ENGINE: Kokoro v1.0 on ONNX Runtime instead of sherpa-onnx, off unless built with
+// -Pkudos.kokoroV1=true (KokoroEngineSwitch). Only one of the two native runtimes can be packaged:
+// both ship lib/<abi>/libonnxruntime.so, and each JNI library binds to its own copy by versioned
+// symbol. So the default build packages sherpa-onnx and compiles against ONNX Runtime's API only;
+// a v1 build packages ONNX Runtime and compiles against sherpa-onnx's classes only (the jar
+// Scripts/fetch-sherpa-onnx.sh extracts), and never loads them.
+val kokoroV1: Boolean = providers.gradleProperty("kudos.kokoroV1").orNull == "true"
+
 android {
     namespace = "io.github.cidy02.kudos"
     compileSdk = 37
@@ -62,6 +70,7 @@ android {
         // Escaped for a Java string literal inside generated BuildConfig.
         buildConfigField("String", "GIT_COMMIT_SHA", "\"${gitCommitSha.replace("\"", "\\\"")}\"")
         buildConfigField("String", "GIT_BRANCH", "\"${gitBranch.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("boolean", "KOKORO_V1", kokoroV1.toString())
     }
 
     signingConfigs {
@@ -175,7 +184,13 @@ dependencies {
     implementation(libs.readium.shared)
     implementation(libs.readium.streamer)
     implementation(libs.readium.navigator)
-    implementation(files("libs/sherpa-onnx-1.13.6.aar"))
+    if (kokoroV1) {
+        implementation(libs.onnxruntime.android)
+        compileOnly(files("libs/sherpa-onnx-1.13.6-classes.jar"))
+    } else {
+        implementation(files("libs/sherpa-onnx-1.13.6.aar"))
+        compileOnly(libs.onnxruntime.android)
+    }
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     ksp(libs.androidx.room.compiler)

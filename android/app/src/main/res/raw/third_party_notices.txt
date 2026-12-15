@@ -430,6 +430,9 @@ Each numbered entry is also a row in About › Open-Source Components.
    https://github.com/k2-fsa/sherpa-onnx
    Vendored: android/app/libs/sherpa-onnx-1.13.6.aar
    (fetched by android/Scripts/fetch-sherpa-onnx.sh, SHA-256 checked)
+   Vendored: android/app/libs/sherpa-onnx-1.13.6-classes.jar
+   (the AAR's Java classes, extracted by the same script; the Kokoro v1.0
+   build compiles against them and does not package them)
    License: Apache-2.0
 
    Its native library (libsherpa-onnx-jni.so) also compiles in OpenFst,
@@ -447,7 +450,10 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 21. ONNX Runtime
    https://github.com/microsoft/onnxruntime
-   Inside the sherpa-onnx AAR as libonnxruntime.so.
+   Maven: com.microsoft.onnxruntime:onnxruntime-android:1.32.0
+   The default build carries it inside the sherpa-onnx AAR as
+   libonnxruntime.so; the Kokoro v1.0 build carries onnxruntime-android
+   1.32.0 instead (its POM's <licenses> says MIT).
    License: MIT
 
    Copyright (c) Microsoft Corporation
@@ -493,7 +499,11 @@ Each numbered entry is also a row in About › Open-Source Components.
 23. Kokoro TTS voices
    https://huggingface.co/hexgrad/Kokoro-82M
    Downloaded on request, not in the APK: sherpa-onnx's kokoro-int8-en-v0_19
-   pack (model, voices and tokens, with espeak-ng-data).
+   pack (model, voices and tokens, with espeak-ng-data). The Kokoro v1.0 build
+   downloads the Kokoro-82M v1.0 weights instead: kokoro-onnx's int8 export
+   with 28 English voices, in the pack kokoro-v1_0-onnx-en from this
+   repository's GitHub Releases, which carries hexgrad/kokoro's LICENSE (at
+   commit dfb907a0).
    License: Apache-2.0
 
    Copyright hexgrad (Kokoro-82M)
@@ -503,7 +513,67 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-24. PdfBox-Android
+24. kokoro-onnx
+   https://github.com/thewh1teagle/kokoro-onnx
+   Downloaded on request, not in the APK, by the Kokoro v1.0 build: the
+   Kokoro v1.0 ONNX export (kokoro-v1.0.int8.onnx, release model-files-v1.0)
+   and its phoneme vocabulary (config.json at commit 3596b267).
+   License: MIT
+
+   Copyright (c) 2025 github.com/thewh1teagle
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to deal
+   in the Software without restriction, including without limitation the rights
+   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+   copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+   THE SOFTWARE.
+
+   The same text is in the voice pack's licenses/ folder.
+
+------------------------------------------------------------------------------
+
+25. Misaki
+   https://github.com/hexgrad/misaki
+   Downloaded on request, not in the APK, by the Kokoro v1.0 build: the
+   American English lexicons us_gold.json and us_silver.json (commit
+   fba12365). The Kokoro v1.0 English frontend's rules (stemmers, "the" and
+   "to" sandhi) are ported from Misaki through FluidAudio.
+   License: Apache-2.0
+
+   Copyright hexgrad
+
+   Licensed under the Apache License, Version 2.0; the full text is reproduced
+   in Appendix A at the end of this file.
+
+------------------------------------------------------------------------------
+
+26. FluidAudio
+   https://github.com/FluidInference/FluidAudio
+   Kudos for Android's Kokoro v1.0 English frontend (reader/speech/kokoro) is
+   ported from FluidAudio 0.15.6's KokoroAneEnglishPhonemizer,
+   EnglishInitialisms and EnglishTextNormalizer, with Kudos's own patches.
+   License: Apache-2.0
+
+   Copyright Fluid Inference contributors
+
+   Licensed under the Apache License, Version 2.0; the full text is reproduced
+   in Appendix A at the end of this file.
+
+------------------------------------------------------------------------------
+
+27. PdfBox-Android
    https://github.com/TomRoush/PdfBox-Android
    Maven: com.tom-roush:pdfbox-android:2.0.27.0
    Reads the text of imported PDFs. An Android port of Apache PDFBox; its
@@ -615,7 +685,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-25. Desugared Java library
+28. Desugared Java library
    https://github.com/google/desugar_jdk_libs
    Maven: com.android.tools:desugar_jdk_libs:2.1.5
    (Java library code from OpenJDK, compiled into the app so newer Java APIs
@@ -659,7 +729,7 @@ Each numbered entry is also a row in About › Open-Source Components.
 
 ------------------------------------------------------------------------------
 
-26. Rich Text editor: ProseMirror, parse5 and entities
+29. Rich Text editor: ProseMirror, parse5 and entities
    https://prosemirror.net
    Vendored: kudos-ao3-reader/Resources/EditorCore (packaged as assets/editor/)
    The Rich Text editor page is editor-core's bundle (editor.js), the same

@@ -17,8 +17,18 @@ OUT="$ROOT/app/libs/sherpa-onnx-${VERSION}.aar"
 
 mkdir -p "$ROOT/app/libs"
 
+CLASSES="$ROOT/app/libs/sherpa-onnx-${VERSION}-classes.jar"
+
+# KOKORO-ENGINE: a -Pkudos.kokoroV1=true build compiles against sherpa-onnx's Java classes only
+# (its native libraries clash with onnxruntime-android's), so the AAR's classes.jar is kept beside it.
+extract_classes() {
+  unzip -p "$OUT" classes.jar > "$CLASSES.tmp"
+  mv "$CLASSES.tmp" "$CLASSES"
+}
+
 if [ -f "$OUT" ] && echo "$SHA256  $OUT" | shasum -a 256 -c - >/dev/null 2>&1; then
   echo "sherpa-onnx-${VERSION}.aar already present and verified."
+  [ -f "$CLASSES" ] || extract_classes
   exit 0
 fi
 
@@ -32,4 +42,5 @@ if ! echo "$SHA256  $OUT.tmp" | shasum -a 256 -c - >/dev/null 2>&1; then
 fi
 
 mv "$OUT.tmp" "$OUT"
+extract_classes
 echo "Verified and installed $OUT ($(du -h "$OUT" | cut -f1))"

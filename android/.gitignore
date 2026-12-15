@@ -13,3 +13,4 @@ keystore.properties
 # Scripts/fetch-sherpa-onnx.sh from the project's GitHub releases rather than
 # committed (same reasoning as MuPDF's build artifacts on the iOS side).
 app/libs/*.aar
+app/libs/*-classes.jar
