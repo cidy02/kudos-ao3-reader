@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>New Session | Example Archive</title>
+</head>
+<body class="logged-out">
+  <div id="outer" class="wrapper">
+    <div id="inner" class="wrapper">
+      <div id="main" class="sessions-new system session region" role="main">
+        <div class="flash"></div>
+        <div id="signin">
+          <h3 class="heading">Sorry!</h3>
+          <p>
+            This work is only available to registered users of the Archive.
+            If you already have an Archive of Our Own account, log in now.
+          </p>
+
+          <div id="loginform">
+            <form class="new_user" id="new_user" action="/users/login?return_to=%2Fworks%2F900000003" accept-charset="UTF-8" method="post">
+              <input type="hidden" name="authenticity_token" value="fixture-not-a-real-token" />
+              <dl>
+                <dt><label for="user_login">Username or email:</label></dt>
+                <dd><input type="text" name="user[login]" id="user_login" /></dd>
+                <dt><label for="user_password">Password:</label></dt>
+                <dd><input type="password" name="user[password]" id="user_password" /></dd>
+                <dt><label for="user_remember_me">Remember me</label></dt>
+                <dd>
+                  <input name="user[remember_me]" type="hidden" value="0" />
+                  <input type="checkbox" value="1" name="user[remember_me]" id="user_remember_me" />
+                </dd>
+                <dt class="landmark">Submit</dt>
+                <dd class="submit actions">
+                  <input type="submit" name="commit" value="Log in" class="submit" />
+                </dd>
+              </dl>
+            </form>
+          </div>
+
+          <p>
+            Forgot your password or username? <a href="/users/password/new">Reset your password</a>.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

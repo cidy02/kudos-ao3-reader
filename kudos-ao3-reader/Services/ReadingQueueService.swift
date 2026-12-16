@@ -16,10 +16,12 @@ enum ReadingQueueService {
         var skipped = 0
         var failed = 0
         var unavailable = 0
+        /// Still on AO3 (its page loads) but AO3 served no EPUB. T-684.
+        var downloadUnavailable = 0
         var cancelled = 0
 
         var completed: Int {
-            preserved + alreadyPreserved + skipped + failed + unavailable + cancelled
+            preserved + alreadyPreserved + skipped + failed + unavailable + downloadUnavailable + cancelled
         }
 
         /// The count fragments ("N <verb>", "M already preserved", …) shared by
@@ -33,6 +35,7 @@ enum ReadingQueueService {
             if preserved > 0 { parts.append("\(preserved) \(verb)") }
             if alreadyPreserved > 0 { parts.append("\(alreadyPreserved) already preserved") }
             if unavailable > 0 { parts.append("\(unavailable) unavailable") }
+            if downloadUnavailable > 0 { parts.append("\(downloadUnavailable) not downloadable from AO3") }
             if failed > 0 { parts.append("\(failed) failed") }
             if skipped > 0 { parts.append("\(skipped) skipped") }
             return parts
@@ -824,15 +827,44 @@ enum ReadingQueueService {
         return saved
     }
 
+    /// How a `preserve` call ended. Callers that only need the work's stored state
+    /// can ignore it; it exists so a run can say *why* a work wasn't preserved.
+    enum PreservationOutcome: Equatable {
+        case preserved
+        /// Not in a queue, so there was nothing to preserve.
+        case notQueued
+        case failed
+        /// AO3 served no EPUB, but the work page loads: the work is still there
+        /// (AO3 has had downloads switched off since 2026-12-04). T-684.
+        case downloadUnavailable
+        /// AO3 answered 404 for the work page itself.
+        case noLongerOnAO3
+    }
+
+    /// Work Detail's line when a retried preservation didn't produce a file. Names no
+    /// work, so it is safe beside a concealed one.
+    static func preservationFailureMessage(for outcome: PreservationOutcome) -> String {
+        switch outcome {
+        case .downloadUnavailable:
+            "AO3 didn't provide a download for this work. It's still on AO3."
+        case .noLongerOnAO3:
+            "This work is no longer on AO3."
+        case .preserved, .notQueued, .failed:
+            "The EPUB couldn't be preserved right now."
+        }
+    }
+
+    @discardableResult
     static func preserve(
         _ work: SavedWork,
         in context: ModelContext,
         downloadEPUB: ((Int) async throws -> URL)? = nil,
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
         allowsWork: (SavedWork) -> Bool = { _ in true }
-    ) async throws {
+    ) async throws -> PreservationOutcome {
         guard allowsWork(work) else { throw CancellationError() }
         normalize(work)
-        guard work.isQueuedForLater else { return }
+        guard work.isQueuedForLater else { return .notQueued }
 
         work.lastPreservationAttemptAt = Date()
         let existingFile = FileManager.default.fileExists(atPath: work.fileURL.path)
@@ -841,14 +873,14 @@ enum ReadingQueueService {
             work.preservedAt = Date()
             try context.save()
             await syncMetadata(for: work, in: context)
-            return
+            return .preserved
         }
 
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else {
             work.epubPreservationStatus = .failed
             work.metadataSyncStatus = .incomplete
             try context.save()
-            return
+            return .failed
         }
 
         work.ao3WorkID = id
@@ -872,10 +904,11 @@ enum ReadingQueueService {
             work.lastAvailabilityCheck = Date()
             await AO3EPUBChapterWordCounter.populate(for: work, force: true)
             try context.save()
-            guard work.modelContext != nil, allowsWork(work) else { return }
+            guard work.modelContext != nil, allowsWork(work) else { return .preserved }
             await WorkTags.backfillFromEPUB(for: work, in: context)
-            guard work.modelContext != nil, allowsWork(work) else { return }
+            guard work.modelContext != nil, allowsWork(work) else { return .preserved }
             await syncMetadata(for: work, in: context)
+            return .preserved
         } catch is CancellationError {
             guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
             work.epubPreservationStatus = work.hasEPUB
@@ -883,10 +916,31 @@ enum ReadingQueueService {
             try context.save()
             throw CancellationError()
         } catch AO3Error.notFound {
-            work.ao3Unavailable = true
+            // T-684: since 2026-12-04 AO3 answers every EPUB download with a redirect
+            // to /404, so a 404 here no longer means the work is gone. Only the work
+            // page can say that; until it does, nothing is recorded about availability.
+            let verdict: WorkAvailability.Verdict = if WorkAvailability.wasRecentlyConfirmedPresent(work) {
+                .present
+            } else {
+                await WorkAvailability.confirm(work, in: context, fetchMetadata: fetchMetadata)
+            }
+            guard work.modelContext != nil, !work.isPendingDeletion else { throw CancellationError() }
             work.epubPreservationStatus = .failed
-            work.metadataSyncStatus = .failed
-            try context.save()
+            switch verdict {
+            case .deleted:
+                work.metadataSyncStatus = .failed
+                try context.save()
+                return .noLongerOnAO3
+            case .present:
+                Log.library.notice(
+                    "AO3 served no EPUB for \(work.id.uuidString, privacy: .public), whose page loads; keeping it available"
+                )
+                try context.save()
+                return .downloadUnavailable
+            case .inconclusive, .unchecked:
+                try context.save()
+                return .failed
+            }
         } catch {
             let message = error.localizedDescription
             Log.library.error(
@@ -894,6 +948,7 @@ enum ReadingQueueService {
             )
             work.epubPreservationStatus = .failed
             try context.save()
+            return .failed
         }
     }
 
@@ -964,6 +1019,8 @@ enum ReadingQueueService {
         origin: ReadingQueueMembershipOrigin? = nil,
         in context: ModelContext,
         preserveWork: SeriesWorkPreserver? = nil,
+        downloadEPUB: ((Int) async throws -> URL)? = nil,
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil,
         pauseNanos: UInt64 = preservationRequestPauseNanos,
         progress: ((SeriesPreservationResult) -> Void)? = nil
     ) async -> SeriesPreservationResult {
@@ -991,10 +1048,27 @@ enum ReadingQueueService {
                 if existing.isPendingDeletion {
                     PreservedWorkService.restore(existing, in: context)
                 }
+                // T-684: a flag may have been set by a download 404 alone (AO3 switched
+                // downloads off on 2026-12-04), so it is re-checked rather than trusted:
+                // one counted work-page fetch, paced like any other request in the run.
+                // A page that loads clears the flag (`WorkAvailability.record(.present…)`)
+                // and the work is processed as normal; a 404 or no answer keeps the skip.
                 if existing.ao3Unavailable {
-                    result.unavailable += 1
-                    progress?(result)
-                    continue
+                    let verdict = await WorkAvailability.confirm(existing, in: context, fetchMetadata: fetchMetadata)
+                    if verdict != .present {
+                        result.unavailable += 1
+                        progress?(result)
+                        guard result.completed < result.total else { continue }
+                        if await pauseBetweenRequests(pauseNanos) { continue }
+                        result.cancelled += max(0, result.total - result.completed)
+                        progress?(result)
+                        break
+                    }
+                    guard await pauseBetweenRequests(pauseNanos) else {
+                        result.cancelled += max(0, result.total - result.completed)
+                        progress?(result)
+                        break
+                    }
                 }
                 if existing.epubPreservationStatus == .preserved,
                    targetQueues.allSatisfy({ queue in
@@ -1016,20 +1090,28 @@ enum ReadingQueueService {
 
             do {
                 try Task.checkCancellation()
-                let saved: SavedWork = if let preserveWork {
-                    try await preserveWork(summary, targetQueues, context)
+                let saved: SavedWork
+                var outcome: PreservationOutcome?
+                if let preserveWork {
+                    saved = try await preserveWork(summary, targetQueues, context)
                 } else {
-                    try await addAndPreserveSummary(
+                    let preserved = try await addAndPreserveSummary(
                         summary,
                         to: targetQueues,
                         state: state,
                         origin: origin,
                         importSource: .series,
-                        in: context
+                        in: context,
+                        downloadEPUB: downloadEPUB,
+                        fetchMetadata: fetchMetadata
                     )
+                    saved = preserved.0
+                    outcome = preserved.1
                 }
                 if saved.ao3Unavailable {
                     result.unavailable += 1
+                } else if outcome == .downloadUnavailable {
+                    result.downloadUnavailable += 1
                 } else if saved.epubPreservationStatus == .preserved {
                     result.preserved += 1
                 } else {
@@ -1047,11 +1129,7 @@ enum ReadingQueueService {
             progress?(result)
 
             guard result.completed < result.total else { continue }
-            do {
-                if pauseNanos > 0 {
-                    try await Task.sleep(nanoseconds: pauseNanos)
-                }
-            } catch {
+            guard await pauseBetweenRequests(pauseNanos) else {
                 result.cancelled += max(0, result.total - result.completed)
                 progress?(result)
                 break
@@ -1061,15 +1139,28 @@ enum ReadingQueueService {
         return result
     }
 
-    @discardableResult
+    /// The series run's gap between AO3 requests. False when the run was cancelled
+    /// during the wait.
+    private static func pauseBetweenRequests(_ pauseNanos: UInt64) async -> Bool {
+        guard pauseNanos > 0 else { return true }
+        do {
+            try await Task.sleep(nanoseconds: pauseNanos)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private static func addAndPreserveSummary(
         _ summary: AO3WorkSummary,
         to queues: [ReadingQueue],
         state: ReadingQueueMembershipState = .new,
         origin: ReadingQueueMembershipOrigin? = nil,
         importSource: WorkImportSource? = nil,
-        in context: ModelContext
-    ) async throws -> SavedWork {
+        in context: ModelContext,
+        downloadEPUB: ((Int) async throws -> URL)? = nil,
+        fetchMetadata: WorkAvailability.MetadataFetch? = nil
+    ) async throws -> (SavedWork, PreservationOutcome) {
         let saved: SavedWork
         let createdNewWork: Bool
         if let existing = existingWork(for: summary, in: context) {
@@ -1104,8 +1195,8 @@ enum ReadingQueueService {
             _ = add(saved, to: queue, state: state, origin: origin, in: context)
         }
         try context.save()
-        try await preserve(saved, in: context)
-        return saved
+        let outcome = try await preserve(saved, in: context, downloadEPUB: downloadEPUB, fetchMetadata: fetchMetadata)
+        return (saved, outcome)
     }
 
     static func removeFromQueue(_ work: SavedWork, from queue: ReadingQueue, in context: ModelContext) {

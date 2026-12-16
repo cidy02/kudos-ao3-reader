@@ -1464,8 +1464,9 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
         guard !isWorkConcealed else { return }
         Task {
             queueNotice = nil
+            let outcome: ReadingQueueService.PreservationOutcome
             do {
-                try await ReadingQueueService.preserve(work, in: context)
+                outcome = try await ReadingQueueService.preserve(work, in: context)
             } catch is CancellationError {
                 queueNotice = "Preservation was cancelled."
                 return
@@ -1476,7 +1477,7 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
             if work.epubPreservationStatus == .preserved {
                 queueNotice = "The queued EPUB is available offline."
             } else {
-                loadError = "The EPUB couldn't be preserved right now."
+                loadError = ReadingQueueService.preservationFailureMessage(for: outcome)
             }
         }
     }
