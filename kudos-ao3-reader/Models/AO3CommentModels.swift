@@ -349,6 +349,12 @@ nonisolated struct AO3CommentsPage: Equatable, Sendable {
     /// comments. Standalone `/comments/<id>` pages omit this byline.
     var workAuthors: [String] = []
     var workAuthorIdentities: [AO3AuthorIdentity] = []
+    /// The work's title, fandoms, rating and chapter count, read from the work meta
+    /// block when the fetched page carries one (work and chapter comment pages render
+    /// the work header above the comments). Lets the comments screen skip a second
+    /// fetch of the same work just for these fields. Nil on standalone
+    /// `/comments/<id>` pages, which carry no work header.
+    var workContext: AO3CommentsWorkContext?
     /// When this page was fetched (drives the cache TTL + offline staleness label).
     var fetchedAt = Date()
 }

@@ -472,9 +472,9 @@ final class CommentsModel {
             }
 
             absorbWorkAuthors(from: presentedPage)
-            // Standalone and chapter comment pages can supply creator identities,
-            // but not rating/fandom/chapter totals. This explicit Inbox navigation
-            // resolves any missing summary fields with at most one work request.
+            // A chapter comments page carries the work header, so its summary fields
+            // are already absorbed above. A standalone thread page carries none; only
+            // then does this explicit Inbox navigation spend one work request on them.
             if workContext.needsSummaryEnrichment {
                 await enrichWorkContextIfNeeded(auth: auth, expected: expected)
                 guard isCurrent(expected, auth) else { return }
@@ -563,6 +563,12 @@ final class CommentsModel {
     }
 
     private func absorbWorkAuthors(from page: AO3CommentsPage) {
+        if let context = page.workContext {
+            // The fetched page carried the work header: take every summary field
+            // from it, so the enrichment below finds nothing missing and makes no
+            // second request for the same work.
+            workContext = workContext.merging(context)
+        }
         guard !page.workAuthors.isEmpty else { return }
         workContext = workContext.merging(AO3CommentsWorkContext(
             title: "",

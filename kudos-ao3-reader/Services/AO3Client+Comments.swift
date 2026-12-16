@@ -109,6 +109,7 @@ extension AO3Client {
         var result = AO3CommentsPage(currentPage: page, totalPages: page)
         result.workAuthorIdentities = try parseCommentsWorkAuthors(doc)
         result.workAuthors = result.workAuthorIdentities.map(\.displayName)
+        result.workContext = parseCommentsWorkContext(html)
 
         guard let placeholder = try doc.select("#comments_placeholder").first() else {
             throw AO3Error.parse
@@ -130,6 +131,20 @@ extension AO3Client {
 
         result.totalComments = try? parseTotalComments(doc)
         return result
+    }
+
+    /// One fetch, all of it: a work or chapter page fetched for its comments also
+    /// carries the work meta block, so its rating, fandoms and chapter count come
+    /// from the same response instead of a second request for the work page. Only
+    /// read when the block is present; a page without it (a standalone thread, a
+    /// changed layout) returns nil and the caller's existing fallback applies.
+    static func parseCommentsWorkContext(_ html: String) -> AO3CommentsWorkContext? {
+        guard html.contains("work meta group"),
+              let metadata = try? parseWorkMetadata(from: html)
+        else { return nil }
+        let context = AO3CommentsWorkContext(metadata: metadata)
+        let hasSummary = !context.fandoms.isEmpty || !context.rating.isEmpty || !context.chapters.isEmpty
+        return hasSummary ? context : nil
     }
 
     /// Work and chapter comment pages retain the canonical work preface above

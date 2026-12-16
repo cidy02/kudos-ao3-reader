@@ -83,9 +83,10 @@ enum WorkAvailability {
         guard let id = work.ao3WorkID ?? WorkTags.ao3WorkID(from: work.sourceURL) else { return .unchecked }
         work.ao3WorkID = id
         do {
-            _ = try await (fetchMetadata ?? liveFetch)(id)
+            let metadata = try await (fetchMetadata ?? liveFetch)(id)
             guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
             record(.present, on: work, in: context)
+            await applyTags(from: metadata, to: work, in: context)
             return .present
         } catch AO3Error.notFound {
             guard work.modelContext != nil, !work.isPendingDeletion else { return .unchecked }
@@ -100,6 +101,15 @@ enum WorkAvailability {
             Log.library.notice("Availability check for work \(id, privacy: .private(mask: .hash)) was inconclusive: \(reason, privacy: .public)")
             return .inconclusive
         }
+    }
+
+    /// One fetch, all of it: the page that just proved the work exists also carries
+    /// its tags, chapters and stats. When the work still wants those, take them from
+    /// this response instead of letting a later tag refresh fetch the same page again.
+    /// `refreshFromAO3` is handed the parsed result, so it makes no request of its own.
+    private static func applyTags(from metadata: AO3WorkMetadata, to work: SavedWork, in context: ModelContext) async {
+        guard work.modelContext != nil, !work.isPendingDeletion, work.needsAO3Refresh else { return }
+        await WorkTags.refreshFromAO3(for: work, in: context, fetchMetadata: { _ in metadata })
     }
 
     /// How long a confirmed-present answer stands in for a fresh check. The series run
