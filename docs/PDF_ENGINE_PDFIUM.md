@@ -81,12 +81,12 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   - one whole side of the gap is a page number of 1 to 4 digits with dashes or dots around it ("CHAPTER ONE", then
     "17"; "18", then "THE LANTERNS"), neither character next to the gap is bold or set larger than 1.15 times the
     larger of the page's body size (the size that covers the middle of its text, by width) and the size of the body
-    line next to it, and either its baseline is at least 2.5 em from the body's and the gap at least 6 em, or the
-    line is cut in at most two pieces and its baseline stands from the body's by at least the body's own line step
-    there plus 0.3 em, and by at least 1.5 em (a word processor's default header, about 1.75 em above the body). The
-    line step is read next to the line: from the nearest line on the body's side to the next line further in that
-    overlaps it across the page (looking at most 64 runs on), so a block quote or a second column on other baselines elsewhere on the
-    page does not change it; where no such line is found, 2.5 em is needed.
+    line next to it, and either its baseline is at least 2.5 em from the body's and the gap at least 6 em, or the line
+    is cut in at most two pieces and its baseline stands from the body's by at least the body's own line step there
+    plus 0.3 em, and by at least 1.5 em (a word processor's default header, about 1.75 em above the body). The line
+    step is read next to the line: from the nearest line on the body's side to the next line further in that overlaps
+    it horizontally (looking at most 64 runs on), so a block quote or a second column on other baselines elsewhere
+    on the page does not change it; where no such line is found, 2.5 em is needed.
 
   Roman numerals are not read ("vi" may be a word). So the margin page-number rules can drop the number and repeated
   heads can be recognised, while a body line at the page's edge at the body's own spacing (a justified line drawn a

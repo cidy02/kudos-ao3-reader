@@ -691,9 +691,9 @@ def case_running_heads():
     # Running heads and feet set with a tab: a wide gap and no space glyph between the head and the page number, and
     # nothing around them but the body. The number must come apart from the head (the paragraph rules drop it as a
     # margin page number when its ink lies in the margin band, as on page 3; on pages 1 and 2 it ends just below the
-    # band and stays a paragraph of its own, `REVIEW-LATER.md` item 39). Page 1: number at the right of the head; page 2: at
-    # its left; page 3: a foot; page 4: a head with no number, standing apart from the body in the top margin; page 5:
-    # a head with a roman page number, apart from the body in the top margin.
+    # band and stays a paragraph of its own, `REVIEW-LATER.md` item 39). Page 1: number at the right of the head; page
+    # 2: at its left; page 3: a foot; page 4: a head with no number, standing apart from the body in the top margin;
+    # page 5: a head with a roman page number, apart from the body in the top margin.
     body = paragraph(wrap(PROSE[0] + " " + PROSE[1], 85), LEFT, 700)[0]
     pages = [Page(text("CHAPTER ONE", LEFT, 740, "F1", 10) + text("17", 530, 740, "F1", 10) + body),
              Page(text("18", LEFT, 740, "F1", 10) + text("THE LANTERNS", 460, 740, "F1", 10) + body),
@@ -824,36 +824,36 @@ WIDE_TITLE = "The Lanterns of the Long Night Returning Home"
 
 
 def case_running_head_spacing():
-    # Page 1: a running head set close above the body, as a word processor's default header (its baseline 21 pt
-    # above the body's first line, single-spaced 14 pt body): the page number must come apart. Page 2: a
-    # double-spaced body (28 pt) with a long single-spaced block quote in the middle, whose last line "then ⇥ 1984"
-    # (justified a word at a time) sits in the bottom band 28 pt under the line before: no word may come apart
-    # (the step next to the line, not the page's commonest step, decides). Page 3: a bold chapter heading at body
-    # size set with a tab in the top margin band. Page 4: the same heading in italic, a 5 em gap, 30 pt above the body
-    # below the margin band: "3" must stay with its title in both (a chapter heading's shape: number first, title
-    # starting before the middle and ending short of the right edge). Page 5: a 10 pt head 30 pt above a three-line
-    # page: the number must come apart. Page 6: a bold head across the measure in the top margin band: the number must
-    # come apart. Page 7: a footer centred on the measure, "Jane Author ⇥ 1", 21 pt under the body: the number must
-    # come apart. Page 8: a bold "3 ⇥ The Fall" centred, 30 pt above the body below the margin band: stays whole (bold,
-    # which running heads rarely are). Page 9: a close header whose number sits on a tab stop 80 pt short of the body's right edge:
-    # the number must come apart. Page 10: a close header "Jane Author ⇥ 17" with the number centred: the number must come
-    # apart. Page 11: an italic "3 ⇥ The Fall" over three lines (too few runs to place the measure): stays whole.
-    # Page 12: a 16 pt regular "3 ⇥ The Fall" centred over a 12 pt body: stays whole (larger than the body).
-    # Page 13: a close header "17 ⇥ (long title)" whose whole line is centred, its title off centre: the number must
-    # come apart (a centred line is no chapter heading). Page 14: a close header "17 ⇥ The Lanterns" whose title starts
-    # past the middle: the number must come apart. Page 15: a contents row in three pieces, "Part One ⇥ The Fall ⇥ 3",
-    # 24 pt above the single-spaced entries: stays whole (a close line in three pieces is not taken for a head).
-    # Page 16: two columns on offset baselines, the left single-spaced, the right double-spaced; the right column's
-    # first line "came in ⇥ 1984" (justified a word at a time) stands one double step above the next line of its own
-    # column: stays whole (the step is read in the line's own column, not from the left column's lines between).
-    # Page 17: a regular "3 ⇥ The Fall" with a 7 em gap 30 pt above the body: stays whole (a chapter heading's shape,
-    # though it stands apart at a wide gap). Page 18: a close header "17 ⇥ THE LANTERNS" with its title centred on
-    # the body: the number must come apart. Page 19: "17 ⇥ (long title)" with the number indented and the title starting
-    # before the middle and ending at the body's right edge: the number must come apart. Page 20: a top line "Prologue ⇥ The Fall" 24 pt above the body: stays whole (no page
-    # number). Page 21: a top line "they came in ⇥ 1984" with a 3 em gap, 24 pt above the body: stays whole (too
-    # narrow a gap). Pages 22 and 23: "3 ⇥ The Fall" centred 30 pt above the body with only the title, then only the
-    # number, bold: stays whole. Page 24: a chapter's first page set low, its top line "they came in ⇥ 1984" 30 pt
-    # above the body but far below the top band: stays whole.
+    # Page 1: a running head set close above the body, as a word processor's default header (its baseline 21 pt above
+    # the body's first line, single-spaced 14 pt body): the page number must come apart. Page 2: a double-spaced body
+    # (28 pt) with a long single-spaced block quote in the middle, whose last line "then ⇥ 1984" (justified a word at a
+    # time) sits in the bottom band 28 pt under the line before: no word may come apart (the step next to the line, not
+    # the page's commonest step, decides). Page 3: a bold chapter heading at body size set with a tab in the top margin
+    # band. Page 4: the same heading in italic, a 5 em gap, 30 pt above the body below the margin band: "3" must stay
+    # with its title in both (a chapter heading's shape: number first, title starting before the middle and ending short
+    # of the right edge). Page 5: a 10 pt head 30 pt above a three-line page: the number must come apart. Page 6: a bold
+    # head across the measure in the top margin band: the number must come apart. Page 7: a footer centred on the
+    # measure, "Jane Author ⇥ 1", 21 pt under the body: the number must come apart. Page 8: a bold "3 ⇥ The Fall"
+    # centred, 30 pt above the body below the margin band: stays whole (bold, which running heads rarely are). Page 9: a
+    # close header whose number sits on a tab stop 80 pt short of the body's right edge: the number must come apart.
+    # Page 10: a close header "Jane Author ⇥ 17" with the number centred: the number must come apart. Page 11: an italic
+    # "3 ⇥ The Fall" over three lines (too few runs to place the measure): stays whole. Page 12: a 16 pt regular "3 ⇥
+    # The Fall" centred over a 12 pt body: stays whole (larger than the body). Page 13: a close header "17 ⇥ (long
+    # title)" whose whole line is centred, its title off centre: the number must come apart (a centred line is no
+    # chapter heading). Page 14: a close header "17 ⇥ The Lanterns" whose title starts past the middle: the number must
+    # come apart. Page 15: a contents row in three pieces, "Part One ⇥ The Fall ⇥ 3", 24 pt above the single-spaced
+    # entries: stays whole (a close line in three pieces is not taken for a head). Page 16: two columns on offset
+    # baselines, the left single-spaced, the right double-spaced; the right column's first line "came in ⇥ 1984"
+    # (justified a word at a time) stands one double step above the next line of its own column: stays whole (the step
+    # is read in the line's own column, not from the left column's lines between). Page 17: a regular "3 ⇥ The Fall"
+    # with a 7 em gap 30 pt above the body: stays whole (a chapter heading's shape, though it stands apart at a wide
+    # gap). Page 18: a close header "17 ⇥ THE LANTERNS" with its title centred on the body: the number must come apart.
+    # Page 19: "17 ⇥ (long title)" with the number indented and the title starting before the middle and ending at the
+    # body's right edge: the number must come apart. Page 20: a top line "Prologue ⇥ The Fall" 24 pt above the body:
+    # stays whole (no page number). Page 21: a top line "they came in ⇥ 1984" with a 3 em gap, 24 pt above the body:
+    # stays whole (too narrow a gap). Pages 22 and 23: "3 ⇥ The Fall" centred 30 pt above the body with only the title,
+    # then only the number, bold: stays whole. Page 24: a chapter's first page set low, its top line "they came in ⇥
+    # 1984" 30 pt above the body but far below the top band: stays whole.
     page1 = (text(HEAD_TITLE, LEFT, TOP + 21) + text("7", 530, TOP + 21)
              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
     double_top = "".join(text(line, LEFT, TOP - 28 * i) for i, line in enumerate(EDGE_LINES[:6]))
