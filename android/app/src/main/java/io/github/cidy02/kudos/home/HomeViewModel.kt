@@ -9,6 +9,8 @@ import io.github.cidy02.kudos.app.PrivacyGate
 import io.github.cidy02.kudos.auth.AO3AuthRepository
 import io.github.cidy02.kudos.auth.AO3AuthState
 import io.github.cidy02.kudos.auth.isSignedIn
+import io.github.cidy02.kudos.data.local.dao.ReadingLogDao
+import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
 import io.github.cidy02.kudos.library.LibraryRepository
 import io.github.cidy02.kudos.network.ao3.AO3Result
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
@@ -24,9 +26,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
 
 data class HomeUiState(
     val dashboard: HomeDashboardState = HomeDashboardState(),
@@ -66,7 +72,11 @@ class HomeViewModel(
         metadataRepository = metadataRepository,
         searchBatch = { batch, page -> metadataRepository.updateSearchPage(batch, page) },
         seenStore = updateSearchSeenStore
-    )
+    ),
+    /** Source of Home's weekly stats line (iOS `HomeReadingStats.calculate(in:)`). */
+    readingLogDao: ReadingLogDao? = null,
+    clock: () -> Instant = Instant::now,
+    zone: () -> ZoneId = ZoneId::systemDefault
 ) : ViewModel() {
 
     private val subscriptions = MutableStateFlow<List<AO3WorkSummary>>(emptyList())
@@ -92,6 +102,23 @@ class HomeViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = preloadedDashboard ?: HomeDashboardState()
+        )
+
+    /** Bumped by [onResumed]. */
+    private val resumes = MutableStateFlow(0)
+
+    /** Home's stats line (iOS `HomeView.readingStats`). */
+    val readingStats: StateFlow<HomeReadingStats> = HomeReadingStats.observe(
+        sessions = readingLogDao?.observeSessions() ?: flowOf(emptyList<ReadingSessionEntity>()),
+        resumes = resumes,
+        clock = clock,
+        zone = zone
+    )
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = HomeReadingStats()
         )
 
     private val subscriptionShelf = combine(
@@ -131,6 +158,11 @@ class HomeViewModel(
                 loadSubscriptions(auth)
             }
         }
+    }
+
+    /** iOS `scenePhase == .active`: catch a day change the midnight timer slept through. */
+    fun onResumed() {
+        resumes.value += 1
     }
 
     private val _isRefreshing = MutableStateFlow(false)
@@ -241,7 +273,8 @@ class HomeViewModel(
             authRepository: AO3AuthRepository,
             accountListRepository: AccountListRepository,
             privacyGate: PrivacyGate = PrivacyGate(),
-            updateSearchSeenStore: WorkUpdateSearchSeenStore = WorkUpdateSearchSeenStore()
+            updateSearchSeenStore: WorkUpdateSearchSeenStore = WorkUpdateSearchSeenStore(),
+            readingLogDao: ReadingLogDao? = null
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -253,7 +286,8 @@ class HomeViewModel(
                         authRepository = authRepository,
                         accountListRepository = accountListRepository,
                         privacyGate = privacyGate,
-                        updateSearchSeenStore = updateSearchSeenStore
+                        updateSearchSeenStore = updateSearchSeenStore,
+                        readingLogDao = readingLogDao
                     ) as T
                 }
             }
