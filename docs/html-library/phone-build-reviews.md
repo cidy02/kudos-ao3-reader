@@ -770,6 +770,46 @@ menu path ignores the session; "EPUB" wording in a few retry and VoiceOver strin
 copies; no "+N new" update for HTML copies; the resume card's "Opened" date and the reader
 error screen; Contents doesn't mark the current chapter for VoiceOver.
 
+## Round 14 (2026-12-14, fixed 2026-12-16)
+
+Four new reviewers, each with a fresh context and a different focus.
+
+| Focus | P0 | P1 |
+| --- | --- | --- |
+| Compile check of round 13 | 0 | 0 |
+| HTML content and parsing | 0 | 3 |
+| Sessions and privacy | 0 | 1 |
+| A day of queues | 0 | 3 |
+
+Fixed in 2c41437:
+
+- P1: the EPUB step of a signed-in download went out without the session, so a restricted
+  work got the sign-in page and failed as a broken package. The EPUB step now treats the
+  sign-in page as a refusal, and a signed-in download falls back to the HTML link, which
+  carries the session.
+- P1: a queue run stopped by pushback (or by closing the app) left works "queued" or
+  "preserving" with no Retry. Work Details now offers Retry when no run is live, and the
+  footer no longer says a stopped run is still going.
+- P1: works moved into a keep-offline queue still downloaded after being moved out. The
+  download-menu path now re-checks the queue.
+- P1: scene-break spacers (`<p>&nbsp;</p>`, `<p><br></p>`) were dropped, so scenes ran
+  together. They are kept as empty paragraphs.
+- P1: em spaces and full-width spaces (poetry and CJK indents) were collapsed to one space
+  and stripped. Only HTML's own whitespace collapses now.
+- P1: a saved place in the Afterword moved into a new chapter after a re-download. The
+  place is found by chapter number, or by how many chapters came before it.
+- P2: a Recently Deleted work restored for a queue download goes back there if no copy
+  came; a merged series item fills a missing listing; Update moves its ring.
+- Test added (unrun): spacers and written indents survive.
+
+Left: long one-shots still lay out on the main thread (a likely freeze of a few seconds on
+very long works, not measured); no stop notice for queue runs; launch doesn't reset a stale
+"preserving" status (Retry covers it); signed-in redirects aren't capped; `anySignedIn()`
+picks the first signed-in window; `WorkAvailability.verify` defaults to signed in for import
+checks; deleting a queue doesn't stop its keep-offline run; removing from Want to Read in
+the queue browser keeps queue-only records; images with no alt vanish; `<li><p>` puts the
+bullet on its own line; `<q>` has no quote marks; lettered and roman lists number 1, 2, 3.
+
 ## Mac needs
 
 - `Scripts/lint.sh` (the lint baseline was merged by union).
