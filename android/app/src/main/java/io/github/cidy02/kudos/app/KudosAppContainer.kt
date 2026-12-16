@@ -217,6 +217,16 @@ class KudosAppContainer(
         }
     }
 
+    /**
+     * Local manuscripts (WRITE-1): one store for `filesDir/Writing/`, laid out as iOS's
+     * Application Support `Writing/`. Never sent to AO3, not in `.kudosbackup` or Folder Sync.
+     */
+    val writingDocumentStore: io.github.cidy02.kudos.writing.store.WritingDocumentStore by lazy {
+        io.github.cidy02.kudos.writing.store.WritingDocumentStore(
+            io.github.cidy02.kudos.writing.store.WritingDocumentStore.defaultRoot(appContext.filesDir.toPath())
+        )
+    }
+
     val writingTabController: WritingTabController by lazy {
         WritingTabController(
             writingStateStore = writingTabStateStore,
