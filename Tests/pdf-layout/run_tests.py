@@ -113,12 +113,31 @@ def check_gap_before_heading(doc):
               and blocks[at + 1:at + 2] == [m.GAP_HEADING_PARAGRAPHS[7]],
               "gap before heading: scene break not between the two body paragraphs")
     check("Chapter Two" in blocks and "Part Three" in blocks, "gap before heading: heading lost")
+    indented = m.GAP_INDENTED
+    check(len(doc["pages"]) == 2 and texts(doc["pages"][1]) == indented[:2] + [MARKER] + indented[2:],
+          "gap before heading: scene break lost above a one-line indented paragraph")
 
 
 def check_edge_blank(doc):
     page1, page2 = texts(doc["pages"][0]), texts(doc["pages"][1])
     check(page1 and page1[-1] == MARKER and page1.count(MARKER) == 1, "edge blank: no scene break at page bottom")
     check(MARKER not in page2, "edge blank: stray scene break on page 2")
+
+
+def check_indent_only(doc):
+    check(len(doc["pages"]) == 2, "indent only: expected 2 pages")
+    for page, one_liner in zip(doc["pages"], (m.INDENT_ONE_LINER, m.INDENT_ONE_LINER_LONG)):
+        expected = m.PROSE[0:3] + [MARKER, one_liner] + m.PROSE[3:5]
+        check(texts(page) == expected, "indent only: scene break or one-line paragraph lost (no space between them)")
+        found = [block for block in page["blocks"] if block["text"] == one_liner]
+        check(found and not found[0].get("centered"), "indent only: indented one-line paragraph marked centred")
+
+
+def check_hanging_chat(doc):
+    blocks = [b.replace("\n", " ") for b in texts(doc["pages"][0])]
+    for speaker, lines in m.CHAT_LOG:
+        rest = " ".join(lines[1:])
+        check(any(rest in block for block in blocks), f"hanging chat: wrapped lines of {speaker} message split apart")
 
 
 def check_margin_numbers(doc):
@@ -144,6 +163,10 @@ def check_line_joins(doc):
                      "could not quite remembered the next"):
             check(want in got, f"line joins: {want!r} not in the text")
         check(blocks[0]["italic"] == ["remembered"], f"line joins: italic range {blocks[0]['italic']}")
+    kept = texts(doc["pages"][1]) if len(doc["pages"]) == 2 else []
+    check(len(kept) == 1 and "both the pre- and post-storm" in kept[0] and "only: I d-don't know" in kept[0]
+          and "give the address himself" in kept[0] and "to reorder the new" in kept[0],
+          f"line joins: line-end hyphens kept or dropped wrongly {kept}")
 
 
 def check_styles(doc):
@@ -264,11 +287,30 @@ def check_drop_cap_paragraphs(doc):
     pages = [texts(page) for page in doc["pages"]]
     capped = "T" + " ".join(m.CAP_BESIDE)
     body, following = " ".join(m.CAP_BODY), " ".join(m.CAP_NEXT)
-    check(len(pages) == 2, "drop cap paragraphs: page count")
-    if len(pages) == 2:
+    check(len(pages) == 3, "drop cap paragraphs: page count")
+    if len(pages) == 3:
         check(pages[0] == [body, capped, following], "drop cap paragraphs: paragraphs around the initial wrong")
         check(pages[1] == [" ".join(m.CAP_QUOTE), capped, MARKER, body, following],
               "drop cap paragraphs: initial's paragraph glued to the quotation or the dinkus")
+        # (Short column lines read as kept line breaks; this checks only where the paragraphs split.)
+        check([t.replace("\n", " ") for t in pages[2]]
+              == [" ".join(m.CAP_LEFT_COLUMN), "T" + " ".join(m.CAP_RIGHT_COLUMN)],
+              "drop cap paragraphs: right-hand column's initial joined to the left-hand column")
+
+
+def check_large_glyphs_inline(doc):
+    got = texts(doc["pages"][0])
+    words = m.LARGE_INLINE
+    body = f"{words[0]} {words[1]}2{words[2]} {words[3]}SO{words[4]}"
+    check(got == ["1* The Storm on the Wall", body], "large glyphs: a large glyph that is no drop cap split its line")
+    check(len(doc["pages"]) == 2 and texts(doc["pages"][1]) == [m.LARGE_ABOVE, "2 The Calm After", m.LARGE_RIGHT],
+          "large glyphs: a chapter number split from its title by text near it")
+
+
+def check_kashida_strokes(doc):
+    got = [t.replace("\n", " | ") for t in texts(doc["pages"][0])]
+    want = [" | ".join(logical for _, logical in m.KASHIDA_LINES[:4]), m.KASHIDA_LINES[4][1]]
+    check(got == want, f"kashida strokes: {got}")
 
 
 def check_same_baseline_columns(doc):
@@ -456,7 +498,11 @@ CHECKS = {
     "gap_scene_break": check_gap,
     "gap_before_heading": check_gap_before_heading,
     "drop_cap_paragraphs": check_drop_cap_paragraphs,
+    "large_glyphs_inline": check_large_glyphs_inline,
+    "kashida_strokes": check_kashida_strokes,
     "edge_blank_scene_break": check_edge_blank,
+    "indent_only_scene_break": check_indent_only,
+    "hanging_indent_chat": check_hanging_chat,
     "margin_page_numbers": check_margin_numbers,
     "verse_and_hyphen": check_verse,
     "line_joins": check_line_joins,

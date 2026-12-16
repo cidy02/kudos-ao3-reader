@@ -178,3 +178,33 @@ These are what was left open on purpose:
     12, two- and three-line caps).
 43. PDF scene breaks: a wide band above a heading (larger than the body, or a centred line) no longer makes a scene
     break; a centred line that is not a heading (an epigraph after a real scene gap) loses its break too.
+
+### Round 11 (2026-12-16)
+Fixed in round 11, each with a test: a large first glyph or superscript inside a line no longer splits the line
+or stands alone (a drop cap now needs smaller text set beside it); the drop-cap search is capped, so pages that
+alternate large and small glyphs no longer take seconds; long lines a few points off centre, and a one-line
+paragraph at the first-line indent, are no longer marked centred; kashida strokes in justified Arabic join the
+letters on either side instead of splitting words or reading as hyphens; a suspended hyphen ("pre-" then "and
+post-storm") and a stammer ("I d-" then "don't") keep their hyphen; scene gaps in books whose paragraphs have no
+space between them are found; and a one-line paragraph followed by an indented one is no longer joined to it.
+
+44. PDF scene breaks: a heading of two centred lines after a wide band still gets a scene break above it, because only
+    one-line blocks are flagged centred (item 43 covers one-line headings). A fix would flag a block centred when
+    each of its lines is, and needs a test that a centred two-line epigraph after a real scene gap keeps its break.
+45. PDF drop caps: correcting item 42, round 11 found more drop-cap cases that come out wrong. A cap that is an opening
+    quote mark (a large "“" before the large letter), a cap that LibreOffice enlarges as a whole word ("Their"), and
+    a text-size quote mark hung left of the cap are each mishandled (the quote or the word's tail lands in the wrong
+    place, or the cap joins the paragraph above). Each needs its own test PDF from LibreOffice before a fix.
+46. PDF scene breaks: a text dinkus ("~" or "* * *" typed as a centred line) with generous space above and below gets
+    an extra scene-break marker next to it, so the reader shows two breaks. A fix would skip the band-gap marker when
+    the block on either side is itself a short centred line of symbols.
+47. PDF layout, kashida: LibreOffice's PDFs map the kashida stroke to different codes (U+0002, U+0003, and in one
+    font "$"). Control codes are dropped and join the letters; a printable code is recognised only by its shape (a
+    thin horizontal stroke on the baseline between two right-to-left letters, kpl_is_kashida_stroke). Another
+    producer's stroke drawn as a taller glyph, or a real "$" or "_" drawn between two Arabic letters with no space,
+    would be read the other way. Tested with LibreOffice and DejaVu Sans only.
+48. PDF paragraphs, indent-only documents: a chat log set with a hanging indent (speaker, then a message whose
+    wrapped lines start under its first word) and no space between messages splits a two-line wrap after its first
+    line, because that looks like a one-line paragraph followed by an indented one; with any space between messages
+    (the usual LibreOffice setting) it stays whole. The speaker's own first line is already a block apart from its wrapped
+    lines (unchanged since round 10).

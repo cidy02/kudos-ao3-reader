@@ -436,6 +436,59 @@ static int kpl_find_or_add_font(KPLPage *page, size_t *fontCapacity, const char 
     return (int)page->fontCount++;
 }
 
+/// A kashida: the stroke a justified Arabic line draws inside a word to stretch it. It is no text, but PDFs map
+/// its glyph to whatever the font's text map says: PDFium has reported LibreOffice's as U+0002, U+0003, U+0004 and
+/// "$". Its ink is a thin stroke lying on the baseline, and it stands between two right-to-left letters, which no
+/// real character of that shape does (a hyphen or dash stands higher, an underscore lower).
+static int kpl_is_kashida_stroke(const KPLPage *page, FPDF_TEXTPAGE text, const KPLAffine *toPage, int index,
+                                 int count) {
+    if (page->charCount == 0 || index + 1 >= count || FPDFText_IsGenerated(text, index) == 1) {
+        return 0;
+    }
+    const KPLChar *before = &page->chars[page->charCount - 1];
+    if ((before->flags & KPL_CHAR_GENERATED) != 0 || !kpl_is_strong_rtl(before->code)
+        || FPDFText_IsGenerated(text, index + 1) == 1 || !kpl_is_strong_rtl(FPDFText_GetUnicode(text, index + 1))) {
+        return 0;
+    }
+    double left = 0, right = 0, bottom = 0, top = 0, originX = 0, originY = 0;
+    if (!FPDFText_GetCharBox(text, index, &left, &right, &bottom, &top)
+        || !FPDFText_GetCharOrigin(text, index, &originX, &originY)) {
+        return 0;
+    }
+    KPLRect ink = kpl_transform_rect(toPage, left, bottom, right, top);
+    float baselineX = 0, baseline = 0;
+    kpl_apply(toPage, originX, originY, &baselineX, &baseline);
+    float size = before->size;
+    float height = ink.y1 - ink.y0;
+    float width = ink.x1 - ink.x0;
+    // Page space runs downward: the ink's bottom edge is y1.
+    return size > 0.0f && kpl_finite(height) && kpl_finite(width) && kpl_finite(baseline) && height <= 0.15f * size
+        && width > 0.05f * size && width > height && width < 4.0f * size && ink.y1 <= baseline + 0.05f * size
+        && ink.y1 >= baseline - 0.2f * size && fabsf(baseline - before->baseline) <= 0.3f * size;
+}
+
+/// Gives the right-to-left letter read just before a kashida stretch (see kpl_is_kashida_stroke) the stretch's
+/// width: the stretch joins it to the next letter, and left out it would read as a word space.
+static void kpl_absorb_kashida(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffine *toPage, int index) {
+    FS_RECTF stretch;
+    if (page->charCount == 0 || FPDFText_IsGenerated(text, index) == 1
+        || !FPDFText_GetLooseCharBox(text, index, &stretch)) {
+        return;
+    }
+    KPLChar *letter = &page->chars[page->charCount - 1];
+    KPLRect box = kpl_transform_rect(toPage, stretch.left, stretch.bottom, stretch.right, stretch.top);
+    if ((letter->flags & KPL_CHAR_GENERATED) == 0 && kpl_is_strong_rtl(letter->code) && kpl_finite(box.x0)
+        && kpl_finite(box.x1) && box.x1 - box.x0 < 4.0f * letter->size && box.y0 < letter->baseline
+        && box.y1 > letter->baseline - 0.5f * letter->size) {
+        letter->box.x0 = kpl_minf(letter->box.x0, box.x0);
+        letter->box.x1 = kpl_maxf(letter->box.x1, box.x1);
+        if (letter->advanceX1 > letter->advanceX0) {
+            letter->advanceX0 = kpl_minf(letter->advanceX0, box.x0);
+            letter->advanceX1 = kpl_maxf(letter->advanceX1, box.x1);
+        }
+    }
+}
+
 /// Reads every character with its geometry and style. Coordinates are converted to page space.
 static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffine *toPage) {
     int count = FPDFText_CountChars(text);
@@ -484,17 +537,24 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
                 joinedLowSurrogate = 1;
             }
         }
-        if (unicode == 0x02 || (unicode < 0x20 && FPDFText_IsHyphen(text, index) == 1)) {
-            // PDFium reports a hyphen that ends a line as U+0002. The PDF drew a plain hyphen there, and the
-            // paragraph rules need to see it to keep a hyphenated word from being treated as a verse break.
+        if (unicode < 0x20 && FPDFText_IsHyphen(text, index) == 1) {
+            // PDFium reports a hyphen that ends a line as U+0002, and says it is a hyphen. The PDF drew a plain
+            // hyphen there, and the paragraph rules need to see it to keep a hyphenated word from being treated as a
+            // verse break. (A U+0002 that is no hyphen, such as a kashida stretch, is dropped below.)
             unicode = '-';
+        }
+        if (unicode > 0x20 && !kpl_is_whitespace(unicode) && !kpl_is_strong_rtl(unicode)
+            && kpl_is_kashida_stroke(page, text, toPage, index, count)) {
+            kpl_absorb_kashida(page, text, toPage, index);
+            continue;
         }
         if (unicode == 0 || unicode > 0x10FFFF || (unicode >= 0xD800 && unicode <= 0xDFFF)) {
             unicode = 0xFFFD;
         }
         if ((unicode < 0x20 && unicode != '\t' && unicode != '\n' && unicode != '\r') || unicode == 0x7F) {
-            // Any other control character (PDFium reports a justified Arabic line's kashida stretches as U+0004)
-            // carries no text.
+            // Any other control character carries no text. One that stretches a justified Arabic word (a kashida;
+            // see kpl_absorb_kashida) still joins the letters on either side.
+            kpl_absorb_kashida(page, text, toPage, index);
             continue;
         }
         ch.code = unicode;
@@ -1223,11 +1283,6 @@ static int kpl_compare_run_baselines(const void *a, const void *b) {
 
 /// Whether two characters sit on one baseline, allowing a superscript or subscript (smaller type, shifted by less
 /// than about half the larger size).
-/// How much larger than the text after it a line's one or two opening glyphs must be to count as a drop cap that
-/// ends its own line (kpl_build_lines), as kpl_join_drop_caps takes it. A superscript is usually about 0.58 times the
-/// size of its text, under 1.8 times smaller.
-#define KPL_DROP_CAP_LINE_RATIO 1.8f
-
 static int kpl_same_baseline(float baselineA, float sizeA, float baselineB, float sizeB) {
     float larger = kpl_maxf(sizeA, sizeB);
     float smaller = kpl_minf(sizeA, sizeB);
@@ -2456,6 +2511,54 @@ static int kpl_finish_line(KPLCharList *list, size_t start, KPLLineList *lines, 
     return 1;
 }
 
+/// How much larger than the text after it a line's one or two opening glyphs must be to count as a drop cap that
+/// ends its own line (kpl_build_lines), as kpl_join_drop_caps takes it. A superscript is usually about 0.58 times the
+/// size of its text, under 1.8 times smaller.
+#define KPL_DROP_CAP_LINE_RATIO 1.8f
+
+/// How many times kpl_build_lines looks for the text beside a possible drop cap on one page (each look reads every
+/// character): enough for any real page, while a page of thousands of large and small glyphs in turn stays linear.
+#define KPL_DROP_CAP_LOOKS 64
+
+/// A character kpl_text_beside_cap weighs: drawn, upright, not whitespace or a line break, with a size and position.
+static int kpl_cap_neighbour(const KPLChar *ch) {
+    return (ch->flags & (KPL_CHAR_GENERATED | KPL_CHAR_ROTATED)) == 0 && !kpl_is_line_break_code(ch->code)
+        && !kpl_char_is_space(ch) && ch->size > 0.0f && kpl_finite(ch->baseline) && kpl_finite(ch->box.x0)
+        && kpl_finite(ch->box.x1);
+}
+
+/// Whether text stands beside a glyph set at `capSize` on `capBaseline`, as beside a drop cap: some smaller
+/// character (at least KPL_DROP_CAP_LINE_RATIO times smaller) whose baseline lies within the glyph's capital
+/// height, at least about a line above its baseline, starting just right of the glyph, with nothing on its baseline
+/// to its left over the glyph (so it starts a line there, rather than running on above the glyph). A large word or
+/// chapter number in a heading, a letter after a superscript, or a large word mid-paragraph has no such text.
+static int kpl_text_beside_cap(const KPLPage *page, KPLRect capBox, float capBaseline, float capSize) {
+    float capInkTop = capBaseline - 0.7f * capSize;
+    int tried = 0;  // characters checked for text running on to their left: a few starts are enough to find one
+    for (size_t index = 0; index < page->charCount && tried < 16; index++) {
+        const KPLChar *ch = &page->chars[index];
+        if (!kpl_cap_neighbour(ch) || capSize < KPL_DROP_CAP_LINE_RATIO * ch->size) {
+            continue;
+        }
+        if (!(ch->baseline >= capInkTop + 0.3f * ch->size && ch->baseline <= capBaseline - 0.9f * ch->size
+              && ch->box.x0 >= capBox.x1 - 0.3f * ch->size && ch->box.x0 <= capBox.x1 + 2.5f * ch->size)) {
+            continue;
+        }
+        tried++;
+        int runsOn = 0;
+        for (size_t other = 0; other < page->charCount && !runsOn; other++) {
+            const KPLChar *left = &page->chars[other];
+            runsOn = other != index && kpl_cap_neighbour(left)
+                && fabsf(left->baseline - ch->baseline) <= 0.3f * ch->size
+                && left->box.x1 > capBox.x0 && left->box.x0 < ch->box.x0 - 0.1f * ch->size;
+        }
+        if (!runsOn) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static KPLError kpl_build_lines(KPLPage *page) {
     KPLCharList out = { NULL, 0, 0 };
     KPLLineList lines = { NULL, 0, 0 };
@@ -2510,6 +2613,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
     int breakHint = 0;
     int spaceHint = 0;
     KPLSpaceCover trailingSpaces = { 0, 0, 0, 0, 0 };  // whitespace glyphs at the open line's end, as PDFium drew them
+    int capLooks = 0;  // kpl_text_beside_cap calls so far (KPL_DROP_CAP_LOOKS)
     for (size_t index = 0; index < page->charCount && ok; index++) {
         KPLChar ch = page->chars[index];
         int generated = (ch.flags & KPL_CHAR_GENERATED) != 0;
@@ -2549,23 +2653,34 @@ static KPLError kpl_build_lines(KPLPage *page) {
         // A drop cap (one or two glyphs, set at least KPL_DROP_CAP_LINE_RATIO times the size of the text that follows)
         // ends its line here, though its baseline may sit within reach of a body line further down: on its own it is
         // joined to its paragraph by kpl_join_drop_caps; left in this line it would land inside another line.
+        // Only a glyph with text beside it, above its baseline, counts (kpl_text_beside_cap).
         int capAlone = 0;
         if (previous != NULL && !kpl_char_is_space(&ch) && ch.size > 0.0f) {
             size_t glyphs = 0;
             int large = 1;
-            for (size_t back = lineStart; back < out.count && large; back++) {
-                if (!kpl_char_is_space(&out.chars[back])) {
+            KPLRect capBox = out.chars[lineStart].box;
+            for (size_t back = lineStart; back < out.count && large && glyphs <= 2; back++) {
+                const KPLChar *capChar = &out.chars[back];
+                if (!kpl_char_is_space(capChar)) {
                     glyphs++;
-                    large = out.chars[back].size >= KPL_DROP_CAP_LINE_RATIO * ch.size;
+                    large = capChar->size >= KPL_DROP_CAP_LINE_RATIO * ch.size;
+                    capBox.x0 = kpl_minf(capBox.x0, capChar->box.x0);
+                    capBox.x1 = kpl_maxf(capBox.x1, capChar->box.x1);
                 }
             }
-            capAlone = large && glyphs >= 1 && glyphs <= 2;
+            if (large && glyphs >= 1 && glyphs <= 2 && capLooks < KPL_DROP_CAP_LOOKS) {
+                capLooks++;
+                const KPLChar *capFirst = &out.chars[lineStart];
+                capAlone = kpl_text_beside_cap(page, capBox, capFirst->baseline, capFirst->size);
+            }
         }
         // Likewise a glyph that size arriving after smaller text on its baseline (a drop cap drawn after the line it
         // stands beside, or after the previous paragraph's last line) starts a line of its own.
-        if (previous != NULL && lastLetter != NULL && lastLetter->size > 0.0f
-            && ch.size >= KPL_DROP_CAP_LINE_RATIO * lastLetter->size && kpl_is_strong_ltr(ch.code)) {
-            capAlone = 1;
+        if (!capAlone && previous != NULL && lastLetter != NULL && lastLetter->size > 0.0f
+            && ch.size >= KPL_DROP_CAP_LINE_RATIO * lastLetter->size && kpl_is_strong_ltr(ch.code)
+            && capLooks < KPL_DROP_CAP_LOOKS) {
+            capLooks++;
+            capAlone = kpl_text_beside_cap(page, ch.box, ch.baseline, ch.size);
         }
         if (previous != NULL
             && (capAlone
@@ -2744,6 +2859,35 @@ static int kpl_line_centered(const KPLLine *line, const KPLPageMetrics *metrics)
     return fabsf(leftMargin - rightMargin) <= metrics->pageWidth * 0.08f;
 }
 
+/// Whether line `index` opens a new paragraph below a block of one line that starts at the same indent: a one-line
+/// paragraph followed by an indented paragraph, whose own next line returns to the margin. The one line must end
+/// well short of the next paragraph's lines, as a paragraph's last line does. (Left-to-right text; a right-to-left
+/// one-liner ends at the margin, where its next paragraph's indent shows.) A hanging indent set with no space
+/// between paragraphs looks the same and is split too; see docs/cleanroom/REVIEW-LATER.md.
+static int kpl_indent_follows_one_liner(const KPLPage *page, size_t index, float size, float pageWidth) {
+    if (index < 1 || index + 1 >= page->lineCount) {
+        return 0;
+    }
+    const KPLLine *previous = &page->lines[index - 1];
+    const KPLLine *line = &page->lines[index];
+    const KPLLine *next = &page->lines[index + 1];
+    if (previous->rtl || line->rtl || next->rtl || next->whitespaceOnly || kpl_lines_differ_in_size(line, next)) {
+        return 0;
+    }
+    float pitch = line->baseline - previous->baseline;
+    float nextPitch = next->baseline - line->baseline;
+    // The new paragraph's own lines are no farther apart than it is from the one-liner (a paragraph gap can only
+    // come before it): a line after it set farther down opens a paragraph of its own, as in a chat log.
+    if (fabsf(line->box.x0 - previous->box.x0) > 0.2f * size || nextPitch < 0.5f * size
+        || nextPitch > pitch + 0.1f * size) {
+        return 0;
+    }
+    float indent = line->box.x0 - next->box.x0;
+    float rightEdge = kpl_maxf(line->box.x1, next->box.x1);
+    return indent >= 0.9f * size && indent <= pageWidth * 0.35f
+        && previous->box.x1 < rightEdge - 2.0f * size;
+}
+
 /// The drop cap joined to the start of `line` (see kpl_join_drop_caps), or NULL. The initial stands at the
 /// paragraph's margin, outside the line's box.
 static const KPLChar *kpl_line_drop_cap(const KPLPage *page, const KPLLine *line) {
@@ -2868,6 +3012,9 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
                     indent = line->box.x0 - reference;
                 }
                 if (indent >= 0.9f * size && indent <= metrics.pageWidth * 0.35f) {
+                    startBlock = 1;
+                } else if (current->lineCount == 1
+                           && kpl_indent_follows_one_liner(page, index, size, metrics.pageWidth)) {
                     startBlock = 1;
                 }
             }

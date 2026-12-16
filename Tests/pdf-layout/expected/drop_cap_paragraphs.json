@@ -65,6 +65,25 @@
      "larger": false
     }
    ]
+  },
+  {
+   "error": 0,
+   "blocks": [
+    {
+     "text": "By the time the ferry horn sounded she had\ngiven up on the lanterns and started on the\ngulls instead, which was hopeless, since they\nwould not hold still and kept trading places\non the railings like children at a birthday",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "The ferry left at dawn with nobody\naboard but the pilot and a crate of\noranges, and by noon the fog had\nlifted from the strait and the gulls had\nfollowed the wake all the way to the island.",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    }
+   ]
   }
  ]
 }

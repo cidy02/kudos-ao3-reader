@@ -105,6 +105,10 @@ UNI_GROUPS = [
     ("\u0627\u0628\u062a\u062b\u062c\u062d\u062e\u062f\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637"
      "\u0644\u0645\u0646\u0647\u0648\u064a", 500, "40 0 460 700"),
     ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 500, "40 0 460 700"),
+    # Thin strokes: lying on the baseline (as a kashida's does, mapped to U+0003 or "~"), raised, and lowered.
+    ("\u0003~", 500, "0 0 500 60"),
+    ("=", 500, "40 250 460 330"),
+    ("_", 500, "0 -150 500 -100"),
 ]
 UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
 

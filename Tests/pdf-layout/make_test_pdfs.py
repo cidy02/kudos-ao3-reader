@@ -28,6 +28,27 @@ GAP_HEADING_PARAGRAPHS = [
     "She opened every window and sat on the step until the light went orange.",
 ]
 
+GAP_INDENTED = ["The keeper climbed the tower stairs one slow step at a time while the gulls argued on "
+                "the rail below him and the boats knocked against the quay in the grey light before morning.",
+                "She trimmed the wick and wiped the glass and counted the ships that had come home in the night, "
+                "and then she went down to the kitchen to make the tea.",
+                "Then we wait for the tide to turn, Tobin said at last, and sat on the step.",
+                "Nobody in the village could remember a winter as long as that one, and the older men who mended "
+                "nets on the harbour wall said that the sea itself had forgotten how to thaw again."]
+
+# Long enough that, starting at the first-line indent, it ends as far from the right edge: it looks centred.
+INDENT_ONE_LINER = "Then we wait for the tide to turn, Tobin said at last, and sat down on the step."
+# Too long to look centred, and ending short of the right margin: a one-line paragraph, not part of the next.
+INDENT_ONE_LINER_LONG = "Then we wait for the tide to turn, Tobin said at last, and he sat down on the cold step."
+
+# A chat log set with a hanging indent: the speaker, then the message, whose wrapped lines start under the message.
+CHAT_LOG = [
+    ("MARA:", ["The lantern on the far end of the breakwater", "went out again just after ten,",
+               "so I counted thirty nine."]),
+    ("TOBIN:", ["Forty, if you count the one in the bakery", "window, which the keeper always did,", "every winter."]),
+    ("MARA:", ["Then the keeper was wrong about the", "number, and right about the bakery."]),
+]
+
 PROSE = [
     "Mara counted the lanterns along the harbour wall twice, because the first count came out odd and the old "
     "keeper had always insisted there were forty. The fog made the far ones look like smudges of butter on grey "
@@ -222,6 +243,45 @@ def case_gap_before_heading():
             y -= 14
         following = pieces[index + 1] if index + 1 < len(pieces) else None
         y -= 70 if isinstance(following, tuple) or piece == short[6] else 12
+    # Page 2: indented paragraphs, where a one-line paragraph after the gap stands about mid-page (its first-line
+    # indent on the left, the rest of the measure on the right) without being centred: the gap stays a scene break.
+    page2 = ""
+    y = TOP
+    for index, piece in enumerate(GAP_INDENTED):
+        for number, line in enumerate(wrap(piece, 92)):
+            page2 += text(line, LEFT + (48 if number == 0 else 0), y)
+            y -= 14
+        y -= 70 if index == 1 else 12
+    return [Page(content), Page(page2)]
+
+
+def case_indent_only_scene_break():
+    # Paragraphs marked only by a first-line indent, with no space between them; a two-line gap is the scene break,
+    # and the one-line paragraph after it starts at the indent, roughly mid-page.
+    pages = []
+    for one_liner in (INDENT_ONE_LINER, INDENT_ONE_LINER_LONG):
+        content = ""
+        y = TOP
+        for index, piece in enumerate(PROSE[0:3] + [one_liner] + PROSE[3:5]):
+            for number, line in enumerate(wrap(piece, 92)):
+                content += text(line, LEFT + (48 if number == 0 else 0), y)
+                y -= 14
+            if index == 2:
+                y -= 28
+        pages.append(Page(content))
+    return pages
+
+
+def case_hanging_indent_chat():
+    # Each message's wrapped lines start under its first word; messages are a few points apart.
+    content = ""
+    y = TOP
+    for speaker, lines in CHAT_LOG:
+        content += text(speaker, LEFT, y)
+        for line in lines:
+            content += text(line, LEFT + 86, y)
+            y -= 14
+        y -= 3
     return [Page(content)]
 
 
@@ -274,6 +334,13 @@ LINE_JOINS = [
 ]
 LINE_JOINS_ITALIC = ("her eyes on the door, where somebody had chalked a word she could not quite ", "remem-", "bered",
                      " the next morning, though she tried for most of the long walk home again.")
+LINE_JOINS_KEPT = [
+    "The plans for the harbour had been drawn up long before the storm came, and both the pre-",
+    "and post-storm surveys were kept in the office with a note from Tobin that said only: I d-",
+    "don't know where the rest went. The man who came to the meeting meant to give the ad-",
+    "dress himself, and then they voted to keep the old charts by the door, and to re-",
+    "order the new ones by date, with a list of the boats that had come home in the night.",
+]
 
 
 def case_line_joins():
@@ -284,7 +351,10 @@ def case_line_joins():
     y = TOP - 14 * len(LINE_JOINS)
     a, b, c, d = LINE_JOINS_ITALIC
     content += runs([("F1", a), ("F2", b)], LEFT, y) + runs([("F2", c), ("F1", d)], LEFT, y - 14)
-    return [Page(content)]
+    # Page 2: hyphens at a line's end that stay: a suspended one ("pre-" then "and post-storm") and a stammer ("d-"
+    # then "don't"); and two that go though they look alike ("ad-" then "dress", "re-" then "order").
+    page2 = "".join(text(line, LEFT, TOP - 14 * i) for i, line in enumerate(LINE_JOINS_KEPT))
+    return [Page(content), Page(page2)]
 
 
 def case_styled_runs():
@@ -520,6 +590,23 @@ def case_rtl_mixed_spacing():
     return [Page(content)]
 
 
+KASHIDA_LINES = [("سلا\u0003م من البحر", "سلام من البحر"), ("سلا~م من الب~حر", "سلام من البحر"),
+                 ("سلا=م من الب_حر", "سلا=م من الب_حر"), ("سلا-م من البحر~", "سلا-م من البحر~"),
+                 ("abc~def", "abc~def")]
+
+
+def case_kashida_strokes():
+    # Kashida stretches inside Arabic words, mapped to a control character or to "~", are dropped without splitting
+    # the word; thin strokes that stand off the baseline, a taller glyph, a stroke ending a word, or a stroke between
+    # Latin letters stay text.
+    content = ""
+    y = TOP
+    for drawn, _ in KASHIDA_LINES:
+        content += u_text(visual_rtl(drawn) if drawn[0] != "a" else drawn, 300, y)
+        y -= 40
+    return [Page(content)]
+
+
 def case_rtl_astral():
     # An emoji inside right-to-left lines: PDFium hands back its surrogate halves low first there. Line 1 draws it
     # in the stream, line 2 draws it afterwards into a gap left for it.
@@ -600,6 +687,10 @@ CAP_BODY = ["Nobody in the village could remember a winter as long as that one, 
             "who mended nets on the harbour wall said that the sea itself had forgotten how to thaw again."]
 CAP_QUOTE = ["Keep the light burning, my mother wrote, whatever the weather does and whoever",
              "knocks at the door after dark, until the last of the boats is safely home in the harbour."]
+CAP_LEFT_COLUMN = wrap(PROSE[1], 46)[:5]
+CAP_RIGHT_COLUMN = ["he ferry left at dawn with nobody", "aboard but the pilot and a crate of",
+                    "oranges, and by noon the fog had", "lifted from the strait and the gulls had",
+                    "followed the wake all the way to the island."]
 
 
 def case_drop_cap_paragraphs():
@@ -614,7 +705,37 @@ def case_drop_cap_paragraphs():
     page2 += paragraph(CAP_BESIDE, 108, TOP - 28)[0] + text("* * *", 291, TOP - 70)
     page2 += paragraph(CAP_BODY, LEFT, TOP - 84)[0] + text(CAP_NEXT[0], LEFT + 22, TOP - 112)
     page2 += text(CAP_NEXT[1], LEFT, TOP - 126)
-    return [Page(page1), Page(page2)]
+    # Page 3: a drop cap at the top of the right-hand column, drawn after the left-hand column, whose third line
+    # shares the initial's baseline.
+    page3 = paragraph(CAP_LEFT_COLUMN, LEFT, TOP)[0] + text("T", 330, TOP - 28, size=52)
+    page3 += paragraph(CAP_RIGHT_COLUMN[:3], 366, TOP)[0] + paragraph(CAP_RIGHT_COLUMN[3:], 330, TOP - 42)[0]
+    return [Page(page1), Page(page2), Page(page3)]
+
+
+LARGE_INLINE = ["The keeper climbed the tower stairs one slow step at a time while the gulls argued on",
+                "the rail below him", " and the boats knocked against the quay in the grey light,",
+                "and she said it was ", " cold on the wall that the gulls froze to the rail."]
+LARGE_ABOVE = "She put the kettle on and waited."
+LARGE_RIGHT = "Notes from the lamp room"
+
+
+def case_large_glyphs_inline():
+    # Glyphs far larger than the text beside them that are not drop caps, so stay in their lines: a chapter number
+    # set at 30 points with a note mark raised beside it before its 14-point title, a word after a small superscript,
+    # and a 26-point word inside a paragraph whose line above runs on over it.
+    content = (f"BT /F3 30 Tf {LEFT} {TOP} Td (1) Tj /F3 7 Tf 5 Ts (*) Tj 0 Ts "
+               "/F3 14 Tf ( The Storm on the Wall) Tj ET\n")
+    y = TOP - 40
+    content += text(LARGE_INLINE[0], LEFT, y)
+    content += f"BT /F1 12 Tf {LEFT} {y - 14} Td ({LARGE_INLINE[1]}) Tj /F1 6 Tf 4 Ts (2) Tj 0 Ts " \
+               f"/F1 12 Tf ({LARGE_INLINE[2]}) Tj ET\n"
+    content += f"BT /F1 12 Tf {LEFT} {y - 28} Td ({LARGE_INLINE[3]}) Tj /F1 26 Tf (SO) Tj " \
+               f"/F1 12 Tf ({LARGE_INLINE[4]}) Tj ET\n"
+    # Page 2: the chapter number with text near it that is not beside it: an indented line well above its capitals,
+    # and a line far to its right, within its height.
+    heading = f"BT /F3 30 Tf {LEFT} {TOP - 30} Td (2) Tj /F3 14 Tf ( The Calm After) Tj ET\n"
+    page2 = text(LARGE_ABOVE, LEFT + 22, TOP) + heading + text(LARGE_RIGHT, 330, TOP - 16)
+    return [Page(content), Page(page2)]
 
 
 JUSTIFIED = wrap(PROSE[2], 60)
@@ -997,7 +1118,10 @@ CASES = {
     "gap_scene_break": case_gap_scene_break,
     "gap_before_heading": case_gap_before_heading,
     "drop_cap_paragraphs": case_drop_cap_paragraphs,
+    "large_glyphs_inline": case_large_glyphs_inline,
     "edge_blank_scene_break": case_edge_blank_scene_break,
+    "indent_only_scene_break": case_indent_only_scene_break,
+    "hanging_indent_chat": case_hanging_indent_chat,
     "margin_page_numbers": case_margin_page_numbers,
     "verse_and_hyphen": case_verse_and_hyphen,
     "line_joins": case_line_joins,
@@ -1013,6 +1137,7 @@ CASES = {
     "rtl_line_openers": case_rtl_line_openers,
     "rtl_mixed_spacing": case_rtl_mixed_spacing,
     "rtl_astral": case_rtl_astral,
+    "kashida_strokes": case_kashida_strokes,
     "turned_page_order": case_turned_page_order,
     "letter_spaced_headings": case_letter_spaced_headings,
     "drop_cap": case_drop_cap,
