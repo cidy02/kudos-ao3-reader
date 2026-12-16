@@ -329,9 +329,14 @@ class WorkImporter(
         } else {
             null
         }
+        // iOS imports a converted document through its EPUB path, so what the converter wrote
+        // (the page's own title, language, subjects, word count, chapters) reaches the work.
+        val convertedMetadata = if (format in METADATA_CONVERSIONS) EpubImportMetadata.inspect(finalBytes) else null
 
         var work = SavedWork(
-            title = exported?.title?.takeIf { it.isNotBlank() } ?: title,
+            title = exported?.title?.takeIf { it.isNotBlank() }
+                ?: convertedMetadata?.title?.takeIf { it.isNotBlank() }
+                ?: title,
             author = exported?.author.orEmpty(),
             sourceUrl = exported?.sourceUrl.orEmpty(),
             summary = exported?.summary.orEmpty(),
@@ -343,6 +348,8 @@ class WorkImporter(
             downloadedAt = downloadedAt,
             lastModifiedAt = workRepository.currentInstant()
         )
+        // Fill only: a calibre/FanFicFare label block, when present, stays authoritative.
+        if (convertedMetadata != null) work = convertedMetadata.applyTo(work, fillOnly = true)
         if (epubMetadata != null) {
             val existing = WorkIdentityIndex.findImportedEpub(
                 sourceUrl = epubMetadata.sourceUrl,
@@ -560,9 +567,17 @@ class WorkImporter(
                 val current = workRepository.getWork(work.id)
                     ?: return WorkImportResult.Failure(null, AO3Error.Validation("This local work no longer exists."))
                 // DATA-2, iOS `replaceEPUB`: chapter counts measured from the old bytes go.
+                val refreshed = WorkRecordFieldsMerge.clearCountsIfBytesChanged(
+                    current, current.epubDigest, BackupPaths.sha256(rebuilt)
+                ).copy(hasEpub = true, remoteEpubPending = false, lastModifiedAt = Instant.now())
+                // A rebuilt EPUB often knows more than the old one (a word count, chapters,
+                // subjects); fill the gaps without overwriting anything the work already has.
                 val saved = workRepository.upsert(
-                    WorkRecordFieldsMerge.clearCountsIfBytesChanged(current, current.epubDigest, BackupPaths.sha256(rebuilt))
-                        .copy(hasEpub = true, remoteEpubPending = false, lastModifiedAt = Instant.now())
+                    if (format in METADATA_CONVERSIONS) {
+                        EpubImportMetadata.inspect(rebuilt).applyTo(refreshed, fillOnly = true)
+                    } else {
+                        refreshed
+                    }
                 )
                 val previous = WorkConversionRecord.decode(fileStore.readConversionRecord(work.id))
                 recordConversion(
@@ -654,6 +669,9 @@ class WorkImporter(
     }
 
     companion object {
+        /** Formats built by [io.github.cidy02.kudos.works.converters.EpubBuilder.archive], whose metadata is read back. */
+        private val METADATA_CONVERSIONS = setOf(ImportedFileFormat.HTML, ImportedFileFormat.TEXT, ImportedFileFormat.ZIP)
+
         /** ZIP local-file-header magic — a real EPUB is a ZIP container. */
         private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 

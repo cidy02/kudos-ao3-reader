@@ -27,6 +27,20 @@ class WorkConversionRecordTest {
         assertFalse(WorkConversionRecord.isStale(WorkConversionRecord.decode("invalid".encodeToByteArray())))
     }
 
+    // READ-3 changed HTML, text and ZIP output but not PDF's, so only those offer a rebuild.
+    @Test fun onlyFormatsWhoseOutputChangedAfterTheStampAreStale() {
+        fun record(format: String, version: Int) =
+            WorkConversionRecord(version, format, "story", converterPlatform = "android")
+        for (format in listOf("html", "plainText", "zip")) {
+            assertTrue(format, record(format, 2).isStale)
+            assertFalse(format, record(format, 3).isStale)
+        }
+        assertFalse(record("pdf", 2).isStale)
+        assertTrue(record("pdf", 1).isStale)
+        assertTrue(record("somethingNew", WorkConversionRecord.CURRENT_VERSION - 1).isStale)
+        assertFalse(WorkConversionRecord(2, "html", "story.html", converterPlatform = "ios").isStale)
+    }
+
     @Test fun sidecarRoundTripsBesideTheOriginalWithSwiftsDateShape() = runBlocking {
         val root = Files.createTempDirectory("conversion-stamp")
         try {

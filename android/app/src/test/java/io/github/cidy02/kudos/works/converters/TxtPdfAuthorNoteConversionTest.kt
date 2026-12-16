@@ -67,7 +67,7 @@ class TxtPdfAuthorNoteConversionTest {
         val text = "A/N: note.\n\nStory body."
         val epub = PlainTextWorkConverter().convert("Titled", text.toByteArray(Charsets.UTF_8))
         assertNotNull(epub)
-        val chapter = readZipEntry(epub!!, "OEBPS/content.html")?.toString(Charsets.UTF_8)
+        val chapter = readZipEntry(epub!!, "OEBPS/chapter-1.xhtml")?.toString(Charsets.UTF_8)
         assertNotNull(chapter)
         assertTrue(chapter!!.contains("author-note"))
         assertTrue(chapter.contains("""epub:type="note""""))
