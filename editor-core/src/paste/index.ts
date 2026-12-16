@@ -3,6 +3,7 @@
 // matters most: italics and bold from Google Docs survive, even though they arrive as inline styles AO3 would drop.
 // Everything happens on a parse5 tree; nothing touches the page's DOM, and nothing is fetched (P7).
 import { parse, serialize } from 'parse5';
+import { escapeSpacers } from '../serialize.ts';
 import { cssRuleMatches, dropCssComments, dropImportant, hasMsoProperty } from '../scan.ts';
 
 export type PasteSource = 'google-docs' | 'word' | 'apple' | 'ao3' | 'web';
@@ -285,5 +286,5 @@ export function precleanPaste(html: string): { html: string; report: PrecleanRep
   visit(body);
   if (source === 'word') wordLists(body, listStyles, markers, report);
   // parse5 writes a literal ____spacer____ back out, and AO3 would delete it when it saves (spec A; part 1, S5).
-  return { html: serialize(body as never).replaceAll('____spacer____', '____spacer&#95;___'), report };
+  return { html: escapeSpacers(serialize(body as never)), report };
 }

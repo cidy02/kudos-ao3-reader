@@ -319,7 +319,9 @@ static KPLAffine kpl_multiply(const KPLAffine *first, const KPLAffine *then) {
 /// FPDF_PageToDevice answers in whole device units, so map at 64 units per point and far-apart points, then
 /// divide: the derived matrix is accurate to well under a hundredth of a point. A page too large for 64 units per
 /// point in an int (a media box of millions of points) gets fewer units per point, so device sizes stay well inside
-/// int range, and the far points move further apart, so the matrix keeps its precision.
+/// int range, and the far points move further apart, so the matrix keeps its precision. The points mapped are the
+/// page box's own corner and points a span away from it, never user-space (0, 0): a box may start tens of millions
+/// of points from the origin, where the origin's device position would not fit in an int.
 static KPLAffine kpl_page_affine(FPDF_PAGE page, float width, float height) {
     const double maxDevice = 4.0e8;  // device sizes, offsets and spans together stay below INT_MAX
     double largest = width > height ? (double)width : (double)height;
@@ -335,18 +337,37 @@ static KPLAffine kpl_page_affine(FPDF_PAGE page, float width, float height) {
     if (sizeY < 1) {
         sizeY = 1;
     }
+    // The corner of the page's box (media box clipped by crop box) in user space.
+    double cornerX = 0.0, cornerY = 0.0;
+    FS_RECTF bounds;
+    if (FPDF_GetPageBoundingBox(page, &bounds) && kpl_finite(bounds.left) && kpl_finite(bounds.right)
+        && kpl_finite(bounds.top) && kpl_finite(bounds.bottom)) {
+        cornerX = fmin((double)bounds.left, (double)bounds.right);
+        cornerY = fmin((double)bounds.top, (double)bounds.bottom);
+    }
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0;
     const double span = largest > 4096.0 ? largest : 4096.0;
-    FPDF_PageToDevice(page, 0, 0, sizeX, sizeY, 0, 0.0, 0.0, &x0, &y0);
-    FPDF_PageToDevice(page, 0, 0, sizeX, sizeY, 0, span, 0.0, &x1, &y1);
-    FPDF_PageToDevice(page, 0, 0, sizeX, sizeY, 0, 0.0, span, &x2, &y2);
+    FPDF_PageToDevice(page, 0, 0, sizeX, sizeY, 0, cornerX, cornerY, &x0, &y0);
+    FPDF_PageToDevice(page, 0, 0, sizeX, sizeY, 0, cornerX + span, cornerY, &x1, &y1);
+    FPDF_PageToDevice(page, 0, 0, sizeX, sizeY, 0, cornerX, cornerY + span, &x2, &y2);
     KPLAffine m;
     m.a = (x1 - x0) / scale / span;
     m.b = (y1 - y0) / scale / span;
     m.c = (x2 - x0) / scale / span;
     m.d = (y2 - y0) / scale / span;
-    m.e = x0 / scale;
-    m.f = y0 / scale;
+    // The page maps to the device turned by a multiple of a quarter turn at one point per point, so each entry is
+    // 0 or +-1 up to the device rounding. Snap it: far from user-space (0, 0) the rounding, times the corner's
+    // distance from the origin, would shift the whole page.
+    double *entries[4] = { &m.a, &m.b, &m.c, &m.d };
+    for (int index = 0; index < 4; index++) {
+        double nearest = round(*entries[index]);
+        if (fabs(*entries[index] - nearest) < 1e-3) {
+            *entries[index] = nearest;
+        }
+    }
+    // x' = a*(x - cornerX) + c*(y - cornerY) + x0/scale, written as one affine map of (x, y).
+    m.e = x0 / scale - (m.a * cornerX + m.c * cornerY);
+    m.f = y0 / scale - (m.b * cornerX + m.d * cornerY);
     return m;
 }
 
@@ -472,6 +493,11 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
         }
         ch.code = unicode;
         int generated = FPDFText_IsGenerated(text, index) == 1;
+        if (!generated && kpl_is_whitespace(unicode) && FPDFText_GetTextObject(text, index) == NULL) {
+            // A space PDFium made up without marking it generated (it does so at the far side of a gap in
+            // right-to-left text): no text object drew it, so it is a hint like any generated space.
+            generated = 1;
+        }
 
         if (generated) {
             // PDFium's inserted spaces and line breaks carry no geometry of their own; place them at the end of the
@@ -761,14 +787,17 @@ static int kpl_collect_vectors(FPDF_PAGEOBJECT object, const KPLAffine *parentTo
 }
 
 /// Counts the page's non-space characters by the quarter turn (clockwise as seen on the page, 0-3) their text runs
-/// at, into `votes`; characters at any other angle (a diagonal watermark) count only in `*total`. `firstIndex[t]`
-/// is the first character index of each quarter turn (INT_MAX when there is none). Returns the turn most characters
-/// share (0 on a tie with left to right).
-static int kpl_quarter_turn_votes(FPDF_TEXTPAGE text, const KPLAffine *toPage, int votes[4], int firstIndex[4],
-                                  int *total) {
+/// at, into `votes`, and the lines each quarter turn's text makes into `lines` (a new line wherever the text of that
+/// turn moves across its direction by more than 0.8 of its size, in stream order); characters at any other angle (a
+/// diagonal watermark) count only in `*total`. `firstIndex[t]` is the first character index of each quarter turn
+/// (INT_MAX when there is none).
+static void kpl_quarter_turn_votes(FPDF_TEXTPAGE text, const KPLAffine *toPage, int votes[4], int lines[4],
+                                   int firstIndex[4], int *total) {
     int count = FPDFText_CountChars(text);
+    float lastCross[4] = { 0, 0, 0, 0 };
     for (int turns = 0; turns < 4; turns++) {
         votes[turns] = 0;
+        lines[turns] = 0;
         firstIndex[turns] = INT_MAX;
     }
     *total = 0;
@@ -779,6 +808,7 @@ static int kpl_quarter_turn_votes(FPDF_TEXTPAGE text, const KPLAffine *toPage, i
         (*total)++;
         FS_MATRIX matrix = { 1, 0, 0, 1, 0, 0 };
         int turns = 0;
+        double scale = 1.0;
         if (FPDFText_GetMatrix(text, index, &matrix)) {
             double dx = 0, dy = 0;
             kpl_direction(toPage, matrix.a, matrix.b, &dx, &dy);
@@ -794,19 +824,70 @@ static int kpl_quarter_turn_votes(FPDF_TEXTPAGE text, const KPLAffine *toPage, i
             } else {
                 continue;
             }
+            double determinant = fabs((double)matrix.a * matrix.d - (double)matrix.b * matrix.c);
+            if (determinant > 0) {
+                scale = sqrt(determinant);
+            }
         }
         votes[turns]++;
         if (index < firstIndex[turns]) {
             firstIndex[turns] = index;
         }
-    }
-    int best = 0;
-    for (int turns = 1; turns < 4; turns++) {
-        if (votes[turns] > votes[best]) {
-            best = turns;
+        double originX = 0, originY = 0;
+        float size = (float)(FPDFText_GetFontSize(text, index) * scale);
+        if (!(size > 0.5f) || !kpl_finite(size)) {
+            size = 10.0f;
+        }
+        if (FPDFText_GetCharOrigin(text, index, &originX, &originY)) {
+            float pageX = 0, pageY = 0;
+            kpl_apply(toPage, originX, originY, &pageX, &pageY);
+            float cross = turns % 2 == 0 ? pageY : pageX;  // across the direction the text runs
+            if (lines[turns] == 0 || !(fabsf(cross - lastCross[turns]) <= 0.8f * size)) {
+                lines[turns]++;
+            }
+            lastCross[turns] = cross;
+        } else if (lines[turns] == 0) {
+            lines[turns] = 1;
         }
     }
-    return best;
+}
+
+/// Picks the quarter turn the page is read in (`*mainTurns`) and the one other turn whose text is read in a frame
+/// of its own (`*sideTurns`, -1 for none). Text that runs left to right is read whenever there is any: the page is
+/// turned only for a group of two or more lines that has more lines and more characters than the left-to-right
+/// text (a landscape page drawn turned), and then the left-to-right text becomes the side group, however little
+/// there is, so no letters are lost. Otherwise a side group needs two or more lines and a fifth of the page's
+/// characters (a page half set sideways). A single sideways line (a margin stamp, a watermark running up the
+/// page) never turns the page and is never a side group, whatever share of the characters it holds.
+static void kpl_choose_turns(const int votes[4], const int lines[4], int total, int *mainTurns, int *sideTurns) {
+    int best = 0;
+    if (votes[0] == 0) {
+        for (int turns = 1; turns < 4; turns++) {
+            if (votes[turns] > votes[best]) {
+                best = turns;
+            }
+        }
+    } else {
+        for (int turns = 1; turns < 4; turns++) {
+            if (lines[turns] >= 2 && votes[turns] > votes[0] && lines[turns] > lines[0]
+                && (best == 0 || votes[turns] > votes[best])) {
+                best = turns;
+            }
+        }
+    }
+    int side = -1;
+    if (best != 0 && votes[0] > 0) {
+        side = 0;
+    } else {
+        for (int turns = 0; turns < 4; turns++) {
+            if (turns != best && votes[turns] > 0 && lines[turns] >= 2 && 5 * votes[turns] >= total
+                && (side < 0 || votes[turns] > votes[side])) {
+                side = turns;
+            }
+        }
+    }
+    *mainTurns = best;
+    *sideTurns = side;
 }
 
 /// Maps page space (width x height, y down) to the space of text that runs `quarterTurns` clockwise, so that text
@@ -842,6 +923,7 @@ static void kpl_page_clear(KPLPage *page, KPLError error) {
     page->blocks = NULL;
     page->vectors = NULL;
     page->charCount = page->lineCount = page->blockCount = page->vectorCount = 0;
+    page->sideFirstBlock = page->sideBlockCount = 0;
     page->error = error;
 }
 
@@ -905,6 +987,9 @@ static KPLError kpl_page_merge_side(KPLPage *page, KPLPage *side, int sideFirst)
     page->charCount = charCount;
     page->lines = lines;
     page->lineCount = lineCount;
+    page->sideFirstBlock = sideFirst ? 0 : page->blockCount;
+    page->sideBlockCount = side->blockCount;
+    page->sideBox = side->pageBox;
     page->blocks = blocks;
     page->blockCount = blockCount;
     page->fonts = fonts;
@@ -917,11 +1002,12 @@ static KPLError kpl_page_merge_side(KPLPage *page, KPLPage *side, int sideFirst)
 
 /// Reads chars and vectors of one page into `page` (PDFium part, under the lock), then builds the layout.
 ///
-/// The page is read in the direction most of its text runs (a landscape page drawn turned, without /Rotate, is
-/// turned so that text runs left to right). Text running in one other quarter-turn direction is read in its own
-/// frame too when it holds at least a fifth of the page's characters (a page half set sideways): its lines and
-/// blocks follow (or, when it comes first in the text stream, precede) the main ones, with their boxes in that
-/// frame. Smaller sideways groups and text at any other angle (margin stamps, watermarks) are left out.
+/// The page is read in the direction its text runs (a landscape page drawn turned, without /Rotate, is turned so
+/// that text runs left to right; see kpl_choose_turns). Text running in one other quarter-turn direction is read in
+/// its own frame too (a page half set sideways, or the upright text of a turned page): its lines and blocks follow
+/// (or, when it comes first in the text stream, precede) the main ones, with their boxes in that frame, and the page
+/// records which blocks they are (`sideFirstBlock`, `sideBlockCount`, `sideBox`). Single sideways lines and text at
+/// any other angle (margin stamps, watermarks) are left out.
 static void kpl_load_page_into(KPLDocument *document, size_t pageIndex, KPLPage *page, float pitch) {
     kpl_lock();
     FPDF_PAGE pdfPage = FPDF_LoadPage(document->pdf, (int)pageIndex);
@@ -955,21 +1041,17 @@ static void kpl_load_page_into(KPLDocument *document, size_t pageIndex, KPLPage 
         error = KPL_ERR_PAGE;
     } else {
         int votes[4];
+        int lineCounts[4];
         int firstIndex[4];
         int total = 0;
-        quarterTurns = kpl_quarter_turn_votes(text, &pageSpace, votes, firstIndex, &total);
+        kpl_quarter_turn_votes(text, &pageSpace, votes, lineCounts, firstIndex, &total);
+        kpl_choose_turns(votes, lineCounts, total, &quarterTurns, &sideTurns);
         if (quarterTurns != 0) {
             KPLAffine turn = kpl_quarter_turn(quarterTurns, width, height);
             toPage = kpl_multiply(&pageSpace, &turn);
             if (quarterTurns % 2 != 0) {
                 page->pageBox.x1 = height;
                 page->pageBox.y1 = width;
-            }
-        }
-        for (int turns = 0; turns < 4; turns++) {
-            if (turns != quarterTurns && votes[turns] > 0 && 5 * votes[turns] >= total
-                && (sideTurns < 0 || votes[turns] > votes[sideTurns])) {
-                sideTurns = turns;
             }
         }
         error = kpl_read_chars(page, text, &toPage);
@@ -1077,6 +1159,12 @@ static void kpl_sanitize_char(KPLChar *ch, const KPLChar *previous) {
 #define KPL_HINT_BREAK (1u << 29)     // PDFium put a line break just before it
 #define KPL_HINT_INSERTED (1u << 30)  // placed into its line by position, out of stream order (see kpl_build_lines)
 #define KPL_HINTS (KPL_HINT_SPACE | KPL_HINT_BREAK | KPL_HINT_INSERTED)
+// Marks kpl_finish_line leaves on a line's first and last characters for kpl_join_drop_caps, which needs to know
+// whether whitespace (a space glyph, or PDFium's space hint) stood there before it was trimmed: a drop cap that is a
+// one-letter word ("I", "A") is followed by one. kpl_build_layout_frame clears them, so they never reach a caller.
+#define KPL_EDGE_SPACE_BEFORE (1u << 26)
+#define KPL_EDGE_SPACE_AFTER (1u << 27)
+#define KPL_EDGE_MARKS (KPL_EDGE_SPACE_BEFORE | KPL_EDGE_SPACE_AFTER)
 
 /// Left and right of a character's advance (falls back to its box).
 static float kpl_advance_x0(const KPLChar *ch) {
@@ -1098,23 +1186,208 @@ static float kpl_char_gap(const KPLChar *previous, const KPLChar *ch) {
     return kpl_advance_x0(previous) - kpl_advance_x1(ch);
 }
 
+// MARK: - Layout: column evidence
+
+/// A run: characters that follow one another in the text stream on one baseline, with their horizontal extent. Runs
+/// are what PDFium's stream says is drawn together, before any line is split; they are the evidence for and
+/// against a column gutter (see kpl_column_gutter).
+typedef struct {
+    float x0;
+    float x1;
+    float baseline;
+    float size;
+} KPLRun;
+
+/// The page's runs, sorted by baseline.
+typedef struct {
+    KPLRun *runs;
+    size_t count;
+} KPLRunIndex;
+
+static int kpl_compare_run_baselines(const void *a, const void *b) {
+    float x = ((const KPLRun *)a)->baseline;
+    float y = ((const KPLRun *)b)->baseline;
+    return (x > y) - (x < y);
+}
+
+/// Whether two characters sit on one baseline, allowing a superscript or subscript (smaller type, shifted by less
+/// than about half the larger size).
+static int kpl_same_baseline(float baselineA, float sizeA, float baselineB, float sizeB) {
+    float larger = kpl_maxf(sizeA, sizeB);
+    float smaller = kpl_minf(sizeA, sizeB);
+    float shift = fabsf(baselineA - baselineB);
+    return shift <= 0.3f * larger || (smaller < 0.85f * larger && shift <= 0.6f * larger);
+}
+
+static int kpl_is_line_break_code(uint32_t code) {
+    return code == '\r' || code == '\n';
+}
+
+/// Whether a raw character's box and size can be measured (see kpl_build_run_index).
+static int kpl_measurable(const KPLChar *ch) {
+    float width = ch->box.x1 - ch->box.x0;
+    return kpl_finite(ch->size) && ch->size > 0.1f && kpl_finite(ch->baseline) && kpl_finite(ch->box.x0)
+        && kpl_finite(ch->box.x1) && width >= 0.0f && width <= 4.0f * ch->size;
+}
+
+/// Collects the runs of the page's own (not generated, not rotated) characters. Whitespace extends no run and ends
+/// none; a character whose box or size makes no sense is skipped. Returns 0 on memory failure.
+static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
+    index->runs = NULL;
+    index->count = 0;
+    size_t capacity = 0;
+    int open = 0;
+    KPLRun run = { 0, 0, 0, 0 };
+    for (size_t at = 0; at < page->charCount; at++) {
+        const KPLChar *ch = &page->chars[at];
+        if ((ch->flags & (KPL_CHAR_GENERATED | KPL_CHAR_ROTATED)) != 0 || kpl_char_is_space(ch)) {
+            continue;
+        }
+        if (!kpl_measurable(ch)) {
+            continue;
+        }
+        float size = ch->size;
+        if (open && kpl_same_baseline(run.baseline, run.size, ch->baseline, size)) {
+            run.x0 = kpl_minf(run.x0, ch->box.x0);
+            run.x1 = kpl_maxf(run.x1, ch->box.x1);
+            continue;
+        }
+        if (open) {
+            if (!kpl_reserve((void **)&index->runs, &capacity, index->count + 1, sizeof(KPLRun))) {
+                return 0;
+            }
+            index->runs[index->count++] = run;
+        }
+        run.x0 = ch->box.x0;
+        run.x1 = ch->box.x1;
+        run.baseline = ch->baseline;
+        run.size = size;
+        open = 1;
+    }
+    if (open) {
+        if (!kpl_reserve((void **)&index->runs, &capacity, index->count + 1, sizeof(KPLRun))) {
+            return 0;
+        }
+        index->runs[index->count++] = run;
+    }
+    if (index->count > 1) {
+        qsort(index->runs, index->count, sizeof(KPLRun), kpl_compare_run_baselines);
+    }
+    return 1;
+}
+
+/// How many runs near a candidate gutter are looked at, and how many characters after it are read to find the
+/// extent of the text after it, at most. A page that crowds more runs than that around one baseline gives no
+/// evidence, and its line is kept whole.
+#define KPL_GUTTER_RUN_LIMIT 256u
+#define KPL_GUTTER_LOOKAHEAD 256u
+
+/// Context for telling a column gutter from a wide gap inside a line: the page's runs, and its characters in stream
+/// order, for reading how far the text after a gap reaches.
+typedef struct {
+    KPLRunIndex runs;
+    const KPLChar *chars;
+    size_t charCount;
+} KPLGutterContext;
+
+/// The horizontal extent of the text that starts at stream index `at` (the character after a wide gap) and goes on
+/// along its baseline, away from the gap, until a line break, another baseline, a move back across the gap or
+/// another gap of more than 2.5 em.
+static void kpl_part_extent(const KPLGutterContext *context, size_t at, const KPLChar *ch, float gutterStart,
+                            float gutterEnd, int rtl, float *outX0, float *outX1) {
+    float x0 = ch->box.x0;
+    float x1 = ch->box.x1;
+    size_t read = 0;
+    for (size_t next = at + 1; next < context->charCount && read < KPL_GUTTER_LOOKAHEAD; next++, read++) {
+        const KPLChar *other = &context->chars[next];
+        if (kpl_is_line_break_code(other->code)) {
+            break;
+        }
+        if ((other->flags & (KPL_CHAR_GENERATED | KPL_CHAR_ROTATED)) != 0 || kpl_char_is_space(other)
+            || !kpl_measurable(other)) {
+            continue;
+        }
+        if (!kpl_same_baseline(ch->baseline, ch->size, other->baseline, other->size)) {
+            break;
+        }
+        float size = kpl_maxf(ch->size, other->size);
+        if (!rtl && (other->box.x0 < gutterEnd - 0.2f * size || other->box.x0 - x1 > 2.5f * size)) {
+            break;
+        }
+        if (rtl && (other->box.x1 > gutterStart + 0.2f * size || x0 - other->box.x1 > 2.5f * size)) {
+            break;
+        }
+        x0 = kpl_minf(x0, other->box.x0);
+        x1 = kpl_maxf(x1, other->box.x1);
+    }
+    *outX0 = x0;
+    *outX1 = x1;
+}
+
+/// Whether the wide gap between `lastLetter` and `ch` (stream index `at`) on one baseline, with no whitespace glyph
+/// between them, is a column gutter. Justified lines, tab stops ("JOHN:" then speech), verse caesuras, contents lines
+/// without leaders and words spread by positioning all leave such gaps inside one line, so a gap alone proves
+/// nothing. It is a gutter only when the runs on the baselines around it (within 4 em, above and below) show a
+/// column: one of them starts or ends where the text after the gap starts or ends (a run below may also start up to
+/// 3 em further out, for an indented first line), and none of them runs across the gap, as the lines of one
+/// paragraph, script or table would.
+static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const KPLChar *lastLetter,
+                             const KPLChar *ch, int rtl) {
+    const KPLRunIndex *index = &context->runs;
+    if (index->count == 0) {
+        return 0;
+    }
+    float size = kpl_maxf(lastLetter->size, ch->size);
+    float gutterStart = rtl ? ch->box.x1 : lastLetter->box.x1;
+    float gutterEnd = rtl ? lastLetter->box.x0 : ch->box.x0;
+    float baseline = ch->baseline;
+    float low = baseline - 4.0f * size;
+    float high = baseline + 4.0f * size;
+    // First run at or below `low` in sorted order.
+    size_t lo = 0, hi = index->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (index->runs[mid].baseline < low) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    float partX0 = 0.0f, partX1 = 0.0f;
+    kpl_part_extent(context, at, ch, gutterStart, gutterEnd, rtl, &partX0, &partX1);
+    float partStart = rtl ? partX1 : partX0;
+    int aligned = 0;
+    size_t looked = 0;
+    for (size_t runAt = lo; runAt < index->count && index->runs[runAt].baseline <= high; runAt++) {
+        const KPLRun *run = &index->runs[runAt];
+        if (fabsf(run->baseline - baseline) < 0.5f * size) {
+            continue;  // this line's own run (or one drawn over it)
+        }
+        if (++looked > KPL_GUTTER_RUN_LIMIT) {
+            return 0;
+        }
+        if (run->x0 < gutterStart + 0.25f * size && run->x1 > gutterEnd - 0.25f * size) {
+            return 0;  // a neighbouring line runs across the gap: one block of text, not two columns
+        }
+        float runStart = rtl ? run->x1 : run->x0;
+        float inset = rtl ? runStart - partStart : partStart - runStart;  // how far the part sits inside the run
+        int edges = fabsf(run->x0 - partX0) <= 0.5f * size || fabsf(run->x1 - partX1) <= 0.5f * size;
+        if (edges || (run->baseline > baseline && inset > 0.0f && inset <= 3.0f * size)) {
+            aligned = 1;
+        }
+    }
+    return aligned;
+}
+
 /// Whether `ch` continues the line that ends with `previous`. `rtl` says the line is right-to-left text, which runs
 /// leftward (Hebrew and Arabic come in logical order, so each letter lies left of the one before it), with digits
 /// and embedded left-to-right words running rightward inside it. `lastLetter` is the open line's last non-space
-/// character when `ch` is not a space (else NULL).
+/// character when `ch` is not a space (else NULL). `context` and `at` (`ch`'s stream index) are for telling a column
+/// gutter from a wide gap inside a line.
 static int kpl_continues_line(const KPLChar *previous, const KPLChar *lastLetter, const KPLChar *ch, int breakHint,
-                              int rtl) {
+                              int rtl, const KPLGutterContext *context, size_t at) {
     float size = kpl_maxf(previous->size, ch->size);
-    float baselineShift = fabsf(ch->baseline - previous->baseline);
-    int sameBaseline = baselineShift <= 0.3f * size;
-    if (!sameBaseline) {
-        // A superscript or subscript: smaller type, shifted by less than about half the larger size, still moving
-        // along the line.
-        float smaller = kpl_minf(previous->size, ch->size);
-        float larger = kpl_maxf(previous->size, ch->size);
-        sameBaseline = smaller < 0.85f * larger && baselineShift <= 0.6f * larger;
-    }
-    if (!sameBaseline) {
+    if (!kpl_same_baseline(previous->baseline, previous->size, ch->baseline, ch->size)) {
         return 0;
     }
     // Left-to-right text moving backwards past the previous glyph's start means a new run (another line drawn over
@@ -1122,24 +1395,27 @@ static int kpl_continues_line(const KPLChar *previous, const KPLChar *lastLetter
     if (!rtl && ch->box.x0 < previous->box.x0 - 0.2f * size) {
         return 0;
     }
-    // PDFium's line-break hint is believed when the next character is far away (another column).
-    float gap = rtl ? kpl_maxf(ch->box.x0 - previous->box.x1, previous->box.x0 - ch->box.x1)
-                    : ch->box.x0 - previous->box.x1;
-    if (breakHint && gap > 3.0f * size) {
-        return 0;
-    }
-    // A gap of more than 2.5 em between two letters on one baseline is a column gutter, not a word space, even
-    // where PDFium hints only a space (two columns whose lines share a baseline). Measured from the last letter, as
-    // PDFium may put a space of its own at the far side of the gutter, and only where stream order is visual
-    // order: in left-to-right lines, and between two right-to-left letters running leftward (at a change of
-    // direction the next character in logical order is not the visual neighbour, so its distance says nothing).
-    if (lastLetter != NULL) {
+    // A gap of more than 2.5 em between two letters on one baseline may be a column gutter (two columns whose lines
+    // share a baseline), whether PDFium hints a space or a line break there (it hints either across wide gaps inside
+    // one line too). Never where the PDF drew a whitespace glyph between them (a stretched justified line, a tab),
+    // and only where the runs around show a column (kpl_column_gutter). Measured from the last letter, as PDFium may
+    // put a space of its own at the far side of the gutter, and only where stream order is visual order: in
+    // left-to-right lines, and between two right-to-left letters running leftward (at a change of direction the
+    // next character in logical order is not the visual neighbour, so its distance says nothing), unless PDFium
+    // hints a line break and the gap is wider than 3 em.
+    if (lastLetter != NULL && lastLetter == previous) {
         float letterSize = kpl_maxf(lastLetter->size, ch->size);
-        if (!rtl && ch->box.x0 - lastLetter->box.x1 > 2.5f * letterSize) {
-            return 0;
+        int wide = 0;
+        if (!rtl) {
+            wide = ch->box.x0 - lastLetter->box.x1 > 2.5f * letterSize;
+        } else {
+            wide = kpl_is_strong_rtl(lastLetter->code) && kpl_is_strong_rtl(ch->code)
+                && lastLetter->box.x0 - ch->box.x1 > 2.5f * letterSize;
         }
-        if (rtl && kpl_is_strong_rtl(lastLetter->code) && kpl_is_strong_rtl(ch->code)
-            && lastLetter->box.x0 - ch->box.x1 > 2.5f * letterSize) {
+        float gap = rtl ? kpl_maxf(ch->box.x0 - previous->box.x1, previous->box.x0 - ch->box.x1)
+                        : ch->box.x0 - previous->box.x1;
+        wide = wide || (breakHint && gap > 3.0f * size);
+        if (wide && kpl_column_gutter(context, at, lastLetter, ch, rtl)) {
             return 0;
         }
     }
@@ -1397,11 +1673,17 @@ static int kpl_finish_line(KPLCharList *list, size_t start, KPLLineList *lines, 
         first++;
     }
     int whitespaceOnly = (first == end);
+    int spaceBefore = 0;
+    int spaceAfter = 0;
     if (!whitespaceOnly) {
         size_t last = end;
         while (last > first && kpl_char_is_space(&list->chars[last - 1])) {
             last--;
         }
+        uint32_t firstFlags = list->chars[first].flags;
+        spaceBefore = first > start
+            || ((firstFlags & KPL_HINT_SPACE) != 0 && (firstFlags & KPL_HINT_BREAK) == 0);
+        spaceAfter = last < end;
         if (first > start) {
             memmove(&list->chars[start], &list->chars[first], (last - first) * sizeof(KPLChar));
         }
@@ -1446,10 +1728,14 @@ static int kpl_finish_line(KPLCharList *list, size_t start, KPLLineList *lines, 
             space.advanceX1 = space.box.x1;
             list->chars[list->count++] = space;
         }
-        ch.flags &= ~KPL_HINTS;
+        ch.flags &= ~(KPL_HINTS | KPL_EDGE_MARKS);
         list->chars[list->count++] = ch;
     }
     end = list->count;
+    if (!whitespaceOnly && end > start) {
+        list->chars[start].flags |= spaceBefore ? KPL_EDGE_SPACE_BEFORE : 0u;
+        list->chars[end - 1].flags |= spaceAfter ? KPL_EDGE_SPACE_AFTER : 0u;
+    }
 
     KPLLine line;
     memset(&line, 0, sizeof(line));
@@ -1506,10 +1792,6 @@ static int kpl_finish_line(KPLCharList *list, size_t start, KPLLineList *lines, 
     return 1;
 }
 
-static int kpl_is_line_break_code(uint32_t code) {
-    return code == '\r' || code == '\n';
-}
-
 static KPLError kpl_build_lines(KPLPage *page) {
     KPLCharList out = { NULL, 0, 0 };
     KPLLineList lines = { NULL, 0, 0 };
@@ -1523,8 +1805,10 @@ static KPLError kpl_build_lines(KPLPage *page) {
     // is right-to-left. A right-to-left line may open with a dash, digits or a Latin word ("- " before a line of
     // dialogue, "12" before an Arabic sentence); its direction is that of the letters that follow.
     unsigned char *aheadRtl = malloc(room);
+    KPLGutterContext gutters = { { NULL, 0 }, page->chars, page->charCount };
     int ok = work.scratch != NULL && work.gaps != NULL && work.classes != NULL && work.spare != NULL
         && aheadRtl != NULL;
+    ok = ok && kpl_build_run_index(page, &gutters.runs);
     // Room for every input char plus one inserted space per input char.
     ok = ok && kpl_reserve((void **)&out.chars, &out.capacity, page->charCount * 2 + 1, sizeof(KPLChar));
     if (!ok) {
@@ -1533,6 +1817,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
         free(work.classes);
         free(work.spare);
         free(aheadRtl);
+        free(gutters.runs.runs);
         free(out.chars);
         return KPL_ERR_MEMORY;
     }
@@ -1593,7 +1878,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
                 }
             }
         }
-        if (previous != NULL && !kpl_continues_line(previous, lastLetter, &ch, breakHint, rtl)) {
+        if (previous != NULL && !kpl_continues_line(previous, lastLetter, &ch, breakHint, rtl, &gutters, index)) {
             size_t at = 0;
             if (!rtl && kpl_insertion_index(&out, lineStart, lineX0, lineX1, &ch, &at)) {
                 ch.flags |= KPL_HINT_INSERTED;
@@ -1635,6 +1920,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
     free(work.classes);
     free(work.spare);
     free(aheadRtl);
+    free(gutters.runs.runs);
     if (!ok) {
         free(out.chars);
         free(lines.lines);
@@ -2042,12 +2328,20 @@ static KPLError kpl_join_drop_caps(KPLPage *page) {
                             lastCapChar = ch;
                         }
                     }
-                    if (lastCapChar != NULL && line.box.x0 - lastCapChar->box.x1 > 0.5f * line.size) {
+                    // A word space follows the initial when whitespace stood between them before lines were
+                    // trimmed (after the initial, or before the line's first character: "I" then " was"), or when
+                    // the gap from the initial's advance is wider than half an em (positioned words, no glyph).
+                    const KPLChar *lineFirst = line.charCount > 0 ? &page->chars[line.firstChar] : NULL;
+                    int spaceMarked = lastCapChar != NULL
+                        && ((lastCapChar->flags & KPL_EDGE_SPACE_AFTER) != 0
+                            || (lineFirst != NULL && (lineFirst->flags & KPL_EDGE_SPACE_BEFORE) != 0));
+                    if (lastCapChar != NULL
+                        && (spaceMarked || line.box.x0 - kpl_advance_x1(lastCapChar) > 0.5f * line.size)) {
                         KPLChar space = *lastCapChar;
                         space.code = ' ';
                         space.flags = KPL_CHAR_GENERATED;
                         space.box.x0 = space.advanceX0 = lastCapChar->box.x1;
-                        space.box.x1 = space.advanceX1 = line.box.x0;
+                        space.box.x1 = space.advanceX1 = kpl_maxf(lastCapChar->box.x1, line.box.x0);
                         chars[charAt++] = space;
                     }
                 }
@@ -2082,6 +2376,9 @@ static KPLError kpl_build_layout_frame(KPLPage *page, float documentPitch, int t
     }
     if (error == KPL_OK) {
         error = kpl_join_drop_caps(page);
+    }
+    for (size_t index = 0; index < page->charCount; index++) {
+        page->chars[index].flags &= ~KPL_EDGE_MARKS;
     }
     if (error != KPL_OK) {
         return error;

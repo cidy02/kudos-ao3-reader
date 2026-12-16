@@ -11,7 +11,7 @@
      ],
      dependencies: [],
      targets: [
-@@ -27,12 +23,10 @@
+@@ -27,12 +23,11 @@
                  "MachTaskSelfWrapper",
                  "NemoTextProcessing",
              ],
@@ -22,13 +22,14 @@
 -                .process("TTS/LuxTts/G2p/Resources")
 -            ]
 +            path: "Sources/FluidAudio"
-+            // Kudos: no bundled resources. LuxTTS is unused, and its G2P lexicon
-+            // (TTS/LuxTts/G2p/Resources, removed by Scripts/fetch-fluidaudio.sh)
-+            // was harvested from espeak-ng output, so it stays out of the app.
++            // Kudos: no bundled resources. The only one was LuxTTS's G2P
++            // lexicon; Scripts/fetch-fluidaudio.sh removes the whole LuxTTS
++            // engine (Kudos never uses it, and its G2P was built to match
++            // espeak-ng), and this patch drops its remaining references.
          ),
          // Byte-exact NeMo text normalization (FST engine, all 7 languages).
          // Prebuilt xcframework from FluidInference/text-processing-rs v0.3.0.
-@@ -52,25 +46,6 @@
+@@ -52,25 +47,6 @@
              path: "Sources/MachTaskSelfWrapper",
              publicHeadersPath: "include"
          ),
@@ -753,33 +754,140 @@
              timing = milliseconds(start.duration(to: clock.now))
              return out
          } catch let error as CancellationError {
---- a/Sources/FluidAudio/TTS/LuxTts/G2p/LuxTtsG2p.swift
-+++ b/Sources/FluidAudio/TTS/LuxTts/G2p/LuxTtsG2p.swift
-@@ -75,15 +75,9 @@
- 
-     /// Load the bundled lexicon + aux tables.
-     public init() throws {
--        guard
--            let lexiconURL = Bundle.module.url(
--                forResource: "luxtts_en_us_lexicon.tsv", withExtension: "zz"),
--            let auxURL = Bundle.module.url(
--                forResource: "luxtts_en_us_g2p_aux", withExtension: "json")
--        else {
--            throw LuxTtsError.tokenizerFailed("bundled G2P resources missing")
--        }
--        try self.init(lexiconURL: lexiconURL, auxURL: auxURL)
-+        // Kudos: the bundled lexicon is not shipped (it was harvested from
-+        // espeak-ng output), and the package has no resource bundle.
-+        throw LuxTtsError.tokenizerFailed("bundled G2P resources are not included in Kudos")
+--- a/Sources/FluidAudio/ModelNames.swift
++++ b/Sources/FluidAudio/ModelNames.swift
+@@ -83,13 +83,6 @@
+     /// `.mlpackage` sources alongside them are never downloaded. Conversion
+     /// lives in mobius (`models/tts/neutts-2e/coreml`).
+     case neuTts = "FluidInference/neutts-2e-coreml"
+-    /// LuxTTS (ZipVoice-Distill) — 48 kHz zero-shot voice-cloning TTS.
+-    /// Two decoder graphs per fixed shape bucket: `gpu/` (original graph,
+-    /// macOS GPU path) and `ane/` (ANE-canonical rewrite, iOS path), plus
+-    /// fixed-shape Vocos vocoders under `vocoder/` and the shared
+-    /// `tokens.txt` / `config.json`. Conversion lives in mobius
+-    /// (`models/tts/zipvoice`).
+-    case luxtts = "FluidInference/luxtts-coreml"
+     /// Inflect v2 (Micro / Nano) — ultra-tiny VITS-family English TTS. One repo
+     /// with two variant subdirectories (`micro/`, `nano/`), each holding
+     /// `encoder.mlmodelc` + 8 `synthesizer_f<N>.mlmodelc` frame buckets.
+@@ -172,8 +165,6 @@
+             return "StyleTTS-2-coreml/iteration_3/compiled"
+         case .supertonic3:
+             return "supertonic-3-coreml"
+-        case .luxtts:
+-            return "luxtts-coreml"
+         case .inflectMicro:
+             return "inflect-v2-coreml/micro"
+         case .inflectNano:
+@@ -1280,74 +1271,6 @@
+             [encoderFile] + InflectConstants.frameBuckets.map { synthesizerFile(frames: $0) })
      }
  
-     init(lexiconURL: URL, auxURL: URL) throws {
+-    /// LuxTTS (ZipVoice-Distill) model names. The HF repo publishes the same
+-    /// text encoder + flow-matching decoder in two graph layouts:
+-    ///   - `gpu/`  — original graph; fastest on Mac GPU (do NOT run on ANE:
+-    ///     the seq-first rel-pos attention path corrupts audio there)
+-    ///   - `ane/`  — ANE-canonical rewrite; 100% ANE placement (iOS path)
+-    /// plus fixed-shape Vocos vocoders (282 / 555 generated frames) and the
+-    /// shared `tokens.txt` / `config.json`. All decoder I/O is identical
+-    /// across the two graphs.
+-    public enum LuxTts {
+-        public static let gpuVariant = "gpu"
+-        public static let aneVariant = "ane"
+-
+-        /// Platform default graph variant: `gpu/` on macOS, `ane/` elsewhere.
+-        ///
+-        /// The `FLUIDAUDIO_LUXTTS_VARIANT` environment variable overrides this
+-        /// (accepts `gpu` / `ane`). It exists so the iOS `ane/` path can be
+-        /// exercised on macOS — the M-series ANE runs the `ane/` graph under
+-        /// `.cpuAndNeuralEngine` exactly as an iPhone would, so the override
+-        /// is the on-device validation seam without an `#if os(iOS)` fork.
+-        public static var defaultVariant: String {
+-            if let override = variantOverride { return override }
+-            #if os(macOS)
+-            return gpuVariant
+-            #else
+-            return aneVariant
+-            #endif
+-        }
+-
+-        /// `gpu` / `ane` parsed from `FLUIDAUDIO_LUXTTS_VARIANT`, or `nil` when
+-        /// unset/unrecognized (falls back to the platform default).
+-        static var variantOverride: String? {
+-            guard
+-                let raw = ProcessInfo.processInfo.environment["FLUIDAUDIO_LUXTTS_VARIANT"]?
+-                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+-            else { return nil }
+-            switch raw {
+-            case gpuVariant: return gpuVariant
+-            case aneVariant: return aneVariant
+-            default: return nil
+-            }
+-        }
+-
+-        public static let tokensFile = "tokens.txt"
+-        public static let configFile = "config.json"
+-        public static let vocoder282File = "vocoder/Vocoder282.mlmodelc"
+-        public static let vocoder555File = "vocoder/Vocoder555.mlmodelc"
+-
+-        public static func textEncoderFile(variant: String) -> String {
+-            "\(variant)/TextEncoder.mlmodelc"
+-        }
+-
+-        public static func fmDecoderFile(variant: String) -> String {
+-            "\(variant)/FmDecoder.mlmodelc"
+-        }
+-
+-        public static func requiredFiles(variant: String?) -> Set<String> {
+-            let v = variant ?? defaultVariant
+-            return [
+-                textEncoderFile(variant: v),
+-                fmDecoderFile(variant: v),
+-                vocoder282File,
+-                vocoder555File,
+-                tokensFile,
+-                configFile,
+-            ]
+-        }
+-    }
+-
+     /// Multilingual G2P (CharsiuG2P ByT5) model names
+     public enum MultilingualG2P {
+         public static let encoder = "MultilingualG2PEncoder"
+@@ -1601,9 +1524,6 @@
+             return ModelNames.Supertonic3.requiredFiles(veVariant: variant)
+         case .neuTts:
+             return ModelNames.NeuTts.requiredModels
+-        case .luxtts:
+-            // Variants: "gpu" (macOS) / "ane" (iOS); nil → platform default.
+-            return ModelNames.LuxTts.requiredFiles(variant: variant)
+         case .inflectMicro, .inflectNano:
+             return ModelNames.Inflect.requiredModels
+         }
+--- a/Sources/FluidAudio/TTS/TtsBackend.swift
++++ b/Sources/FluidAudio/TTS/TtsBackend.swift
+@@ -27,15 +27,6 @@
+     /// (31 languages), 44.1 kHz mono output. Voice styling via per-voice
+     /// JSON (`style_ttl` / `style_dp` tensors).
+     case supertonic3
+-    /// LuxTTS (ZipVoice-Distill) — zero-shot voice cloning conditioned on a
+-    /// short prompt clip + transcript. 3-stage CoreML pipeline
+-    /// (`TextEncoder → FmDecoder ×4 anchor-Euler steps → fixed-shape Vocos
+-    /// vocoder`), 48 kHz mono output.
+-    ///
+-    /// English text input runs through the bundled espeak-parity G2P
+-    /// (`LuxTtsG2p`); pre-phonemized espeak IPA is accepted via
+-    /// `LuxTtsManager.synthesize(phonemes:...)`.
+-    case luxtts
+     /// NeuTTS-2E — emotional English TTS: Qwen3 236M backbone emits NeuCodec
+     /// speech tokens autoregressively (top-k sampling, MLState KV cache —
+     /// macOS 15+/iOS 18+ only), decoded to 24 kHz audio by the NeuCodec
 diff --git a/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift b/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift
 new file mode 100644
-index 0000000..27cb166
+index 0000000..f8df0c8
 --- /dev/null
 +++ b/Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,136 @@
 +import Foundation
 +
 +/// English text → Misaki IPA without the 7-stage Core ML chain.
@@ -798,6 +906,8 @@ index 0000000..27cb166
 +/// `Models/kokoro/`); the caller places them there. This type never
 +/// downloads anything.
 +public actor KokoroAneEnglishTextFrontend {
++
++    private static let logger = AppLogger(category: "KokoroAneEnglishTextFrontend")
 +
 +    private let vocab: KokoroAneVocab
 +    private let lexiconDirectory: URL
@@ -869,6 +979,7 @@ index 0000000..27cb166
 +        let neural = neuralFallbackEnabled
 +        let begin = neuralFallbackBegin
 +        let end = neuralFallbackEnd
++        let logger = Self.logger
 +        return try await phonemizer.phonemize(normalized) { word in
 +            // With G2P off the word is skipped, not guessed: report only
 +            // words that really go to the model.
@@ -879,7 +990,17 @@ index 0000000..27cb166
 +            observer?(word)
 +            begin?()
 +            defer { end?() }
-+            return try await G2PModel.shared.phonemize(word: word)
++            do {
++                return try await G2PModel.shared.phonemize(word: word)
++            } catch let error as CancellationError {
++                throw error
++            } catch {
++                // One word the model cannot guess (a load or prediction
++                // failure) skips that word only. Thrown on, it would end
++                // the whole sentence in the phonemizer.
++                logger.warning("G2P failed on word '\(word)', skipping it: \(error.localizedDescription)")
++                return nil
++            }
 +        }
 +    }
 +

@@ -768,12 +768,15 @@ private extension OnnxKokoroTTSService {
             let pieces = await request.engine.tokenPieces(for: text)
             guard !cancellation.isCancelled, !pieces.isEmpty else { return .empty }
 
-            let samples: [Float] = await withCheckedContinuation { continuation in
+            // Synthesis and the per-chunk analysis (diagnostics, energy
+            // envelope, debug string) all run on the synthesis queue; only
+            // the finished, Sendable `GeneratedChunk` comes back here.
+            let generated: GeneratedChunk = await withCheckedContinuation { continuation in
                 synthesisQueue.async {
-                    var output: [Float] = []
+                    var samples: [Float] = []
                     for (offset, tokens) in pieces.enumerated() {
                         guard !cancellation.isCancelled else {
-                            continuation.resume(returning: [])
+                            continuation.resume(returning: .empty)
                             return
                         }
                         let audio: [Float]
@@ -787,45 +790,52 @@ private extension OnnxKokoroTTSService {
                             Log.tts.error(
                                 "Kokoro ONNX run failed: \(error.localizedDescription, privacy: .public)"
                             )
-                            continuation.resume(returning: [])
+                            continuation.resume(returning: .empty)
                             return
                         }
                         // A sentence too long for one run is spoken in parts,
                         // joined by the short mid-sentence pause.
                         if offset < pieces.count - 1 {
-                            output.append(contentsOf: KokoroPauseAssembler.assemble(
+                            samples.append(contentsOf: KokoroPauseAssembler.assemble(
                                 samples: audio,
                                 sampleRate: request.sampleRate,
                                 pauseAfter: .continuation,
                                 speed: request.speed
                             ))
                         } else {
-                            output.append(contentsOf: audio)
+                            samples.append(contentsOf: audio)
                         }
                     }
-                    continuation.resume(returning: output)
+                    guard !cancellation.isCancelled else {
+                        continuation.resume(returning: .empty)
+                        return
+                    }
+
+                    let synthesisSeconds = Date().timeIntervalSince(startedAt)
+                    let diagnostics = KokoroPlaybackAnalysis.sampleDiagnostics(samples: samples)
+                    let audioSeconds = request.sampleRate > 0
+                        ? Double(samples.count) / request.sampleRate
+                        : 0
+                    let energyEnvelope = KokoroPlaybackAnalysis.waveformEnergyEnvelope(
+                        samples: samples,
+                        sampleRate: request.sampleRate
+                    )
+                    let diagnosticMessage = (
+                        "Kokoro chunk generated \(samples.count) frames in \(synthesisSeconds)s; "
+                            + "audio=\(audioSeconds)s, min=\(diagnostics.minimum), "
+                            + "max=\(diagnostics.maximum), peak=\(diagnostics.peak), "
+                            + "edgesRMS=\(diagnostics.leadingEdgeRMS)->\(diagnostics.trailingEdgeRMS), "
+                            + "outOfRange=\(diagnostics.outOfRange), nonFinite=\(diagnostics.nonFinite)"
+                    )
+                    Log.tts.debug("\(diagnosticMessage, privacy: .public)")
+                    continuation.resume(returning: GeneratedChunk(
+                        samples: samples,
+                        energyEnvelope: energyEnvelope
+                    ))
                 }
             }
             guard !cancellation.isCancelled else { return .empty }
-
-            let synthesisSeconds = Date().timeIntervalSince(startedAt)
-            let diagnostics = KokoroPlaybackAnalysis.sampleDiagnostics(samples: samples)
-            let audioSeconds = request.sampleRate > 0
-                ? Double(samples.count) / request.sampleRate
-                : 0
-            let energyEnvelope = KokoroPlaybackAnalysis.waveformEnergyEnvelope(
-                samples: samples,
-                sampleRate: request.sampleRate
-            )
-            let diagnosticMessage = (
-                "Kokoro chunk generated \(samples.count) frames in \(synthesisSeconds)s; "
-                    + "audio=\(audioSeconds)s, min=\(diagnostics.minimum), "
-                    + "max=\(diagnostics.maximum), peak=\(diagnostics.peak), "
-                    + "edgesRMS=\(diagnostics.leadingEdgeRMS)->\(diagnostics.trailingEdgeRMS), "
-                    + "outOfRange=\(diagnostics.outOfRange), nonFinite=\(diagnostics.nonFinite)"
-            )
-            Log.tts.debug("\(diagnosticMessage, privacy: .public)")
-            return GeneratedChunk(samples: samples, energyEnvelope: energyEnvelope)
+            return generated
         } onCancel: {
             cancellation.cancel()
         }
@@ -1188,20 +1198,34 @@ nonisolated enum OnnxKokoroError: Error, LocalizedError {
 /// used only for words no lexicon knows. Same idea as `KokoroAneHealth` — a
 /// marker on disk while any G2P model load or guessed word (the frontend's
 /// bracket hook) is running; a marker still on disk at the next launch means
-/// the process died inside Core ML, and neural G2P is switched off (unknown
-/// words are skipped, every other word still reads).
+/// the process died inside Core ML, which counts as one strike. Two strikes
+/// under the same app and OS build switch neural G2P off (unknown words are
+/// skipped, every other word still reads). One crash is not enough: a jetsam
+/// kill or a force-quit mid-word leaves the same marker.
 ///
 /// Brackets can overlap — an old and a new speak task interleave at their
 /// awaits, and the Settings preview engine and the reader engine each have
 /// their own frontend — so `begin`/`end` keep a process-wide count: the
 /// marker is written when it goes 0 → 1 and removed when it goes 1 → 0.
 ///
-/// The switch-off is not permanent: it is recorded against this app build
-/// and OS build, and lapses when either changes — an OS update can fix the
-/// fault, and a new app build may carry a fixed model or workaround.
+/// The marker holds the `environmentStamp` it was written under, and a strike
+/// is charged to that stamp, not to the one the next launch runs under: a
+/// crash just before an app or OS update must not count against the new
+/// build. The strikes are not permanent either: they lapse when the app or OS
+/// build changes — an OS update can fix the fault, and a new app build may
+/// carry a fixed model or workaround — and `reset()` (Read Aloud's developer
+/// settings) clears them by hand.
 nonisolated enum KokoroOnnxG2PHealth: Sendable {
-    /// Holds the `environmentStamp` under which G2P was switched off.
-    private static let disabledKey = "kokoro.onnx.g2pDisabledForBuild"
+    /// Crashes under one stamp at or above this switch neural G2P off.
+    static let disableThreshold = 2
+
+    /// The `environmentStamp` the recorded strikes belong to.
+    private static let strikeStampKey = "kokoro.onnx.g2pStrikeStamp"
+    /// Crashed launches recorded under `strikeStampKey`'s stamp.
+    private static let strikeCountKey = "kokoro.onnx.g2pStrikes"
+    /// The one-strike rule's record, from builds before the two-strike rule.
+    /// Dropped at the first audit; its stamp is from an older app build.
+    private static let legacyDisabledKey = "kokoro.onnx.g2pDisabledForBuild"
 
     private static var markerURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -1232,31 +1256,81 @@ nonisolated enum KokoroOnnxG2PHealth: Sendable {
         return bytes.isEmpty ? "?" : String(decoding: bytes, as: UTF8.self)
     }
 
-    /// The whole rule, free of `UserDefaults` and the filesystem.
-    static func isDisabled(recordedStamp: String?, currentStamp: String) -> Bool {
-        recordedStamp == currentStamp
+    /// The strike record after one crashed launch whose marker held
+    /// `markerStamp`: another strike under the same stamp, or a fresh count
+    /// of one under a new stamp. Free of `UserDefaults` and the filesystem.
+    static func recordingCrash(
+        markerStamp: String,
+        strikeStamp: String?,
+        strikes: Int
+    ) -> (stamp: String, strikes: Int) {
+        strikeStamp == markerStamp ? (markerStamp, max(strikes, 0) + 1) : (markerStamp, 1)
+    }
+
+    /// The whole switch-off rule, free of `UserDefaults` and the filesystem.
+    static func isDisabled(strikeStamp: String?, strikes: Int, currentStamp: String) -> Bool {
+        strikeStamp == currentStamp && strikes >= disableThreshold
     }
 
     /// Runs the audit of the previous launch exactly once per process.
     private static let audited: Bool = {
         let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: legacyDisabledKey)
         if FileManager.default.fileExists(atPath: markerURL.path) {
+            // An empty or unreadable marker came from a build that did not
+            // record its stamp, so the crash cannot be charged to this one.
+            let markerStamp = (try? Data(contentsOf: markerURL))
+                .map { String(decoding: $0, as: UTF8.self) }
+                .flatMap { $0.isEmpty ? nil : $0 }
             try? FileManager.default.removeItem(at: markerURL)
-            defaults.set(environmentStamp, forKey: disabledKey)
-        } else if let recorded = defaults.string(forKey: disabledKey),
-                  !isDisabled(recordedStamp: recorded, currentStamp: environmentStamp) {
+            if let markerStamp {
+                let record = recordingCrash(
+                    markerStamp: markerStamp,
+                    strikeStamp: defaults.string(forKey: strikeStampKey),
+                    strikes: defaults.integer(forKey: strikeCountKey)
+                )
+                defaults.set(record.stamp, forKey: strikeStampKey)
+                defaults.set(record.strikes, forKey: strikeCountKey)
+            }
+        }
+        if let recorded = defaults.string(forKey: strikeStampKey), recorded != environmentStamp {
             // Recorded under another app or OS build: let G2P try again.
-            defaults.removeObject(forKey: disabledKey)
+            defaults.removeObject(forKey: strikeStampKey)
+            defaults.removeObject(forKey: strikeCountKey)
         }
         return true
     }()
 
     static var isNeuralG2PDisabled: Bool {
         _ = audited
+        let defaults = UserDefaults.standard
         return isDisabled(
-            recordedStamp: UserDefaults.standard.string(forKey: disabledKey),
+            strikeStamp: defaults.string(forKey: strikeStampKey),
+            strikes: defaults.integer(forKey: strikeCountKey),
             currentStamp: environmentStamp
         )
+    }
+
+    /// Crashed launches charged to this app and OS build.
+    static var strikes: Int {
+        _ = audited
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: strikeStampKey) == environmentStamp else { return 0 }
+        return defaults.integer(forKey: strikeCountKey)
+    }
+
+    /// Clears the strikes so neural G2P is tried again. Engines already
+    /// loaded keep their setting; the next one to load (restarting Read
+    /// Aloud, or a new chapter's engine) picks it up. The marker of a bracket
+    /// running right now is left alone, so that bracket is still guarded.
+    nonisolated static func reset() {
+        _ = audited
+        UserDefaults.standard.removeObject(forKey: strikeStampKey)
+        UserDefaults.standard.removeObject(forKey: strikeCountKey)
+        inFlight.withLock { count in
+            guard count == 0 else { return }
+            try? FileManager.default.removeItem(at: markerURL)
+        }
     }
 
     /// Brackets running now, across every frontend in the process. The file
@@ -1265,6 +1339,8 @@ nonisolated enum KokoroOnnxG2PHealth: Sendable {
 
     static func begin() {
         _ = audited
+        // The stamp this bracket runs under, so a crash is charged to it.
+        let stamp = Data(environmentStamp.utf8)
         inFlight.withLock { count in
             count += 1
             guard count == 1 else { return }
@@ -1272,7 +1348,7 @@ nonisolated enum KokoroOnnxG2PHealth: Sendable {
                 at: markerURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            try? Data().write(to: markerURL, options: .atomic)
+            try? stamp.write(to: markerURL, options: .atomic)
         }
     }
 

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fc from 'fast-check';
 import { fixBadCharacters, newReport, paragraphStage, sanitizeValue } from '../src/clean.ts';
 import { protocolOf } from '../src/sanitize.ts';
 import { strip } from '../src/ruby.ts';
@@ -55,6 +56,30 @@ test('fixBadCharacters leaves no ____spacer____, even one formed by taking anoth
   assert.ok(performance.now() - t < 1_000);
 });
 
+test('fixBadCharacters removes placeholders as whole left-to-right passes repeated until none is left', () => {
+  // The reference: Ruby-style global replace, repeated while the text still holds the placeholder (spec A note).
+  const S = '____spacer____';
+  const passes = (s: string) => { while (s.includes(S)) s = s.replaceAll(S, ''); return s; };
+  assert.equal(fixBadCharacters('____spacer____spacer____'), 'spacer____');
+  assert.equal(fixBadCharacters('a____spacer_____spacer____b'), 'a_spacer____b');
+  // where the order shows: taking out one leftmost placeholder at a time would give 'spacer____'
+  assert.equal(fixBadCharacters('_____spacer_______spacer____spacer____'), '____spacer');
+  // every string of up to 7 pieces, then random longer ones
+  const pieces = ['_', '____', 'spacer', 'spa', 'cer', 'x'];
+  const all = (n: number, pre: string, out: string[]) => { out.push(pre); if (n) for (const p of pieces) all(n - 1, pre + p, out); return out; };
+  for (const s of all(7, '', [])) assert.equal(fixBadCharacters(s), passes(s), JSON.stringify(s));
+  fc.assert(fc.property(fc.array(fc.constantFrom(...pieces, '__', 's', '____spacer____', '____spa', 'cer____'), { maxLength: 60 }), (a) => {
+    const s = a.join('');
+    assert.equal(fixBadCharacters(s), passes(s));
+  }), { seed: 1214, numRuns: 30_000 });
+  // many removal sites per pass, many passes: still fast
+  const wide = ('____spa'.repeat(200) + '____spacer____' + 'cer____'.repeat(200) + '_spacer____').repeat(300);
+  const want = passes(wide);
+  const t = performance.now();
+  assert.equal(fixBadCharacters(wide), want);
+  assert.ok(performance.now() - t < 1_000, `${performance.now() - t} ms`);
+});
+
 test('a class of only U+FEFF is not blank: it becomes class="" and is counted', () => {
   const report = newReport();
   assert.equal(sanitizeValue('content', '<p class="﻿">x</p>', { report }), '<p class="">x</p>');
@@ -74,4 +99,25 @@ test('paragraph splits that would copy deep nesting into tens of MB fail fast wi
   // the same nesting with few boundaries, and many boundaries with shallow nesting, still clean
   assert.ok(sanitizeValue('content', '<b>'.repeat(300) + 'x\n\n'.repeat(100)).length > 0);
   assert.equal(sanitizeValue('content', '<b>' + 'x\n\n'.repeat(33_333)).split('<p>').length - 1, 33_333);
+});
+
+test('the output-size limit counts only attributes the variant keeps, with a wider cap on everything copied', () => {
+  // a long style the sanitizer drops, around 4,200 short paragraphs: about 4.3 MB of copies before the sanitizer, but
+  // a cleaned value of a few hundred KB, so it cleans
+  const style = 'color: red; font-family: Georgia, serif; '.repeat(25);
+  const value = `<span style="${style}">` + 'Short line of text here.\n\n'.repeat(4_200) + '</span>';
+  const out = sanitizeValue('content', value);
+  assert.equal(out.split('<p>').length - 1, 4_200);
+  assert.ok(!out.includes('style'));
+  assert.ok(load(value, 'content').doc.childCount >= 4_200);
+  // the paragraph stage alone keeps the style, so there the copies count
+  assert.throws(() => paragraphStage(value), (e: unknown) => e instanceof ParseLimitError && e.code === 'output-size');
+  // a kept attribute that long still counts
+  const titled = `<span title="${style}">` + 'Short line of text here.\n\n'.repeat(4_200) + '</span>';
+  assert.throws(() => sanitizeValue('content', titled), (e: unknown) => e instanceof ParseLimitError && e.code === 'output-size');
+  // so does a dropped one so long that the stage's own output would run to gigabytes
+  const huge = `<span style="${'x'.repeat(100_000)}">` + 'y\n\n'.repeat(30_000);
+  const t = performance.now();
+  assert.throws(() => sanitizeValue('content', huge), (e: unknown) => e instanceof ParseLimitError && e.code === 'output-size');
+  assert.ok(performance.now() - t < 1_000, `${performance.now() - t} ms`);
 });

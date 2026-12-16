@@ -260,6 +260,52 @@ def check_huge_media_box(doc):
         check(texts(page) == ["Hello there big page\nand a second line"], f"huge media box: page {index + 1} wrong")
 
 
+
+def check_wide_gaps_in_one_paragraph(doc):
+    pages = [[t.replace("\n", " ") for t in texts(page)] for page in doc["pages"]]
+    check(len(pages) == 7, "wide gaps: page count")
+    if len(pages) != 7:
+        return
+    whole = " ".join(m.GAP_PARAGRAPH[:2] + [" ".join(m.STRETCHED)] + m.GAP_PARAGRAPH[2:])
+    check(pages[0] == [whole], "wide gaps: justified line stretched with space glyphs split its paragraph")
+    check(pages[1] == [whole], "wide gaps: justified line of positioned words split its paragraph")
+    check(pages[2] == [" ".join(f"{who} {line}" for who, line in m.DIALOGUE)],
+          "wide gaps: dialogue split at the tab after the name")
+    check(pages[3] == [f"{title} {number}" for title, number in m.CONTENTS],
+          "wide gaps: contents line split from its page number")
+    check(pages[4] == [" ".join(f"{a} {b}" for a, b in m.CAESURA)], "wide gaps: verse split at its caesura")
+    check(pages[5] == [" ".join(m.NARROW) + " Unbelievably incomprehensible words follow after this line in the column"],
+          "wide gaps: positioned words in a narrow column split")
+    check(texts(doc["pages"][6]) == [m.SHALOM + " " + m.SHALOM, m.SHALOM + "\nabc"],
+          "wide gaps: right-to-left column gutter with a Latin word below not split")
+
+
+def check_drop_cap_words(doc):
+    expected = " ".join(m.DROP_CAP_WORD_LINES)
+    for index, (page, cap) in enumerate(zip(doc["pages"], "IAI")):
+        check(texts(page) == [f"{cap} {expected}"], f"drop cap words: page {index + 1} lost the space after the initial")
+
+
+def check_sideways_stamps(doc):
+    pages = doc["pages"]
+    check(len(pages) == 4, "stamps: page count")
+    if len(pages) != 4:
+        return
+    check(texts(pages[0]) == ["Chapter Seven", "The Long Way Home", MARKER, "It was late."],
+          "stamps: sideways stamp on a sparse page read as a paragraph")
+    check(texts(pages[1]) == ["THE END"], "stamps: page turned to a sideways stamp, or its upright text lost")
+    check(texts(pages[2]) == m.PROSE[0:2] + [m.UPRIGHT_NOTE], "stamps: upright line on a turned page lost")
+    got = [t.replace("\n", " ") for t in texts(pages[3])]
+    check(got == [" ".join(m.SIDEWAYS[:4]), " ".join(m.SIDEWAYS[4:]), " ".join(m.HALF_SIDEWAYS[:4]), MARKER,
+                  " ".join(m.HALF_SIDEWAYS[4:])], "stamps: rules or gaps of one frame applied to the other")
+
+
+def check_offset_media_box(doc):
+    pages = doc["pages"]
+    check(len(pages) == 3, "offset box: page count")
+    for index, page in enumerate(pages):
+        check(texts(page) == ["Hello there big page\nand a second line"], f"offset box: page {index + 1} text lost")
+
 CHECKS = {
     "req1_paragraph_lines_one_block": check_req1,
     "req2_no_letters_lost": check_req2,
@@ -289,6 +335,10 @@ CHECKS = {
     "same_baseline_columns": check_same_baseline_columns,
     "half_sideways": check_half_sideways,
     "huge_media_box": check_huge_media_box,
+    "wide_gaps_in_one_paragraph": check_wide_gaps_in_one_paragraph,
+    "drop_cap_words": check_drop_cap_words,
+    "sideways_stamps": check_sideways_stamps,
+    "offset_media_box": check_offset_media_box,
 }
 
 

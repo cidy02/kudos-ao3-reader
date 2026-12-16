@@ -43,11 +43,15 @@ struct KudosKokoroOnnx {
     OrtSession *session;
     OrtMemoryInfo *memoryInfo;
     // Input/output names read from the model, so an export that calls the
-    // token input `input_ids` instead of `tokens` still loads.
+    // token input `input_ids` instead of `tokens` still loads. Those exports
+    // also differ in the speed input's element type (float in the Kokoro
+    // v1.0 release, int32 in some community exports), so that is read too
+    // and the speed tensor is built to match.
     char *tokensName;
     char *styleName;
     char *speedName;
     char *outputName;
+    ONNXTensorElementDataType speedType;
 };
 
 static const OrtApi *kudos_api(void) {
@@ -91,8 +95,37 @@ void KudosKokoroOnnxDestroy(KudosKokoroOnnx *handle) {
     free(handle);
 }
 
+/// The element type of input `index`. Fails if the input is not a tensor.
+static int kudos_input_element_type(
+    const OrtApi *api,
+    const OrtSession *session,
+    size_t index,
+    ONNXTensorElementDataType *out,
+    char *error,
+    size_t capacity
+) {
+    OrtTypeInfo *typeInfo = NULL;
+    if (kudos_check(api, api->SessionGetInputTypeInfo(session, index, &typeInfo), error, capacity)) {
+        return 1;
+    }
+    // Borrowed from `typeInfo`: not released separately.
+    const OrtTensorTypeAndShapeInfo *tensorInfo = NULL;
+    int failed = kudos_check(api, api->CastTypeInfoToTensorInfo(typeInfo, &tensorInfo), error, capacity);
+    if (!failed && tensorInfo == NULL) {
+        kudos_set_error(error, capacity, "Kokoro model input is not a tensor");
+        failed = 1;
+    }
+    if (!failed) {
+        failed = kudos_check(api, api->GetTensorElementType(tensorInfo, out), error, capacity);
+    }
+    api->ReleaseTypeInfo(typeInfo);
+    return failed;
+}
+
 /// Reads the model's input names. The style and speed inputs are matched by
-/// name; whatever else remains is the token input.
+/// name; whatever else remains is the token input. Also reads the element
+/// types the run has to match: the tokens must be int64 (Kudos passes int64
+/// ids), the speed may be float, double, int32 or int64.
 static int kudos_read_names(KudosKokoroOnnx *handle, char *error, size_t capacity) {
     const OrtApi *api = handle->api;
     OrtAllocator *allocator = NULL;
@@ -104,6 +137,8 @@ static int kudos_read_names(KudosKokoroOnnx *handle, char *error, size_t capacit
         kudos_set_error(error, capacity, "Kokoro model must have exactly three inputs");
         return 1;
     }
+    size_t tokensIndex = 0;
+    size_t speedIndex = 0;
     for (size_t index = 0; index < inputCount; index++) {
         char *name = NULL;
         if (kudos_check(api, api->SessionGetInputName(handle->session, index, allocator, &name),
@@ -119,8 +154,10 @@ static int kudos_read_names(KudosKokoroOnnx *handle, char *error, size_t capacit
             handle->styleName = copy;
         } else if (strstr(copy, "speed") != NULL && handle->speedName == NULL) {
             handle->speedName = copy;
+            speedIndex = index;
         } else if (handle->tokensName == NULL) {
             handle->tokensName = copy;
+            tokensIndex = index;
         } else {
             free(copy);
         }
@@ -128,6 +165,29 @@ static int kudos_read_names(KudosKokoroOnnx *handle, char *error, size_t capacit
     if (!handle->tokensName || !handle->styleName || !handle->speedName) {
         kudos_set_error(error, capacity, "Kokoro model inputs are not tokens/style/speed");
         return 1;
+    }
+
+    ONNXTensorElementDataType tokensType = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    if (kudos_input_element_type(api, handle->session, tokensIndex, &tokensType, error, capacity)) {
+        return 1;
+    }
+    if (tokensType != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64) {
+        kudos_set_error(error, capacity, "Kokoro model token input is not int64");
+        return 1;
+    }
+    if (kudos_input_element_type(api, handle->session, speedIndex, &handle->speedType, error, capacity)) {
+        return 1;
+    }
+    switch (handle->speedType) {
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32:
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64:
+            break;
+        default:
+            kudos_set_error(error, capacity,
+                            "Kokoro model speed input is not float, double, int32 or int64");
+            return 1;
     }
 
     char *output = NULL;
@@ -177,8 +237,12 @@ KudosKokoroOnnx *KudosKokoroOnnxCreate(
                        error, errorCapacity);
 
     if (!failed && useCoreML) {
+        // CPUAndGPU, not ALL: the same routing as the app's other Core ML
+        // model (BART G2P). ALL hands Core ML its widest choice, CPU (BNNS)
+        // included, and BNNS is the iOS 26 libBNNS SIGSEGV path
+        // (FluidAudio #817/#844) the app keeps its models off.
         const char *keys[] = {"MLComputeUnits"};
-        const char *values[] = {"ALL"};
+        const char *values[] = {"CPUAndGPU"};
         failed = kudos_check(
             api,
             api->SessionOptionsAppendExecutionProvider(options, "CoreML", keys, values, 1),
@@ -231,7 +295,33 @@ int KudosKokoroOnnxRun(
     int64_t tokenShape[2] = {1, (int64_t)tokenCount};
     int64_t styleShape[2] = {1, (int64_t)styleCount};
     int64_t speedShape[1] = {1};
-    float speedValue = speed;
+    // The speed tensor in the model's own element type. An integer speed
+    // input can only take whole speeds: round to the nearest, at least 1.
+    int64_t wholeSpeed = speed < 1.5f ? 1 : (int64_t)(speed + 0.5f);
+    union {
+        float f;
+        double d;
+        int32_t i32;
+        int64_t i64;
+    } speedValue;
+    size_t speedBytes = sizeof(float);
+    switch (handle->speedType) {
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE:
+            speedValue.d = (double)speed;
+            speedBytes = sizeof(double);
+            break;
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32:
+            speedValue.i32 = (int32_t)wholeSpeed;
+            speedBytes = sizeof(int32_t);
+            break;
+        case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64:
+            speedValue.i64 = wholeSpeed;
+            speedBytes = sizeof(int64_t);
+            break;
+        default:
+            speedValue.f = speed;
+            break;
+    }
 
     OrtValue *inputs[3] = {NULL, NULL, NULL};
     OrtValue *output = NULL;
@@ -245,8 +335,8 @@ int KudosKokoroOnnxRun(
                                 styleShape, 2, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inputs[1]),
                        error, errorCapacity)
         || kudos_check(api, api->CreateTensorWithDataAsOrtValue(
-                                handle->memoryInfo, &speedValue, sizeof(float),
-                                speedShape, 1, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &inputs[2]),
+                                handle->memoryInfo, &speedValue, speedBytes,
+                                speedShape, 1, handle->speedType, &inputs[2]),
                        error, errorCapacity);
 
     if (!failed) {

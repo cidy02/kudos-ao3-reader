@@ -36,15 +36,20 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   is within the last 512 characters of the line (real lines are far shorter; the bound keeps a page with tens of
   thousands of such glyphs on one baseline linear). Anything else that moves backwards still starts a new line, as
   before, so overprinted copies are not glued.
-- **Columns.** Text that moves backwards on one baseline starts a new line, and so does a gap of more than 2.5 em
-  between two letters on one baseline, even where PDFium hints only a space (two columns whose lines share a
-  baseline). In right-to-left lines that gap is measured only between two right-to-left letters, because at a change
-  of direction the next character in logical order is not the visual neighbour. A wide tab stop inside one line
-  (a name and a value set far apart) therefore also comes out as two lines.
+- **Columns.** Text that moves backwards on one baseline starts a new line. A gap of more than 2.5 em between two
+  letters on one baseline starts a new line only when it is a column gutter: no whitespace glyph lies between the
+  two letters, and the runs on the baselines around it (within 4 em above and below) show a column, one of them
+  starting or ending where the text after the gap starts or ends, with none of them running across the gap.
+  Stretched justified lines before a manual break, tab stops ("JOHN:" then the speech), verse caesuras and contents
+  lines without leaders all leave wide gaps inside one line, so a gap alone never splits a line. In right-to-left
+  lines the gap is measured only between two right-to-left letters, because at a change of direction the next
+  character in logical order is not the visual neighbour.
 - **Drop caps.** An outsized initial (one or two glyphs with a letter, at least 1.8 times the text size) set beside
   the opening lines of a paragraph is joined to the start of the topmost line that starts just right of it and lies
-  within its height, whether it was drawn before or after them, with no space unless the gap is a word space or
-  more. That line keeps its own box, baseline and sizes, so the paragraph is not split at its indent and is not
+  within its height, whether it was drawn before or after them. A word space follows it when whitespace stood
+  between them before lines were trimmed (a space glyph or PDFium's space hint, as after a one-letter word such as
+  "I" or "A"), or when the gap from the initial's advance is wider than half an em; otherwise it joins with no
+  space. That line keeps its own box, baseline and sizes, so the paragraph is not split at its indent and is not
   flagged larger or as a heading. Left-to-right text only.
 - **Right-to-left text** (Hebrew, Arabic and their presentation forms) arrives in logical order with x decreasing.
   A line may run leftward once it holds such a letter, or when the next letter of a strong direction ahead (up to
@@ -71,17 +76,21 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   lines of a column by their place across the screen, which for text running down the screen is last line first; a
   run of lines of one column that each sit above the one before is therefore put back top first (columns and
   separate runs keep their order). `/Rotate 180` and `270` pages already come in order.
-- **Sideways groups.** Text running in one other quarter-turn direction that holds at least a fifth of the page's
-  characters (a page half set sideways) is read too, in its own turned frame: its lines and blocks come after the
-  main text's (before them when it comes first in the text stream), with boxes in that frame, so the paragraph rules
-  see ordinary left-to-right lines. Smaller groups (a sideways margin stamp) and text more than about 10 degrees off
-  any quarter turn (a diagonal watermark) are page furniture: marked `KPL_CHAR_ROTATED` and kept out of lines and
-  blocks, so they never become paragraphs or set the larger/heading flag. Decided 2026-12-14 and revised the same
-  day after review: dropping a small group loses nothing a fanfic reader needs, but dropping half a page does.
-  Centring and margin tests for a sideways group still use the main text's page box.
-- **Huge pages.** A page too large for 64 device units per point in an int is mapped at fewer units per point.
-  Coordinates are single-precision floats, so on a page tens of millions of points across, text far from the top
-  left corner loses position detail and its lines may break wrongly; nothing overflows.
+- **Sideways groups.** A page is turned only for a group of two or more lines that has more lines and more
+  characters than its left-to-right text, and then that left-to-right text is still read, however little there is,
+  so no letters are lost ("THE END" on a page with a long sideways stamp). Otherwise text in one other quarter-turn
+  direction is read when it is two or more lines holding at least a fifth of the page's characters (a page half set
+  sideways). Such a group is read in its own turned frame: its lines and blocks come after the main text's (before
+  them when it comes first in the text stream), and the page records which blocks they are and their own page box
+  (`sideFirstBlock`, `sideBlockCount`, `sideBox`), so centring and margin tests use the right frame. A single
+  sideways line (a margin stamp such as "DRAFT - NOT FOR DISTRIBUTION", whatever share of a sparse page it holds)
+  and text more than about 10 degrees off any quarter turn (a diagonal watermark) are page furniture: marked
+  `KPL_CHAR_ROTATED` and kept out of lines and blocks, so they never become paragraphs or set the larger/heading
+  flag.
+- **Huge pages.** A page too large for 64 device units per point in an int is mapped at fewer units per point, and
+  the mapping is built from the page box's own corner, so a normal-size page whose box starts tens of millions of
+  points from the origin keeps its text. Coordinates are single-precision floats, so on a page tens of millions of
+  points across, text far from its top left corner loses position detail and its lines may break wrongly.
 
 The process record is `docs/cleanroom/pdf-process-record.md`.
 

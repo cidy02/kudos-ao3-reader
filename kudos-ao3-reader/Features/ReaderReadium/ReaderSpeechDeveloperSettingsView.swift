@@ -38,6 +38,10 @@ struct ReaderSpeechDeveloperSettingsView: View {
     @AppStorage(ReaderSpeechTuning.dialogueBarrierKey) private var dialogueBarrier = true
     @AppStorage(ReaderSpeechTuning.lineBreakPausesKey) private var lineBreakPauses = true
 
+    /// Crashed launches inside Kokoro (ONNX)'s neural G2P under this app and
+    /// iOS build; read on appear and after a reset.
+    @State private var g2pStrikes = 0
+
     var body: some View {
         List {
             Section {
@@ -105,6 +109,19 @@ struct ReaderSpeechDeveloperSettingsView: View {
             .appThemedRows()
 
             Section {
+                Button("Re-enable neural G2P") {
+                    KokoroOnnxG2PHealth.reset()
+                    g2pStrikes = KokoroOnnxG2PHealth.strikes
+                }
+                .disabled(g2pStrikes == 0)
+            } header: {
+                Text("Kokoro (ONNX) word guessing")
+            } footer: {
+                Text(g2pFooter)
+            }
+            .appThemedRows()
+
+            Section {
                 Button("Reset to shipped defaults", role: .destructive) {
                     ReaderSpeechTuning.resetAll()
                 }
@@ -118,6 +135,7 @@ struct ReaderSpeechDeveloperSettingsView: View {
         .appThemedScroll()
         .navigationTitle("Developer Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { g2pStrikes = KokoroOnnxG2PHealth.strikes }
         // Any write invalidates the cached snapshot the playback path reads.
         .onChange(of: continuationPause) { ReaderSpeechTuning.invalidate() }
         .onChange(of: linePause) { ReaderSpeechTuning.invalidate() }
@@ -129,6 +147,25 @@ struct ReaderSpeechDeveloperSettingsView: View {
         .onChange(of: splitThreshold) { ReaderSpeechTuning.invalidate() }
         .onChange(of: dialogueBarrier) { ReaderSpeechTuning.invalidate() }
         .onChange(of: lineBreakPauses) { ReaderSpeechTuning.invalidate() }
+    }
+
+    /// Kokoro (ONNX) guesses words no lexicon knows with a Core ML model and
+    /// switches that off after two crashed launches inside it.
+    private var g2pFooter: String {
+        switch g2pStrikes {
+        case 0:
+            return "Neural G2P is on. It switches itself off after "
+                + "\(KokoroOnnxG2PHealth.disableThreshold) crashes inside it "
+                + "under the same app and iOS build."
+        case ..<KokoroOnnxG2PHealth.disableThreshold:
+            return "Neural G2P is on, with 1 crash recorded under this app "
+                + "and iOS build. Re-enabling clears it."
+        default:
+            return "Neural G2P is off after \(g2pStrikes) crashes under this "
+                + "app and iOS build, so words no lexicon knows are skipped. "
+                + "Re-enabling applies the next time Read Aloud loads "
+                + "Kokoro (ONNX); an app or iOS update also re-enables it."
+        }
     }
 
     private func pause(

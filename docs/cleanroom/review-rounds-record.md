@@ -27,6 +27,8 @@ Each fixer reported what it read. Summary:
 | 1 | Editor | spec, goldens, current `editor-core/src`, otwarchive's LICENSE file | `clean.ts`, `sanitize.ts`, `paragraph-maker.ts`, `ruby.ts` |
 | 2 | PDF | spec, `PDF_ENGINE_PDFIUM.md`, current layout files (and this branch's own earlier versions of them, to build a "before" binary), `Tests/pdf-layout`, the reviewer's repros | `KudosPDFLayout.c/.h` |
 | 2 | Editor | current `editor-core/src` files it changed, `docs/cleanroom` records, headings of section 6 of `docs/audits/editor-clean-room-record.md` on `claude/rd-license-editor` | `paragraph-maker.ts`, `addressable.ts` (one regex), new `scan.ts`, `html5.ts` |
+| 3 | PDF | same rules; the session hit a usage limit before reporting, so its read list is not recorded. Its edits were checked afterwards by the coordinating session (tests, sanitizers, the reviewer's repros) | `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` |
+| 3 | Editor | current `src/{clean,paragraph-maker,serialize,sanitize,load}.ts`, `src/paste/index.ts` (part), `scripts/bundle.ts` (head), the tests it changed, `test/golden/make-corpus.ts`, the spec and README sections it edited | `clean.ts`, `paragraph-maker.ts`, `sanitize.ts` |
 
 None of them opened MuPDF, otwarchive code, the pre-branch versions of the rewritten files, or AO3.
 

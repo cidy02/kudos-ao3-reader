@@ -60,6 +60,17 @@ that only forms one once another is taken out goes too (`x____spa____spacer____c
 have no input of that kind; every golden with the placeholder gives the same result either way. Removal comes
 before `<3` is escaped (golden `spacer-lt3`: `<____spacer____3` gives `&lt;3`).
 
+Implementation note (2026-12-14, chosen order, not covered by any golden): where placeholders overlap, the order of
+removal changes the result. Kudos removes them in whole left-to-right passes (each pass takes out every placeholder
+that does not overlap one taken out earlier in the same pass), repeated until none is left: the reading of a global
+replace run again while the text still holds the placeholder. `_____spacer_______spacer____spacer____` gives
+`____spacer` this way; taking out one leftmost placeholder at a time would give `spacer____`. Linear: after the first
+pass only the text around the places where something was taken out is searched.
+
+Implementation note (2026-12-14): the serializer and the paste cleaner never write the literal placeholder; every
+`spacer` with four `_` on each side has its `s` written as `&#115;`, which cannot form a new one (see editor-core
+README, departure 1).
+
 ## B. Adding paragraphs: `paragraphStage(value)`
 
 Input: a string of user HTML. Output: HTML in which text sits in paragraphs, the way AO3 stores it. The value is

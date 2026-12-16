@@ -1,4 +1,5 @@
-// The loading pipeline (spec 6.1): clean (AO3 port) -> parse5 -> build. Also produces the loss report (6.9).
+// The loading pipeline (spec 6.1): clean the value the way AO3 stores it (clean.ts: character fixes, paragraphs, the
+// variant's sanitizer) -> parse5 -> build. Also produces the loss report (6.9).
 import type { Node as PMNode } from 'prosemirror-model';
 import { buildDoc } from './build.ts';
 import type { BuildReport } from './build.ts';

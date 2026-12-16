@@ -10,12 +10,14 @@
 //     joins the line at its place; a drop cap joins the start of its paragraph's first line; on a turned page, a
 //     column whose lines PDFium lists bottom first is put top first); right-to-left lines keep logical order;
 //   - vector drawings as boxes, marked when they are a plain rectangle or straight axis-aligned stroke.
-// Coordinates are points with the origin at the page's top left and y growing downward. A page whose text mostly
-// runs another way (drawn turned without /Rotate) is turned in quarter turns until that text runs left to right.
-// Text in one other quarter-turn direction that holds at least a fifth of the page's characters (a page half set
-// sideways) is read in its own turned frame: its characters, lines and blocks come after the main ones (before
-// them when it comes first in the PDF's text stream), with boxes in that frame, which `pageBox` does not describe.
-// Smaller sideways groups and text at any other angle are left out (KPL_CHAR_ROTATED).
+// Coordinates are points with the origin at the page's top left and y growing downward. A page whose text runs
+// another way (drawn turned without /Rotate: more lines and more characters than its left-to-right text) is turned
+// in quarter turns until that text runs left to right.
+// Text in one other quarter-turn direction is read in its own turned frame when it is two or more lines holding at
+// least a fifth of the page's characters (a page half set sideways), or when it is the upright text of a page read
+// turned (never dropped): its characters, lines and blocks come after the main ones (before them when it comes first
+// in the PDF's text stream), with boxes in that frame, which `pageBox` does not describe (see `sideBox`). Single
+// sideways lines (a margin stamp) and text at any other angle are left out (KPL_CHAR_ROTATED).
 //
 // Portable C11 with no Apple frameworks, so an Android build can call it through JNI. All PDFium calls are
 // serialized by an internal lock, because PDFium is not thread-safe.
@@ -108,6 +110,10 @@ typedef struct {
 
 typedef struct {
     KPLRect pageBox;     // (0, 0, width, height) after the page's crop box, rotation and any turn to its main text
+    size_t sideFirstBlock;  // blocks [sideFirstBlock, sideFirstBlock + sideBlockCount) (and their lines, which are
+    size_t sideBlockCount;  // contiguous) were read in a second, sideways frame; their boxes are in that frame, whose
+    KPLRect sideBox;        // page box is `sideBox`, not `pageBox`. `vectors` are in pageBox's frame only. 0 blocks
+                            // when the page has no such group.
     KPLChar *chars;
     size_t charCount;
     KPLLine *lines;

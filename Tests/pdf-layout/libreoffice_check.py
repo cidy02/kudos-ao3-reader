@@ -28,6 +28,34 @@ def build(build_dir, name, style):
     return os.path.join(build_dir, name + ".pdf")
 
 
+SOFT_BREAK = ["The rain had stopped by the time she reached the old house on the hill and the windows were dark. "
+              "She stood at the gate for a long while.", "He said nothing.",
+              "Then she went inside, and the door closed behind her with a sound like a sigh, and the house was quiet "
+              "again for the rest of the night."]
+
+
+def check_soft_breaks(tool, build_dir):
+    """A justified paragraph with manual line breaks: LibreOffice stretches the line before each break across the
+    measure, drawing its words one by one with wide gaps. It must stay one paragraph. Returns the failure count."""
+    html = ("<html><body style=\"font-family:'Liberation Serif'; font-size:12pt\">"
+            f"<p style=\"text-align:justify\">{'<br>'.join(SOFT_BREAK)}</p>"
+            f"<p style=\"text-align:justify\">{m.PROSE[0]}</p></body></html>")
+    source = os.path.join(build_dir, "softbreak.html")
+    with open(source, "w", encoding="utf-8") as handle:
+        handle.write(html)
+    subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", build_dir, source],
+                   check=True, capture_output=True, timeout=180)
+    doc = json.loads(subprocess.run([tool, "paragraphs", os.path.join(build_dir, "softbreak.pdf")],
+                                    capture_output=True, text=True, check=True).stdout)
+    got = [" ".join(b["text"].split()) for page in doc["pages"] for b in page["blocks"]]
+    if got != [" ".join(SOFT_BREAK), m.PROSE[0]]:
+        print("FAIL libreoffice softbreak: paragraph with manual line breaks split")
+        for line in got:
+            print("   ", line[:100])
+        return 1
+    return 0
+
+
 def main():
     tool, build_dir = sys.argv[1], os.path.join(sys.argv[2], "libreoffice")
     if shutil.which("soffice") is None:
@@ -53,6 +81,7 @@ def main():
         elif not (blocks[0]["centered"] and blocks[0]["larger"]):
             failures += 1
             print(f"FAIL libreoffice {name}: heading flags")
+    failures += check_soft_breaks(tool, build_dir)
     print(f"LibreOffice check: {failures} failures")
     return 1 if failures else 0
 

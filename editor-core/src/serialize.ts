@@ -22,12 +22,27 @@ export type SerializeOptions = {
 };
 export type SerializeResult = { html: string; headOffset: number | null };
 
-const escText = (s: string) =>
+/**
+ * AO3 deletes the literal `____spacer____` when it saves (spec A), which would silently eat the writer's text, so none
+ * is written (departure from S5, see README): every `spacer` with four `_` on each side has its `s` written as
+ * `&#115;`. The escape adds no `_` and leaves every `_` in place, so it cannot form a new placeholder, and overlapping
+ * ones (`____spacer_____spacer____`) are both escaped. Used for text, attribute values, raw sources and pasted HTML.
+ */
+const FLANKED_SPACER = /(?<=____)spacer(?=____)/g;
+export const escapeSpacers = (s: string): string => s.replace(FLANKED_SPACER, '&#115;pacer');
+/** How many flanked `spacer`s of `s` start before index `end` (each makes the escaped text 5 longer). */
+const spacersBefore = (s: string, end: number): number => {
+  let n = 0;
+  for (const m of s.matchAll(FLANKED_SPACER)) { if (m.index >= end) break; n++; }
+  return n;
+};
+
+const escBase = (s: string) =>
   s.replace(/[&<> ]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&nbsp;'))
-    // AO3 deletes this literal when it saves (spec A); "&#95;" keeps the writer's text intact (departure from S5, see README)
-    .replaceAll('____spacer____', '____spacer&#95;___')
     .replace(/\r\n|[\r\n]/g, ' '); // S8
-const escAttr = (s: string) => s.replace(/[&" ]/g, (c) => (c === '&' ? '&amp;' : c === '"' ? '&quot;' : '&nbsp;'));
+const escText = (s: string) => escapeSpacers(escBase(s));
+const escAttr = (s: string) =>
+  escapeSpacers(s.replace(/[&" ]/g, (c) => (c === '&' ? '&amp;' : c === '"' ? '&quot;' : '&nbsp;')));
 
 /**
  * S6 says one newline between sibling blocks. AO3 keeps (and turns into a line break) the newline between two
@@ -86,12 +101,10 @@ function inline(node: PMNode, pos: number, w: Writer, allowBreakRuns: boolean): 
       const head = w.head;
       if (head !== undefined && head > p && head < p + t.length) {
         // Escape the text whole: escaping the halves separately misses a ____spacer____ the head cuts. The only escape
-        // that isn't prefix-stable is that marker's `_` -> `&#95;` (4 longer), so a head past it moves on by 4.
-        const full = escText(t);
-        const before = escText(t.slice(0, head - p));
+        // that isn't prefix-stable is the placeholder's `s` -> `&#115;` (5 longer), counted from the whole text.
         const start = w.len;
-        w.push(full);
-        w.headOffset ??= start + (full.startsWith(before) ? before.length : before.length + 4);
+        w.push(escText(t));
+        w.headOffset ??= start + escBase(t.slice(0, head - p)).length + 5 * spacersBefore(t, head - p);
       } else w.push(escText(t));
       prevBreak = false;
     } else if (name === 'hard_break') {
@@ -101,7 +114,7 @@ function inline(node: PMNode, pos: number, w: Writer, allowBreakRuns: boolean): 
       w.push(`<img${attrString('img', 'image', child.attrs)}>`);
       prevBreak = false;
     } else if (name === 'raw_inline') {
-      w.push(child.attrs.source as string);
+      w.push(escapeSpacers(child.attrs.source as string));
       prevBreak = false;
     }
     p += child.nodeSize;
@@ -202,7 +215,7 @@ function block(node: PMNode, pos: number, w: Writer): void {
       return;
     }
     case 'raw_block':
-      w.push(a.source as string);
+      w.push(escapeSpacers(a.source as string));
       return;
     default:
       throw new Error(`cannot serialize ${node.type.name} as a block`);

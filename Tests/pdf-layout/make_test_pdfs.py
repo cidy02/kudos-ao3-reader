@@ -573,6 +573,113 @@ def case_huge_media_box():
     return [Page(body, mediabox=(0, 0, 67108864, 792)), Page(body, mediabox=(0, 0, 40000000, 40000000))]
 
 
+
+# Cases for defects found in review round 3 (2026-12-14).
+
+GAP_PARAGRAPH = ["The rain had stopped by the time she reached the old house on the hill and the windows were",
+                 "dark. She stood at the gate for a long while, listening to the wind move through the trees",
+                 "and wondered whether anyone still lived there at all, or whether the house had been empty"]
+STRETCHED = ["He", "said", "nothing", "at", "all."]
+DIALOGUE = [("JOHN:", "I told you not to come back here."), ("MARY:", "And I told you I would anyway."),
+            ("JOHN:", "Then we are both stubborn.")]
+CONTENTS = [("Chapter One: The House", "5"), ("Chapter Two: The Garden", "17"), ("Chapter Three: Night", "29"),
+            ("Epilogue", "41")]
+CAESURA = [("The moon is up,", "the sea is still,"), ("and I am here", "against my will.")]
+NARROW = ["Some ordinary text in a narrow column of prose", "here and there in the story"]
+
+
+def positioned_words(words, y, width=None, x=LEFT, size=12):
+    """One line of "N" text drawn a word at a time with no space glyphs, as LibreOffice and Word do, the words spread
+    to fill `width` when given (a justified line), else set with a word space of a third of an em."""
+    natural = sum(6 * len(w) for w in words)
+    space = (width - natural) / (len(words) - 1) if width else size / 3
+    out = ""
+    for word in words:
+        out += n_text(word, x, y, size)
+        x += 6 * len(word) + space
+    return out
+
+
+def case_wide_gaps_in_one_paragraph():
+    # Wide gaps on one baseline that are not column gutters: each page is one paragraph, or one line per drawn line.
+    # Page 1: a justified paragraph whose line before a manual line break is stretched with word spacing (space
+    # glyphs). Page 2: the same drawn as word processors draw it, a word at a time with no space glyphs. Page 3:
+    # dialogue with a tab after the name. Page 4: a contents list without leaders. Page 5: verse with a caesura.
+    # Page 6: a word spread across a narrow column by positioning (TJ).
+    stretched = f"BT /F1 12 Tf 87 Tw {LEFT} {TOP - 28} Td ({' '.join(STRETCHED)}) Tj 0 Tw ET\n"
+    page1 = paragraph(GAP_PARAGRAPH[:2], LEFT, TOP)[0] + stretched + paragraph(GAP_PARAGRAPH[2:], LEFT, TOP - 42)[0]
+    page2 = (positioned_words(GAP_PARAGRAPH[0].split(), TOP, 540) + positioned_words(GAP_PARAGRAPH[1].split(), TOP - 14, 540)
+             + positioned_words(STRETCHED, TOP - 28, 540) + positioned_words(GAP_PARAGRAPH[2].split(), TOP - 42, 540))
+    page3 = "".join(text(who, LEFT, TOP - 14 * i) + text(line, LEFT + 72, TOP - 14 * i)
+                    for i, (who, line) in enumerate(DIALOGUE))
+    page4 = "".join(text(title, LEFT, TOP - 20 * i) + text(number, 530, TOP - 20 * i)
+                    for i, (title, number) in enumerate(CONTENTS))
+    page5 = "".join(text(a, 108, TOP - 14 * i) + text(b, 238, TOP - 14 * i) for i, (a, b) in enumerate(CAESURA))
+    page6 = (paragraph(NARROW, LEFT, TOP)[0] + f"BT /F1 12 Tf {LEFT} {TOP - 28} Td [(Unbelievably) -3200 "
+             f"(incomprehensible)] TJ ET\n" + text("words follow after this line in the column", LEFT, TOP - 42))
+    # Page 7: a right-to-left column on one baseline with a word far to its left, and a Latin word under that word:
+    # a real gutter, which is still split.
+    page7 = u_text(SHALOM[::-1] + " " + SHALOM[::-1], 400, TOP) + u_text(SHALOM[::-1], 100, TOP)
+    page7 += u_text("abc", 100, TOP - 14)
+    return [Page(page1), Page(page2), Page(page3), Page(page4), Page(page5), Page(page6), Page(page7)]
+
+
+DROP_CAP_WORD_LINES = ["was born in a small house at the edge of the marsh, where the",
+                       "reeds grew taller than a man and the water never quite froze in winter,",
+                       "and my mother kept geese that hissed at everyone except my grandfather.",
+                       "Nobody in the village thought that strange, though perhaps they should have."]
+
+
+def drop_cap_word_page(cap, indent, cap_first=True, leading=" ", trailing=""):
+    cap_text = text(cap + trailing, LEFT, TOP - 28, size=40)
+    body = ""
+    y = TOP
+    for index, line in enumerate(DROP_CAP_WORD_LINES):
+        body += text((leading if index == 0 else "") + line, LEFT + indent if index < 3 else LEFT, y)
+        y -= 14
+    return Page(cap_text + body if cap_first else body + cap_text)
+
+
+def case_drop_cap_words():
+    # A drop cap that is a one-letter word: "I" or "A", then a space glyph before the first line's text (drawn
+    # before or after the lines), or a space glyph after the initial itself. The space must survive.
+    return [drop_cap_word_page("I", 13.33), drop_cap_word_page("A", 28.9, cap_first=False),
+            drop_cap_word_page("I", 16.66, leading="", trailing=" ")]
+
+
+STAMP = "BT /F5 10 Tf 0 1 -1 0 40 200 Tm (DRAFT - NOT FOR DISTRIBUTION) Tj ET\n"
+UPRIGHT_NOTE = "An upright note in the middle of a turned page stays."
+
+
+def case_sideways_stamps():
+    # Page 1: a sparse chapter-title page with a sideways stamp up the margin, drawn first: the stamp is no paragraph.
+    # Page 2: an end page where a sideways stamp outnumbers the body's letters: the page is not turned to the stamp
+    # and "THE END" is kept. Page 3: a landscape page drawn turned, with one upright line on it: the upright line is
+    # kept. Page 4: a page half set sideways, its sideways text drawn first, with a drawn scene-break rule between the
+    # upright paragraphs: each frame's rules and gaps stay in that frame.
+    page1 = STAMP + text("Chapter Seven", 250, 600, size=18) + text("The Long Way Home", 240, 570) \
+        + text("It was late.", LEFT, 500)
+    page2 = text("THE END", 270, 600, size=14) \
+        + "BT /F5 10 Tf 0 1 -1 0 40 200 Tm (CONFIDENTIAL DRAFT - DO NOT SHARE) Tj ET\n"
+    page3 = "q 0 1 -1 0 612 0 cm\n" + prose_page(PROSE[0:2], top=540) + "Q\n" + text(UPRIGHT_NOTE, LEFT, 300)
+    sideways = "q 0 1 -1 0 612 0 cm\n" + paragraph(SIDEWAYS[:4], LEFT, 560)[0] + paragraph(SIDEWAYS[4:], LEFT, 490)[0] \
+        + "Q\n"
+    upright = paragraph(HALF_SIDEWAYS[:4], 300, TOP)[0] + "0 G\n" + hline(290, 560, TOP - 80) \
+        + paragraph(HALF_SIDEWAYS[4:], 300, TOP - 110)[0]
+    return [Page(page1), Page(page2), Page(page3), Page(sideways + upright)]
+
+
+def case_offset_media_box():
+    # Ordinary pages whose boxes start tens of millions of points from the origin (where the origin's device
+    # position does not fit in an int), plain, turned by /Rotate 90 and cropped.
+    pages = []
+    for origin, rotate, crop in ((34000000, None, None), (40000000, 90, None), (36000000, None, 18)):
+        body = text("Hello there big page", origin + LEFT, origin + 700) \
+            + text("and a second line", origin + LEFT, origin + 686)
+        cropbox = (origin + crop, origin + crop, origin + 612 - crop, origin + 792 - crop) if crop else None
+        pages.append(Page(body, mediabox=(origin, origin, origin + 612, origin + 792), rotate=rotate, cropbox=cropbox))
+    return pages
+
 CASES = {
     "req1_paragraph_lines_one_block": case_req1_paragraph_lines_one_block,
     "req2_no_letters_lost": case_req2_no_letters_lost,
@@ -602,6 +709,10 @@ CASES = {
     "same_baseline_columns": case_same_baseline_columns,
     "half_sideways": case_half_sideways,
     "huge_media_box": case_huge_media_box,
+    "wide_gaps_in_one_paragraph": case_wide_gaps_in_one_paragraph,
+    "drop_cap_words": case_drop_cap_words,
+    "sideways_stamps": case_sideways_stamps,
+    "offset_media_box": case_offset_media_box,
 }
 
 

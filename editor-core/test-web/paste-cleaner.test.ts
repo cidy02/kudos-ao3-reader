@@ -105,3 +105,16 @@ test('paste never fetches anything (P7): the cleaner has no network or DOM acces
   const src = readFileSync(new URL('../src/paste/index.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /\bfetch\(|XMLHttpRequest|document\.|window\.|innerHTML/);
 });
+
+test('precleaning writes no literal ____spacer____, overlapping ones and attribute values included, and keeps the text', () => {
+  const r = precleanPaste('<p title="x____spacer____y">a____spacer_____spacer____b</p>');
+  assert.ok(!r.html.includes('____spacer____'), r.html);
+  assert.ok(r.html.includes('a____&#115;pacer_____&#115;pacer____b'), r.html);
+  assert.ok(r.html.includes('title="x____&#115;pacer____y"'), r.html);
+  const piece = fc.constantFrom('_', '__', '____', 's', 'spa', 'cer', 'spacer', '____spacer____', 'x');
+  fc.assert(fc.property(fc.array(piece, { minLength: 1, maxLength: 12 }).map((a) => a.join('')), (t) => {
+    const out = precleanPaste(`<p>x${t}x</p>`).html;
+    assert.ok(!out.includes('____spacer____'), out);
+    assert.equal(paste(`<p>x${t}x</p>`).html.replaceAll('&#115;', 's'), `<p>x${t}x</p>`);
+  }), { seed: 99, numRuns: 1000 });
+});

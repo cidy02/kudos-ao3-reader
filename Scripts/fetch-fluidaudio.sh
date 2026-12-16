@@ -56,10 +56,14 @@ rm -rf "$WORKDIR/FluidAudio/Sources/FluidAudioCLI"
 rm -rf "$WORKDIR/FluidAudio/Tests"
 rm -f  "$WORKDIR/FluidAudio/Sources/FluidAudio/ASR/Parakeet/Unified/benchmark.md"
 rm -f  "$WORKDIR/FluidAudio/Sources/FastClusterWrapper/README.md"
-# LuxTTS's G2P lexicon was harvested from espeak-ng output. Kudos never runs
-# LuxTTS, so the data stays out of the app; the patch drops the resource rule
-# and makes LuxTtsG2p() throw.
-rm -rf "$WORKDIR/FluidAudio/Sources/FluidAudio/TTS/LuxTts/G2p/Resources"
+# LuxTTS is removed whole. Its G2P lexicon was harvested from espeak-ng
+# output, and its G2P code describes itself as reproducing espeak's
+# clause-level behaviour. Kudos never runs LuxTTS, so none of it is compiled
+# or shipped: the engine folder and its upstream doc go here, and the patch
+# drops the resource rule and every remaining reference (the `Repo.luxtts`
+# and `TtsBackend.luxtts` cases, `ModelNames.LuxTts`, and their switch arms).
+rm -rf "$WORKDIR/FluidAudio/Sources/FluidAudio/TTS/LuxTts"
+rm -f  "$WORKDIR/FluidAudio/Documentation/TTS/LuxTts.md"
 
 echo "Applying Scripts/fluidaudio-kudos.patch…"
 git -C "$WORKDIR/FluidAudio" apply --verbose "$PATCH"
@@ -81,8 +85,13 @@ Pinned at upstream commit \`$COMMIT\`.
    library only; building a CLI into an iOS app target is pointless and the
    test target drags in resources the app does not ship. The library target
    also loses its resource rule: the only bundled resource was LuxTTS's G2P
-   lexicon, harvested from espeak-ng output, which Kudos does not ship
-   (\`LuxTtsG2p()\` now throws; Kudos never uses LuxTTS).
+   lexicon, harvested from espeak-ng output.
+1a. **No LuxTTS** (\`ModelNames.swift\`, \`TtsBackend.swift\`) — the fetch
+   script deletes \`Sources/FluidAudio/TTS/LuxTts\` whole (its G2P was
+   built to reproduce espeak-ng's behaviour; Kudos never uses LuxTTS). The
+   patch removes \`Repo.luxtts\`, \`TtsBackend.luxtts\` and
+   \`ModelNames.LuxTts\`, and their arms in \`Repo.name\` and
+   \`ModelNames.getRequiredModelNames\`, so nothing left refers to it.
 2. **G2P** (\`G2PModel.swift\`) — load encoder/decoder \`.cpuAndGPU\` instead
    of \`.cpuOnly\`. \`cpuOnly\` *is* BNNS, and fanfic OOV words run a 64-step
    BART decode with a new shape every step.
@@ -121,8 +130,10 @@ Pinned at upstream commit \`$COMMIT\`.
    can switch the BART G2P fallback off after a crash. It also adds
    \`setNeuralFallbackBracket(begin:end:)\`, so Kudos can mark just the
    G2P model load and each per-word G2P call as a crash-risk region. It
-   checks for task cancellation before each word goes to G2P, and reports a
-   word to the observer only when it is actually sent to G2P.
+   checks for task cancellation before each word goes to G2P, reports a
+   word to the observer only when it is actually sent to G2P, and turns a
+   G2P failure on one word (anything but cancellation) into a logged skip of
+   that word instead of an error that drops the whole sentence.
 
 Patches 2–4 exist to route around the iOS 26.x libBNNS \`SIGSEGV\`
 (FluidAudio #817 / #844). Kudos additionally does not run the Core ML engine

@@ -127,18 +127,28 @@ Per sentence (`TTSSpeechUnit.sentenceChunks`, unchanged):
    — the same normaliser, Misaki lexicon (`us_lexicon_cache.json`), reader
    pronunciation overrides (`KokoroPronunciationStore`) and BART G2P fallback
    the Core ML engine uses, without loading the seven Core ML stages. Words
-   sent to G2P are recorded for the pronunciation list, as on Core ML.
+   sent to G2P are recorded for the pronunciation list, as on Core ML. If G2P
+   fails on one word (any error but cancellation), that word is logged and
+   skipped; the rest of the sentence still reads.
 2. **IPA → tokens:** `KokoroAneVocab` (`vocab.json`, 114 symbols), padded with
    0 at both ends. IPA longer than `KokoroPhonemeBudget.splitThreshold` is
    split by sentence, word, then halves, as in `prepareClip`.
 3. **Tokens → audio:** one ONNX Runtime run of the Kokoro v1.0 model
    (`tokens` int64 `[1, N]`, `style` float `[1, 256]`, `speed` float `[1]` →
-   `audio` float, 24 kHz). The style is row `N − 1` (phonemes, pads excluded)
+   `audio` float, 24 kHz). Input names are read from the model, and so is the
+   speed input's element type: float or double gets the speed as is; an int32
+   or int64 speed (some community exports) gets it rounded to a whole number,
+   at least 1. A token input that is not int64 fails at load. The audio's
+   diagnostics, energy envelope and debug log line are computed on the
+   synthesis queue with the run, not on the main actor. The style is row
+   `N − 1` (phonemes, pads excluded)
    of the voice's `[510, 256]` table — the reference rule. The C shim is
    `Features/ReaderReadium/KudosKokoroOnnx.c` over ONNX Runtime's C API
    (bridged through `Kudos-Bridging-Header.h`), compiled as a stub off iOS.
    "Core ML (Experimental)" asks ONNX Runtime for its Core ML execution
-   provider and falls back to CPU if the session cannot be built.
+   provider with `MLComputeUnits = CPUAndGPU` (not `ALL`, whose widest choice
+   includes the CPU/BNNS path behind the iOS 26 libBNNS fault) and falls back
+   to CPU if the session cannot be built.
 
 Playback, pause/resume, the 1.5 s queue floor, structural pauses, energy
 pulses and `onAudible` / `onSpokenRange` highlighting are the sherpa engine's
@@ -151,10 +161,16 @@ steps: loading the G2P models and guessing each unknown word (patch 8's
 `setNeuralFallbackBracket` hook), not the lexicon work around them. Brackets
 can overlap (an old and a new speak task, the Settings preview engine and the
 reader engine), so a process-wide, lock-protected counter writes the marker
-on 0 → 1 and removes it on 1 → 0. A marker surviving to the next launch turns
-neural G2P off, and unknown words are then skipped rather than guessed. The
-switch-off is recorded against the app version and build and the OS version
-and build (`kern.osversion`), and lapses when either changes. Only words
+on 0 → 1 and removes it on 1 → 0. The marker holds the environment stamp
+(app version and build, OS version and build via `kern.osversion`) it was
+written under. A marker surviving to the next launch is one strike, charged to
+the stamp read from the marker, not the one the new launch runs under — a
+crash just before an update does not count against the new build. Two strikes
+under the same stamp (two separate crashed launches, as in `KokoroAneHealth`)
+turn neural G2P off, and unknown words are then skipped rather than guessed.
+Strikes lapse when the app or OS build changes, and Read Aloud's Developer
+Settings has a "Re-enable neural G2P" button (`KokoroOnnxG2PHealth.reset()`),
+which applies the next time a Kokoro (ONNX) engine loads. Only words
 actually sent to G2P are reported to the pronunciation list, and a cancelled
 sentence (stop, skip) phonemizes and guesses nothing more.
 
@@ -187,6 +203,12 @@ tracks the pinned upstream revision plus a patch, not the 6.4 MB tree.
 Run `Scripts/fetch-fluidaudio.sh` on a fresh clone; the eight patches are
 documented in the generated `KUDOS_PATCHES.md`. Patch 8 adds the public
 `KokoroAneEnglishTextFrontend` the ONNX engine uses.
+
+FluidAudio's LuxTTS engine is not built at all: the script deletes
+`Sources/FluidAudio/TTS/LuxTts` (its G2P was built to reproduce espeak-ng's
+behaviour, and its lexicon was harvested from espeak-ng output), and the patch
+removes the `Repo.luxtts` and `TtsBackend.luxtts` cases, `ModelNames.LuxTts`,
+their switch arms, and the package's resource rule. Kudos never used LuxTTS.
 
 Foreground ANE needs no extra entitlement. Background ANE on iOS 27 would need
 `com.apple.developer.background-tasks.continued-processing.inference` (not

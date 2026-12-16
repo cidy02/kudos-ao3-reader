@@ -416,6 +416,78 @@ static void test_many_put_back_glyphs_stay_fast(void) {
     kpl_page_free(page);
 }
 
+/// Two-column fragments: a left column of three lines, then on the baseline of its last line a right column's first
+/// line, then two more right-column lines below it. `space` puts a space glyph at the end of the shared baseline's
+/// left part, before the gutter.
+static KPLPage *two_column_page(int space) {
+    KPLPage *page = new_page();
+    add_text(page, "left column line one", 72.0f, 100.0f, 12.0f, 0);
+    add_text(page, "left column line two", 72.0f, 114.0f, 12.0f, 0);
+    float x = add_text(page, "left column end", 72.0f, 128.0f, 12.0f, 0);
+    if (space) {
+        add_text(page, " ", x, 128.0f, 12.0f, 0);
+    }
+    add_text(page, "right column top", 330.0f, 128.0f, 12.0f, 0);
+    add_text(page, "right column two", 330.0f, 142.0f, 12.0f, 0);
+    add_text(page, "right column end", 330.0f, 156.0f, 12.0f, 0);
+    return page;
+}
+
+static void test_column_gutter_needs_evidence_and_no_space_glyph(void) {
+    // A wide gap with a column on both sides of it and nothing running across it is a gutter.
+    KPLPage *page = two_column_page(0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "gutter: layout failed");
+    CHECK(page->lineCount == 6, "gutter: expected the shared baseline split into 2 lines, got %zu lines",
+          page->lineCount);
+    kpl_page_free(page);
+    // The same with a space glyph before the gap: the PDF drew whitespace there, so it is one line.
+    page = two_column_page(1);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "gutter: layout failed");
+    CHECK(page->lineCount == 5, "gutter: a gap after a space glyph split its line (%zu lines)", page->lineCount);
+    kpl_page_free(page);
+    // A wide gap with a line below running across it (a tab in a script, a stretched justified line): one line.
+    page = new_page();
+    add_text(page, "JOHN:", 72.0f, 100.0f, 12.0f, 0);
+    add_text(page, "I told you not to come back here.", 144.0f, 100.0f, 12.0f, 0);
+    add_text(page, "MARY: And I told you I would anyway.", 72.0f, 114.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "gutter: layout failed");
+    CHECK(page->lineCount == 2, "gutter: a tab gap with a line across it below split its line (%zu lines)",
+          page->lineCount);
+    kpl_page_free(page);
+    // A wide gap with no neighbours at all: no evidence of a column, one line.
+    page = new_page();
+    add_text(page, "Chapter One", 72.0f, 100.0f, 12.0f, 0);
+    add_text(page, "5", 530.0f, 100.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "gutter: layout failed");
+    CHECK(page->lineCount == 1, "gutter: a lone wide gap split its line (%zu lines)", page->lineCount);
+    kpl_page_free(page);
+}
+
+static void test_internal_marks_never_reach_callers(void) {
+    // A drop cap "I" with a space glyph after it, beside lines that start with a space glyph: the marks that carry
+    // that whitespace to the drop-cap join are cleared before the page is handed back.
+    KPLPage *page = new_page();
+    add_char(page, 'I', (KPLRect){ 72.0f, 95.0f, 83.0f, 135.0f }, 128.0f, 40.0f, 0);
+    add_char(page, ' ', (KPLRect){ 83.0f, 95.0f, 93.0f, 135.0f }, 128.0f, 40.0f, 0);
+    add_text(page, " was born in a small house at the edge of the marsh", 86.0f, 100.0f, 12.0f, 0);
+    add_text(page, "where the reeds grew taller than a man", 86.0f, 114.0f, 12.0f, 0);
+    add_text(page, "and the water never quite froze in winter", 86.0f, 128.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "marks: layout failed");
+    char text[128];
+    if (page->lineCount > 0) {
+        line_text(page, 0, text, sizeof(text));
+        CHECK(strncmp(text, "I was born", 10) == 0, "marks: drop cap word joined as \"%s\"", text);
+    }
+    const uint32_t publicFlags = KPL_CHAR_ITALIC | KPL_CHAR_BOLD | KPL_CHAR_DRAWN_BOLD | KPL_CHAR_GENERATED
+        | KPL_CHAR_BOX_REPAIRED | KPL_CHAR_ROTATED;
+    int leaked = 0;
+    for (size_t index = 0; index < page->charCount; index++) {
+        leaked |= (page->chars[index].flags & ~publicFlags) != 0;
+    }
+    CHECK(!leaked, "marks: an internal flag reached the caller");
+    kpl_page_free(page);
+}
+
 int main(void) {
     test_bad_box_keeps_line_and_measure();
     test_zero_size_boxes_count();
@@ -430,6 +502,8 @@ int main(void) {
     test_right_to_left_lines();
     test_letter_spaced_words();
     test_many_put_back_glyphs_stay_fast();
+    test_column_gutter_needs_evidence_and_no_space_glyph();
+    test_internal_marks_never_reach_callers();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

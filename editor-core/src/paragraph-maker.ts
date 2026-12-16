@@ -34,12 +34,24 @@ const TEXT_ONLY = new Set(['title']);
 const MARK = 'split';
 
 /**
- * The most markup the boundary splits may add, in characters: eight times the largest field (content, 510,000). Each
- * split copies every element between the boundary and its paragraph, so the added markup is about nesting depth times
- * boundaries: `<b>` 300 deep around 33,333 blank lines would add 70 MB and take more than a minute. Past this the
- * stage throws ParseLimitError('output-size') before splitting anything.
+ * The most markup the boundary splits may add to the cleaned value, in characters: eight times the largest field
+ * (content, 510,000). Each split copies every element between the boundary and its paragraph, so the added markup is
+ * about nesting depth times boundaries: `<b>` 300 deep around 33,333 blank lines would add 70 MB and take more than a
+ * minute. Past this the stage throws ParseLimitError('output-size') before splitting anything. With a `keeps` test
+ * (sanitizeValue passes the variant's allowlist) an attribute the sanitizer drops later is not counted, so a long
+ * `style` around many short paragraphs is not refused for markup that never reaches the result.
  */
 export const MAX_SPLIT_OUTPUT = 8 * 510_000;
+
+/**
+ * The most the splits may add to the stage's own output, dropped attributes included, in characters. That string is
+ * built and parsed again before the sanitizer drops anything, so a 100 KB `style` copied 30,000 times (3 GB) is
+ * refused here (ParseLimitError('output-size')) even though the cleaned value would be small. About a second of work.
+ */
+export const MAX_SPLIT_INTERMEDIATE = 32 * 510_000;
+
+/** Whether the sanitizer can keep attribute `attr` on element `tag` (both lower case). */
+export type KeepsAttribute = (tag: string, attr: string) => boolean;
 
 /** Whitespace that goes with a newline. A no-break space is not part of it (the goldens keep it as text). */
 const NEWLINE_GROUP = new RegExp('[\\t-\\r \\u0085\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+', 'g');
@@ -149,9 +161,9 @@ class Paragrapher {
   }
 
   /** Rule 7: every boundary marker splits the paragraph around it, then becomes newlines. */
-  boundaries(root: N): void {
+  boundaries(root: N, keeps?: KeepsAttribute): void {
     const marks = root.descendants(isMark);
-    checkSplitOutput(marks, root);
+    checkSplitOutput(marks, root, keeps);
     for (const m of marks) {
       if (!isUnder(m, root)) continue; // inside a marker already replaced
       // The paragraph that is split is the outermost one around the marker.
@@ -173,25 +185,46 @@ class Paragrapher {
 
 const generated = new WeakSet<N>();
 
-/** The open and close tags a copy of `e` adds when a split duplicates it. */
-const tagSize = (e: N): number => {
-  let n = 2 * e.name.length + 5;
-  for (const a of e.attrs) n += a.name.length + a.value.length + 4;
-  return n;
-};
+/**
+ * The open and close tags a copy of `e` adds when a split duplicates it: `all` counts every attribute, `kept` only those
+ * `keeps` allows (every attribute without a test).
+ */
+function tagSize(e: N, keeps: KeepsAttribute | undefined): { all: number; kept: number } {
+  const bare = 2 * e.name.length + 5;
+  let all = bare;
+  let kept = bare;
+  const tag = e.name.toLowerCase();
+  for (const a of e.attrs) {
+    const n = a.name.length + a.value.length + 4;
+    all += n;
+    if (!keeps || keeps(tag, a.name.toLowerCase())) kept += n;
+  }
+  return { all, kept };
+}
 
-/** Throws if splitting at `marks` would add more than MAX_SPLIT_OUTPUT of copied tags (an upper bound: an end moves, it is not copied). */
-function checkSplitOutput(marks: N[], root: N): void {
+/**
+ * Throws if splitting at `marks` would add more than MAX_SPLIT_OUTPUT of copied tags that survive the sanitizer, or
+ * more than MAX_SPLIT_INTERMEDIATE of copied tags of any kind (upper bounds: an end moves, it is not copied).
+ */
+function checkSplitOutput(marks: N[], root: N, keeps: KeepsAttribute | undefined): void {
   let added = 0;
+  let addedAll = 0;
+  const sizes = new Map<N, { all: number; kept: number }>();
   for (const m of marks) {
     let upToP = 0;
+    let upToPAll = 0;
     let cost = 0;
+    let costAll = 0;
     for (let x = m.parent; x && x !== root; x = x.parent) {
-      cost += tagSize(x);
-      if (x.kind === Kind.Element && x.name === 'p') upToP = cost;
+      let size = sizes.get(x);
+      if (!size) sizes.set(x, (size = tagSize(x, keeps)));
+      cost += size.kept;
+      costAll += size.all;
+      if (x.kind === Kind.Element && x.name === 'p') { upToP = cost; upToPAll = costAll; }
     }
     added += upToP;
-    if (added > MAX_SPLIT_OUTPUT) throw new ParseLimitError('output-size');
+    addedAll += upToPAll;
+    if (added > MAX_SPLIT_OUTPUT || addedAll > MAX_SPLIT_INTERMEDIATE) throw new ParseLimitError('output-size');
   }
 }
 
@@ -242,13 +275,16 @@ function splitUpTo(node: N, top: N): void {
   }
 }
 
-/** The paragraph stage: input HTML in, paragraphed HTML out, with the number of changes made. */
-export function makeParagraphs(html: string): ParagraphResult {
+/**
+ * The paragraph stage: input HTML in, paragraphed HTML out, with the number of changes made. `keeps` says which
+ * attributes the sanitizer that runs next can keep; it only affects the output-size limit, never the output.
+ */
+export function makeParagraphs(html: string, keeps?: KeepsAttribute): ParagraphResult {
   const frag = parseIn('body', `<myroot>${html}</myroot>`);
   const root = frag.first && frag.first.kind === Kind.Element && frag.first.name === 'myroot' ? frag.first : frag;
   const work = new Paragrapher();
   work.normalize(root);
   work.wrap(root);
-  work.boundaries(root);
+  work.boundaries(root, keeps);
   return { html: childrenToHtml(root), changes: work.changes };
 }

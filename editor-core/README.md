@@ -85,8 +85,8 @@ schema, SCHEMA_VERSION                                      // ProseMirror schem
 * `appUrl` is the base for relative `img src` (default `https://archiveofourown.org`; otwarchive's own default config says
   `example.org`, production sets its own value, and the goldens use the production one).
 * Errors: `ParseLimitError` (Nokogiri's tree depth of 400 and 400 attributes per element, which raise in AO3 too, and
-  `output-size`: a text whose paragraph splits would add more than 4,080,000 characters of copied tags, e.g. `<b>` 300 deep
-  around tens of thousands of blank lines; AO3 has no such limit but could not store the result) and
+  `output-size`: a text whose paragraph splits would add more than 4,080,000 characters of copied tags that survive the
+  variant's sanitizer (or 16,320,000 counting attributes it drops), e.g. `<b>` 300 deep around tens of thousands of blank lines; AO3 has no such limit but could not store the result) and
   `SanitizerFailure` (an audio/video `src` Ruby's Addressable cannot parse raises in AO3 too). Callers should treat both as
   "Rich Text can't open this text".
 * Top-level blocks come out as `raw_block`/`raw_inline` for the Preserved tier (6.2); their `source` is the cleaned HTML
@@ -108,7 +108,7 @@ behaviour those rules use), `clean.ts`, `schema.ts`, `build.ts`, `serialize.ts`,
 
 See the "Departures" list in the part 1 report and the commit messages; the ones a reader of the code needs:
 
-1. **S5.** Text also writes `____spacer____` as `____spacer&#95;___`: AO3 deletes the literal marker when it saves (spec A), which would silently eat the writer's text.
+1. **S5.** Text, attribute values, raw sources and pasted HTML write the `s` of every `spacer` that has four `_` on each side as `&#115;` (`____&#115;pacer____`): AO3 deletes the literal marker when it saves (spec A), which would silently eat the writer's text. The escape adds no `_`, so overlapping markers (`____spacer_____spacer____`) cannot re-form one.
 2. **S6.** No newline between two sibling blocks that are both `address`, `iframe`, `embed` or `object`: AO3 strips whitespace around every other block but not these, and turns the newline into a `<br>` paragraph. Found by the S15 property test against Ruby.
 3. **S9 / empty field.** A document that is one empty plain paragraph serializes to the empty string, so an emptied field stays empty.
 4. **Empty block containers** (`<div></div>`, `<blockquote></blockquote>`, an empty list, `<details></details>`) become a preserved raw block rather than gaining an invented empty paragraph.

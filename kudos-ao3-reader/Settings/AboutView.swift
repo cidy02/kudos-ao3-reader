@@ -285,6 +285,10 @@ private struct SystemLegalNoticesOverview: View {
                     noticeRow("FluidAudio", detail: "Apache-2.0")
                     noticeRow("Kokoro TTS voices", detail: "Apache-2.0")
                     noticeRow("PDFium", detail: "BSD-3-Clause and Apache-2.0")
+                    noticeRow("ONNX Runtime", detail: "MIT")
+                    noticeRow("ProseMirror", detail: "MIT")
+                    noticeRow("OpenDyslexic font", detail: "CC BY 3.0 · Abelardo Gonzalez")
+                    noticeRow("Mail reader (Rust crates)", detail: "MIT, Apache-2.0, ISC, MPL-2.0 and others")
                     NavigationLink {
                         LegalNoticesView(document: .thirdParty)
                     } label: {

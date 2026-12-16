@@ -30,9 +30,39 @@ test('S5 and S8: only & < > and U+00A0 are escaped; newlines never reach a text 
   assert.equal(html('<p>one\ntwo</p>'), '<p>one two</p>');
   // AO3 deletes the literal marker from typed HTML, so the serializer must not emit it from the writer's text
   const marker = doc(para(text('x ____spacer____ y')));
-  assert.equal(serialize(marker), '<p>x ____spacer&#95;___ y</p>');
+  assert.equal(serialize(marker), '<p>x ____&#115;pacer____ y</p>');
   assert.equal(parse(serialize(marker), 'content').textContent, 'x ____spacer____ y');
   assert.equal(html('x ____spacer____ y'), '<p>x  y</p>');
+});
+
+test('S5: overlapping placeholders and attribute values never write a literal ____spacer____, and reload unchanged', () => {
+  const both = doc(para(text('a____spacer_____spacer____b')));
+  assert.equal(serialize(both), '<p>a____&#115;pacer_____&#115;pacer____b</p>');
+  assert.equal(parse(serialize(both), 'content').textContent, 'a____spacer_____spacer____b');
+  // the caret offset counts the `&#115;` escapes before the head
+  for (let k = 0; k <= 27; k++) {
+    const { html: out, headOffset } = serializeDoc(both, { head: 1 + k });
+    assert.equal(out.slice(3, headOffset!).replaceAll('&#115;', 's'), 'a____spacer_____spacer____b'.slice(0, k), `head ${k}`);
+  }
+  const shared = doc(para(text('____spacer____spacer____')));
+  assert.equal(serialize(shared), '<p>____&#115;pacer____&#115;pacer____</p>');
+  const titled = doc(n.horizontal_rule!.create({ title: 'x____spacer____y' }));
+  assert.equal(serialize(titled), '<hr title="x____&#115;pacer____y">');
+  assert.equal(parse(serialize(titled), 'content').child(0).attrs.title, 'x____spacer____y');
+});
+
+test('S5 fuzz: text and attributes made of placeholder pieces round-trip, and no literal placeholder is written', () => {
+  const piece = fc.constantFrom('_', '__', '____', 's', 'spa', 'cer', 'spacer', '____spacer____', 'x', ' ');
+  const str = fc.array(piece, { minLength: 1, maxLength: 12 }).map((a) => a.join(''));
+  fc.assert(fc.property(str, str, (t, title) => {
+    const body = 'x' + t + 'x'; // keeps the paragraph stage's whitespace trimming out of the comparison
+    const d = doc(n.paragraph!.create({ title }, [text(body)]));
+    const out = serialize(d);
+    assert.ok(!out.includes('____spacer____'), out);
+    const back = parse(out, 'content').child(0);
+    assert.equal(back.textContent, body);
+    assert.equal(back.attrs.title, title);
+  }), { seed: 4242, numRuns: 2000 });
 });
 
 test('S6: one newline between sibling blocks, none elsewhere, nothing at the ends', () => {
@@ -161,8 +191,8 @@ test('caret after an edit: the serializer reports the output offset of the head,
     const esc = ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === ' ' ? '&nbsp;' : ch;
     const rest = out.slice(headOffset!);
     // the head sits before the character, possibly just before a closing/opening tag boundary that shares the offset
-    // (or before the `&#95;` that keeps a literal ____spacer____ from being deleted by AO3, departure 1)
-    assert.ok(rest.startsWith(esc) || (ch === '_' && rest.startsWith('&#95;')) || /^(<\/?[a-z0-9]+[^>]*>)+/.test(rest), `head ${pos} in ${out}`);
+    // (or before the `&#115;` that keeps a literal ____spacer____ from being deleted by AO3, departure 1)
+    assert.ok(rest.startsWith(esc) || (ch === 's' && rest.startsWith('&#115;')) || /^(<\/?[a-z0-9]+[^>]*>)+/.test(rest), `head ${pos} in ${out}`);
   }), { seed: 576576, numRuns: 500 });
 });
 

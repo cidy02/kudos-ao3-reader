@@ -154,6 +154,15 @@ const CONFIGS: Record<Variant, Config> = {
   }),
 };
 
+/**
+ * Whether the variant's allowlist can keep attribute `attr` (lower case) on element `tag`: an upper bound on what
+ * survives (protocol checks and transformers may still drop it). The paragraph stage uses it to size its splits.
+ */
+export function keepsAttribute(variant: Variant): (tag: string, attr: string) => boolean {
+  const c = CONFIGS[variant];
+  return (tag, attr) => (c.attributes.get(tag) ?? c.all).has(attr) || (c.addAttributes.get(tag) ?? []).some(([k]) => k === attr);
+}
+
 // Embedded players (D.3). Each source: its name, the start the normalized URL must have, and whether it may pass
 // player settings (flashvars).
 type EmbedSource = { name: string; starts: string[]; flashvars: boolean };

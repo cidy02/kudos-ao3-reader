@@ -1018,6 +1018,46 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
     return ok;
 }
 
+/// Runs the per-page rules over blocks [firstBlock, firstBlock + blockCount) of `page` alone, as if they were the
+/// whole page, in the frame whose page box is `box`. A page that holds a sideways group read in its own frame
+/// (KPLPage.sideBlockCount) is processed one frame at a time, so that the margin, centring, page-number, gap and
+/// drawn-rule tests of each frame only ever compare boxes of that frame. Drawn vectors are in the main frame only.
+static int kpp_process_frame(KPPBuilder *builder, const KPLPage *page, KPPPage *entries, size_t firstBlock,
+                             size_t blockCount, KPLRect box, int withVectors) {
+    if (blockCount == 0) {
+        return 1;
+    }
+    size_t firstLine = page->blocks[firstBlock].firstLine;
+    const KPLBlock *lastBlock = &page->blocks[firstBlock + blockCount - 1];
+    size_t lineEnd = lastBlock->firstLine + lastBlock->lineCount;
+    if (lineEnd < firstLine || lineEnd > page->lineCount) {
+        return 1;  // not the contiguous lines KudosPDFLayout promises: nothing sensible to do
+    }
+    KPLBlock *blocks = malloc(blockCount * sizeof(KPLBlock));
+    if (blocks == NULL) {
+        return 0;
+    }
+    for (size_t index = 0; index < blockCount; index++) {
+        blocks[index] = page->blocks[firstBlock + index];
+        blocks[index].firstLine -= firstLine;
+    }
+    KPLPage view = *page;
+    view.pageBox = box;
+    view.lines = page->lines + firstLine;
+    view.lineCount = lineEnd - firstLine;
+    view.blocks = blocks;
+    view.blockCount = blockCount;
+    view.sideFirstBlock = 0;
+    view.sideBlockCount = 0;
+    if (!withVectors) {
+        view.vectors = NULL;
+        view.vectorCount = 0;
+    }
+    int ok = kpp_process_page(builder, &view, entries);
+    free(blocks);
+    return ok;
+}
+
 KPLError kpp_builder_add_page(KPPBuilder *builder, const KPLPage *page) {
     if (builder == NULL || page == NULL) {
         return KPL_ERR_ARGUMENT;
@@ -1028,7 +1068,24 @@ KPLError kpp_builder_add_page(KPPBuilder *builder, const KPLPage *page) {
     KPPPage *entries = &builder->pages[builder->pageCount];
     memset(entries, 0, sizeof(*entries));
     entries->error = page->error;
-    int ok = kpp_process_page(builder, page, entries);
+    int ok;
+    size_t sideCount = page->sideBlockCount;
+    int sideAtStart = page->sideFirstBlock == 0;
+    int hasSide = sideCount > 0 && sideCount <= page->blockCount
+        && (sideAtStart || page->sideFirstBlock + sideCount == page->blockCount);
+    if (!hasSide) {
+        ok = kpp_process_page(builder, page, entries);
+    } else {
+        size_t mainFirst = sideAtStart ? sideCount : 0;
+        size_t mainCount = page->blockCount - sideCount;
+        if (sideAtStart) {
+            ok = kpp_process_frame(builder, page, entries, 0, sideCount, page->sideBox, 0)
+                && kpp_process_frame(builder, page, entries, mainFirst, mainCount, page->pageBox, 1);
+        } else {
+            ok = kpp_process_frame(builder, page, entries, mainFirst, mainCount, page->pageBox, 1)
+                && kpp_process_frame(builder, page, entries, page->sideFirstBlock, sideCount, page->sideBox, 0);
+        }
+    }
     builder->pageCount++;   // keep whatever the page yielded, as an unreadable page keeps going
     return ok ? KPL_OK : KPL_ERR_MEMORY;
 }
