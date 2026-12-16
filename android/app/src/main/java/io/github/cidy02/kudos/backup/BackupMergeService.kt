@@ -277,6 +277,18 @@ object BackupMergeService {
                     else -> existing?.remoteEpubPending ?: false
                 }
             )
+            if (incomingEpub != null) {
+                // DATA-2, iOS `replaceEPUB`: counts measured from other bytes go. A full restore then
+                // re-applies the record's own validated counts; Merge's gap-fill of a missing file
+                // leaves the metadata alone, as on iOS.
+                val gapFillOnly = mode == BackupImportMode.MERGE && existing != null && !existing.isDeleted
+                worksById[targetId] = WorkRecordFieldsMerge.afterEpubInstall(
+                    work = worksById.getValue(targetId),
+                    previousDigest = existing?.epubDigest.orEmpty(),
+                    newDigest = BackupPaths.sha256(incomingEpub),
+                    archived = archived.takeUnless { gapFillOnly }
+                )
+            }
             identity.index(worksById.getValue(targetId))
 
             if (incomingEpub != null) {
@@ -970,7 +982,15 @@ object BackupMergeService {
             coverArtPreferenceChangedAt = mergedCoverChangedAt
         )
 
-        return applyProgressLww(withPreservation, existing, restored, archived, exportedAt)
+        // DATA-2: status, bylines, cover pin, D3 counts and provenance, each under its iOS rule.
+        return WorkRecordFieldsMerge.merge(
+            into = applyProgressLww(withPreservation, existing, restored, archived, exportedAt),
+            local = existing,
+            archived = archived,
+            incomingWins = incomingWins,
+            replaces = false,
+            now = now
+        )
     }
 
     /**
@@ -1366,7 +1386,13 @@ object BackupMergeService {
             workCharacters = mergeStringLists(existing.workCharacters, restored.workCharacters),
             workRelationships = mergeStringLists(existing.workRelationships, restored.workRelationships),
             workFreeforms = mergeStringLists(existing.workFreeforms, restored.workFreeforms)
-        )
+        ).let { replaced ->
+            // DATA-2: iOS runs the same `apply` in Replace, with `isNewRecord` and `.replaceLibrary`.
+            WorkRecordFieldsMerge.merge(
+                into = replaced, local = existing, archived = archived,
+                incomingWins = true, replaces = true, now = now
+            )
+        }
     }
 
     private fun remapWorkId(raw: String, workIdRemap: Map<String, String>): String {

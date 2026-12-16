@@ -376,4 +376,42 @@ object KudosDatabaseMigrations {
         }
     }
 
+    /**
+     * v16 → v17 (DATA-2, includes LIB-9's work fields): the iOS `SavedWork` fields Android now
+     * stores and carries through backup and folder sync. Reading status (`readingStatusRaw` …
+     * `statusWasRecorded`), the pinned cover (`coverRecipeJSON`), D3 chapter counts
+     * (`chapterWordCountsJSON`, `wordUnitRaw`) and D8/D9 provenance (`importSourceRaw` …
+     * `fandomWorksAtSave`). Additive with iOS's defaults and no backfill: an existing row reads as
+     * "never recorded", which is what it is (iOS: a value that was never recorded is nil, never a
+     * guess).
+     */
+    val MIGRATION_16_17 = object : Migration(16, 17) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            listOf(
+                "readingStatusRaw TEXT NOT NULL DEFAULT ''",
+                "statusChangedAt INTEGER",
+                "stoppedAt INTEGER",
+                "stopReasonRaw TEXT NOT NULL DEFAULT ''",
+                "stopTag TEXT NOT NULL DEFAULT ''",
+                "stopNote TEXT NOT NULL DEFAULT ''",
+                "stackThreshold INTEGER NOT NULL DEFAULT 3",
+                "stackBaselineChapterCount INTEGER NOT NULL DEFAULT 0",
+                "statusWasRecorded INTEGER NOT NULL DEFAULT 0",
+                "coverRecipeJSON TEXT",
+                "chapterWordCountsJSON TEXT NOT NULL DEFAULT ''",
+                "wordUnitRaw TEXT NOT NULL DEFAULT ''",
+                "importSourceRaw TEXT",
+                "importSourceSince INTEGER",
+                "kudosAtSave INTEGER",
+                "hitsAtSave INTEGER",
+                "bookmarksAtSave INTEGER",
+                "statsSavedAt INTEGER",
+                "ageDaysAtSave INTEGER",
+                "fandomWorksAtSave INTEGER"
+            ).forEach { column ->
+                db.execSQL("ALTER TABLE works ADD COLUMN $column")
+            }
+        }
+    }
+
 }

@@ -116,8 +116,54 @@ data class SavedWork(
      * (healing stamps already past the cap) without moving [lastModifiedAt]; reading, refreshing,
      * or favouriting never touches it.
      */
-    val coverArtPreferenceChangedAt: Instant? = null
+    val coverArtPreferenceChangedAt: Instant? = null,
+    // DATA-2: the iOS `SavedWork` fields Android stores and carries through backup and folder sync
+    // (`docs/DATA_AND_PERSISTENCE_INVARIANTS.md`, "Insights data snapshots and status",
+    // "Insights D3/D4", "Insights D7 to D9"). Feature areas read and write them; the backup merge
+    // rules live in [io.github.cidy02.kudos.backup.WorkRecordFieldsMerge].
+    /**
+     * iOS `SavedWork.readingStatusRaw`: `"reading"`, `"onHold"`, `"stacking"`, `"stopped"`, or
+     * empty for a derived status. Unknown values are kept as written.
+     */
+    val readingStatusRaw: String = "",
+    val statusChangedAt: Instant? = null,
+    val stoppedAt: Instant? = null,
+    val stopReasonRaw: String = "",
+    val stopTag: String = "",
+    val stopNote: String = "",
+    val stackThreshold: Int = DEFAULT_STACK_THRESHOLD,
+    val stackBaselineChapterCount: Int = 0,
+    /** iOS `statusWasRecorded`: a recorded default status, as opposed to one never recorded. */
+    val statusWasRecorded: Boolean = false,
+    /**
+     * iOS `coverRecipeJSON`: the pinned generated cover, raw JSON with its own `pinnedAt` clock.
+     * Stored and carried as written; Android does not draw or rewrite pins yet.
+     */
+    val coverRecipeJSON: String? = null,
+    /** iOS D3 `chapterWordCountsJSON`: a JSON `[Int]` of chapter-prose counts, empty until measured. */
+    val chapterWordCountsJSON: String = "",
+    /** iOS D3 `wordUnitRaw`: `"words"` or `"characters"`, empty until recorded. */
+    val wordUnitRaw: String = "",
+    /** iOS D8 `importSourceRaw` (`WorkImportSource`): set once, never replaced by a refresh or restore. */
+    val importSourceRaw: String? = null,
+    val importSourceSince: Instant? = null,
+    /** iOS D9 at-save group: AO3's figures when the work was first saved. Set once. */
+    val kudosAtSave: Int? = null,
+    val hitsAtSave: Int? = null,
+    val bookmarksAtSave: Int? = null,
+    val statsSavedAt: Instant? = null,
+    val ageDaysAtSave: Int? = null,
+    val fandomWorksAtSave: Int? = null
 ) {
+    /**
+     * iOS `SavedWork.hasRecordedStatus`: a status was recorded on some device. Only then does the
+     * backup carry the status keys (every one of them, defaults and cleared dates included).
+     */
+    val hasRecordedStatus: Boolean
+        get() = statusWasRecorded || readingStatusRaw.isNotEmpty() || statusChangedAt != null ||
+            stoppedAt != null || stopReasonRaw.isNotEmpty() || stopTag.isNotEmpty() ||
+            stopNote.isNotEmpty() || stackThreshold != DEFAULT_STACK_THRESHOLD || stackBaselineChapterCount != 0
+
     /** iOS WorkOriginTests: unavailable metadata is not evidence that a local copy exists. */
     val preservationBadge: String?
         get() = if (!ao3Unavailable) null else if (hasEpub) "Last Copy" else "Unavailable"
@@ -202,4 +248,9 @@ data class SavedWork(
     /** Effective progress modification time for LWW progress merge. */
     val effectiveProgressModifiedAt: Instant?
         get() = progressModifiedAt ?: lastReadDate
+
+    companion object {
+        /** iOS `SavedWork.stackThreshold` default. */
+        const val DEFAULT_STACK_THRESHOLD = 3
+    }
 }

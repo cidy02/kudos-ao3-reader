@@ -1,5 +1,7 @@
 package io.github.cidy02.kudos.works
 
+import io.github.cidy02.kudos.backup.BackupPaths
+import io.github.cidy02.kudos.backup.WorkRecordFieldsMerge
 import io.github.cidy02.kudos.backup.readLimitedBytes
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.files.FileWriteResult
@@ -351,21 +353,27 @@ class WorkImporter(
                 epubSize = fileStore::workEpubSize
             )
             if (existing != null) {
+                // DATA-2, iOS `replaceEPUB`: the digest of bytes written here, so counts measured
+                // from other bytes go (null when the existing file is kept).
+                var writtenDigest: String? = null
                 if (!existing.hasEpub || !fileStore.workEpubExists(existing.id)) {
                     when (val write = fileStore.writeWorkEpub(existing.id, finalBytes)) {
                         is FileWriteResult.Failure -> return WorkImportResult.Failure(
                             existing,
                             AO3Error.Validation(write.message)
                         )
-                        is FileWriteResult.Success -> Unit
+                        is FileWriteResult.Success -> writtenDigest = BackupPaths.sha256(finalBytes)
                     }
                 }
                 val saved = workRepository.rewriteFresh(existing.id) { current ->
-                    val restored = if (current.isDeleted) {
+                    val live = if (current.isDeleted) {
                         workRepository.restoreFromRecentlyDeleted(current.id) ?: current
                     } else {
                         current
                     }
+                    val restored = writtenDigest
+                        ?.let { WorkRecordFieldsMerge.clearCountsIfBytesChanged(live, live.epubDigest, it) }
+                        ?: live
                     epubMetadata.applyTo(
                         restored.copy(
                             isSaved = true,
@@ -426,6 +434,13 @@ class WorkImporter(
                     }
                     val existing = duplicate?.let {
                         if (it.isDeleted) workRepository.restoreFromRecentlyDeleted(workId) else it
+                    }?.let {
+                        // DATA-2, iOS `replaceEPUB`: counts measured from the old bytes go.
+                        if (replacesEpub) {
+                            WorkRecordFieldsMerge.clearCountsIfBytesChanged(it, it.epubDigest, BackupPaths.sha256(epub))
+                        } else {
+                            it
+                        }
                     }
                     val work = existing?.copy(
                         isSaved = true,
@@ -544,8 +559,10 @@ class WorkImporter(
             is FileWriteResult.Success -> {
                 val current = workRepository.getWork(work.id)
                     ?: return WorkImportResult.Failure(null, AO3Error.Validation("This local work no longer exists."))
+                // DATA-2, iOS `replaceEPUB`: chapter counts measured from the old bytes go.
                 val saved = workRepository.upsert(
-                    current.copy(hasEpub = true, remoteEpubPending = false, lastModifiedAt = Instant.now())
+                    WorkRecordFieldsMerge.clearCountsIfBytesChanged(current, current.epubDigest, BackupPaths.sha256(rebuilt))
+                        .copy(hasEpub = true, remoteEpubPending = false, lastModifiedAt = Instant.now())
                 )
                 val previous = WorkConversionRecord.decode(fileStore.readConversionRecord(work.id))
                 recordConversion(
@@ -593,8 +610,9 @@ class WorkImporter(
                 // came down is what is kept.
                 val current = workRepository.getWork(work.id) ?: work
                 val now = workRepository.currentInstant()
+                // DATA-2, iOS `replaceEPUB`: chapter counts measured from the old bytes go.
                 val updated = workRepository.upsert(
-                    current.copy(
+                    WorkRecordFieldsMerge.clearCountsIfBytesChanged(current, current.epubDigest, BackupPaths.sha256(bytes)).copy(
                         hasEpub = true,
                         remoteEpubPending = false,
                         downloadedAt = current.downloadedAt ?: now,

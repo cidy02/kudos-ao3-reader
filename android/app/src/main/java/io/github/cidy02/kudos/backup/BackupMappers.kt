@@ -197,6 +197,39 @@ fun SavedWork.toBackupWork(
         assetIdentifier = assetIdentifier.ifBlank { null },
         coverArtPreference = coverArtPreferenceRaw,
         coverArtPreferenceChangedAt = coverArtPreferenceChangedAt?.let(BackupValidator::formatInstant)
+    ).withRecordFields(this)
+}
+
+/**
+ * DATA-2: the iOS `KudosBackupWork(work:)` keys for the typed work fields. The status group is
+ * written only for a recorded status and then in full (a cleared date as JSON null); every other
+ * key only when it has a value, so a work that never had one writes nothing.
+ */
+private fun BackupWork.withRecordFields(work: SavedWork): BackupWork {
+    val recorded = work.hasRecordedStatus
+    fun date(value: Instant?): JsonElement = value?.let { JsonPrimitive(BackupValidator.formatInstant(it)) } ?: JsonNull
+    return copy(
+        readingStatusRaw = work.readingStatusRaw.takeIf { recorded },
+        statusChangedAt = if (recorded) date(work.statusChangedAt) else null,
+        stoppedAt = if (recorded) date(work.stoppedAt) else null,
+        stopReasonRaw = work.stopReasonRaw.takeIf { recorded },
+        stopTag = work.stopTag.takeIf { recorded },
+        stopNote = work.stopNote.takeIf { recorded },
+        stackThreshold = work.stackThreshold.takeIf { recorded },
+        stackBaselineChapterCount = work.stackBaselineChapterCount.takeIf { recorded },
+        statusWasRecorded = true.takeIf { recorded },
+        authorIdentitiesJSON = work.authorIdentitiesJSON.ifEmpty { null },
+        coverRecipeJSON = work.coverRecipeJSON,
+        chapterWordCountsJSON = work.chapterWordCountsJSON.ifEmpty { null },
+        wordUnitRaw = work.wordUnitRaw.ifEmpty { null },
+        importSourceRaw = work.importSourceRaw,
+        importSourceSince = work.importSourceSince?.let(BackupValidator::formatInstant),
+        kudosAtSave = work.kudosAtSave,
+        hitsAtSave = work.hitsAtSave,
+        bookmarksAtSave = work.bookmarksAtSave,
+        statsSavedAt = work.statsSavedAt?.let(BackupValidator::formatInstant),
+        ageDaysAtSave = work.ageDaysAtSave,
+        fandomWorksAtSave = work.fandomWorksAtSave
     )
 }
 
@@ -343,7 +376,12 @@ fun BackupWork.toSavedWork(
         } else {
             null
         }
-    )
+    ).let { fresh ->
+        // A new row is iOS `apply` with `isNewRecord`: every rule adopts what the record carries.
+        WorkRecordFieldsMerge.merge(
+            into = fresh, local = fresh, archived = this, incomingWins = true, replaces = false, now = now
+        )
+    }
 }
 
 fun Bookmark.toBackupBookmark(): BackupBookmark {

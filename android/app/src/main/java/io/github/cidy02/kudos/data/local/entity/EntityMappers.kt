@@ -80,7 +80,27 @@ fun SavedWork.toEntity(): WorkEntity {
         epubDigest = epubDigest,
         assetIdentifier = assetIdentifier,
         coverArtPreferenceRaw = coverArtPreferenceRaw,
-        coverArtPreferenceChangedAt = coverArtPreferenceChangedAt
+        coverArtPreferenceChangedAt = coverArtPreferenceChangedAt,
+        readingStatusRaw = readingStatusRaw,
+        statusChangedAt = statusChangedAt,
+        stoppedAt = stoppedAt,
+        stopReasonRaw = stopReasonRaw,
+        stopTag = stopTag,
+        stopNote = stopNote,
+        stackThreshold = stackThreshold,
+        stackBaselineChapterCount = stackBaselineChapterCount,
+        statusWasRecorded = statusWasRecorded,
+        coverRecipeJSON = coverRecipeJSON,
+        chapterWordCountsJSON = chapterWordCountsJSON,
+        wordUnitRaw = wordUnitRaw,
+        importSourceRaw = importSourceRaw,
+        importSourceSince = importSourceSince,
+        kudosAtSave = kudosAtSave,
+        hitsAtSave = hitsAtSave,
+        bookmarksAtSave = bookmarksAtSave,
+        statsSavedAt = statsSavedAt,
+        ageDaysAtSave = ageDaysAtSave,
+        fandomWorksAtSave = fandomWorksAtSave
     )
 }
 
@@ -153,7 +173,27 @@ fun WorkEntity.toDomain(): SavedWork {
         epubDigest = epubDigest,
         assetIdentifier = assetIdentifier,
         coverArtPreferenceRaw = coverArtPreferenceRaw,
-        coverArtPreferenceChangedAt = coverArtPreferenceChangedAt
+        coverArtPreferenceChangedAt = coverArtPreferenceChangedAt,
+        readingStatusRaw = readingStatusRaw,
+        statusChangedAt = statusChangedAt,
+        stoppedAt = stoppedAt,
+        stopReasonRaw = stopReasonRaw,
+        stopTag = stopTag,
+        stopNote = stopNote,
+        stackThreshold = stackThreshold,
+        stackBaselineChapterCount = stackBaselineChapterCount,
+        statusWasRecorded = statusWasRecorded,
+        coverRecipeJSON = coverRecipeJSON,
+        chapterWordCountsJSON = chapterWordCountsJSON,
+        wordUnitRaw = wordUnitRaw,
+        importSourceRaw = importSourceRaw,
+        importSourceSince = importSourceSince,
+        kudosAtSave = kudosAtSave,
+        hitsAtSave = hitsAtSave,
+        bookmarksAtSave = bookmarksAtSave,
+        statsSavedAt = statsSavedAt,
+        ageDaysAtSave = ageDaysAtSave,
+        fandomWorksAtSave = fandomWorksAtSave
     )
 }
 

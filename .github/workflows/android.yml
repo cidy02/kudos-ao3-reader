@@ -52,8 +52,20 @@ jobs:
 
       # `build` compiles debug and release, runs both unit-test variants and lint.
       # --continue reports every failing task, not just the first.
+      # --stacktrace: :app:packageRelease fails now and then with no message (wave 0, 1), and
+      # the stack trace is the only way to see why from here.
       - name: ./gradlew build
-        run: ./gradlew build --continue --console=plain
+        run: ./gradlew build --continue --console=plain --stacktrace
+
+      # No Android SDK in the agent sessions, so Room's exported schema for a new database
+      # version is only ever generated here. Print any schema file git does not track yet, so it
+      # can be copied into app/schemas/ and committed (the report artifact is not reachable).
+      - name: Room schemas not in git
+        if: always()
+        run: |
+          git ls-files --others --exclude-standard -- app/schemas | while read -r f; do
+            echo "::group::$f"; cat "$f"; echo; echo "::endgroup::"
+          done
 
       - name: Upload test and lint reports
         if: always()
