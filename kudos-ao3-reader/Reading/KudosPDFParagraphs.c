@@ -527,14 +527,17 @@ static float kpp_page_first_line_indent(const KPLPage *page, float pageMeasure, 
 /// Body prose, for a scene break of one blank line: lines set at the text column's left edge, one of them as wide as
 /// the page's prose; or, where the page's paragraphs open at a first-line indent (`indent`, -1 for none), short
 /// paragraphs that start there and go on, if at all, at the left edge or the indent (a line of dialogue, or a run of
-/// them). Verse, an inset poem or block quote, a short heading and a page number are not.
+/// them). Verse, an inset poem or block quote (also one set in on both sides by just the indent, its lines staying
+/// within `columnRight` less the indent), a short heading and a page number are not.
 static int kpp_block_is_body_prose(const KPLPage *page, const KPLBlock *block, float pageMeasure, float columnLeft,
-                                   float indent) {
+                                   float columnRight, float indent) {
     size_t lines = 0;
     float widest = 0.0f;
     float left = FLT_MAX;
     float size = 0.0f;
     int atParagraphEdges = 1;
+    int allAtIndent = 1;        // every line starts at the indent
+    int withinInset = 1;        // and ends within the right edge of a block inset by the indent on both sides
     for (size_t index = 0; index < block->lineCount; index++) {
         const KPLLine *line = &page->lines[block->firstLine + index];
         if (kpp_line_whitespace_only(page, line) || kpp_is_margin_page_number_line(page, line)) {
@@ -546,6 +549,8 @@ static int kpp_block_is_body_prose(const KPLPage *page, const KPLBlock *block, f
         if (lines == 0 ? !atIndent : !(atIndent || fabsf(offset) <= 0.5f * lineSize)) {
             atParagraphEdges = 0;
         }
+        allAtIndent = allAtIndent && atIndent;
+        withinInset = withinInset && line->box.x1 <= columnRight - indent + 0.5f * lineSize;
         lines++;
         widest = fmaxf(widest, line->box.x1 - line->box.x0);
         left = line->box.x0 < left ? line->box.x0 : left;
@@ -553,6 +558,9 @@ static int kpp_block_is_body_prose(const KPLPage *page, const KPLBlock *block, f
     }
     if (lines == 0) {
         return 0;
+    }
+    if (atParagraphEdges && lines >= 2 && allAtIndent && withinInset) {
+        return 0;  // a block quote set in by the indent on both sides
     }
     return (widest >= pageMeasure * 0.85f && left <= columnLeft + 0.5f * size) || atParagraphEdges;
 }
@@ -662,6 +670,10 @@ static int kpp_is_lowercase_code(uint32_t code) {
     return (code >= 'a' && code <= 'z') || (code >= 0x00DF && code <= 0x00FF && code != 0x00F7);
 }
 
+static int kpp_is_uppercase_code(uint32_t code) {
+    return (code >= 'A' && code <= 'Z') || (code >= 0x00C0 && code <= 0x00DE && code != 0x00D7);
+}
+
 static uint32_t kpp_lower_ascii(uint32_t code) {
     return code >= 'A' && code <= 'Z' ? code + ('a' - 'A') : code;
 }
@@ -744,7 +756,8 @@ static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *afte
 /// compound broken at its own hyphen would carry: a small word ("to", "in", "of", "me", ...; "face-" then
 /// "to-face", "mother-" then "in-law", "forget-" then "me-not") or one of four letters or more ("twenty-" then
 /// "seven-year-old"). A syllable is shorter and no such word ("moth-" then "er-in-law", "dou-" then "ble-edged"), and
-/// the word it ends is joined. A three-letter word ("devil-" then "may-care") is taken for a syllable.
+/// the word it ends is joined. A three-letter word ("devil-" then "may-care") is taken for a syllable, and so are
+/// "teen" and "teenth", which end numbers ("nine-" then "teenth-century", "seven-" then "teen-year-old").
 static int kpp_starts_compound_tail(const KPLChar *chars, size_t count) {
     static const char *const words[] = {"a", "and", "at", "by", "do", "for", "go", "in", "it", "me", "of", "on", "or",
                                         "the", "to", "up"};
@@ -754,6 +767,16 @@ static int kpp_starts_compound_tail(const KPLChar *chars, size_t count) {
     size_t length = 0;
     while (length < count && kpp_is_letter_code(chars[length].code)) {
         length++;
+    }
+    if (length == 4 || length == 6) {
+        static const char teenth[] = "teenth";
+        size_t at = 0;
+        while (at < length && kpp_lower_ascii(chars[at].code) == (uint32_t)(unsigned char)teenth[at]) {
+            at++;
+        }
+        if (at == length) {
+            return 0;
+        }
     }
     if (length >= 4) {
         return 1;
@@ -776,7 +799,8 @@ static int kpp_starts_compound_tail(const KPLChar *chars, size_t count) {
 /// How two wrapped lines of one paragraph join: KPPJoinSpace (a space), KPPJoinTight (nothing between: a dash that
 /// touches a letter on either side of the break, "old—" then "swallowing", "from" then "—she"), or KPPJoinDehyphen
 /// (drop the line-end hyphen and join: a word broken across lines, "unremark-" then "able", the next line starting
-/// with a lowercase letter). A compound broken at its own hyphen ("well-" then "known") is joined the same way.
+/// with a lowercase letter). A compound broken at its own hyphen ("well-" then "known") is joined the same way. A
+/// hyphen before a capital or a digit is the text's own ("W-" then "What", "COVID-" then "19") and stays, tight.
 enum { KPPJoinSpace = 0, KPPJoinTight = 1, KPPJoinDehyphen = 2 };
 
 static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPLLine *next) {
@@ -811,6 +835,10 @@ static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPL
             return KPPJoinTight;  // "d-" then "don't": a stammer keeps its hyphen; so does "face-" then "to-face"
         }
         return KPPJoinDehyphen;
+    }
+    if (end == previous->charCount && last == '-' && kpp_is_letter_code(beforeLast)
+        && (kpp_is_uppercase_code(first) || (first >= '0' && first <= '9'))) {
+        return KPPJoinTight;  // "W-" then "What", "non-" then "English": a word is never broken before a capital
     }
     if (end == previous->charCount && (last == 0x2014 || last == 0x2013) && kpp_is_letter_code(beforeLast)
         && start == 0) {
@@ -1245,8 +1273,9 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
                             break;
                         }
                     }
-                    int betweenProse = kpp_block_is_body_prose(page, previous, pageMeasure, columnLeft, indent)
-                        && kpp_block_is_body_prose(page, block, pageMeasure, columnLeft, indent);
+                    int betweenProse
+                        = kpp_block_is_body_prose(page, previous, pageMeasure, columnLeft, columnRight, indent)
+                          && kpp_block_is_body_prose(page, block, pageMeasure, columnLeft, columnRight, indent);
                     KPPGapCandidate candidate = { pageIndex, entries->count, gap, upperLineHeight, 0, betweenProse };
                     ok = ok && kpp_add_candidate(builder, candidate);
                 }

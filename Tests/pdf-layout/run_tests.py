@@ -197,7 +197,9 @@ def check_line_joins(doc):
                                                 "a rock-and-roll sort", "said; th-that was",
                                                 "She murmured the names of Barbara and her mother-in-law, and the "
                                                 "double-edged cocoon of fog", "her mother-in-law laughed at the "
-                                                "twenty-seven-year-old forget-me-not")),
+                                                "twenty-seven-year-old forget-me-not", "Then W-What, she asked, in the "
+                                                "nineteenth-century house by the seventeen-year-old non-English "
+                                                "sailor, and the COVID-19 notice")),
           f"line joins: line-end hyphens kept or dropped wrongly {kept}")
 
 
@@ -275,6 +277,12 @@ def check_rotated_text(doc):
     check(len(pages) == 2 and texts(pages[0]) == m.PROSE[0:2], "rotated: sideways margin note not kept out of the body")
     check(len(pages) == 2 and not any(b["larger"] for b in pages[0]["blocks"]), "rotated: body flagged larger")
     check(len(pages) == 2 and texts(pages[1]) == m.PROSE[2:4], "rotated: page drawn turned without /Rotate not read")
+
+
+def check_negative_font_size(doc):
+    ferry = "The ferry left at dawn with nobody aboard but the pilot and a crate of oranges."
+    check(texts(doc["pages"][0]) == [ferry, m.PROSE[1]],
+          "negative font size: text set upright by a turned matrix misread")
 
 
 def check_rtl_line_openers(doc):
@@ -404,6 +412,11 @@ def check_huge_media_box(doc):
         check(texts(page) == ["Hello there big page\nand a second line"], f"huge media box: page {index + 1} wrong")
 
 
+
+def check_near_inset_dialogue(doc):
+    got = texts(doc["pages"][0])
+    check(got == [m.PROSE[0], m.NEAR_INSET_LINE, "\n".join(m.NEAR_INSET_DIALOGUE), m.PROSE[2]],
+          f"near inset: a one-line paragraph and a run of dialogue read as a quote, or the next paragraph joined {got}")
 
 def check_wide_gaps_in_one_paragraph(doc):
     pages = [[t.replace("\n", " ") for t in texts(page)] for page in doc["pages"]]
@@ -589,6 +602,7 @@ CHECKS = {
     "cjk_spacing": check_cjk_spacing,
     "small_caps_and_letter_spacing": check_small_caps_and_letter_spacing,
     "rotated_text": check_rotated_text,
+    "negative_font_size": check_negative_font_size,
     "rtl_line_openers": check_rtl_line_openers,
     "rtl_mixed_spacing": check_rtl_mixed_spacing,
     "rtl_astral": check_rtl_astral,
@@ -599,6 +613,7 @@ CHECKS = {
     "half_sideways": check_half_sideways,
     "huge_media_box": check_huge_media_box,
     "wide_gaps_in_one_paragraph": check_wide_gaps_in_one_paragraph,
+    "near_inset_dialogue": check_near_inset_dialogue,
     "drop_cap_words": check_drop_cap_words,
     "sideways_stamps": check_sideways_stamps,
     "offset_media_box": check_offset_media_box,

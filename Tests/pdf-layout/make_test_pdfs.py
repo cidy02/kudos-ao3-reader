@@ -481,7 +481,12 @@ LINE_JOINS_KEPT = [
     "coon of fog held them both, and her mother-",
     "in-law laughed at the twenty-",
     "seven-year-old forget-",
-    "me-not in the window.",
+    "me-not in the window. Then W-",
+    "What, she asked, in the nine-",
+    "teenth-century house by the seven-",
+    "teen-year-old non-",
+    "English sailor, and the COVID-",
+    "19 notice on the door?",
 ]
 
 
@@ -721,6 +726,37 @@ def case_rotated_text():
     sideways = "q 0 1 -1 0 612 0 cm\n" + prose_page(PROSE[2:4], top=540) + "Q\n"
     return [Page(content), Page(sideways)]
 
+
+def case_negative_font_size():
+    # A negative font size turns the glyphs half a turn; a text matrix turned half a turn too sets them upright again,
+    # running left to right like any other line.
+    lines = ["The ferry left at dawn with nobody aboard but the pilot", "and a crate of oranges."]
+    content = "".join(f"BT /F1 -12 Tf -1 0 0 -1 {LEFT} {TOP - 14 * i} Tm ({line}) Tj ET\n"
+                      for i, line in enumerate(lines))
+    return [Page(content + prose_page(PROSE[1:2], top=TOP - 40))]
+
+
+
+# A one-line paragraph ending a little short of where a block set in by the indent on both sides would end, then a
+# run of short lines of dialogue at the indent: no quote. Every "N" glyph is 6 points wide; the text runs from 72 to 540
+# and paragraphs open 36 points in, so such a block would end at 504.
+NEAR_INSET_LINE = "Tobin had been out on the breakwater since the lamps were lit."
+NEAR_INSET_DIALOGUE = ["Forty, she said.", "Thirty nine, said Tobin.", "Forty, then."]
+
+
+def case_near_inset_dialogue():
+    content = ""
+    y = TOP
+    for number, piece in enumerate(wrap(PROSE[0], 78)):
+        content += n_text(piece, LEFT + (36 if number == 0 else 0), y)
+        y -= 14
+    for piece in [NEAR_INSET_LINE] + NEAR_INSET_DIALOGUE:
+        content += n_text(piece, LEFT + 36, y)
+        y -= 14
+    for number, piece in enumerate(wrap(PROSE[2], 78)):
+        content += n_text(piece, LEFT + (36 if number == 0 else 0), y)
+        y -= 14
+    return [Page(content)]
 
 # Cases for defects found in review (2026-12-14).
 
@@ -1362,6 +1398,7 @@ CASES = {
     "cjk_spacing": case_cjk_spacing,
     "small_caps_and_letter_spacing": case_small_caps_and_letter_spacing,
     "rotated_text": case_rotated_text,
+    "negative_font_size": case_negative_font_size,
     "rtl_line_openers": case_rtl_line_openers,
     "rtl_mixed_spacing": case_rtl_mixed_spacing,
     "rtl_astral": case_rtl_astral,
@@ -1376,6 +1413,7 @@ CASES = {
     "half_sideways": case_half_sideways,
     "huge_media_box": case_huge_media_box,
     "wide_gaps_in_one_paragraph": case_wide_gaps_in_one_paragraph,
+    "near_inset_dialogue": case_near_inset_dialogue,
     "drop_cap_words": case_drop_cap_words,
     "sideways_stamps": case_sideways_stamps,
     "offset_media_box": case_offset_media_box,

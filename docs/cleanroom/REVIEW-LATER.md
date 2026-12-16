@@ -283,3 +283,38 @@ sit mid-page no longer splits from its paragraph (40 generated LibreOffice books
 62. PDF layout, drop caps: an initial that is a whole word ("Float", or a quote mark and a word) set three lines tall
     in a hand-made PDF is joined to the first line, and the second line then starts a new block. LibreOffice's own
     word drop caps come out whole. The round 12 build does the same; needs a look at how wide an initial may be.
+
+### Round 14 (2026-12-16)
+Fixed in round 14, each with a test: at 1.5 and double line spacing the page's paragraph indent edge is found again,
+so no paragraph's first line is cut off, and a last word wrapped under an indented first line stays with it; a quote
+set in on both sides by just the paragraph indent stays whole, apart from the paragraph after it, with no scene break
+beside it, while a run of short dialogue lines at that indent is not read as such a quote; brackets and guillemets in
+right-to-left lines read in their own order; an ellipsis between right-to-left letters is no longer dropped as a
+kashida stroke; Syriac, Thaana, NKo, Samaritan, Mandaic and the supplementary right-to-left blocks count as
+right-to-left; text drawn with a negative font size under a half-turned matrix reads upright; accented capitals and
+figures work as drop caps; a hyphen before a capital or a figure, and "nine-" then "teenth", keep their hyphen; and a
+line of many leading spaces no longer slows the drop-cap check (40 generated LibreOffice books: 409 errors, 477
+before; 64 paragraphs cut, 65 before).
+
+63. PDF layout, quotes set in by the indent: the rules for a quote whose lines start where the paragraphs' first lines
+    do assume it is set in on both sides and the page is justified. A quote set in on the left only, or one on a
+    ragged page, can still merge with the next paragraph or be cut ("qq" documents in the round 14 repros: 4 of 13
+    still wrong), a one-line quote with a blank paragraph either side reads as one line between two scene breaks, and a
+    ragged one-line paragraph that nearly fills its line, followed by an indented one, looks the same as the end of a
+    left-only inset quote followed by unindented body text, so they stay one block. The numbers (3 em, a quarter of
+    the inset measure, an em past the inset's edge) came from sweeps of generated books.
+64. PDF paragraphs, line joins: "ab-" then "sent-minded" and "grand-" then "mother-in-law" lose their hyphen
+    ("absent-minded" is right, "grandmother-in-law" is not); "nineteenth-" then "century" and "grandmother-" then
+    "in-law" join as in item 41. All need a word list.
+65. PDF layout, mixed direction: a right-to-left phrase inside a left-to-right line comes out in visual order (the
+    mirror of item 40), and a line such as "Kudos ליד" can come out reversed. A bracket pair inside a left-to-right
+    line around right-to-left text ("(طيور)") keeps the mirrored glyphs PDFium gives; mirroring is done only in
+    right-to-left lines.
+66. PDF layout, letter spacing: a single letter-spaced word inside a normally spaced line is not detected and reads as
+    separate letters.
+67. PDF drop caps: with FreeSerif, LibreOffice draws an accented drop cap (Á) as the capital and a separate accent
+    glyph that also maps to "Á", so the first word keeps a duplicate letter (6 of 40 accented-cap documents in the
+    round 14 repros; Liberation Serif is fine).
+68. PDF layout, Arabic with FreeSans: Arabic punctuation set in LibreOffice's FreeSans can split the word next to it
+    (seen in a round 14 reviewer's repros); not looked into.
+69. PDF layout: a Hebrew prefix letter joined to a year by a hyphen ("ב-1990") still comes out "ב1990-" (item 22).

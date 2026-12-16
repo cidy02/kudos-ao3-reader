@@ -244,6 +244,147 @@ def check_word_drop_cap(tool, build_dir):
     return 0
 
 
+def convert(build_dir, name, document, tool):
+    """Writes `document` (flat ODT), has LibreOffice set it as a PDF, and returns its blocks' texts, page by page,
+    with white space folded."""
+    source = os.path.join(build_dir, name + ".fodt")
+    with open(source, "w", encoding="utf-8") as handle:
+        handle.write(document)
+    subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", build_dir, source],
+                   check=True, capture_output=True, timeout=180)
+    doc = json.loads(subprocess.run([tool, "paragraphs", os.path.join(build_dir, name + ".pdf")],
+                                    capture_output=True, text=True, check=True).stdout)
+    return [[" ".join(b["text"].split()) for b in page["blocks"]] for page in doc["pages"]]
+
+
+def narration(seed, count):
+    """Invented paragraphs of two to six sentences."""
+    rng = random.Random(seed)
+
+    def sentence():
+        text = " ".join(rng.choice(DIALOGUE_WORDS) for _ in range(rng.randint(4, 16)))
+        return text[0].upper() + text[1:] + rng.choice(".?!.")
+
+    return [" ".join(sentence() for _ in range(rng.randint(2, 6))) for _ in range(count)]
+
+
+def check_line_spacing(tool, build_dir):
+    """Paragraphs marked by a first-line indent alone, set at 1.5 and double line spacing: the page's paragraph
+    indent edge is still found, so no paragraph's first line is cut off, and a last word wrapped under a first line
+    (left of its indent) stays with it. Returns the failure count."""
+    failures = 0
+    for spacing, seed in (("150%", 2), ("200%", 2), ("150%", 10)):
+        paragraphs = narration(seed, 14)
+        body = "".join(f'<text:p text:style-name="P">{text}</text:p>' for text in paragraphs)
+        document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align="start", indent="0.5in", body=body)
+        document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{spacing}"')
+        name = f"spacing_{spacing[:-1]}_{seed}"
+        pages = convert(build_dir, name, document, tool)
+        blocks = [block for page in pages for block in page]
+        blocks += [pages[i][-1] + " " + pages[i + 1][0] for i in range(len(pages) - 1) if pages[i] and pages[i + 1]]
+        cut = [text for text in paragraphs if text not in blocks]
+        if cut:
+            failures += 1
+            print(f"FAIL libreoffice {name}: {len(cut)} paragraphs cut or joined")
+            for text in cut[:3]:
+                print("   ", text[:100])
+    return failures
+
+
+def check_quote_inset_by_indent(tool, build_dir):
+    """Paragraphs with a half-inch first-line indent around block quotes set in half an inch on both sides (so the
+    quote's lines start where the paragraphs' first lines do), justified, one with a blank paragraph before and
+    after it: each quote is one block of its own, and the blank lines are no scene breaks. Returns the
+    failure count."""
+    # Set ragged, a quote's lines and a following paragraph's first line can end anywhere short of the margin, so
+    # only a justified page shows where the quote ends (REVIEW-LATER: ragged inset quotes).
+    failures = 0
+    quote_style = ('<style:style style:name="Q" style:family="paragraph" style:parent-style-name="Standard">'
+                   '<style:paragraph-properties fo:text-align="{align}" fo:margin-left="0.5in" '
+                   'fo:margin-right="0.5in" fo:margin-bottom="0in"/><style:text-properties fo:font-style="italic"/>'
+                   '</style:style>')
+    for align, seed in (("justify", 9), ("justify", 3)):
+        paragraphs = narration(seed, 12)
+        quotes = [paragraphs[2], paragraphs[6], paragraphs[9]]
+
+        def p(text, style):
+            return f'<text:p text:style-name="{style}">{text}</text:p>'
+
+        body = ""
+        for index, text in enumerate(paragraphs):
+            if index == 6:
+                body += p("", "P") + p(text, "Q") + p("", "P")
+            else:
+                body += p(text, "Q" if text in quotes else "P")
+        document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align="justify", indent="0.5in", body=body)
+        document = document.replace("</office:automatic-styles>",
+                                    quote_style.format(align=align) + "</office:automatic-styles>")
+        name = f"quote_by_indent_{seed}"
+        pages = convert(build_dir, name, document, tool)
+        blocks = [block for page in pages for block in page]
+        joined = blocks + [pages[i][-1] + " " + pages[i + 1][0] for i in range(len(pages) - 1)
+                           if pages[i] and pages[i + 1]]
+        wrong = [text for text in quotes if text not in joined] + [block for block in blocks if block == "* * *"]
+        if wrong:
+            failures += 1
+            print(f"FAIL libreoffice {name}: {len(wrong)} quotes not whole and alone, or scene breaks")
+            for block in blocks:
+                print("   ", block[:100])
+    return failures
+
+
+RTL_MARKS = [
+    ("he", "DejaVu Sans", "הילד כתב (הים) ואמר «שלום» ואז לא…לא ושתק ליד הבית"),
+    ("ar", "DejaVu Sans", "كتب الولد (البحر) وقال «صباح» ثم لا…لا وسكت عند الباب"),
+    ("dv", "FreeSerif", "ދިވެހި ބަސް މައިކަންދު ދިވެހި ބަސް މައިކަންދު ދިވެހި ބަސް"),
+]
+
+
+def check_rtl_marks(tool, build_dir):
+    """Right-to-left paragraphs set ragged: brackets and guillemets read in their own order (not as the mirrored
+    glyphs drawn), an ellipsis between two letters stays (it is no kashida stretch), and Thaana is read as
+    right-to-left text. PDFium gives an ellipsis glyph as "...". Returns the failure count."""
+    failures = 0
+    for language, font, text in RTL_MARKS:
+        document = KASHIDA_DOCUMENT.replace("'DejaVu Sans'", f"'{font}'").replace('fo:text-align="justify"',
+                                                                                  'fo:text-align="end"')
+        document = document.replace('style:language-complex="ar"', f'style:language-complex="{language}"')
+        body = f'<text:p text:style-name="AR">{text}</text:p>'
+        got = [block for page in convert(build_dir, f"rtl_marks_{language}", document.format(body=body), tool)
+               for block in page]
+        if got != [text.replace("\u2026", "...")]:
+            failures += 1
+            print(f"FAIL libreoffice rtl_marks_{language}: {got}")
+    return failures
+
+
+def check_letter_drop_caps(tool, build_dir):
+    """Three-line drop caps that are an accented capital (sized to fit its accent, so the letter stands lower than a
+    plain one of that size) or a figure: each paragraph comes out whole. Returns the failure count."""
+    rng = random.Random(11)
+
+    def sentence():
+        text = " ".join(rng.choice(DIALOGUE_WORDS) for _ in range(rng.randint(6, 14)))
+        return text[0].upper() + text[1:] + "."
+
+    openings = ("Élodie walked down to the quay.", "Ángel counted the boats.", "1990 was a long year.")
+    paragraphs = [opening + " " + " ".join(sentence() for _ in range(4)) for opening in openings]
+    style = ('<style:style style:name="D" style:family="paragraph" style:parent-style-name="Standard">'
+             '<style:paragraph-properties fo:text-align="justify" fo:margin-bottom="0.1in">'
+             '<style:drop-cap style:lines="3" style:length="1" style:distance="0.05in"/>'
+             '</style:paragraph-properties></style:style>')
+    body = "".join(f'<text:p text:style-name="D">{text}</text:p>' for text in paragraphs)
+    document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align="justify", indent="0in", body=body)
+    document = document.replace("</office:automatic-styles>", style + "</office:automatic-styles>")
+    blocks = [block for page in convert(build_dir, "lettercaps", document, tool) for block in page]
+    if blocks != paragraphs:
+        print("FAIL libreoffice lettercaps: paragraphs beside an accented or figure drop cap cut or misjoined")
+        for block in blocks:
+            print("   ", block[:100])
+        return 1
+    return 0
+
+
 def main():
     tool, build_dir = sys.argv[1], os.path.join(sys.argv[2], "libreoffice")
     if shutil.which("soffice") is None:
@@ -274,6 +415,10 @@ def main():
     failures += check_lam_alef(tool, build_dir)
     failures += check_dialogue_runs(tool, build_dir)
     failures += check_word_drop_cap(tool, build_dir)
+    failures += check_line_spacing(tool, build_dir)
+    failures += check_quote_inset_by_indent(tool, build_dir)
+    failures += check_rtl_marks(tool, build_dir)
+    failures += check_letter_drop_caps(tool, build_dir)
     print(f"LibreOffice check: {failures} failures")
     return 1 if failures else 0
 

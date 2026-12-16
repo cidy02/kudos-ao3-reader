@@ -759,6 +759,67 @@ static void test_internal_marks_never_reach_callers(void) {
     kpl_page_free(page);
 }
 
+static void test_leading_spaces_stay_fast(void) {
+    // A line of many spaces and then many letters: each letter's drop cap check steps over the spaces once per line.
+    KPLPage *page = new_page();
+    const size_t count = 40000;
+    page->pageBox.x1 = 10.0f * (float)count + 100.0f;
+    float x = 10.0f;
+    for (size_t index = 0; index < count; index++) {
+        add_char(page, ' ', (KPLRect){ x, 89.4f, x + 3.0f, 103.0f }, 100.0f, 12.0f, 0);
+        x += 3.0f;
+    }
+    for (size_t index = 0; index < count; index++) {
+        add_char(page, 'a' + (uint32_t)(index % 26), (KPLRect){ x, 89.4f, x + 6.0f, 103.0f }, 100.0f, 12.0f, 0);
+        x += 6.0f;
+    }
+    clock_t start = clock();
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "leading spaces: layout failed");
+    double seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+    CHECK(seconds < 1.0, "leading spaces: layout took %.2f s", seconds);
+    kpl_page_free(page);
+}
+
+static void test_right_to_left_brackets_mirror(void) {
+    // Hebrew in logical order, letters running leftward: the glyph drawn for an opening bracket there is ")" and
+    // reads as "("; a bracket around a left-to-right number keeps the pair it encloses the right way round.
+    KPLPage *page = new_page();
+    const uint32_t codes[] = { 0x05D0, 0x05D1, ' ', ')', 0x05D2, 0x05D3, '(', ' ', 0x00BB, 0x05D4, 0x00AB, ' ', ')' };
+    float right = 540.0f;
+    for (size_t index = 0; index < sizeof(codes) / sizeof(codes[0]); index++) {
+        add_char(page, codes[index], (KPLRect){ right - 6.0f, 89.4f, right, 103.0f }, 100.0f, 12.0f, 0);
+        right -= 6.0f;
+    }
+    // "(1990)" after it: the digits run left to right inside the right-to-left line.
+    const uint32_t number[] = { '1', '9', '9', '0' };
+    for (size_t index = 0; index < 4; index++) {
+        add_char(page, number[index], (KPLRect){ right - 24.0f + 6.0f * (float)index, 89.4f,
+                                                 right - 18.0f + 6.0f * (float)index, 103.0f }, 100.0f, 12.0f, 0);
+    }
+    right -= 24.0f;
+    add_char(page, '(', (KPLRect){ right - 6.0f, 89.4f, right, 103.0f }, 100.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "brackets: layout failed");
+    CHECK(page->lineCount == 1 && page->lines[0].rtl, "brackets: expected one right-to-left line");
+    if (page->lineCount == 1) {
+        uint32_t seen[32];
+        size_t count = 0;
+        for (size_t index = 0; index < page->lines[0].charCount && count < 32; index++) {
+            uint32_t code = page->chars[page->lines[0].firstChar + index].code;
+            if (code != ' ') {
+                seen[count++] = code;
+            }
+        }
+        const uint32_t expected[] = { 0x05D0, 0x05D1, '(', 0x05D2, 0x05D3, ')', 0x00AB, 0x05D4, 0x00BB, '(',
+                                      '1', '9', '9', '0', ')' };
+        int same = count == sizeof(expected) / sizeof(expected[0]);
+        for (size_t index = 0; same && index < count; index++) {
+            same = seen[index] == expected[index];
+        }
+        CHECK(same, "brackets: right-to-left brackets not mirrored to reading order");
+    }
+    kpl_page_free(page);
+}
+
 int main(void) {
     test_bad_box_keeps_line_and_measure();
     test_zero_size_boxes_count();
@@ -779,6 +840,8 @@ int main(void) {
     test_row_major_columns_split();
     test_crowded_baseline_stays_fast();
     test_internal_marks_never_reach_callers();
+    test_leading_spaces_stay_fast();
+    test_right_to_left_brackets_mirror();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
