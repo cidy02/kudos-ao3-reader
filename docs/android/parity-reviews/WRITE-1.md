@@ -152,4 +152,7 @@ coroutines. CI uses JDK 21 as well.
 
 ## CI
 
-Final run: see the commit history of this note.
+Run 49643674127/49643674222 on e62ceaa8 (4,624 tests per job): every WRITE-1 test passed. Each job
+failed on one known timing flake outside this package (`CoverArtBackupTest` in the Kokoro job,
+`CommentsViewModelDraftTest` in the default job), and the default job's `:app:packageRelease`
+failed with no message (tracked separately; DATA-2 adds `--stacktrace` to the workflow).
