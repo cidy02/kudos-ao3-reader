@@ -1151,8 +1151,10 @@ class SyncRepositoryTest {
         assertFalse(fontFileStore.fontExists("bad.ttf"))
     }
 
+    // iOS since T-541 (KudosBackup.swift, owner 2026-11-16): the reader font travels like any
+    // setting, and an explicit restore assigns it once the custom font's file is on this device.
     @Test
-    fun zipRestoreInstallsValidFontButRetainsDifferentLocalSelector() = runTest {
+    fun zipRestoreInstallsValidFontAndTakesItsSelector() = runTest {
         settingsRepository.updateReaderFontId("custom:local-only.otf")
         val incomingBytes = context.assets.open("readium/fonts/OpenDyslexic-Regular.otf")
             .use { it.readBytes() }
@@ -1173,7 +1175,7 @@ class SyncRepositoryTest {
 
         assertArrayEquals(incomingBytes, fontFileStore.readFont("zip-font.otf"))
         assertEquals(listOf("zip-font.otf"), database.customFontDao().getAll().map { it.fileName })
-        assertEquals("custom:local-only.otf", settingsRepository.snapshot().reader.readerFontId)
+        assertEquals("custom:zip-font.otf", settingsRepository.snapshot().reader.readerFontId)
     }
 
     @Test

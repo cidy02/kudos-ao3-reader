@@ -218,6 +218,14 @@ tasks.withType<Test>().configureEach {
     System.getProperty("kudos.writeGolden")?.let { systemProperty("kudos.writeGolden", it) }
     // A-567 P1 opt-in harness only: unset in ordinary runs, so the default test heap is unchanged.
     System.getenv("A567_TEST_HEAP")?.let { maxHeapSize = it }
+    // The agent sessions have no Android SDK and cannot reach the CI report artifact, so a failing
+    // test's assertion message and stack trace go to the build log too.
+    testLogging {
+        events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showCauses = true
+        showStackTraces = true
+    }
 }
 
 // The Rich Text editor page (WRITE-3). editor-core's `npm run bundle` builds it and commits it into the

@@ -172,12 +172,19 @@ class ManifestRound5Test {
             (0 until d.elementsCount).map { i ->
                 Triple(d.getElementName(i), d.getElementDescriptor(i).serialName, d.isElementOptional(i))
             }
+        // Raw JSON payloads the shapes leave out (ManifestTokenizer already checked their syntax):
+        // libraryPageArrangement, and DATA-5's settings modifiedAt/extras and pronunciation stamps.
+        val jsonPayloads = setOf("libraryPageArrangement", "modifiedAt", "extras", "stamps")
         assertEquals(
-            fields(production).filterNot { it.first == "libraryPageArrangement" },
+            fields(production).filterNot { it.first in jsonPayloads },
             fields(shape)
         )
-        assertEquals(fields(PronunciationCorrections.serializer().descriptor), fields(RootPronunciationShape.serializer().descriptor))
+        assertEquals(
+            fields(PronunciationCorrections.serializer().descriptor).filterNot { it.first in jsonPayloads },
+            fields(RootPronunciationShape.serializer().descriptor)
+        )
         val values = listOf(
+            "\"settings\":{\"modifiedAt\":{\"readerFontPt\":\"2026-06-01T00:00:00.000Z\"},\"extras\":null},\"pronunciations\":{\"global\":{},\"stamps\":{\"global\":{\"a\":\"2026-06-01T00:00:00.000Z\"}}}",
             "\"settings\":{\"libraryPageArrangement\":{\"shelves\":[{\"id\":1}]},\"readerFontPt\":19.5},\"pronunciations\":{\"global\":{\"a\":\"b\"},\"fandoms\":{\"f\":{\"x\":\"y\"}}}",
             "\"settings\":{\"readerFontPt\":\"bad\"}",
             "\"pronunciations\":{\"global\":{\"a\":[]}}",
