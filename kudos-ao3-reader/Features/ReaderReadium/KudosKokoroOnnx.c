@@ -238,9 +238,9 @@ KudosKokoroOnnx *KudosKokoroOnnxCreate(
 
     if (!failed && useCoreML) {
         // CPUAndGPU, not ALL: the same routing as the app's other Core ML
-        // model (BART G2P). ALL hands Core ML its widest choice, CPU (BNNS)
-        // included, and BNNS is the iOS 26 libBNNS SIGSEGV path
-        // (FluidAudio #817/#844) the app keeps its models off.
+        // model (BART G2P). It only keeps the Neural Engine out; Core ML can
+        // still fall back to the CPU (BNNS), so the iOS 26 libBNNS SIGSEGV
+        // path (FluidAudio #817/#844) is not ruled out by this setting.
         const char *keys[] = {"MLComputeUnits"};
         const char *values[] = {"CPUAndGPU"};
         failed = kudos_check(
@@ -286,7 +286,8 @@ int KudosKokoroOnnxRun(
     if (outSamples) *outSamples = NULL;
     if (outCount) *outCount = 0;
     if (handle == NULL || tokens == NULL || style == NULL || outSamples == NULL
-        || outCount == NULL || tokenCount == 0 || styleCount == 0) {
+        || outCount == NULL || tokenCount == 0 || styleCount == 0
+        || !(speed > 0.0f && speed <= 16.0f)) { // also rejects NaN, so the integer casts below are defined
         kudos_set_error(error, errorCapacity, "invalid Kokoro run arguments");
         return 1;
     }

@@ -12,7 +12,7 @@ import { REMOVE_CONTENTS } from './paragraph-maker.ts';
 import { lstrip, rstrip } from './ruby.ts';
 import { isHtmlSpace, newlineRuns, trimEndBy } from './scan.ts';
 import type { Variant } from './sanitize.ts';
-import { serializeBlock } from './serialize.ts';
+import { escapeSpacers, serializeBlock } from './serialize.ts';
 import { schema } from './schema.ts';
 import type { BlockSource, SourceInfo } from './serialize.ts';
 
@@ -42,7 +42,7 @@ function mapFixed(original: string): { text: string; segs: Segment[]; ok: boolea
       out += '&lt;'; i++;
     } else { out += c; i++; }
   }
-  const text = fixBadCharacters(rstrip(lstrip(original)));
+  const text = fixBadCharacters(escapeSpacers(rstrip(lstrip(original)))); // spacer text kept, as load() does
   // spacer markers and lone surrogates change offsets in ways not modelled here: no caret map for those
   const ok = text === out;
   return { text, segs, ok };

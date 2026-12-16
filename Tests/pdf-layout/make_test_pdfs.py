@@ -680,6 +680,74 @@ def case_offset_media_box():
         pages.append(Page(body, mediabox=(origin, origin, origin + 612, origin + 792), rotate=rotate, cropbox=cropbox))
     return pages
 
+
+# Cases for defects found in review round 4 (2026-12-16).
+
+RUNNING_HEADS = [("CHAPTER ONE", "17"), ("18", "THE LANTERNS"), ("Jane Author", "19"), ("Jane Author", "The Lanterns"),
+                 ("Preface", "xii")]
+
+
+def case_running_heads():
+    # Running heads and feet set with a tab: a wide gap and no space glyph between the head and the page number, and
+    # nothing around them but the body. The number must come apart from the head (the paragraph rules then drop it
+    # as a margin page number, and the app drops repeated heads). Page 1: number at the right of the head; page 2: at
+    # its left; page 3: a foot; page 4: a head with no number, standing apart from the body in the top margin; page 5:
+    # a head with a roman page number, one line above the body.
+    body = paragraph(wrap(PROSE[0] + " " + PROSE[1], 85), LEFT, 700)[0]
+    pages = [Page(text("CHAPTER ONE", LEFT, 740, "F1", 10) + text("17", 530, 740, "F1", 10) + body),
+             Page(text("18", LEFT, 740, "F1", 10) + text("THE LANTERNS", 460, 740, "F1", 10) + body),
+             Page(body + text("Jane Author", LEFT, 40, "F1", 9) + text("19", 530, 40, "F1", 9)),
+             Page(text("Jane Author", LEFT, 750, "F1", 10) + text("The Lanterns", 470, 750, "F1", 10) + body),
+             Page(text("Preface", LEFT, 714) + text("xii", 530, 714) + body)]
+    return pages
+
+
+ROW_LEFT = wrap(PROSE[0], 40)
+ROW_RIGHT = wrap(PROSE[1], 40)
+ROW_THREE = [wrap(PROSE[2], 25), wrap(PROSE[3], 25), wrap(PROSE[4], 25)]
+
+
+def case_row_major_columns():
+    # Columns drawn row by row: each baseline's left text, then its right text, then the next baseline. Page 1: two
+    # columns; page 2: the same with the right column starting three lines lower; page 3: three columns. No line may
+    # join text of two columns.
+    def two(offset):
+        out = ""
+        for row in range(max(len(ROW_LEFT), len(ROW_RIGHT) + offset)):
+            y = TOP - 14 * row
+            if row < len(ROW_LEFT):
+                out += text(ROW_LEFT[row], LEFT, y)
+            if 0 <= row - offset < len(ROW_RIGHT):
+                out += text(ROW_RIGHT[row - offset], 330, y)
+        return out
+    three = ""
+    for row in range(max(len(column) for column in ROW_THREE)):
+        for column, x in zip(ROW_THREE, (LEFT, 250, 430)):
+            if row < len(column):
+                three += text(column[row], x, TOP - 14 * row)
+    return [Page(two(0)), Page(two(3)), Page(three)]
+
+
+def case_trailing_space_columns():
+    # The same_baseline_columns layout with a space glyph drawn at the end of every line, as Word draws them: the
+    # right column starts on the baseline of the left one's last line, after that line's trailing space.
+    left = [line + " " for line in wrap(PROSE[0], 40)]
+    content, last = paragraph(left, LEFT, TOP)
+    content += paragraph([line + " " for line in wrap(PROSE[1], 40)][:3], 330, last)[0]
+    return [Page(content)]
+
+
+CROWDED_WORDS = 300
+
+
+def case_crowded_baseline():
+    # Hundreds of short words on one baseline, each 3 em from the next with no space glyph, over an ordinary line:
+    # more runs around the gaps than are looked at, so the line is kept whole (and the check stays linear).
+    content = "".join(text("ab", 10 + 16 * index, 700, "F1", 4) for index in range(CROWDED_WORDS))
+    content += text(" ".join(["lantern"] * 300), 10, 694, "F1", 4)
+    return [Page(content, mediabox=(0, 0, 20 + 16 * CROWDED_WORDS, 792))]
+
+
 CASES = {
     "req1_paragraph_lines_one_block": case_req1_paragraph_lines_one_block,
     "req2_no_letters_lost": case_req2_no_letters_lost,
@@ -713,6 +781,10 @@ CASES = {
     "drop_cap_words": case_drop_cap_words,
     "sideways_stamps": case_sideways_stamps,
     "offset_media_box": case_offset_media_box,
+    "running_heads": case_running_heads,
+    "row_major_columns": case_row_major_columns,
+    "trailing_space_columns": case_trailing_space_columns,
+    "crowded_baseline": case_crowded_baseline,
 }
 
 

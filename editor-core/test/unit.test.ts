@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState } from 'prosemirror-state';
-import { activate, load, parse, schema, serialize, serializeDoc, snapshot, lint, FIELD_LIMITS } from '../src/index.ts';
+import { activate, load, parse, sanitizeValue, schema, serialize, serializeDoc, snapshot, lint, FIELD_LIMITS } from '../src/index.ts';
 import { docArb } from './arb.ts';
 
 const n = schema.nodes;
@@ -32,7 +32,14 @@ test('S5 and S8: only & < > and U+00A0 are escaped; newlines never reach a text 
   const marker = doc(para(text('x ____spacer____ y')));
   assert.equal(serialize(marker), '<p>x ____&#115;pacer____ y</p>');
   assert.equal(parse(serialize(marker), 'content').textContent, 'x ____spacer____ y');
-  assert.equal(html('x ____spacer____ y'), '<p>x  y</p>');
+  // AO3's own cleaner deletes it (spec A), but Kudos keeps loaded marker text as the writer's (README departure)
+  assert.equal(sanitizeValue('content', 'x ____spacer____ y'), '<p>x  y</p>');
+  assert.equal(html('x ____spacer____ y'), '<p>x ____&#115;pacer____ y</p>');
+  // AO3 stores the escape decoded; reopening that stored value keeps the text, and saving escapes it again
+  const stored = sanitizeValue('content', serialize(marker));
+  assert.equal(stored, '<p>x ____spacer____ y</p>');
+  assert.equal(parse(stored, 'content').textContent, 'x ____spacer____ y');
+  assert.equal(serialize(parse(stored, 'content')), '<p>x ____&#115;pacer____ y</p>');
 });
 
 test('S5: overlapping placeholders and attribute values never write a literal ____spacer____, and reload unchanged', () => {

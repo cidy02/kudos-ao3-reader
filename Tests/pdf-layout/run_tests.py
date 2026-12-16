@@ -306,6 +306,50 @@ def check_offset_media_box(doc):
     for index, page in enumerate(pages):
         check(texts(page) == ["Hello there big page\nand a second line"], f"offset box: page {index + 1} text lost")
 
+
+def check_running_heads(doc):
+    pages = doc["pages"]
+    check(len(pages) == len(m.RUNNING_HEADS), "running heads: page count")
+    for index, (page, (first, second)) in enumerate(zip(pages, m.RUNNING_HEADS)):
+        blocks = [t.replace("\n", " ") for t in texts(page)]
+        head = second if first.isdigit() or first == "xii" else first
+        shown = [b[:40] for b in blocks[:2]]
+        check(head in blocks, f"running heads: page {index + 1} head not a line of its own: {shown}")
+        check(not any(first in b and second in b for b in blocks),
+              f"running heads: page {index + 1} head and page number (or second head) glued: {shown}")
+        check(any(b.startswith("Mara counted") for b in blocks), f"running heads: page {index + 1} body lost")
+
+
+def check_row_major_columns(doc):
+    pages = doc["pages"]
+    check(len(pages) == 3, "row major: page count")
+    if len(pages) != 3:
+        return
+    columns = [[m.ROW_LEFT, m.ROW_RIGHT], [m.ROW_LEFT, m.ROW_RIGHT], m.ROW_THREE]
+    for index, (page, cols) in enumerate(zip(pages, columns)):
+        joined = [" ".join(col) for col in cols]
+        blocks = [t.replace("\n", " ") for t in texts(page)]
+        check(all(any(b in j for j in joined) for b in blocks),
+              f"row major: page {index + 1} a paragraph joins text of two columns")
+        check(sorted(w for b in blocks for w in b.split()) == sorted(w for j in joined for w in j.split()),
+              f"row major: page {index + 1} words lost or added")
+        lines = [line for col in cols for line in col]
+        check(all(line in blocks or any(line in b for b in blocks) for line in lines),
+              f"row major: page {index + 1} a column line split")
+
+
+def check_trailing_space_columns(doc):
+    got = [t.replace("\n", " ").strip() for t in texts(doc["pages"][0])]
+    right = " ".join(textwrap.wrap(m.PROSE[1], 40)[:3])
+    check(got == [m.PROSE[0], right],
+          f"trailing space: columns sharing a baseline after a drawn space glued: {[g[:40] for g in got]}")
+
+
+def check_crowded_baseline(doc):
+    check(texts(doc["pages"][0]) == [" ".join(["ab"] * m.CROWDED_WORDS), " ".join(["lantern"] * 300)],
+          "crowded baseline: words lost or the crowded line split")
+
+
 CHECKS = {
     "req1_paragraph_lines_one_block": check_req1,
     "req2_no_letters_lost": check_req2,
@@ -339,6 +383,10 @@ CHECKS = {
     "drop_cap_words": check_drop_cap_words,
     "sideways_stamps": check_sideways_stamps,
     "offset_media_box": check_offset_media_box,
+    "running_heads": check_running_heads,
+    "row_major_columns": check_row_major_columns,
+    "trailing_space_columns": check_trailing_space_columns,
+    "crowded_baseline": check_crowded_baseline,
 }
 
 

@@ -37,13 +37,27 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   thousands of such glyphs on one baseline linear). Anything else that moves backwards still starts a new line, as
   before, so overprinted copies are not glued.
 - **Columns.** Text that moves backwards on one baseline starts a new line. A gap of more than 2.5 em between two
-  letters on one baseline starts a new line only when it is a column gutter: no whitespace glyph lies between the
-  two letters, and the runs on the baselines around it (within 4 em above and below) show a column, one of them
-  starting or ending where the text after the gap starts or ends, with none of them running across the gap.
-  Stretched justified lines before a manual break, tab stops ("JOHN:" then the speech), verse caesuras and contents
-  lines without leaders all leave wide gaps inside one line, so a gap alone never splits a line. In right-to-left
-  lines the gap is measured only between two right-to-left letters, because at a change of direction the next
-  character in logical order is not the visual neighbour.
+  letters on one baseline (measured from the last letter, so a space glyph drawn at the end of the left text, as Word
+  draws one, changes nothing; also a gap over 3 em where PDFium hints a line break) starts a new line only when it is
+  a column gutter. Whitespace glyphs the PDF drew across most of the gap (a stretched justified line) keep the line
+  whole. Otherwise the page's runs decide: text drawn in stream order on one baseline, a run ending at another
+  baseline or at an empty gap over 2.5 em, so two columns drawn row by row give two runs per row. Looking at the runs
+  on the baselines within 4 em above and below:
+  - one of them runs across the gap (the lines of one paragraph): no gutter;
+  - lines that have text on both sides of the gap, where all of that text on one side is narrower than 8.5 em (4.25 em
+    when every such line is cut in three or more pieces): a block set on tab stops ("JOHN:" then the speech, a
+    contents list without leaders, verse with a caesura), no gutter;
+  - otherwise a gutter when one of them starts or ends where the text after the gap starts or ends (a line below may
+    start up to 3 em further in, for an indented first line): two columns, drawn column by column or row by row.
+
+  A running head or foot (the page's top or bottom line) has no such evidence, and the body next to it may run across
+  its gap. It is split at the gap when one whole side of it is a page number (1 to 4 digits, or a lower-case roman
+  numeral, with dashes or dots around it: "CHAPTER ONE", then "17"; "18", then "THE LANTERNS"), or when it lies in the
+  top or bottom 12% of the page at least 2.5 em from any other line, unless the tab-stop rule above holds (a contents
+  list's first and last entries), so the margin page-number rule can drop the number and repeated heads can be
+  recognised. In right-to-left lines the gap is measured only between two right-to-left letters, because at a change
+  of direction the next character in logical order is not the visual neighbour. At most 256 runs (those on the gap's
+  own baseline included) are read per gap; a gap with more around it keeps its line whole.
 - **Drop caps.** An outsized initial (one or two glyphs with a letter, at least 1.8 times the text size) set beside
   the opening lines of a paragraph is joined to the start of the topmost line that starts just right of it and lies
   within its height, whether it was drawn before or after them. A word space follows it when whitespace stood

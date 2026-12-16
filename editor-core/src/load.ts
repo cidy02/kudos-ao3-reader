@@ -4,6 +4,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { buildDoc } from './build.ts';
 import type { BuildReport } from './build.ts';
 import { sanitizeValue } from './clean.ts';
+import { escapeSpacers } from './serialize.ts';
 import { parseBody } from './html5.ts';
 import { newReport } from './sanitize.ts';
 import type { Variant } from './sanitize.ts';
@@ -21,7 +22,7 @@ export type LoadResult = {
   doc: PMNode;
   loss: LossReport;
   sources: Sources;
-  /** What AO3's pipeline makes of the input (the string the document was built from). */
+  /** What AO3's pipeline makes of the input, with literal `____spacer____` text kept (the string the document was built from). */
   cleaned: string;
   timing: { cleanMs: number; buildMs: number };
 };
@@ -29,7 +30,10 @@ export type LoadResult = {
 export function load(html: string, variant: Variant, opts: LoadOptions = {}): LoadResult {
   const report = newReport();
   const t0 = performance.now();
-  const cleaned = sanitizeValue(variant, html, { ...opts, report });
+  // A literal `____spacer____` in what is loaded is the writer's text (AO3 stores the serializer's `&#115;` escape
+  // decoded), so it is escaped first and survives the cleaner's placeholder removal (spec A) instead of vanishing on
+  // the next open. The serializer escapes it again on save.
+  const cleaned = sanitizeValue(variant, escapeSpacers(html), { ...opts, report });
   const t1 = performance.now();
   const rep: BuildReport = { unwrapped: {}, normalized: 0, preserved: 0 };
   const doc = buildDoc(parseBody(cleaned, { locations: true }), cleaned, rep);

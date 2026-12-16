@@ -1,7 +1,7 @@
 # Adversarial review rounds: who changed the clean-room files, and what they had seen
 
 After the clean-room writers finished (2026-12-13), the branch `claude/rd-license-cleanroom` went through rounds of
-adversarial review on 2026-12-14, at the owner's request ("you can use adversarial review subagents with fresh
+adversarial review from 2026-12-14 (rounds 1 and 2) to 2026-12-16 (rounds 3 and 4), at the owner's request ("you can use adversarial review subagents with fresh
 context to find bugs and inaccuracies in your code. until you can't find any other"). Each round had separate
 fresh-context reviewer sessions, which reported findings and edited nothing, then separate fixer sessions, which
 edited the code. The coordinating session (the license thread) committed the results. No reviewer or fixer was the
@@ -19,7 +19,7 @@ Every reviewer and fixer prompt carried the same rules as the writers had:
 - Read Aloud: never read eSpeak or espeak-ng source.
 - Never open archiveofourown.org.
 
-Each fixer reported what it read. Summary:
+Each fixer reported what it read, except the round 3 PDF fixer (see its row). Summary:
 
 | Round | Area | Fixer read | Clean-room files changed |
 |---|---|---|---|
@@ -29,7 +29,10 @@ Each fixer reported what it read. Summary:
 | 2 | Editor | current `editor-core/src` files it changed, `docs/cleanroom` records, headings of section 6 of `docs/audits/editor-clean-room-record.md` on `claude/rd-license-editor` | `paragraph-maker.ts`, `addressable.ts` (one regex), new `scan.ts`, `html5.ts` |
 | 3 | PDF | same rules; the session hit a usage limit before reporting, so its read list is not recorded. Its edits were checked afterwards by the coordinating session (tests, sanitizers, the reviewer's repros) | `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` |
 | 3 | Editor | current `src/{clean,paragraph-maker,serialize,sanitize,load}.ts`, `src/paste/index.ts` (part), `scripts/bundle.ts` (head), the tests it changed, `test/golden/make-corpus.ts`, the spec and README sections it edited | `clean.ts`, `paragraph-maker.ts`, `sanitize.ts` |
+| 4 | PDF | current `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` (parts), `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md` (Columns), the reviewer's repro generators, and a copy of this branch's previous `KudosPDFLayout.c` the reviewer built for comparison | `KudosPDFLayout.c` |
+| 4 | Editor | the coordinating session fixed it: current `load.ts`, `sources.ts`, `serialize.ts`, `clean.ts` (head), the README section it edited | `load.ts`, `sources.ts` (spacer text kept on load) |
 
-None of them opened MuPDF, otwarchive code, the pre-branch versions of the rewritten files, or AO3.
+None of the fixers whose reads are recorded opened MuPDF, otwarchive code, the pre-branch versions of the rewritten
+files, or AO3; the round 3 PDF fixer had the same rules in its prompt, but its reads are not recorded.
 
 Findings that were left open are in `REVIEW-LATER.md` ("From the adversarial review").

@@ -41,6 +41,14 @@ does it only use facts about AO3's interface? This is a best-effort engineering 
 Verdict: no copied or translated otwarchive code found in the Swift files checked. The citations are
 references for facts, which the narrowed agent rule in `.agents/skills/ao3-ground-truth/SKILL.md` now requires.
 
+## Added after the check (2026-12-16)
+
+The AO3 HTML download files merged from the integration branch on 2026-12-16 were not in the scan above.
+`Services/AO3HTMLDownloadSanitizer.swift` documents its allowed-tag table as otwarchive's sanitizer config
+(`config/initializers`) minus `img`, and its class-name check as otwarchive's user class sanitizer (`lib/`); its
+facts file `docs/html-library/AO3_HTML_DOWNLOAD_FACTS.md` lists `lib/`, helper and model files as read. That does not
+fit the narrowed rule, so the verdict above does not cover these files. See `REVIEW-LATER.md` item 33.
+
 ## For a second model to review later
 
 See `docs/cleanroom/REVIEW-LATER.md`, items under "otwarchive citations".

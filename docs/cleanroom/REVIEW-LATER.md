@@ -45,8 +45,8 @@ These are what was left open on purpose:
     the build Mac but not on a device or on the sandboxed macOS host. Bundling the JSON as test resources would fix it.
 17. PDF layout: vertical CJK (tategaki) is not handled; rotated text that is a minority on a page is dropped as page
     furniture; fallback-glyph re-insertion is limited to left-to-right lines; Hangul keeps word spaces by gap.
-18. Read Aloud: the per-sentence energy envelope and diagnostics in `generateChunk` still run on the main actor;
-    KokoroCastPreflight still treats the ONNX engine as having no scan frontend.
+18. Read Aloud: (the per-sentence energy envelope and diagnostics in `generateChunk` moved to the synthesis queue in
+    round 3.) KokoroCastPreflight still treats the ONNX engine as having no scan frontend.
 19. `docs/WRITING_EDITOR_ARCHITECTURE.md` still calls editor-core "ports" and names otwarchive functions; it must stay
     byte-identical with the Android branch, so it changes there and here together.
 
@@ -58,13 +58,13 @@ These are what was left open on purpose:
     v0.3.0.
 22. PDF layout, known limits after round 2: 32-bit float coordinates break lines on pages around 2e9 points wide;
     PDFium orders "ב-1990" as "ב1990-" and Kudos keeps its order; glyphs put back more than 512 characters behind
-    start a new line; wide tab stops inside a line give two lines; a short line of single-letter words with no space
+    start a new line; (wide tab stops inside a line: fixed in rounds 3 and 4, see `PDF_ENGINE_PDFIUM.md`, Columns); a short line of single-letter words with no space
     glyphs can be read as letter-spaced.
 23. Editor: a paste just under the 8 × 510,000-byte output cap still takes about 3 s.
 24. `android/Scripts/fetch-sherpa-onnx.sh` still names the deleted `build-mupdf.sh` (Android lane).
 25. SWCompression and BitByteData are still linked in project.pbxproj though nothing imports them (see item 14).
 
-### Round 3: licence notices (2026-12-14)
+### Round 3: licence notices (2026-12-16)
 26. MPL-2.0 ships in two places: Eigen (header-only, inside the ONNX Runtime static library) and uniffi, uniffi_core
     and uniffi_pipeline (inside KudosMail.xcframework), plus the Swift bindings uniffi's bindgen generates from its
     MPL-2.0 templates (`kudos-ao3-reader/Generated/KudosMail/kudos_mail_core.swift`; the build script only wraps it in
@@ -93,3 +93,26 @@ These are what was left open on purpose:
     looked up (pdfium.googlesource.com was not reachable from the cloud machine).
 32. `Scripts/check-invariants.sh` runs only from `Scripts/verify.sh` (not the Xcode build, not pre-push) and checks
     only that each Package.resolved identity has an entry; the notices header now says so.
+
+### Round 4 (2026-12-16)
+33. AO3 HTML download (merged from the integration branch, not written in this clean-room process):
+    `kudos-ao3-reader/Services/AO3HTMLDownloadSanitizer.swift` documents its allowed-tag table as otwarchive's
+    sanitizer config minus `img`, and its class-name check as otwarchive's user class sanitizer (both under
+    otwarchive's `config/` and `lib/`), and `docs/html-library/AO3_HTML_DOWNLOAD_FACTS.md` lists otwarchive `lib/`,
+    helper and model files as read. The ao3-ground-truth skill forbids copying otwarchive's tables and regexes and
+    translating `lib/**` logic. Owner decision: rewrite both parts from a behaviour-only description by a writer who
+    has not read the Ruby (the tag list can be taken from observed AO3 output), or accept them. Neither file is in
+    `otwarchive-citations-check.md` yet. This branch changes neither file.
+34. PDF layout (round 4): telling row-by-row columns from tab-stop text uses a width rule (the narrow side under
+    8.5 em, or 4.25 em when every line has three or more pieces). Verse with half-lines wider than 8.5 em drawn row by
+    row would be split into two columns. Running heads split off a page number (1–4 digits or a lower-case roman
+    numeral) only on the page's top or bottom line.
+35. PDF paragraphs: `kpp_has_text_in_vertical_band` scans every block for each gap between blocks, so a page with
+    thousands of blocks takes seconds (about 4 s on a 16,000-segment test page, the same in every earlier build).
+36. KudosMail notices: the Rust standard library entry names its crates and licences in general terms (no rust-src
+    was available in the cloud to read each crate's own copyright lines for the toolchain that builds the library).
+    Dual-licensed crates that ship no licence file (imap-proto, stop-token) are stated as used under Apache-2.0.
+37. Editor: loading keeps literal `____spacer____` text (escaping it before the cleaner), where AO3's own cleaner
+    would delete it; Kudos's `cleaned` string therefore differs from AO3's for such input (README, departure S5).
+38. Read Aloud: Core ML `CPUAndGPU` keeps the Kokoro model off the Neural Engine only; Core ML may still fall back to
+    the CPU (BNNS), so the iOS 26 BNNS crash path is not ruled out for this model.

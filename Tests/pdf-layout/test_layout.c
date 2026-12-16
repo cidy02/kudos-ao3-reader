@@ -418,14 +418,20 @@ static void test_many_put_back_glyphs_stay_fast(void) {
 
 /// Two-column fragments: a left column of three lines, then on the baseline of its last line a right column's first
 /// line, then two more right-column lines below it. `space` puts a space glyph at the end of the shared baseline's
-/// left part, before the gutter.
-static KPLPage *two_column_page(int space) {
+/// left part, before the gutter: 1 a word space (as word processors draw at a line's end), 2 one stretched across
+/// the whole gap. `breakHint` puts PDFium's line break (generated "\r\n") before the right column's first line.
+static KPLPage *two_column_page(int space, int breakHint) {
     KPLPage *page = new_page();
     add_text(page, "left column line one", 72.0f, 100.0f, 12.0f, 0);
     add_text(page, "left column line two", 72.0f, 114.0f, 12.0f, 0);
     float x = add_text(page, "left column end", 72.0f, 128.0f, 12.0f, 0);
-    if (space) {
+    if (space == 1) {
         add_text(page, " ", x, 128.0f, 12.0f, 0);
+    } else if (space == 2) {
+        add_char(page, ' ', (KPLRect){ x, 128.0f - 10.56f, 330.0f, 128.0f + 3.0f }, 128.0f, 12.0f, 0);  // 14 em
+    }
+    if (breakHint) {
+        add_text(page, "\r\n", 0.0f, 128.0f, 12.0f, KPL_CHAR_GENERATED);
     }
     add_text(page, "right column top", 330.0f, 128.0f, 12.0f, 0);
     add_text(page, "right column two", 330.0f, 142.0f, 12.0f, 0);
@@ -433,33 +439,141 @@ static KPLPage *two_column_page(int space) {
     return page;
 }
 
+static size_t layout_line_count(KPLPage *page) {
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "layout failed");
+    size_t count = page->lineCount;
+    kpl_page_free(page);
+    return count;
+}
+
 static void test_column_gutter_needs_evidence_and_no_space_glyph(void) {
     // A wide gap with a column on both sides of it and nothing running across it is a gutter.
-    KPLPage *page = two_column_page(0);
-    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "gutter: layout failed");
-    CHECK(page->lineCount == 6, "gutter: expected the shared baseline split into 2 lines, got %zu lines",
-          page->lineCount);
-    kpl_page_free(page);
-    // The same with a space glyph before the gap: the PDF drew whitespace there, so it is one line.
-    page = two_column_page(1);
-    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "gutter: layout failed");
-    CHECK(page->lineCount == 5, "gutter: a gap after a space glyph split its line (%zu lines)", page->lineCount);
-    kpl_page_free(page);
+    size_t lines = layout_line_count(two_column_page(0, 0));
+    CHECK(lines == 6, "gutter: expected the shared baseline split into 2 lines, got %zu lines", lines);
+    // The left part ends with a drawn word space (Word draws one at the end of every line): the gap is still empty,
+    // so still a gutter, with or without PDFium's line-break hint.
+    lines = layout_line_count(two_column_page(1, 0));
+    CHECK(lines == 6, "gutter: a trailing space glyph before the gutter glued the columns (%zu lines)", lines);
+    lines = layout_line_count(two_column_page(1, 1));
+    CHECK(lines == 6, "gutter: a trailing space glyph hid the line-break hint (%zu lines)", lines);
+    // A space glyph the PDF stretched across the whole gap (a justified line): one line.
+    lines = layout_line_count(two_column_page(2, 0));
+    CHECK(lines == 5, "gutter: a gap filled by a space glyph split its line (%zu lines)", lines);
     // A wide gap with a line below running across it (a tab in a script, a stretched justified line): one line.
+    KPLPage *page = new_page();
+    add_text(page, "JOHN:", 72.0f, 300.0f, 12.0f, 0);
+    add_text(page, "I told you not to come back here.", 144.0f, 300.0f, 12.0f, 0);
+    add_text(page, "MARY: And I told you I would anyway.", 72.0f, 314.0f, 12.0f, 0);
+    lines = layout_line_count(page);
+    CHECK(lines == 2, "gutter: a tab gap with a line across it below split its line (%zu lines)", lines);
+    // A wide gap with no neighbours at all, mid-page and between words: no evidence of a column, one line.
     page = new_page();
-    add_text(page, "JOHN:", 72.0f, 100.0f, 12.0f, 0);
-    add_text(page, "I told you not to come back here.", 144.0f, 100.0f, 12.0f, 0);
-    add_text(page, "MARY: And I told you I would anyway.", 72.0f, 114.0f, 12.0f, 0);
-    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "gutter: layout failed");
-    CHECK(page->lineCount == 2, "gutter: a tab gap with a line across it below split its line (%zu lines)",
-          page->lineCount);
-    kpl_page_free(page);
-    // A wide gap with no neighbours at all: no evidence of a column, one line.
-    page = new_page();
-    add_text(page, "Chapter One", 72.0f, 100.0f, 12.0f, 0);
-    add_text(page, "5", 530.0f, 100.0f, 12.0f, 0);
-    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "gutter: layout failed");
-    CHECK(page->lineCount == 1, "gutter: a lone wide gap split its line (%zu lines)", page->lineCount);
+    add_text(page, "Chapter One", 72.0f, 400.0f, 12.0f, 0);
+    add_text(page, "The House", 400.0f, 400.0f, 12.0f, 0);
+    lines = layout_line_count(page);
+    CHECK(lines == 1, "gutter: a lone wide gap split its line (%zu lines)", lines);
+}
+
+/// Running heads and feet: a head and its page number set with a tab (a wide gap, no space glyph), with only the
+/// body near them. The number must come apart from the head, as must two heads standing apart in the margin band.
+static void test_running_heads_split(void) {
+    static const char *const body[] = { "the boats came in late that evening and the harbour master counted",
+                                        "them twice to be sure of the number because the fog had rolled in" };
+    struct {
+        const char *left;
+        const char *right;
+        float baseline;  // of the head; the body starts at 100 (or ends at 692 for a foot)
+        int foot;
+        size_t lines;    // expected line count
+    } cases[] = {
+        { "CHAPTER ONE", "17", 60.0f, 0, 4 },          // number after the head, standing apart
+        { "18", "THE LANTERNS", 86.0f, 0, 4 },         // number before the head, one line above the body
+        { "Jane Author", "19", 740.0f, 1, 4 },         // a foot with its number
+        { "Preface", "xii", 86.0f, 0, 4 },             // a roman page number
+        { "Jane Author", "The Lanterns", 50.0f, 0, 4 },  // no number, but apart in the top margin band
+        { "Jane Author", "The Lanterns", 86.0f, 0, 3 },  // no number and close to the body: no evidence, one line
+        { "Chapter Two", "civil", 86.0f, 0, 3 },       // not a roman numeral
+    };
+    for (size_t index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
+        KPLPage *page = new_page();
+        float top = cases[index].foot ? 678.0f : 100.0f;
+        if (cases[index].foot) {
+            add_text(page, body[0], 72.0f, top, 12.0f, 0);
+            add_text(page, body[1], 72.0f, top + 14.0f, 12.0f, 0);
+        }
+        add_text(page, cases[index].left, 72.0f, cases[index].baseline, 10.0f, 0);
+        add_text(page, cases[index].right, 480.0f, cases[index].baseline, 10.0f, 0);
+        if (!cases[index].foot) {
+            add_text(page, body[0], 72.0f, top, 12.0f, 0);
+            add_text(page, body[1], 72.0f, top + 14.0f, 12.0f, 0);
+        }
+        size_t lines = layout_line_count(page);
+        CHECK(lines == cases[index].lines, "running heads: \"%s\" / \"%s\" gave %zu lines, expected %zu",
+              cases[index].left, cases[index].right, lines, cases[index].lines);
+    }
+    // A contents list is set on tab stops too; its first and last lines are the page's edges, but the list's other
+    // lines show the tab stops, so none is split from its page number.
+    KPLPage *page = new_page();
+    static const char *const titles[] = { "Chapter One", "Chapter Two", "Chapter Three", "Epilogue" };
+    static const char *const numbers[] = { "5", "17", "29", "41" };
+    for (int row = 0; row < 4; row++) {
+        add_text(page, titles[row], 72.0f, 60.0f + 20.0f * (float)row, 12.0f, 0);
+        add_text(page, numbers[row], 530.0f, 60.0f + 20.0f * (float)row, 12.0f, 0);
+    }
+    size_t lines = layout_line_count(page);
+    CHECK(lines == 4, "running heads: a contents list split from its page numbers (%zu lines)", lines);
+}
+
+/// Columns drawn row by row (each baseline's left line, then its right line) are split at the gutter on every row,
+/// also where the right column starts lower; a block on tab stops drawn the same way (names, then speech) is not.
+static void test_row_major_columns_split(void) {
+    for (int offset = 0; offset <= 3; offset += 3) {
+        KPLPage *page = new_page();
+        for (int row = 0; row < 8; row++) {
+            float baseline = 100.0f + 14.0f * (float)row;
+            add_text(page, "a left column line of prose here", 72.0f, baseline, 12.0f, 0);
+            if (row >= offset) {
+                add_text(page, "and the right column line too", 330.0f, baseline, 12.0f, 0);
+            }
+        }
+        size_t lines = layout_line_count(page);
+        size_t expected = 8 + (size_t)(8 - offset);
+        CHECK(lines == expected, "row major: offset %d gave %zu lines, expected %zu", offset, lines, expected);
+    }
+    KPLPage *page = new_page();
+    static const char *const names[] = { "JOHN:", "MARY:", "JOHN:", "MARY:" };
+    static const char *const speech[] = { "I told you not to come back here.", "And I told you I would anyway.",
+                                          "Then we are both stubborn.", "We always were, the two of us." };
+    for (int row = 0; row < 4; row++) {
+        add_text(page, names[row], 72.0f, 300.0f + 14.0f * (float)row, 12.0f, 0);
+        add_text(page, speech[row], 144.0f, 300.0f + 14.0f * (float)row, 12.0f, 0);
+    }
+    size_t lines = layout_line_count(page);
+    CHECK(lines == 4, "row major: dialogue on a tab stop split at the tab (%zu lines)", lines);
+}
+
+/// Thousands of wide gaps on one baseline, the text after each on that baseline too (each word, then a word on a
+/// far baseline, as a stream can draw them): the runs on the gap's own baseline count toward the limit on runs
+/// looked at, so the page stays linear.
+static void test_crowded_baseline_stays_fast(void) {
+    KPLPage *page = new_page();
+    const size_t words = 100000;
+    page->pageBox.x1 = 60.0f * (float)words + 100.0f;
+    for (size_t index = 0; index < words; index++) {
+        float x = 10.0f + 60.0f * (float)index;
+        add_text(page, "a", x, 100.0f, 12.0f, 0);
+        add_text(page, "b", x + 40.0f, 100.0f, 12.0f, 0);
+        add_text(page, "c", x, 700.0f, 12.0f, 0);
+    }
+    clock_t start = clock();
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "crowded baseline: layout failed");
+    double seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+    CHECK(seconds < 2.0, "crowded baseline: layout took %.2f s", seconds);
+    size_t letters = 0;
+    for (size_t index = 0; index < page->charCount; index++) {
+        letters += page->chars[index].code >= 'a' && page->chars[index].code <= 'c';
+    }
+    CHECK(letters == 3 * words, "crowded baseline: %zu of %zu letters kept", letters, 3 * words);
     kpl_page_free(page);
 }
 
@@ -503,6 +617,9 @@ int main(void) {
     test_letter_spaced_words();
     test_many_put_back_glyphs_stay_fast();
     test_column_gutter_needs_evidence_and_no_space_glyph();
+    test_running_heads_split();
+    test_row_major_columns_split();
+    test_crowded_baseline_stays_fast();
     test_internal_marks_never_reach_callers();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
