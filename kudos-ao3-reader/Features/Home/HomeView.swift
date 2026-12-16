@@ -1115,14 +1115,17 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
         )
         let updates = visible.updates
         let adultRatings = visible.adultRatingsByWork
-        let updateRows = Array(updates.prefix(limit))
+        // One row per work: a run of new chapters reads "+3 · Ch. 630–632" (owner, 2026-12-15).
+        let updateGroups = SubscriptionUpdateGroup.grouped(updates)
+        let updateRows = Array(updateGroups.prefix(limit))
+        let updatesNotShown = updates.count - updateRows.reduce(0) { $0 + $1.members.count }
 
         return VStack(alignment: .leading, spacing: 4) {
             SectionRuleHeader(
                 title: "Subscriptions",
                 count: updates.isEmpty ? totalCount : nil,
                 countText: updates.isEmpty ? nil : HomeBoardCopy.subscriptionsNewCountText(updates.count),
-                actionTitle: (updates.isEmpty ? visibleEntries.count : updates.count) > limit
+                actionTitle: (updates.isEmpty ? visibleEntries.count : updateGroups.count) > limit
                     ? "See All"
                     : (!followedTags.isEmpty && updates.isEmpty && visibleEntries.isEmpty ? "Tags" : nil),
                 onSeeAll: visibleEntries.isEmpty && updates.isEmpty && followedTags.isEmpty
@@ -1141,27 +1144,28 @@ struct HomeView: View { // swiftlint:disable:this type_body_length
 
             if !updateRows.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(Array(updateRows.enumerated()), id: \.element.id) { index, update in
+                    ForEach(Array(updateRows.enumerated()), id: \.element.id) { index, group in
                         WaitingRow(
-                            update: update,
+                            update: group.latest,
                             position: index + 1,
                             showsPosition: false,
                             // The saved copy speaks only for a work AO3 pinned.
-                            library: WaitingListView.libraryID(update).flatMap { libraryFacts[$0] },
+                            library: WaitingListView.libraryID(group.latest).flatMap { libraryFacts[$0] },
                             opensSubscriptionsForUnroutableUpdates: true,
-                            adultRatingsByWork: adultRatings
+                            adultRatingsByWork: adultRatings,
+                            groupSummary: group.summary
                         )
                         .padding(.horizontal, 16)
                     }
 
-                    if updates.count > limit {
+                    if updatesNotShown > 0 {
                         Divider()
                             .padding(.leading, newChapterRowInset)
                         ListMoreRow(
-                            count: updates.count - limit,
+                            count: updatesNotShown,
                             sectionTitle: "Subscriptions",
                             leadingInset: newChapterRowInset,
-                            label: HomeBoardCopy.moreUpdatesLabel(updates.count - limit),
+                            label: HomeBoardCopy.moreUpdatesLabel(updatesNotShown),
                             action: { path.append(SubscriptionsRoute(tab: .waiting)) }
                         )
                     }

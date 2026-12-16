@@ -412,6 +412,9 @@ struct WaitingRow: View {
     var opensSubscriptionsForUnroutableUpdates = false
     /// Strictest known-adult rating per work across the surrounding update list.
     var adultRatingsByWork: [UInt64: String] = [:]
+    /// Home merges a work's new chapters into one row (`SubscriptionUpdateGroup`); this
+    /// names them in place of `update`'s single chapter. Nil on Waiting.
+    var groupSummary: SubscriptionUpdateGroup.Summary?
 
     @Environment(PrivacyGate.self) private var privacyGate
     @Environment(ThemeManager.self) private var theme
@@ -573,6 +576,9 @@ struct WaitingRow: View {
     /// AO3 batches several creations into one email. The crate counts the ones it
     /// did not parse so this never reads as the whole message.
     private var alsoInThisEmail: String? {
+        if let groupSummary {
+            return WaitingRowBoardCopy.groupAlsoInNotifications(groupSummary)
+        }
         guard update.extraCreations > 0 else { return nil }
         let extras = update.extraCreations
         return extras == 1
@@ -585,6 +591,9 @@ struct WaitingRow: View {
            let line = WaitingRowBoardCopy.readingLine(library: library, posted: postedCount) {
             return line
         }
+        if let groupSummary {
+            return WaitingRowBoardCopy.groupWhatChanged(groupSummary, words: update.words)
+        }
         return WaitingRowBoardCopy.whatChanged(for: update, chapter: chapter)
     }
 
@@ -593,6 +602,7 @@ struct WaitingRow: View {
         if showsChapters, isConfirmed, let posted = update.chaptersPosted.map(Int.init) {
             return WaitingRowBoardCopy.scanBadge(posted: posted, library: library)
         }
+        if let groupSummary { return WaitingRowBoardCopy.groupBadge(groupSummary) }
         return WaitingRowBoardCopy.badge(for: update, chapter: chapter)
     }
 
@@ -960,6 +970,40 @@ enum WaitingRowBoardCopy {
             parts.append("\(words.formatted()) words")
         }
         return parts.count > 1 ? parts.joined(separator: " · ") : fallback
+    }
+
+    /// "630–632" for a run, "630, 632" for two apart; nil for a wider gapped set, which
+    /// a range would overstate.
+    static func chapterSpan(_ summary: SubscriptionUpdateGroup.Summary) -> String? {
+        if summary.isContiguous { return "\(summary.lowest)\u{2013}\(summary.highest)" }
+        if summary.count == 2 { return "\(summary.lowest), \(summary.highest)" }
+        return nil
+    }
+
+    /// Home's merged row: "+3 · Ch. 630–632", or "+3 · to Ch. 632" when chapters between
+    /// are missing (a notification Kudos never read).
+    static func groupBadge(_ summary: SubscriptionUpdateGroup.Summary) -> String {
+        if let span = chapterSpan(summary) { return "+\(summary.count) · Ch. \(span)" }
+        return "+\(summary.count) · to Ch. \(summary.highest)"
+    }
+
+    /// The merged row's detail line. `words` is the newest update's whole-work count.
+    static func groupWhatChanged(_ summary: SubscriptionUpdateGroup.Summary, words: UInt64?) -> String {
+        let chapters = chapterSpan(summary).map { "Chapters \($0)" }
+            ?? "\(summary.count) new chapters, up to Chapter \(summary.highest)"
+        if let words, words > 0 {
+            return "\(chapters) · \(words.formatted()) words total"
+        }
+        return "\(chapters) posted"
+    }
+
+    /// AO3 batch mails behind a merged row hold creations nobody parsed.
+    static func groupAlsoInNotifications(_ summary: SubscriptionUpdateGroup.Summary) -> String? {
+        let extras = summary.extraCreations
+        guard extras > 0 else { return nil }
+        return extras == 1
+            ? "and 1 more update in the same notifications"
+            : "and \(extras) more updates in the same notifications"
     }
 
     static func badge(for update: SubscriptionUpdate, chapter: Int?) -> String {
