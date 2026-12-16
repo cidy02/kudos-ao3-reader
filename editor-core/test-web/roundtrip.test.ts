@@ -12,10 +12,6 @@ import { IncrementalSerializer } from '../src/editor/incremental.ts';
 import { countNode } from '../src/words/index.ts';
 import { sameDocument, verifyLeavingRich, verifyLeavingSource } from '../src/editor/verify.ts';
 import { docArb } from '../test/arb.ts';
-import { escapeSpacers } from '../src/serialize.ts';
-import { dropInvalidUtf16 } from '../src/ruby.ts';
-
-const holdsMarker = (s: string) => { const f = dropInvalidUtf16(s); return escapeSpacers(f) !== f; };
 import { makeFixture } from '../test/fixture.ts';
 
 const corpus = (JSON.parse(readFileSync(new URL('../test/golden/corpus.json', import.meta.url), 'utf8')) as { cases: { id: string; input: string }[] }).cases;
@@ -23,7 +19,7 @@ const seed = Number(process.env.FC_SEED ?? 576002);
 const runs = Number(process.env.FC_RUNS ?? 300);
 const params = { seed, numRuns: runs, endOnFailure: false };
 
-test(`R1: load then snapshot with no edit returns the same bytes, unless the input holds the marker (${corpus.length} corpus inputs, the 510k fixtures)`, async () => {
+test(`R1: load then snapshot with no edit returns the same bytes (${corpus.length} corpus inputs, the 510k fixtures)`, async () => {
   const h = harness();
   await h.ready;
   let opened = 0;
@@ -37,10 +33,6 @@ test(`R1: load then snapshot with no edit returns the same bytes, unless the inp
     }
     opened++;
     const s = await h.call('snapshot', { caret: false });
-    if (holdsMarker(input)) { // R1 does not apply: the text goes out serialized, with the marker escaped
-      assert.ok(!holdsMarker(s.html), id);
-      continue;
-    }
     assert.equal(s.html, input, id);
     assert.equal(s.revision, 5, id);
     await h.call('activate', { caret: Math.floor(input.length / 2), focus: false });

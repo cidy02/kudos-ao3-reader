@@ -74,11 +74,6 @@ type CaretMap = {
 
 export class Sources implements SourceInfo {
   readonly original: string;
-  /**
-   * Whether `original` can be handed back byte for byte while the document is unedited (R1). Not when it holds a
-   * literal `____spacer____`: AO3 would delete that text on save, so it goes through the serializer, which escapes it.
-   */
-  readonly originalIsSafe: boolean;
   readonly text: string; // the character-fixed view (spec A) of the (stripped) original: slices are cut from this
   private variant: Variant;
   private doc: PMNode;
@@ -91,8 +86,6 @@ export class Sources implements SourceInfo {
 
   constructor(original: string, variant: Variant, doc: PMNode, opts: { appUrl?: string }) {
     this.original = original;
-    const fixed = dropInvalidUtf16(original);
-    this.originalIsSafe = escapeSpacers(fixed) === fixed;
     this.variant = variant;
     this.doc = doc;
     this.opts = opts;

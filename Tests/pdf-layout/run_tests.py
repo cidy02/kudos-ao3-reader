@@ -368,6 +368,23 @@ def check_edge_body_lines(doc):
         check(any(body_start in b for b in blocks), f"edge lines: page {index + 1} body lost")
 
 
+def check_running_head_spacing(doc):
+    pages = doc["pages"]
+    check(len(pages) == 3, "running head spacing: page count")
+    if len(pages) != 3:
+        return
+    first = [t.replace("\n", " ") for t in texts(pages[0])]
+    check(m.HEAD_TITLE in first and not any((m.HEAD_TITLE + " 7") in b for b in first),
+          f"running head spacing: a head set close above the body kept its page number: {[b[:30] for b in first]}")
+    second = [t.replace("\n", " ") for t in texts(pages[1])]
+    foot = " ".join(m.DOUBLE_FOOT)
+    check(any(foot in b for b in second), f"running head spacing: double-spaced foot line split or a word lost: "
+          f"{[b[-40:] for b in second]}")
+    third = [t.replace("\n", " ") for t in texts(pages[2])]
+    check(any(" ".join(m.BOLD_HEADING) in b for b in third),
+          f"running head spacing: bold chapter heading lost its number: {[b[:30] for b in third]}")
+
+
 def check_wide_caesura_verse(doc):
     pages = doc["pages"]
     check(len(pages) == 2, "wide caesura: page count")
@@ -422,6 +439,7 @@ CHECKS = {
     "trailing_space_columns": check_trailing_space_columns,
     "crowded_baseline": check_crowded_baseline,
     "edge_body_lines": check_edge_body_lines,
+    "running_head_spacing": check_running_head_spacing,
     "wide_caesura_verse": check_wide_caesura_verse,
 }
 

@@ -339,7 +339,9 @@ def build():
         "  crates.io package.\n"
         "  Copyright (c) The Rust Project Contributors. Copyrights in the Rust\n"
         "  project are retained by their contributors (the Rust project's\n"
-        "  COPYRIGHT file)."))
+        "  COPYRIGHT file). memchr: Copyright (c) 2015 Andrew Gallant. The\n"
+        "  holders of compiler_builtins' MIT-only code were not checked\n"
+        "  separately."))
 
     if mpl_crates:
         out.append("")

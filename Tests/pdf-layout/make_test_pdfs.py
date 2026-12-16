@@ -806,6 +806,29 @@ def case_wide_caesura_verse():
     return [Page(verse_top), Page(prose)]
 
 
+# Cases for defects found in review round 6 (2026-12-16).
+
+HEAD_TITLE = "The Lanterns"
+DOUBLE_FOOT = ["at", "the", "age", "of", "12"]
+BOLD_HEADING = ("3", "The Fall")
+
+
+def case_running_head_spacing():
+    # Page 1: a running head set close above the body, as a word processor's default header (its baseline 21 pt
+    # above the body's first line, single-spaced 14 pt body): the page number must come apart. Page 2: a
+    # double-spaced body (28 pt) whose last line, justified a word at a time and ending in a number, sits in the
+    # bottom band 28 pt under the line before: no word may come apart. Page 3: a bold chapter heading at body size
+    # set with a tab in the top margin band: "3" must stay with its title.
+    page1 = (text(HEAD_TITLE, LEFT, TOP + 21) + text("7", 530, TOP + 21)
+             + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
+    rows = 24
+    double = "".join(text(line, LEFT, TOP - 28 * i) for i, line in enumerate(EDGE_LINES[:rows]))
+    page2 = double + spread_words(DOUBLE_FOOT, [72, 150, 250, 350, 525], TOP - 28 * rows)
+    page3 = (text(BOLD_HEADING[0], LEFT, 765, "F3", 12) + text(BOLD_HEADING[1], LEFT + 120, 765, "F3", 12)
+             + paragraph(EDGE_LINES[:40], LEFT, 720)[0])
+    return [Page(page1), Page(page2), Page(page3)]
+
+
 CASES = {
     "req1_paragraph_lines_one_block": case_req1_paragraph_lines_one_block,
     "req2_no_letters_lost": case_req2_no_letters_lost,
@@ -845,6 +868,7 @@ CASES = {
     "crowded_baseline": case_crowded_baseline,
     "edge_body_lines": case_edge_body_lines,
     "wide_caesura_verse": case_wide_caesura_verse,
+    "running_head_spacing": case_running_head_spacing,
 }
 
 

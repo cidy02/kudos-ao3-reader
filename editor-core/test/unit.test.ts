@@ -40,9 +40,9 @@ test('S5 and S8: only & < > and U+00A0 are escaped; newlines never reach a text 
   assert.equal(stored, '<p>x ____spacer____ y</p>');
   assert.equal(parse(stored, 'content').textContent, 'x ____spacer____ y');
   assert.equal(serialize(parse(stored, 'content')), '<p>x ____&#115;pacer____ y</p>');
-  // unedited, the snapshot is not the stored bytes (R1) but the escaped serialization
+  // unedited, the snapshot is still the stored bytes (R1): the app sends unedited text back as it was loaded
   const reopened = load(stored, 'content');
-  assert.equal(snapshot(reopened, reopened.doc).html, '<p>x ____&#115;pacer____ y</p>');
+  assert.equal(snapshot(reopened, reopened.doc).html, stored);
 });
 
 test('S5: overlapping placeholders and attribute values never write a literal ____spacer____, and reload unchanged', () => {

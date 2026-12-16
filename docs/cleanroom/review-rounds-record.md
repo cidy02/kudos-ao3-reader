@@ -1,7 +1,7 @@
 # Adversarial review rounds: who changed the clean-room files, and what they had seen
 
 After the clean-room writers finished (2026-12-13), the branch `claude/rd-license-cleanroom` went through rounds of
-adversarial review from 2026-12-14 (rounds 1 and 2) to 2026-12-16 (rounds 3 to 5), at the owner's request ("you can use adversarial review subagents with fresh
+adversarial review from 2026-12-14 (rounds 1 and 2) to 2026-12-16 (rounds 3 to 6), at the owner's request ("you can use adversarial review subagents with fresh
 context to find bugs and inaccuracies in your code. until you can't find any other"). Each round had separate
 fresh-context reviewer sessions, which reported findings and edited nothing, then separate fixer sessions, which
 edited the code. The coordinating session (the license thread) committed the results. No reviewer or fixer was the
@@ -33,6 +33,8 @@ Each fixer reported what it read, except the round 3 PDF fixer (see its row). Su
 | 4 | Editor | the coordinating session fixed it: current `load.ts`, `sources.ts`, `serialize.ts`, `clean.ts` (head), the README section it edited | none (`load.ts` and `sources.ts`, which are not clean-room files, keep spacer text on load) |
 | 5 | PDF | current `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c/.h` (margin band and page-number parts), `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md` (Columns), `REVIEW-LATER.md`, `PDFParagraphRepair.swift` (edge page-number and header removal), the previous commit's layout and test files, the reviewer's repro scripts | `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` |
 | 5 | Editor | the coordinating session: current `src/editor/editor.ts` (snapshot, verifySwitch), `src/editor/verify.ts` (part), `src/index.ts`, `sources.ts`, `load.ts`, `ruby.ts` (one export), the R1 tests | none (`editor.ts`, `index.ts`, `sources.ts`, `load.ts`: no R1 byte-for-byte hand-back when the loaded text holds the marker) |
+| 6 | PDF | the coordinating session fixed it: current `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` (none of the paragraph files changed), `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md` (Columns), the reviewer's repro PDFs and its proposed diff to `KudosPDFLayout.c` | `KudosPDFLayout.c` |
+| 6 | Editor | the coordinating session: this branch's round 4 versions of `editor.ts`, `index.ts` and the R1 tests (restored), current `sources.ts`, `load.ts`, `unit.test.ts`, README section S5 | none (round 5's R1 change reverted; `sources.ts` drops its `originalIsSafe` flag) |
 
 None of the fixers whose reads are recorded opened MuPDF, otwarchive code, the pre-branch versions of the rewritten
 files, or AO3; the round 3 PDF fixer had the same rules in its prompt, but its reads are not recorded.

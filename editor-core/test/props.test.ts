@@ -8,8 +8,6 @@ import { load, parse, parseCleaned } from '../src/load.ts';
 import { schema } from '../src/schema.ts';
 import { serializeBlock, serializeDoc } from '../src/serialize.ts';
 import { snapshotHtml } from '../src/index.ts';
-import { escapeSpacers } from '../src/serialize.ts';
-import { dropInvalidUtf16 } from '../src/ruby.ts';
 import { docArb } from './arb.ts';
 import type { Variant } from '../src/sanitize.ts';
 
@@ -73,17 +71,13 @@ test('R2 on non-canonical text: edits rewrite only the blocks they touch', () =>
   assert.ok(out.includes('<P ALIGN=center>Shouting   tag</P>\n<blockquote>Quoted\n\nstuff</blockquote>\n<table><tr><td>cell</td></tr></table>\nTail text'), out);
 });
 
-const holdsMarker = (s: string) => { const f = dropInvalidUtf16(s); return escapeSpacers(f) !== f; };
-
-test('R1 no-op round trip: an unchanged document hands back the exact input text (serialized when it holds the marker)', () => {
-  const inputs = ['', 'plain', 'a\r\nb\r\n\r\nc', '<p>x</p>\n\n\n<p>y</p>  ', '  <B>x</B> <font color=red>y</font><script>1</script>  ', 'x &amp; <3 ____spacer____', 'a ____spa\uD800cer____ b'];
+test('R1 no-op round trip: an unchanged document hands back the exact input text', () => {
+  const inputs = ['', 'plain', 'a\r\nb\r\n\r\nc', '<p>x</p>\n\n\n<p>y</p>  ', '  <B>x</B> <font color=red>y</font><script>1</script>  ', 'x &amp; <3 ____spacer____'];
   fc.assert(fc.property(fc.oneof(fc.constantFrom(...inputs), fc.string({ maxLength: 60 }), docArb('content').map((d) => serializeDoc(d).html)), (x) => {
     const loaded = load(x, 'content');
-    const expected = holdsMarker(x) ? serializeDoc(loaded.doc, { sources: loaded.sources }).html : x;
-    if (holdsMarker(x)) assert.ok(!holdsMarker(expected), 'the serialization escapes the marker');
-    assert.equal(snapshotHtml(loaded, loaded.doc), expected);
+    assert.equal(snapshotHtml(loaded, loaded.doc), x);
     const again = load(x, 'content');
-    assert.equal(snapshotHtml(loaded, again.doc), expected, 'an equal document is "no edit" too');
+    assert.equal(snapshotHtml(loaded, again.doc), x, 'an equal document is "no edit" too');
   }), params);
 });
 

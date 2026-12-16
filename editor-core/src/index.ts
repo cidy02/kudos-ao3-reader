@@ -22,11 +22,11 @@ export const FIELD_LIMITS: Record<Variant, number> = { content: 510_000, notes: 
 
 /**
  * The `snapshot` of the bridge (spec 7.2, 7.4). If `doc` is the document that was loaded (no edit), the original text
- * comes back byte for byte (R1) and the head is mapped back through the load's source map, unless it holds a literal
- * `____spacer____` (Sources.originalIsSafe). Otherwise the document is serialized, untouched blocks from their source slices (R2) and the head from the serializer.
+ * comes back byte for byte (R1) and the head is mapped back through the load's source map. Otherwise the document is
+ * serialized, untouched blocks from their source slices (R2) and the head from the serializer.
  */
 export function snapshot(loaded: LoadResult, doc: PMNode, opts: { head?: number } = {}): SerializeResult {
-  if (loaded.sources.originalIsSafe && (doc === loaded.doc || doc.eq(loaded.doc))) {
+  if (doc === loaded.doc || doc.eq(loaded.doc)) {
     return { html: loaded.sources.original, headOffset: opts.head === undefined ? null : loaded.sources.offsetForPos(opts.head) };
   }
   return serializeDoc(doc, { sources: loaded.sources, head: opts.head });

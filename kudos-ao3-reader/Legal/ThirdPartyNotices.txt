@@ -2263,7 +2263,9 @@ kudos-mail-core/Cargo.lock changes.
      crates.io package.
      Copyright (c) The Rust Project Contributors. Copyrights in the Rust
      project are retained by their contributors (the Rust project's
-     COPYRIGHT file).
+     COPYRIGHT file). memchr: Copyright (c) 2015 Andrew Gallant. The
+     holders of compiler_builtins' MIT-only code were not checked
+     separately.
 
    MOZILLA PUBLIC LICENSE 2.0 (uniffi)
    -----------------------------------
@@ -3301,7 +3303,7 @@ kudos-mail-core/Cargo.lock changes.
    in the app next to it; when editor.js is rebuilt, copy that file here
    again (every line indented by three spaces).
 
-   editor.js 0.1.0+961424c1228d bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
+   editor.js 0.1.0+ec91236ae767 bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
    editor-core's AO3 cleaning code is Kudos's own clean-room code: see editor-core/NOTICE in the Kudos repository.
 
    ==============================================================================
