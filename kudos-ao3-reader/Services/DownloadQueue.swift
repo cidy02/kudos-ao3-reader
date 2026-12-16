@@ -206,6 +206,7 @@ final class DownloadQueue {
             switch items[index].status {
             case .queued, .downloading:
                 if !item.requiresOfflineQueue { items[index].requiresOfflineQueue = false }
+                if items[index].summary == nil { items[index].summary = item.summary }
             case .done, .skipped, .failed:
                 items.remove(at: index)
                 items.append(item)
@@ -390,15 +391,30 @@ final class DownloadQueue {
                    existing.modelContext != nil {
                     // A match in Recently Deleted comes back, as the EPUB import does,
                     // rather than getting a second record beside it.
-                    if existing.isPendingDeletion { PreservedWorkService.restore(existing, in: context) }
-                    // Anonymous, like every run over many works (DESIGN.md).
-                    try await WorkReaderPreparation.restoreReadableEPUB(
-                        for: existing, in: context, signedIn: false, forReading: false,
-                        allowsWork: { [weak self] _ in
-                            guard let self, let live = self.index(of: id) else { return false }
-                            return self.allowsItem(self.items[live])
+                    let priorDeletion: (Date?, Date?)? = existing.isPendingDeletion
+                        ? (existing.deletedAt, existing.permanentDeletionScheduledAt) : nil
+                    if priorDeletion != nil { PreservedWorkService.restore(existing, in: context) }
+                    do {
+                        // Anonymous, like every run over many works (DESIGN.md).
+                        try await WorkReaderPreparation.restoreReadableEPUB(
+                            for: existing, in: context, signedIn: false, forReading: false,
+                            allowsWork: { [weak self] work in
+                                guard let self, let live = self.index(of: id) else { return false }
+                                // Moved out of a keep-offline queue meanwhile: skip it.
+                                return self.allowsItem(self.items[live])
+                                    && Self.shouldProcess(self.items[live], existing: work)
+                            }
+                        )
+                    } catch {
+                        // Back to Recently Deleted, with its own dates, if no copy came.
+                        if let priorDeletion, existing.modelContext != nil, !existing.isPendingDeletion,
+                           !WorkReaderPreparation.hasReadableCopy(for: existing) {
+                            PreservedWorkService.softDelete(
+                                existing, priorDates: (priorDeletion.0, priorDeletion.1), in: context
+                            )
                         }
-                    )
+                        throw error
+                    }
                     if let current = self.index(of: id) { items[current].status = .done }
                     continue
                 }

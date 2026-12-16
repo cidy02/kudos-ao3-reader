@@ -244,7 +244,10 @@ nonisolated enum AO3DownloadPlan {
             } catch {
                 // AO3 may list EPUB and still refuse it (EPUB downloads off since
                 // 2026-12-04 answer with a redirect to /404). One HTML GET then.
-                guard let htmlLink, Self.mayFallBackToHTML(after: error) else { throw error }
+                // The EPUB GET carries no session, so a signed-in reader's restricted
+                // work gets the sign-in page there; the HTML GET carries the session.
+                let signedInRefusal = auth != nil && (error as? AO3Error) == .authenticationRequired
+                guard let htmlLink, Self.mayFallBackToHTML(after: error) || signedInRefusal else { throw error }
                 return try await fetchHTML(htmlLink)
             }
         case let .html(link):

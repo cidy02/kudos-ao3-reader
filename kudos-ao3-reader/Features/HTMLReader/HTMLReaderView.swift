@@ -178,6 +178,23 @@ struct HTMLReaderView: View {
         UserDefaults.standard.set(clamped, forKey: AO3HTMLLibraryStore.fontScaleKey)
     }
 
+    /// The section a saved place names: its chapter number, else the first section
+    /// that isn't a chapter after that many chapters (notes, the Afterword).
+    private static func sectionIndex(
+        for place: AO3HTMLLibraryStore.Progress, in sections: [HTMLReaderDocument.Section]
+    ) -> Int? {
+        var chapters = 0
+        for (offset, section) in sections.enumerated() {
+            if section.isChapter {
+                chapters += 1
+                if chapters == place.chapterNumber { return offset }
+            } else if place.chapterNumber == nil, let before = place.chaptersBefore, chapters == before {
+                return offset
+            }
+        }
+        return nil
+    }
+
     /// The place stays on this device. It never touches `lastReadDate` or
     /// `progressModifiedAt`: sync uses those to pick whose EPUB place wins, and an
     /// HTML stamp would replace the other device's EPUB place with an empty one.
@@ -228,9 +245,14 @@ struct HTMLReaderView: View {
                 place.chapter > 0 || place.fraction > 0 ? place : nil
             }
             let firstChapter = loaded.firstIndex(where: \.isChapter) ?? 0
-            let start = saved.map(\.chapter).flatMap { loaded.indices.contains($0) ? $0 : nil } ?? firstChapter
+            // A re-download can add chapters, which moves the Afterword's index: find the
+            // place by its chapter number, or by how many chapters came before it.
+            let located = saved.flatMap { Self.sectionIndex(for: $0, in: loaded) }
+            let start = located
+                ?? saved.map(\.chapter).flatMap { loaded.indices.contains($0) ? $0 : nil }
+                ?? firstChapter
             index = start
-            fraction = saved?.chapter == start ? (saved?.fraction ?? 0) : 0
+            fraction = located != nil || saved?.chapter == start ? (saved?.fraction ?? 0) : 0
             restoreFraction = fraction
             sections = loaded
             saveProgress()

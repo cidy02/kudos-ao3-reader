@@ -190,8 +190,10 @@ extension WorkDetailView {
                             action: toggleSaved)
             savedForLaterRow(for: work)
             // No retry for an HTML copy (phone test build): the work is already offline.
-            if work.isQueuedForLater, !work.hasLocalCopy,
-               work.epubPreservationStatus == .failed || work.epubPreservationStatus == .missingFile {
+            // A queued or "preserving" work with no live run was stopped (pushback, or the
+            // app was closed), so it gets Retry too.
+            if work.isQueuedForLater, !work.hasLocalCopy, !preservingStatusIsBusy,
+               [.failed, .missingFile, .queued, .preserving].contains(work.epubPreservationStatus) {
                 Button {
                     retryPreservation(work)
                 } label: {

@@ -1191,11 +1191,12 @@ struct WorkDetailView: View { // swiftlint:disable:this type_body_length
                         + "without internet."
                 }
                 return "Want to Read, but its downloaded copy needs to be restored."
-            case .preserving:
+            case .preserving where ReadingQueueService.isPreservingNow(work):
                 return "Adding to Want to Read. A downloaded copy is being kept on your device."
             case .failed, .missingFile:
                 return "Want to Read, but its downloaded copy needs to be restored."
-            case .queued:
+            case .queued, .preserving:
+                // A stopped run (pushback, or the app was closed) leaves either status.
                 return "Want to Read. Its download is waiting to be kept on your device."
             case .notPreserved:
                 return "Want to Read."

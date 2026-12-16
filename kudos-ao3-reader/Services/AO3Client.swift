@@ -2039,6 +2039,9 @@ actor AO3Client { // swiftlint:disable:this type_body_length
             // While AO3 has EPUB downloads off this redirects to /404: a second request.
             if Self.wasRedirected(from: url, to: response.url) { countFollowedRedirect() }
             do {
+                // A restricted work sends an anonymous request to the sign-in page,
+                // which answers 200; it must never be taken for the EPUB.
+                if Self.isLoginRedirect(path: response.url?.path) { throw AO3Error.authenticationRequired }
                 try checkStatus(response) { try? Data(contentsOf: tempURL) }
             } catch {
                 // An error page (e.g. the /404 while EPUB is off) isn't kept.

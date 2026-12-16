@@ -241,13 +241,20 @@ nonisolated enum HTMLReaderDocument {
         func flush() {
             guard var block = current else { return }
             current = nil
+            // `<p>&nbsp;</p>` and `<p><br></p>` are how AO3's editor spaces scenes apart.
+            let isSpacer = block.kind == .paragraph && block.prefix.isEmpty
+                && block.runs.contains { $0.text.contains("\u{00A0}") || $0.text.contains("\u{2028}") }
             if block.kind != .preformatted, var last = block.runs.last {
                 last.text = String(
                     last.text.reversed().drop(while: { $0 == " " || $0 == "\n" || $0 == "\u{2028}" }).reversed()
                 )
                 block.runs[block.runs.count - 1] = last
             }
-            if block.isBlank, block.prefix.isEmpty { return }
+            if block.isBlank, block.prefix.isEmpty {
+                guard isSpacer, var spacer = block.runs.first else { return }
+                spacer.text = "\u{00A0}"
+                block.runs = [spacer]
+            }
             blocks.append(block)
         }
 
@@ -409,12 +416,16 @@ nonisolated enum HTMLReaderDocument {
         return style
     }
 
+    private static let htmlWhitespace: Set<Character> = [" ", "\t", "\n", "\r", "\r\n", "\u{000C}"]
+
     static func collapseWhitespace(_ text: String) -> String {
         var output = ""
         output.reserveCapacity(text.count)
         var lastWasSpace = false
         for character in text {
-            if character.isWhitespace, character != "\u{00A0}" {
+            // HTML's own whitespace only: an em space, a full-width space or a narrow
+            // no-break space is written on purpose (indents, French punctuation).
+            if htmlWhitespace.contains(character) {
                 if !lastWasSpace { output.append(" ") }
                 lastWasSpace = true
             } else {

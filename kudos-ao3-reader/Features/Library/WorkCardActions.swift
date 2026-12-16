@@ -484,6 +484,7 @@ enum WorkReaderPreparation {
             case let .epub(url): temp = url
             case .html: throw WorkUpdateError.onlyHTMLOffered
             }
+            onProgress?(1)
         } else {
             temp = try await fetchedEPUB(id, downloadEPUB: downloadEPUB, onProgress: onProgress)
         }

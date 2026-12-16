@@ -402,6 +402,24 @@ struct AO3HTMLPhoneBuildTests {
         #expect(!text.contains("href"))
     }
 
+    @Test func sceneBreakSpacersAndWrittenIndentsSurvive() throws {
+        let html = """
+        <html><body><div id="preface"><h2 class="toc-heading">Preface</h2></div>
+        <div id="chapters" class="userstuff"><h2 class="toc-heading">Low Tide</h2>
+        <div class="userstuff"><p>The boat sat still.</p><p>&nbsp;</p><p><br/></p>
+        <p>\u{3000}\u{3000}Morning came.</p></div></div>
+        <div id="afterword"></div></body></html>
+        """
+        let sections = try HTMLReaderDocument.sections(fromHTML: html)
+        let chapter = try #require(sections.first(where: \.isChapter))
+        let texts = chapter.blocks.map { $0.runs.map(\.text).joined() }
+        // Two spacer paragraphs between the scenes, and the full-width indent kept.
+        #expect(texts.count == 4)
+        #expect(texts[1] == "\u{00A0}" && texts[2] == "\u{00A0}")
+        #expect(texts.last?.hasPrefix("\u{3000}\u{3000}Morning") == true)
+        #expect(HTMLReaderDocument.collapseWhitespace("a\u{2003}\u{2003}b \n c") == "a\u{2003}\u{2003}b c")
+    }
+
     @Test func deepMarkupIsReadAsTextWithoutUnboundedRecursion() throws {
         let depth = 1_000
         let html = "<html><body><div id=\"chapters\"><h2 class=\"toc-heading\">Deep</h2><div class=\"userstuff\">"
