@@ -117,11 +117,11 @@ class HomeReadingStatsTest {
         val current = session("current", "w", weekStart, 120.0)
         val previous = session("previous", "w", weekStart.minusSeconds(600), 600.0)
 
-        val initial = HomeReadingStats.calculate(listOf(current, previous), now = now, zone = gmt, weekFields = monday)
+        val initial = HomeReadingStats.fromSessions(listOf(current, previous), now = now, zone = gmt, weekFields = monday)
         assertEquals(HomeReadingStats(durationSeconds = 120.0, finishedCount = 0, streakDays = 2), initial)
 
         val edited = current.copy(durationSeconds = 600.0, didFinish = true)
-        val refreshed = HomeReadingStats.calculate(listOf(edited), now = now, zone = gmt, weekFields = monday)
+        val refreshed = HomeReadingStats.fromSessions(listOf(edited), now = now, zone = gmt, weekFields = monday)
         assertEquals(HomeReadingStats(durationSeconds = 600.0, finishedCount = 1, streakDays = 1), refreshed)
     }
 
@@ -133,10 +133,10 @@ class HomeReadingStatsTest {
         val sundayNight = session("sun", "a", at(2026, 8, 2, 22), 60.0)
         val nextWeekStart = session("end", "b", at(2026, 8, 10, 0), 120.0)
 
-        val mondayWeek = HomeReadingStats.calculate(listOf(sundayNight, nextWeekStart), now = now, zone = gmt, weekFields = monday)
+        val mondayWeek = HomeReadingStats.fromSessions(listOf(sundayNight, nextWeekStart), now = now, zone = gmt, weekFields = monday)
         assertEquals(120.0, mondayWeek.durationSeconds, 0.0)
 
-        val sundayWeek = HomeReadingStats.calculate(listOf(sundayNight), now = now, zone = gmt, weekFields = sundayStart)
+        val sundayWeek = HomeReadingStats.fromSessions(listOf(sundayNight), now = now, zone = gmt, weekFields = sundayStart)
         assertEquals(60.0, sundayWeek.durationSeconds, 0.0)
     }
 

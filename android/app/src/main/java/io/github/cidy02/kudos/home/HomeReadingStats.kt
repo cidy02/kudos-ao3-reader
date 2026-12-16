@@ -89,7 +89,7 @@ data class HomeReadingStats(
         }
 
         /** iOS `calculate(in:)` reads stored sittings; Android reads `ReadingLogDao.observeSessions()`. */
-        fun calculate(
+        fun fromSessions(
             sessions: List<ReadingSessionEntity>,
             now: Instant = Instant.now(),
             zone: ZoneId = ZoneId.systemDefault(),
@@ -140,7 +140,7 @@ data class HomeReadingStats(
             }
             val today = combine(midnights, resumes) { _, _ -> clock().atZone(zone()).toLocalDate() }
                 .distinctUntilChanged()
-            return combine(sessions, today) { rows, _ -> calculate(rows, now = clock(), zone = zone()) }
+            return combine(sessions, today) { rows, _ -> fromSessions(rows, now = clock(), zone = zone()) }
                 .distinctUntilChanged()
         }
 
