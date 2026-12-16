@@ -75,10 +75,10 @@ private fun JsonObject.tombstoneRecordKey(): String? {
 
 // Parsed straight from the bytes: a String of the whole manifest would be one more full copy.
 @OptIn(ExperimentalSerializationApi::class)
-internal fun parseJsonObjectOrNull(bytes: ByteArray): JsonObject? {
+internal fun parseJsonObjectOrNull(bytes: ByteArray, rethrowOutOfMemory: Boolean = false): JsonObject? {
     fun parse(json: Json) = runCatching {
         json.decodeFromStream(JsonElement.serializer(), ByteArrayInputStream(bytes)) as? JsonObject
-    }.getOrNull()
+    }.onFailure { if (rethrowOutOfMemory && it is OutOfMemoryError) throw it }.getOrNull()
     return parse(Json) ?: parse(BackupJson)
 }
 
