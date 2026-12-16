@@ -17,7 +17,6 @@ import io.github.cidy02.kudos.files.WorkFileStore
 import io.github.cidy02.kudos.files.FontFileStore
 import io.github.cidy02.kudos.works.WorkConversionRecord
 import io.github.cidy02.kudos.works.WorkIdentityIndex
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
@@ -30,7 +29,6 @@ import java.text.Normalizer
 import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -385,11 +383,16 @@ class SyncRepository(
                 }
             } else {
                 root.findFile("Kudos.kudosbackup")?.let { remoteBackup ->
-                    context.contentResolver.openInputStream(remoteBackup.uri)?.use { input ->
-                        val bytes = input.readBytes()
-                        if (bytes.isNotEmpty()) {
-                            val summary = backupRepository.importV2ZipBytesReplacingStore(
-                                bytes,
+                    // Copied to the cache and read in place, never into memory (DATA-8).
+                    val staged = BackupStagingFiles.newFile(context.cacheDir, "sync-")
+                    try {
+                        val copied = context.contentResolver.openInputStream(remoteBackup.uri)?.use { input ->
+                            BackupStagingFiles.copyBounded(input, staged, null)
+                            true
+                        } ?: false
+                        if (copied && staged.length() > 0L) {
+                            val summary = backupRepository.importV2ZipFileReplacingStore(
+                                staged,
                                 admit = this::folderImportStillAllowed,
                                 folderUri = uri.toString()
                             )
@@ -398,11 +401,13 @@ class SyncRepository(
                                 throw IOException("Could not save pronunciation corrections. The sync folder was kept; try again.")
                             }
                             originalRestoreWarning(summary.failedOriginalIds.size)?.let { throw IOException(it) }
-                            extractManifestJsonFromZip(bytes)?.let { zipJson ->
+                            extractManifestJsonFromZip(staged)?.let { zipJson ->
                                 readManifestJson = zipJson
                                 hasUsableFolderManifest = true
                             }
                         }
+                    } finally {
+                        staged.delete()
                     }
                 }
                 // A folder with nothing in it is a first write, and has nothing to prune.
@@ -565,7 +570,7 @@ class SyncRepository(
                 // carried) and keep the pending import for a later sync. Never refuse: parity
                 // publishes whatever it builds.
                 var pendingHeldBack = false
-                if (manifestBytes.size.toLong() > BackupLimits.MAX_MANIFEST_BYTES && pendingImport != null) {
+                if (manifestBytes.size.toLong() > BackupLimits.manifestReadLimit() && pendingImport != null) {
                     pendingHeldBack = true
                     manifestBytes = encode(readManifestJson)
                     android.util.Log.w("SyncRepository", "Pending import data held back: the manifest would exceed the read cap")
@@ -686,23 +691,17 @@ class SyncRepository(
         if (file == null) return null
         return runCatching {
             val bytes = context.contentResolver.openInputStream(file.uri)?.use { input ->
-                input.readLimitedBytes(BackupPaths.MANIFEST, BackupLimits.MAX_MANIFEST_BYTES)
+                input.readLimitedBytes(BackupPaths.MANIFEST, BackupLimits.manifestReadLimit())
             } ?: return@runCatching null
             BackupValidator.decodeManifestWithRaw(bytes)
         }.getOrNull()
     }
 
-    private fun extractManifestJsonFromZip(zipBytes: ByteArray): JsonObject? = runCatching {
-        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                if (entry.name == BackupPaths.MANIFEST) {
-                    val bytes = zip.readLimitedBytes(BackupPaths.MANIFEST, BackupLimits.MAX_MANIFEST_BYTES)
-                    return@runCatching parseJsonObjectOrNull(bytes)
-                }
-                zip.closeEntry()
-            }
-            null
+    private fun extractManifestJsonFromZip(zipFile: java.io.File): JsonObject? = runCatching {
+        BackupZipArchive.open(zipFile).use { zip ->
+            val entry = zip.entry(BackupPaths.MANIFEST) ?: return@use null
+            if (entry.uncompressedSize > BackupLimits.manifestReadLimit()) return@use null
+            parseJsonObjectOrNull(zip.readBytes(entry, BackupLimits.manifestReadLimit()))
         }
     }.getOrNull()
 
@@ -715,7 +714,7 @@ class SyncRepository(
         val file = syncDir.findFile(BackupPaths.MANIFEST) ?: return null
         return try {
             (context.contentResolver.openInputStream(file.uri) ?: throw IOException()).use {
-                it.readLimitedBytes(BackupPaths.MANIFEST, BackupLimits.MAX_MANIFEST_BYTES)
+                it.readLimitedBytes(BackupPaths.MANIFEST, BackupLimits.manifestReadLimit())
             }
         } catch (error: Exception) {
             throw IOException("The sync folder's manifest could not be read. Its files were kept.")
@@ -815,7 +814,7 @@ class SyncRepository(
                 // named like an EPUB ended the app.
                 val bytes = runCatching {
                     context.contentResolver.openInputStream(file.uri)?.use {
-                        it.readLimitedBytes(file.name.orEmpty(), BackupLimits.MAX_ENTRY_BYTES)
+                        it.readLimitedBytes(file.name.orEmpty(), BackupLimits.inMemoryEntryLimit())
                     }
                 }.getOrNull()
                 if (bytes == null) {
@@ -877,11 +876,11 @@ class SyncRepository(
     }
 
     private fun readOriginalDocument(listing: OriginalListing, name: String): ByteArray =
-        withOriginalInput(listing, name) { it.readLimitedBytes(name, BackupLimits.MAX_ENTRY_BYTES) }
+        withOriginalInput(listing, name) { it.readLimitedBytes(name, BackupLimits.inMemoryEntryLimit()) }
 
     private fun <T> withOriginalInput(listing: OriginalListing, name: String, read: (InputStream) -> T): T {
         val file = listing.files[name] ?: throw IOException("Waiting for $name")
-        if (!file.isFile || file.length() > BackupLimits.MAX_ENTRY_BYTES) throw IOException("Cannot read $name")
+        if (!file.isFile || file.length() > BackupLimits.inMemoryEntryLimit()) throw IOException("Cannot read $name")
         return try {
             context.contentResolver.openInputStream(file.uri)?.use(read) ?: throw IOException("Cannot read $name")
         } catch (error: BackupError.EntryTooLarge) {
@@ -1022,14 +1021,14 @@ class SyncRepository(
         directory: DocumentFile, listing: OriginalListing, id: String, source: Path
     ) {
         val sourceSize = Files.size(source)
-        if (sourceSize !in 1..BackupLimits.MAX_ENTRY_BYTES) throw IOException("Cannot read ${source.fileName}")
+        if (sourceSize !in 1..BackupLimits.inMemoryEntryLimit()) throw IOException("Cannot read ${source.fileName}")
         val extension = source.fileName.toString().substringAfterLast('.', "")
         val name = BackupPaths.iosOriginalFileName(id, extension)
         val recordName = BackupPaths.iosConversionRecordFileName(id)
         val recordPath = workFileStore.conversionRecordPath(id)
         val recordBytes = try {
             if (Files.notExists(recordPath)) null else {
-                if (!Files.isRegularFile(recordPath) || Files.size(recordPath) > BackupLimits.MAX_ENTRY_BYTES) {
+                if (!Files.isRegularFile(recordPath) || Files.size(recordPath) > BackupLimits.inMemoryEntryLimit()) {
                     throw IOException("Cannot read $recordName")
                 }
                 Files.readAllBytes(recordPath)
@@ -1125,7 +1124,7 @@ class SyncRepository(
                     Files.createTempFile(context.cacheDir.toPath(), ".original-sync-", ".tmp").also { temp ->
                         stagedCopy = temp
                         withOriginalInput(listing, name) { input ->
-                            Files.newOutputStream(temp).use { input.copyLimitedTo(it, name, BackupLimits.MAX_ENTRY_BYTES) }
+                            Files.newOutputStream(temp).use { input.copyLimitedTo(it, name, BackupLimits.inMemoryEntryLimit()) }
                         }
                     }
                 } else null

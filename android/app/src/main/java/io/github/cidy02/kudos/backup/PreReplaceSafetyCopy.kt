@@ -45,11 +45,31 @@ internal object SafetyCopies {
     }
 
     fun write(directory: File, bytes: ByteArray, at: Instant): String {
+        val staged = newStagedFile(directory)
+        try {
+            Files.write(staged.toPath(), bytes)
+            return publish(directory, staged, at)
+        } finally {
+            Files.deleteIfExists(staged.toPath())
+        }
+    }
+
+    /**
+     * A private file in [directory] for an export to stream into (DATA-8: the undo copy is never held in
+     * memory). Dot prefix: a leftover staged file is not a backup the provider lists. Hand it to
+     * [publish]; the caller deletes it whatever happens.
+     */
+    fun newStagedFile(directory: File): File {
         directory.mkdirs()
+        return Files.createTempFile(directory.toPath().normalize(), ".kudos-safety-", ".tmp").toFile()
+    }
+
+    /** Moves [staged] to the first free undo-copy name and returns that name. */
+    fun publish(directory: File, staged: File, at: Instant): String {
         var last: Exception? = null
         for (attempt in 0 until PreReplaceBackupNaming.attemptLimit) {
             try {
-                return place(directory, bytes, PreReplaceBackupNaming.fileName(at, attempt))
+                return place(directory, staged.toPath(), PreReplaceBackupNaming.fileName(at, attempt))
             } catch (error: Exception) {
                 last = error
             }
@@ -57,31 +77,24 @@ internal object SafetyCopies {
         throw last ?: IOException("Could not save an undo copy.")
     }
 
-    private fun place(directory: File, bytes: ByteArray, name: String): String {
+    private fun place(directory: File, staged: java.nio.file.Path, name: String): String {
         val root = directory.toPath().normalize()
         val dest = root.resolve(name).normalize()
         require(dest.parent == root) { "Unsafe undo-copy name." }
         if (Files.exists(dest)) throw FileAlreadyExistsException(dest.toString())
-        // Dot prefix: a leftover staged file is not a backup the provider lists.
-        val staged = Files.createTempFile(root, ".kudos-safety-", ".tmp")
         try {
-            Files.write(staged, bytes)
-            try {
-                Files.move(staged, dest, StandardCopyOption.ATOMIC_MOVE)
-            } catch (error: FileAlreadyExistsException) {
+            Files.move(staged, dest, StandardCopyOption.ATOMIC_MOVE)
+        } catch (error: FileAlreadyExistsException) {
+            throw error
+        } catch (error: IOException) {
+            // ATOMIC_MOVE can replace on some systems. Never do that: this file
+            // is the only undo a Replace has. A plain move refuses an existing dest.
+            if (error is AtomicMoveNotSupportedException || !Files.exists(dest)) {
+                Files.move(staged, dest)
+            } else {
                 throw error
-            } catch (error: IOException) {
-                // ATOMIC_MOVE can replace on some systems. Never do that: this file
-                // is the only undo a Replace has. A plain move refuses an existing dest.
-                if (error is AtomicMoveNotSupportedException || !Files.exists(dest)) {
-                    Files.move(staged, dest)
-                } else {
-                    throw error
-                }
             }
-            return dest.fileName.toString()
-        } finally {
-            Files.deleteIfExists(staged)
         }
+        return dest.fileName.toString()
     }
 }

@@ -86,17 +86,40 @@ class BackupRepository(
     // (SyncRepository.runSync -> this) writing the same local state.
     suspend fun exportV2ZipBytes(): ByteArray = exportV2Zip().bytes
 
-    suspend fun exportV2Zip(): BackupExportResult = persistenceGate.withLock {
+    /** The archive in memory: tests and small libraries. The app streams to a file ([exportV2ZipToFile]). */
+    suspend fun exportV2Zip(): BackupExportResult {
+        val output = java.io.ByteArrayOutputStream()
+        val result = exportV2ZipTo(output)
+        val bytes = output.toByteArray()
+        return result.copy(bytes = bytes, archiveSize = bytes.size.toLong())
+    }
+
+    /**
+     * iOS `exportBackup()` / `writeArchive`: the archive is streamed to [destination] (a file in the app's
+     * cache) and the system's file picker copies it from there, so no EPUB or original is ever held in
+     * memory. A failure removes the partial file.
+     */
+    suspend fun exportV2ZipToFile(destination: File): BackupExportResult {
+        try {
+            val result = java.io.BufferedOutputStream(java.io.FileOutputStream(destination)).use { exportV2ZipTo(it) }
+            return result.copy(archiveSize = destination.length())
+        } catch (error: Throwable) {
+            destination.delete()
+            throw error
+        }
+    }
+
+    private suspend fun exportV2ZipTo(output: java.io.OutputStream): BackupExportResult = persistenceGate.withLock {
         withContext(Dispatchers.IO) {
             val snapshot = captureLibrarySnapshot()
-            val epubFiles = linkedMapOf<String, ByteArray>()
+            val titles = snapshot.works.associate { BackupPaths.normalizeIdForComparison(it.id) to it.title.ifBlank { it.id } }
+            val epubFiles = linkedMapOf<String, BackupExportAsset>()
             val omittedBooks = mutableListOf<String>()
             snapshot.works.forEach { work ->
                 if (!work.hasEpub) return@forEach
-                val path = workFileStore.workEpubPath(work.id)
-                val bytes = if (Files.isRegularFile(path)) Files.readAllBytes(path) else null
-                if (bytes != null && bytes.isNotEmpty()) {
-                    epubFiles[BackupPaths.normalizeIdForComparison(work.id)] = bytes
+                val asset = BackupExportAsset.of(workFileStore.workEpubPath(work.id))
+                if (asset != null) {
+                    epubFiles[BackupPaths.normalizeIdForComparison(work.id)] = asset
                 } else {
                     omittedBooks += work.title.ifBlank { work.id }
                 }
@@ -111,23 +134,41 @@ class BackupRepository(
                     omittedFonts += font.name.ifBlank { font.fileName }
                 }
             }
-            val originalFiles = linkedMapOf<String, ByteArray>()
+            val originalFiles = linkedMapOf<String, BackupExportAsset>()
             val omittedOriginals = mutableListOf<String>()
             snapshot.works.forEach { work ->
                 try {
-                    originalFiles += originalFilesOf(work.id)
+                    originalFiles += originalSourcesOf(work.id)
                 } catch (error: IOException) {
                     omittedOriginals += work.title.ifBlank { work.id }
                 }
             }
-            val pack = KudosBackupPackage(
+            val skipped = BackupExporter.writeV2(
                 manifest = snapshot.toV2Manifest(exportedAt = clock(), appVersion = appVersion),
-                epubFilesByWorkId = epubFiles,
-                fontFilesByFileName = fontFiles,
-                originalFilesByName = originalFiles
+                epubs = epubFiles,
+                fonts = fontFiles,
+                originals = originalFiles,
+                output = output,
+                baseManifestJson = lastImportedManifestStore.load()
             )
+            // A file that went away after it was planned (iOS `skippedEntries`).
+            skipped.forEach { path ->
+                val name = path.substringAfter('/')
+                when {
+                    path.startsWith("${BackupPaths.WORKS_DIRECTORY}/") ->
+                        omittedBooks += titles[BackupPaths.normalizeIdForComparison(name.removeSuffix(".epub"))]
+                            ?: name
+                    path.startsWith("${BackupPaths.ORIGINALS_DIRECTORY}/") -> {
+                        val original = BackupPaths.parseOriginalFileName(name)
+                        // A skipped record follows its skipped document: one title, once.
+                        if (original != null && !original.second) {
+                            omittedOriginals += titles[BackupPaths.normalizeIdForComparison(original.first)] ?: name
+                        }
+                    }
+                }
+            }
             BackupExportResult(
-                BackupExporter.exportV2(pack, baseManifestJson = lastImportedManifestStore.load()),
+                ByteArray(0),
                 omittedBooks,
                 omittedFonts,
                 pronunciationsUnreadable = snapshot.pronunciationsUnreadable,
@@ -146,22 +187,61 @@ class BackupRepository(
         bytes: ByteArray,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
         admit: suspend () -> Boolean = { true }
-    ): BackupRestoreSummary = importV2ZipBytesInternal(bytes, mode, admit, replacePassthroughStore = false)
+    ): BackupRestoreSummary = importV2ZipInternal(
+        { BackupImporter.importV2Zip(bytes, cacheDirectory) }, mode, admit, replacePassthroughStore = false
+    )
+
+    /**
+     * Import a `.kudosbackup` file in place (a cached copy of what the picker returned). Only its
+     * manifest and fonts are read up front; each EPUB and original is read when it is checked and
+     * when it is installed (iOS `KudosBackupContents.read(from:)`).
+     */
+    suspend fun importV2ZipFile(
+        file: File,
+        mode: BackupImportMode = BackupImportMode.RECONCILE,
+        admit: suspend () -> Boolean = { true }
+    ): BackupRestoreSummary = importV2ZipFileInternal(file, mode, admit, replacePassthroughStore = false)
 
     internal suspend fun importV2ZipBytesReplacingStore(
         bytes: ByteArray,
         admit: suspend () -> Boolean = { true },
         folderUri: String? = null
-    ): BackupRestoreSummary = importV2ZipBytesInternal(
-        bytes = bytes,
+    ): BackupRestoreSummary = importV2ZipInternal(
+        open = { BackupImporter.importV2Zip(bytes, cacheDirectory) },
         mode = BackupImportMode.RECONCILE,
         admit = admit,
         replacePassthroughStore = true,
         folderUri = folderUri
     )
 
-    private suspend fun importV2ZipBytesInternal(
-        bytes: ByteArray,
+    internal suspend fun importV2ZipFileReplacingStore(
+        file: File,
+        admit: suspend () -> Boolean = { true },
+        folderUri: String? = null
+    ): BackupRestoreSummary = importV2ZipFileInternal(
+        file, BackupImportMode.RECONCILE, admit, replacePassthroughStore = true, folderUri = folderUri
+    )
+
+    private suspend fun importV2ZipFileInternal(
+        file: File,
+        mode: BackupImportMode,
+        admit: suspend () -> Boolean,
+        replacePassthroughStore: Boolean,
+        folderUri: String? = null
+    ): BackupRestoreSummary {
+        var opened: BackupImporter.OpenedBackup? = null
+        try {
+            return importV2ZipInternal(
+                { BackupImporter.openV2Zip(file, cacheDirectory).also { opened = it }.pack },
+                mode, admit, replacePassthroughStore, folderUri
+            )
+        } finally {
+            opened?.close()
+        }
+    }
+
+    private suspend fun importV2ZipInternal(
+        open: () -> KudosBackupPackage,
         mode: BackupImportMode,
         admit: suspend () -> Boolean,
         replacePassthroughStore: Boolean,
@@ -169,7 +249,7 @@ class BackupRepository(
     ): BackupRestoreSummary = persistenceGate.withLock {
         if (!admit()) throw ImportDeclined()
         withContext(Dispatchers.IO) {
-            val pack = BackupImporter.importV2Zip(bytes, cacheDirectory)
+            val pack = open()
             prepareForImport(mode)
             val current = captureLibrarySnapshot(pack.fontFilesByFileName.keys, pack.fontFilesByFileName)
             val merge = mergePackage(current, pack, mode)
@@ -317,8 +397,11 @@ class BackupRepository(
         pendingImportManifestStore.dropAside()
     }
 
-    /** The original and its record under the names iOS uses, or an omission to report. */
-    internal suspend fun originalFilesOf(workId: String): Map<String, ByteArray> = withContext(Dispatchers.IO) {
+    /**
+     * The original and its record under the names iOS uses, as files to stream, or an omission to report.
+     * An original past the per-entry limit is an omission, as it always was here (iOS refuses the export).
+     */
+    internal suspend fun originalSourcesOf(workId: String): Map<String, BackupExportAsset> = withContext(Dispatchers.IO) {
         val file = workFileStore.originalFile(workId)
         val record = workFileStore.conversionRecordPath(workId)
         if (file == null) {
@@ -327,21 +410,22 @@ class BackupRepository(
         }
         val extension = file.fileName.toString().substringAfterLast('.', "")
         val name = BackupPaths.iosOriginalFileName(workId, extension)
-        val bytes = readOriginalAsset(file)
-        if (bytes.isEmpty()) throw IOException("Original is empty for $workId")
+        val source = BackupExportAsset.of(file) ?: throw IOException("Original is empty for $workId")
+        if (source.size > BackupLimits.MAX_ENTRY_BYTES) throw IOException("Cannot read ${file.fileName}")
         buildMap {
-            put(name, bytes)
+            put(name, source)
             // The source is useful even if its record cannot be read.
-            try {
-                if (Files.exists(record)) put(BackupPaths.iosConversionRecordFileName(workId), readOriginalAsset(record))
-            } catch (error: IOException) {
-                android.util.Log.w("BackupRepository", "An original's conversion record could not be read", error)
+            val recordSource = BackupExportAsset.of(record)
+            if (recordSource != null && recordSource.size <= BackupLimits.MAX_ENTRY_BYTES) {
+                put(BackupPaths.iosConversionRecordFileName(workId), recordSource)
+            } else if (Files.exists(record)) {
+                android.util.Log.w("BackupRepository", "An original's conversion record could not be read")
             }
         }
     }
 
     private fun readOriginalAsset(path: java.nio.file.Path): ByteArray {
-        if (!Files.isRegularFile(path) || Files.size(path) > BackupLimits.MAX_ENTRY_BYTES) {
+        if (!Files.isRegularFile(path) || Files.size(path) > BackupLimits.inMemoryEntryLimit()) {
             throw IOException("Cannot read ${path.fileName}")
         }
         return Files.readAllBytes(path)
@@ -661,7 +745,8 @@ class BackupRepository(
             it.isDeleted && capturedWorks[it.id]?.isDeleted == false
         }.mapTo(mutableSetOf()) { it.id }
 
-        applied.epubFilesToWriteByWorkId.forEach { (workId, bytes) ->
+        // Keys first: an archive entry is read only when it is about to be written (DATA-8).
+        applied.epubFilesToWriteByWorkId.keys.forEach { workId ->
             // Each file rechecks inside a transaction (Replace joins the outer one).
             // Ordinary file writers do not hold it; see 5h-result.md for that window.
             database.withTransaction {
@@ -701,6 +786,8 @@ class BackupRepository(
                 )
                 val write = if (allowed) {
                     fileUndo?.beforeWrite(workFileStore.workEpubPath(workId))
+                    val bytes = applied.epubFilesToWriteByWorkId[workId]
+                        ?: throw IOException("A book in this backup could not be read")
                     workFileStore.writeWorkEpub(workId, bytes)
                 } else null
                 if (!allowed) {

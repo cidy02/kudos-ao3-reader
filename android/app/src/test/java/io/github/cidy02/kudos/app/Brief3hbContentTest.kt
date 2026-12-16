@@ -256,7 +256,7 @@ class Brief3hbContentTest {
         }
     }
     @Test fun backupSummaryAndActionsUseElevatedGroundInLightAndSepia() {
-        val pending = PendingBackupImport(byteArrayOf(), BackupImportPreview(2, 3, 2, 1, 1),
+        val pending = PendingBackupImport(null, BackupImportPreview(2, 3, 2, 1, 1),
             KudosBackupManifest(8, "2026-10-23T00:00:00Z"), false)
         show { ImportBackupChoices(pending, false, false, false, true, {}, {}, {}, {}, {}, {}) }
         for (theme in listOf(KudosThemeMode.Light, KudosThemeMode.Sepia)) {

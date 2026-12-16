@@ -2,102 +2,120 @@ package io.github.cidy02.kudos.backup
 
 import android.graphics.Typeface
 import io.github.cidy02.kudos.files.CacheStaging
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
-import java.util.zip.ZipInputStream
 
 object BackupImporter {
     fun decodeManifest(bytes: ByteArray): KudosBackupManifest {
         return BackupValidator.decodeManifest(bytes)
     }
 
-    fun importV2Zip(bytes: ByteArray, cacheDirectory: File? = null): KudosBackupPackage {
-        if (bytes.size.toLong() > BackupLimits.MAX_ARCHIVE_BYTES) {
-            throw BackupError.ArchiveTooLarge()
-        }
-        // Before any entry is read and before font bytes are staged.
-        ZipCentralDirectory.requireReadable(bytes)
+    /**
+     * A backup whose EPUBs and originals are still in its archive: they are read when asked for, one at a
+     * time (iOS `KudosBackupContents.read(from:)`, `BackupLazyReadTests`). Close it once the restore is
+     * done with [pack].
+     */
+    class OpenedBackup internal constructor(
+        val pack: KudosBackupPackage,
+        private val archive: BackupZipArchive
+    ) : Closeable {
+        override fun close() = archive.close()
+    }
 
+    /** Opens a `.kudosbackup` file in place. Only the manifest and fonts are read now. */
+    fun openV2Zip(file: File, cacheDirectory: File? = null): OpenedBackup {
+        val archive = BackupZipArchive.open(file)
+        return try {
+            OpenedBackup(readPackage(archive, cacheDirectory), archive)
+        } catch (error: Throwable) {
+            runCatching { archive.close() }
+            throw error
+        }
+    }
+
+    /** The same reader over bytes a caller already holds; nothing is staged to disk for it. */
+    fun importV2Zip(bytes: ByteArray, cacheDirectory: File? = null): KudosBackupPackage =
+        readPackage(BackupZipArchive.open(bytes), cacheDirectory)
+
+    /**
+     * The central directory has already refused anything over the `.backup` limits (iOS `MiniZip`). Here
+     * each entry is sorted by kind: the manifest and fonts are read and checked now, EPUBs and originals
+     * become loaders. An EPUB or original over this device's in-memory budget, or one whose bytes fail
+     * their record (iOS checks the CRC and then treats the work as metadata-only), is reported missing
+     * rather than failing the whole restore.
+     */
+    private fun readPackage(archive: BackupZipArchive, cacheDirectory: File?): KudosBackupPackage {
         var manifestBytes: ByteArray? = null
-        val epubFiles = mutableMapOf<String, ByteArray>()
+        val epubLoaders = linkedMapOf<String, () -> ByteArray?>()
         val fontFiles = mutableMapOf<String, ByteArray>()
-        val originalFiles = mutableMapOf<String, ByteArray>()
+        val originalLoaders = linkedMapOf<String, () -> ByteArray?>()
         val unreadableOriginalIds = mutableSetOf<String>()
         val unreadableDocumentIds = mutableSetOf<String>()
         var totalFontBytes = 0L
-        val seenEntries = mutableSetOf<String>()
         val seenFontFileNames = mutableSetOf<String>()
+        val entryBudget = BackupLimits.inMemoryEntryLimit()
+
+        fun lenient(entry: BackupZipEntry): () -> ByteArray? = {
+            try {
+                archive.readBytes(entry, entryBudget)
+            } catch (_: BackupError) {
+                null
+            } catch (_: IOException) {
+                null
+            }
+        }
 
         try {
-            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val path = entry.name
-                    BackupPaths.requireSafeZipEntryName(path)
+            for (entry in archive.entries) {
+                val path = entry.name
+                if (entry.isDirectory) continue
 
-                    if (entry.isDirectory) {
-                        zip.closeEntry()
-                        continue
-                    }
-                    if (!seenEntries.add(path)) throw BackupError.DuplicateEntry(path)
-
-                    if (path.startsWith("${BackupPaths.ORIGINALS_DIRECTORY}/")) {
-                        // The original of a converted import, and the record of its
-                        // conversion (iOS `KudosBackupExport`). One that is not named as iOS
-                        // names them, or is over this device's per-entry limit, is left
-                        // out: it must not fail the restore of everything else.
-                        val name = path.removePrefix("${BackupPaths.ORIGINALS_DIRECTORY}/")
-                        val original = BackupPaths.parseOriginalFileName(name)
-                        if (original != null) {
-                            try {
-                                originalFiles[name] = zip.readEntryBytes(path)
-                            } catch (_: BackupError.EntryTooLarge) {
-                                unreadableOriginalIds += original.first
-                                if (!original.second) unreadableDocumentIds += original.first
-                            }
-                        }
-                        zip.closeEntry()
-                        continue
-                    }
-
-                    val fontFileName = if (path.startsWith("${BackupPaths.FONTS_DIRECTORY}/")) {
-                        validateFontEntry(path).also { fileName ->
-                            if (!seenFontFileNames.add(BackupPaths.fontFileNameKey(fileName))) {
-                                throw BackupError.DuplicateEntry(path)
-                            }
-                        }
+                if (path.startsWith("${BackupPaths.ORIGINALS_DIRECTORY}/")) {
+                    // The original of a converted import, and the record of its conversion (iOS
+                    // `KudosBackupExport`). One that is not named as iOS names them is ignored; one
+                    // over this device's budget is left out: neither fails the restore of the rest.
+                    val name = path.removePrefix("${BackupPaths.ORIGINALS_DIRECTORY}/")
+                    val original = BackupPaths.parseOriginalFileName(name) ?: continue
+                    if (entry.uncompressedSize > entryBudget) {
+                        unreadableOriginalIds += original.first
+                        if (!original.second) unreadableDocumentIds += original.first
                     } else {
-                        null
+                        val load = lenient(entry)
+                        originalLoaders[name] = {
+                            load() ?: throw IOException("An imported original in this backup could not be read")
+                        }
                     }
+                    continue
+                }
 
-                    val payloadLimit = if (fontFileName != null) {
-                        BackupLimits.MAX_FONT_ENTRY_BYTES
-                    } else {
-                        BackupLimits.MAX_ENTRY_BYTES
-                    }
-                    val payload = zip.readEntryBytes(path, payloadLimit)
-                    when {
-                        path == BackupPaths.MANIFEST -> manifestBytes = payload
-                        path.startsWith("${BackupPaths.WORKS_DIRECTORY}/") -> {
-                            val workId = validateWorkEntry(path)
-                            epubFiles[workId] = payload
+                when {
+                    path == BackupPaths.MANIFEST -> {
+                        if (entry.uncompressedSize > BackupLimits.manifestReadLimit()) {
+                            throw BackupError.EntryTooLarge(path)
                         }
-                        path.startsWith("${BackupPaths.FONTS_DIRECTORY}/") -> {
-                            val fileName = requireNotNull(fontFileName)
-                            totalFontBytes += payload.size.toLong()
-                            if (totalFontBytes > BackupLimits.MAX_TOTAL_FONT_BYTES) {
-                                throw BackupError.InvalidPackage("Total font size exceeds limit")
-                            }
-                            fontFiles[fileName] = payload
-                        }
-                        else -> Unit
+                        manifestBytes = archive.readBytes(entry, BackupLimits.MAX_MANIFEST_BYTES)
                     }
-                    zip.closeEntry()
+                    path.startsWith("${BackupPaths.FONTS_DIRECTORY}/") -> {
+                        val fileName = validateFontEntry(path)
+                        if (!seenFontFileNames.add(BackupPaths.fontFileNameKey(fileName))) {
+                            throw BackupError.DuplicateEntry(path)
+                        }
+                        val payload = archive.readBytes(entry, BackupLimits.MAX_FONT_ENTRY_BYTES)
+                        totalFontBytes += payload.size.toLong()
+                        if (totalFontBytes > BackupLimits.MAX_TOTAL_FONT_BYTES) {
+                            throw BackupError.InvalidPackage("Total font size exceeds limit")
+                        }
+                        fontFiles[fileName] = payload
+                    }
+                    path.startsWith("${BackupPaths.WORKS_DIRECTORY}/") -> {
+                        val workId = validateWorkEntry(path)
+                        if (entry.uncompressedSize <= entryBudget) epubLoaders[workId] = lenient(entry)
+                    }
+                    else -> Unit
                 }
             }
         } catch (error: IOException) {
@@ -115,11 +133,11 @@ object BackupImporter {
 
         return KudosBackupPackage(
             manifest = manifest,
-            epubFilesByWorkId = epubFiles,
+            epubFilesByWorkId = LazyByteMap(epubLoaders),
             fontFilesByFileName = fontFiles,
-            originalFilesByName = originalFiles.filterKeys {
+            originalFilesByName = LazyByteMap(originalLoaders.filterKeys {
                 BackupPaths.parseOriginalFileName(it)?.first !in unreadableDocumentIds
-            },
+            }),
             rawManifestJson = rawManifestJson,
             unreadableOriginalIds = unreadableOriginalIds.intersect(
                 manifest.works.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
@@ -202,23 +220,6 @@ object BackupImporter {
             throw BackupError.InvalidPackage("Unsupported font extension")
         }
         return parts[1]
-    }
-
-    private fun ZipInputStream.readEntryBytes(
-        path: String,
-        maxBytes: Long = BackupLimits.MAX_ENTRY_BYTES
-    ): ByteArray {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        var total = 0L
-        while (true) {
-            val count = read(buffer)
-            if (count < 0) break
-            total += count
-            if (total > maxBytes) throw BackupError.EntryTooLarge(path)
-            output.write(buffer, 0, count)
-        }
-        return output.toByteArray()
     }
 
     private fun resolveInsideRoot(root: Path, relativePath: String): Path {

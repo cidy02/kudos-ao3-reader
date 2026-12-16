@@ -126,6 +126,10 @@ object BackupPaths {
         if (normalized.startsWith("/") || normalized.contains("\\") || normalized.contains('\u0000')) {
             return false
         }
+        // iOS `validatedRelativePath`: a colon in the first three characters is a drive or scheme
+        // prefix (`C:/`, `c:x`), never a Kudos entry.
+        val colon = path.indexOf(':')
+        if (colon in 0..2) return false
 
         val segments = normalized.split("/")
         return segments.all { segment ->

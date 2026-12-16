@@ -33,7 +33,7 @@ object BackupValidator {
      * whole file.
      */
     fun decodeManifestWithRaw(bytes: ByteArray): Pair<KudosBackupManifest, JsonObject?> {
-        if (bytes.size > BackupLimits.MAX_MANIFEST_BYTES) {
+        if (bytes.size > BackupLimits.manifestReadLimit()) {
             throw BackupError.EntryTooLarge(BackupPaths.MANIFEST)
         }
 

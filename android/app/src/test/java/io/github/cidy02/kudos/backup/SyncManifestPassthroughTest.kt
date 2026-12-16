@@ -83,6 +83,9 @@ class SyncManifestPassthroughTest {
 
     @Before
     fun setUp() {
+        // The cap tests below build manifests at the cap; the device budget is a share of the
+        // heap, so pin it to the 8 MiB these cases were written for (DATA-8).
+        BackupLimits.manifestReadLimitOverride = BackupLimits.LEGACY_MANIFEST_BYTES
         context = ApplicationProvider.getApplicationContext()
         database = Room.inMemoryDatabaseBuilder(context, KudosDatabase::class.java)
             .allowMainThreadQueries()
@@ -135,6 +138,7 @@ class SyncManifestPassthroughTest {
 
     @After
     fun tearDown() {
+        BackupLimits.manifestReadLimitOverride = null
         database.close()
         settingsScope.cancel()
         safRoot.deleteRecursively()
@@ -2345,7 +2349,7 @@ class SyncManifestPassthroughTest {
     @Test
     fun pendingOpaqueDataOverTheCapIsHeldBackAndTheRestPublishes() = runTest {
         val big = { n: Int -> JsonPrimitive("x".repeat(n)) }
-        val half = (BackupLimits.MAX_MANIFEST_BYTES / 2).toInt()
+        val half = (BackupLimits.manifestReadLimit() / 2).toInt()
         writeChild(
             ensureKudosLibrary(), BackupPaths.MANIFEST, "application/json",
             BackupJson.encodeToString(JsonObject.serializer(), JsonObject(iosT541ManifestJson() + mapOf("liveOpaque" to big(half)))).toByteArray()
@@ -2360,7 +2364,7 @@ class SyncManifestPassthroughTest {
         backupRepository.importV2ZipBytes(zipManifest(pending), mode = BackupImportMode.MERGE)
         assertTrue(syncRepository.runSync() is SyncResult.Success)
         val published = readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!)
-        assertTrue(published.size <= BackupLimits.MAX_MANIFEST_BYTES)
+        assertTrue(published.size <= BackupLimits.manifestReadLimit())
         val json = Json.parseToJsonElement(published.toString(Charsets.UTF_8)).jsonObject
         assertNotNull(json["liveOpaque"])
         assertNull(json["importOpaque"])
@@ -2369,7 +2373,7 @@ class SyncManifestPassthroughTest {
 
     @Test
     fun aManifestOverTheCapEvenWithoutPendingDataIsStillPublished() = runTest {
-        val cap = BackupLimits.MAX_MANIFEST_BYTES.toInt()
+        val cap = BackupLimits.manifestReadLimit().toInt()
         writeChild(
             ensureKudosLibrary(), BackupPaths.MANIFEST, "application/json",
             BackupJson.encodeToString(
@@ -2394,13 +2398,13 @@ class SyncManifestPassthroughTest {
         clockInstant = FIXED_CLOCK.plusSeconds(600)
         assertTrue("parity publishes whatever it builds", syncRepository.runSync() is SyncResult.Success)
         val published = readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!)
-        assertTrue(published.size > BackupLimits.MAX_MANIFEST_BYTES)
+        assertTrue(published.size > BackupLimits.manifestReadLimit())
         assertNotNull(Json.parseToJsonElement(published.toString(Charsets.UTF_8)).jsonObject["liveOpaque"])
     }
 
     @Test
     fun aManifestJustUnderTheLimitRoundTripsImportExportAndSync() = runTest {
-        val limit = BackupLimits.MAX_MANIFEST_BYTES.toInt()
+        val limit = BackupLimits.manifestReadLimit().toInt()
         val base = iosT541ManifestJson()
         fun withPad(n: Int) = JsonObject(base + mapOf("liveOpaque" to JsonPrimitive("x".repeat(n))))
         val baseSize = BackupJson.encodeToString(JsonObject.serializer(), withPad(0)).toByteArray().size
