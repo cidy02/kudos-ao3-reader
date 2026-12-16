@@ -231,6 +231,10 @@ class CrossPlatformRestoreTest {
         return manifest.copy(
             exportedAt = "",
             exportedBy = null,
+            // DATA-3: Android, like iOS today, always writes both Insights event lists; the golden
+            // fixture predates them. Empty and absent hold the same (no) observations.
+            chapterUpdateEvents = manifest.chapterUpdateEvents?.takeIf { it.isNotEmpty() },
+            ownAO3ActionEvents = manifest.ownAO3ActionEvents?.takeIf { it.isNotEmpty() },
             works = manifest.works.map {
                 it.copy(
                     id = canonicalId(it.id),
