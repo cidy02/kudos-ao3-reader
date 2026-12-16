@@ -3,6 +3,8 @@ package io.github.cidy02.kudos.backup
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.SyncTombstoneRecordType
+import io.github.cidy02.kudos.core.model.TagAliasKind
+import io.github.cidy02.kudos.core.model.TagAliasRules
 import io.github.cidy02.kudos.reader.speech.PronunciationCorrections
 import io.github.cidy02.kudos.works.WorkIdentityIndex
 import java.io.ByteArrayInputStream
@@ -56,6 +58,11 @@ private val recordListDescriptors: Map<String, SerialDescriptor> by lazy {
         "readingSessions" to BackupReadingSession.serializer().descriptor,
         "readingFavorites" to BackupReadingFavorite.serializer().descriptor,
         "fandomReadWatermarks" to BackupFandomReadWatermark.serializer().descriptor,
+        // DATA-3: typed now, so their keys this build does not know still ride along per record.
+        "followedTags" to BackupFollowedTag.serializer().descriptor,
+        "tagAliases" to BackupTagAlias.serializer().descriptor,
+        "chapterUpdateEvents" to BackupChapterUpdateEvent.serializer().descriptor,
+        "ownAO3ActionEvents" to BackupOwnAO3ActionEvent.serializer().descriptor,
         // Both apps sign fixed typed fields, not the JSON object. Extra keys do not
         // change TombstoneSigning.payloadBytes / iOS TombstoneSigning.payload(for:).
         "tombstones" to BackupTombstone.serializer().descriptor,
@@ -143,6 +150,13 @@ private class RecordMatcher(
     } else {
         emptyMap()
     }
+    // DATA-3 natural keys, iOS's second match after the id (followed tags, aliases) or the only
+    // identity there is (insights events carry no id: it is derived from these members).
+    private val byNaturalKey: Map<String?, JsonObject> = when (listName) {
+        "followedTags", "tagAliases", "chapterUpdateEvents", "ownAO3ActionEvents" ->
+            candidates.reversed().associateBy { it.naturalKey(listName) }
+        else -> emptyMap()
+    }
 
     fun match(record: JsonObject): JsonObject? = when (listName) {
         "works" -> workIndex?.existingWork(
@@ -165,8 +179,35 @@ private class RecordMatcher(
         } else {
             record.normalizedId()?.let { byId[it] }
         }
+        "followedTags", "tagAliases" -> record.normalizedId()?.let { byId[it] }
+            ?: record.naturalKey(listName)?.let { byNaturalKey[it] }
+        "chapterUpdateEvents", "ownAO3ActionEvents" -> record.naturalKey(listName)?.let { byNaturalKey[it] }
         else -> record.normalizedId()?.let { byId[it] }
     }
+}
+
+/**
+ * DATA-3: followed tags by AO3 tag id, aliases by `kind|name` (iOS `TagAlias.normalizedKey`), and
+ * the insights events by the members their id is derived from (iOS `InsightsEventIdentity`).
+ */
+private fun JsonObject.naturalKey(listName: String): String? = when (listName) {
+    "followedTags" -> intValue("ao3TagID")?.takeIf { it > 0 }?.toString()
+    "tagAliases" -> text("name")?.let { name ->
+        TagAliasRules.normalizedKey(name, TagAliasKind.fromRaw(text("kindRaw") ?: TagAliasKind.FREEFORM.rawValue))
+    }
+    "chapterUpdateEvents" -> {
+        val work = intValue("ao3WorkID")
+        val previous = intValue("previousChapterCount")
+        val count = intValue("chapterCount")
+        if (work == null || previous == null || count == null) null else "chapter|$work|$previous|$count"
+    }
+    "ownAO3ActionEvents" -> {
+        val work = intValue("ao3WorkID")
+        val kind = text("kindRaw")
+        val account = text("account")
+        if (work == null || kind == null || account == null) null else "action|$work|$kind|$account"
+    }
+    else -> null
 }
 
 /**

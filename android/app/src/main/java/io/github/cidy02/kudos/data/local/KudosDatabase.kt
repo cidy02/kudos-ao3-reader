@@ -1,6 +1,15 @@
 package io.github.cidy02.kudos.data.local
 
 import io.github.cidy02.kudos.data.local.dao.ReadingLogDao
+import io.github.cidy02.kudos.data.local.dao.FollowedTagDao
+import io.github.cidy02.kudos.data.local.dao.InsightsEventDao
+import io.github.cidy02.kudos.data.local.dao.SavedSeriesDao
+import io.github.cidy02.kudos.data.local.dao.TagAliasDao
+import io.github.cidy02.kudos.data.local.entity.ChapterUpdateEventEntity
+import io.github.cidy02.kudos.data.local.entity.FollowedTagEntity
+import io.github.cidy02.kudos.data.local.entity.OwnAO3ActionEventEntity
+import io.github.cidy02.kudos.data.local.entity.SavedSeriesEntity
+import io.github.cidy02.kudos.data.local.entity.TagAliasEntity
 import io.github.cidy02.kudos.data.local.entity.QueueTagCrossRef
 import io.github.cidy02.kudos.data.local.entity.FandomReadWatermarkEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingFavoriteEntity
@@ -48,9 +57,14 @@ import io.github.cidy02.kudos.data.local.entity.WorkTagCrossRef
         ReadingSessionEntity::class,
         ReadingFavoriteEntity::class,
         FandomReadWatermarkEntity::class,
-        QueueTagCrossRef::class
+        QueueTagCrossRef::class,
+        FollowedTagEntity::class,
+        TagAliasEntity::class,
+        SavedSeriesEntity::class,
+        ChapterUpdateEventEntity::class,
+        OwnAO3ActionEventEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 @TypeConverters(KudosTypeConverters::class)
@@ -65,6 +79,10 @@ abstract class KudosDatabase : RoomDatabase() {
     abstract fun readingQueueDao(): ReadingQueueDao
     abstract fun annotationDao(): AnnotationDao
     abstract fun readingLogDao(): ReadingLogDao
+    abstract fun followedTagDao(): FollowedTagDao
+    abstract fun tagAliasDao(): TagAliasDao
+    abstract fun savedSeriesDao(): SavedSeriesDao
+    abstract fun insightsEventDao(): InsightsEventDao
 
     companion object {
         const val DatabaseName = "kudos.db"

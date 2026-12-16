@@ -414,4 +414,50 @@ object KudosDatabaseMigrations {
         }
     }
 
+    /**
+     * v17 → v18 (DATA-3): the iOS entities Android did not have. `followed_tags` (iOS
+     * `FollowedTag`), `tag_aliases` (`TagAlias`), `saved_series` (`SavedSeries`, device-local) and
+     * the insights observations `chapter_update_events` / `own_ao3_action_events`. New tables only,
+     * no column changes and no backfill: the rows arrive from a backup or sync, or later from the
+     * features that record them.
+     */
+    val MIGRATION_17_18 = object : Migration(17, 18) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `followed_tags` (`id` TEXT NOT NULL, `ao3TagID` INTEGER NOT NULL, " +
+                    "`name` TEXT NOT NULL, `tagCategoryRaw` TEXT, `tagURLString` TEXT, `showOnHome` INTEGER NOT NULL, " +
+                    "`completeOnly` INTEGER NOT NULL, `hideExplicit` INTEGER NOT NULL, `followedAt` INTEGER NOT NULL, " +
+                    "`lastCheckedAt` INTEGER, `lastSeenWorkID` INTEGER, `lastSeenPublishedAt` INTEGER, " +
+                    "`seenWorkIDsRaw` TEXT, `lastModifiedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_followed_tags_ao3TagID` ON `followed_tags` (`ao3TagID`)")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `tag_aliases` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                    "`canonicalName` TEXT NOT NULL, `kindRaw` TEXT NOT NULL, `parentFandoms` TEXT NOT NULL, " +
+                    "`learnedAt` INTEGER NOT NULL, `lastModifiedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_tag_aliases_kindRaw_name` ON `tag_aliases` (`kindRaw`, `name`)"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `saved_series` (`id` TEXT NOT NULL, `ao3SeriesID` INTEGER NOT NULL, " +
+                    "`title` TEXT NOT NULL, `partCount` INTEGER NOT NULL, `isComplete` INTEGER NOT NULL, " +
+                    "`wordCount` INTEGER NOT NULL, `partWorkIDsRaw` TEXT NOT NULL, `checkedAt` INTEGER NOT NULL, " +
+                    "`lastModifiedAt` INTEGER NOT NULL, `viewCount` INTEGER NOT NULL, `lastViewedAt` INTEGER, " +
+                    "`isSubscribed` INTEGER NOT NULL, `lastNotifiedAt` INTEGER, PRIMARY KEY(`id`))"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_saved_series_ao3SeriesID` ON `saved_series` (`ao3SeriesID`)")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `chapter_update_events` (`id` TEXT NOT NULL, `workID` TEXT, " +
+                    "`ao3WorkID` INTEGER NOT NULL, `previousChapterCount` INTEGER NOT NULL, " +
+                    "`chapterCount` INTEGER NOT NULL, `detectedAt` INTEGER NOT NULL, `postedDate` INTEGER, " +
+                    "`lastModifiedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `own_ao3_action_events` (`id` TEXT NOT NULL, `ao3WorkID` INTEGER NOT NULL, " +
+                    "`account` TEXT NOT NULL, `kindRaw` TEXT NOT NULL, `bookmarkIsPrivate` INTEGER, " +
+                    "`lastModifiedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+            )
+        }
+    }
 }

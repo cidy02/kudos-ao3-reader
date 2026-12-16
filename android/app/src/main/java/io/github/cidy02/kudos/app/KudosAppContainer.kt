@@ -83,7 +83,8 @@ class KudosAppContainer(
                 KudosDatabaseMigrations.MIGRATION_13_14,
                 KudosDatabaseMigrations.MIGRATION_14_15,
                 KudosDatabaseMigrations.MIGRATION_15_16,
-                KudosDatabaseMigrations.MIGRATION_16_17
+                KudosDatabaseMigrations.MIGRATION_16_17,
+                KudosDatabaseMigrations.MIGRATION_17_18
             )
             .build()
     }

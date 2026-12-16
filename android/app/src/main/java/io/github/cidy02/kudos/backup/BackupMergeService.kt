@@ -480,6 +480,20 @@ object BackupMergeService {
             tombstonesById = tombstonesById
         )
 
+        // DATA-3, iOS `restore`: the insights events, then followed tags and tag aliases.
+        val chapterUpdateEvents = TagAndInsightsRecords.mergeChapterUpdateEvents(
+            current.chapterUpdateEvents, manifest.chapterUpdateEvents, mode, now, tombstonesById
+        )
+        val ownAO3ActionEvents = TagAndInsightsRecords.mergeOwnAO3ActionEvents(
+            current.ownAO3ActionEvents, manifest.ownAO3ActionEvents, mode, now, tombstonesById
+        )
+        val followedTags = TagAndInsightsRecords.mergeFollowedTags(
+            current.followedTags, manifest.followedTags, tombstoneIndex, mode, now, tombstonesById
+        )
+        val tagAliases = TagAndInsightsRecords.mergeTagAliases(
+            current.tagAliases, manifest.tagAliases, tombstoneIndex, mode, now, tombstonesById
+        )
+
         val annotationMerge = mergeAnnotations(
             current = current.annotations,
             incoming = manifest.annotations,
@@ -528,6 +542,10 @@ object BackupMergeService {
                 readingSessions = readingSessions,
                 readingFavorites = readingFavorites,
                 fandomReadWatermarks = fandomReadWatermarks,
+                followedTags = followedTags,
+                tagAliases = tagAliases,
+                chapterUpdateEvents = chapterUpdateEvents,
+                ownAO3ActionEvents = ownAO3ActionEvents,
                 queueTagNamesByQueueId = queueMerge.queueTagNamesByQueueId
             ),
             summary = summary,
@@ -576,6 +594,18 @@ object BackupMergeService {
             },
             removedFandomReadWatermarks = current.fandomReadWatermarks.filter { local ->
                 fandomReadWatermarks.none { it.id == local.id }
+            },
+            removedFollowedTags = current.followedTags.filter { local ->
+                followedTags.none { BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id) }
+            },
+            removedTagAliases = current.tagAliases.filter { local ->
+                tagAliases.none { BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id) }
+            },
+            removedChapterUpdateEvents = current.chapterUpdateEvents.filter { local ->
+                chapterUpdateEvents.none { BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id) }
+            },
+            removedOwnAO3ActionEvents = current.ownAO3ActionEvents.filter { local ->
+                ownAO3ActionEvents.none { BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id) }
             },
             workIdRemap = workIdRemap
         )
@@ -748,6 +778,20 @@ object BackupMergeService {
                 result.snapshot.fandomReadWatermarks, fresh.fandomReadWatermarks, { it.id }) {
                 resolved("watermark", remerged.fandomReadWatermarks, it, { row -> row.id }, { row -> row.lastModifiedAt })
             },
+            followedTags = retain("followedTag", captured.followedTags, result.snapshot.followedTags, fresh.followedTags, { it.id }) {
+                resolved("followedTag", remerged.followedTags, it, { row -> row.id }, { row -> row.lastModifiedAt })
+            },
+            tagAliases = retain("tagAlias", captured.tagAliases, result.snapshot.tagAliases, fresh.tagAliases, { it.id }) {
+                resolved("tagAlias", remerged.tagAliases, it, { row -> row.id }, { row -> row.lastModifiedAt })
+            },
+            chapterUpdateEvents = retain("chapterUpdateEvent", captured.chapterUpdateEvents,
+                result.snapshot.chapterUpdateEvents, fresh.chapterUpdateEvents, { it.id }) {
+                resolved("chapterUpdateEvent", remerged.chapterUpdateEvents, it, { row -> row.id }, { row -> row.lastModifiedAt })
+            },
+            ownAO3ActionEvents = retain("ownAO3ActionEvent", captured.ownAO3ActionEvents,
+                result.snapshot.ownAO3ActionEvents, fresh.ownAO3ActionEvents, { it.id }) {
+                resolved("ownAO3ActionEvent", remerged.ownAO3ActionEvents, it, { row -> row.id }, { row -> row.lastModifiedAt })
+            },
             // Adopted archive deletions are not local apply conflicts to cancel.
             tombstones = retain("tombstone", captured.tombstones, result.snapshot.tombstones.filterNot {
                 BackupPaths.normalizeIdForComparison(it.id) in result.adoptedIncomingTombstoneIds
@@ -774,14 +818,26 @@ object BackupMergeService {
             removedAnnotations = unchanged("annotation", result.removedAnnotations, fresh.annotations) { it.id },
             removedReadingSessions = unchanged("session", result.removedReadingSessions, fresh.readingSessions) { it.id },
             removedReadingFavorites = unchanged("favorite", result.removedReadingFavorites, fresh.readingFavorites) { it.id },
-            removedFandomReadWatermarks = unchanged("watermark", result.removedFandomReadWatermarks, fresh.fandomReadWatermarks) { it.id }
+            removedFandomReadWatermarks = unchanged("watermark", result.removedFandomReadWatermarks, fresh.fandomReadWatermarks) { it.id },
+            removedFollowedTags = unchanged("followedTag", result.removedFollowedTags, fresh.followedTags) { it.id },
+            removedTagAliases = unchanged("tagAlias", result.removedTagAliases, fresh.tagAliases) { it.id },
+            removedChapterUpdateEvents = unchanged(
+                "chapterUpdateEvent", result.removedChapterUpdateEvents, fresh.chapterUpdateEvents
+            ) { it.id },
+            removedOwnAO3ActionEvents = unchanged(
+                "ownAO3ActionEvent", result.removedOwnAO3ActionEvents, fresh.ownAO3ActionEvents
+            ) { it.id }
         )
         val omissionKinds = mapOf(
             SyncTombstoneRecordType.BOOKMARK to "bookmark",
             SyncTombstoneRecordType.SAVED_SEARCH to "search",
             SyncTombstoneRecordType.READING_SESSION to "session",
             SyncTombstoneRecordType.READING_FAVORITE to "favorite",
-            SyncTombstoneRecordType.FANDOM_READ_WATERMARK to "watermark"
+            SyncTombstoneRecordType.FANDOM_READ_WATERMARK to "watermark",
+            SyncTombstoneRecordType.FOLLOWED_TAG to "followedTag",
+            SyncTombstoneRecordType.TAG_ALIAS to "tagAlias",
+            SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT to "chapterUpdateEvent",
+            SyncTombstoneRecordType.OWN_AO3_ACTION_EVENT to "ownAO3ActionEvent"
         )
         val keptTombstones = refreshed.snapshot.tombstones.filterNot { tombstone ->
             val id = BackupPaths.normalizeIdForComparison(tombstone.id)
@@ -2820,6 +2876,8 @@ internal class TombstoneIndex(
     private val readingSessionById = mutableMapOf<String, SyncTombstone>()
     private val readingFavoriteById = mutableMapOf<String, SyncTombstone>()
     private val fandomReadWatermarkById = mutableMapOf<String, SyncTombstone>()
+    private val followedTagById = mutableMapOf<String, SyncTombstone>()
+    private val tagAliasById = mutableMapOf<String, SyncTombstone>()
 
     init {
         tombstones.forEach { tombstone ->
@@ -2863,6 +2921,12 @@ internal class TombstoneIndex(
                     indexNewest(readingFavoriteById, recordId, tombstone)
                 SyncTombstoneRecordType.FANDOM_READ_WATERMARK ->
                     indexNewest(fandomReadWatermarkById, recordId, tombstone)
+                SyncTombstoneRecordType.FOLLOWED_TAG ->
+                    indexNewest(followedTagById, recordId, tombstone)
+                SyncTombstoneRecordType.TAG_ALIAS ->
+                    indexNewest(tagAliasById, recordId, tombstone)
+                // Insights-event markers are read by TagAndInsightsRecords straight from the held
+                // set (iOS `TombstoneIndex.insightsEvents`), so Replace sees them too.
                 else -> Unit
             }
         }
@@ -2972,6 +3036,21 @@ internal class TombstoneIndex(
             fandomReadWatermarkById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
         )
     }
+
+    fun followedTagResolution(id: String, incomingModifiedAt: Instant?): TombstoneResolution =
+        SyncMerge.tombstoneResolution(
+            incomingModifiedAt,
+            followedTagById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
+        )
+
+    /** iOS `hasTagAliasTombstones`. */
+    val hasTagAliasTombstones: Boolean get() = tagAliasById.isNotEmpty()
+
+    fun tagAliasResolution(id: String, incomingModifiedAt: Instant?): TombstoneResolution =
+        SyncMerge.tombstoneResolution(
+            incomingModifiedAt,
+            tagAliasById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
+        )
 
     private fun canonicalSourceUrl(raw: String): String? {
         val trimmed = raw.trim()

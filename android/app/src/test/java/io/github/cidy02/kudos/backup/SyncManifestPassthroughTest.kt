@@ -2851,7 +2851,8 @@ class SyncManifestPassthroughTest {
     /**
      * DATA-1: deletion markers of the kinds Android does not apply survive import, folder-sync
      * publish and backup export unchanged, so a third device restored from the folder still
-     * sees the deletion. iOS references: NewestTombstoneWinsTests, FollowedTagBackupTests,
+     * sees the deletion. DATA-3: followed-tag, tag-alias and insights markers are applied kinds
+     * now; they still round-trip field for field, and the untrusted one carried is a queueSource. iOS references: NewestTombstoneWinsTests, FollowedTagBackupTests,
      * TagAliasBackupTests, QueueSourceBackupTests, InsightsP3BackupTests.
      */
     @Test
@@ -2897,7 +2898,7 @@ class SyncManifestPassthroughTest {
             marker(3, SyncTombstoneRecordType.QUEUE_SOURCE),
             marker(4, "aKindFromALaterApp"),
             // Not trusted here: not kept in Room, but the folder's copy is carried on.
-            marker(5, SyncTombstoneRecordType.TAG_ALIAS, key = stranger)
+            marker(5, SyncTombstoneRecordType.QUEUE_SOURCE, key = stranger)
         )
         val insights = listOf(
             marker(6, SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT),

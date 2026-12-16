@@ -83,6 +83,20 @@ fun BackupLibrarySnapshot.toV2Manifest(
         fandomReadWatermarks = fandomReadWatermarks
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
             .map { it.toBackupFandomReadWatermark() },
+        // DATA-3, iOS `KudosBackupManifest.init`: followed tags and aliases are omitted when there
+        // are none; the insights events are always written, `[]` included.
+        followedTags = with(TagAndInsightsRecords) {
+            followedTags.sortedBy { BackupPaths.normalizeIdForComparison(it.id) }.map { it.toBackup() }
+        }.takeIf { it.isNotEmpty() },
+        tagAliases = with(TagAndInsightsRecords) {
+            tagAliases.sortedBy { BackupPaths.normalizeIdForComparison(it.id) }.map { it.toBackup() }
+        }.takeIf { it.isNotEmpty() },
+        chapterUpdateEvents = with(TagAndInsightsRecords) {
+            chapterUpdateEvents.sortedBy { BackupPaths.normalizeIdForComparison(it.id) }.map { it.toBackup() }
+        },
+        ownAO3ActionEvents = with(TagAndInsightsRecords) {
+            ownAO3ActionEvents.sortedBy { BackupPaths.normalizeIdForComparison(it.id) }.map { it.toBackup() }
+        },
         // iOS `KudosBackupManifest.init` splits the list the same way: insights-event markers
         // go under their own key (absent when there are none), every other kind stays here.
         tombstones = tombstones

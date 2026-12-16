@@ -10,7 +10,11 @@ import io.github.cidy02.kudos.core.model.SavedSearch
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.SyncTombstone
 import io.github.cidy02.kudos.core.model.WorkCollection
+import io.github.cidy02.kudos.data.local.entity.ChapterUpdateEventEntity
 import io.github.cidy02.kudos.data.local.entity.FandomReadWatermarkEntity
+import io.github.cidy02.kudos.data.local.entity.FollowedTagEntity
+import io.github.cidy02.kudos.data.local.entity.OwnAO3ActionEventEntity
+import io.github.cidy02.kudos.data.local.entity.TagAliasEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingFavoriteEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
 import java.time.Instant
@@ -50,6 +54,11 @@ data class BackupLibrarySnapshot(
     val readingSessions: List<ReadingSessionEntity> = emptyList(),
     val readingFavorites: List<ReadingFavoriteEntity> = emptyList(),
     val fandomReadWatermarks: List<FandomReadWatermarkEntity> = emptyList(),
+    /** DATA-3. Saved series are device-local and never part of a snapshot. */
+    val followedTags: List<FollowedTagEntity> = emptyList(),
+    val tagAliases: List<TagAliasEntity> = emptyList(),
+    val chapterUpdateEvents: List<ChapterUpdateEventEntity> = emptyList(),
+    val ownAO3ActionEvents: List<OwnAO3ActionEventEntity> = emptyList(),
     val queueTagNamesByQueueId: Map<String, List<String>> = emptyMap(),
     val pronunciations: io.github.cidy02.kudos.reader.speech.PronunciationCorrections =
         io.github.cidy02.kudos.reader.speech.PronunciationCorrections(),
@@ -176,6 +185,10 @@ data class BackupMergeResult(
     val removedReadingSessions: List<ReadingSessionEntity> = emptyList(),
     val removedReadingFavorites: List<ReadingFavoriteEntity> = emptyList(),
     val removedFandomReadWatermarks: List<FandomReadWatermarkEntity> = emptyList(),
+    val removedFollowedTags: List<FollowedTagEntity> = emptyList(),
+    val removedTagAliases: List<TagAliasEntity> = emptyList(),
+    val removedChapterUpdateEvents: List<ChapterUpdateEventEntity> = emptyList(),
+    val removedOwnAO3ActionEvents: List<OwnAO3ActionEventEntity> = emptyList(),
     /**
      * The archive's work id to the id of the work it became here, for every work this merge
      * brought in or matched (iOS `restoredWorksByArchivedID`). A work a tombstone suppressed is
