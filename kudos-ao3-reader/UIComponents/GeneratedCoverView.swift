@@ -239,7 +239,17 @@ struct GeneratedCoverView: View {
         let size: CGFloat = {
             let count = recipe.title.count
             let base: CGFloat = count <= 12 && !recipe.title.contains(" ") ? 22 : count <= 32 ? 15 : count <= 64 ? 13 : 12
-            return width / 112 * (recipe.titleStyle == 2 ? base * 0.8 : base)
+            let designed = width / 112 * (recipe.titleStyle == 2 ? base * 0.8 : base)
+            // Breaks only between words: a word too wide for the column lowers the size
+            // instead of splitting ("Accompanyi / ng", owner 2026-12-15). The column is
+            // the cover less the 10% padding on each side.
+            return GeneratedCoverTitleFit.fontSize(
+                title: recipe.title,
+                designedSize: designed,
+                style: recipe.titleStyle,
+                columnWidth: width * 0.8,
+                tracking: recipe.titleStyle == 2 ? width / 112 * 0.6 : 0
+            )
         }()
         let align: HorizontalAlignment = recipe.placement == 2 ? .trailing : .leading
         return VStack(alignment: align, spacing: width * 0.035) {
@@ -253,6 +263,8 @@ struct GeneratedCoverView: View {
                 .textCase(recipe.titleStyle == 2 ? .uppercase : nil)
                 .tracking(recipe.titleStyle == 2 ? width / 112 * 0.6 : 0)
                 .lineLimit(3)
+                // A title too long for three lines shrinks a little before it truncates.
+                .minimumScaleFactor(0.85)
                 .multilineTextAlignment(recipe.placement == 2 ? .trailing : .leading)
             if !recipe.subtitle.isEmpty {
                 Text(recipe.subtitle).lineLimit(2)
