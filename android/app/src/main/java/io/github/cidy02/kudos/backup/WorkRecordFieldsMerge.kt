@@ -209,10 +209,29 @@ object WorkRecordFieldsMerge {
                 val rank = compareValuesBy(incoming, local, { if (it.fandom.isEmpty()) 0 else 1 },
                     { if (it.closedRing) 1 else 0 }, { it.tier })
                 if (rank != 0) return rank > 0
-                return incomingJSON > localJSON
+                return compareByScalars(incomingJSON, localJSON) > 0
             }
         }
         return SyncMerge.shouldApplyIncoming(localTime, incomingTime)
+    }
+
+    /**
+     * Swift's `String` `>` on the tie-break: Unicode scalar order, not Kotlin's UTF-16 unit order.
+     * The two differ when one string has a character above U+FFFF where the other has one in
+     * U+E000..U+FFFF, and then the two platforms would keep different pins. (Swift also compares
+     * canonically equivalent strings as equal; pins are compared as written, so that is not ported.)
+     */
+    internal fun compareByScalars(a: String, b: String): Int {
+        var i = 0
+        var j = 0
+        while (i < a.length && j < b.length) {
+            val x = a.codePointAt(i)
+            val y = b.codePointAt(j)
+            if (x != y) return x.compareTo(y)
+            i += Character.charCount(x)
+            j += Character.charCount(y)
+        }
+        return (a.length - i).compareTo(b.length - j)
     }
 
     /**

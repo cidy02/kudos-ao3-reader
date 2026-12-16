@@ -123,6 +123,32 @@ class WorkRecordFieldsBackupTest {
     }
 
     /**
+     * iOS `KudosBackupWork.init(from:)` decodes a present `null` date as "cleared" (`Date??`), which
+     * a winning record applies. Read from manifest text through both decoders Android uses (the
+     * streamed file and the staged tree), not only built as objects.
+     */
+    @Test
+    fun aPresentNullDateInManifestTextClearsTheLocalDate() {
+        val local = stoppedWork().copy(lastModifiedAt = T0)
+        val text = encoded(work().copy(statusWasRecorded = true, lastModifiedAt = T1)).toString()
+        assertTrue(text.contains("\"stoppedAt\":null"))
+        val streamed = BackupJson.decodeFromString(BackupWork.serializer(), text)
+        val tree = BackupJson.decodeFromJsonElement(BackupWork.serializer(), Json.parseToJsonElement(text))
+        for (archived in listOf(streamed, tree)) {
+            assertEquals(JsonNull, archived.stoppedAt)
+            assertEquals(JsonNull, archived.statusChangedAt)
+            val merged = mergedWork(local, archived)
+            assertNull(merged.stoppedAt)
+            assertNull(merged.statusChangedAt)
+            assertEquals("", merged.readingStatusRaw)
+        }
+        // An absent key is no opinion: the local dates stay.
+        val absent = BackupJson.decodeFromString(BackupWork.serializer(), encoded(work().copy(lastModifiedAt = T1)).toString())
+        assertNull(absent.stoppedAt)
+        assertEquals(T0, mergedWork(local, absent).stoppedAt)
+    }
+
+    /**
      * iOS `ReadingLogBackupTests.sessionsFavoritesAndWatermarksRoundTrip` ("An Android/old-build
      * archive may have the same timestamp but no new keys"): no key, no opinion, however new.
      */
@@ -244,6 +270,25 @@ class WorkRecordFieldsBackupTest {
         val winner = maxOf(a, b)
         assertEquals(winner, mergedWork(work().copy(coverRecipeJSON = a), work().copy(coverRecipeJSON = b).toBackupWork()).coverRecipeJSON)
         assertEquals(winner, mergedWork(work().copy(coverRecipeJSON = b), work().copy(coverRecipeJSON = a).toBackupWork()).coverRecipeJSON)
+    }
+
+    /**
+     * The equal-rank tie-break is Swift's `String` `>`, which orders by Unicode scalar. Kotlin's
+     * `>` orders by UTF-16 unit and would keep the other pin when a title has a character above
+     * U+FFFF (a surrogate pair) where the other has one in U+E000..U+FFFF.
+     */
+    @Test
+    fun equalAutomaticPinsAreOrderedByUnicodeScalarAsOnIos() {
+        val fullwidth = pin(pinnedAt = 0.0).replace("Example Work", "\uFF01")
+        val emoji = pin(pinnedAt = 0.0).replace("Example Work", "\uD83D\uDE00")
+        assertTrue("UTF-16 order is the other way round", emoji < fullwidth)
+        assertTrue(WorkRecordFieldsMerge.compareByScalars(emoji, fullwidth) > 0)
+        assertEquals(0, WorkRecordFieldsMerge.compareByScalars(emoji, emoji))
+        assertTrue(WorkRecordFieldsMerge.compareByScalars("ab", "abc") < 0)
+        assertTrue(WorkRecordFieldsMerge.shouldApplyIncomingCover(fullwidth, emoji, NOW))
+        assertFalse(WorkRecordFieldsMerge.shouldApplyIncomingCover(emoji, fullwidth, NOW))
+        assertEquals(emoji, mergedWork(work().copy(coverRecipeJSON = fullwidth), work().copy(coverRecipeJSON = emoji).toBackupWork()).coverRecipeJSON)
+        assertEquals(emoji, mergedWork(work().copy(coverRecipeJSON = emoji), work().copy(coverRecipeJSON = fullwidth).toBackupWork()).coverRecipeJSON)
     }
 
     /** iOS `KudosBackupTests.replaceLibraryRestoresArchivedCoverOverNewerLocalShuffle`. */

@@ -353,21 +353,27 @@ class WorkImporter(
                 epubSize = fileStore::workEpubSize
             )
             if (existing != null) {
+                // DATA-2, iOS `replaceEPUB`: the digest of bytes written here, so counts measured
+                // from other bytes go (null when the existing file is kept).
+                var writtenDigest: String? = null
                 if (!existing.hasEpub || !fileStore.workEpubExists(existing.id)) {
                     when (val write = fileStore.writeWorkEpub(existing.id, finalBytes)) {
                         is FileWriteResult.Failure -> return WorkImportResult.Failure(
                             existing,
                             AO3Error.Validation(write.message)
                         )
-                        is FileWriteResult.Success -> Unit
+                        is FileWriteResult.Success -> writtenDigest = BackupPaths.sha256(finalBytes)
                     }
                 }
                 val saved = workRepository.rewriteFresh(existing.id) { current ->
-                    val restored = if (current.isDeleted) {
+                    val live = if (current.isDeleted) {
                         workRepository.restoreFromRecentlyDeleted(current.id) ?: current
                     } else {
                         current
                     }
+                    val restored = writtenDigest
+                        ?.let { WorkRecordFieldsMerge.clearCountsIfBytesChanged(live, live.epubDigest, it) }
+                        ?: live
                     epubMetadata.applyTo(
                         restored.copy(
                             isSaved = true,
@@ -428,6 +434,13 @@ class WorkImporter(
                     }
                     val existing = duplicate?.let {
                         if (it.isDeleted) workRepository.restoreFromRecentlyDeleted(workId) else it
+                    }?.let {
+                        // DATA-2, iOS `replaceEPUB`: counts measured from the old bytes go.
+                        if (replacesEpub) {
+                            WorkRecordFieldsMerge.clearCountsIfBytesChanged(it, it.epubDigest, BackupPaths.sha256(epub))
+                        } else {
+                            it
+                        }
                     }
                     val work = existing?.copy(
                         isSaved = true,

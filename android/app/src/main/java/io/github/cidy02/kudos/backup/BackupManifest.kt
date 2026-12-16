@@ -356,6 +356,16 @@ data class BackupSettingsPayload(
  * a nullable descriptor hands the null to this serializer instead, which keeps
  * it as [JsonNull]. Kotlin null (missing) is still omitted on export.
  */
+internal object PresentNullJsonSerializer : KSerializer<JsonElement?> {
+    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor.nullable
+
+    override fun deserialize(decoder: Decoder): JsonElement? = (decoder as JsonDecoder).decodeJsonElement()
+
+    override fun serialize(encoder: Encoder, value: JsonElement?) {
+        (encoder as JsonEncoder).encodeJsonElement(value ?: JsonNull)
+    }
+}
+
 /**
  * An optional string that decodes as absent when the JSON holds anything but a string (iOS
  * `try? container.decodeIfPresent(String.self, ...)`), so one malformed value does not reject the
@@ -369,15 +379,5 @@ internal object LenientOptionalStringSerializer : KSerializer<String?> {
 
     override fun serialize(encoder: Encoder, value: String?) {
         (encoder as JsonEncoder).encodeJsonElement(value?.let { JsonPrimitive(it) } ?: JsonNull)
-    }
-}
-
-internal object PresentNullJsonSerializer : KSerializer<JsonElement?> {
-    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor.nullable
-
-    override fun deserialize(decoder: Decoder): JsonElement? = (decoder as JsonDecoder).decodeJsonElement()
-
-    override fun serialize(encoder: Encoder, value: JsonElement?) {
-        (encoder as JsonEncoder).encodeJsonElement(value ?: JsonNull)
     }
 }
