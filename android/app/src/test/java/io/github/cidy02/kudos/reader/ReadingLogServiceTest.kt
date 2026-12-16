@@ -22,6 +22,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -30,7 +32,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -244,10 +245,18 @@ class ReadingLogServiceTest {
         assertEquals(40.0, row.durationSeconds, 0.0)
     }
 
+    /**
+     * The reader drives the log through its session queue, and each queued step reads [now] when
+     * it runs. Main is this test's own thread (runBlocking's event loop), as on a phone, so every
+     * view-model coroutine runs here between the test's lines, and the test lets the queue drain
+     * before each clock step. With Unconfined Main the steps ran on Room's threads instead,
+     * racing the clock steps and the test's own state writes (parity-reviews/READINGLOG-FLAKE.md).
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun readerViewModelRecordsLocatorActivityAndClampedListeningMode() = runBlocking {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        Dispatchers.setMain(coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        val startedAt = now
         val directory = Files.createTempDirectory("kudos-reading-log-vm-test").toFile()
         var model: ReaderViewModel? = null
         try {
@@ -270,20 +279,23 @@ class ReadingLogServiceTest {
             model = vm
             withTimeout(5_000) { vm.state.filterIsInstance<ReaderUiState.Reading>().first() }
             vm.startReadingSession()
+            vm.settle() // The visit starts at startedAt.
             vm.onProgress(ReaderProgress(0, 0.0, locator(0.0, "Ch 1"), 0.0))
+            vm.settle()
             advance(100)
             vm.onProgress(ReaderProgress(0, 0.0002, locator(0.0002, "Ch 1"), 0.0002))
+            vm.settle() // The locator moved: activity is marked at +100 s.
             advance(400)
             vm.setListeningMode(2.0)
             vm.close()
+            vm.settle() // Ends at +500 s; the last gap counts at most 300 s.
 
-            val row = withTimeout(5_000) {
-                while (database.readingLogDao().getAllSessions().isEmpty()) kotlinx.coroutines.delay(10)
-                database.readingLogDao().getAllSessions().single()
-            }
+            val row = database.readingLogDao().getAllSessions().single()
             assertEquals("listen", row.modeRaw)
             assertEquals(1.5, requireNotNull(row.playbackRate), 0.0)
             assertEquals(400.0, requireNotNull(row.activeSeconds), 0.0)
+            assertEquals(startedAt, row.startedAt)
+            assertEquals(500.0, row.durationSeconds, 0.0)
         } finally {
             model?.viewModelScope?.coroutineContext?.get(Job)?.cancelAndJoin()
             directory.deleteRecursively()
@@ -408,6 +420,9 @@ class ReadingLogServiceTest {
         assertEquals(firstStart, row.startedAt)
         assertEquals(25.0, row.durationSeconds, 0.0)
     }
+
+    /** Lets the reader's queued session steps run (on this thread, Main) before the clock moves. */
+    private suspend fun ReaderViewModel.settle() = withTimeout(5_000) { awaitSessionLifecycleIdle() }
 
     private fun newService() = ReadingLogService(
         dao = database.readingLogDao(),
