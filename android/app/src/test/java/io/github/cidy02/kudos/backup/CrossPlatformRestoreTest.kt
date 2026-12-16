@@ -52,6 +52,35 @@ class CrossPlatformRestoreTest {
         harness.close()
     }
 
+    // DATA-8 second review: the Replace undo copy is streamed to a file and forced to the disk; the file
+    // reads back with every book the in-memory export holds. A failed export leaves no file behind.
+    @Test
+    fun aDurableFileExportReadsBackAndAFailedOneLeavesNothing() = runTest {
+        BackupJson.decodeFromString<KudosBackupManifest>(
+            resourceBytes("cross-platform/expected-values.json").toString(Charsets.UTF_8)
+        ).tombstones.map { it.signerPublicKey }.filter { it.isNotBlank() }.forEach {
+            harness.settings.trustTombstonePublicKey(it)
+        }
+        harness.repository.importV2ZipBytes(resourceBytes("cross-platform/ios-export.kudosbackup"))
+        val inMemory = BackupImporter.importV2Zip(harness.repository.exportV2ZipBytes())
+        val file = harness.root.resolve("undo.kudosbackup").toFile()
+
+        val result = harness.repository.exportV2ZipToFile(file, durable = true)
+
+        assertEquals(file.length(), result.archiveSize)
+        BackupImporter.openV2Zip(file).use { opened ->
+            assertEquals(inMemory.manifest.works.map { it.id }, opened.pack.manifest.works.map { it.id })
+            assertEquals(inMemory.epubFilesByWorkId.keys, opened.pack.epubFilesByWorkId.keys)
+            inMemory.epubFilesByWorkId.keys.forEach { id ->
+                assertArrayEquals(inMemory.epubFilesByWorkId[id], opened.pack.epubFilesByWorkId[id])
+            }
+        }
+
+        val unwritable = harness.root.resolve("missing-folder/undo.kudosbackup").toFile()
+        assertTrue(runCatching { harness.repository.exportV2ZipToFile(unwritable, durable = true) }.isFailure)
+        assertFalse(unwritable.exists())
+    }
+
     @Test
     fun iosGoldenRestoresThroughRepositoryAndAndroidRoundTripsEverySharedField() = runTest {
         val iosBytes = resourceBytes("cross-platform/ios-export.kudosbackup")

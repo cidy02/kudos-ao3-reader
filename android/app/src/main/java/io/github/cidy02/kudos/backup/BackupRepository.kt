@@ -97,12 +97,22 @@ class BackupRepository(
     /**
      * iOS `exportBackup()` / `writeArchive`: the archive is streamed to [destination] (a file in the app's
      * cache) and the system's file picker copies it from there, so no EPUB or original is ever held in
-     * memory. A failure removes the partial file.
+     * memory. A failure removes the partial file. [durable] forces the bytes to the disk before this
+     * returns (the Replace undo copy: a crash just after Replace must not leave it empty).
      */
-    suspend fun exportV2ZipToFile(destination: File): BackupExportResult {
+    suspend fun exportV2ZipToFile(
+        destination: File,
+        durable: Boolean = false
+    ): BackupExportResult = withContext(Dispatchers.IO) {
         try {
-            val result = java.io.BufferedOutputStream(java.io.FileOutputStream(destination)).use { exportV2ZipTo(it) }
-            return result.copy(archiveSize = destination.length())
+            val file = java.io.FileOutputStream(destination)
+            val result = java.io.BufferedOutputStream(file).use { output ->
+                exportV2ZipTo(output).also {
+                    output.flush()
+                    if (durable) file.fd.sync()
+                }
+            }
+            result.copy(archiveSize = destination.length())
         } catch (error: Throwable) {
             destination.delete()
             throw error

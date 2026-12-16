@@ -106,10 +106,16 @@ fun BackupScreen(
             try {
                 val result = repository.exportV2ZipToFile(staged)
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        staged.inputStream().use { it.copyTo(out, 64 * 1024) }
-                        out.flush()
-                    } ?: error("Could not open the chosen location for writing.")
+                    val resolver = context.contentResolver
+                    BackupStagingFiles.copyOut(
+                        staged,
+                        // "wt" truncates a document chosen to overwrite; a provider that refuses it gets "w".
+                        open = {
+                            runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
+                                ?: resolver.openOutputStream(uri, "w")
+                        },
+                        discard = { android.provider.DocumentsContract.deleteDocument(resolver, uri) }
+                    )
                 }
                 statusIsError = false
                 statusMessage = result.toUserMessage()
@@ -193,7 +199,8 @@ fun BackupScreen(
                     val directory = withContext(Dispatchers.IO) { SafetyCopies.directory(context) }
                     val staged = withContext(Dispatchers.IO) { SafetyCopies.newStagedFile(directory) }
                     try {
-                        repository.exportV2ZipToFile(staged)
+                        // Flushed to the disk before it is published: it is the only undo a Replace has.
+                        repository.exportV2ZipToFile(staged, durable = true)
                         safetyName = withContext(Dispatchers.IO) {
                             SafetyCopies.publish(directory, staged, Instant.now())
                         }
