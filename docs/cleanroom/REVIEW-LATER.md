@@ -160,3 +160,21 @@ These are what was left open on purpose:
     it to the previous page's paragraph when that ends in a comma. Fix in Swift (run the edge bare-number pass again
     after repeated heads are removed), or mark split-off head numbers in the C layout so the app drops them wherever
     they sit. Needs a Mac build to test.
+
+### Round 10 (2026-12-16)
+40. PDF layout, mixed direction: a run of two or more left-to-right words inside a right-to-left line comes out with
+    its words in right-to-left order ("Kudos 1140 lantern" for "lantern 1140 Kudos" in a LibreOffice Hebrew
+    paragraph), and a full stop after such a word can be set apart ("harbour ."). Characters keep PDFium's order; a
+    fix would reorder each left-to-right run inside a right-to-left line by x, and needs test PDFs of both kinds
+    (PDFium's order differs between producers). `PDF_ENGINE_PDFIUM.md` now states the limit.
+41. PDF paragraphs, line joins: a line ending in letter + hyphen followed by a lowercase letter now loses the hyphen
+    (round 10; the Swift test `dehyphenatesWordsBrokenAcrossLines` in `KudosTests/PDFWorkConverterTests.swift`
+    expects this and should now pass, which needs the Mac). A compound broken at its own hyphen ("well-" then
+    "known") is joined to "wellknown" too; telling the two apart needs a word list. Em and en dashes at a line end,
+    and an em dash opening the next line, now join with no space.
+42. PDF drop caps: LibreOffice does not enlarge a drop cap in a paragraph shorter than the cap's lines, but still draws
+    the gap set after it, which PDFium marks as a space ("T he"); with no first-line indent such a paragraph also
+    joins the paragraph above. The round 10 sweep found no other drop-cap errors in LibreOffice output (seeds 1 to
+    12, two- and three-line caps).
+43. PDF scene breaks: a wide band above a heading (larger than the body, or a centred line) no longer makes a scene
+    break; a centred line that is not a heading (an epigraph after a real scene gap) loses its break too.

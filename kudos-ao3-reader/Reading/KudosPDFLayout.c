@@ -11,6 +11,7 @@
 
 #include "KudosPDFLayout.h"
 
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -490,6 +491,11 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
         }
         if (unicode == 0 || unicode > 0x10FFFF || (unicode >= 0xD800 && unicode <= 0xDFFF)) {
             unicode = 0xFFFD;
+        }
+        if ((unicode < 0x20 && unicode != '\t' && unicode != '\n' && unicode != '\r') || unicode == 0x7F) {
+            // Any other control character (PDFium reports a justified Arabic line's kashida stretches as U+0004)
+            // carries no text.
+            continue;
         }
         ch.code = unicode;
         int generated = FPDFText_IsGenerated(text, index) == 1;
@@ -1217,6 +1223,11 @@ static int kpl_compare_run_baselines(const void *a, const void *b) {
 
 /// Whether two characters sit on one baseline, allowing a superscript or subscript (smaller type, shifted by less
 /// than about half the larger size).
+/// How much larger than the text after it a line's one or two opening glyphs must be to count as a drop cap that
+/// ends its own line (kpl_build_lines), as kpl_join_drop_caps takes it. A superscript is usually about 0.58 times the
+/// size of its text, under 1.8 times smaller.
+#define KPL_DROP_CAP_LINE_RATIO 1.8f
+
 static int kpl_same_baseline(float baselineA, float sizeA, float baselineB, float sizeB) {
     float larger = kpl_maxf(sizeA, sizeB);
     float smaller = kpl_minf(sizeA, sizeB);
@@ -2535,11 +2546,33 @@ static KPLError kpl_build_lines(KPLPage *page) {
                 }
             }
         }
+        // A drop cap (one or two glyphs, set at least KPL_DROP_CAP_LINE_RATIO times the size of the text that follows)
+        // ends its line here, though its baseline may sit within reach of a body line further down: on its own it is
+        // joined to its paragraph by kpl_join_drop_caps; left in this line it would land inside another line.
+        int capAlone = 0;
+        if (previous != NULL && !kpl_char_is_space(&ch) && ch.size > 0.0f) {
+            size_t glyphs = 0;
+            int large = 1;
+            for (size_t back = lineStart; back < out.count && large; back++) {
+                if (!kpl_char_is_space(&out.chars[back])) {
+                    glyphs++;
+                    large = out.chars[back].size >= KPL_DROP_CAP_LINE_RATIO * ch.size;
+                }
+            }
+            capAlone = large && glyphs >= 1 && glyphs <= 2;
+        }
+        // Likewise a glyph that size arriving after smaller text on its baseline (a drop cap drawn after the line it
+        // stands beside, or after the previous paragraph's last line) starts a line of its own.
+        if (previous != NULL && lastLetter != NULL && lastLetter->size > 0.0f
+            && ch.size >= KPL_DROP_CAP_LINE_RATIO * lastLetter->size && kpl_is_strong_ltr(ch.code)) {
+            capAlone = 1;
+        }
         if (previous != NULL
-            && !kpl_continues_line(&out.chars[lineStart], previous, lastLetter, &trailingSpaces, &ch, breakHint, rtl,
-                                   &gutters, index)) {
+            && (capAlone
+                || !kpl_continues_line(&out.chars[lineStart], previous, lastLetter, &trailingSpaces, &ch, breakHint,
+                                       rtl, &gutters, index))) {
             size_t at = 0;
-            if (!rtl && kpl_insertion_index(&out, lineStart, lineX0, lineX1, &ch, &at)) {
+            if (!rtl && !capAlone && kpl_insertion_index(&out, lineStart, lineX0, lineX1, &ch, &at)) {
                 ch.flags |= KPL_HINT_INSERTED;
                 ok = kpl_char_list_insert(&out, at, &ch);
                 breakHint = 0;
@@ -2711,6 +2744,20 @@ static int kpl_line_centered(const KPLLine *line, const KPLPageMetrics *metrics)
     return fabsf(leftMargin - rightMargin) <= metrics->pageWidth * 0.08f;
 }
 
+/// The drop cap joined to the start of `line` (see kpl_join_drop_caps), or NULL. The initial stands at the
+/// paragraph's margin, outside the line's box.
+static const KPLChar *kpl_line_drop_cap(const KPLPage *page, const KPLLine *line) {
+    if (line->charCount == 0 || !(line->size > 0.0f)) {
+        return NULL;
+    }
+    const KPLChar *first = &page->chars[line->firstChar];
+    if (kpl_char_is_space(first) || first->size < KPL_DROP_CAP_LINE_RATIO * line->size
+        || !(first->box.x0 < line->box.x0)) {
+        return NULL;
+    }
+    return first;
+}
+
 static void kpl_block_add_line(KPLBlock *block, const KPLLine *line) {
     if (block->lineCount == 0) {
         block->box = line->box;
@@ -2763,9 +2810,12 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
     KPLBlock *current = NULL;
     float bodyLeft = 0.0f;   // smallest left edge of the block's lines after its first
     float bodyRight = 0.0f;  // largest right edge of the block's lines after its first (right-to-left indents)
+    float blockCapLeft = FLT_MAX;      // left edge of the drop cap that opens the block, if one does
+    float blockCapBaseline = FLT_MAX;  // and its baseline
     for (size_t index = 0; index < page->lineCount; index++) {
         const KPLLine *line = &page->lines[index];
-        int startBlock = (current == NULL);
+        const KPLChar *lineCap = kpl_line_drop_cap(page, line);
+        int startBlock = (current == NULL) || lineCap != NULL;  // a drop cap opens its paragraph
         if (!startBlock) {
             const KPLLine *previous = &page->lines[index - 1];
             // Each line's largest size is what its leading was set for: small caps set most letters smaller
@@ -2776,8 +2826,18 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
                 size = 10.0f;
             }
             float pitchHere = line->baseline - previous->baseline;
-            int previousCentered = kpl_line_centered(previous, &metrics);
-            int lineCentered = kpl_line_centered(line, &metrics);
+            // A line wrapped beside a drop cap starts right of the initial, which is its real left edge: a short
+            // last line there must not look centred.
+            KPLLine previousSeen = *previous;
+            KPLLine lineSeen = *line;
+            if (previous->baseline <= blockCapBaseline + 0.5f * size) {
+                previousSeen.box.x0 = kpl_minf(previousSeen.box.x0, blockCapLeft);
+            }
+            if (line->baseline <= blockCapBaseline + 0.5f * size) {
+                lineSeen.box.x0 = kpl_minf(lineSeen.box.x0, blockCapLeft);
+            }
+            int previousCentered = kpl_line_centered(&previousSeen, &metrics);
+            int lineCentered = kpl_line_centered(&lineSeen, &metrics);
             if (line->whitespaceOnly || previous->whitespaceOnly) {
                 startBlock = 1;  // a blank paragraph stands alone
             } else if (pitchHere < 0.5f * size) {
@@ -2800,6 +2860,11 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
                     indent = reference - line->box.x1;
                 } else {
                     float reference = current->lineCount >= 2 ? bodyLeft : previous->box.x0;
+                    // Lines beside a drop cap start right of it; the first line below it starts at the initial's
+                    // own left edge, the paragraph's margin.
+                    if (line->baseline > blockCapBaseline + 0.5f * size) {
+                        reference = kpl_minf(reference, blockCapLeft);
+                    }
                     indent = line->box.x0 - reference;
                 }
                 if (indent >= 0.9f * size && indent <= metrics.pageWidth * 0.35f) {
@@ -2813,6 +2878,8 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
             current->firstLine = index;
             bodyLeft = line->box.x0;
             bodyRight = line->box.x1;
+            blockCapLeft = lineCap != NULL ? lineCap->box.x0 : FLT_MAX;
+            blockCapBaseline = lineCap != NULL ? lineCap->baseline : FLT_MAX;
         } else {
             bodyLeft = current->lineCount == 1 ? line->box.x0 : kpl_minf(bodyLeft, line->box.x0);
             bodyRight = current->lineCount == 1 ? line->box.x1 : kpl_maxf(bodyRight, line->box.x1);
@@ -2950,8 +3017,12 @@ static KPLError kpl_join_drop_caps(KPLPage *page) {
             }
             float gap = line->box.x0 - cap->box.x1;
             int beside = line->box.x0 > cap->box.x0 && gap >= -0.3f * line->size && gap <= 2.5f * line->size;
-            int within = line->baseline >= cap->box.y0 && line->baseline <= cap->box.y1
-                && line->baseline <= cap->baseline + 0.3f * line->size;
+            // Beside the initial's ink, not only its font box: a line whose baseline lies above the initial's capital
+            // height (about 0.7 of its size above its baseline) plus a little is the previous paragraph's last line,
+            // which the font box's ascent can still reach.
+            float capInkTop = cap->baseline - 0.7f * cap->size;
+            int within = line->baseline >= kpl_maxf(cap->box.y0, capInkTop + 0.3f * line->size)
+                && line->baseline <= cap->box.y1 && line->baseline <= cap->baseline + 0.3f * line->size;
             if (!beside || !within) {
                 continue;
             }

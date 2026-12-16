@@ -30,6 +30,8 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   surrogate halves at one origin: high then low, or low then high inside right-to-left text, where PDFium reverses
   the run unit by unit. Either order is joined into one character (low then high only at one origin); a lone half
   becomes U+FFFD.
+- **Control characters.** C0 controls other than tab, line feed and carriage return, and DEL, are dropped as they are
+  read: PDFium reports the kashida stretches of a justified Arabic line as U+0004, and none belong in a book's text.
 - **Fallback-font glyphs.** Word processors draw a glyph the main font lacks (an emoji, a dingbat) after the rest of
   its line, back in a gap left for it. A character on the open line's baseline whose box falls inside the line and
   fits a gap there without covering a neighbouring glyph is put into the line at its place, as long as that place
@@ -96,16 +98,27 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   visual neighbour. At most 256 runs (those on the gap's own baseline included) are read per gap; a gap with more
   around it keeps its line whole.
 - **Drop caps.** An outsized initial (one or two glyphs with a letter, at least 1.8 times the text size) set beside
-  the opening lines of a paragraph is joined to the start of the topmost line that starts just right of it and lies
-  within its height, whether it was drawn before or after them. A word space follows it when whitespace stood
+  the opening lines of a paragraph is joined to the start of the topmost line that starts just right of it and whose
+  baseline lies between the initial's capital top (taken as 0.7 of its size above its baseline, plus 0.3 of the
+  line's size) and its baseline, whether it was drawn before or after them, so the last line of the paragraph above
+  is never taken. While lines are built, an initial stands alone on its line: it is never inserted into, or
+  continued by, the text beside it. A word space follows it when whitespace stood
   between them before lines were trimmed (a space glyph or PDFium's space hint, as after a one-letter word such as
   "I" or "A"), or when the gap from the initial's advance is wider than half an em; otherwise it joins with no
   space. That line keeps its own box, baseline and sizes, so the paragraph is not split at its indent and is not
-  flagged larger or as a heading. Left-to-right text only.
+  flagged larger or as a heading. A line that holds a joined initial always starts a paragraph. Lines beside the
+  initial are measured from their own left edge, and lines below it from the initial's, for the first-line indent;
+  a line beside it counts the initial's left edge as its own for the centred test, so a short last line beside it
+  does not read as centred. Left-to-right text only. A word processor that does not enlarge the initial (LibreOffice
+  leaves it at text size when the paragraph is shorter than the initial's lines) still draws the gap set after it,
+  which reads as a word space ("T he").
 - **Right-to-left text** (Hebrew, Arabic and their presentation forms) arrives in logical order with x decreasing.
   A line may run leftward once it holds such a letter, or when the next letter of a strong direction ahead (up to
-  PDFium's next line break) is one, so a line that opens with a dash, digits or a Latin word is not split there. The
-  text stays in logical order. Inside a run of one direction gaps are measured between neighbouring glyphs; where a
+  PDFium's next line break) is one, so a line that opens with a dash, digits or a Latin word is not split there.
+  Characters keep the order PDFium gives them, which for right-to-left text is logical order; a run of two or more
+  left-to-right words inside a right-to-left line is the exception and comes out with its words in right-to-left
+  order ("Kudos 1140 lantern" for "lantern 1140 Kudos"), and a full stop after such a word can be set apart by a
+  space (see REVIEW-LATER). Inside a run of one direction gaps are measured between neighbouring glyphs; where a
   word changes direction (a Hebrew prefix letter on a year, digits inside an Arabic word, a Hebrew word between Latin
   letters) the gap is measured between the two runs' extents, the distance a reader sees, so no space is invented
   there. Digits, Arabic-Indic digits included, count as left to right. A line is marked right-to-left when it has
@@ -119,6 +132,16 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   letter spacing, even where PDFium hints a space between every letter. A line is letter-spaced when the median gap
   between its letters is clearly above zero (six or more gaps), or, for a short heading ("THE END", "Act II"), when
   two to five gaps are all clearly positive and equal, as tracking makes them.
+- **Joining wrapped lines.** Lines of one paragraph join with a space, except: a line ending in a letter and a
+  hyphen, followed by a line starting with a lowercase letter, loses the hyphen and joins with nothing (so a
+  compound broken at its own hyphen, "well-" then "known", also becomes one word; see REVIEW-LATER); a line ending
+  in an em or en dash after a letter, or a line starting with an em dash that runs straight into the next word after
+  a line ending in a letter, joins with nothing; Chinese and Japanese join with nothing. A short line whose next
+  line's first word would have fitted on it keeps its line break (verse, letters).
+- **Scene breaks.** A drawn rule across the text, a centred line of spaces at a page edge, or an empty band clearly
+  taller than the document's usual paragraph gap (at least 2.2 times its median and two line heights) becomes a
+  scene break. A band just above a heading (a block set larger than the body, or a centred line) is the heading's
+  own space and does not.
 - **Small caps.** A line's leading is compared with its largest character size (`KPLLine.maxSize`), and a type-size
   change needs both the median and the largest sizes to differ, so small caps lines stay one paragraph.
 - **Rotated text.** Each character's direction comes from its text matrix (`FPDFText_GetMatrix`) mapped to the page.

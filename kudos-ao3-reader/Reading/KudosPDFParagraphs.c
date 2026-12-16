@@ -492,6 +492,77 @@ static int kpp_lines_join_unspaced(const KPLPage *page, const KPLLine *previous,
     return kpl_is_unspaced_cjk(last) && kpl_is_unspaced_cjk(first);
 }
 
+static int kpp_is_letter_code(uint32_t code) {
+    return (code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z')
+        || (code >= 0x00C0 && code <= 0x024F && code != 0x00D7 && code != 0x00F7);
+}
+
+static int kpp_is_lowercase_code(uint32_t code) {
+    return (code >= 'a' && code <= 'z') || (code >= 0x00DF && code <= 0x00FF && code != 0x00F7);
+}
+
+/// How two wrapped lines of one paragraph join: KPPJoinSpace (a space), KPPJoinTight (nothing between: a dash that
+/// touches a letter on either side of the break, "old—" then "swallowing", "from" then "—she"), or KPPJoinDehyphen
+/// (drop the line-end hyphen and join: a word broken across lines, "unremark-" then "able", the next line starting
+/// with a lowercase letter). A compound broken at its own hyphen ("well-" then "known") is joined the same way.
+enum { KPPJoinSpace = 0, KPPJoinTight = 1, KPPJoinDehyphen = 2 };
+
+static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPLLine *next) {
+    if (previous == NULL || next == NULL || previous->charCount == 0 || next->charCount == 0) {
+        return KPPJoinSpace;
+    }
+    if (kpp_lines_join_unspaced(page, previous, next)) {
+        return KPPJoinTight;
+    }
+    const KPLChar *before = kpp_line_chars(page, previous);
+    const KPLChar *after = kpp_line_chars(page, next);
+    size_t end = previous->charCount;
+    while (end > 0 && kpl_is_whitespace(before[end - 1].code)) {
+        end--;
+    }
+    size_t start = 0;
+    while (start < next->charCount && kpl_is_whitespace(after[start].code)) {
+        start++;
+    }
+    if (end < 2 || start >= next->charCount) {
+        return KPPJoinSpace;
+    }
+    uint32_t last = before[end - 1].code, beforeLast = before[end - 2].code;
+    uint32_t first = after[start].code;
+    uint32_t second = start + 1 < next->charCount ? after[start + 1].code : 0;
+    if (end == previous->charCount && last == '-' && kpp_is_letter_code(beforeLast) && kpp_is_lowercase_code(first)) {
+        return KPPJoinDehyphen;
+    }
+    if (end == previous->charCount && (last == 0x2014 || last == 0x2013) && kpp_is_letter_code(beforeLast)
+        && start == 0) {
+        return KPPJoinTight;
+    }
+    if (start == 0 && first == 0x2014 && second != 0 && !kpl_is_whitespace(second)
+        && kpp_is_letter_code(last)) {
+        return KPPJoinTight;
+    }
+    return KPPJoinSpace;
+}
+
+/// Drops the paragraph text's last unit (a line-end hyphen), trimming style ranges that reached it.
+static void kpp_drop_last_unit(KPPText *text, KPPRanges *italic, KPPRanges *bold) {
+    if (text->length == 0) {
+        return;
+    }
+    text->length--;
+    KPPRanges *lists[2] = {italic, bold};
+    for (size_t list = 0; list < 2; list++) {
+        for (size_t index = 0; index < lists[list]->count; index++) {
+            KPPRange *range = &lists[list]->items[index];
+            if (range->location >= text->length) {
+                range->length = 0;
+            } else if (range->location + range->length > text->length) {
+                range->length = text->length - range->location;
+            }
+        }
+    }
+}
+
 /// A tall, thin rectangle (a table's or quote box's vertical side) crossing the rule's middle.
 static int kpp_vertical_stroke_crosses(const KPLPage *page, KPLRect rule, size_t selfIndex) {
     float midY = (rule.y0 + rule.y1) / 2;
@@ -928,8 +999,13 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
                 int keepBreak = kpp_should_keep_line_break(page, previousLine, line, pageMeasure);
                 if (keepBreak) {
                     ok = kpp_text_append_unit(&text, '\n');
-                } else if (!kpp_lines_join_unspaced(page, previousLine, line)) {
-                    ok = kpp_text_append_unit(&text, ' ');
+                } else {
+                    int join = kpp_line_join(page, previousLine, line);
+                    if (join == KPPJoinDehyphen) {
+                        kpp_drop_last_unit(&text, &italicRaw, &boldRaw);
+                    } else if (join == KPPJoinSpace) {
+                        ok = kpp_text_append_unit(&text, ' ');
+                    }
                 }
             }
             if (segmentLineCount == 0) {
@@ -1168,6 +1244,12 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
                 continue;
             }
             if (c.insertIndex < page->count && kpp_block_is_scene_break(&page->blocks[c.insertIndex])) {
+                continue;
+            }
+            // Space above a heading (set larger than the body, or a centred line) is the heading's own, not a scene
+            // break.
+            if (!c.isEdgeBlankBlock && c.insertIndex < page->count
+                && (page->blocks[c.insertIndex].isLargerThanBody || page->blocks[c.insertIndex].isCentered)) {
                 continue;
             }
             KPPBlock marker;

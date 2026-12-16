@@ -737,8 +737,9 @@ static void test_internal_marks_never_reach_callers(void) {
     // A drop cap "I" with a space glyph after it, beside lines that start with a space glyph: the marks that carry
     // that whitespace to the drop-cap join are cleared before the page is handed back.
     KPLPage *page = new_page();
-    add_char(page, 'I', (KPLRect){ 72.0f, 95.0f, 83.0f, 135.0f }, 128.0f, 40.0f, 0);
-    add_char(page, ' ', (KPLRect){ 83.0f, 95.0f, 93.0f, 135.0f }, 128.0f, 40.0f, 0);
+    // (An initial three lines tall: its capital height, 0.7 of its size, reaches the first line's capitals.)
+    add_char(page, 'I', (KPLRect){ 72.0f, 82.0f, 83.0f, 141.0f }, 128.0f, 52.0f, 0);
+    add_char(page, ' ', (KPLRect){ 83.0f, 82.0f, 93.0f, 141.0f }, 128.0f, 52.0f, 0);
     add_text(page, " was born in a small house at the edge of the marsh", 86.0f, 100.0f, 12.0f, 0);
     add_text(page, "where the reeds grew taller than a man", 86.0f, 114.0f, 12.0f, 0);
     add_text(page, "and the water never quite froze in winter", 86.0f, 128.0f, 12.0f, 0);

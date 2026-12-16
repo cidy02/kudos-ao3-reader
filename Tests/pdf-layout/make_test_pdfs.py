@@ -16,6 +16,18 @@ LEFT = 72
 TOP = 720
 WRAP = 88
 
+GAP_HEADING_PARAGRAPHS = [
+    "The ferry left at dawn with nobody aboard but the pilot and a crate of oranges.",
+    "By noon the fog had lifted from the strait and the gulls followed the wake.",
+    "Marta counted the lighthouses as they passed, the way her father had taught her.",
+    "There were seven on the northern shore and only two on the southern one.",
+    "She wrote the numbers in the back of her notebook and drew a line under them.",
+    "The island rose out of the water like the back of a sleeping animal.",
+    "Nobody met the boat, so she carried the crate up the hill herself.",
+    "The house at the top had been empty for a year and smelled of dust and salt.",
+    "She opened every window and sat on the step until the light went orange.",
+]
+
 PROSE = [
     "Mara counted the lanterns along the harbour wall twice, because the first count came out odd and the old "
     "keeper had always insisted there were forty. The fog made the far ones look like smudges of butter on grey "
@@ -191,6 +203,28 @@ def case_gap_scene_break():
     return [Page(content)]
 
 
+def case_gap_before_heading():
+    # Wide space above a centred chapter heading in the body's size, and above a left-aligned larger heading, is the
+    # heading's own and no scene break; the same space between two body paragraphs still is one.
+    short = GAP_HEADING_PARAGRAPHS
+    pieces = [short[0], short[1], ("Chapter Two", 273, "F3", 12), short[2], short[3], short[4],
+              ("Part Three", LEFT, "F3", 18), short[5], short[6], short[7], short[8]]
+    content = ""
+    y = TOP
+    for index, piece in enumerate(pieces):
+        if isinstance(piece, tuple):
+            title, x, font, size = piece
+            content += text(title, x, y, font, size)
+            y -= 30
+            continue
+        for line in wrap(piece, 50):  # two lines each, so the page's own line pitch is a line's
+            content += text(line, LEFT, y)
+            y -= 14
+        following = pieces[index + 1] if index + 1 < len(pieces) else None
+        y -= 70 if isinstance(following, tuple) or piece == short[6] else 12
+    return [Page(content)]
+
+
 def case_edge_blank_scene_break():
     # Page 1 ends on a centered line of spaces (a blank paragraph marking a break) that landed at the page bottom.
     content = ""
@@ -229,6 +263,27 @@ def case_verse_and_hyphen():
     y -= 14
     content += text("thing of a temper, who whistled the same four notes every evening without ever finishing the tune.",
                     LEFT, y)
+    return [Page(content)]
+
+
+LINE_JOINS = [
+    "The keeper said the corridor was long and grey and, to anyone passing through it, quite unremark-",
+    "able in every way; she had walked it a hundred times before the lamps were lit and the old\x97",
+    "swallowing gulls settled on the wall. Nobody asked where the man with the pole had come from",
+    "\x97she knew better than to ask\x97and when he whistled his four notes she only nodded and kept",
+]
+LINE_JOINS_ITALIC = ("her eyes on the door, where somebody had chalked a word she could not quite ", "remem-", "bered",
+                     " the next morning, though she tried for most of the long walk home again.")
+
+
+def case_line_joins():
+    # (\x97 is the em dash in the base fonts' WinAnsi encoding.) Wrapped lines of one paragraph: a word broken by a
+    # line-end hyphen joins without the hyphen or a space, an unspaced em dash at either side of a break joins with
+    # nothing between, and an italic word broken across lines keeps its italic range whole and no wider.
+    content = "".join(text(line, LEFT, TOP - 14 * i) for i, line in enumerate(LINE_JOINS))
+    y = TOP - 14 * len(LINE_JOINS)
+    a, b, c, d = LINE_JOINS_ITALIC
+    content += runs([("F1", a), ("F2", b)], LEFT, y) + runs([("F2", c), ("F1", d)], LEFT, y - 14)
     return [Page(content)]
 
 
@@ -524,15 +579,42 @@ def drop_cap_lines():
     out = ""
     y = TOP
     for index, line in enumerate(wrap(PROSE[0][1:], 70)):
-        out += text(line, 110 if index < 3 else LEFT, y)
+        out += text(line, 120 if index < 3 else LEFT, y)
         y -= 14
     return out
 
 
 def case_drop_cap():
-    # A three-line drop cap, drawn before its paragraph (page 1) and after it (page 2).
-    cap = text(PROSE[0][0], LEFT, TOP - 28, size=40)
+    # A three-line drop cap, drawn before its paragraph (page 1) and after it (page 2). At 52 pt its capital height
+    # (about 0.7 of its size) reaches the first line's capitals, as a word processor sizes a three-line initial.
+    cap = text(PROSE[0][0], LEFT, TOP - 28, size=52)
     return [Page(cap + drop_cap_lines()), Page(drop_cap_lines() + cap)]
+
+
+CAP_BESIDE = ["he keeper climbed the tower stairs one slow step at a time while the gulls argued on the",
+              "rail below him and the boats knocked against the quay in the grey light before morning",
+              "and the tide went out across the flats as it always had and always would too."]
+CAP_NEXT = ["She trimmed the wick and wiped the glass and counted the ships that had come home",
+            "in the night, and then she went down the stairs to the kitchen to make the tea for both of them."]
+CAP_BODY = ["Nobody in the village could remember a winter as long as that one, and the older men",
+            "who mended nets on the harbour wall said that the sea itself had forgotten how to thaw again."]
+CAP_QUOTE = ["Keep the light burning, my mother wrote, whatever the weather does and whoever",
+             "knocks at the door after dark, until the last of the boats is safely home in the harbour."]
+
+
+def case_drop_cap_paragraphs():
+    # Paragraph breaks around a three-line drop cap whose paragraph fits beside it. Page 1: its short last line beside
+    # the initial must not read as centred, and the next paragraph, indented less than the lines beside the initial,
+    # still starts a new paragraph. Page 2: the initial's paragraph follows an indented quotation whose lines start
+    # where the lines beside the initial do, and a centred dinkus follows it.
+    cap = text("T", LEFT, TOP - 28 - 42, size=52)
+    page1 = paragraph(CAP_BODY, LEFT, TOP)[0] + cap + paragraph(CAP_BESIDE, 108, TOP - 42)[0]
+    page1 += text(CAP_NEXT[0], LEFT + 22, TOP - 84) + text(CAP_NEXT[1], LEFT, TOP - 98)
+    page2 = paragraph(CAP_QUOTE, 108, TOP)[0] + text("T", LEFT, TOP - 28 - 28, size=52)
+    page2 += paragraph(CAP_BESIDE, 108, TOP - 28)[0] + text("* * *", 291, TOP - 70)
+    page2 += paragraph(CAP_BODY, LEFT, TOP - 84)[0] + text(CAP_NEXT[0], LEFT + 22, TOP - 112)
+    page2 += text(CAP_NEXT[1], LEFT, TOP - 126)
+    return [Page(page1), Page(page2)]
 
 
 JUSTIFIED = wrap(PROSE[2], 60)
@@ -631,7 +713,7 @@ DROP_CAP_WORD_LINES = ["was born in a small house at the edge of the marsh, wher
 
 
 def drop_cap_word_page(cap, indent, cap_first=True, leading=" ", trailing=""):
-    cap_text = text(cap + trailing, LEFT, TOP - 28, size=40)
+    cap_text = text(cap + trailing, LEFT, TOP - 28, size=52)
     body = ""
     y = TOP
     for index, line in enumerate(DROP_CAP_WORD_LINES):
@@ -643,8 +725,8 @@ def drop_cap_word_page(cap, indent, cap_first=True, leading=" ", trailing=""):
 def case_drop_cap_words():
     # A drop cap that is a one-letter word: "I" or "A", then a space glyph before the first line's text (drawn
     # before or after the lines), or a space glyph after the initial itself. The space must survive.
-    return [drop_cap_word_page("I", 13.33), drop_cap_word_page("A", 28.9, cap_first=False),
-            drop_cap_word_page("I", 16.66, leading="", trailing=" ")]
+    return [drop_cap_word_page("I", 17.33), drop_cap_word_page("A", 37.57, cap_first=False),
+            drop_cap_word_page("I", 21.66, leading="", trailing=" ")]
 
 
 STAMP = "BT /F5 10 Tf 0 1 -1 0 40 200 Tm (DRAFT - NOT FOR DISTRIBUTION) Tj ET\n"
@@ -913,9 +995,12 @@ CASES = {
     "req5_reading_order": case_req5_reading_order,
     "drawn_rule_scene_break": case_drawn_rule_scene_break,
     "gap_scene_break": case_gap_scene_break,
+    "gap_before_heading": case_gap_before_heading,
+    "drop_cap_paragraphs": case_drop_cap_paragraphs,
     "edge_blank_scene_break": case_edge_blank_scene_break,
     "margin_page_numbers": case_margin_page_numbers,
     "verse_and_hyphen": case_verse_and_hyphen,
+    "line_joins": case_line_joins,
     "styled_runs": case_styled_runs,
     "centered_heading": case_centered_heading,
     "rotated_and_cropped": case_rotated_and_cropped,

@@ -104,6 +104,17 @@ def check_gap(doc):
           "gap: expected one scene break in the large gap")
 
 
+def check_gap_before_heading(doc):
+    blocks = [b.replace("\n", " ") for b in texts(doc["pages"][0])]
+    check(blocks.count(MARKER) == 1, "gap before heading: expected exactly one scene break")
+    if MARKER in blocks:
+        at = blocks.index(MARKER)
+        check(at > 0 and blocks[at - 1] == m.GAP_HEADING_PARAGRAPHS[6]
+              and blocks[at + 1:at + 2] == [m.GAP_HEADING_PARAGRAPHS[7]],
+              "gap before heading: scene break not between the two body paragraphs")
+    check("Chapter Two" in blocks and "Part Three" in blocks, "gap before heading: heading lost")
+
+
 def check_edge_blank(doc):
     page1, page2 = texts(doc["pages"][0]), texts(doc["pages"][1])
     check(page1 and page1[-1] == MARKER and page1.count(MARKER) == 1, "edge blank: no scene break at page bottom")
@@ -120,8 +131,19 @@ def check_margin_numbers(doc):
 def check_verse(doc):
     blocks = texts(doc["pages"][0])
     check(len(blocks) == 2 and blocks[0] == "\n".join(m.VERSE), "verse: line breaks not kept")
-    check(len(blocks) == 2 and "some- thing" in blocks[1] and "\n" not in blocks[1],
+    check(len(blocks) == 2 and "something of a temper" in blocks[1] and "\n" not in blocks[1],
           "hyphen: hyphenated line end not joined")
+
+
+def check_line_joins(doc):
+    blocks = doc["pages"][0]["blocks"]
+    check(len(blocks) == 1, "line joins: expected one paragraph")
+    if len(blocks) == 1:
+        got = blocks[0]["text"]
+        for want in ("quite unremarkable in every", "the old\u2014swallowing gulls", "come from\u2014she knew",
+                     "could not quite remembered the next"):
+            check(want in got, f"line joins: {want!r} not in the text")
+        check(blocks[0]["italic"] == ["remembered"], f"line joins: italic range {blocks[0]['italic']}")
 
 
 def check_styles(doc):
@@ -236,6 +258,17 @@ def check_drop_cap(doc):
     for index, page in enumerate(doc["pages"]):
         check(texts(page) == [m.PROSE[0]], f"drop cap: page {index + 1} initial not joined to its paragraph")
         check(not any(b["larger"] for b in page["blocks"]), f"drop cap: page {index + 1} flagged larger")
+
+
+def check_drop_cap_paragraphs(doc):
+    pages = [texts(page) for page in doc["pages"]]
+    capped = "T" + " ".join(m.CAP_BESIDE)
+    body, following = " ".join(m.CAP_BODY), " ".join(m.CAP_NEXT)
+    check(len(pages) == 2, "drop cap paragraphs: page count")
+    if len(pages) == 2:
+        check(pages[0] == [body, capped, following], "drop cap paragraphs: paragraphs around the initial wrong")
+        check(pages[1] == [" ".join(m.CAP_QUOTE), capped, MARKER, body, following],
+              "drop cap paragraphs: initial's paragraph glued to the quotation or the dinkus")
 
 
 def check_same_baseline_columns(doc):
@@ -421,9 +454,12 @@ CHECKS = {
     "req5_reading_order": check_req5,
     "drawn_rule_scene_break": check_drawn_rule,
     "gap_scene_break": check_gap,
+    "gap_before_heading": check_gap_before_heading,
+    "drop_cap_paragraphs": check_drop_cap_paragraphs,
     "edge_blank_scene_break": check_edge_blank,
     "margin_page_numbers": check_margin_numbers,
     "verse_and_hyphen": check_verse,
+    "line_joins": check_line_joins,
     "styled_runs": check_styles,
     "centered_heading": check_heading,
     "rotated_and_cropped": check_rotated,
