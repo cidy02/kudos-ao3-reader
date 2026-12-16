@@ -1470,18 +1470,16 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
 /// only where both edges facing the gap line up like justified columns: on at least two of the lines and two thirds
 /// of them (the gap's own line included), within KPL_JUSTIFIED_EDGE_EM of the edge.
 #define KPL_JUSTIFIED_EDGE_EM 0.3f
-/// A running head or foot is the page's top or bottom line, cut in at most KPL_RUNNING_HEAD_PIECES pieces and set on
-/// the text measure as a head is (the whole line centred on the measure, or one side at an edge of the measure and
-/// the other side reaching the other edge or centred; a chapter heading "3 ⇥ The Fall" ends far short of the right
-/// edge). It is split at a gap of at least KPL_RUNNING_HEAD_GAP_EM when it stands at least KPL_RUNNING_HEAD_SPACE_EM
-/// from the body and either lies in the page's outer margin band (KPL_TOP_MARGIN_BAND, KPL_BOTTOM_MARGIN_BAND) or is
-/// "head-like": one side of the gap is a 1–4 digit page number (at its edge of the measure, unless the whole line is
-/// centred), and the line is not bold and is set no larger than KPL_RUNNING_HEAD_MAX_SIZE times the body size or the
-/// size of the body line next to it. A head-like line set closer to the body, as word processors set a header by
-/// default, is split at a gap of at least KPL_RUNNING_HEAD_NUMBER_GAP_EM (a footnote's number stands closer to its
-/// text) when it is cut in at most KPL_RUNNING_HEAD_CLOSE_PIECES pieces and stands from the body by at least the
-/// body's own line step there plus KPL_RUNNING_HEAD_MARGIN_EM (and at least KPL_RUNNING_HEAD_CLEAR_EM), so a body line
-/// at the body's own spacing never counts.
+/// A running head or foot is the page's top or bottom line, cut in at most KPL_RUNNING_HEAD_PIECES pieces, that does
+/// not have a chapter heading's shape (kpl_chapter_heading_shape: "3 ⇥ The Fall"). It is split at a gap of at least
+/// KPL_RUNNING_HEAD_GAP_EM when it stands at least KPL_RUNNING_HEAD_SPACE_EM from the body and either lies in the
+/// page's outer margin band (KPL_TOP_MARGIN_BAND, KPL_BOTTOM_MARGIN_BAND) or is "head-like": one side of the gap is a
+/// 1–4 digit page number, and neither character next to the gap is bold or set larger than KPL_RUNNING_HEAD_MAX_SIZE
+/// times the body size or the size of the body line next to it. A head-like line set closer to the body, as word
+/// processors set a header by default, is split at a gap of at least KPL_RUNNING_HEAD_NUMBER_GAP_EM (a footnote's
+/// number stands closer to its text) when it is cut in at most KPL_RUNNING_HEAD_CLOSE_PIECES pieces and stands from
+/// the body by at least the body's own line step there plus KPL_RUNNING_HEAD_MARGIN_EM (and at least
+/// KPL_RUNNING_HEAD_CLEAR_EM), so a body line at the body's own spacing never counts.
 #define KPL_RUNNING_HEAD_BAND 0.12f
 #define KPL_RUNNING_HEAD_SPACE_EM 2.5f
 #define KPL_RUNNING_HEAD_CLEAR_EM 1.5f
@@ -1773,29 +1771,32 @@ static int kpl_edge_line_apart(const KPLGutterContext *context, float baseline, 
     return space >= KPL_RUNNING_HEAD_SPACE_EM * size;
 }
 
-/// Whether a line reaching from `lineX0` to `lineX1`, with a gap from `gapX0` to `gapX1`, sits on the text measure
-/// as a running head does: the whole line centred on the measure, or one side at its edge of the measure and the other
-/// side reaching the other edge or centred on the measure. `numberSide` names the side that must be at its edge (1 left, 0 right, -1 either). A chapter
-/// heading "3 ⇥ The Fall" ends far short of the right edge and is not centred. True when the measure is unknown.
-static int kpl_head_on_measure(const KPLGutterContext *context, float lineX0, float lineX1, float gapX0, float gapX1,
-                               int numberSide, float size) {
+/// Whether a line reaching from `lineX0` to `lineX1`, with a gap from `gapX0` to `gapX1`, has a chapter heading's
+/// shape: a number first in reading order (`numberFirst`, at the left in a left-to-right line) and a title after the
+/// gap that starts before the middle of the text measure and ends short of its far edge (by more than
+/// KPL_RUNNING_HEAD_EDGE_EM), with neither the title nor the whole line centred on the measure (within
+/// KPL_RUNNING_HEAD_CENTRE_EM), as "3 ⇥ The Fall". A running
+/// head with its number first has its title at the far edge or centred ("17 ⇥ THE LANTERNS"); one with its number
+/// last may stop at any tab stop. -1 when the number comes first but the measure is unknown (too few runs).
+static int kpl_chapter_heading_shape(const KPLGutterContext *context, float lineX0, float lineX1, float gapX0,
+                                     float gapX1, int numberFirst, int rtl, float size) {
+    if (!numberFirst) {
+        return 0;
+    }
     float left = context->bodyLeft, right = context->bodyRight;
     if (!(right > left)) {
-        return 1;
+        return -1;
     }
     float edge = KPL_RUNNING_HEAD_EDGE_EM * size;
     float centre = KPL_RUNNING_HEAD_CENTRE_EM * size;
     float middle = 0.5f * (left + right);
-    int leftEdge = lineX0 <= left + edge;
-    int rightEdge = lineX1 >= right - edge;
-    int leftCentred = fabsf(0.5f * (lineX0 + gapX0) - middle) <= centre;
-    int rightCentred = fabsf(0.5f * (gapX1 + lineX1) - middle) <= centre;
-    int numberLeftOk = leftEdge && (rightEdge || rightCentred);
-    int numberRightOk = rightEdge && (leftEdge || leftCentred);
     if (fabsf(0.5f * (lineX0 + lineX1) - middle) <= centre) {
-        return 1;  // the whole line centred, as a footer "Jane Author ⇥ 1" set on a centre tab
+        return 0;
     }
-    return numberSide == 1 ? numberLeftOk : numberSide == 0 ? numberRightOk : (numberLeftOk || numberRightOk);
+    if (rtl) {
+        return gapX0 > middle && lineX0 > left + edge && fabsf(0.5f * (lineX0 + gapX0) - middle) > centre;
+    }
+    return gapX1 < middle && lineX1 < right - edge && fabsf(0.5f * (gapX1 + lineX1) - middle) > centre;
 }
 
 /// Counts the values among `values` within `tolerance` of `edge`.
@@ -1972,24 +1973,24 @@ static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const K
             lineX0 = kpl_minf(lineX0, pieceX0[piece]);
             lineX1 = kpl_maxf(lineX1, pieceX1[piece]);
         }
-        if (apart && outer && gap >= KPL_RUNNING_HEAD_GAP_EM * size
-            && kpl_head_on_measure(context, lineX0, lineX1, gutterStart, gutterEnd, -1, size)) {
+        int numberBefore = kpl_line_is_page_number(lineFirst, lastLetter);
+        // A line shaped as a chapter heading is never split; one that may be (number first, measure unknown) is split
+        // only on the wider evidence of the outer band or of standing apart at a wide gap.
+        int shape = kpl_chapter_heading_shape(context, lineX0, lineX1, gutterStart, gutterEnd, numberBefore, rtl, size);
+        int heading = shape == 1;
+        if (apart && outer && gap >= KPL_RUNNING_HEAD_GAP_EM * size && !heading) {
             return 1;  // a running head or foot in the margin: the body's lines next to it say nothing about it
         }
-        if (apart || clear) {
-            int numberBefore = kpl_line_is_page_number(lineFirst, lastLetter);
+        if ((apart || clear) && !heading) {
             int number = numberBefore || kpl_rest_is_page_number(context, at, ch);
-            // Not bold (chapter headings often are, running heads rarely) and not larger than the body.
+            // Neither character next to the gap bold (chapter headings often are, running heads rarely) nor larger
+            // than the body.
             uint32_t boldFlags = KPL_CHAR_BOLD | KPL_CHAR_DRAWN_BOLD;
             float bodySize = kpl_maxf(context->bodySize, nearSize);
             int headLike = number && (lastLetter->flags & boldFlags) == 0 && (ch->flags & boldFlags) == 0
                 && (!(bodySize > 0.0f) || size <= KPL_RUNNING_HEAD_MAX_SIZE * bodySize);
-            if (headLike) {
-                int numberLeft = rtl ? !numberBefore : numberBefore;
-                headLike = kpl_head_on_measure(context, lineX0, lineX1, gutterStart, gutterEnd, numberLeft, size);
-            }
             if (headLike && ((apart && gap >= KPL_RUNNING_HEAD_GAP_EM * size)
-                             || (clear && pieces <= KPL_RUNNING_HEAD_CLOSE_PIECES))) {
+                             || (clear && pieces <= KPL_RUNNING_HEAD_CLOSE_PIECES && shape == 0))) {
                 return 1;  // a running head or foot with its page number
             }
         }

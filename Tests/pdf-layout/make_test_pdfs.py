@@ -574,7 +574,7 @@ def case_huge_media_box():
 
 
 
-# Cases for defects found in review round 3 (2026-12-14).
+# Cases for defects found in review round 3 (2026-12-16).
 
 GAP_PARAGRAPH = ["The rain had stopped by the time she reached the old house on the hill and the windows were",
                  "dark. She stood at the gate for a long while, listening to the wind move through the trees",
@@ -806,13 +806,22 @@ def case_wide_caesura_verse():
     return [Page(verse_top), Page(prose)]
 
 
-# Cases for defects found in review round 6 (2026-12-16).
+# Cases for defects found in review rounds 6 to 8 (2026-12-16).
 
 HEAD_TITLE = "The Lanterns"
 DOUBLE_FOOT = ["then", "1984"]
 BOLD_HEADING = ("3", "The Fall")
 OUTER_HEAD = ("THE LANTERNS", "17")
 CENTRED_FOOT = ("Jane Author", "1")
+LONG_HEAD = ("17", "The Lanterns of the Long Night Returning")
+CONTENTS_ROW = ("Part One", "The Fall", "3")
+COLUMN_TOP = ["came in", "1984"]
+
+
+def centred(txt, y, font="F1", size=12, middle=None):
+    # A rough centring for the base-14 Times faces (about half an em per character).
+    middle = middle if middle is not None else (LEFT + 525) / 2
+    return text(txt, round(middle - 0.25 * size * len(txt)), y, font, size)
 
 
 def case_running_head_spacing():
@@ -821,11 +830,23 @@ def case_running_head_spacing():
     # double-spaced body (28 pt) with a long single-spaced block quote in the middle, whose last line "then ⇥ 1984"
     # (justified a word at a time) sits in the bottom band 28 pt under the line before: no word may come apart
     # (the step next to the line, not the page's commonest step, decides). Page 3: a bold chapter heading at body
-    # size set with a tab in the top margin band. Page 4: the same heading in italic, 5.5 em gap, 30 pt above the body
-    # below the margin band: "3" must stay with its title in both. Page 5: a 10 pt head 30 pt above a three-line page:
-    # the number must come apart. Page 6: a bold head across the measure in the top margin band: the number must come
-    # apart. Page 7: a footer centred on the measure, "Jane Author ⇥ 1", 21 pt under the body: the number must come
-    # apart.
+    # size set with a tab in the top margin band. Page 4: the same heading in italic, a 5 em gap, 30 pt above the body
+    # below the margin band: "3" must stay with its title in both (a chapter heading's shape: number first, title
+    # starting before the middle and ending short of the right edge). Page 5: a 10 pt head 30 pt above a three-line
+    # page: the number must come apart. Page 6: a bold head across the measure in the top margin band: the number must
+    # come apart. Page 7: a footer centred on the measure, "Jane Author ⇥ 1", 21 pt under the body: the number must
+    # come apart. Page 8: a bold "3 ⇥ The Fall" centred, 30 pt above the body below the margin band: stays whole (bold,
+    # which running heads rarely are). Page 9: a close header whose number sits on a tab stop 60 pt short of the right edge: the
+    # number must come apart. Page 10: a close header "Jane Author ⇥ 17" with the number centred: the number must come
+    # apart. Page 11: an italic "3 ⇥ The Fall" over three lines (too few runs to place the measure): stays whole.
+    # Page 12: a 16 pt regular "3 ⇥ The Fall" centred over a 12 pt body: stays whole (larger than the body).
+    # Page 13: a close header "17 ⇥ (long title)" whose whole line is centred, its title off centre: the number must
+    # come apart (a centred line is no chapter heading). Page 14: a close header "17 ⇥ The Lanterns" whose title starts
+    # past the middle: the number must come apart. Page 15: a contents row in three pieces, "Part One ⇥ The Fall ⇥ 3",
+    # 24 pt above the single-spaced entries: stays whole (a close line in three pieces is not taken for a head).
+    # Page 16: two columns on offset baselines, the left single-spaced, the right double-spaced; the right column's
+    # first line "came in ⇥ 1984" (justified a word at a time) stands one double step above the next line of its own
+    # column: stays whole (the step is read in the line's own column, not from the left column's lines between).
     page1 = (text(HEAD_TITLE, LEFT, TOP + 21) + text("7", 530, TOP + 21)
              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
     double_top = "".join(text(line, LEFT, TOP - 28 * i) for i, line in enumerate(EDGE_LINES[:6]))
@@ -842,7 +863,27 @@ def case_running_head_spacing():
              + paragraph(EDGE_LINES[:40], LEFT, 720)[0])
     page7 = (paragraph(EDGE_LINES[:46], LEFT, TOP)[0]
              + text(CENTRED_FOOT[0], 230, 69) + text(CENTRED_FOOT[1], 350, 69))
-    return [Page(page1), Page(page2), Page(page3), Page(page4), Page(page5), Page(page6), Page(page7)]
+    page8 = (text(BOLD_HEADING[0], 250, 730, "F3", 12) + text(BOLD_HEADING[1], 306, 730, "F3", 12)
+             + paragraph(EDGE_LINES[:40], LEFT, 700)[0])
+    page9 = (text(HEAD_TITLE, LEFT, TOP + 21) + text("7", 460, TOP + 21)
+             + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
+    page10 = (text(CENTRED_FOOT[0], LEFT, TOP + 21) + text("17", 292, TOP + 21)
+              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
+    page11 = (text(BOLD_HEADING[0], LEFT, 730, "F2", 12) + text(BOLD_HEADING[1], LEFT + 66, 730, "F2", 12)
+              + paragraph(EDGE_LINES[:3], LEFT, 700)[0])
+    page12 = (text(BOLD_HEADING[0], 240, 730, "F1", 16) + text(BOLD_HEADING[1], 310, 730, "F1", 16)
+              + paragraph(EDGE_LINES[:40], LEFT, 700)[0])
+    page13 = (text(LONG_HEAD[0], 150, TOP + 21) + text(LONG_HEAD[1], 230, TOP + 21)
+              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
+    page14 = (text(LONG_HEAD[0], LEFT, TOP + 21) + text(HEAD_TITLE, 330, TOP + 21)
+              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
+    page15 = (spread_words(CONTENTS_ROW, [LEFT, 200, 530], TOP + 24)
+              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
+    left = "".join(text(line[:34], LEFT, TOP - 7 - 14 * i) for i, line in enumerate(EDGE_LINES[:40]))
+    right = "".join(text(line[:34], 320, TOP - 28 * i) for i, line in enumerate(EDGE_LINES[:20]))
+    page16 = spread_words(COLUMN_TOP, [320, 500], TOP + 28) + left + right
+    return [Page(page) for page in (page1, page2, page3, page4, page5, page6, page7, page8, page9, page10, page11,
+                                    page12, page13, page14, page15, page16)]
 
 
 CASES = {

@@ -66,23 +66,27 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   A running head or foot has no such evidence, and the body next to it may run across its gap. The gap is split as
   one when the line is the page's top or bottom line, lies in the top or bottom 12% of the page, is cut in at most
   three pieces, the gap is at least 3.5 em wide (a footnote's number or a section number stands closer to its text),
-  the tab-stop rule above does not hold (a contents list's first and last entries), and the line sits on the text
-  measure as a head does: the whole line centred on the measure, or one side at an edge of the measure (within
-  1.5 em) and the other reaching the other edge or centred on the measure (within 2 em). The measure is the 10th
-  percentile of where the page's runs start and the 90th of where they end. A chapter heading "3 ⇥ The Fall" ends
-  far short of the right edge and keeps its number. Then either
+  the tab-stop rule above does not hold (a contents list's first and last entries), and the line does not have a
+  chapter heading's shape: a page number first (at the left in a left-to-right line), then a title that starts
+  before the middle of the text measure and ends more than 1.5 em short of its far edge, with neither the title nor
+  the whole line centred on the measure (within 2 em), as "3 ⇥ The Fall". A running head with its number first has
+  its title at the far edge or centred ("17 ⇥ THE LANTERNS"); one with its number last may stop at any tab stop
+  ("The Lanterns ⇥ 7" with the 7 short of the right margin). The measure is the 10th percentile of where the page's
+  runs start and the 90th of where they end, read only on pages with at least six runs; where it is unknown, a line
+  with its number first is split only on the first evidence below or on the 2.5 em and 6 em evidence of the second.
+  Then either
   - the line lies in the outer margin band the paragraph rules use for page chrome (top 6.5%, bottom 8%,
     `KPL_TOP_MARGIN_BAND`/`KPL_BOTTOM_MARGIN_BAND`, shared through `KudosPDFLayout.h`), its baseline is at least
     2.5 em from any other line's, and the gap is at least 6 em wide; or
   - one whole side of the gap is a page number of 1 to 4 digits with dashes or dots around it ("CHAPTER ONE", then
-    "17"; "18", then "THE LANTERNS"), at its edge of the measure unless the whole line is centred, the line is not
-    bold and is set no larger than 1.15 times the larger of the page's body size (the size that covers the middle of
-    its text, by width) and the size of the body line next to it, and either its baseline is at least 2.5 em from the
-    body's and the gap at least 6 em, or the line is cut in at most two pieces and its baseline stands from the
-    body's by at least the body's own line step there plus 0.3 em, and by at least 1.5 em (a word processor's default
-    header, about 1.75 em above the body). The line step is read next to the line, in its column: from the body line
-    beside it to the next line further in that overlaps it, so a block quote or a second column on other baselines
-    elsewhere on the page does not change it; where no such line is found, 2.5 em is needed.
+    "17"; "18", then "THE LANTERNS"), neither character next to the gap is bold or set larger than 1.15 times the
+    larger of the page's body size (the size that covers the middle of its text, by width) and the size of the body
+    line next to it, and either its baseline is at least 2.5 em from the body's and the gap at least 6 em, or the
+    line is cut in at most two pieces and its baseline stands from the body's by at least the body's own line step
+    there plus 0.3 em, and by at least 1.5 em (a word processor's default header, about 1.75 em above the body). The
+    line step is read next to the line, in its column: from the body line beside it to the next line further in that
+    overlaps it (looking at most 64 runs on), so a block quote or a second column on other baselines elsewhere on the
+    page does not change it; where no such line is found, 2.5 em is needed.
 
   Roman numerals are not read ("vi" may be a word). So the margin page-number rules can drop the number and repeated
   heads can be recognised, while a body line at the page's edge at the body's own spacing (a justified line drawn a

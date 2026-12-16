@@ -103,7 +103,7 @@ These are what was left open on purpose:
     translating `lib/**` logic. Owner decision: rewrite both parts from a behaviour-only description by a writer who
     has not read the Ruby (the tag list can be taken from observed AO3 output), or accept them. Neither file is in
     `otwarchive-citations-check.md` yet. This branch changes neither file.
-34. PDF layout (rounds 4 to 7): wide gaps on one baseline are split only on clear evidence, as
+34. PDF layout (rounds 4 to 8): wide gaps on one baseline are split only on clear evidence, as
     `docs/PDF_ENGINE_PDFIUM.md` (Columns) describes. Known limits of the final rule: (a) tab-stop text is told from
     row-by-row columns by width (the narrow side under 8.5 em, or 4.25 em when every line has three or more pieces);
     (b) lines drawn across the gap in one go (verse with a caesura whose halves are both over 8.5 em, or columns drawn
@@ -111,17 +111,20 @@ These are what was left open on purpose:
     the lines within 4 em), so ragged-right columns drawn row by row stay glued row by row (rare in fiction), and
     justified columns whose window is mostly short paragraph-end lines (dense dialogue) may too; (c) a running head
     or foot is split only as described in `PDF_ENGINE_PDFIUM.md` (top or bottom line in the 12% band, at most three
-    pieces, set on the text measure, then the outer-band rule or the page-number rule). Known limits: a three-piece
-    header set closer than 2.5 em ("Jane Author ⇥ The Lanterns ⇥ 1") keeps its number; a header set nearer a
-    double-spaced body than one of its line steps plus 0.3 em stays glued to its number; a two-piece line ending in a
-    number set below extra paragraph space (or below a block quote's last line followed by the body's wider spacing)
-    can count as clear and lose its number to the edge page-number rule; a regular-weight heading of up to 1.15 times
-    the body size that spans the measure or is centred, with its number at an edge, is split like a head; the measure
-    is a percentile of run edges, so a page of mostly short or indented runs may misplace it; roman numerals are not
-    read, so a roman-numbered head below the outer band stays whole; and a lone line set like a head at a page's top
-    or bottom (a contents entry "Epilogue … 41" alone at a page's foot) is split too, and the app then drops its
-    number as an edge page number; (d) a two-word line justified by word
-    spacing (Tw) has no second stretched space to tell it from a trailing space before a gutter.
+    pieces, not shaped as a chapter heading, then the outer-band rule or the page-number rule). Known limits: a
+    three-piece header set closer than 2.5 em ("Jane Author ⇥ The Lanterns ⇥ 1") keeps its number; a header set
+    nearer the body than one of its line steps plus 0.3 em and also closer than 2.5 em (or with a gap under 6 em)
+    keeps its number, so one close over a double-spaced body stays glued; a two-piece line with a number at one end
+    set apart from the body by extra paragraph space, at the page's top or bottom (or below a block quote's last line
+    followed by the body's wider spacing), can count as clear and lose its number to the edge page-number rule; a
+    chapter heading "3 ⇥ The Fall" that is not bold and no larger than 1.15 times the body is split like a head when
+    the whole line is centred, or its title starts past the middle or reaches the far edge (a bold heading in the
+    outer margin band is split too); the measure is read only on pages with six or more runs and is a percentile of
+    run edges, so a page of mostly short or indented runs may misplace it, and on a sparser page a number-first line
+    is judged on the wider evidence alone; roman numerals are not read, so a roman-numbered head below the outer band
+    stays whole; and a lone line set like a head at a page's top or bottom (a contents entry "Epilogue … 41" alone
+    at a page's foot) is split too, and the app then drops its number as an edge page number; (d) a two-word line
+    justified by word spacing (Tw) has no second stretched space to tell it from a trailing space before a gutter.
 35. PDF paragraphs: `kpp_has_text_in_vertical_band` scans every block for each gap between blocks, so a page with
     thousands of blocks takes seconds (about 4 s on a 16,000-segment test page, the same in every earlier build).
 36. KudosMail notices: the Rust standard library entry names its crates and licences in general terms (no rust-src

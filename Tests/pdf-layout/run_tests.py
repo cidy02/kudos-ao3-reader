@@ -370,24 +370,29 @@ def check_edge_body_lines(doc):
 
 def check_running_head_spacing(doc):
     pages = doc["pages"]
-    check(len(pages) == 7, "running head spacing: page count")
-    if len(pages) != 7:
+    check(len(pages) == 16, "running head spacing: page count")
+    if len(pages) != 16:
         return
     blocks = [[t.replace("\n", " ") for t in texts(page)] for page in pages]
-    first = blocks[0]
-    check(m.HEAD_TITLE in first and not any((m.HEAD_TITLE + " 7") in b for b in first),
-          f"running head spacing: a head set close above the body kept its page number: {[b[:30] for b in first]}")
     foot = " ".join(m.DOUBLE_FOOT)
     check(any(b.endswith(foot) for b in blocks[1]), f"running head spacing: double-spaced foot line split or a word "
           f"lost: {[b[-40:] for b in blocks[1]]}")
     heading = " ".join(m.BOLD_HEADING)
-    for number, name in ((2, "bold"), (3, "italic")):
+    for number in (2, 3, 7, 10, 11):
         check(any(heading in b for b in blocks[number]),
-              f"running head spacing: {name} chapter heading lost its number: {[b[:30] for b in blocks[number]]}")
-    for number, (head, page_number) in ((4, m.OUTER_HEAD), (5, m.OUTER_HEAD), (6, m.CENTRED_FOOT)):
-        check(head in blocks[number] and not any((head + " " + page_number) in b for b in blocks[number]),
+              f"running head spacing: page {number + 1} chapter heading lost its number: "
+              f"{[b[:30] for b in blocks[number]]}")
+    heads = ((0, m.HEAD_TITLE, "7"), (4, m.OUTER_HEAD[0], m.OUTER_HEAD[1]), (5, m.OUTER_HEAD[0], m.OUTER_HEAD[1]),
+             (6, m.CENTRED_FOOT[0], m.CENTRED_FOOT[1]), (8, m.HEAD_TITLE, "7"), (9, m.CENTRED_FOOT[0], "17"),
+             (12, m.LONG_HEAD[1], m.LONG_HEAD[0]), (13, m.HEAD_TITLE, m.LONG_HEAD[0]))
+    for number, head, page_number in heads:
+        joined = [head + " " + page_number, page_number + " " + head]
+        check(head in blocks[number] and not any(j in b for b in blocks[number] for j in joined),
               f"running head spacing: page {number + 1} head or foot kept its page number: "
               f"{[b[:30] for b in blocks[number]]}")
+    for number, line in ((14, " ".join(m.CONTENTS_ROW)), (15, " ".join(m.COLUMN_TOP))):
+        check(any(b.startswith(line) for b in blocks[number]),
+              f"running head spacing: page {number + 1} top line came apart: {[b[:30] for b in blocks[number]]}")
 
 
 def check_wide_caesura_verse(doc):
