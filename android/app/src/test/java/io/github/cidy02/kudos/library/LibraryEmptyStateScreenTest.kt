@@ -153,8 +153,8 @@ class LibraryEmptyStateScreenTest {
         openMore()
         compose.onNodeWithText("Reading Insights").assertIsDisplayed()
         compose.onNodeWithText("Select").assertIsDisplayed()
+        // The menu's empty-state entries are gone (the dashboard has its own On AO3 panel).
         compose.onNodeWithText("Open Queues").assertDoesNotExist()
-        compose.onNodeWithText("On AO3").assertDoesNotExist()
     }
 
     @Test fun hiddenMatureWorksLeaveTheEmptyViewButKeepInsightsInHideMode() {
