@@ -77,9 +77,9 @@ class Parity3hfSheetsTest {
         val bitmap = snapshot()
         val top = Color(bitmap.getPixel(2, 2))
         val ground = Color(bitmap.getPixel(2, ((height + 8) * density).toInt()))
-        val expected = palette.washStops.first().color.compositeOver(palette.theme.cardBackdrop)
+        val expected = palette.washStops.first().color.compositeOver(palette.theme.contentBackdrop)
         assertTrue("Wash top in $mode: $top != $expected", close(top, expected))
-        assertTrue("Wash ends at ${height}dp in $mode: $ground", close(ground, palette.theme.cardBackdrop))
+        assertTrue("Wash ends at ${height}dp in $mode: $ground", close(ground, palette.theme.contentBackdrop))
         bitmap.recycle()
     }
 

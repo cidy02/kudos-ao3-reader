@@ -61,6 +61,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,23 +84,93 @@ import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
 
-/** Spec numbers from `SubjectMetrics`. Layout sizes stay in dp; type uses sp. */
+/**
+ * The Rules board's "Shape and space" (T-484), from iOS `SubjectMetrics`
+ * (UIComponents/SubjectSurface.swift). Layout sizes stay in dp; type uses sp ([KudosType]).
+ *
+ * One edge (16), one corner (16) for every card, tile, cover, panel and hero, and capsules for
+ * chips and buttons until an accessibility text size lets their label wrap ([controlShape]).
+ */
 object SubjectMetrics {
+    /** The screen edge: 16 on every screen, for prose, headers and panels alike. */
     val gutter = 16.dp
-    val headerGutter = 26.dp
-    val panelGutter = 22.dp
-    val accountGutter = 16.dp
+
+    /** The same edge under the account lists' name for it. Not a second number. */
+    val accountGutter = gutter
+
+    /** Between two sections of a content screen (Home, Library). */
+    val sectionSpacing = 26.dp
+
+    /** Every card, tile, cover and panel. */
+    val cornerRadius = 16.dp
+
+    /**
+     * Chips and buttons: a capsule. iOS writes it as an infinite radius that SwiftUI clamps to
+     * half the shorter side; Compose says the same with a 50 % corner.
+     */
+    val capsuleShape: Shape = RoundedCornerShape(percent = 50)
+
+    /** The card corner as a shape, for a control whose label can wrap. */
+    val cardShape: Shape = RoundedCornerShape(cornerRadius)
+
+    /**
+     * A chip's or button's shape (iOS `controlShape(_:)`): a capsule, until an accessibility text
+     * size lets the label wrap; its round ends would then cut into the words, so it takes the card
+     * corner instead. In a composable, [subjectControlShape] reads the font scale for you.
+     */
+    fun controlShape(isAccessibilitySize: Boolean): Shape =
+        if (isAccessibilitySize) cardShape else capsuleShape
+
+    /** iOS's floating glass chrome buttons. Android draws Material icon buttons (owner, 2026-10-04). */
+    val chromeButton = 34.dp
+
+    /** The short rule under a kicker: 22×2.5 on a card, 26×2.5 on a page header. */
     val kickerRuleWidth = 22.dp
     val pageRuleWidth = 26.dp
     val kickerRuleHeight = 2.5.dp
+
+    /** Read-progress ring, and the stroke it is drawn with. */
     val ringDiameter = 68.dp
     val ringStroke = 5.dp
-    val rowRadius = 16.dp
-    val heroRadius = 18.dp
-    val chipRadius = 8.dp
+
+    /** The subject wash's height on a plain list (iOS `SubjectWashGeometry.height`). */
     val defaultWashHeight = 380.dp
-    val panelRadius = 14.dp
+
+    // Names from before T-484. Each is now the one number above; screens move to those names
+    // in their own packages, and these go once nothing calls them.
+
+    /** Before T-484: 26. Now [gutter]. */
+    val headerGutter = gutter
+
+    /** Before T-484: 22. Now [gutter]. */
+    val panelGutter = gutter
+
+    /** A list card's corner: [cornerRadius]. */
+    val rowRadius = cornerRadius
+
+    /** Before T-484: 18. Now [cornerRadius]. */
+    val heroRadius = cornerRadius
+
+    /** Before T-484: 14. Now [cornerRadius]. */
+    val panelRadius = cornerRadius
+
+    /**
+     * Before T-484: 8. Now [cornerRadius], which draws a capsule on a one-line chip (Compose
+     * clamps a corner to half the shorter side, as SwiftUI does). New code: [controlShape].
+     */
+    val chipRadius = cornerRadius
 }
+
+/**
+ * iOS `DynamicTypeSize.isAccessibilitySize`. Android's font scales run 0.85, 1, 1.15, 1.3, then
+ * 1.5, 1.8, 2 (Android 14); iOS's largest non-accessibility size is about 1.35 times the default
+ * and AX1 about 1.65, so the line sits above 1.3.
+ */
+fun isAccessibilityFontScale(fontScale: Float): Boolean = fontScale > 1.3f
+
+/** [SubjectMetrics.controlShape] at the current font scale. */
+@Composable
+fun subjectControlShape(): Shape = SubjectMetrics.controlShape(isAccessibilityFontScale())
 
 /**
  * A count on a chip or section header: 999, 1K, 1.5K, 48K, 312K, 1.2M. Foundation's compact
@@ -134,7 +205,7 @@ private fun TextUnit.asDp(): Dp = with(LocalDensity.current) { toDp() }
 
 /** iOS `DynamicTypeSize.isAccessibilitySize`: Android crosses it above 1.3x. */
 @Composable
-fun isAccessibilityFontScale(): Boolean = LocalDensity.current.fontScale > 1.3f
+fun isAccessibilityFontScale(): Boolean = isAccessibilityFontScale(LocalDensity.current.fontScale)
 
 /**
  * Full-bleed subject wash, aligned to the top. The gradient is [washHeight] tall
@@ -153,11 +224,16 @@ fun Modifier.subjectScreenWash(
     return subjectWash(palette, washHeight)
 }
 
-/** The wash alone. The shell repaints a page's top with it, and that must not count as a page's wash. */
+/**
+ * The wash alone. The shell repaints a page's top with it, and that must not count as a page's wash.
+ *
+ * Drawn over the plain content ground, `contentBackdrop` (white on Light, the canvas elsewhere), as
+ * iOS `SubjectWash` does; the wash ends transparent, so below [washHeight] that ground shows.
+ */
 @Composable
 fun Modifier.subjectWash(palette: SubjectPalette, washHeight: Dp): Modifier {
     val heightPx = with(LocalDensity.current) { washHeight.toPx() }
-    val backdrop = palette.theme.cardBackdrop
+    val backdrop = palette.theme.contentBackdrop
     val brush = palette.wash(heightPx)
     return drawBehind {
         drawRect(backdrop)
@@ -199,18 +275,24 @@ fun Modifier.subjectCard(
         .border(0.5.dp, palette.rowBorder, shape)
 }
 
-/** Glass ground behind a form group or a figure strip. */
+/**
+ * The ground behind a form group or a figure strip (iOS `SubjectPanelBackground`): the theme's
+ * panel fill (`subjectPanelFill`: the card tone on Sepia, Dark and OLED, Light's 9 % glass) under a
+ * 13 % glass hairline. [isFilled] off draws the outline alone, over a page's own wash;
+ * [showsHairline] off drops the outline.
+ */
 @Composable
 fun Modifier.subjectPanel(
-    cornerRadius: Dp = SubjectMetrics.panelRadius,
-    isFilled: Boolean = true
+    cornerRadius: Dp = SubjectMetrics.cornerRadius,
+    isFilled: Boolean = true,
+    showsHairline: Boolean = true
 ): Modifier {
     val tokens = LocalKudosTokens.current
     val shape = RoundedCornerShape(cornerRadius)
-    val fill = if (isFilled) tokens.glassFill(0.09) else Color.Transparent
+    val fill = if (isFilled) tokens.theme.subjectPanelFill else Color.Transparent
     return this
         .background(fill, shape)
-        .border(0.5.dp, tokens.glassStroke(0.13), shape)
+        .then(if (showsHairline) Modifier.border(0.5.dp, tokens.glassStroke(0.13), shape) else Modifier)
 }
 
 /**
@@ -264,14 +346,14 @@ fun SubjectRowSeparator(
     )
 }
 
-/** Uppercase subject label and the short rule under it. */
 /**
- * A small uppercase state pill in one colour (iOS `SubjectStateBadge`): 15 % fill, 35 % hairline.
- * A series's "Complete" and "Restricted", a draft's "3 days left". Read aloud as written.
+ * A small uppercase state pill in one colour (iOS `SubjectStateBadge`): a capsule with a 15 % fill
+ * and a 35 % hairline. A series's "Complete" and "Restricted", a draft's "3 days left". Read aloud
+ * as written.
  */
 @Composable
 fun SubjectStateBadge(text: String, color: Color, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(SubjectMetrics.chipRadius)
+    val shape = SubjectMetrics.capsuleShape
     Text(text.uppercase(), color = color, fontSize = 9.5.sp, lineHeight = 14.sp,
         fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp, maxLines = 1,
         modifier = modifier.background(color.copy(alpha = 0.15f), shape).border(0.5.dp, color.copy(alpha = 0.35f), shape)
@@ -279,6 +361,12 @@ fun SubjectStateBadge(text: String, color: Color, modifier: Modifier = Modifier)
             .clearAndSetSemantics { contentDescription = text })
 }
 
+/**
+ * The uppercase subject label and its short rule (iOS `SubjectKicker`), both in the subject's
+ * [SubjectPalette.kickerInk]: the accent on Light, the Themes board's legible text tone of the
+ * subject's hue on Sepia, Dark and OLED. [trailingCount] is the quieter "+N" for subjects a
+ * collapsed card is not showing.
+ */
 @Composable
 fun SubjectKicker(
     text: String,
@@ -293,13 +381,14 @@ fun SubjectKicker(
     trailing: (@Composable () -> Unit)? = null
 ) {
     val tokens = LocalKudosTokens.current
+    val ink = palette.kickerInk
     Column(modifier, verticalArrangement = Arrangement.spacedBy(ruleSpacing)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = text.uppercase(),
                 // A long name gives way, so the "+N" or the trailing pills stay on the line.
                 modifier = if (trailing != null || trailingCount > 0) Modifier.weight(1f, fill = false) else Modifier,
-                color = palette.accent,
+                color = ink,
                 fontSize = size,
                 lineHeight = (size.value * 1.4f).sp,
                 fontWeight = FontWeight.Bold,
@@ -322,12 +411,19 @@ fun SubjectKicker(
         Box(
             Modifier
                 .size(width = ruleWidth, height = SubjectMetrics.kickerRuleHeight)
-                .background(palette.accent, RoundedCornerShape(percent = 50))
+                .background(ink, SubjectMetrics.capsuleShape)
         )
     }
 }
 
-/** Kicker, rule, 32sp title, and an optional subtitle on the wash. */
+/**
+ * Kicker, rule, 32sp title, and an optional subtitle on the wash.
+ *
+ * Retired on iOS by T-481: pushed pages use the top bar's title, and a subject page that keeps its
+ * own heading uses [SubjectPageHeading] (no caps kicker except a work's fandom), with
+ * [SubjectPageFact] for the fact line under a bar title. Each area moves its screens in its own
+ * package; this goes once nothing calls it. Its gutter is now T-484's 16.
+ */
 @Composable
 fun SubjectHeaderBlock(
     kicker: String,
@@ -503,7 +599,12 @@ fun SectionRuleHeader(
     }
 }
 
-/** Rounded glass chip. Rects state something; the pill offers a toggle; dashed invites. */
+/**
+ * The redesign's chip (iOS `SubjectChip`). Neutral and tinted chips state something, the pill
+ * offers a toggle, the dashed chip invites. Since T-484 every one is a capsule; neutral, tinted and
+ * dashed chips take the card corner at accessibility text sizes, where their label may wrap to
+ * three lines ([subjectChipShape]); the pill stays a capsule, as iOS's does.
+ */
 @Composable
 fun SubjectChip(
     text: String,
@@ -515,12 +616,13 @@ fun SubjectChip(
     fontWeight: FontWeight? = null,
     horizontalPadding: Dp? = null,
     verticalPadding: Dp? = null,
-    maxLines: Int = if (isAccessibilityFontScale()) Int.MAX_VALUE else 1,
+    // A tag is read whole or not at all: iOS gives it three lines at the accessibility sizes.
+    maxLines: Int = if (isAccessibilityFontScale()) SubjectChipAccessibilityLines else 1,
     contentColor: Color? = null
 ) {
     val tokens = LocalKudosTokens.current
     val pill = style is SubjectChipStyle.Pill
-    val shape = if (pill) RoundedCornerShape(percent = 50) else RoundedCornerShape(SubjectMetrics.chipRadius)
+    val shape = subjectChipShape(style, isAccessibilityFontScale())
     val foreground = contentColor ?: when (style) {
         SubjectChipStyle.Neutral -> tokens.primaryInk
         SubjectChipStyle.Tinted -> palette?.controlInk ?: tokens.accentInk
@@ -536,9 +638,9 @@ fun SubjectChip(
             .background(tokens.glassFill(0.09), shape)
             .border(0.5.dp, tokens.glassStroke(0.14), shape)
         SubjectChipStyle.Tinted -> Modifier
-            .background(palette?.controlChipFill ?: tokens.accent.withOpacity(0.24), shape)
-            .border(0.5.dp, palette?.controlChipStroke ?: tokens.accent.withOpacity(0.5), shape)
-        SubjectChipStyle.Dashed -> dashedChip(tokens.glassStroke(0.26))
+            .background(palette?.controlChipFill ?: tokens.accent.withOpacity(if (tokens.theme.isDarkFamily) 0.24 else 0.16), shape)
+            .border(0.5.dp, palette?.controlChipStroke ?: tokens.accent.withOpacity(if (tokens.theme.isDarkFamily) 0.50 else 0.40), shape)
+        SubjectChipStyle.Dashed -> dashedChip(tokens.glassStroke(0.26), shape == SubjectMetrics.capsuleShape)
         is SubjectChipStyle.Pill -> if (style.isSelected) {
             Modifier.background(palette?.tint ?: tokens.accent, shape)
         } else {
@@ -590,6 +692,16 @@ fun SubjectChip(
     }
 }
 
+/** Lines a chip's label may take at an accessibility text size (iOS `lineLimit(3)`). */
+const val SubjectChipAccessibilityLines = 3
+
+/**
+ * A chip's outline: the pill is always a capsule; the others follow
+ * [SubjectMetrics.controlShape], a capsule until an accessibility size, then the card corner.
+ */
+fun subjectChipShape(style: SubjectChipStyle, isAccessibilitySize: Boolean): Shape =
+    if (style is SubjectChipStyle.Pill) SubjectMetrics.capsuleShape else SubjectMetrics.controlShape(isAccessibilitySize)
+
 /** `SubjectChip.Style`: neutral and tinted state, dashed invites, pill toggles. */
 sealed class SubjectChipStyle {
     data object Neutral : SubjectChipStyle()
@@ -599,13 +711,15 @@ sealed class SubjectChipStyle {
 }
 
 @Composable
-private fun dashedChip(color: Color): Modifier {
+private fun dashedChip(color: Color, capsule: Boolean): Modifier {
     val density = LocalDensity.current
     val strokePx = with(density) { 0.5.dp.toPx() }
     val dash = with(density) { 3.dp.toPx() }
-    val radius = with(density) { SubjectMetrics.chipRadius.toPx() }
+    val cardRadius = with(density) { SubjectMetrics.cornerRadius.toPx() }
     return Modifier.drawBehind {
         val inset = strokePx / 2f
+        // A capsule's ends are half its height; the card corner is clamped the same way.
+        val radius = if (capsule) (size.height - strokePx) / 2f else minOf(cardRadius, (size.minDimension - strokePx) / 2f)
         drawRoundRect(
             color = color,
             topLeft = Offset(inset, inset),

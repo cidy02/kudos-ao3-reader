@@ -56,8 +56,12 @@ internal fun subjectSkeletonAlpha(animationsEnabled: Boolean = systemAnimationsE
     return alpha
 }
 
+/**
+ * False while Android's "Remove animations" is on (animator duration scale 0), the nearest
+ * Android setting to iOS's Reduce Motion. Follows the setting live.
+ */
 @Composable
-private fun systemAnimationsEnabled(): Boolean {
+internal fun systemAnimationsEnabled(): Boolean {
     val resolver = LocalContext.current.contentResolver
     fun animationsEnabled() = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
     var enabled by remember(resolver) { mutableStateOf(animationsEnabled()) }
