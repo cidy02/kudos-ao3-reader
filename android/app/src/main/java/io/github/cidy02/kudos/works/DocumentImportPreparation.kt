@@ -27,12 +27,14 @@ data class DocumentImportPreparation(
 suspend fun prepareDocumentImports(
     context: Context,
     uris: List<Uri>,
-    now: Instant = Instant.now()
+    now: Instant = Instant.now(),
+    onProgress: (index: Int, count: Int) -> Unit = { _, _ -> }
 ): DocumentImportPreparation = withContext(Dispatchers.IO) {
     val imports = mutableListOf<PendingDocumentImport>()
     val failures = mutableListOf<String>()
     val backups = mutableListOf<Uri>()
-    for (uri in uris) {
+    for ((index, uri) in uris.withIndex()) {
+        onProgress(index, uris.size)
         val displayName = ExternalFileImport.displayNameFor(context, uri)
         val label = displayName?.takeIf { it.isNotBlank() } ?: "file"
         try {

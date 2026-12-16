@@ -12,10 +12,10 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Queue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,10 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.cidy02.kudos.account.AccountListType
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.theme.KudosType
 import io.github.cidy02.kudos.ui.subject.ToolbarAddButton
 import io.github.cidy02.kudos.ui.subject.FilterButton
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
@@ -45,7 +49,14 @@ class LibraryShellChrome {
     var revealAll by mutableStateOf(false)
     /** The top Reading Now work's hue (owner, 2026-10-03): Library's wash takes its colour. */
     var washHue by mutableStateOf<Double?>(null)
-    var hasSavedWorks by mutableStateOf(false)
+    /** iOS `showsSelect`: a visible, non-queue-only work exists. */
+    var showsSelect by mutableStateOf(false)
+    /** iOS `showsFilters`: a work passes privacy (queue-only included). */
+    var showsFilters by mutableStateOf(false)
+    /** iOS `showsStatistics` ([LibraryEmptyState.showsReadingInsights]). */
+    var showsReadingInsights by mutableStateOf(false)
+    /** iOS `emptyLibraryMoreMenuDestinations`: only while the empty state shows. */
+    var emptyMenuDestinations by mutableStateOf<List<LibraryEmptyState.MenuDestination>>(emptyList())
     var filtersActive by mutableStateOf(false)
     var filterBadgeCount by mutableStateOf(0)
     val actions = LibraryShellActions()
@@ -57,7 +68,10 @@ class LibraryShellChrome {
         allSelected = false
         showPrivacyToggle = false
         revealAll = false
-        hasSavedWorks = false
+        showsSelect = false
+        showsFilters = false
+        showsReadingInsights = false
+        emptyMenuDestinations = emptyList()
         filtersActive = false
         filterBadgeCount = 0
         washHue = null
@@ -71,6 +85,7 @@ class LibraryShellChrome {
         actions.onOpenReadingQueues = {}
         actions.onOpenReadingStatistics = {}
         actions.onOpenRecentlyDeleted = {}
+        actions.onOpenAO3List = {}
     }
 }
 
@@ -85,6 +100,7 @@ class LibraryShellActions {
     var onOpenReadingQueues: () -> Unit = {}
     var onOpenReadingStatistics: () -> Unit = {}
     var onOpenRecentlyDeleted: () -> Unit = {}
+    var onOpenAO3List: (AccountListType) -> Unit = {}
 }
 
 @Composable
@@ -125,8 +141,10 @@ fun LibraryToolbarActions(chrome: LibraryShellChrome) {
                 onClick = { chrome.actions.onNewCollection() },
                 accessibilityName = "New Collection"
             )
-            FilterButton(filtersActive = chrome.filtersActive, badgeCount = chrome.filterBadgeCount,
-                onClick = { chrome.actions.onShowFilters() }, onClearFilters = { chrome.actions.onClearFilters() })
+            if (chrome.showsFilters) {
+                FilterButton(filtersActive = chrome.filtersActive, badgeCount = chrome.filterBadgeCount,
+                    onClick = { chrome.actions.onShowFilters() }, onClearFilters = { chrome.actions.onClearFilters() })
+            }
 
             var open by remember { mutableStateOf(false) }
             Box {
@@ -156,7 +174,7 @@ fun LibraryToolbarActions(chrome: LibraryShellChrome) {
                             }
                         )
                     }
-                    if (chrome.hasSavedWorks) {
+                    if (chrome.showsSelect) {
                         DropdownMenuItem(
                             text = { Text("Select") },
                             leadingIcon = { Icon(Icons.Outlined.Checklist, contentDescription = null) },
@@ -166,15 +184,8 @@ fun LibraryToolbarActions(chrome: LibraryShellChrome) {
                             }
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text("Reading Queues") },
-                        leadingIcon = { Icon(Icons.Outlined.Queue, contentDescription = null) },
-                        onClick = {
-                            open = false
-                            chrome.actions.onOpenReadingQueues()
-                        }
-                    )
-                    if (chrome.hasSavedWorks) {
+                    // A page item, so after the shelf controls (iOS pass2-2).
+                    if (chrome.showsReadingInsights) {
                         DropdownMenuItem(
                             text = { Text("Reading Insights") },
                             leadingIcon = { Icon(Icons.Outlined.BarChart, contentDescription = null) },
@@ -184,16 +195,56 @@ fun LibraryToolbarActions(chrome: LibraryShellChrome) {
                             }
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text("Recently Deleted") },
-                        leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-                        onClick = {
-                            open = false
-                            chrome.actions.onOpenRecentlyDeleted()
+                    LibraryEmptyMenuItems(chrome.emptyMenuDestinations) { destination ->
+                        open = false
+                        when (destination) {
+                            LibraryEmptyState.MenuDestination.Queues -> chrome.actions.onOpenReadingQueues()
+                            is LibraryEmptyState.MenuDestination.OnAO3 -> chrome.actions.onOpenAO3List(destination.list)
                         }
-                    )
+                    }
                 }
             }
+        }
+    }
+}
+
+/**
+ * iOS `libraryMoreMenu`'s empty-Library sections: "Open Queues", then an "On AO3" section
+ * with Marked for Later, Bookmarks, Subscriptions and AO3 History.
+ */
+@Composable
+internal fun LibraryEmptyMenuItems(
+    destinations: List<LibraryEmptyState.MenuDestination>,
+    onOpen: (LibraryEmptyState.MenuDestination) -> Unit
+) {
+    if (destinations.isEmpty()) return
+    val tokens = LocalKudosTokens.current
+    if (LibraryEmptyState.MenuDestination.Queues in destinations) {
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Open Queues") },
+            leadingIcon = { Icon(Icons.Outlined.Queue, contentDescription = null) },
+            onClick = { onOpen(LibraryEmptyState.MenuDestination.Queues) }
+        )
+    }
+    val routes = destinations.filterIsInstance<LibraryEmptyState.MenuDestination.OnAO3>()
+    if (routes.isNotEmpty()) {
+        HorizontalDivider()
+        Text(
+            "On AO3",
+            color = tokens.secondaryInk,
+            style = KudosType.footnote,
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .semantics { heading() }
+        )
+        routes.forEach { route ->
+            val title = LibraryEmptyState.ao3Routes.first { it.first == route.list }.second
+            DropdownMenuItem(
+                text = { Text(title) },
+                leadingIcon = { Icon(LibraryEmptyState.ao3Icon(route.list), contentDescription = null) },
+                onClick = { onOpen(route) }
+            )
         }
     }
 }

@@ -102,10 +102,21 @@ data class LibraryUiState(
      */
     val revealAllActive: Boolean = false,
     val matureWorkCount: Int = 0,
-    val recentlyDeletedCount: Int = 0
+    val recentlyDeletedCount: Int = 0,
+    /** iOS `showsEmptyLibrary`: the first-launch empty state replaces the dashboard. */
+    val showsEmptyLibrary: Boolean = false,
+    /** iOS Library ••• "Reading Insights" ([LibraryEmptyState.showsReadingInsights]). */
+    val showsReadingInsightsEntry: Boolean = false
 ) {
     val hasSavedWorks: Boolean
         get() = totalSaved > 0
+
+    /**
+     * iOS `works.contains(where: passesPrivacy)`: any live work the privacy gate does not hide,
+     * queue-only (Saved for Later) ones included. Gates the Filter button and the empty state.
+     */
+    val hasVisibleWorks: Boolean
+        get() = collectionMembers.isNotEmpty()
 
     /** iOS counts a non-default sort as an active filter (LibraryFilters.hasActiveFilters). */
     val hasActiveQueryOrFilters: Boolean
