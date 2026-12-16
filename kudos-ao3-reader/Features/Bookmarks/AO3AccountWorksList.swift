@@ -1100,7 +1100,8 @@ struct AO3AccountWorksList: View {
                 works,
                 generation: generation,
                 sessionGeneration: { auth.sessionGeneration },
-                note: noteEnrichedSubscription
+                note: noteEnrichedSubscription,
+                prefetch: AO3SubscriptionsPageEnrichment.sharedPrefetch
             )
         }
     }

@@ -10,6 +10,9 @@ import Foundation
 @Observable
 final class AO3InboxModel {
     typealias WorkContextLoader = (Int, AO3AuthService) async throws -> AO3CommentsWorkContext
+    /// Several works at once, keyed by work id. Works missing from the answer are
+    /// left to `WorkContextLoader`.
+    typealias BatchContextLoader = ([Int], AO3AuthService) async throws -> [Int: AO3CommentsWorkContext]
     typealias PageLoader = @MainActor (
         _ url: URL,
         _ auth: AO3AuthService,
@@ -119,12 +122,17 @@ final class AO3InboxModel {
     private var attemptedMetadataRevisionByWorkID: [Int: Int] = [:]
     private var stoppedMetadataRevision: Int?
     private let workContextLoader: WorkContextLoader
+    private let batchContextLoader: BatchContextLoader?
     private let pageLoader: PageLoader
     private let bulkActionSubmitter: BulkActionSubmitter
     private let beforeWriteSubmission: @MainActor () async -> Void
 
     init(
         workContextLoader: @escaping WorkContextLoader = AO3InboxModel.loadWorkContext,
+        // Nil (one work page per work) unless the caller opts in. The app passes
+        // `loadWorkContexts`; a test that stubs `workContextLoader` is never
+        // bypassed by a live lookup.
+        batchContextLoader: BatchContextLoader? = nil,
         pageLoader: @escaping PageLoader = { url, auth, scope, generation, bypassCache in
             try await AO3AuthorProfileFetcher.page(
                 at: url,
@@ -143,6 +151,7 @@ final class AO3InboxModel {
         beforeWriteSubmission: @escaping @MainActor () async -> Void = {}
     ) {
         self.workContextLoader = workContextLoader
+        self.batchContextLoader = batchContextLoader
         self.pageLoader = pageLoader
         self.bulkActionSubmitter = bulkActionSubmitter
         self.beforeWriteSubmission = beforeWriteSubmission
@@ -228,6 +237,10 @@ final class AO3InboxModel {
     /// The calling view owns this async task, so leaving Inbox or changing page
     /// cancels the loop. Requests are sequential even though each also claims the
     /// app-wide metadata coordinator slot.
+    ///
+    /// With a `batchContextLoader`, two or more works that still need metadata
+    /// are first looked up together, one signed-in `/works/search` id query per
+    /// 20 works; only works that search did not return cost a work page each.
     func enrichVisibleWorkContexts(
         workIDs: [Int], seededContexts: [Int: AO3CommentsWorkContext],
         auth: AO3AuthService
@@ -242,6 +255,8 @@ final class AO3InboxModel {
         defer {
             if isCurrent(expected, auth) { isEnrichingWorkContexts = false }
         }
+
+        guard await enrichInBatches(ids, expected: expected, auth: auth) else { return }
 
         for workID in ids {
             do {
@@ -663,6 +678,81 @@ final class AO3InboxModel {
             workContextsByID[evicted] = nil
             attemptedMetadataRevisionByWorkID[evicted] = nil
         }
+    }
+
+    /// The batched first pass. Returns false when enrichment must stop here
+    /// (cancelled, a different session, signed out, or AO3 said stop); true to
+    /// let the per-work loop pick up whatever is still missing.
+    private func enrichInBatches(
+        _ ids: [Int], expected: AuthContext, auth: AO3AuthService
+    ) async -> Bool {
+        guard let batchContextLoader else { return true }
+        let needing = ids.filter { workID in
+            (workContextsByID[workID]?.needsSummaryEnrichment ?? true)
+                && attemptedMetadataRevisionByWorkID[workID] != metadataRevision
+        }
+        // One work: its own page is the same single request and never misses.
+        guard needing.count > 1 else { return true }
+
+        let size = AO3Client.workIDSearchMaxWorkIDs
+        for start in stride(from: 0, to: needing.count, by: size) {
+            let chunk = Array(needing[start..<min(start + size, needing.count)])
+            do {
+                try Task.checkCancellation()
+                guard isCurrent(expected, auth) else { return false }
+                let found = try await batchContextLoader(chunk, auth)
+                try Task.checkCancellation()
+                guard isCurrent(expected, auth) else { return false }
+                for workID in chunk {
+                    guard let context = found[workID] else { continue }
+                    storeWorkContext(context, for: workID)
+                    // The work page holds nothing more for these fields.
+                    attemptedMetadataRevisionByWorkID[workID] = metadataRevision
+                }
+            } catch is CancellationError {
+                return false
+            } catch let error as URLError where error.code == .cancelled {
+                return false
+            } catch AO3Error.authenticationRequired {
+                guard isCurrent(expected, auth) else { return false }
+                reset()
+                await auth.sessionDidExpire(expectedGeneration: expected.generation)
+                return false
+            } catch let error where AO3SparseWorkEnricher.stopsFallback(error) {
+                // Maintenance, 403 or 429: no work pages go out behind it.
+                guard isCurrent(expected, auth) else { return false }
+                stoppedMetadataRevision = metadataRevision
+                return false
+            } catch {
+                // An unreadable search page: the per-work loop covers these works.
+                return true
+            }
+        }
+        return true
+    }
+
+    /// One signed-in id search for up to 20 works' Inbox context.
+    static func loadWorkContexts(
+        workIDs: [Int], auth: AO3AuthService
+    ) async throws -> [Int: AO3CommentsWorkContext] {
+        guard let url = AO3Client.workIDSearchURL(for: workIDs) else { return [:] }
+        let request = try auth.authenticatedRequest(for: url)
+        let page = try await AO3RequestCoordinator.shared.withSlot {
+            try await AO3Client.shared.workIDSearchPage(for: workIDs, request: request)
+        }
+        return contexts(from: page.works, requested: workIDs)
+    }
+
+    /// Search blurbs as Inbox contexts, for the requested ids only.
+    nonisolated static func contexts(
+        from works: [AO3WorkSummary], requested: [Int]
+    ) -> [Int: AO3CommentsWorkContext] {
+        let wanted = Set(requested)
+        var result: [Int: AO3CommentsWorkContext] = [:]
+        for work in works where wanted.contains(work.id) && result[work.id] == nil {
+            result[work.id] = AO3CommentsWorkContext(remote: work)
+        }
+        return result
     }
 
     private static func loadWorkContext(

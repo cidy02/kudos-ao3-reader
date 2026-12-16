@@ -8,7 +8,10 @@ import Foundation
 /// row exists, so a page that had not drawn a row had nothing left to enrich.
 ///
 /// This asks `AO3SparseWorkEnricher` for every sparse row after the page is
-/// already on screen. `enrich` detaches the network task, so cancelling here
+/// already on screen. `prefetch` first looks the whole page up with one
+/// `/works/search` id lookup per 20 works; the per-row walk below then finds
+/// those cached, and only works the search did not return cost a work page
+/// each. `enrich` detaches the network task, so cancelling here
 /// does not stop a fetch that has already been handed over. `maxInFlight` is
 /// `AO3RequestCoordinator`'s width: at most that many stay in flight, and the
 /// rest are not started. Each one still goes through `withSlot` and `pace()`.
@@ -31,18 +34,29 @@ enum AO3SubscriptionsPageEnrichment {
         }
     }
 
+    /// The batched first pass the screen uses: one id search per 20 works.
+    static func sharedPrefetch(_ works: [AO3WorkSummary]) async {
+        await AO3SparseWorkEnricher.shared.prefetch(works)
+    }
+
     /// `fetch` defaults to the shared enricher. Tests pass their own.
+    /// `prefetch` runs once over every sparse row before the per-row walk.
+    /// It defaults to nothing so a test's `fetch` stub is never bypassed by a
+    /// live lookup; the screen passes `sharedPrefetch`.
     static func enrichPage(
         _ works: [AO3WorkSummary],
         generation: Int,
         sessionGeneration: @escaping @MainActor () -> Int,
         note: @escaping @MainActor (AO3WorkSummary) -> Void,
+        prefetch: @escaping @MainActor ([AO3WorkSummary]) async -> Void = { _ in },
         fetch: @escaping @MainActor (AO3WorkSummary) async -> AO3WorkSummary? = { work in
             await AO3SparseWorkEnricher.shared.enrich(work)
         }
     ) async {
         let pending = sparseWorks(in: works)
         guard !pending.isEmpty else { return }
+        await prefetch(pending)
+        if Task.isCancelled { return }
         await withTaskGroup(of: AO3WorkSummary?.self) { group in
             var next = 0
             func startNext() {

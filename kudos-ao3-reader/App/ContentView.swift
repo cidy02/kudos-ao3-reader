@@ -26,7 +26,7 @@ struct ContentView: View {
     @State private var privacyGate = PrivacyGate()
     @State private var theme = ThemeManager()
     @State private var auth: AO3AuthService
-    @State private var inboxModel = AO3InboxModel()
+    @State private var inboxModel = AO3InboxModel(batchContextLoader: AO3InboxModel.loadWorkContexts)
     @State private var downloadQueue = DownloadQueue()
     @State private var actionToast = ActionToastCenter()
     #if os(iOS)
