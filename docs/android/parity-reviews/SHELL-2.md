@@ -136,4 +136,16 @@ state cards' buttons are the Kudos button styles.
 
 ## CI
 
-See the final commit's run (filled in below).
+First run (2438d260, run 49643584237/49643584244): two real failures, fixed in the follow-up commit.
+
+- `KudosButtonTest.secondaryIsTheSystemGreyWithPrimaryInkNeverTheAccent`: Compose stores an sRGB
+  alpha in 8 bits, so 0.12 reads back as 31/255 = 0.1216; tolerance 0.001 → 0.003, as the
+  neighbouring `neutralFill` checks already use.
+- `Brief3hcContentTest.collectionEditorGroupsNameDescriptionAndSwatchesInOneCardAndWrapsColourOnDetails`:
+  its last check pinned the old 9 % glass panel on Sepia. The creation panel is a subject panel, so
+  it now expects the card tone (iOS `subjectPanelFill`). The New Collection sheet's own layout
+  still differs from iOS `NewCollectionSheet` (separate name, description and appearance panels on
+  the card surface); that belongs to the library screens package, not SHELL-2.
+
+Other failures in those runs were known timing flakes (WritingWorkActionsScreenTest,
+ReadingLogServiceTest, SettingsSet1ParityTest storage legend).

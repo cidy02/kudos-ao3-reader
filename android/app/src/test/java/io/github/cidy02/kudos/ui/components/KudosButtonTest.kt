@@ -74,7 +74,7 @@ class KudosButtonTest {
                 assertEquals(theme.primaryInk, colors.content)
                 val destructive = KudosButtonDefaults.colors(variant, theme, Color(0xFF821019), destructive = true)
                 assertEquals(theme.destructive, destructive.content)
-                assertEquals(0.12f, destructive.container.alpha, 0.001f)
+                assertEquals(0.12f, destructive.container.alpha, 0.003f)
             }
         }
         // tertiarySystemFill: rgb(118, 118, 128) at 12 % light, 24 % dark.

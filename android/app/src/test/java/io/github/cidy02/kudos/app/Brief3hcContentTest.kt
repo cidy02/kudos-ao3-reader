@@ -210,9 +210,11 @@ class Brief3hcContentTest {
                 assertColor(expected, pixel(Offset(bounds.left + with(compose.density) { 6.dp.toPx() }, bounds.center.y)))
             }
         }
+        // SHELL-2: the creation panel is a subject panel, whose fill is iOS `subjectPanelFill`, the
+        // card tone on Sepia (it was Light's 9 % glass on every theme).
         compose.runOnIdle { editing = false; mode = KudosThemeMode.Sepia }
         val creationPanel = compose.onNodeWithTag("Collection panel").fetchSemanticsNode().boundsInRoot
-        assertColor(tokens.glassFill(0.09).compositeOver(tokens.background),
+        assertColor(tokens.theme.cardSurface,
             pixel(Offset(creationPanel.left + with(compose.density) { 6.dp.toPx() }, creationPanel.center.y)))
     }
 
