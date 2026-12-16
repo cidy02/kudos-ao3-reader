@@ -131,6 +131,12 @@ fun MainScaffold(
     showLibraryRequest: Int = 0
 ) {
     val navController = rememberNavController()
+    // SHELL-3: app-scoped Undo toasts (iOS `ActionToastCenter` at the app root). A privacy relock
+    // drops a toast whose work is hidden again, as iOS's observed `current` does.
+    val actionToasts = io.github.cidy02.kudos.ui.components.rememberActionToastCenter()
+    androidx.compose.runtime.LaunchedEffect(actionToasts) {
+        container.privacyGate.state.collect { actionToasts.dismissIfUnavailable() }
+    }
     androidx.compose.runtime.LaunchedEffect(showLibraryRequest) {
         if (showLibraryRequest > 0) navController.navigateShellRoot(Routes.Library)
     }
@@ -301,7 +307,8 @@ fun MainScaffold(
     val appScheme = MaterialTheme.colorScheme
     CompositionLocalProvider(
         LocalKudosTokens provides tokens,
-        io.github.cidy02.kudos.ui.subject.LocalSubjectPalette provides (pagePalette ?: scopePalette)
+        io.github.cidy02.kudos.ui.subject.LocalSubjectPalette provides (pagePalette ?: scopePalette),
+        io.github.cidy02.kudos.ui.components.LocalActionToastCenter provides actionToasts
     ) {
     MaterialTheme(colorScheme = appScheme) {
     Box(
@@ -526,12 +533,17 @@ fun MainScaffold(
             }
         }
 
-        DownloadQueueBanner(
-            queue = container.downloadQueue,
+        // The Undo toast sits above the download banner, both above the tab bar (iOS stacks the
+        // toast over a bottom accessory in one inset so neither draws over the other).
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .padding(bottom = bottomPad)
-        )
+        ) {
+            io.github.cidy02.kudos.ui.components.ActionToastHost(actionToasts, bottomInset = bottomPad)
+            DownloadQueueBanner(queue = container.downloadQueue)
+        }
 
         if (showTabBar) {
             val selectedRoot = if (shell) {
@@ -742,6 +754,10 @@ private fun AccountSheetModal(
                     }
                 }
             }
+        }
+        // iOS puts `UndoToastOverlay` on the Account sheet too; the dialog covers the shell's host.
+        io.github.cidy02.kudos.ui.components.LocalActionToastCenter.current?.let { center ->
+            io.github.cidy02.kudos.ui.components.ActionToastHost(center, Modifier.align(Alignment.BottomCenter))
         }
     }
 }
