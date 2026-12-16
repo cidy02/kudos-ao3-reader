@@ -438,8 +438,9 @@ static int kpl_find_or_add_font(KPLPage *page, size_t *fontCapacity, const char 
 
 /// A kashida: the stroke a justified Arabic line draws inside a word to stretch it. It is no text, but PDFs map
 /// its glyph to whatever the font's text map says: PDFium has reported LibreOffice's as U+0002, U+0003, U+0004 and
-/// "$". Its ink is a thin stroke lying on the baseline, and it stands between two right-to-left letters, which no
-/// real character of that shape does (a hyphen or dash stands higher, an underscore lower).
+/// "$". Its ink is a thin stroke lying on the baseline (its bottom within 0.08 em), at least twice as wide as it is
+/// tall, between two right-to-left letters. A hyphen or dash stands higher (a serif face's hyphen sits 0.2 em up,
+/// so Hebrew "-" between letters is kept), an underscore lower, and a full stop is about as tall as it is wide.
 static int kpl_is_kashida_stroke(const KPLPage *page, FPDF_TEXTPAGE text, const KPLAffine *toPage, int index,
                                  int count) {
     if (page->charCount == 0 || index + 1 >= count || FPDFText_IsGenerated(text, index) == 1) {
@@ -463,8 +464,8 @@ static int kpl_is_kashida_stroke(const KPLPage *page, FPDF_TEXTPAGE text, const 
     float width = ink.x1 - ink.x0;
     // Page space runs downward: the ink's bottom edge is y1.
     return size > 0.0f && kpl_finite(height) && kpl_finite(width) && kpl_finite(baseline) && height <= 0.15f * size
-        && width > 0.05f * size && width > height && width < 4.0f * size && ink.y1 <= baseline + 0.05f * size
-        && ink.y1 >= baseline - 0.2f * size && fabsf(baseline - before->baseline) <= 0.3f * size;
+        && width > 0.05f * size && width >= 2.0f * height && width < 4.0f * size && ink.y1 <= baseline + 0.05f * size
+        && ink.y1 >= baseline - 0.08f * size && fabsf(baseline - before->baseline) <= 0.3f * size;
 }
 
 /// Gives the right-to-left letter read just before a kashida stretch (see kpl_is_kashida_stroke) the stretch's
@@ -3013,8 +3014,10 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
                 }
                 if (indent >= 0.9f * size && indent <= metrics.pageWidth * 0.35f) {
                     startBlock = 1;
-                } else if (current->lineCount == 1
+                } else if (current->lineCount == 1 && blockCapLeft == FLT_MAX
                            && kpl_indent_follows_one_liner(page, index, size, metrics.pageWidth)) {
+                    // (Lines beside a drop cap start right of it and the line below returns to the initial's edge:
+                    // that is no one-line paragraph.)
                     startBlock = 1;
                 }
             }

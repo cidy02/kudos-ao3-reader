@@ -109,6 +109,9 @@ UNI_GROUPS = [
     ("\u0003~", 500, "0 0 500 60"),
     ("=", 500, "40 250 460 330"),
     ("_", 500, "0 -150 500 -100"),
+    # A serif face's hyphen (sitting 0.18 em up) and a full stop (about as wide as tall), both on or near the baseline.
+    ("\u2010", 330, "20 180 310 240"),
+    ("\u2024", 250, "60 0 180 100"),
 ]
 UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
 

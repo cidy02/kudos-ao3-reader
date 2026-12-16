@@ -257,7 +257,7 @@ def case_gap_before_heading():
 
 def case_indent_only_scene_break():
     # Paragraphs marked only by a first-line indent, with no space between them; a two-line gap is the scene break,
-    # and the one-line paragraph after it starts at the indent, roughly mid-page.
+    # and the one-line paragraph after it starts at the indent, roughly mid-page. Page 3 opens with a chapter title.
     pages = []
     for one_liner in (INDENT_ONE_LINER, INDENT_ONE_LINER_LONG):
         content = ""
@@ -269,6 +269,24 @@ def case_indent_only_scene_break():
             if index == 2:
                 y -= 28
         pages.append(Page(content))
+    # One blank line between scenes, the usual mark in a manuscript, is a break too.
+    content = ""
+    y = TOP
+    for index, piece in enumerate(PROSE[0:4]):
+        for number, line in enumerate(wrap(piece, 92)):
+            content += text(line, LEFT + (48 if number == 0 else 0), y)
+            y -= 14
+        if index == 1:
+            y -= 14
+    pages.append(Page(content))
+    # A chapter title in the body's size and bold, with a wide band below it: the title's own space, no break.
+    content = text("Chapter Two", LEFT, TOP, font="F3")
+    y = TOP - 50
+    for piece in PROSE[0:3]:
+        for number, line in enumerate(wrap(piece, 92)):
+            content += text(line, LEFT + (48 if number == 0 else 0), y)
+            y -= 14
+    pages.append(Page(content))
     return pages
 
 
@@ -339,7 +357,12 @@ LINE_JOINS_KEPT = [
     "and post-storm surveys were kept in the office with a note from Tobin that said only: I d-",
     "don't know where the rest went. The man who came to the meeting meant to give the ad-",
     "dress himself, and then they voted to keep the old charts by the door, and to re-",
-    "order the new ones by date, with a list of the boats that had come home in the night.",
+    "order the new ones by date, with a list of the boats that had come home in the night. They met face-",
+    "to-face about the boats, and the col-",
+    "or of the sky told them more than the old pho-",
+    "to, which had faded. It was a rock-",
+    "and-roll sort of summer. Wait, she said; th-",
+    "that was not the plan.",
 ]
 
 
@@ -381,11 +404,26 @@ def case_styled_runs():
     return [Page(content)]
 
 
+GUTTER_SUBTITLE = "Being an Account of the Keeper and the Lamps Along the Wall"
+
+
 def case_centered_heading():
     content = text("Chapter Two", 245, TOP, "F3", 20)
     content += text("The Lamplighter", 262, TOP - 30, "F2", 14)
     content += prose_page(PROSE[0:3], top=TOP - 70)
-    return [Page(content)]
+    # Page 2: a text column set 48 points right of the page's centre (a binding margin), with a long subtitle in the
+    # body's size centred in the column, not on the page.
+    page2 = ""
+    y = TOP
+    for index, piece in enumerate(PROSE[0:2]):
+        for line in wrap(piece):
+            page2 += text(line, LEFT + 48, y)
+            y -= 14
+        y -= 12
+        if index == 0:
+            page2 += text(GUTTER_SUBTITLE, 180, y - 14)
+            y -= 54
+    return [Page(content), Page(page2)]
 
 
 def case_rotated_and_cropped():
@@ -592,13 +630,16 @@ def case_rtl_mixed_spacing():
 
 KASHIDA_LINES = [("سلا\u0003م من البحر", "سلام من البحر"), ("سلا~م من الب~حر", "سلام من البحر"),
                  ("سلا=م من الب_حر", "سلا=م من الب_حر"), ("سلا-م من البحر~", "سلا-م من البحر~"),
-                 ("abc~def", "abc~def")]
+                 ("abc~def", "abc~def"),
+                 # Hebrew with a hyphen and one-dot leaders, which PDFium reads as ".".
+                 ("\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0\u2024\u05d1\u2024\u05d2\u05d5\u05dc\u05df",
+                  "\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0.\u05d1.\u05d2\u05d5\u05dc\u05df")]
 
 
 def case_kashida_strokes():
     # Kashida stretches inside Arabic words, mapped to a control character or to "~", are dropped without splitting
-    # the word; thin strokes that stand off the baseline, a taller glyph, a stroke ending a word, or a stroke between
-    # Latin letters stay text.
+    # the word; thin strokes that stand off the baseline, a taller glyph, a stroke ending a word, a stroke between
+    # Latin letters, and a serif hyphen or a full stop between Hebrew letters stay text.
     content = ""
     y = TOP
     for drawn, _ in KASHIDA_LINES:
@@ -698,9 +739,9 @@ def case_drop_cap_paragraphs():
     # the initial must not read as centred, and the next paragraph, indented less than the lines beside the initial,
     # still starts a new paragraph. Page 2: the initial's paragraph follows an indented quotation whose lines start
     # where the lines beside the initial do, and a centred dinkus follows it.
-    cap = text("T", LEFT, TOP - 28 - 42, size=52)
-    page1 = paragraph(CAP_BODY, LEFT, TOP)[0] + cap + paragraph(CAP_BESIDE, 108, TOP - 42)[0]
-    page1 += text(CAP_NEXT[0], LEFT + 22, TOP - 84) + text(CAP_NEXT[1], LEFT, TOP - 98)
+    cap = text("T", LEFT, TOP - 28 - 28, size=52)
+    page1 = paragraph(CAP_BODY, LEFT, TOP)[0] + cap + paragraph(CAP_BESIDE, 108, TOP - 28)[0]
+    page1 += text(CAP_NEXT[0], LEFT + 22, TOP - 70) + text(CAP_NEXT[1], LEFT, TOP - 84)
     page2 = paragraph(CAP_QUOTE, 108, TOP)[0] + text("T", LEFT, TOP - 28 - 28, size=52)
     page2 += paragraph(CAP_BESIDE, 108, TOP - 28)[0] + text("* * *", 291, TOP - 70)
     page2 += paragraph(CAP_BODY, LEFT, TOP - 84)[0] + text(CAP_NEXT[0], LEFT + 22, TOP - 112)
@@ -709,8 +750,16 @@ def case_drop_cap_paragraphs():
     # shares the initial's baseline.
     page3 = paragraph(CAP_LEFT_COLUMN, LEFT, TOP)[0] + text("T", 330, TOP - 28, size=52)
     page3 += paragraph(CAP_RIGHT_COLUMN[:3], 366, TOP)[0] + paragraph(CAP_RIGHT_COLUMN[3:], 330, TOP - 42)[0]
-    return [Page(page1), Page(page2), Page(page3)]
+    # Page 4: a two-line drop cap in ragged text, whose first line beside it ends well short.
+    page4 = text("M", LEFT, TOP - 14, size=34) + text(CAP_RAGGED[0], LEFT + 30, TOP)
+    page4 += text(CAP_RAGGED[1], LEFT + 30, TOP - 14) + paragraph(CAP_RAGGED[2:], LEFT, TOP - 28)[0]
+    return [Page(page1), Page(page2), Page(page3), Page(page4)]
 
+
+CAP_RAGGED = ["orning came slowly over the harbour and the keeper",
+              "climbed the stairs one at a time, counting each step aloud as his father had done,",
+              "and the gulls watched him from the rail until he reached the lamp room at the top of",
+              "the tower and set the wick alight."]
 
 LARGE_INLINE = ["The keeper climbed the tower stairs one slow step at a time while the gulls argued on",
                 "the rail below him", " and the boats knocked against the quay in the grey light,",

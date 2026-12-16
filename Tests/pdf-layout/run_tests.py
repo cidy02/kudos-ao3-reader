@@ -125,8 +125,12 @@ def check_edge_blank(doc):
 
 
 def check_indent_only(doc):
-    check(len(doc["pages"]) == 2, "indent only: expected 2 pages")
-    for page, one_liner in zip(doc["pages"], (m.INDENT_ONE_LINER, m.INDENT_ONE_LINER_LONG)):
+    check(len(doc["pages"]) == 4, "indent only: expected 4 pages")
+    if len(doc["pages"]) == 4:
+        check(texts(doc["pages"][2]) == m.PROSE[0:2] + [MARKER] + m.PROSE[2:4],
+              "indent only: one blank line between scenes made no break")
+        check(texts(doc["pages"][3]) == ["Chapter Two"] + m.PROSE[0:3], "indent only: scene break under a heading")
+    for page, one_liner in zip(doc["pages"][:2], (m.INDENT_ONE_LINER, m.INDENT_ONE_LINER_LONG)):
         expected = m.PROSE[0:3] + [MARKER, one_liner] + m.PROSE[3:5]
         check(texts(page) == expected, "indent only: scene break or one-line paragraph lost (no space between them)")
         found = [block for block in page["blocks"] if block["text"] == one_liner]
@@ -165,7 +169,9 @@ def check_line_joins(doc):
         check(blocks[0]["italic"] == ["remembered"], f"line joins: italic range {blocks[0]['italic']}")
     kept = texts(doc["pages"][1]) if len(doc["pages"]) == 2 else []
     check(len(kept) == 1 and "both the pre- and post-storm" in kept[0] and "only: I d-don't know" in kept[0]
-          and "give the address himself" in kept[0] and "to reorder the new" in kept[0],
+          and "give the address himself" in kept[0] and "to reorder the new" in kept[0]
+          and all(want in kept[0] for want in ("met face-to-face about", "and the color of", "old photo, which",
+                                                "a rock-and-roll sort", "said; th-that was")),
           f"line joins: line-end hyphens kept or dropped wrongly {kept}")
 
 
@@ -188,6 +194,10 @@ def check_heading(doc):
               "heading: chapter heading flags")
         check(blocks[1]["centered"] and blocks[1]["larger"], "heading: subtitle flags")
         check(not any(b["larger"] or b["centered"] for b in blocks[2:]), "heading: body flagged")
+    gutter = doc["pages"][1]["blocks"] if len(doc["pages"]) == 2 else []
+    check([(b["text"], b["centered"]) for b in gutter]
+          == [(m.PROSE[0], False), (m.GUTTER_SUBTITLE, True), (m.PROSE[1], False)],
+          "heading: long line centred in a column off the page's centre not flagged centred")
 
 
 def check_rotated(doc):
@@ -287,8 +297,10 @@ def check_drop_cap_paragraphs(doc):
     pages = [texts(page) for page in doc["pages"]]
     capped = "T" + " ".join(m.CAP_BESIDE)
     body, following = " ".join(m.CAP_BODY), " ".join(m.CAP_NEXT)
-    check(len(pages) == 3, "drop cap paragraphs: page count")
-    if len(pages) == 3:
+    check(len(pages) == 4, "drop cap paragraphs: page count")
+    if len(pages) == 4:
+        check([t.replace("\n", " ") for t in pages[3]] == ["M" + " ".join(m.CAP_RAGGED)],
+              "drop cap paragraphs: ragged paragraph split after the short line beside a two-line initial")
         check(pages[0] == [body, capped, following], "drop cap paragraphs: paragraphs around the initial wrong")
         check(pages[1] == [" ".join(m.CAP_QUOTE), capped, MARKER, body, following],
               "drop cap paragraphs: initial's paragraph glued to the quotation or the dinkus")
@@ -309,7 +321,7 @@ def check_large_glyphs_inline(doc):
 
 def check_kashida_strokes(doc):
     got = [t.replace("\n", " | ") for t in texts(doc["pages"][0])]
-    want = [" | ".join(logical for _, logical in m.KASHIDA_LINES[:4]), m.KASHIDA_LINES[4][1]]
+    want = [" | ".join(logical for _, logical in m.KASHIDA_LINES[:4]), m.KASHIDA_LINES[4][1], m.KASHIDA_LINES[5][1]]
     check(got == want, f"kashida strokes: {got}")
 
 
@@ -366,7 +378,7 @@ def check_sideways_stamps(doc):
     check(len(pages) == 4, "stamps: page count")
     if len(pages) != 4:
         return
-    check(texts(pages[0]) == ["Chapter Seven", "The Long Way Home", MARKER, "It was late."],
+    check(texts(pages[0]) == ["Chapter Seven", "The Long Way Home", "It was late."],
           "stamps: sideways stamp on a sparse page read as a paragraph")
     check(texts(pages[1]) == ["THE END"], "stamps: page turned to a sideways stamp, or its upright text lost")
     check(texts(pages[2]) == m.PROSE[0:2] + [m.UPRIGHT_NOTE], "stamps: upright line on a turned page lost")

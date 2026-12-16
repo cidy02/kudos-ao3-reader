@@ -6,6 +6,7 @@
 
 #include "KudosPDFParagraphs.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -444,7 +445,32 @@ static float kpp_page_line_measure(const KPLPage *page, KPPFloats *scratch) {
     return p90 > pageWidth * 0.65f ? p90 : pageWidth * 0.65f;
 }
 
-static int kpp_is_line_centered(const KPLPage *page, const KPLLine *line, float pageMeasure) {
+/// The page's text column: the left and right edges of its full lines (at least 0.85 of the measure), or the page's
+/// own edges when it has none. A book page's column sits off centre on the paper, by its binding margin.
+static void kpp_page_column(const KPLPage *page, float pageMeasure, float *left, float *right) {
+    *left = FLT_MAX;
+    *right = -FLT_MAX;
+    for (size_t blockIndex = 0; blockIndex < page->blockCount; blockIndex++) {
+        const KPLBlock *block = &page->blocks[blockIndex];
+        if (kpp_block_skippable(page, block)) {
+            continue;
+        }
+        for (size_t index = 0; index < block->lineCount; index++) {
+            const KPLLine *line = &page->lines[block->firstLine + index];
+            if (line->box.x1 - line->box.x0 >= pageMeasure * 0.85f) {
+                *left = fminf(*left, line->box.x0);
+                *right = fmaxf(*right, line->box.x1);
+            }
+        }
+    }
+    if (!(*left < *right)) {
+        *left = page->pageBox.x0;
+        *right = page->pageBox.x1;
+    }
+}
+
+static int kpp_is_line_centered(const KPLPage *page, const KPLLine *line, float pageMeasure, float columnLeft,
+                                float columnRight) {
     float pageWidth = page->pageBox.x1 - page->pageBox.x0;
     if (pageWidth < 1.0f || pageMeasure < 1.0f) {
         return 0;
@@ -458,10 +484,14 @@ static int kpp_is_line_centered(const KPLPage *page, const KPLLine *line, float 
     if (leftMargin <= pageWidth * 0.10f || rightMargin <= pageWidth * 0.10f) {
         return 0;
     }
-    // A short line may sit a little off centre (a centring a few points out, an odd page's binding margin); a long
-    // one must be centred closely, since the one-line paragraph after a first-line indent stands roughly mid-page too.
-    float allowed = lineWidth < pageMeasure * 0.6f ? pageWidth * 0.08f : pageWidth * 0.02f;
-    if (fabsf(leftMargin - rightMargin) > allowed) {
+    // A short line may sit a little off centre on the page (a centring a few points out, an odd page's binding
+    // margin); a long one must be centred closely in the text column, since the one-line paragraph after a first-line
+    // indent stands roughly mid-page too.
+    if (lineWidth < pageMeasure * 0.6f) {
+        if (fabsf(leftMargin - rightMargin) > pageWidth * 0.08f) {
+            return 0;
+        }
+    } else if (fabsf((line->box.x0 - columnLeft) - (columnRight - line->box.x1)) > pageWidth * 0.02f) {
         return 0;
     }
     // A line starting just where the page's indented paragraphs start their first lines is one of them.
@@ -524,36 +554,72 @@ static uint32_t kpp_lower_ascii(uint32_t code) {
     return code >= 'A' && code <= 'Z' ? code + ('a' - 'A') : code;
 }
 
-/// Whether a line opening with `chars` starts with "and", "or", "nor" or "to" as a whole word: after a line-end
-/// hyphen, that hyphen is a suspended one ("pre-" then "and post-storm"), which stays with a space after it.
-static int kpp_is_suspended_hyphen(const KPLChar *chars, size_t count) {
-    static const char *const words[] = {"and", "or", "nor", "to"};
-    for (size_t word = 0; word < sizeof(words) / sizeof(words[0]); word++) {
-        size_t length = strlen(words[word]);
-        if (count < length) {
-            continue;
-        }
-        size_t at = 0;
-        while (at < length && chars[at].code == (uint32_t)(unsigned char)words[word][at]) {
-            at++;
-        }
-        if (at == length && (count == length || !kpp_is_letter_code(chars[length].code))) {
+/// Whether the word at the start of `chars` (up to the first space) has a hyphen between two letters in it.
+static int kpp_word_is_hyphenated(const KPLChar *chars, size_t count) {
+    for (size_t at = 1; at + 1 < count && !kpl_is_whitespace(chars[at].code); at++) {
+        if (chars[at].code == '-' && kpp_is_letter_code(chars[at - 1].code) && kpp_is_letter_code(chars[at + 1].code)) {
             return 1;
         }
     }
     return 0;
 }
 
-/// Whether a line ending with a one-letter word and a hyphen (`before`, `end` characters up to and including the
-/// hyphen) is followed by a word that starts with that letter: a stammer ("I d-" then "don't"), whose hyphen stays.
+/// Whether a line opening with `chars` starts with "and", "or", "nor" or "to" as a whole word followed by a
+/// hyphenated word: after a line-end hyphen, that hyphen is a suspended one ("pre-" then "and post-storm", "first-"
+/// then "or second-hand"), which stays with a space after it. The hyphenated word is what tells it from a compound
+/// ("face-" then "to-face") or a word broken before "or" or "to" ("col-" then "or", "pho-" then "to").
+static int kpp_is_suspended_hyphen(const KPLChar *chars, size_t count) {
+    static const char *const words[] = {"and", "or", "nor", "to"};
+    for (size_t word = 0; word < sizeof(words) / sizeof(words[0]); word++) {
+        size_t length = strlen(words[word]);
+        if (count <= length) {
+            continue;
+        }
+        size_t at = 0;
+        while (at < length && chars[at].code == (uint32_t)(unsigned char)words[word][at]) {
+            at++;
+        }
+        if (at < length || !kpl_is_whitespace(chars[length].code)) {
+            continue;
+        }
+        while (at < count && kpl_is_whitespace(chars[at].code)) {
+            at++;
+        }
+        if (kpp_word_is_hyphenated(chars + at, count - at)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/// Whether a line ending with a short word fragment and a hyphen (`before`, `end` characters up to and including the
+/// hyphen) is followed by a word that starts with that fragment: a stammer ("I d-" then "don't", "th-" then "that"),
+/// whose hyphen stays. The fragment is one to three letters starting a word (after a space, a hyphen or an opening
+/// quote), matched without regard to case.
 static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *after, size_t count) {
     if (end < 2 || count == 0) {
         return 0;
     }
-    uint32_t letter = before[end - 2].code;
-    int wordStart = end == 2 || kpl_is_whitespace(before[end - 3].code) || before[end - 3].code == '-'
-        || before[end - 3].code == '"' || before[end - 3].code == 0x201C || before[end - 3].code == 0x2018;
-    return wordStart && kpp_lower_ascii(letter) == kpp_lower_ascii(after[0].code);
+    size_t hyphen = end - 1;
+    size_t from = hyphen;
+    while (from > 0 && hyphen - from < 4 && kpp_is_letter_code(before[from - 1].code)) {
+        from--;
+    }
+    size_t length = hyphen - from;
+    if (length == 0 || length > 3 || count <= length) {
+        return 0;
+    }
+    int wordStart = from == 0 || kpl_is_whitespace(before[from - 1].code) || before[from - 1].code == '-'
+        || before[from - 1].code == '"' || before[from - 1].code == 0x201C || before[from - 1].code == 0x2018;
+    if (!wordStart) {
+        return 0;
+    }
+    for (size_t index = 0; index < length; index++) {
+        if (kpp_lower_ascii(before[from + index].code) != kpp_lower_ascii(after[index].code)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /// How two wrapped lines of one paragraph join: KPPJoinSpace (a space), KPPJoinTight (nothing between: a dash that
@@ -589,8 +655,9 @@ static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPL
         if (kpp_is_suspended_hyphen(after + start, next->charCount - start)) {
             return KPPJoinSpace;  // "pre-" then "and post-storm": the hyphen stands for a word's missing half
         }
-        if (kpp_is_stutter(before, end, after + start, next->charCount - start)) {
-            return KPPJoinTight;  // "d-" then "don't": a stammer keeps its hyphen
+        if (kpp_is_stutter(before, end, after + start, next->charCount - start)
+            || kpp_word_is_hyphenated(after + start, next->charCount - start)) {
+            return KPPJoinTight;  // "d-" then "don't": a stammer keeps its hyphen; so does "face-" then "to-face"
         }
         return KPPJoinDehyphen;
     }
@@ -936,6 +1003,8 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
     float *rules = NULL;
     size_t ruleCount = kpp_scene_break_rules(page, &rules);
     float pageMeasure = kpp_page_line_measure(page, &builder->scratch);
+    float columnLeft = 0.0f, columnRight = 0.0f;
+    kpp_page_column(page, pageMeasure, &columnLeft, &columnRight);
     float pageWidth = page->pageBox.x1 - page->pageBox.x0;
     float pageMidX = (page->pageBox.x0 + page->pageBox.x1) * 0.5f;
     int ok = 1;
@@ -1042,7 +1111,7 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
             if (!skipRulesBeforeEarlyFooter && nextRule < ruleCount && rules[nextRule] < line->box.y0) {
                 if (text.length > 0) {
                     int centered = segmentLineCount == 1 && segmentFirstLine != NULL
-                        && kpp_is_line_centered(page, segmentFirstLine, pageMeasure);
+                        && kpp_is_line_centered(page, segmentFirstLine, pageMeasure, columnLeft, columnRight);
                     size_t entryIndex = entries->count;
                     ok = kpp_emit_block(entries, &text, &italicRaw, &boldRaw, centered, 0);
                     if (ok && segmentLineCount == 1 && segmentFirstLine != NULL) {
@@ -1081,7 +1150,7 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
         }
         if (ok && text.length > 0) {
             int centered = segmentLineCount == 1 && segmentFirstLine != NULL
-                && kpp_is_line_centered(page, segmentFirstLine, pageMeasure);
+                && kpp_is_line_centered(page, segmentFirstLine, pageMeasure, columnLeft, columnRight);
             size_t entryIndex = entries->count;
             ok = kpp_emit_block(entries, &text, &italicRaw, &boldRaw, centered, 0);
             if (ok && segmentLineCount == 1 && segmentFirstLine != NULL) {
@@ -1231,6 +1300,24 @@ KPLError kpp_builder_add_page(KPPBuilder *builder, const KPLPage *page) {
     return ok ? KPL_OK : KPL_ERR_MEMORY;
 }
 
+/// A heading, for the space around it: a block set larger than the body, a centred line, or one short line set
+/// all in bold (a chapter title in the body's size).
+static int kpp_block_is_heading(const KPPBlock *block) {
+    if (block->isLargerThanBody || block->isCentered) {
+        return 1;
+    }
+    if (block->boldCount != 1 || block->bold[0].location != 0 || block->bold[0].length != block->length
+        || block->length == 0 || block->length > 80) {
+        return 0;
+    }
+    for (size_t index = 0; index < block->length; index++) {
+        if (block->text[index] == '\n') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int kpp_compare_candidates_descending(const void *a, const void *b) {
     const KPPGapCandidate *x = (const KPPGapCandidate *)a;
     const KPPGapCandidate *y = (const KPPGapCandidate *)b;
@@ -1275,7 +1362,8 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
     // Scene breaks for empty vertical gaps clearly larger than the document's normal paragraph gap (and at least
     // two line heights tall), plus centered blank-paragraph blocks at page edges.
     // A document whose paragraphs mostly follow one another with no space between (marked by first-line indents
-    // alone) has no usual paragraph gap: every gap it has is a candidate, measured against the line height only.
+    // alone) has no usual paragraph gap: every gap it has is a candidate, and one blank line (about a line height)
+    // is enough, as a manuscript marks its scene breaks.
     size_t gapCount = builder->allGaps.count;
     size_t candidateCount = builder->candidateCount;
     int indentOnly = builder->tightBoundaryCount >= 3 && builder->tightBoundaryCount > gapCount;
@@ -1299,7 +1387,7 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
             } else if (c.upperLineHeight <= documentMedianLineHeight * 1.5f) {
                 float referenceHeight = documentMedianLineHeight > c.upperLineHeight ? documentMedianLineHeight
                                                                                      : c.upperLineHeight;
-                isBreak = c.gap >= paragraphGap * 2.2f && c.gap >= referenceHeight * 2.0f;
+                isBreak = c.gap >= paragraphGap * 2.2f && c.gap >= referenceHeight * (indentOnly ? 0.9f : 2.0f);
             }
             if (!isBreak) {
                 continue;
@@ -1314,10 +1402,10 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
             if (c.insertIndex < page->count && kpp_block_is_scene_break(&page->blocks[c.insertIndex])) {
                 continue;
             }
-            // Space above a heading (set larger than the body, or a centred line) is the heading's own, not a scene
-            // break.
-            if (!c.isEdgeBlankBlock && c.insertIndex < page->count
-                && (page->blocks[c.insertIndex].isLargerThanBody || page->blocks[c.insertIndex].isCentered)) {
+            // Space above or below a heading (see kpp_block_is_heading) is the heading's own, not a scene break.
+            int headingBelow = c.insertIndex < page->count && kpp_block_is_heading(&page->blocks[c.insertIndex]);
+            int headingAbove = c.insertIndex > 0 && kpp_block_is_heading(&page->blocks[c.insertIndex - 1]);
+            if (!c.isEdgeBlankBlock && (headingBelow || headingAbove)) {
                 continue;
             }
             KPPBlock marker;

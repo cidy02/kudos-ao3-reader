@@ -30,14 +30,15 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   surrogate halves at one origin: high then low, or low then high inside right-to-left text, where PDFium reverses
   the run unit by unit. Either order is joined into one character (low then high only at one origin); a lone half
   becomes U+FFFD.
-- **Control characters and kashida.** C0 controls other than tab, line feed and carriage return, and DEL, are
-  dropped as they are read; none belong in a book's text. A control character PDFium marks as a hyphen (its U+0002
-  for a hyphen ending a line) becomes "-". A kashida (the stroke a justified Arabic line draws inside a word to
-  stretch it) comes through as whatever the embedded font's text map says: PDFium has reported LibreOffice's as
-  U+0002, U+0003, U+0004 and "$". A control character, or any glyph whose ink is a thin stroke lying on the baseline
-  between two right-to-left letters (no real character of that shape stands there: a hyphen or dash stands higher,
-  an underscore lower), is dropped, and the letter read before it takes in its width, so the word is not split
-  where the stretch stood.
+- **Control characters and kashida.** C0 controls other than tab, line feed and carriage return, and DEL, are dropped as
+  they are read; none belong in a book's text. A control character PDFium marks as a hyphen (its U+0002 for a hyphen
+  ending a line) becomes "-". A kashida (the stroke a justified Arabic line draws inside a word to stretch it) comes
+  through as whatever the embedded font's text map says: PDFium has reported LibreOffice's as U+0002, U+0003, U+0004 and
+  "$". A control character, or any glyph whose ink is a thin stroke lying on the baseline (its bottom within 0.08 em of
+  it, at least twice as wide as tall) between two right-to-left letters, is dropped (no real character of that shape
+  stands there: a hyphen or dash stands higher, a serif face's about 0.2 em up, so a Hebrew word's "-" is kept; an
+  underscore stands lower, and a full stop is about as tall as it is wide), and the letter read before it takes in its
+  width, so the word is not split where the stretch stood.
 - **Fallback-font glyphs.** Word processors draw a glyph the main font lacks (an emoji, a dingbat) after the rest of
   its line, back in a gap left for it. A character on the open line's baseline whose box falls inside the line and
   fits a gap there without covering a neighbouring glyph is put into the line at its place, as long as that place
@@ -146,27 +147,34 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
 - **Joining wrapped lines.** Lines of one paragraph join with a space, except: a line ending in a letter and a
   hyphen, followed by a line starting with a lowercase letter, loses the hyphen and joins with nothing (so a
   compound broken at its own hyphen, "well-" then "known", also becomes one word; see REVIEW-LATER), unless the
-  next line starts with the word "and", "or", "nor" or "to" (a suspended hyphen, "pre-" then "and post-storm",
-  which keeps the hyphen and a space) or the hyphen follows a one-letter word that the next line's word starts with
-  (a stammer, "I d-" then "don't", which keeps the hyphen and joins with nothing); a line ending
+  next line starts with the word "and", "or", "nor" or "to" followed by a hyphenated word (a suspended hyphen,
+  "pre-" then "and post-storm", which keeps the hyphen and a space; "col-" then "or", "pho-" then "to" lose it),
+  or the next line's first word is itself hyphenated (a compound broken at its own hyphen, "face-" then "to-face",
+  which keeps the hyphen and joins with nothing), or the hyphen follows a fragment of one to three letters at a word's
+  start that the next line's word starts with (a stammer, "I d-" then "don't", "th-" then "that", which keeps the
+  hyphen and joins with nothing); a line ending
   in an em or en dash after a letter, or a line starting with an em dash that runs straight into the next word after
   a line ending in a letter, joins with nothing; Chinese and Japanese join with nothing. A short line whose next
   line's first word would have fitted on it keeps its line break (verse, letters).
 - **Scene breaks.** A drawn rule across the text, a centred line of spaces at a page edge, or an empty band clearly
-  taller than the document's usual paragraph gap (at least 2.2 times its median and two line heights) becomes a
-  scene break. In a document whose paragraphs mostly follow one another with no space between (three or more such
-  boundaries, and more of them than spaced ones), the usual gap counts as none, so any band of two line heights is
-  a break. A band just above a heading (a block set larger than the body, or a centred line) is the heading's
-  own space and does not. A one-line block counts as centred when both margins are over a tenth of the page and
-  differ by at most 8% of the page width if the line is shorter than 0.6 of the measure, or 2% if it is longer,
-  unless it starts within a point of where one of the page's indented paragraphs starts its first line (a one-line
-  paragraph after a first-line indent stands roughly mid-page too, and must not read as centred). Only
-  one-line blocks are flagged centred, so a heading of two centred lines still gets a scene break above it after a
-  wide band (see REVIEW-LATER).
+  taller than the document's usual paragraph gap (at least 2.2 times its median and two line heights) becomes a scene
+  break. In a document whose paragraphs mostly follow one another with no space between (three or more such boundaries,
+  and more of them than all other gaps), the usual gap counts as none, so any band of 0.9 of a line height, one blank
+  line, is a break. A band next to a heading (a block set larger than the body, a centred line, or a single bold line of
+  at most 80 characters), above it or below it, is the heading's own space and does not (a centred line of spaces at a
+  page edge still does); so a centred text dinkus ("~", "* * *") with space around it is the break itself and gets no
+  second marker. A one-line block counts as centred when both margins are over a tenth of the page and differ by at most
+  8% of the page width if the line is shorter than 0.6 of the measure; a longer line is measured inside the text column
+  (the left and right edges of the page's lines at least 0.85 of the measure wide), where its two margins may differ by
+  at most 2% of the page width, so a book with a wide gutter is no obstacle; unless it starts within a point of where
+  one of the page's indented paragraphs starts its first line (a one-line paragraph after a first-line indent stands
+  roughly mid-page too, and must not read as centred). Only one-line blocks are flagged centred, so a heading of two
+  centred lines still gets a scene break above it after a wide band (see REVIEW-LATER).
 - **One-line paragraphs between indented ones.** A first-line indent is measured from the block's lines below its
   first, so a block that so far holds one indented line cannot show the next paragraph's indent. When the next line
-  starts at that same indent, the line after it returns to the margin no farther down than the line spacing, and the
-  one line ends at least two em short of them, the next line opens a new paragraph (left-to-right text). A chat log
+  starts at that same indent, the line after it starts at least 0.9 em to its left (and no more than 0.35 of the page)
+  no farther down than the line spacing, and the one line ends at least two em short of them, the next line opens a
+  new paragraph (left-to-right text, and never beside a drop cap, whose lines start right of the initial). A chat log
   set with a hanging indent and no space between messages looks the same and is split there (see REVIEW-LATER).
 - **Small caps.** A line's leading is compared with its largest character size (`KPLLine.maxSize`), and a type-size
   change needs both the median and the largest sizes to differ, so small caps lines stay one paragraph.

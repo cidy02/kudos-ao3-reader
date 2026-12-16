@@ -196,15 +196,38 @@ space between them are found; and a one-line paragraph followed by an indented o
     a text-size quote mark hung left of the cap are each mishandled (the quote or the word's tail lands in the wrong
     place, or the cap joins the paragraph above). Each needs its own test PDF from LibreOffice before a fix.
 46. PDF scene breaks: a text dinkus ("~" or "* * *" typed as a centred line) with generous space above and below gets
-    an extra scene-break marker next to it, so the reader shows two breaks. A fix would skip the band-gap marker when
-    the block on either side is itself a short centred line of symbols.
+    an extra scene-break marker next to it, so the reader shows two breaks. Fixed in round 12: a band next to a centred
+    line is that line's own space, so the dinkus stands alone.
 47. PDF layout, kashida: LibreOffice's PDFs map the kashida stroke to different codes (U+0002, U+0003, and in one
     font "$"). Control codes are dropped and join the letters; a printable code is recognised only by its shape (a
     thin horizontal stroke on the baseline between two right-to-left letters, kpl_is_kashida_stroke). Another
     producer's stroke drawn as a taller glyph, or a real "$" or "_" drawn between two Arabic letters with no space,
     would be read the other way. Tested with LibreOffice and DejaVu Sans only.
-48. PDF paragraphs, indent-only documents: a chat log set with a hanging indent (speaker, then a message whose
-    wrapped lines start under its first word) and no space between messages splits a two-line wrap after its first
-    line, because that looks like a one-line paragraph followed by an indented one; with any space between messages
-    (the usual LibreOffice setting) it stays whole. The speaker's own first line is already a block apart from its wrapped
+48. PDF paragraphs, indent-only documents: a chat log set with a hanging indent (speaker, then a message whose wrapped
+    lines start under its first word) and no space between messages splits a two-line wrap after its first line,
+    because that looks like a one-line paragraph followed by an indented one; with any space between messages (the
+    usual LibreOffice setting) it stays whole. The speaker's own first line is already a block apart from its wrapped
     lines (unchanged since round 10).
+
+### Round 12 (2026-12-16)
+Fixed in round 12, each with a test: a Hebrew hyphen or full stop between letters is no longer dropped as a kashida; a
+heading (a bold one-line block, or a centred or larger one) no longer gets a scene break below it in books with no
+space between paragraphs, and a single blank line there now counts as a break; a two-line paragraph beside a ragged
+drop cap stays whole; "face-" then "to-face" keeps its hyphen, while "col-" then "or" and "pho-" then "to" lose it;
+stammers of two or three letters ("th-" then "that") keep theirs; and a long centred line in a book with a wide gutter
+is measured inside the text column.
+
+49. PDF paragraphs, indent-only documents: a run of one-line dialogue paragraphs (each a short line at the first-line
+    indent, with no space between paragraphs) is joined into one block, because each line starts at the indent and the
+    next one is not to its left. An indented block of verse or song lyrics looks the same and must stay one block, so
+    a fix needs another signal (a closing quote mark at the line's end, say) and tests for both.
+50. PDF paragraphs: an indented block quote (every line set in from both margins) with no space around it joins the
+    paragraph above or below it. The round 11 build does the same; a fix would compare both margins of the block with
+    the text column, and needs a test with a quote that has a first-line indent of its own.
+51. PDF layout, Arabic: with GNU FreeSerif, PDFium's text map gives a few Arabic letters in a LibreOffice PDF as their
+    neighbours (two letters swap places in the output). The round 11 build does the same; it probably comes from the
+    font's text map, not from Kudos's ordering. Needs a check with another Arabic font before anything changes.
+52. PDF paragraphs, line joins: a broken word whose second half is itself the word "or", "to" or "nor" followed by a
+    hyphenated word ("col-" then "or black-and-white") keeps its hyphen and a space, read as a suspended hyphen. No
+    rule on these lines alone can tell the two apart; a dictionary check of the joined word would.
+
