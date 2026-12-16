@@ -105,7 +105,7 @@ class ImportBackupChoicesTest {
                 Box(Modifier.fillMaxSize()) {
                     ImportBackupChoices(
                         pending = PendingBackupImport(
-                            bytes = byteArrayOf(),
+                            file = null,
                             preview = preview,
                             manifest = KudosBackupManifest(
                                 version = BackupVersion.CURRENT,

@@ -65,7 +65,9 @@ object BackupMergeService {
         val currentEpubIds = current.epubWorkIds.map(BackupPaths::normalizeIdForComparison).toSet()
 
         var summary = BackupRestoreSummary()
-        val epubFilesToWrite = linkedMapOf<String, ByteArray>()
+        // Loaders, not bytes: an archive's EPUBs are read one at a time, when checked and when
+        // installed, so a restore never holds the whole library in memory (DATA-8).
+        val epubFilesToWrite = linkedMapOf<String, () -> ByteArray?>()
         val epubIncomingModifiedAt = linkedMapOf<String, Instant?>()
 
         // Phase 1: unsigned incoming still drop. Phase 2: verify + already-trusted
@@ -210,13 +212,21 @@ object BackupMergeService {
             // readable EPUB replace a file or claim one. iOS stages and inspects the
             // asset the same way and skips an invalid one, leaving the existing
             // file, `hasEPUB` and preservation as they were.
-            val packagedEpub = epubFilesById[archivedId] ?: epubFilesById[targetId]
+            val packagedKey = when {
+                archivedId in epubFilesById -> archivedId
+                targetId in epubFilesById -> targetId
+                else -> null
+            }
+            // Read only bytes that may be written. A lazily read archive entry that fails its
+            // record reads as null: iOS refuses such bytes and reports the same absence.
+            val packagedEpub = packagedKey?.takeIf { mayReplace }?.let { epubFilesById[it] }
             val incomingEpub = packagedEpub
-                ?.takeIf { mayReplace && EpubImportMetadata.isReadablePackage(it, cacheDirectory) }
+                ?.takeIf { EpubImportMetadata.isReadablePackage(it, cacheDirectory) }
             // iOS counts a promised EPUB only when nothing usable arrived and
             // this device has no file. Bytes that are present but unreadable are
             // refused above and are not this absence.
-            if (packagedEpub == null && archived.hasEPUB && !existingHasFile) {
+            val nothingArrived = packagedKey == null || (mayReplace && packagedEpub == null)
+            if (nothingArrived && archived.hasEPUB && !existingHasFile) {
                 summary = summary.copy(
                     worksMissingPromisedEPUB = summary.worksMissingPromisedEPUB + 1
                 )
@@ -291,8 +301,8 @@ object BackupMergeService {
             }
             identity.index(worksById.getValue(targetId))
 
-            if (incomingEpub != null) {
-                epubFilesToWrite[targetId] = incomingEpub
+            if (incomingEpub != null && packagedKey != null) {
+                epubFilesToWrite[targetId] = { epubFilesById[packagedKey] }
                 epubIncomingModifiedAt[targetId] = incomingModifiedAt
             }
 
@@ -526,7 +536,7 @@ object BackupMergeService {
             mergedAt = now,
             normalizeQueuePreservationForApply = normalizeQueuePreservation,
             replaceOmissionTombstoneIds = tombstonesById.keys - tombstoneIdsBeforeOmissions,
-            epubFilesToWriteByWorkId = epubFilesToWrite,
+            epubFilesToWriteByWorkId = LazyByteMap(epubFilesToWrite),
             epubIncomingModifiedAtByWorkId = epubIncomingModifiedAt,
             fontFilesToWriteByFileName = fontMerge.filesToWrite,
             mode = mode,
@@ -2457,8 +2467,10 @@ object BackupMergeService {
         }
     }
 
+    /** A view with normalized keys: `mapKeys` would read every value of a lazily read archive. */
     private fun Map<String, ByteArray>.normalizedWorkFileMap(): Map<String, ByteArray> {
-        return mapKeys { BackupPaths.normalizeIdForComparison(it.key) }
+        val source = this
+        return LazyByteMap(source.keys.associate { key -> BackupPaths.normalizeIdForComparison(key) to { source[key] } })
     }
 
     private fun String.uniqueName(existingNames: Set<String>): String {

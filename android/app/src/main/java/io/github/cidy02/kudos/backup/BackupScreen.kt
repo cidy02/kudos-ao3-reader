@@ -76,12 +76,22 @@ fun BackupScreen(
     var pendingImport by remember { mutableStateOf<PendingBackupImport?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
     DebugShotEffect("backup") {
-        val bytes = withContext(Dispatchers.IO) {
-            context.assets.open("fixtures/android-export.kudosbackup").use { it.readBytes() }
+        val file = withContext(Dispatchers.IO) {
+            BackupStagingFiles.newFile(context.cacheDir, "debug-").also { file ->
+                context.assets.open("fixtures/android-export.kudosbackup").use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+            }
         }
-        val pack = withContext(Dispatchers.IO) { BackupImporter.importV2Zip(bytes) }
-        pendingImport = PendingBackupImport(bytes, repository.previewImport(pack), pack.manifest,
+        val manifest = withContext(Dispatchers.IO) {
+            BackupImporter.openV2Zip(file, context.cacheDir).use { it.pack.manifest }
+        }
+        pendingImport = PendingBackupImport(file, repository.previewImport(KudosBackupPackage(manifest)), manifest,
             settingsRepository.settings.first().sync.isEnabled)
+    }
+    // A review left open when the screen goes deletes its cached copy.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { pendingImport?.file?.delete() }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -91,11 +101,13 @@ fun BackupScreen(
         scope.launch {
             busy = true
             statusMessage = null
+            // iOS `exportBackup()`: the archive is streamed to a cache file, then copied out.
+            val staged = withContext(Dispatchers.IO) { BackupStagingFiles.newFile(context.cacheDir, "export-") }
             try {
-                val result = repository.exportV2Zip()
+                val result = repository.exportV2ZipToFile(staged)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(result.bytes)
+                        staged.inputStream().use { it.copyTo(out, 64 * 1024) }
                         out.flush()
                     } ?: error("Could not open the chosen location for writing.")
                 }
@@ -105,6 +117,7 @@ fun BackupScreen(
                 statusIsError = true
                 statusMessage = userFacingError("Export failed", error)
             } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { staged.delete() }
                 busy = false
             }
         }
@@ -114,23 +127,36 @@ fun BackupScreen(
         scope.launch {
             busy = true
             statusMessage = null
+            var file: java.io.File? = null
             try {
-                val bytes = io.github.cidy02.kudos.works.readPickedDocument(context, uri)
-                val pack = withContext(Dispatchers.IO) { BackupImporter.importV2Zip(bytes) }
-                val preview = repository.previewImport(pack)
+                // Copied once to the cache and read in place: a backup of any size the format allows
+                // is never held in memory (DATA-8). Only the manifest is read for the review.
+                val copied = withContext(Dispatchers.IO) {
+                    BackupStagingFiles.copyPicked(
+                        context, uri, io.github.cidy02.kudos.works.ExternalFileImport.sizeFor(context, uri)
+                    )
+                }
+                file = copied
+                val manifest = withContext(Dispatchers.IO) {
+                    BackupImporter.openV2Zip(copied, context.cacheDir).use { it.pack.manifest }
+                }
+                val preview = repository.previewImport(KudosBackupPackage(manifest))
                 val syncEnabled = settingsRepository.settings.first().sync.isEnabled
+                pendingImport?.file?.delete()
                 pendingImport = PendingBackupImport(
-                    bytes = bytes,
+                    file = copied,
                     preview = preview,
-                    manifest = pack.manifest,
+                    manifest = manifest,
                     syncEnabled = syncEnabled
                 )
+                file = null
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 statusIsError = true
                 statusMessage = userFacingError("Import failed", error)
             } finally {
+                file?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.delete() } }
                 busy = false
             }
         }
@@ -148,12 +174,14 @@ fun BackupScreen(
     }
 
     fun clearPendingImport() {
+        pendingImport?.file?.delete()
         pendingImport = null
     }
 
     fun runImport(mode: BackupImportMode, pauseSync: Boolean) {
         val pending = pendingImport
-        clearPendingImport()
+        // The cached copy now belongs to this import, which deletes it when done.
+        pendingImport = null
         if (pending == null) return
         scope.launch {
             busy = true
@@ -161,19 +189,23 @@ fun BackupScreen(
             var safetyName: String? = null
             try {
                 if (mode == BackupImportMode.REPLACE_LIBRARY) {
-                    val safetyBytes = repository.exportV2ZipBytes()
-                    safetyName = withContext(Dispatchers.IO) {
-                        SafetyCopies.write(
-                            SafetyCopies.directory(context),
-                            safetyBytes,
-                            Instant.now()
-                        )
+                    // The undo copy streams straight into its folder (DATA-8).
+                    val directory = withContext(Dispatchers.IO) { SafetyCopies.directory(context) }
+                    val staged = withContext(Dispatchers.IO) { SafetyCopies.newStagedFile(directory) }
+                    try {
+                        repository.exportV2ZipToFile(staged)
+                        safetyName = withContext(Dispatchers.IO) {
+                            SafetyCopies.publish(directory, staged, Instant.now())
+                        }
+                    } finally {
+                        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { staged.delete() }
                     }
                     if (pauseSync && pending.syncEnabled) {
                         settingsRepository.updateSyncIsEnabled(false)
                     }
                 }
-                val summary = repository.importV2ZipBytes(pending.bytes, mode)
+                val source = pending.file ?: error("The backup to import is no longer available.")
+                val summary = repository.importV2ZipFile(source, mode)
                 statusIsError = false
                 statusMessage = buildString {
                     append(summary.toUserMessage())
@@ -202,6 +234,7 @@ fun BackupScreen(
                     }
                 } ?: "")
             } finally {
+                pending.file?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.delete() } }
                 busy = false
             }
         }
@@ -338,7 +371,8 @@ fun BackupScreen(
 }
 
 internal data class PendingBackupImport(
-    val bytes: ByteArray,
+    /** The cached copy of the picked backup; null only in previews and tests. */
+    val file: java.io.File?,
     val preview: BackupImportPreview,
     val manifest: KudosBackupManifest,
     val syncEnabled: Boolean

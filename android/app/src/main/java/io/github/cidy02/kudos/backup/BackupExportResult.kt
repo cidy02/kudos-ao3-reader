@@ -1,15 +1,19 @@
 package io.github.cidy02.kudos.backup
 
-/** Local export receipt; the shared ZIP and manifest are unchanged. */
+/**
+ * Local export receipt; the shared ZIP and manifest are unchanged. [bytes] holds the archive for an
+ * in-memory export and is empty for one streamed to a file, whose length is [archiveSize].
+ */
 data class BackupExportResult(
     val bytes: ByteArray,
     val omittedBookTitles: List<String> = emptyList(),
     val omittedFontNames: List<String> = emptyList(),
     val pronunciationsUnreadable: Boolean = false,
-    val omittedOriginalTitles: List<String> = emptyList()
+    val omittedOriginalTitles: List<String> = emptyList(),
+    val archiveSize: Long = bytes.size.toLong()
 ) {
     fun toUserMessage(): String = buildString {
-        append("Exported ${bytes.size / 1024} KB as a v${BackupVersion.CURRENT} .kudosbackup ZIP.")
+        append("Exported ${archiveSize / 1024} KB as a v${BackupVersion.CURRENT} .kudosbackup ZIP.")
         if (omittedBookTitles.isNotEmpty()) {
             append(" ${omission(omittedBookTitles, "book")}.")
         }
