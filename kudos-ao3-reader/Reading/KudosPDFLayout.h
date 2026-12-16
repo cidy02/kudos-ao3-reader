@@ -39,6 +39,13 @@ typedef struct {
     float y1;
 } KPLRect;
 
+/// The page's top and bottom margin bands, as shares of its height measured from its top and bottom edges: page
+/// chrome (running heads and feet, page numbers) stands in them. A line lies in the top band when its glyphs end
+/// above it, in the bottom band when they start below it. Shared by the layout's running-head rule and the paragraph
+/// rules (KudosPDFParagraphs) so they agree.
+#define KPL_TOP_MARGIN_BAND 0.065f
+#define KPL_BOTTOM_MARGIN_BAND 0.08f
+
 /// Error codes. KPL_OK is zero; everything else is a failure the caller can show.
 typedef enum {
     KPL_OK = 0,

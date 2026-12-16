@@ -2041,7 +2041,8 @@ kudos-mail-core/Cargo.lock changes.
      Copyright (c) 2017 Dirkjan Ochtman
      (from LICENSE-MIT at the root of https://github.com/djc/tokio-imap,
      the repository the crate names; the crate package has no licence file)
-     Note: The published package ships no licence file; Kudos uses it under Apache-2.0 (text under DifferenceKit in this file).
+     Note: The published package ships no licence file; Kudos uses it under
+       Apache-2.0 (text under DifferenceKit in this file).
 
    indexmap 2.14.2
      Licence: Apache-2.0 OR MIT
@@ -2171,7 +2172,8 @@ kudos-mail-core/Cargo.lock changes.
      Licence: MIT OR Apache-2.0
      Source: https://github.com/async-rs/stop-token
      Authors (from Cargo.toml): Aleksey Kladov <aleksey.kladov@gmail.com>, Yoshua Wuyts <yoshuawuyts@gmail.com>
-     Note: The published package ships no licence file; Kudos uses it under Apache-2.0 (text under DifferenceKit in this file).
+     Note: The published package ships no licence file; Kudos uses it under
+       Apache-2.0 (text under DifferenceKit in this file).
 
    subtle 2.6.1
      Licence: BSD-3-Clause
@@ -2248,15 +2250,20 @@ kudos-mail-core/Cargo.lock changes.
    standard library itself is built from (among them hashbrown, libc,
    memchr, cfg-if, rustc-demangle, addr2line, gimli, object, miniz_oxide and
    adler2). Their versions are those of the Rust toolchain that built the
-   library (Scripts/build-mail-xcframework.sh uses the installed stable
+   library (Scripts/build-mail-xcframework.sh uses rustup's default
    toolchain), not Cargo.lock.
-     Licence: MIT OR Apache-2.0; Kudos uses them under Apache-2.0 (text
-     under DifferenceKit in this file). compiler_builtins also contains code
-     from LLVM's compiler-rt under Apache-2.0 WITH LLVM-exception.
+     Licence: MIT OR Apache-2.0 for most of them; Kudos uses those under
+     Apache-2.0 (text under DifferenceKit in this file). memchr is
+     Unlicense OR MIT and is used under MIT. compiler_builtins is
+     MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0): it
+     contains code from LLVM's compiler-rt under Apache-2.0 WITH
+     LLVM-exception and some code under MIT alone. For the MIT terms, see
+     the MIT text under MIT LICENSE TEXTS below.
      Source: https://github.com/rust-lang/rust (library/) and each crate's
      crates.io package.
-     Copyright: copyrights in the Rust project are retained by their
-     contributors (the Rust project's COPYRIGHT file).
+     Copyright (c) The Rust Project Contributors. Copyrights in the Rust
+     project are retained by their contributors (the Rust project's
+     COPYRIGHT file).
 
    MOZILLA PUBLIC LICENSE 2.0 (uniffi)
    -----------------------------------
@@ -3294,7 +3301,7 @@ kudos-mail-core/Cargo.lock changes.
    in the app next to it; when editor.js is rebuilt, copy that file here
    again (every line indented by three spaces).
 
-   editor.js 0.1.0+420bbe510f13 bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
+   editor.js 0.1.0+961424c1228d bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
    editor-core's AO3 cleaning code is Kudos's own clean-room code: see editor-core/NOTICE in the Kudos repository.
 
    ==============================================================================

@@ -350,6 +350,40 @@ def check_crowded_baseline(doc):
           "crowded baseline: words lost or the crowded line split")
 
 
+def check_edge_body_lines(doc):
+    pages = doc["pages"]
+    check(len(pages) == 6, "edge lines: page count")
+    if len(pages) != 6:
+        return
+    lines = [" ".join(m.EDGE_FOOT), " ".join(m.EDGE_TOP), " ".join(m.FOOTNOTE)] + \
+        [" ".join(h) for h in m.EDGE_HEADINGS] + [" ".join(m.EDGE_STRETCHED)]
+    for index, (page, line) in enumerate(zip(pages, lines)):
+        blocks = [t.replace("\n", " ") for t in texts(page)]
+        check(any(line in b for b in blocks), f"edge lines: page {index + 1} line split or a word lost: {line!r}, "
+              f"got {[b[:30] + '...' + b[-30:] for b in blocks]}")
+        words = line.split()
+        check(not any(b.strip() in (words[0], words[-1]) for b in blocks),
+              f"edge lines: page {index + 1} a word of the line stands alone")
+        body_start = m.EDGE_LINES[0][:30]
+        check(any(body_start in b for b in blocks), f"edge lines: page {index + 1} body lost")
+
+
+def check_wide_caesura_verse(doc):
+    pages = doc["pages"]
+    check(len(pages) == 2, "wide caesura: page count")
+    if len(pages) != 2:
+        return
+    verse = [a + " " + b for a, b in m.CAESURA_WIDE]
+    for index, page in enumerate(pages):
+        blocks = texts(page)
+        flat = [line for b in blocks for line in b.split("\n")]
+        check(all(any(v in line for line in flat) for v in verse),
+              f"wide caesura: page {index + 1} a verse line came apart: {[b[:40] for b in blocks]}")
+    expected = " ".join(m.EDGE_LINES[:10] + verse + m.EDGE_LINES[10:20]).split()
+    got = " ".join(texts(pages[1])).split()
+    check(got == expected, "wide caesura: page 2 words lost or out of order around the verse")
+
+
 CHECKS = {
     "req1_paragraph_lines_one_block": check_req1,
     "req2_no_letters_lost": check_req2,
@@ -387,6 +421,8 @@ CHECKS = {
     "row_major_columns": check_row_major_columns,
     "trailing_space_columns": check_trailing_space_columns,
     "crowded_baseline": check_crowded_baseline,
+    "edge_body_lines": check_edge_body_lines,
+    "wide_caesura_verse": check_wide_caesura_verse,
 }
 
 

@@ -1190,10 +1190,15 @@ static float kpl_char_gap(const KPLChar *previous, const KPLChar *ch) {
 
 /// A run: characters that follow one another in the text stream on one baseline, with their horizontal extent. Runs
 /// are what PDFium's stream says is drawn together, before any line is split; they are the evidence for and
-/// against a column gutter (see kpl_column_gutter).
+/// against a column gutter (see kpl_column_gutter). A run ends at an empty wide gap (see kpl_build_run_index);
+/// [wholeX0, wholeX1] is the extent of all the runs drawn one after another on its baseline without a break in the
+/// stream, so a line drawn across a wide gap (a verse line with a caesura, or two columns drawn row by row) is two
+/// runs that share one whole extent.
 typedef struct {
     float x0;
     float x1;
+    float wholeX0;
+    float wholeX1;
     float baseline;
     float size;
 } KPLRun;
@@ -1233,18 +1238,33 @@ static int kpl_measurable(const KPLChar *ch) {
 /// The widest a gap between two letters on one baseline may be and still be a word space (or letter spacing), in
 /// em: anything wider is a candidate column gutter (see kpl_continues_line) and ends a run (kpl_build_run_index).
 #define KPL_WIDE_GAP_EM 2.5f
+/// How many runs near a candidate gutter are looked at (those on the gap's own baseline included), and how many
+/// characters around it are read (for the extent of the text after it, whether a side is a page number, or the line's
+/// other word spaces), at most. A page that crowds more runs than that around one baseline gives no evidence, and its
+/// line is kept whole.
+#define KPL_GUTTER_RUN_LIMIT 256u
+#define KPL_GUTTER_LOOKAHEAD 256u
 
-/// Horizontal extent drawn by whitespace glyphs, gathered between two letters, for telling a gap a drawn space or tab
-/// fills (a stretched justified line) from an empty one.
+/// The whitespace glyphs the PDF drew between two letters, for telling a gap that the line goes on across (a
+/// stretched justified line, spaces typed to line text up) from an empty one: their joined horizontal extent, how
+/// many there are, and whether one is a tab.
 typedef struct {
     float x0;
     float x1;
     int any;
+    int count;
+    int tab;
 } KPLSpaceCover;
 
+static void kpl_space_cover_reset(KPLSpaceCover *cover) {
+    cover->any = 0;
+    cover->count = 0;
+    cover->tab = 0;
+}
+
 /// Adds a whitespace glyph's extent (its box joined with its advance, where they make sense) to `cover`. Read from the
-/// character as PDFium gave it, before kpl_sanitize_char: a space stretched by word spacing is legitimately wider than
-/// any letter, and a box too wide for its line only keeps that line whole.
+/// character as PDFium gave it, before kpl_sanitize_char: a space stretched by word spacing may be wider than any
+/// letter, and a box too wide for its line only keeps that line whole.
 static void kpl_space_cover_add(KPLSpaceCover *cover, const KPLChar *ch) {
     if (!kpl_finite(ch->box.x0) || !kpl_finite(ch->box.x1) || !(ch->box.x1 >= ch->box.x0)) {
         return;
@@ -1263,29 +1283,114 @@ static void kpl_space_cover_add(KPLSpaceCover *cover, const KPLChar *ch) {
         cover->x0 = kpl_minf(cover->x0, x0);
         cover->x1 = kpl_maxf(cover->x1, x1);
     }
+    cover->count++;
+    cover->tab |= ch->code == '\t';
 }
 
-/// Whether the whitespace glyphs in `cover` fill most (over half) of the empty band [gapStart, gapEnd].
-static int kpl_space_fills_gap(const KPLSpaceCover *cover, float gapStart, float gapEnd) {
+/// Whether the line through raw stream index `at` (a letter just after a wide gap `width` across) has another word
+/// space as wide, within half an em or a tenth of the gap: a drawn whitespace glyph between two of its letters
+/// followed by an empty gap of that width. Word spacing (Tw) widens every space of a justified line by the same
+/// amount, but PDFium reports each space glyph with its natural width, so a stretched line looks like a line's
+/// trailing space followed by a gutter; only its other stretched spaces tell it apart. Reads at most
+/// KPL_GUTTER_LOOKAHEAD characters before and after `at` on its baseline, so it stays linear.
+static int kpl_equal_space_gap(const KPLChar *chars, size_t count, size_t at, float width, float size) {
+    const KPLChar *anchor = &chars[at];
+    float tolerance = kpl_maxf(0.5f * size, 0.1f * width);
+    size_t first = at;
+    for (size_t read = 0; first > 0 && read < KPL_GUTTER_LOOKAHEAD; read++) {
+        const KPLChar *other = &chars[first - 1];
+        if (kpl_is_line_break_code(other->code)) {
+            break;
+        }
+        if ((other->flags & (KPL_CHAR_GENERATED | KPL_CHAR_ROTATED)) == 0 && !kpl_char_is_space(other)
+            && kpl_measurable(other)
+            && !kpl_same_baseline(anchor->baseline, anchor->size, other->baseline, other->size)) {
+            break;
+        }
+        first--;
+    }
+    const KPLChar *letter = NULL;
+    int spaced = 0;
+    for (size_t next = first; next < count && (next <= at || next - at <= KPL_GUTTER_LOOKAHEAD); next++) {
+        const KPLChar *other = &chars[next];
+        if (next > at && kpl_is_line_break_code(other->code)) {
+            break;
+        }
+        if ((other->flags & (KPL_CHAR_GENERATED | KPL_CHAR_ROTATED)) != 0) {
+            continue;
+        }
+        if (kpl_char_is_space(other)) {
+            spaced = letter != NULL;
+            continue;
+        }
+        if (!kpl_measurable(other)) {
+            continue;
+        }
+        if (!kpl_same_baseline(anchor->baseline, anchor->size, other->baseline, other->size)) {
+            if (next > at) {
+                break;
+            }
+            letter = NULL;
+            spaced = 0;
+            continue;
+        }
+        if (letter != NULL && spaced && next != at) {
+            float gap = kpl_maxf(other->box.x0 - letter->box.x1, letter->box.x0 - other->box.x1);
+            if (fabsf(gap - width) <= tolerance) {
+                return 1;
+            }
+        }
+        letter = other;
+        spaced = 0;
+    }
+    return 0;
+}
+
+/// Whether whitespace glyphs drawn in the empty band [gapStart, gapEnd] between two letters on one baseline (raw
+/// stream index `at` is the letter after it) show that the line goes on across it, so it is no gutter: they fill most
+/// of it (a space the PDF stretched); there are several, or a tab; one stands inside the gap, away from both of its
+/// ends; or one space glyph stands against an end of it (as a word processor draws one at the end of every line)
+/// and its line has other word spaces stretched as wide (a justified line, see kpl_equal_space_gap).
+static int kpl_space_rules_out_gap(const KPLSpaceCover *cover, float gapStart, float gapEnd, float size,
+                                   const KPLChar *chars, size_t count, size_t at) {
     if (!cover->any || !(gapEnd > gapStart)) {
         return 0;
     }
+    float width = gapEnd - gapStart;
     float covered = kpl_minf(cover->x1, gapEnd) - kpl_maxf(cover->x0, gapStart);
-    return covered > 0.5f * (gapEnd - gapStart);
+    if (covered > 0.5f * width || cover->count > 1 || cover->tab) {
+        return 1;
+    }
+    float slack = 0.5f * size;
+    if (cover->x0 > gapStart + slack && cover->x1 < gapEnd - slack) {
+        return 1;
+    }
+    return kpl_equal_space_gap(chars, count, at, width, size);
+}
+
+/// Gives every run in [first, count) the whole extent [x0, x1] (see KPLRun).
+static void kpl_set_whole(KPLRunIndex *index, size_t first, float x0, float x1) {
+    for (size_t at = first; at < index->count; at++) {
+        index->runs[at].wholeX0 = x0;
+        index->runs[at].wholeX1 = x1;
+    }
 }
 
 /// Collects the runs of the page's own (not generated, not rotated) characters. A run ends at another baseline and
 /// at an empty gap of more than KPL_WIDE_GAP_EM between the run so far and the next letter, the same test the line
 /// splitter uses (so two columns drawn row by row, each baseline's left text then its right text, give two runs per
-/// row, not one spanning the gutter); a gap that whitespace glyphs mostly fill does not end it. Whitespace extends no
-/// run. A character whose box or size makes no sense is skipped. Returns 0 on memory failure.
+/// row, not one spanning the gutter); a gap that drawn whitespace shows the line going on across does not end it
+/// (kpl_space_rules_out_gap). Whitespace extends no run. A character whose box or size makes no sense is skipped.
+/// Returns 0 on memory failure.
 static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
     index->runs = NULL;
     index->count = 0;
     size_t capacity = 0;
     int open = 0;
-    KPLRun run = { 0, 0, 0, 0 };
-    KPLSpaceCover spaces = { 0, 0, 0 };  // whitespace drawn since the run's last letter
+    KPLRun run = { 0, 0, 0, 0, 0, 0 };
+    size_t wholeFirst = 0;           // the first run of the stream's unbroken stretch on this baseline
+    float wholeX0 = 0.0f, wholeX1 = 0.0f;
+    KPLSpaceCover spaces = { 0, 0, 0, 0, 0 };  // whitespace drawn since the run's last letter
     for (size_t at = 0; at < page->charCount; at++) {
         const KPLChar *ch = &page->chars[at];
         if ((ch->flags & (KPL_CHAR_GENERATED | KPL_CHAR_ROTATED)) != 0) {
@@ -1299,7 +1404,8 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
             continue;
         }
         float size = ch->size;
-        if (open && kpl_same_baseline(run.baseline, run.size, ch->baseline, size)) {
+        int sameBaseline = open && kpl_same_baseline(run.baseline, run.size, ch->baseline, size);
+        if (sameBaseline) {
             float gapStart = 0.0f, gapEnd = 0.0f;
             if (ch->box.x0 > run.x1) {
                 gapStart = run.x1;
@@ -1308,21 +1414,32 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
                 gapStart = ch->box.x1;
                 gapEnd = run.x0;
             }
-            int far = gapEnd - gapStart > KPL_WIDE_GAP_EM * kpl_maxf(run.size, size)
-                && !kpl_space_fills_gap(&spaces, gapStart, gapEnd);
-            spaces.any = 0;
+            float larger = kpl_maxf(run.size, size);
+            int far = gapEnd - gapStart > KPL_WIDE_GAP_EM * larger
+                && !kpl_space_rules_out_gap(&spaces, gapStart, gapEnd, larger, page->chars, page->charCount, at);
+            kpl_space_cover_reset(&spaces);
+            wholeX0 = kpl_minf(wholeX0, ch->box.x0);
+            wholeX1 = kpl_maxf(wholeX1, ch->box.x1);
             if (!far) {
                 run.x0 = kpl_minf(run.x0, ch->box.x0);
                 run.x1 = kpl_maxf(run.x1, ch->box.x1);
                 continue;
             }
         }
-        spaces.any = 0;
+        kpl_space_cover_reset(&spaces);
         if (open) {
             if (!kpl_reserve((void **)&index->runs, &capacity, index->count + 1, sizeof(KPLRun))) {
                 return 0;
             }
             index->runs[index->count++] = run;
+        }
+        if (!sameBaseline) {
+            if (open) {
+                kpl_set_whole(index, wholeFirst, wholeX0, wholeX1);
+            }
+            wholeFirst = index->count;
+            wholeX0 = ch->box.x0;
+            wholeX1 = ch->box.x1;
         }
         run.x0 = ch->box.x0;
         run.x1 = ch->box.x1;
@@ -1335,6 +1452,7 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
             return 0;
         }
         index->runs[index->count++] = run;
+        kpl_set_whole(index, wholeFirst, wholeX0, wholeX1);
     }
     if (index->count > 1) {
         qsort(index->runs, index->count, sizeof(KPLRun), kpl_compare_run_baselines);
@@ -1342,21 +1460,25 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
     return 1;
 }
 
-/// How many runs near a candidate gutter are looked at (those on the gap's own baseline included), and how many
-/// characters around it are read to find the extent of the text after it or whether a side is a page number, at
-/// most. A page that crowds more runs than that around one baseline gives no evidence, and its line is kept whole.
-#define KPL_GUTTER_RUN_LIMIT 256u
-#define KPL_GUTTER_LOOKAHEAD 256u
 /// A block set on tab stops (dialogue after a speaker's name, a contents list, verse with a caesura) has text on both
 /// sides of the gap on its neighbouring lines too, like two columns drawn row by row. Columns of prose are told
 /// from it by width: the widest text on each side, over those lines, is at least KPL_COLUMN_MIN_WIDTH_EM, or
 /// KPL_GRID_MIN_WIDTH_EM where every one of those lines is cut in three or more pieces (three or more columns).
 #define KPL_COLUMN_MIN_WIDTH_EM 8.5f
 #define KPL_GRID_MIN_WIDTH_EM 4.25f
-/// A running head or foot stands in this share of the page's height from its top or bottom edge, apart from the
-/// body by a blank band of at least KPL_RUNNING_HEAD_SPACE_EM.
+/// Lines drawn across the gap in one go (verse with a wide caesura, or columns drawn row by row) count as columns
+/// only where both edges facing the gap line up like justified columns: on at least two of the lines and two thirds
+/// of them (the gap's own line included), within KPL_JUSTIFIED_EDGE_EM of the edge.
+#define KPL_JUSTIFIED_EDGE_EM 0.3f
+/// A running head or foot is the page's top or bottom line, apart from the body by a blank band of at least
+/// KPL_RUNNING_HEAD_SPACE_EM, cut in at most KPL_RUNNING_HEAD_PIECES pieces by gaps of at least
+/// KPL_RUNNING_HEAD_GAP_EM (a footnote's number and a section number stand closer to their text), and standing in the
+/// page's outer margin band (KPL_TOP_MARGIN_BAND, KPL_BOTTOM_MARGIN_BAND), or within KPL_RUNNING_HEAD_BAND of the
+/// top or bottom edge with one whole side of the gap a page number.
 #define KPL_RUNNING_HEAD_BAND 0.12f
 #define KPL_RUNNING_HEAD_SPACE_EM 2.5f
+#define KPL_RUNNING_HEAD_GAP_EM 6.0f
+#define KPL_RUNNING_HEAD_PIECES 3u
 
 /// Context for telling a column gutter from a wide gap inside a line: the page's runs, its characters in stream
 /// order (for reading how far the text after a gap reaches), and its page box (for the margin bands).
@@ -1402,13 +1524,11 @@ static void kpl_part_extent(const KPLGutterContext *context, size_t at, const KP
 }
 
 /// Reads one character of a would-be page number into `state`: returns 0 as soon as `code` cannot be part of one.
-/// A page number is 1 to 4 digits, or a lower-case roman numeral (front matter), with at most a few dashes, dots and
-/// spaces around it ("17", "- 17 -", "17.", "xii").
+/// A page number is 1 to 4 digits, with at most a few dashes, dots and spaces around it ("17", "- 17 -", "17.").
+/// Roman numerals are not read: "vi" or "li" may as well be a word.
 typedef struct {
     int digits;
     int others;
-    int letters;
-    char roman[12];
 } KPLNumberState;
 
 static int kpl_number_add(KPLNumberState *state, uint32_t code) {
@@ -1416,66 +1536,15 @@ static int kpl_number_add(KPLNumberState *state, uint32_t code) {
         state->digits++;
     } else if (code == '-' || code == '.' || code == 0x2013 || code == 0x2014) {
         state->others++;
-    } else if (code == 'i' || code == 'v' || code == 'x' || code == 'l' || code == 'c') {
-        if (state->letters >= (int)sizeof(state->roman) - 1) {
-            return 0;
-        }
-        state->roman[state->letters++] = (char)code;
     } else {
         return 0;
     }
-    return state->digits <= 4 && state->others <= 4 && (state->digits == 0 || state->letters == 0);
-}
-
-static int kpl_roman_value(char letter) {
-    switch (letter) {
-    case 'i': return 1;
-    case 'v': return 5;
-    case 'x': return 10;
-    case 'l': return 50;
-    default: return 100;  // 'c'
-    }
-}
-
-/// Whether the characters read into `state` make a page number. A roman numeral must be written the canonical way
-/// (so "liv" is 54, but "civil" or "ill" are no number) and be below 400.
-static int kpl_number_done(const KPLNumberState *state) {
-    if (state->digits > 0) {
-        return 1;
-    }
-    if (state->letters == 0) {
-        return 0;
-    }
-    int value = 0;
-    for (int index = 0; index < state->letters; index++) {
-        int here = kpl_roman_value(state->roman[index]);
-        int next = index + 1 < state->letters ? kpl_roman_value(state->roman[index + 1]) : 0;
-        value += here < next ? -here : here;
-    }
-    if (value <= 0 || value >= 400) {
-        return 0;
-    }
-    static const int values[] = { 100, 90, 50, 40, 10, 9, 5, 4, 1 };
-    static const char *const symbols[] = { "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i" };
-    char canonical[16];
-    size_t length = 0;
-    for (size_t index = 0; index < sizeof(values) / sizeof(values[0]); index++) {
-        while (value >= values[index]) {
-            for (const char *symbol = symbols[index]; *symbol != '\0'; symbol++) {
-                if (length + 1 >= sizeof(canonical)) {
-                    return 0;
-                }
-                canonical[length++] = *symbol;
-            }
-            value -= values[index];
-        }
-    }
-    return (int)length == state->letters && memcmp(canonical, state->roman, length) == 0;
+    return state->digits <= 4 && state->others <= 4;
 }
 
 /// Whether the open line so far, [lineFirst, lastLetter] (the side before the gap), is only a page number.
 static int kpl_line_is_page_number(const KPLChar *lineFirst, const KPLChar *lastLetter) {
-    KPLNumberState state = { 0, 0, 0, { 0 } };
+    KPLNumberState state = { 0, 0 };
     size_t read = 0;
     for (const KPLChar *ch = lineFirst; ch <= lastLetter; ch++) {
         if (++read > KPL_GUTTER_LOOKAHEAD) {
@@ -1485,51 +1554,46 @@ static int kpl_line_is_page_number(const KPLChar *lineFirst, const KPLChar *last
             return 0;
         }
     }
-    return kpl_number_done(&state);
+    return state.digits > 0;
 }
 
 /// Whether the text from stream index `at` to the end of its baseline (the side after the gap) is only a page
 /// number.
 static int kpl_rest_is_page_number(const KPLGutterContext *context, size_t at, const KPLChar *ch) {
-    KPLNumberState state = { 0, 0, 0, { 0 } };
+    KPLNumberState state = { 0, 0 };
     for (size_t next = at; next < context->charCount && next - at < KPL_GUTTER_LOOKAHEAD; next++) {
         const KPLChar *other = &context->chars[next];
         if (kpl_is_line_break_code(other->code)) {
-            return kpl_number_done(&state);
+            return state.digits > 0;
         }
         if ((other->flags & (KPL_CHAR_GENERATED | KPL_CHAR_ROTATED)) != 0 || kpl_char_is_space(other)) {
             continue;
         }
         if (kpl_measurable(other) && !kpl_same_baseline(ch->baseline, ch->size, other->baseline, other->size)) {
-            return kpl_number_done(&state);
+            return state.digits > 0;
         }
         if (!kpl_number_add(&state, other->code)) {
             return 0;
         }
     }
-    return context->charCount - at <= KPL_GUTTER_LOOKAHEAD && kpl_number_done(&state);
+    return context->charCount - at <= KPL_GUTTER_LOOKAHEAD && state.digits > 0;
 }
 
-/// Whether the line on `baseline` is the page's top or bottom line of (upright) text, and whether it also sits in
-/// the top or bottom margin band apart from every other line: a running head or foot.
-static void kpl_edge_line(const KPLGutterContext *context, float baseline, float size, int *edge, int *apart) {
+/// Whether the line on `baseline`, whose glyphs reach from `inkTop` to `inkBottom` (page space, y down), is the
+/// page's top or bottom line of (upright) text standing apart from the body: within KPL_RUNNING_HEAD_BAND of that
+/// edge of the page, with a blank band of at least KPL_RUNNING_HEAD_SPACE_EM between it and the nearest other line.
+/// `outer` says it also lies in the page's outer margin band, where the paragraph rules take a line for page chrome.
+static int kpl_edge_line_apart(const KPLGutterContext *context, float baseline, float size, float inkTop,
+                               float inkBottom, int *outer) {
     const KPLRunIndex *index = &context->runs;
-    *edge = 0;
-    *apart = 0;
-    if (index->count == 0) {
-        return;
+    *outer = 0;
+    float height = context->pageBox.y1 - context->pageBox.y0;
+    if (index->count == 0 || !(height > 0.0f)) {
+        return 0;
     }
     float reach = 0.5f * size;
     int top = index->runs[0].baseline >= baseline - reach;
     int bottom = index->runs[index->count - 1].baseline <= baseline + reach;
-    if (!top && !bottom) {
-        return;
-    }
-    *edge = 1;
-    float height = context->pageBox.y1 - context->pageBox.y0;
-    if (!(height > 0.0f)) {
-        return;
-    }
     // The nearest other line on the side of the body: the first run beyond `reach` below (top line) or above
     // (bottom line), found by binary search in the sorted runs.
     float space = INFINITY;
@@ -1544,6 +1608,7 @@ static void kpl_edge_line(const KPLGutterContext *context, float baseline, float
             }
         }
         space = lo < index->count ? index->runs[lo].baseline - baseline : INFINITY;
+        *outer = inkBottom < context->pageBox.y0 + KPL_TOP_MARGIN_BAND * height;
     } else if (bottom && context->pageBox.y1 - baseline <= KPL_RUNNING_HEAD_BAND * height) {
         size_t lo = 0, hi = index->count;
         while (lo < hi) {
@@ -1555,27 +1620,38 @@ static void kpl_edge_line(const KPLGutterContext *context, float baseline, float
             }
         }
         space = lo > 0 ? baseline - index->runs[lo - 1].baseline : INFINITY;
+        *outer = inkTop > context->pageBox.y1 - KPL_BOTTOM_MARGIN_BAND * height;
     } else {
-        return;
+        return 0;
     }
-    *apart = space >= KPL_RUNNING_HEAD_SPACE_EM * size;
+    return space >= KPL_RUNNING_HEAD_SPACE_EM * size;
+}
+
+/// Counts the values among `values` within `tolerance` of `edge`.
+static size_t kpl_count_near(const float *values, size_t count, float edge, float tolerance) {
+    size_t near = 0;
+    for (size_t index = 0; index < count; index++) {
+        near += fabsf(values[index] - edge) <= tolerance;
+    }
+    return near;
 }
 
 /// Whether the wide gap between `lastLetter` and `ch` (stream index `at`) on one baseline, with no whitespace glyph
-/// filling it, is a column gutter. `lineFirst` is the open line's first character. Justified lines, tab stops
-/// ("JOHN:" then speech), verse caesuras, contents lines without leaders and words spread by positioning all leave
-/// such gaps inside one line, so a gap alone proves nothing. The lines whose baselines lie within 4 em above and
-/// below decide:
+/// showing the line going on across it, is a column gutter. `lineFirst` is the open line's first character.
+/// Justified lines, tab stops ("JOHN:" then speech), verse caesuras, contents lines without leaders and words spread
+/// by positioning all leave such gaps inside one line, so a gap alone proves nothing, and where the evidence is
+/// unclear the line is kept whole. The lines whose baselines lie within 4 em above and below decide:
 ///  - one of them runs across the gap (the lines of one paragraph): no gutter;
 ///  - some of them have text on both sides of the gap, and on one side all of it is narrower than
 ///    KPL_COLUMN_MIN_WIDTH_EM (a speaker's name, a page number, a half line of verse; KPL_GRID_MIN_WIDTH_EM when
 ///    they are all cut in three or more pieces): a block set on tab stops, no gutter;
+///  - some of them have text on both sides that the stream draws in one go (row by row): verse with a caesura, or
+///    columns drawn row by row. Only columns of justified text can be told from verse: they count as columns where
+///    the edges facing the gap line up on both sides (KPL_JUSTIFIED_EDGE_EM); otherwise no gutter;
 ///  - otherwise it is a gutter when one of them starts or ends where the text after the gap starts or ends (a line
-///    below may also start up to 3 em further in, for an indented first line): two columns, whether drawn column by
-///    column or row by row.
-/// A running head or foot, the page's top or bottom line, has no such neighbours. It is split when it stands in the
-/// margin band apart from the body, or when one whole side of the gap is a page number ("CHAPTER ONE", then "17"),
-/// unless a tab-stop block says otherwise, so the number can be told from the head.
+///    below may also start up to 3 em further in, for an indented first line): two columns.
+/// A running head or foot has no such neighbours: it is split when it stands apart from the body in the margin, as
+/// kpl_edge_line_apart and KPL_RUNNING_HEAD_GAP_EM describe, so a page number can be told from the head.
 static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const KPLChar *lineFirst,
                              const KPLChar *lastLetter, const KPLChar *ch, int rtl) {
     const KPLRunIndex *index = &context->runs;
@@ -1601,15 +1677,25 @@ static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const K
     float partX0 = 0.0f, partX1 = 0.0f;
     kpl_part_extent(context, at, ch, gutterStart, gutterEnd, rtl, &partX0, &partX1);
     float partStart = rtl ? partX1 : partX0;
-    float gutterMiddle = 0.5f * (gutterStart + gutterEnd);
     int aligned = 0;
     int crossed = 0;
     // Lines with text on both sides of the gap, and the widest text next to the gap on each side over them.
     size_t twoSided = 0;
     size_t grid = 0;  // of them, lines cut in three or more pieces
     float widestLeft = 0.0f, widestRight = 0.0f;
+    // Of them, lines the stream draws across the gap in one go, with the edges facing the gap (this line's first).
+    float leftEdges[KPL_GUTTER_RUN_LIMIT + 1];
+    float rightEdges[KPL_GUTTER_RUN_LIMIT + 1];
+    size_t stitched = 0;
+    leftEdges[0] = gutterStart;
+    rightEdges[0] = gutterEnd;
+    // This line's own pieces (runs on its baseline that do not overlap), up to one more than a running head has.
+    float pieceX0[KPL_RUNNING_HEAD_PIECES + 1];
+    float pieceX1[KPL_RUNNING_HEAD_PIECES + 1];
+    size_t pieces = 0;
     // The line being read: its baseline, and the widths of its runs nearest the gap on the left and the right.
     int rowOpen = 0;
+    int rowStitched = 0;
     size_t rowRuns = 0;
     float rowBaseline = 0.0f;
     float rowLeftEnd = -INFINITY, rowLeftWidth = -1.0f;
@@ -1626,8 +1712,14 @@ static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const K
                 grid += rowRuns >= 3;
                 widestLeft = kpl_maxf(widestLeft, rowLeftWidth);
                 widestRight = kpl_maxf(widestRight, rowRightWidth);
+                if (rowStitched) {
+                    stitched++;
+                    leftEdges[stitched] = rowLeftEnd;
+                    rightEdges[stitched] = rowRightStart;
+                }
             }
             rowOpen = 0;
+            rowStitched = 0;
             rowRuns = 0;
             rowLeftEnd = -INFINITY;
             rowLeftWidth = -1.0f;
@@ -1641,7 +1733,20 @@ static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const K
             return 0;  // every run read counts, this line's own too, so a crowded baseline stays linear
         }
         if (fabsf(run->baseline - baseline) < 0.5f * size) {
-            continue;  // this line's own run (or one drawn over it)
+            // This line's own run (or one drawn over it): one more piece unless it overlaps one already counted.
+            size_t piece = 0;
+            while (piece < pieces && (run->x0 > pieceX1[piece] || run->x1 < pieceX0[piece])) {
+                piece++;
+            }
+            if (piece < pieces) {
+                pieceX0[piece] = kpl_minf(pieceX0[piece], run->x0);
+                pieceX1[piece] = kpl_maxf(pieceX1[piece], run->x1);
+            } else if (pieces <= KPL_RUNNING_HEAD_PIECES) {
+                pieceX0[pieces] = run->x0;
+                pieceX1[pieces] = run->x1;
+                pieces++;
+            }
+            continue;
         }
         if (!rowOpen) {
             rowOpen = 1;
@@ -1651,12 +1756,17 @@ static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const K
         int left = run->x1 < gutterEnd - 0.25f * size;
         int right = run->x0 > gutterStart + 0.25f * size;
         if (left && right) {
-            left = 0.5f * (run->x0 + run->x1) < gutterMiddle;  // a short run inside the gap: the nearer side
-            right = !left;
+            // A short run inside the gap belongs with the text before it: the gap's own line may end short there
+            // (the last line of a paragraph), while the text after the gap starts a line where its column starts.
+            left = !rtl;
+            right = rtl;
         }
         if (!left && !right) {
             crossed = 1;  // a neighbouring line runs across the gap: one block of text, not two columns
             continue;
+        }
+        if (run->wholeX0 < gutterStart + 0.25f * size && run->wholeX1 > gutterEnd - 0.25f * size) {
+            rowStitched = 1;  // drawn in one go with text on the other side of the gap
         }
         if (left && run->x1 > rowLeftEnd) {
             rowLeftEnd = run->x1;
@@ -1677,10 +1787,27 @@ static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const K
     if (twoSided > 0 && (widestLeft < columnWidth || widestRight < columnWidth)) {
         return 0;  // a block set on tab stops
     }
-    int edge = 0, apart = 0;
-    kpl_edge_line(context, baseline, size, &edge, &apart);
-    if (edge && (apart || kpl_line_is_page_number(lineFirst, lastLetter) || kpl_rest_is_page_number(context, at, ch))) {
+    float inkTop = kpl_minf(lastLetter->box.y0, ch->box.y0);
+    float inkBottom = kpl_maxf(lastLetter->box.y1, ch->box.y1);
+    int outer = 0;
+    if (pieces <= KPL_RUNNING_HEAD_PIECES && gutterEnd - gutterStart >= KPL_RUNNING_HEAD_GAP_EM * size
+        && kpl_edge_line_apart(context, baseline, size, inkTop, inkBottom, &outer)
+        && (outer || kpl_line_is_page_number(lineFirst, lastLetter) || kpl_rest_is_page_number(context, at, ch))) {
         return 1;  // a running head or foot: the body's lines next to it say nothing about it
+    }
+    if (stitched > 0) {
+        // Verse with a caesura, or columns drawn row by row: columns only where both facing edges are justified.
+        size_t count = stitched + 1;
+        float leftEdge = leftEdges[0], rightEdge = rightEdges[0];
+        for (size_t row = 1; row < count; row++) {
+            leftEdge = kpl_maxf(leftEdge, leftEdges[row]);
+            rightEdge = kpl_minf(rightEdge, rightEdges[row]);
+        }
+        float tolerance = KPL_JUSTIFIED_EDGE_EM * size;
+        size_t leftNear = kpl_count_near(leftEdges, count, leftEdge, tolerance);
+        size_t rightNear = kpl_count_near(rightEdges, count, rightEdge, tolerance);
+        int justified = leftNear >= 2 && rightNear >= 2 && 3 * leftNear >= 2 * count && 3 * rightNear >= 2 * count;
+        crossed = crossed || !justified;
     }
     return !crossed && aligned;
 }
@@ -1705,13 +1832,13 @@ static int kpl_continues_line(const KPLChar *lineFirst, const KPLChar *previous,
     }
     // A gap of more than KPL_WIDE_GAP_EM between two letters on one baseline may be a column gutter (two columns
     // whose lines share a baseline), whether PDFium hints a space or a line break there (it hints either across wide
-    // gaps inside one line too). Never where whitespace glyphs the PDF drew fill most of it (a stretched justified
-    // line), and only where the lines around show a column (kpl_column_gutter). Measured from the last letter, as
-    // the left text may end with a drawn space (word processors draw one at the end of a line) and PDFium may put a
-    // space of its own at the far side of the gutter, and only where stream order is visual order: in left-to-right
-    // lines, and between two right-to-left letters running leftward (at a change of direction the next character in
-    // logical order is not the visual neighbour, so its distance says nothing), unless PDFium hints a line break and
-    // the gap is wider than 3 em.
+    // gaps inside one line too). Never where whitespace glyphs the PDF drew show the line going on across it (a
+    // stretched justified line, spaces typed to line text up: kpl_space_rules_out_gap), and only where the lines
+    // around show a column (kpl_column_gutter). Measured from the last letter, as the left text may end with a drawn
+    // space (word processors draw one at the end of a line) and PDFium may put a space of its own at the far side of
+    // the gutter, and only where stream order is visual order: in left-to-right lines, and between two right-to-left
+    // letters running leftward (at a change of direction the next character in logical order is not the visual
+    // neighbour, so its distance says nothing), unless PDFium hints a line break and the gap is wider than 3 em.
     if (lastLetter != NULL) {
         float letterSize = kpl_maxf(lastLetter->size, ch->size);
         float gapStart = 0.0f, gapEnd = 0.0f;
@@ -1736,7 +1863,8 @@ static int kpl_continues_line(const KPLChar *lineFirst, const KPLChar *previous,
             wide = gapEnd - gapStart > 3.0f * letterSize;
         }
         if (wide && lastLetter != previous) {
-            wide = !kpl_space_fills_gap(spaces, gapStart, gapEnd);
+            wide = !kpl_space_rules_out_gap(spaces, gapStart, gapEnd, letterSize, context->chars, context->charCount,
+                                            at);
         }
         if (wide && kpl_column_gutter(context, at, lineFirst, lastLetter, ch, rtl)) {
             return 0;
@@ -2165,7 +2293,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
     float lineX1 = 0.0f;
     int breakHint = 0;
     int spaceHint = 0;
-    KPLSpaceCover trailingSpaces = { 0, 0, 0 };  // whitespace glyphs at the open line's end, as PDFium drew them
+    KPLSpaceCover trailingSpaces = { 0, 0, 0, 0, 0 };  // whitespace glyphs at the open line's end, as PDFium drew them
     for (size_t index = 0; index < page->charCount && ok; index++) {
         KPLChar ch = page->chars[index];
         int generated = (ch.flags & KPL_CHAR_GENERATED) != 0;
@@ -2217,7 +2345,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
             lineStart = out.count;
             lineRtl = 0;
             previous = NULL;
-            trailingSpaces.any = 0;
+            kpl_space_cover_reset(&trailingSpaces);
         }
         if (spaceHint) {
             ch.flags |= KPL_HINT_SPACE;
@@ -2238,7 +2366,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
         if (kpl_char_is_space(&ch)) {
             kpl_space_cover_add(&trailingSpaces, &page->chars[index]);
         } else {
-            trailingSpaces.any = 0;
+            kpl_space_cover_reset(&trailingSpaces);
         }
         ok = ok && kpl_char_list_push(&out, &ch);
         breakHint = 0;

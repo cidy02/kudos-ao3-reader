@@ -474,8 +474,9 @@ static void test_column_gutter_needs_evidence_and_no_space_glyph(void) {
     CHECK(lines == 1, "gutter: a lone wide gap split its line (%zu lines)", lines);
 }
 
-/// Running heads and feet: a head and its page number set with a tab (a wide gap, no space glyph), with only the
-/// body near them. The number must come apart from the head, as must two heads standing apart in the margin band.
+/// Running heads and feet: a head and its page number set with a tab (a wide gap, no space glyph), standing apart from
+/// the body in the margin. The number must come apart from the head, as must two heads standing apart in the outer
+/// margin band; a line close to the body (as a justified line drawn a word at a time can look) stays whole.
 static void test_running_heads_split(void) {
     static const char *const body[] = { "the boats came in late that evening and the harbour master counted",
                                         "them twice to be sure of the number because the fog had rolled in" };
@@ -486,13 +487,16 @@ static void test_running_heads_split(void) {
         int foot;
         size_t lines;    // expected line count
     } cases[] = {
-        { "CHAPTER ONE", "17", 60.0f, 0, 4 },          // number after the head, standing apart
-        { "18", "THE LANTERNS", 86.0f, 0, 4 },         // number before the head, one line above the body
+        { "CHAPTER ONE", "17", 60.0f, 0, 4 },          // number after the head, apart (inside 12 %, below 6.5 %)
+        { "18", "THE LANTERNS", 60.0f, 0, 4 },         // number before the head
         { "Jane Author", "19", 740.0f, 1, 4 },         // a foot with its number
-        { "Preface", "xii", 86.0f, 0, 4 },             // a roman page number
-        { "Jane Author", "The Lanterns", 50.0f, 0, 4 },  // no number, but apart in the top margin band
+        { "Preface", "xii", 40.0f, 0, 4 },             // a roman page number, in the outer margin band
+        { "Jane Author", "The Lanterns", 40.0f, 0, 4 },  // no number, but apart in the outer margin band
+        { "18", "THE LANTERNS", 86.0f, 0, 3 },         // one line above the body: not apart, one line
+        { "Preface", "xii", 60.0f, 0, 3 },             // roman numerals are not read ("vi" may be a word)
+        { "Jane Author", "The Lanterns", 60.0f, 0, 3 },  // no number and below the outer band: no evidence
         { "Jane Author", "The Lanterns", 86.0f, 0, 3 },  // no number and close to the body: no evidence, one line
-        { "Chapter Two", "civil", 86.0f, 0, 3 },       // not a roman numeral
+        { "Chapter Two", "civil", 86.0f, 0, 3 },       // not a page number
     };
     for (size_t index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
         KPLPage *page = new_page();
@@ -508,8 +512,8 @@ static void test_running_heads_split(void) {
             add_text(page, body[1], 72.0f, top + 14.0f, 12.0f, 0);
         }
         size_t lines = layout_line_count(page);
-        CHECK(lines == cases[index].lines, "running heads: \"%s\" / \"%s\" gave %zu lines, expected %zu",
-              cases[index].left, cases[index].right, lines, cases[index].lines);
+        CHECK(lines == cases[index].lines, "running heads: \"%s\" / \"%s\" at %.0f gave %zu lines, expected %zu",
+              cases[index].left, cases[index].right, (double)cases[index].baseline, lines, cases[index].lines);
     }
     // A contents list is set on tab stops too; its first and last lines are the page's edges, but the list's other
     // lines show the tab stops, so none is split from its page number.
@@ -524,8 +528,123 @@ static void test_running_heads_split(void) {
     CHECK(lines == 4, "running heads: a contents list split from its page numbers (%zu lines)", lines);
 }
 
-/// Columns drawn row by row (each baseline's left line, then its right line) are split at the gutter on every row,
-/// also where the right column starts lower; a block on tab stops drawn the same way (names, then speech) is not.
+/// Adds the words of a line one at a time at the x positions given (a line justified by positioning, no space
+/// glyphs); `spaces` draws a space glyph of natural width after each word but the last (a line justified by word
+/// spacing, which PDFium reports with each space at its natural width).
+static void add_spread_line(KPLPage *page, const char *const *words, const float *xs, size_t count, float baseline,
+                            float size, int spaces) {
+    for (size_t index = 0; index < count; index++) {
+        float x = add_text(page, words[index], xs[index], baseline, size, 0);
+        if (spaces && index + 1 < count) {
+            add_text(page, " ", x, baseline, size, 0);
+        }
+    }
+}
+
+/// Whether the page's text, read line by line, holds every one of `words` in order (none lost or reordered).
+static int words_in_order(const KPLPage *page, const char *const *words, size_t count) {
+    char all[4096];
+    size_t length = 0;
+    for (size_t index = 0; index < page->lineCount && length + 2 < sizeof(all); index++) {
+        line_text(page, index, all + length, sizeof(all) - length - 1);
+        length += strlen(all + length);
+        all[length++] = '\n';
+        all[length] = '\0';
+    }
+    const char *cursor = all;
+    for (size_t index = 0; index < count; index++) {
+        const char *found = strstr(cursor, words[index]);
+        if (found == NULL) {
+            return 0;
+        }
+        cursor = found + strlen(words[index]);
+    }
+    return 1;
+}
+
+/// The page's edge lines that are body text, not running heads: a justified top or bottom line drawn a word at a time
+/// with a number at one end, a footnote whose number stands a little apart from its text, a heading set with a tab,
+/// and a line justified by word spacing. Each stays one line, so no number comes apart to be dropped as a page
+/// number.
+static void test_edge_body_lines_stay_whole(void) {
+    static const char *const body[] = { "the boats came in late that evening and the harbour master counted",
+                                        "them twice to be sure of the number because the fog had rolled in" };
+    static const char *const age[] = { "at", "the", "age", "of", "12" };
+    static const float ageXs[] = { 72.0f, 150.0f, 250.0f, 350.0f, 525.0f };
+    static const char *const year[] = { "12", "was", "the", "year", "everything" };
+    static const float yearXs[] = { 72.0f, 150.0f, 250.0f, 350.0f, 470.0f };
+    struct {
+        const char *what;
+        const char *const *words;
+        const float *xs;
+        size_t count;
+        float baseline;
+        float size;
+        int foot;
+        int spaces;
+    } cases[] = {
+        { "justified foot line, under the body", age, ageXs, 5, 706.0f, 12.0f, 1, 0 },
+        { "justified foot line, apart in the outer band", age, ageXs, 5, 750.0f, 12.0f, 1, 0 },
+        { "justified head line, over the body", year, yearXs, 5, 86.0f, 12.0f, 0, 0 },
+        { "justified head line, apart in the outer band", year, yearXs, 5, 40.0f, 12.0f, 0, 0 },
+    };
+    for (size_t index = 0; index < sizeof(cases) / sizeof(cases[0]); index++) {
+        KPLPage *page = new_page();
+        if (cases[index].foot) {
+            add_text(page, body[0], 72.0f, 678.0f, 12.0f, 0);
+            add_text(page, body[1], 72.0f, 692.0f, 12.0f, 0);
+        }
+        add_spread_line(page, cases[index].words, cases[index].xs, cases[index].count, cases[index].baseline,
+                        cases[index].size, cases[index].spaces);
+        if (!cases[index].foot) {
+            add_text(page, body[0], 72.0f, 100.0f, 12.0f, 0);
+            add_text(page, body[1], 72.0f, 114.0f, 12.0f, 0);
+        }
+        CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "edge body lines: layout failed");
+        CHECK(page->lineCount == 3, "edge body lines: %s gave %zu lines, expected 3", cases[index].what,
+              page->lineCount);
+        CHECK(words_in_order(page, cases[index].words, cases[index].count), "edge body lines: %s lost a word",
+              cases[index].what);
+        kpl_page_free(page);
+    }
+    // A footnote at the foot of the page, its number 2.8 em before its text, apart from the body in the outer band.
+    KPLPage *page = new_page();
+    add_text(page, body[0], 72.0f, 678.0f, 12.0f, 0);
+    add_text(page, body[1], 72.0f, 692.0f, 12.0f, 0);
+    add_text(page, "3", 72.0f, 756.0f, 9.0f, 0);
+    add_text(page, "See the parish records for the full count.", 102.0f, 756.0f, 9.0f, 0);
+    size_t lines = layout_line_count(page);
+    CHECK(lines == 3, "edge body lines: a footnote split from its number (%zu lines)", lines);
+    // Headings set with a tab, apart from the body below but under the outer band, with no page number on a side.
+    static const char *const headings[][2] = { { "Chapter 3", "The Fall" }, { "Part II", "The Return of the Keeper" },
+                                               { "vi", "See the parish records" } };
+    for (size_t index = 0; index < 3; index++) {
+        page = new_page();
+        add_text(page, headings[index][0], 72.0f, 62.0f, 14.0f, 0);
+        add_text(page, headings[index][1], 192.0f, 62.0f, 14.0f, 0);
+        add_text(page, body[0], 72.0f, 110.0f, 12.0f, 0);
+        add_text(page, body[1], 72.0f, 124.0f, 12.0f, 0);
+        lines = layout_line_count(page);
+        CHECK(lines == 3, "edge body lines: heading \"%s\" split (%zu lines)", headings[index][0], lines);
+    }
+    // A line justified by word spacing (a space glyph of natural width after each word, then the stretch), apart
+    // from the body in the outer band, with a number at its end: its word spaces are all as wide, so it is one line.
+    static const char *const stretched[] = { "then", "in", "1984" };
+    static const float stretchedXs[] = { 72.0f, 216.0f, 348.0f };  // each word space 6 + 114 pt
+    page = new_page();
+    add_text(page, body[0], 72.0f, 678.0f, 12.0f, 0);
+    add_text(page, body[1], 72.0f, 692.0f, 12.0f, 0);
+    add_spread_line(page, stretched, stretchedXs, 3, 750.0f, 12.0f, 1);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "edge body lines: layout failed");
+    CHECK(page->lineCount == 3, "edge body lines: a line stretched by word spacing split (%zu lines)", page->lineCount);
+    CHECK(words_in_order(page, stretched, 3), "edge body lines: a stretched line lost a word");
+    kpl_page_free(page);
+}
+
+/// Columns drawn row by row (each baseline's left line, then its right line) are split at the gutter on every row
+/// where both columns are justified, also where the right column starts lower; a block on tab stops drawn the same
+/// way (names, then speech) is not, nor is verse with a wide caesura (its first halves end ragged). Ragged-right
+/// columns drawn row by row cannot be told from such verse, so they stay whole (a known limit).
 static void test_row_major_columns_split(void) {
     for (int offset = 0; offset <= 3; offset += 3) {
         KPLPage *page = new_page();
@@ -550,6 +669,43 @@ static void test_row_major_columns_split(void) {
     }
     size_t lines = layout_line_count(page);
     CHECK(lines == 4, "row major: dialogue on a tab stop split at the tab (%zu lines)", lines);
+    // Verse with a caesura, both halves wider than a column's least width, in the middle of the page and between
+    // paragraphs of prose: each line stays whole.
+    static const char *const halves[][2] = {
+        { "Over the whale-road the ship went,", "under the gannet's bath the oar bent," },
+        { "salt on the steering-oar shining,", "ice on the long ropes twining," },
+        { "the keeper of lanterns waiting,", "his long count never abating," },
+        { "forty he named them at evening,", "thirty and nine by the morning." },
+    };
+    for (int prose = 0; prose <= 1; prose++) {
+        page = new_page();
+        float top = prose ? 330.0f : 300.0f;
+        if (prose) {
+            add_text(page, kProse[0], 72.0f, 286.0f, 12.0f, 0);
+            add_text(page, kProse[1], 72.0f, 300.0f, 12.0f, 0);
+        }
+        for (int row = 0; row < 4; row++) {
+            add_text(page, halves[row][0], 92.0f, top + 14.0f * (float)row, 12.0f, 0);
+            add_text(page, halves[row][1], 320.0f, top + 14.0f * (float)row, 12.0f, 0);
+        }
+        if (prose) {
+            add_text(page, kProse[2], 72.0f, top + 86.0f, 12.0f, 0);
+            add_text(page, kProse[3], 72.0f, top + 100.0f, 12.0f, 0);
+        }
+        lines = layout_line_count(page);
+        CHECK(lines == (prose ? 8u : 4u), "row major: verse with a wide caesura split (%zu lines, prose %d)", lines,
+              prose);
+    }
+    // Ragged-right columns drawn row by row: kept whole (known limit, see REVIEW-LATER).
+    static const char *const ragged[] = { "a left column line of prose", "and a longer left column line here",
+                                          "short left line", "a left column line of middling size" };
+    page = new_page();
+    for (int row = 0; row < 4; row++) {
+        add_text(page, ragged[row], 72.0f, 500.0f + 14.0f * (float)row, 12.0f, 0);
+        add_text(page, "and the right column line too", 330.0f, 500.0f + 14.0f * (float)row, 12.0f, 0);
+    }
+    lines = layout_line_count(page);
+    CHECK(lines == 4, "row major: ragged columns drawn row by row expected kept whole (%zu lines)", lines);
 }
 
 /// Thousands of wide gaps on one baseline, the text after each on that baseline too (each word, then a word on a
@@ -618,6 +774,7 @@ int main(void) {
     test_many_put_back_glyphs_stay_fast();
     test_column_gutter_needs_evidence_and_no_space_glyph();
     test_running_heads_split();
+    test_edge_body_lines_stay_whole();
     test_row_major_columns_split();
     test_crowded_baseline_stays_fast();
     test_internal_marks_never_reach_callers();

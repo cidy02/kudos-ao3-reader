@@ -103,16 +103,29 @@ These are what was left open on purpose:
     translating `lib/**` logic. Owner decision: rewrite both parts from a behaviour-only description by a writer who
     has not read the Ruby (the tag list can be taken from observed AO3 output), or accept them. Neither file is in
     `otwarchive-citations-check.md` yet. This branch changes neither file.
-34. PDF layout (round 4): telling row-by-row columns from tab-stop text uses a width rule (the narrow side under
-    8.5 em, or 4.25 em when every line has three or more pieces). Verse with half-lines wider than 8.5 em drawn row by
-    row would be split into two columns. Running heads split off a page number (1–4 digits or a lower-case roman
-    numeral) only on the page's top or bottom line.
+34. PDF layout (rounds 4 and 5): wide gaps on one baseline are split only on clear evidence, as
+    `docs/PDF_ENGINE_PDFIUM.md` (Columns) describes. Known limits of the final rule: (a) tab-stop text is told from
+    row-by-row columns by width (the narrow side under 8.5 em, or 4.25 em when every line has three or more pieces);
+    (b) lines drawn across the gap in one go (verse with a caesura whose halves are both over 8.5 em, or columns drawn
+    row by row) are split only when both facing edges line up like justified columns (within 0.3 em, on two thirds of
+    the lines within 4 em), so ragged-right columns drawn row by row stay glued row by row (rare in fiction), and
+    justified columns whose window is mostly short paragraph-end lines (dense dialogue) may too; (c) a running head
+    or foot is split only as the page's top or bottom line, at least 2.5 em from the body, in at most three pieces,
+    at a gap of 6 em or more, and either in the outer margin band (top 6.5%, bottom 8%) or with a 1–4 digit page
+    number on one side (roman numerals are not read, so a roman-numbered head below the outer band stays whole), so
+    a lone line set the same way in the top or bottom 12% (a contents entry "Epilogue … 41" alone at a page's foot)
+    is split too, and the app then drops its number as an edge page number; (d) a two-word line justified by word
+    spacing (Tw) has no second stretched space to tell it from a trailing space before a gutter.
 35. PDF paragraphs: `kpp_has_text_in_vertical_band` scans every block for each gap between blocks, so a page with
     thousands of blocks takes seconds (about 4 s on a 16,000-segment test page, the same in every earlier build).
 36. KudosMail notices: the Rust standard library entry names its crates and licences in general terms (no rust-src
     was available in the cloud to read each crate's own copyright lines for the toolchain that builds the library).
     Dual-licensed crates that ship no licence file (imap-proto, stop-token) are stated as used under Apache-2.0.
+    memchr (Unlicense OR MIT) is stated as used under MIT; whether compiler_builtins' MIT-only code is linked for
+    iOS was not checked, so its full licence expression is given.
 37. Editor: loading keeps literal `____spacer____` text (escaping it before the cleaner), where AO3's own cleaner
-    would delete it; Kudos's `cleaned` string therefore differs from AO3's for such input (README, departure S5).
+    would delete it; Kudos's `cleaned` string therefore differs from AO3's for such input (README, departure S5). In
+    round 5 the unedited hand-back (R1) was switched off for loaded text that holds the marker, so it is serialized
+    with the marker escaped; such a document's HTML mode shows the serialization, not the loaded bytes.
 38. Read Aloud: Core ML `CPUAndGPU` keeps the Kokoro model off the Neural Engine only; Core ML may still fall back to
     the CPU (BNNS), so the iOS 26 BNNS crash path is not ruled out for this model.

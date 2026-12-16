@@ -9,7 +9,7 @@ import { offsetsFor } from './decode.ts';
 import { parseBody } from './html5.ts';
 import { fixBadCharacters } from './clean.ts';
 import { REMOVE_CONTENTS } from './paragraph-maker.ts';
-import { lstrip, rstrip } from './ruby.ts';
+import { dropInvalidUtf16, lstrip, rstrip } from './ruby.ts';
 import { isHtmlSpace, newlineRuns, trimEndBy } from './scan.ts';
 import type { Variant } from './sanitize.ts';
 import { escapeSpacers, serializeBlock } from './serialize.ts';
@@ -42,7 +42,7 @@ function mapFixed(original: string): { text: string; segs: Segment[]; ok: boolea
       out += '&lt;'; i++;
     } else { out += c; i++; }
   }
-  const text = fixBadCharacters(escapeSpacers(rstrip(lstrip(original)))); // spacer text kept, as load() does
+  const text = fixBadCharacters(escapeSpacers(dropInvalidUtf16(rstrip(lstrip(original))))); // spacer text kept, as load() does
   // spacer markers and lone surrogates change offsets in ways not modelled here: no caret map for those
   const ok = text === out;
   return { text, segs, ok };
@@ -74,6 +74,11 @@ type CaretMap = {
 
 export class Sources implements SourceInfo {
   readonly original: string;
+  /**
+   * Whether `original` can be handed back byte for byte while the document is unedited (R1). Not when it holds a
+   * literal `____spacer____`: AO3 would delete that text on save, so it goes through the serializer, which escapes it.
+   */
+  readonly originalIsSafe: boolean;
   readonly text: string; // the character-fixed view (spec A) of the (stripped) original: slices are cut from this
   private variant: Variant;
   private doc: PMNode;
@@ -86,6 +91,8 @@ export class Sources implements SourceInfo {
 
   constructor(original: string, variant: Variant, doc: PMNode, opts: { appUrl?: string }) {
     this.original = original;
+    const fixed = dropInvalidUtf16(original);
+    this.originalIsSafe = escapeSpacers(fixed) === fixed;
     this.variant = variant;
     this.doc = doc;
     this.opts = opts;

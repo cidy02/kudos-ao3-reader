@@ -692,39 +692,46 @@ def case_running_heads():
     # nothing around them but the body. The number must come apart from the head (the paragraph rules then drop it
     # as a margin page number, and the app drops repeated heads). Page 1: number at the right of the head; page 2: at
     # its left; page 3: a foot; page 4: a head with no number, standing apart from the body in the top margin; page 5:
-    # a head with a roman page number, one line above the body.
+    # a head with a roman page number, apart from the body in the top margin.
     body = paragraph(wrap(PROSE[0] + " " + PROSE[1], 85), LEFT, 700)[0]
     pages = [Page(text("CHAPTER ONE", LEFT, 740, "F1", 10) + text("17", 530, 740, "F1", 10) + body),
              Page(text("18", LEFT, 740, "F1", 10) + text("THE LANTERNS", 460, 740, "F1", 10) + body),
              Page(body + text("Jane Author", LEFT, 40, "F1", 9) + text("19", 530, 40, "F1", 9)),
              Page(text("Jane Author", LEFT, 750, "F1", 10) + text("The Lanterns", 470, 750, "F1", 10) + body),
-             Page(text("Preface", LEFT, 714) + text("xii", 530, 714) + body)]
+             Page(text("Preface", LEFT, 748) + text("xii", 530, 748) + body)]
     return pages
 
 
-ROW_LEFT = wrap(PROSE[0], 40)
-ROW_RIGHT = wrap(PROSE[1], 40)
-ROW_THREE = [wrap(PROSE[2], 25), wrap(PROSE[3], 25), wrap(PROSE[4], 25)]
+ROW_LEFT = wrap(PROSE[0], 34)
+ROW_RIGHT = wrap(PROSE[1], 34)
+ROW_THREE = [wrap(PROSE[2], 22), wrap(PROSE[3], 22), wrap(PROSE[0], 22)]
+
+
+def justified_column_line(lines, row, x, width, y):
+    """Line `row` of a justified column, drawn a word at a time ("N" text, no space glyphs); the last line is set
+    with ordinary word spaces."""
+    return positioned_words(lines[row].split(), y, width if row + 1 < len(lines) else None, x)
 
 
 def case_row_major_columns():
-    # Columns drawn row by row: each baseline's left text, then its right text, then the next baseline. Page 1: two
-    # columns; page 2: the same with the right column starting three lines lower; page 3: three columns. No line may
-    # join text of two columns.
+    # Justified columns drawn row by row: each baseline's left text, then its right text, then the next baseline.
+    # Page 1: two columns; page 2: the same with the right column starting three lines lower; page 3: three columns.
+    # No line may join text of two columns. (Ragged-right columns drawn row by row cannot be told from verse with a
+    # caesura, and are kept whole: see REVIEW-LATER.)
     def two(offset):
         out = ""
         for row in range(max(len(ROW_LEFT), len(ROW_RIGHT) + offset)):
             y = TOP - 14 * row
             if row < len(ROW_LEFT):
-                out += text(ROW_LEFT[row], LEFT, y)
+                out += justified_column_line(ROW_LEFT, row, LEFT, 216, y)
             if 0 <= row - offset < len(ROW_RIGHT):
-                out += text(ROW_RIGHT[row - offset], 330, y)
+                out += justified_column_line(ROW_RIGHT, row - offset, 330, 216, y)
         return out
     three = ""
     for row in range(max(len(column) for column in ROW_THREE)):
         for column, x in zip(ROW_THREE, (LEFT, 250, 430)):
             if row < len(column):
-                three += text(column[row], x, TOP - 14 * row)
+                three += justified_column_line(column, row, x, 140, TOP - 14 * row)
     return [Page(two(0)), Page(two(3)), Page(three)]
 
 
@@ -746,6 +753,57 @@ def case_crowded_baseline():
     content = "".join(text("ab", 10 + 16 * index, 700, "F1", 4) for index in range(CROWDED_WORDS))
     content += text(" ".join(["lantern"] * 300), 10, 694, "F1", 4)
     return [Page(content, mediabox=(0, 0, 20 + 16 * CROWDED_WORDS, 792))]
+
+
+# Cases for defects found in review round 5 (2026-12-16).
+
+EDGE_LINES = wrap(" ".join(PROSE * 3), 85)
+EDGE_TOP = ["12", "was", "the", "year", "everything"]
+EDGE_FOOT = ["at", "the", "age", "of", "12"]
+EDGE_HEADINGS = [("Chapter 3", "The Fall"), ("Part II", "The Return of the Keeper")]
+FOOTNOTE = ("3", "See the parish records for the full count of lanterns.")
+EDGE_STRETCHED = ["then", "in", "1984"]
+
+
+def spread_words(words, xs, y, font="F1", size=12):
+    """One line drawn a word at a time at the x positions given, with no space glyphs (a justified line)."""
+    return "".join(text(word, x, y, font, size) for word, x in zip(words, xs))
+
+
+def case_edge_body_lines():
+    # The page's top or bottom line that is body text, not a running head: none may come apart (a lone number would
+    # then be dropped as a page number). Page 1: a justified foot line drawn a word at a time, ending in a number,
+    # just under the body. Page 2: a justified top line starting with a number, just over the body. Page 3: a footnote
+    # whose number stands 2.8 em before its text, apart from the body at the foot. Pages 4 and 5: headings set with
+    # a tab, apart from the body below. Page 6: a foot line justified by word spacing (Tw: PDFium reports each space
+    # glyph at its natural width), apart from the body in the bottom margin, ending in a number.
+    foot_y = TOP - 14 * 46
+    page1 = paragraph(EDGE_LINES[:46], LEFT, TOP)[0] + spread_words(EDGE_FOOT, [72, 150, 250, 350, 525], foot_y)
+    page2 = spread_words(EDGE_TOP, [72, 150, 250, 350, 488], TOP) + paragraph(EDGE_LINES[:40], LEFT, TOP - 14)[0]
+    page3 = (paragraph(EDGE_LINES[:47], LEFT, TOP)[0] + text(FOOTNOTE[0], LEFT, 36, "F1", 9)
+             + text(FOOTNOTE[1], LEFT + 30, 36, "F1", 9))
+    headings = [text(a, LEFT, 730, "F3", 14) + text(b, LEFT + 120, 730, "F3", 14)
+                + paragraph(EDGE_LINES[:30], LEFT, 690)[0] for a, b in EDGE_HEADINGS]
+    page6 = (paragraph(EDGE_LINES[:44], LEFT, TOP)[0]
+             + f"BT /F1 12 Tf 150 Tw {LEFT} 40 Td ({' '.join(EDGE_STRETCHED)}) Tj 0 Tw ET\n")
+    return [Page(page1), Page(page2), Page(page3)] + [Page(h) for h in headings] + [Page(page6)]
+
+
+CAESURA_WIDE = [("Over the whale-road the ship went,", "under the gannet's bath the oar bent,"),
+                ("salt on the steering-oar shining,", "ice on the long ropes twining,"),
+                ("the keeper of lanterns waiting,", "his long count never abating,"),
+                ("forty he named them at evening,", "thirty and nine by the morning.")]
+
+
+def case_wide_caesura_verse():
+    # Verse with a caesura whose halves are both wider than a column's least width, each line drawn left half then
+    # right half: page 1 alone, page 2 between two paragraphs of prose. No verse line may come apart.
+    verse_top = "".join(text(a, LEFT, TOP - 14 * i) + text(b, 300, TOP - 14 * i)
+                        for i, (a, b) in enumerate(CAESURA_WIDE))
+    verse_mid = "".join(text(a, LEFT + 20, 560 - 14 * i) + text(b, 300, 560 - 14 * i)
+                        for i, (a, b) in enumerate(CAESURA_WIDE))
+    prose = paragraph(EDGE_LINES[:10], LEFT, TOP)[0] + verse_mid + paragraph(EDGE_LINES[10:20], LEFT, 480)[0]
+    return [Page(verse_top), Page(prose)]
 
 
 CASES = {
@@ -785,6 +843,8 @@ CASES = {
     "row_major_columns": case_row_major_columns,
     "trailing_space_columns": case_trailing_space_columns,
     "crowded_baseline": case_crowded_baseline,
+    "edge_body_lines": case_edge_body_lines,
+    "wide_caesura_verse": case_wide_caesura_verse,
 }
 
 

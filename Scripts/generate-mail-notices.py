@@ -258,12 +258,14 @@ def build():
         if not files:
             if pkg["license"] == "MPL-2.0":
                 mpl_crates.append((name, version))
-            if "Apache-2.0" in (pkg["license"] or "") and pkg["license"] != "MPL-2.0":
-                notes.append("The published package ships no licence file; Kudos uses it under "
+            options = [o.strip() for o in (pkg["license"] or "").split(" OR ")]
+            simple = all(re.fullmatch(r"[A-Za-z0-9.\-]+", o) for o in options)
+            if simple and "Apache-2.0" in options:
+                notes.append("The published package ships no licence file; Kudos uses it under\n"
                              "Apache-2.0 (text under DifferenceKit in this file).")
-            elif "MIT" in (pkg["license"] or ""):
-                notes.append("The published package ships no licence file; Kudos uses it under "
-                             "MIT (the standard MIT text below).")
+            elif simple and "MIT" in options:
+                notes.append("The published package ships no licence file; Kudos uses it under\n"
+                             "MIT (the MIT text under MIT LICENSE TEXTS below).")
             else:
                 notes.append("The published package ships no licence file.")
         if name in FALLBACK_COPYRIGHT:
@@ -309,7 +311,10 @@ def build():
         for c in cps:
             out.append(INDENT + "  " + c)
         for n in notes:
-            out.append(INDENT + "  Note: " + n)
+            first, *rest = n.split("\n")
+            out.append(INDENT + "  Note: " + first)
+            for r in rest:
+                out.append(INDENT + "    " + r)
 
     out.append("")
     out.append(indent(
@@ -321,15 +326,20 @@ def build():
         "standard library itself is built from (among them hashbrown, libc,\n"
         "memchr, cfg-if, rustc-demangle, addr2line, gimli, object, miniz_oxide and\n"
         "adler2). Their versions are those of the Rust toolchain that built the\n"
-        "library (Scripts/build-mail-xcframework.sh uses the installed stable\n"
+        "library (Scripts/build-mail-xcframework.sh uses rustup's default\n"
         "toolchain), not Cargo.lock.\n"
-        "  Licence: MIT OR Apache-2.0; Kudos uses them under Apache-2.0 (text\n"
-        "  under DifferenceKit in this file). compiler_builtins also contains code\n"
-        "  from LLVM's compiler-rt under Apache-2.0 WITH LLVM-exception.\n"
+        "  Licence: MIT OR Apache-2.0 for most of them; Kudos uses those under\n"
+        "  Apache-2.0 (text under DifferenceKit in this file). memchr is\n"
+        "  Unlicense OR MIT and is used under MIT. compiler_builtins is\n"
+        "  MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0): it\n"
+        "  contains code from LLVM's compiler-rt under Apache-2.0 WITH\n"
+        "  LLVM-exception and some code under MIT alone. For the MIT terms, see\n"
+        "  the MIT text under MIT LICENSE TEXTS below.\n"
         "  Source: https://github.com/rust-lang/rust (library/) and each crate's\n"
         "  crates.io package.\n"
-        "  Copyright: copyrights in the Rust project are retained by their\n"
-        "  contributors (the Rust project's COPYRIGHT file)."))
+        "  Copyright (c) The Rust Project Contributors. Copyrights in the Rust\n"
+        "  project are retained by their contributors (the Rust project's\n"
+        "  COPYRIGHT file)."))
 
     if mpl_crates:
         out.append("")

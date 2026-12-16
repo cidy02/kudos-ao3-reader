@@ -546,7 +546,7 @@ export class Editor {
     let html: string;
     let caretOffset: number | null;
     let words: number;
-    const original = doc === this.loaded.doc || doc.eq(this.loaded.doc);
+    const original = this.loaded.sources.originalIsSafe && (doc === this.loaded.doc || doc.eq(this.loaded.doc));
     if (original) {
       html = this.loaded.sources.original;
       caretOffset = head === undefined ? null : this.loaded.sources.offsetForPos(head);
@@ -721,7 +721,7 @@ export class Editor {
   /** Whether HTML mode holds the loaded text as it was: `snapshot()` returns it whenever the document is unchanged. */
   private holdsLoadedText(): boolean {
     const doc = this.view.state.doc;
-    return !!this.loaded && (doc === this.loaded.doc || doc.eq(this.loaded.doc));
+    return !!this.loaded && this.loaded.sources.originalIsSafe && (doc === this.loaded.doc || doc.eq(this.loaded.doc));
   }
 
   /** The text HTML mode holds, which the offsets index: the loaded text while unchanged, else the serialization. */
@@ -773,7 +773,7 @@ export class Editor {
     if (direction === 'richToSource') {
       if (!this.loaded) throw bridgeError('not-loaded', 'verifySwitch before load');
       const doc = this.view.state.doc;
-      if (doc === this.loaded.doc && !deps) {
+      if (doc === this.loaded.doc && !deps && this.loaded.sources.originalIsSafe) {
         const original = this.loaded.sources.original;
         return html === undefined || html === original ? { ok: true, candidateHtml: original } : { ok: false, candidateHtml: original, reason: 'unedited document, but the snapshot is not the loaded text' };
       }

@@ -366,9 +366,10 @@ static float kpp_first_word_width(const KPLPage *page, const KPLLine *line) {
     return inWord ? (maxX - minX) : 0.0f;
 }
 
-/// The page's top and bottom margin bands, shared by the header/footer and page-number rules so they agree.
-static const float KPPTopMarginBand = 0.065f;
-static const float KPPBottomMarginBand = 0.08f;
+/// The page's top and bottom margin bands, shared by the header/footer and page-number rules and the layout's
+/// running-head rule (see KudosPDFLayout.h) so they agree.
+static const float KPPTopMarginBand = KPL_TOP_MARGIN_BAND;
+static const float KPPBottomMarginBand = KPL_BOTTOM_MARGIN_BAND;
 
 /// A line that is only a page number (`12`, `- 12 -`, `12.`) in the top or bottom margin band: page chrome.
 static int kpp_is_margin_page_number_line(const KPLPage *page, const KPLLine *line) {
