@@ -2,6 +2,15 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-16: Android parity task, wave 1 combined (Claude, under the owner's grant of 2026-12-13)
+
+- **`claude/android-parity-wave1` merges the five wave 1 branches** (READINGLOG-FLAKE, WRITE-1, SHELL-2, DATA-2, DATA-5) onto wave0 with no textual conflicts. Its default CI job passed in full (run 49701378904); the Kokoro job failed only on a Robolectric download and one known timing test. Wave 2 packages (SHELL-3, DATA-8 so far) branch from wave1. Reverse: rebase them onto the integration branch once wave 0 and 1 land.
+- **CI shows more in its log, because the report artifact cannot be downloaded from the agent sessions.** Unit-test failures print their message and stack (`testLogging` in `app/build.gradle.kts`); the build runs with `--stacktrace`; a new workflow step prints any Room schema file git does not track. Reverse: delete those lines; nothing in the app depends on them.
+- **Gradle daemon heap 4 GB → 6 GB** (`android/gradle.properties`). The intermittent `:app:packageRelease` failure was the daemon running out of heap in `ApkFlinger.close` while tests and lint ran beside it (run 49696959958). Reverse: set `-Xmx4096m` back.
+- **Room schema 17.json was copied from the CI log** (identity hash 8fad82d8d1e4bf2ee3b976cc0e6c8832), since no agent session can run KSP. It is Room's own output, not hand-written.
+- **Two older Android tests were changed to iOS's T-541 behaviour** (DATA-5): an explicit zip restore now takes the archive's custom reader font once its file lands (iOS `incomingWins` is true outside sync), and a library replace leaves settings alone, so this device's named settings go out without the archive's stamps (iOS applies settings only when mode != `.replaceLibrary`). Reverse: the old expectations are in git history; reversing means diverging from iOS.
+- **SHELL-2's panel fill**: subject panels now use iOS `subjectPanelFill` (card tone on Sepia, Dark, OLED). A collection-editor test that pinned the old glass on Sepia now expects the card tone.
+
 ## 2026-12-15: Android parity task, wave 1 base (Claude, under the owner's grant of 2026-12-13)
 
 - **Wave 1 builds on `claude/android-parity-wave0`**, which merges every wave 0 package onto the merge branch (conflicts and fixes in `docs/android/parity-reviews/WAVE0.md`). Wave 1 packages need wave 0's tokens, link router, notices and request limits, and none of wave 0 has landed yet. Reverse: rebase wave 1 branches onto the integration branch once wave 0 lands there.
