@@ -296,8 +296,14 @@ private nonisolated struct UserEPUBInspection {
         firstNonEmpty(extracted.updatedDate, metadata.updatedDate)
     }
 
+    /// Story chapters, counted the way the chapter bars count them: front matter
+    /// (a converted PDF's "Preface", a title page) is left out. The spine count
+    /// included it, so an import without AO3's own chapter figure read one chapter
+    /// more than the bars measured, and the mismatch drew every bar one height.
+    /// Falls back to the spine count when the chapters couldn't be measured.
     var localChapterCount: Int {
-        package.readableItemCount
+        let measured = chapterAnalysis?.chapterWordCounts.count ?? 0
+        return measured > 0 ? measured : package.readableItemCount
     }
 
     static func inspect(_ url: URL) throws -> Self {

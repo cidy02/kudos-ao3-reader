@@ -241,7 +241,8 @@ enum ChapterBarGeometry {
     /// 3. More chapters than fit (4 pt minimum on a card, 3 pt in a row): equal groups of `ceil(n / fit)`
     ///    chapters per bar + a note. A group counts as posted when any chapter in it is.
     /// 4. Otherwise one bar per chapter; dashed = planned but not posted, capped at 27 pt wide on a card.
-    /// Lengths unknown (not downloaded) keep every bar one height. Read is capped at posted.
+    /// Lengths unknown (not downloaded) keep every bar one height; chapters posted after the
+    /// download draw at the average measured height. Read is capped at posted.
     static func layout(
         planned: Int?,
         posted: Int,
@@ -283,9 +284,27 @@ enum ChapterBarGeometry {
         func usable(_ values: [Double]?) -> [Double]? {
             values.flatMap { $0.count == posted && posted > 0 && $0.allSatisfy { $0 > 0 } ? $0 : nil }
         }
+        /// Heights only: a work that gained chapters since its download keeps the
+        /// lengths it has, and a chapter measured at zero words (an image-only
+        /// chapter) doesn't flatten the rest. Chapters without a measurement draw at
+        /// the average of the measured ones. More lengths than posted chapters can't
+        /// be matched to chapters, and a single length against several chapters is a
+        /// file whose chapter split failed (one block for the whole work), so both
+        /// stay one height.
+        func padded(_ values: [Double]?) -> [Double]? {
+            guard let values, posted > 0,
+                  values.count == posted || (values.count >= 2 && values.count < posted)
+            else { return nil }
+            let measured = values.filter { $0 > 0 }
+            guard !measured.isEmpty else { return nil }
+            let neutral = measured.reduce(0, +) / Double(measured.count)
+            return (0 ..< posted).map { index in
+                index < values.count && values[index] > 0 ? values[index] : neutral
+            }
+        }
         let known = usable(weights)
         let postedWeights = (0 ..< posted).map { known?[$0] ?? 1 }
-        let drawn = usable(heights) ?? known
+        let drawn = padded(heights) ?? padded(weights)
         let postedHeights = (0 ..< posted).map { drawn?[$0] ?? 1 }
         let unpostedHeight = drawn.map { $0.reduce(0, +) / Double($0.count) } ?? 1
         let fresh = min(max(0, newChapterCount), posted)
