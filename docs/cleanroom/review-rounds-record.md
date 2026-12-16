@@ -1,8 +1,9 @@
 # Adversarial review rounds: who changed the clean-room files, and what they had seen
 
 After the clean-room writers finished (2026-12-13), the branch `claude/rd-license-cleanroom` went through rounds of
-adversarial review from 2026-12-14 (rounds 1 and 2) to 2026-12-16 (rounds 3 to 12), at the owner's request ("you can use adversarial review subagents with fresh
-context to find bugs and inaccuracies in your code. until you can't find any other"). Each round had separate
+adversarial review from 2026-12-14 (rounds 1 and 2) to 2026-12-16 (rounds 3 to 13), at the owner's request ("you
+can use adversarial review subagents with fresh context to find bugs and inaccuracies in your code. until you can't
+find any other"). Each round had separate
 fresh-context reviewer sessions, which reported findings and edited nothing, then separate fixer sessions, which
 edited the code. The coordinating session (the license thread) committed the results. No reviewer or fixer was the
 original writer of the file it touched.
@@ -42,6 +43,7 @@ Each fixer reported what it read, except the round 3 PDF fixer (see its row). Su
 | 10 | PDF | the coordinating session fixed it: current `KudosPDFLayout.c`, `KudosPDFParagraphs.c`, `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md`, `REVIEW-LATER.md`, the reviewer's repro generators (LibreOffice documents it wrote itself) and their PDFs and outputs, and PDFium's character dump of them | `KudosPDFLayout.c` (control characters, drop caps, paragraph starts beside an initial), `KudosPDFParagraphs.c` (line joins, scene breaks above headings), `Tests/pdf-layout` |
 | 11 | PDF | the coordinating session fixed it: current `KudosPDFLayout.c`, `KudosPDFParagraphs.c`, `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md`, `REVIEW-LATER.md`, the reviewers' repro generators (LibreOffice documents and hand-written PDFs they wrote themselves) and their PDFs and outputs, PDFium's character dump of them, and this branch's round 10 build (for comparison) | `KudosPDFLayout.c` (drop caps, kashida, hyphen map, one-line paragraphs), `KudosPDFParagraphs.c` (centred lines, line joins, scene breaks in indent-only documents), `Tests/pdf-layout` |
 | 12 | PDF | the coordinating session fixed it: current `KudosPDFLayout.c`, `KudosPDFParagraphs.c`, `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md`, `REVIEW-LATER.md`, the reviewers' repro generators (LibreOffice documents and hand-written PDFs they wrote themselves) and their PDFs and outputs, PDFium's character dump of them, and this branch's round 10 and 11 builds (for comparison) | `KudosPDFLayout.c` (kashida limits, one-line paragraphs beside a drop cap), `KudosPDFParagraphs.c` (centred lines in a column, line joins, headings and blank lines in scene breaks), `Tests/pdf-layout` |
+| 13 | PDF | the coordinating session fixed it: current `KudosPDFLayout.c`, `KudosPDFParagraphs.c`, `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md`, `REVIEW-LATER.md`, the reviewers' repro generators (LibreOffice documents and hand-written PDFs they wrote themselves) and their PDFs and outputs, PDFium's character dump of them, this branch's round 12 build (for comparison), and 40 generated LibreOffice books with known paragraphs (old against new) | `KudosPDFLayout.c` (lam-alef order, kashida runs, stray spaces, drop caps, inset quotes, one-line paragraphs, the page's paragraph indent edge), `KudosPDFParagraphs.c` (line joins, footers and blank lines in scene breaks), `Tests/pdf-layout` |
 
 None of the fixers whose reads are recorded opened MuPDF, otwarchive code, the pre-branch versions of the rewritten
 files, or AO3; the round 3 PDF fixer had the same rules in its prompt, but its reads are not recorded.

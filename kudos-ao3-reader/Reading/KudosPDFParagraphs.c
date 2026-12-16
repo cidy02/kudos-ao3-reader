@@ -372,7 +372,10 @@ static float kpp_first_word_width(const KPLPage *page, const KPLLine *line) {
 static const float KPPTopMarginBand = KPL_TOP_MARGIN_BAND;
 static const float KPPBottomMarginBand = KPL_BOTTOM_MARGIN_BAND;
 
-/// A line that is only a page number (`12`, `- 12 -`, `12.`) in the top or bottom margin band: page chrome.
+/// A line that is only a page number (`12`, `- 12 -`, `12.`) in the top or bottom margin band: page chrome. So is
+/// one a little higher (within 15% of the page's height from its foot, where a word processor's footer stands when
+/// the page margin is wide) when no other text lies below it and a line's height or more of space lies above it. (A
+/// lone number that high at the top may be a chapter's number, and stays.)
 static int kpp_is_margin_page_number_line(const KPLPage *page, const KPLLine *line) {
     float pageHeight = page->pageBox.y1 - page->pageBox.y0;
     if (pageHeight <= 0.0f) {
@@ -380,7 +383,7 @@ static int kpp_is_margin_page_number_line(const KPLPage *page, const KPLLine *li
     }
     int inTop = line->box.y1 < page->pageBox.y0 + pageHeight * KPPTopMarginBand;
     int inBottom = line->box.y0 > page->pageBox.y1 - pageHeight * KPPBottomMarginBand;
-    if (!inTop && !inBottom) {
+    if (!inTop && !(line->box.y0 > page->pageBox.y1 - pageHeight * 0.15f)) {
         return 0;
     }
     int digits = 0;
@@ -396,7 +399,27 @@ static int kpp_is_margin_page_number_line(const KPLPage *page, const KPLLine *li
             return 0;
         }
     }
-    return digits >= 1 && digits <= 4 && others <= 6;
+    if (digits < 1 || digits > 4 || others > 6) {
+        return 0;
+    }
+    if (inTop || inBottom) {
+        return 1;
+    }
+    float height = line->box.y1 - line->box.y0;
+    for (size_t index = 0; index < page->lineCount; index++) {
+        const KPLLine *other = &page->lines[index];
+        if (other == line || other->charCount == 0 || kpp_line_whitespace_only(page, other)) {
+            continue;
+        }
+        // (Page space runs downward.) Text below it, or closer above it than a line's height.
+        if (other->box.y1 > line->box.y0 - height && other->box.y0 < line->box.y1 + 1.0f) {
+            return 0;
+        }
+        if (other->box.y0 > line->box.y0) {
+            return 0;
+        }
+    }
+    return height > 0.0f;
 }
 
 /// Every line whitespace or a margin page number: skipped, so a page-number stream drawn ahead of the body cannot
@@ -443,6 +466,95 @@ static float kpp_page_line_measure(const KPLPage *page, KPPFloats *scratch) {
         return p90;
     }
     return p90 > pageWidth * 0.65f ? p90 : pageWidth * 0.65f;
+}
+
+/// The usual space between the ink boxes of a block's lines (the smallest between neighbours, as a paragraph's lines
+/// are set alike), or -1 when the block has fewer than two lines.
+static float kpp_block_line_gap(const KPLPage *page, const KPLBlock *block) {
+    float smallest = -1.0f;
+    const KPLLine *above = NULL;
+    for (size_t index = 0; index < block->lineCount; index++) {
+        const KPLLine *line = &page->lines[block->firstLine + index];
+        if (kpp_line_whitespace_only(page, line)) {
+            continue;
+        }
+        if (above != NULL) {
+            float gap = line->box.y0 - above->box.y1;
+            if (smallest < 0.0f || gap < smallest) {
+                smallest = gap;
+            }
+        }
+        above = line;
+    }
+    return smallest;
+}
+
+/// The first-line indent of the page's paragraphs: how far right of the text column's left edge the first line of a
+/// paragraph starts whose second line is a full line at that edge (the most common such offset, between half an em
+/// and six ems), or -1 when the page has none.
+static float kpp_page_first_line_indent(const KPLPage *page, float pageMeasure, float columnLeft) {
+    float offsets[64];
+    size_t count = 0;
+    for (size_t blockIndex = 0; blockIndex < page->blockCount && count < 64; blockIndex++) {
+        const KPLBlock *block = &page->blocks[blockIndex];
+        if (block->lineCount < 2 || kpp_block_skippable(page, block)) {
+            continue;
+        }
+        const KPLLine *first = &page->lines[block->firstLine];
+        const KPLLine *second = &page->lines[block->firstLine + 1];
+        float size = first->size > 0.0f ? first->size : 10.0f;
+        float offset = first->box.x0 - columnLeft;
+        if (fabsf(second->box.x0 - columnLeft) <= 0.5f * size && second->box.x1 - second->box.x0 >= pageMeasure * 0.85f
+            && offset >= 0.5f * size && offset <= 6.0f * size) {
+            offsets[count++] = offset;
+        }
+    }
+    float best = -1.0f;
+    size_t bestVotes = 0;
+    for (size_t index = 0; index < count; index++) {
+        size_t votes = 0;
+        for (size_t other = 0; other < count; other++) {
+            votes += fabsf(offsets[other] - offsets[index]) <= 2.0f;
+        }
+        if (votes > bestVotes) {
+            bestVotes = votes;
+            best = offsets[index];
+        }
+    }
+    return best;
+}
+
+/// Body prose, for a scene break of one blank line: lines set at the text column's left edge, one of them as wide as
+/// the page's prose; or, where the page's paragraphs open at a first-line indent (`indent`, -1 for none), short
+/// paragraphs that start there and go on, if at all, at the left edge or the indent (a line of dialogue, or a run of
+/// them). Verse, an inset poem or block quote, a short heading and a page number are not.
+static int kpp_block_is_body_prose(const KPLPage *page, const KPLBlock *block, float pageMeasure, float columnLeft,
+                                   float indent) {
+    size_t lines = 0;
+    float widest = 0.0f;
+    float left = FLT_MAX;
+    float size = 0.0f;
+    int atParagraphEdges = 1;
+    for (size_t index = 0; index < block->lineCount; index++) {
+        const KPLLine *line = &page->lines[block->firstLine + index];
+        if (kpp_line_whitespace_only(page, line) || kpp_is_margin_page_number_line(page, line)) {
+            continue;
+        }
+        float lineSize = line->size > 0.0f ? line->size : 10.0f;
+        float offset = line->box.x0 - columnLeft;
+        int atIndent = indent >= 0.0f && fabsf(offset - indent) <= 0.5f * lineSize;
+        if (lines == 0 ? !atIndent : !(atIndent || fabsf(offset) <= 0.5f * lineSize)) {
+            atParagraphEdges = 0;
+        }
+        lines++;
+        widest = fmaxf(widest, line->box.x1 - line->box.x0);
+        left = line->box.x0 < left ? line->box.x0 : left;
+        size = fmaxf(size, line->size);
+    }
+    if (lines == 0) {
+        return 0;
+    }
+    return (widest >= pageMeasure * 0.85f && left <= columnLeft + 0.5f * size) || atParagraphEdges;
 }
 
 /// The page's text column: the left and right edges of its full lines (at least 0.85 of the measure), or the page's
@@ -595,7 +707,9 @@ static int kpp_is_suspended_hyphen(const KPLChar *chars, size_t count) {
 /// Whether a line ending with a short word fragment and a hyphen (`before`, `end` characters up to and including the
 /// hyphen) is followed by a word that starts with that fragment: a stammer ("I d-" then "don't", "th-" then "that"),
 /// whose hyphen stays. The fragment is one to three letters starting a word (after a space, a hyphen or an opening
-/// quote), matched without regard to case.
+/// quote), matched without regard to case. A fragment of two or three letters must have no vowel (a, e, i, o, u or
+/// y, and only basic Latin letters): a word broken after a syllable that its rest repeats ("mur-" then "mured",
+/// "Bar-" then "bara", "co-" then "coon") has one, as every syllable does.
 static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *after, size_t count) {
     if (end < 2 || count == 0) {
         return 0;
@@ -615,11 +729,48 @@ static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *afte
         return 0;
     }
     for (size_t index = 0; index < length; index++) {
-        if (kpp_lower_ascii(before[from + index].code) != kpp_lower_ascii(after[index].code)) {
+        uint32_t code = kpp_lower_ascii(before[from + index].code);
+        if (length > 1 && (code > 'z' || strchr("aeiouy", (int)code) != NULL)) {
+            return 0;
+        }
+        if (code != kpp_lower_ascii(after[index].code)) {
             return 0;
         }
     }
     return 1;
+}
+
+/// Whether a line opening with `chars` starts with a hyphenated word whose first part is a whole word that a
+/// compound broken at its own hyphen would carry: a small word ("to", "in", "of", "me", ...; "face-" then
+/// "to-face", "mother-" then "in-law", "forget-" then "me-not") or one of four letters or more ("twenty-" then
+/// "seven-year-old"). A syllable is shorter and no such word ("moth-" then "er-in-law", "dou-" then "ble-edged"), and
+/// the word it ends is joined. A three-letter word ("devil-" then "may-care") is taken for a syllable.
+static int kpp_starts_compound_tail(const KPLChar *chars, size_t count) {
+    static const char *const words[] = {"a", "and", "at", "by", "do", "for", "go", "in", "it", "me", "of", "on", "or",
+                                        "the", "to", "up"};
+    if (!kpp_word_is_hyphenated(chars, count)) {
+        return 0;
+    }
+    size_t length = 0;
+    while (length < count && kpp_is_letter_code(chars[length].code)) {
+        length++;
+    }
+    if (length >= 4) {
+        return 1;
+    }
+    for (size_t word = 0; word < sizeof(words) / sizeof(words[0]); word++) {
+        if (strlen(words[word]) != length) {
+            continue;
+        }
+        size_t at = 0;
+        while (at < length && kpp_lower_ascii(chars[at].code) == (uint32_t)(unsigned char)words[word][at]) {
+            at++;
+        }
+        if (at == length) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /// How two wrapped lines of one paragraph join: KPPJoinSpace (a space), KPPJoinTight (nothing between: a dash that
@@ -656,7 +807,7 @@ static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPL
             return KPPJoinSpace;  // "pre-" then "and post-storm": the hyphen stands for a word's missing half
         }
         if (kpp_is_stutter(before, end, after + start, next->charCount - start)
-            || kpp_word_is_hyphenated(after + start, next->charCount - start)) {
+            || kpp_starts_compound_tail(after + start, next->charCount - start)) {
             return KPPJoinTight;  // "d-" then "don't": a stammer keeps its hyphen; so does "face-" then "to-face"
         }
         return KPPJoinDehyphen;
@@ -932,6 +1083,7 @@ typedef struct {
     float gap;
     float upperLineHeight;
     int isEdgeBlankBlock;
+    int betweenProse;   // both blocks are body prose (see kpp_block_is_body_prose)
 } KPPGapCandidate;
 
 typedef struct {
@@ -1005,6 +1157,7 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
     float pageMeasure = kpp_page_line_measure(page, &builder->scratch);
     float columnLeft = 0.0f, columnRight = 0.0f;
     kpp_page_column(page, pageMeasure, &columnLeft, &columnRight);
+    float indent = kpp_page_first_line_indent(page, pageMeasure, columnLeft);
     float pageWidth = page->pageBox.x1 - page->pageBox.x0;
     float pageMidX = (page->pageBox.x0 + page->pageBox.x1) * 0.5f;
     int ok = 1;
@@ -1068,7 +1221,13 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
         if (ok && previousTextBlock != KPPNone && !emittedRuleBeforeBlock) {
             const KPLBlock *previous = &page->blocks[previousTextBlock];
             float gap = block->box.y0 - previous->box.y1;
-            if (gap <= 2.0f) {
+            // No space between paragraphs: the gap is no wider than the one between the lines of a paragraph
+            // (which line spacing of 1.15 or more opens up) and a point.
+            float lineGap = kpp_block_line_gap(page, previous);
+            if (lineGap < 0.0f) {
+                lineGap = kpp_block_line_gap(page, block);
+            }
+            if (gap <= fmaxf(2.0f, lineGap + 1.0f)) {
                 builder->tightBoundaryCount++;
             } else {
                 int isTopHeader = (previousTextBlock == firstTextBlock && kpp_in_top_margin(page, previous));
@@ -1086,7 +1245,9 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
                             break;
                         }
                     }
-                    KPPGapCandidate candidate = { pageIndex, entries->count, gap, upperLineHeight, 0 };
+                    int betweenProse = kpp_block_is_body_prose(page, previous, pageMeasure, columnLeft, indent)
+                        && kpp_block_is_body_prose(page, block, pageMeasure, columnLeft, indent);
+                    KPPGapCandidate candidate = { pageIndex, entries->count, gap, upperLineHeight, 0, betweenProse };
                     ok = ok && kpp_add_candidate(builder, candidate);
                 }
             }
@@ -1213,13 +1374,13 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
             if (wy0 > lastBody->box.y1 && lastBodyEndEntryIndex != KPPNone) {
                 float gap = wy0 - lastBody->box.y1;
                 if (gap > 2.0f && !kpp_has_drawn_in_vertical_band(page, lastBody->box.y1, wy1)) {
-                    KPPGapCandidate candidate = { pageIndex, lastBodyEndEntryIndex, gap, 0.0f, 1 };
+                    KPPGapCandidate candidate = { pageIndex, lastBodyEndEntryIndex, gap, 0.0f, 1, 0 };
                     ok = kpp_add_candidate(builder, candidate);
                 }
             } else if (wy1 < firstBody->box.y0 && firstBodyEntryIndex != KPPNone) {
                 float gap = firstBody->box.y0 - wy1;
                 if (gap > 2.0f && !kpp_has_drawn_in_vertical_band(page, wy0, firstBody->box.y0)) {
-                    KPPGapCandidate candidate = { pageIndex, firstBodyEntryIndex, gap, 0.0f, 1 };
+                    KPPGapCandidate candidate = { pageIndex, firstBodyEntryIndex, gap, 0.0f, 1, 0 };
                     ok = kpp_add_candidate(builder, candidate);
                 }
             }
@@ -1387,7 +1548,10 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
             } else if (c.upperLineHeight <= documentMedianLineHeight * 1.5f) {
                 float referenceHeight = documentMedianLineHeight > c.upperLineHeight ? documentMedianLineHeight
                                                                                      : c.upperLineHeight;
-                isBreak = c.gap >= paragraphGap * 2.2f && c.gap >= referenceHeight * (indentOnly ? 0.9f : 2.0f);
+                // Between two paragraphs of body prose in a book with no space between paragraphs, one blank line
+                // is enough; next to verse, a block quote or a lone line it is that block's own space.
+                float lines = indentOnly && c.betweenProse ? 0.9f : 2.0f;
+                isBreak = c.gap >= paragraphGap * 2.2f && c.gap >= referenceHeight * lines;
             }
             if (!isBreak) {
                 continue;

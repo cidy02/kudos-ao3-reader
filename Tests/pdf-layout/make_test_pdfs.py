@@ -287,7 +287,79 @@ def case_indent_only_scene_break():
             content += text(line, LEFT + (48 if number == 0 else 0), y)
             y -= 14
     pages.append(Page(content))
+    # Pages 5 and 6: a page number in the footer, a little above the bottom margin band, set off by about a blank
+    # line from a full page's text and by half a page from a short last page's. Page chrome, no break.
+    for pieces, number in ((PROSE[0:3], "17"), (PROSE[3:4], "18")):
+        lines = [(line, number == 0) for piece in pieces for number, line in enumerate(wrap(piece, 92))]
+        y = 104 + 14 * (len(lines) - 1) if number == "17" else TOP
+        content = ""
+        for line, first in lines:
+            content += text(line, LEFT + (48 if first else 0), y)
+            y -= 14
+        pages.append(Page(content + text(number, 528, 74)))
+    # Page 7: two stanzas of a song set apart by one blank line, and page 8: a chapter title in plain type with a blank
+    # line on either side. One blank line beside verse or a lone line is that block's own space, no break.
+    for middle in ([VERSE[0:2], VERSE[2:4]], [["Chapter Three"]]):
+        content = ""
+        y = TOP
+        blocks = [[(line, number == 0) for number, line in enumerate(wrap(PROSE[0], 92))]]
+        blocks += [[(line, False) for line in stanza] for stanza in middle]
+        blocks += [[(line, number == 0) for number, line in enumerate(wrap(PROSE[1], 92))]]
+        for index, block in enumerate(blocks):
+            for line, first in block:
+                content += text(line, LEFT + (48 if first else 0), y)
+                y -= 14
+            y -= 14 if index < len(blocks) - 1 else 0
+        pages.append(Page(content))
+    # Page 9: a block quote set in a quarter inch from both margins, with a blank line on either side: its own space.
+    content = ""
+    y = TOP
+    quote = wrap(PROSE[2], 84)
+    blocks = [(wrap(PROSE[0], 92), LEFT, 48), (quote, LEFT + 18, 0), (wrap(PROSE[1], 92), LEFT, 48)]
+    for index, (lines, x0, indent) in enumerate(blocks):
+        for number, line in enumerate(lines):
+            content += text(line, x0 + (indent if number == 0 else 0), y)
+            y -= 14
+        y -= 14
+    pages.append(Page(content))
     return pages
+
+
+DIALOGUE_REPLY = "\"Then run,\" he said."
+DIALOGUE_LINE = "\"We could still make the last ferry if we run for it,\" she said, and did not run."
+
+
+def case_indent_only_dialogue():
+    # Paragraphs marked only by a first-line indent, with a line of dialogue between two of them: a one-line paragraph
+    # at the indent, about as far from either margin. Page 2 has one blank line after it: a scene break. Page 3 has a
+    # shorter line of dialogue above it.
+    pages = []
+    for blank, pieces in ((0, [PROSE[0], DIALOGUE_LINE, PROSE[1]]), (14, [PROSE[0], DIALOGUE_LINE, PROSE[1]]),
+                          (0, [PROSE[0], DIALOGUE_REPLY, DIALOGUE_LINE, PROSE[1]])):
+        content = ""
+        y = TOP
+        for index, piece in enumerate(pieces):
+            for number, line in enumerate(wrap(piece, 92)):
+                content += text(line, LEFT + (48 if number == 0 else 0), y)
+                y -= 14
+            if index == 1:
+                y -= blank
+        pages.append(Page(content))
+    return pages
+
+
+def case_indent_only_spaced_lines():
+    # Paragraphs marked only by a first-line indent, their lines set at 1.15 or more (a pitch of 17 points), which
+    # opens a few points between every line; one blank line between scenes is a break.
+    content = ""
+    y = TOP
+    for index, piece in enumerate(PROSE[0:5]):
+        for number, line in enumerate(wrap(piece, 92)):
+            content += text(line, LEFT + (48 if number == 0 else 0), y)
+            y -= 17
+        if index == 2:
+            y -= 17
+    return [Page(content)]
 
 
 def case_hanging_indent_chat():
@@ -301,6 +373,45 @@ def case_hanging_indent_chat():
             y -= 14
         y -= 3
     return [Page(content)]
+
+
+INSET_QUOTE = ["Keep the light burning, my mother wrote, whatever the weather does and",
+               "whoever knocks after dark."]
+
+
+def inset_quote_page(gap, indent):
+    """Two prose paragraphs around a block quote set in half an inch from both margins, whose full first line is
+    balanced on the page and whose short last line is not."""
+    out = []
+    y = TOP
+    blocks = ((wrap(PROSE[0]), LEFT, indent), (INSET_QUOTE, LEFT + 36, 0), (wrap(PROSE[1]), LEFT, indent))
+    for block, x0, first in blocks:
+        for index, line in enumerate(block):
+            out.append(text(line, x0 + (first if index == 0 else 0), y))
+            y -= 14
+        y -= gap
+    return Page("".join(out))
+
+
+# A quote set in from the left margin only, and the paragraph after it, whose indented first line ends just right of
+# the quote's longest line (Times: " me" is 17.7 points, so 24 + 17.7 - 36 = 5.7 points right of it).
+LEFT_INSET_QUOTE = ["Keep the light burning, my mother wrote, whatever the weather does to", "the harbour wall."]
+LEFT_INSET_AFTER = [LEFT_INSET_QUOTE[0] + " me",
+                    "she said again, and nobody on the quay could tell whether she was laughing or not."]
+
+
+def case_inset_quote():
+    # Page 1: paragraphs with space between them. Page 2: paragraphs marked by first-line indents alone. Page 3: a
+    # quote inset on the left only, between indented paragraphs with no space around it.
+    page3 = prose_page(PROSE[0:1], indent=24)
+    y = TOP - 14 * len(wrap(PROSE[0]))
+    for line in LEFT_INSET_QUOTE:
+        page3 += text(line, LEFT + 36, y)
+        y -= 14
+    for index, line in enumerate(LEFT_INSET_AFTER):
+        page3 += text(line, LEFT + (24 if index == 0 else 0), y)
+        y -= 14
+    return [inset_quote_page(12, 0), inset_quote_page(0, 22), Page(page3)]
 
 
 def case_edge_blank_scene_break():
@@ -362,7 +473,15 @@ LINE_JOINS_KEPT = [
     "or of the sky told them more than the old pho-",
     "to, which had faded. It was a rock-",
     "and-roll sort of summer. Wait, she said; th-",
-    "that was not the plan.",
+    "that was not the plan. She mur-",
+    "mured the names of Bar-",
+    "bara and her moth-",
+    "er-in-law, and the dou-",
+    "ble-edged co-",
+    "coon of fog held them both, and her mother-",
+    "in-law laughed at the twenty-",
+    "seven-year-old forget-",
+    "me-not in the window.",
 ]
 
 
@@ -424,6 +543,33 @@ def case_centered_heading():
             page2 += text(GUTTER_SUBTITLE, 180, y - 14)
             y -= 54
     return [Page(content), Page(page2)]
+
+
+CENTERED_STANZA = ["Salt on the window,", "bells in the fog,", "a gull on the railing above the harbour wall",
+                   "and the tide on the log."]
+
+RIGHT_STANZA = [CENTERED_STANZA[1], CENTERED_STANZA[0], CENTERED_STANZA[2]]
+
+
+def case_centered_stanza():
+    # A centred stanza whose third line is much longer than the two above it (it starts well to their left and ends
+    # well to their right), then a paragraph. The stanza is one block.
+    content = ""
+    y = TOP
+    for line in CENTERED_STANZA:
+        content += text(line, 306 - 2.75 * len(line), y)
+        y -= 14
+    content += prose_page(PROSE[0:1], top=y - 12)
+    # Page 2: three lines set flush right, each longer than the last (in the fixed-advance font, so their right edges
+    # meet), then a paragraph; again one block. (A line shorter than the one above it would start right of it, which
+    # reads as a first-line indent: REVIEW-LATER item 59.)
+    right = ""
+    y = TOP
+    for line in RIGHT_STANZA:
+        right += text(type3_encode(line), 540 - 6 * len(line), y, "N", 12)  # every glyph 6 pt wide
+        y -= 14
+    right += prose_page(PROSE[0:1], top=y - 12)
+    return [Page(content), Page(right)]
 
 
 def case_rotated_and_cropped():
@@ -630,7 +776,7 @@ def case_rtl_mixed_spacing():
 
 KASHIDA_LINES = [("سلا\u0003م من البحر", "سلام من البحر"), ("سلا~م من الب~حر", "سلام من البحر"),
                  ("سلا=م من الب_حر", "سلا=م من الب_حر"), ("سلا-م من البحر~", "سلا-م من البحر~"),
-                 ("abc~def", "abc~def"),
+                 ("abc~def", "abc~def"), ("سلا~~م من الب\u0003\u0003حر", "سلام من البحر"),
                  # Hebrew with a hyphen and one-dot leaders, which PDFium reads as ".".
                  ("\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0\u2024\u05d1\u2024\u05d2\u05d5\u05dc\u05df",
                   "\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0.\u05d1.\u05d2\u05d5\u05dc\u05df")]
@@ -645,6 +791,26 @@ def case_kashida_strokes():
     for drawn, _ in KASHIDA_LINES:
         content += u_text(visual_rtl(drawn) if drawn[0] != "a" else drawn, 300, y)
         y -= 40
+    return [Page(content)]
+
+
+# Arabic lines with lam-alef ligatures ("\ue000" draws one glyph that maps to lam then alef), as a word and inside
+# words. Each pair: the line as drawn (logical order, mirrored when drawn) and the text expected back.
+LAM_ALEF_LINES = [("سلام \ue000 بد من البحر", "سلام لا بد من البحر"),
+                  ("ب\ue000د بيضا و\ue000 ماي", "بلاد بيضا ولا ماي")]
+# A left-to-right line with a "fi" ligature ("\ue001"), whose two characters are already in order.
+LIGATURE_LTR = ("a \ue001ne day by the \ue001re", "a fine day by the fire")
+
+
+def case_lam_alef():
+    # PDFium hands back the two characters of one ligature glyph with the same box. Reversing the right-to-left
+    # line must not reverse them, or "لا" comes out as "ال". A left-to-right ligature is left as it is.
+    content = ""
+    y = TOP
+    for drawn, _ in LAM_ALEF_LINES:
+        content += u_text(visual_rtl(drawn), 300, y)
+        y -= 40
+    content += u_text(LIGATURE_LTR[0], 300, y)
     return [Page(content)]
 
 
@@ -753,7 +919,18 @@ def case_drop_cap_paragraphs():
     # Page 4: a two-line drop cap in ragged text, whose first line beside it ends well short.
     page4 = text("M", LEFT, TOP - 14, size=34) + text(CAP_RAGGED[0], LEFT + 30, TOP)
     page4 += text(CAP_RAGGED[1], LEFT + 30, TOP - 14) + paragraph(CAP_RAGGED[2:], LEFT, TOP - 28)[0]
-    return [Page(page1), Page(page2), Page(page3), Page(page4)]
+    # Page 5: a three-line drop cap whose paragraph ends below it on a line shorter than the initial is wide.
+    page5 = text("T", LEFT, TOP - 28, size=52) + paragraph(CAP_BESIDE, LEFT + 36, TOP)[0]
+    page5 += text(CAP_SHORT_END, LEFT, TOP - 42) + text(CAP_BODY[0], LEFT + 22, TOP - 56)
+    page5 += text(CAP_BODY[1], LEFT, TOP - 70)
+    # Page 6: two outsized initials, a 60-point "O" and a 30-point "N" beside it, before the text.
+    page6 = text("O", LEFT, TOP - 40, size=60) + text("N", LEFT + 48, TOP - 10, size=30)
+    page6 += paragraph(CAP_STACKED, LEFT + 74, TOP + 4)[0]
+    return [Page(page1), Page(page2), Page(page3), Page(page4), Page(page5), Page(page6)]
+
+
+CAP_SHORT_END = "hill."
+CAP_STACKED = ["ce upon a time the keeper climbed the tower stairs", "one slow step at a time while the gulls argued"]
 
 
 CAP_RAGGED = ["orning came slowly over the harbour and the keeper",
@@ -1170,7 +1347,9 @@ CASES = {
     "large_glyphs_inline": case_large_glyphs_inline,
     "edge_blank_scene_break": case_edge_blank_scene_break,
     "indent_only_scene_break": case_indent_only_scene_break,
+    "indent_only_spaced_lines": case_indent_only_spaced_lines,
     "hanging_indent_chat": case_hanging_indent_chat,
+    "inset_quote": case_inset_quote,
     "margin_page_numbers": case_margin_page_numbers,
     "verse_and_hyphen": case_verse_and_hyphen,
     "line_joins": case_line_joins,
@@ -1187,6 +1366,9 @@ CASES = {
     "rtl_mixed_spacing": case_rtl_mixed_spacing,
     "rtl_astral": case_rtl_astral,
     "kashida_strokes": case_kashida_strokes,
+    "lam_alef": case_lam_alef,
+    "centered_stanza": case_centered_stanza,
+    "indent_only_dialogue": case_indent_only_dialogue,
     "turned_page_order": case_turned_page_order,
     "letter_spaced_headings": case_letter_spaced_headings,
     "drop_cap": case_drop_cap,

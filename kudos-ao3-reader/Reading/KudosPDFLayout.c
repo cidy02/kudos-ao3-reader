@@ -437,18 +437,27 @@ static int kpl_find_or_add_font(KPLPage *page, size_t *fontCapacity, const char 
 }
 
 /// A kashida: the stroke a justified Arabic line draws inside a word to stretch it. It is no text, but PDFs map
-/// its glyph to whatever the font's text map says: PDFium has reported LibreOffice's as U+0002, U+0003, U+0004 and
-/// "$". Its ink is a thin stroke lying on the baseline (its bottom within 0.08 em), at least twice as wide as it is
-/// tall, between two right-to-left letters. A hyphen or dash stands higher (a serif face's hyphen sits 0.2 em up,
-/// so Hebrew "-" between letters is kept), an underscore lower, and a full stop is about as tall as it is wide.
+/// its glyph to whatever the font's text map says: PDFium has reported LibreOffice's as U+0002, U+0003, U+0004,
+/// "$", "#" and ".". Its ink is a thin stroke lying on the baseline (its bottom from 0.05 em below it to 0.08 em
+/// above), at most 0.15 em tall, 0.05 to 4 em wide and at least twice as wide as tall, its baseline within 0.3 em
+/// of the letter before, between two right-to-left letters (up to four strokes in a row). A hyphen or dash stands
+/// higher (a serif face's hyphen sits 0.2 em up, so Hebrew "-" between letters is kept), an underscore lower, and a
+/// full stop is about as tall as it is wide.
 static int kpl_is_kashida_stroke(const KPLPage *page, FPDF_TEXTPAGE text, const KPLAffine *toPage, int index,
                                  int count) {
     if (page->charCount == 0 || index + 1 >= count || FPDFText_IsGenerated(text, index) == 1) {
         return 0;
     }
+    // A long stretch can be drawn as a few strokes in a row: look past the others to the letter they lead to.
+    unsigned int stroke = FPDFText_GetUnicode(text, index);
+    int after = index + 1;
+    while (after + 1 < count && after - index < 4 && FPDFText_IsGenerated(text, after) != 1
+           && FPDFText_GetUnicode(text, after) == stroke) {
+        after++;
+    }
     const KPLChar *before = &page->chars[page->charCount - 1];
     if ((before->flags & KPL_CHAR_GENERATED) != 0 || !kpl_is_strong_rtl(before->code)
-        || FPDFText_IsGenerated(text, index + 1) == 1 || !kpl_is_strong_rtl(FPDFText_GetUnicode(text, index + 1))) {
+        || FPDFText_IsGenerated(text, after) == 1 || !kpl_is_strong_rtl(FPDFText_GetUnicode(text, after))) {
         return 0;
     }
     double left = 0, right = 0, bottom = 0, top = 0, originX = 0, originY = 0;
@@ -488,6 +497,69 @@ static void kpl_absorb_kashida(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
             letter->advanceX1 = kpl_maxf(letter->advanceX1, box.x1);
         }
     }
+}
+
+/// Whether two characters read in a row come from one glyph: the same box and baseline, neither generated nor
+/// whitespace. A glyph whose text is several characters (an Arabic lam-alef, a ligature) gives each of them its box.
+static int kpl_same_glyph(const KPLChar *a, const KPLChar *b) {
+    if (((a->flags | b->flags) & KPL_CHAR_GENERATED) != 0 || kpl_is_whitespace(a->code) || kpl_is_whitespace(b->code)) {
+        return 0;
+    }
+    return fabsf(a->box.x0 - b->box.x0) <= 0.01f && fabsf(a->box.x1 - b->box.x1) <= 0.01f
+        && fabsf(a->box.y0 - b->box.y0) <= 0.01f && fabsf(a->box.y1 - b->box.y1) <= 0.01f
+        && fabsf(a->baseline - b->baseline) <= 0.01f && a->size == b->size;
+}
+
+/// PDFium reverses a right-to-left run unit by unit, so the characters of one glyph that stands for several (an
+/// Arabic lam-alef, read as alef then lam) come out backwards. Puts each such glyph's characters back in their
+/// logical order, when one of them is a right-to-left letter.
+static void kpl_unreverse_ligatures(KPLPage *page) {
+    size_t at = 0;
+    while (at < page->charCount) {
+        size_t end = at + 1;
+        int rtl = kpl_is_strong_rtl(page->chars[at].code);
+        while (end < page->charCount && kpl_same_glyph(&page->chars[at], &page->chars[end])) {
+            rtl = rtl || kpl_is_strong_rtl(page->chars[end].code);
+            end++;
+        }
+        if (end - at >= 2 && rtl) {
+            for (size_t low = at, high = end - 1; low < high; low++, high--) {
+                KPLChar swap = page->chars[low];
+                page->chars[low] = page->chars[high];
+                page->chars[high] = swap;
+            }
+        }
+        at = end;
+    }
+}
+
+/// A drawn space whose middle stands outside the characters read either side of it, while those two touch, breaks
+/// no word there: LibreOffice writes a kashida-stretched Arabic word in pieces, and PDFium can read the
+/// word's closing space between them. Such a space is dropped (the word's real end still shows as a gap).
+static void kpl_drop_stray_spaces(KPLPage *page) {
+    size_t kept = 0;
+    for (size_t index = 0; index < page->charCount; index++) {
+        const KPLChar *space = &page->chars[index];
+        if (index > 0 && index + 1 < page->charCount && (space->flags & KPL_CHAR_GENERATED) == 0
+            && kpl_is_whitespace(space->code)) {
+            const KPLChar *before = &page->chars[kept - 1];
+            const KPLChar *after = &page->chars[index + 1];
+            float size = before->size;
+            float left = kpl_minf(before->box.x0, after->box.x0);
+            float right = kpl_maxf(before->box.x1, after->box.x1);
+            float apart = kpl_maxf(before->box.x0, after->box.x0) - kpl_minf(before->box.x1, after->box.x1);
+            if (((before->flags | after->flags) & KPL_CHAR_GENERATED) == 0 && !kpl_is_whitespace(before->code)
+                && !kpl_is_whitespace(after->code) && size > 0.0f
+                && fabsf(before->baseline - after->baseline) <= 0.3f * size
+                && fabsf(space->baseline - before->baseline) <= 0.3f * size && apart <= 0.1f * size
+                && fabsf(0.5f * (space->box.x0 + space->box.x1) - 0.5f * (left + right))
+                       > 0.5f * (right - left) + 0.02f * size) {
+                continue;
+            }
+        }
+        page->chars[kept++] = page->chars[index];
+    }
+    page->charCount = kept;
 }
 
 /// Reads every character with its geometry and style. Coordinates are converted to page space.
@@ -720,6 +792,8 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
             index++;  // the low surrogate half was joined into this character
         }
     }
+    kpl_unreverse_ligatures(page);
+    kpl_drop_stray_spaces(page);
     return KPL_OK;
 }
 
@@ -2860,6 +2934,31 @@ static int kpl_line_centered(const KPLLine *line, const KPLPageMetrics *metrics)
     return fabsf(leftMargin - rightMargin) <= metrics->pageWidth * 0.08f;
 }
 
+/// Whether text other than the block's own lines stands left of the block, between `left` and its left edge and
+/// within its height (an initial too large to be joined as a drop cap, a side note): the block's lines are set beside
+/// it, not inset.
+static int kpl_text_beside_block(const KPLPage *page, const KPLBlock *block, float left) {
+    for (size_t index = 0; index < page->lineCount; index++) {
+        if (index >= block->firstLine && index < block->firstLine + block->lineCount) {
+            continue;
+        }
+        const KPLLine *other = &page->lines[index];
+        if (!other->whitespaceOnly && other->box.x1 <= block->box.x0 + 1.0f && other->box.x1 > left
+            && other->box.y0 < block->box.y1 && other->box.y1 > block->box.y0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/// Two lines that start at one edge, within `slack`: the left edge, or the right edge when both are right to left.
+static int kpl_lines_share_edge(const KPLLine *a, const KPLLine *b, float slack) {
+    if (a->rtl && b->rtl) {
+        return fabsf(a->box.x1 - b->box.x1) <= slack;
+    }
+    return fabsf(a->box.x0 - b->box.x0) <= slack;
+}
+
 /// Whether line `index` opens a new paragraph below a block of one line that starts at the same indent: a one-line
 /// paragraph followed by an indented paragraph, whose own next line returns to the margin. The one line must end
 /// well short of the next paragraph's lines, as a paragraph's last line does. (Left-to-right text; a right-to-left
@@ -2885,8 +2984,11 @@ static int kpl_indent_follows_one_liner(const KPLPage *page, size_t index, float
     }
     float indent = line->box.x0 - next->box.x0;
     float rightEdge = kpl_maxf(line->box.x1, next->box.x1);
+    // The new paragraph's first line runs on to near where the line after it ends, as a wrapped line does (in ragged
+    // text it can stop a long word short); a much shorter line there is the last line of an inset block (a two-line
+    // block quote), not a paragraph's start.
     return indent >= 0.9f * size && indent <= pageWidth * 0.35f
-        && previous->box.x1 < rightEdge - 2.0f * size;
+        && previous->box.x1 < rightEdge - 2.0f * size && line->box.x1 >= next->box.x1 - 6.0f * size;
 }
 
 /// The drop cap joined to the start of `line` (see kpl_join_drop_caps), or NULL. The initial stands at the
@@ -2913,6 +3015,47 @@ static void kpl_block_add_line(KPLBlock *block, const KPLLine *line) {
         block->box.y1 = kpl_maxf(block->box.y1, line->box.y1);
     }
     block->lineCount++;
+}
+
+/// Where the page's paragraphs start their first line: the left edge (most often seen, within a point) of a left to
+/// right line followed, with no space between, by one at the page's leftmost edge, set 0.9 to 6 ems right of it.
+/// FLT_MAX when no paragraph on the page opens that way. `scratch` holds page->lineCount floats.
+static float kpl_page_indent_edge(const KPLPage *page, float *scratch) {
+    float leftmost = FLT_MAX;
+    for (size_t index = 0; index < page->lineCount; index++) {
+        const KPLLine *line = &page->lines[index];
+        if (!line->whitespaceOnly && !line->rtl) {
+            leftmost = kpl_minf(leftmost, line->box.x0);
+        }
+    }
+    size_t count = 0;
+    for (size_t index = 0; index + 1 < page->lineCount; index++) {
+        const KPLLine *line = &page->lines[index];
+        const KPLLine *next = &page->lines[index + 1];
+        float size = line->size > 0.0f ? line->size : 10.0f;
+        if (line->whitespaceOnly || next->whitespaceOnly || line->rtl || next->rtl
+            || next->box.x0 > leftmost + 0.5f * size || kpl_lines_differ_in_size(line, next)
+            || next->baseline - line->baseline > 1.6f * size) {
+            continue;
+        }
+        float indent = line->box.x0 - next->box.x0;
+        if (indent >= 0.9f * size && indent <= 6.0f * size) {
+            scratch[count++] = line->box.x0;
+        }
+    }
+    float best = FLT_MAX;
+    size_t bestVotes = 0;
+    for (size_t index = 0; index < count; index++) {
+        size_t votes = 0;
+        for (size_t other = 0; other < count; other++) {
+            votes += fabsf(scratch[other] - scratch[index]) <= 1.0f;
+        }
+        if (votes > bestVotes) {
+            bestVotes = votes;
+            best = scratch[index];
+        }
+    }
+    return best;
 }
 
 static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
@@ -2950,6 +3093,7 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
         pitch = 1.25f;
     }
     float breakRatio = pitch + kpl_maxf(0.2f, pitch * 0.15f);
+    float indentEdge = kpl_page_indent_edge(page, scratch);
 
     size_t blockCount = 0;
     KPLBlock *current = NULL;
@@ -2957,6 +3101,7 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
     float bodyRight = 0.0f;  // largest right edge of the block's lines after its first (right-to-left indents)
     float blockCapLeft = FLT_MAX;      // left edge of the drop cap that opens the block, if one does
     float blockCapBaseline = FLT_MAX;  // and its baseline
+    float blockLeftHigh = 0.0f;        // largest left edge of the block's lines (its smallest is box.x0)
     for (size_t index = 0; index < page->lineCount; index++) {
         const KPLLine *line = &page->lines[index];
         const KPLChar *lineCap = kpl_line_drop_cap(page, line);
@@ -2991,10 +3136,33 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
                 startBlock = 1;  // type size changed (heading, footnote)
             } else if (pitchHere / size > breakRatio) {
                 startBlock = 1;  // vertical space larger than a line gap
-            } else if (line->box.x0 > current->box.x1 + size || line->box.x1 < current->box.x0 - size) {
-                startBlock = 1;  // beside, not below, the block
-            } else if (previousCentered != lineCentered) {
-                startBlock = 1;  // alignment changed
+            } else if (line->box.x0 > current->box.x1 + size
+                       || line->box.x1 < kpl_minf(current->box.x0, blockCapLeft) - size) {
+                startBlock = 1;  // beside, not below, the block (whose drop cap is its left edge)
+            } else if (current->lineCount >= 2 && blockCapLeft == FLT_MAX && !line->rtl && !previous->rtl
+                       && !(previousCentered && lineCentered) && blockLeftHigh - current->box.x0 <= 0.5f * size
+                       && fabsf(current->box.x0 - indentEdge) > 0.5f * size
+                       && line->box.x0 < current->box.x0 - 0.9f * size
+                       && line->box.x1 >= current->box.x1 - 0.5f * size
+                       && !kpl_text_beside_block(page, current, line->box.x0)) {
+                // Out of an inset: every line so far starts at one edge set in from this one, and this line runs
+                // at least as far right as they do (body text after an inset quote or a run of inset lines). At the
+                // edge where the page's paragraphs start their first line, the lines are a paragraph (after a run
+                // of one-line ones) that opened at its first-line indent and goes on at the margin. Lines set beside
+                // other text (a large initial) are not inset. A centred stanza's longer line, and a ragged right-set
+                // block's, start further left and stay.
+                startBlock = 1;
+            } else if (previousCentered != lineCentered
+                       && !(kpl_lines_share_edge(&previousSeen, &lineSeen, 0.5f * size)
+                            && fabsf(lineSeen.box.x0 - indentEdge) > 0.5f * size)
+                       && !(!line->rtl && fabsf(previous->box.x0 - indentEdge) <= 0.5f * size
+                            && line->box.x0 < indentEdge - 0.9f * size)) {
+                // Alignment changed. Two lines that start at one edge (the left, or the right in right-to-left
+                // text) are set flush, however inset: a block quote's full first line passes the centred test,
+                // its short last line does not. At the edge where the page's paragraphs start their first line
+                // the two are a short paragraph (a line of dialogue) and the next one. A line there followed by one
+                // at the margin is a paragraph's first line and its second, however balanced the first looks.
+                startBlock = 1;
             } else if (!(previousCentered && lineCentered)) {
                 // First-line indent: this line starts clearly inside the block's body, on the left of
                 // left-to-right text and on the right of right-to-left text (whose short last lines end at the
@@ -3030,7 +3198,9 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
             bodyRight = line->box.x1;
             blockCapLeft = lineCap != NULL ? lineCap->box.x0 : FLT_MAX;
             blockCapBaseline = lineCap != NULL ? lineCap->baseline : FLT_MAX;
+            blockLeftHigh = line->box.x0;
         } else {
+            blockLeftHigh = kpl_maxf(blockLeftHigh, line->box.x0);
             bodyLeft = current->lineCount == 1 ? line->box.x0 : kpl_minf(bodyLeft, line->box.x0);
             bodyRight = current->lineCount == 1 ? line->box.x1 : kpl_maxf(bodyRight, line->box.x1);
         }
@@ -3153,7 +3323,9 @@ static KPLError kpl_join_drop_caps(KPLPage *page) {
         const KPLLine *cap = &page->lines[capIndex];
         int hasLetter = 0;
         size_t glyphs = cap->whitespaceOnly ? 0 : kpl_line_glyphs(page, cap, &hasLetter);
-        if (glyphs < 1 || glyphs > 2 || !hasLetter || cap->rtl) {
+        // A line that already took an initial (a large "N" beside a larger "O") is no initial itself: joining it
+        // too would leave the one it carries behind.
+        if (glyphs < 1 || glyphs > 2 || !hasLetter || cap->rtl || capOf[capIndex] != SIZE_MAX) {
             continue;
         }
         size_t from = capIndex > KPL_DROP_CAP_REACH ? capIndex - KPL_DROP_CAP_REACH : 0;

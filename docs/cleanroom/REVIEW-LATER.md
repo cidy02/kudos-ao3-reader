@@ -191,6 +191,7 @@ space between them are found; and a one-line paragraph followed by an indented o
 44. PDF scene breaks: a heading of two centred lines after a wide band still gets a scene break above it, because only
     one-line blocks are flagged centred (item 43 covers one-line headings). A fix would flag a block centred when
     each of its lines is, and needs a test that a centred two-line epigraph after a real scene gap keeps its break.
+    Round 13 found the same for a heading of two lines set larger: only a one-line block is flagged larger.
 45. PDF drop caps: correcting item 42, round 11 found more drop-cap cases that come out wrong. A cap that is an opening
     quote mark (a large "“" before the large letter), a cap that LibreOffice enlarges as a whole word ("Their"), and
     a text-size quote mark hung left of the cap are each mishandled (the quote or the word's tail lands in the wrong
@@ -202,7 +203,8 @@ space between them are found; and a one-line paragraph followed by an indented o
     font "$"). Control codes are dropped and join the letters; a printable code is recognised only by its shape (a
     thin horizontal stroke on the baseline between two right-to-left letters, kpl_is_kashida_stroke). Another
     producer's stroke drawn as a taller glyph, or a real "$" or "_" drawn between two Arabic letters with no space,
-    would be read the other way. Tested with LibreOffice and DejaVu Sans only.
+    would be read the other way. Tested with LibreOffice and DejaVu Sans only. Round 13 added FreeSans, "#" and "."
+    codes, and up to four strokes in a row.
 48. PDF paragraphs, indent-only documents: a chat log set with a hanging indent (speaker, then a message whose wrapped
     lines start under its first word) and no space between messages splits a two-line wrap after its first line,
     because that looks like a one-line paragraph followed by an indented one; with any space between messages (the
@@ -221,13 +223,63 @@ is measured inside the text column.
     indent, with no space between paragraphs) is joined into one block, because each line starts at the indent and the
     next one is not to its left. An indented block of verse or song lyrics looks the same and must stay one block, so
     a fix needs another signal (a closing quote mark at the line's end, say) and tests for both.
+    Round 13 note: lines at the page's paragraph indent edge now count as paragraph starts, not an inset, so such a
+    run no longer splits the paragraph after it; the one-line paragraphs within the run can still join one another.
 50. PDF paragraphs: an indented block quote (every line set in from both margins) with no space around it joins the
     paragraph above or below it. The round 11 build does the same; a fix would compare both margins of the block with
     the text column, and needs a test with a quote that has a first-line indent of its own.
+    Partly fixed in round 13: a quote inset on the left now ends where the next line starts left of it and runs at
+    least as far right (body text). A short last line of the paragraph below, or a quote set in from the right too
+    followed by a short body line, can still join.
 51. PDF layout, Arabic: with GNU FreeSerif, PDFium's text map gives a few Arabic letters in a LibreOffice PDF as their
     neighbours (two letters swap places in the output). The round 11 build does the same; it probably comes from the
     font's text map, not from Kudos's ordering. Needs a check with another Arabic font before anything changes.
+    Corrected in round 13: the swapped pairs were lam-alef ligatures (one glyph read as two characters with one box),
+    which reversing the right-to-left line turned round. Fixed in round 13 for every font.
 52. PDF paragraphs, line joins: a broken word whose second half is itself the word "or", "to" or "nor" followed by a
     hyphenated word ("col-" then "or black-and-white") keeps its hyphen and a space, read as a suspended hyphen. No
     rule on these lines alone can tell the two apart; a dictionary check of the joined word would.
 
+### Round 13 (2026-12-16)
+Fixed in round 13, each with a test: in books with no space between paragraphs, a page number in the footer no
+longer gets a scene break above it, a blank line beside verse, an inset quote or a plain heading no longer counts
+as a break (only a blank line between two blocks of body text does), and slightly loose spacing (1.15) is measured
+against the page's own line gap; hyphens are dropped again in words such as "mur-" then "mured" and "Bar-" then
+"bara", while compounds such as "mother-" then "in-law" keep theirs; an inset block quote stays whole
+and keeps the scene break below it; a short last line beside a drop cap stays with its paragraph; two stacked
+initials keep both letters; lam-alef ligatures read in the right order; kashida stretches drawn as two strokes, or
+mapped to "#" or ".", join the word; and a stretched word's closing space that PDFium reads in the middle of the
+word (LibreOffice with FreeSans) no longer splits it; body text after a quote inset on the left starts a new
+paragraph, while a centred stanza or a right-set block whose later line is longer stays one block; and in books with
+no space between paragraphs a blank line after a line of dialogue is a break, and a ragged first line that happens to
+sit mid-page no longer splits from its paragraph (40 generated LibreOffice books: 65 paragraphs cut, 72 before).
+
+53. PDF layout, Hebrew and Arabic marks: points and vowel marks (niqqud, tashkeel) that PDFium gives boxes of their
+    own can come out after the wrong letter, or split from it, when the right-to-left line is reversed. Needs test
+    PDFs with pointed Hebrew and vowelled Arabic in several fonts before a fix.
+54. PDF paragraphs, line joins: the compound rule keeps a line-end hyphen when the next line's first word is itself
+    hyphenated and its first part has four letters or more or is a common short word ("in", "the", "to" and so on).
+    When that part has two or three letters and is no such word, the hyphen is lost: "devil-" then "may-care" reads
+    "devilmay-care". Telling that from "moth-" then "er-in-law" needs a dictionary.
+55. PDF paragraphs, line joins: a stammer is a fragment of two or three letters with no vowel ("th-", "wh-"). One with
+    a vowel ("Wha-" then "what") loses its hyphen and joins the word.
+56. PDF paragraphs, indent-only documents: a blank line counts as a scene break only between two blocks of body text
+    (lines nearly as wide as the column, starting at its left edge). A long line of verse set flush left could pass
+    for body text, and a blank line beside it would then still count.
+57. PDF layout, stray spaces: a drawn space whose middle lies outside the two characters read either side of it, while
+    those touch, is dropped. The check that the two touch is defensive: no test or sample needs it.
+58. PDF paragraphs, line gap: a tight boundary is judged against the line gap of the block above, or of the block
+    below when the one above has a single line. No test needs the second choice.
+59. PDF paragraphs: in a block set flush right (an epigraph's attribution, an address), a line shorter than the one
+    above it starts right of it and reads as a first-line indent, so the block splits there. The round 12 build does
+    the same. A fix would notice that the lines share a right edge and not a left one, and needs a test.
+60. PDF layout, one-line paragraphs: a line at the indent opens a new paragraph after a one-liner when it ends no more
+    than 6 em short of the line after it (2.5 em in round 13's first draft). The value came from a sweep of generated
+    LibreOffice books (it splits a few more one-liners correctly); no test needs it, and a long word in ragged text can
+    still leave more.
+61. PDF paragraphs, blank-line breaks: a short block that starts at the page's paragraph indent edge counts as body
+    text, so a stanza or a heading set at exactly that indent, with a blank line beside it, would still count as a
+    break.
+62. PDF layout, drop caps: an initial that is a whole word ("Float", or a quote mark and a word) set three lines tall
+    in a hand-made PDF is joined to the first line, and the second line then starts a new block. LibreOffice's own
+    word drop caps come out whole. The round 12 build does the same; needs a look at how wide an initial may be.

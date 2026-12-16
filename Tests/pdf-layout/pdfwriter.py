@@ -112,7 +112,11 @@ UNI_GROUPS = [
     # A serif face's hyphen (sitting 0.18 em up) and a full stop (about as wide as tall), both on or near the baseline.
     ("\u2010", 330, "20 180 310 240"),
     ("\u2024", 250, "60 0 180 100"),
+    # A ligature: one glyph whose ToUnicode entry is two characters, as fonts map lam with alef (see LIGATURES).
+    ("\ue000\ue001", 500, "40 0 460 700"),
 ]
+# Stand-ins for ligature glyphs (lam-alef, and a Latin "fi"), and the text their one code maps to, in reading order.
+LIGATURES = {"\ue000": "\u0644\u0627", "\ue001": "fi"}
 UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
 
 
@@ -125,7 +129,8 @@ def _unicode_type3_font(add):
         body = f"{width} 0 {box}\nd1\n".encode("latin-1")
         procs[name] = add(f"<< /Length {len(body)} >>\nstream\n".encode("latin-1") + body + b"\nendstream")
     differences = " ".join(f"{code} /{name}" for code, name in zip(codes, names))
-    entries = "\n".join(f"<{code:02X}> <{ch.encode('utf-16-be').hex().upper()}>" for code, (ch, _, _) in zip(codes, metrics))
+    entries = "\n".join(f"<{code:02X}> <{LIGATURES.get(ch, ch).encode('utf-16-be').hex().upper()}>"
+                        for code, (ch, _, _) in zip(codes, metrics))
     cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
             "/CMapName /KudosUni def /CMapType 2 def\n1 begincodespacerange <00> <FF> endcodespacerange\n"
             f"{len(codes)} beginbfchar\n{entries}\nendbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end\n")

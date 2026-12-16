@@ -4,21 +4,7 @@
    "error": 0,
    "blocks": [
     {
-     "text": "سلام من البحر\nسلام من البحر\nسلا=م من الب_حر\nسلا-م من البحر~",
-     "italic": [],
-     "bold": [],
-     "centered": false,
-     "larger": false
-    },
-    {
-     "text": "abc~def",
-     "italic": [],
-     "bold": [],
-     "centered": true,
-     "larger": false
-    },
-    {
-     "text": "בית‐ספר א.ב.גולן",
+     "text": "سلام من البحر\nسلام من البحر\nسلا=م من الب_حر\nسلا-م من البحر~\nabc~def\nسلام من البحر\nבית‐ספר א.ב.גולן",
      "italic": [],
      "bold": [],
      "centered": false,
