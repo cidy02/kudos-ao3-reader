@@ -26,7 +26,14 @@ data class BackupSettings(
     /** Null when absent or malformed: a restore then leaves the local layout (iOS 557b0d18). */
     val libraryPageArrangement: LibraryPageArrangement? = null,
     /** Null when absent in older archives: a restore then leaves the local preference untouched. */
-    val useEmbeddedCoverArt: Boolean? = null
+    val useEmbeddedCoverArt: Boolean? = null,
+    /**
+     * iOS `modifiedAt` (T-541): this device's real edit time for each synced setting, filled by
+     * a capture. Not read back from an archive here: a restore reads the manifest's own copy.
+     */
+    val modifiedAt: Map<String, java.time.Instant> = emptyMap(),
+    /** iOS `extras` (T-541): the stored values of the extra keys this build holds, as iOS writes them. */
+    val extras: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap()
 ) {
     fun toSettings(): KudosSettings {
         return KudosSettings(

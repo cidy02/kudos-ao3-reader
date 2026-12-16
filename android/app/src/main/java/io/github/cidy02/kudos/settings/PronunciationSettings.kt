@@ -46,7 +46,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.cidy02.kudos.reader.speech.KokoroInlinePronunciation
 import io.github.cidy02.kudos.reader.speech.KokoroPronunciationStore
-import io.github.cidy02.kudos.reader.speech.PronunciationCorrections
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.SubjectFormRow
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
@@ -142,7 +141,7 @@ internal fun PronunciationSettingsContent(store: KokoroPronunciationStore, onDis
                                     else "No corrections found. The format is [word](/phonemes/)."
                             } else scope.launch {
                                 try {
-                                    withContext(Dispatchers.IO) { store.apply(PronunciationCorrections(global = parsed.toMap())) }
+                                    withContext(Dispatchers.IO) { store.updateGlobal(parsed.toMap()) }
                                     reload()
                                     pastedResult = if (parsed.size == 1) "Added 1 correction." else "Added ${parsed.size} corrections."
                                 } catch (error: CancellationException) { throw error

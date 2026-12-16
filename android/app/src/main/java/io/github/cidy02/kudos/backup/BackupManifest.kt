@@ -347,7 +347,18 @@ data class BackupSettingsPayload(
     /** iOS `libraryPageArrangement`: kept as raw JSON so an unknown shelf id survives a round trip. */
     val libraryPageArrangement: JsonElement? = null,
     /** iOS `useEmbeddedCoverArt`: absent in older archives so restore leaves local preference untouched. */
-    val useEmbeddedCoverArt: Boolean? = null
+    val useEmbeddedCoverArt: Boolean? = null,
+    /**
+     * iOS `modifiedAt` (T-541): when each setting last changed on the writing device, by key
+     * (or `["key","entry"]` for one entry of a map setting). Raw JSON: read entry by entry
+     * (`SyncedSettings.decodeStamps`), so one unreadable stamp drops only itself.
+     */
+    val modifiedAt: JsonElement? = null,
+    /**
+     * iOS `extras` (T-541): every other setting, by its `UserDefaults` key. Raw JSON, read entry
+     * by entry; an explicit `null` is kept apart from an absent key because iOS then resets nothing.
+     */
+    @Serializable(with = PresentNullJsonSerializer::class) val extras: JsonElement? = null
 )
 
 /**

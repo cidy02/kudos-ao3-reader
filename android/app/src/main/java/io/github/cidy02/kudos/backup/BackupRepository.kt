@@ -1,7 +1,6 @@
 package io.github.cidy02.kudos.backup
 
 import androidx.room.withTransaction
-import io.github.cidy02.kudos.core.model.BackupSettings
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.data.local.KudosDatabase
@@ -175,7 +174,10 @@ class BackupRepository(
             val current = captureLibrarySnapshot(pack.fontFilesByFileName.keys, pack.fontFilesByFileName)
             val merge = mergePackage(current, pack, mode)
             withOverlaysAside(mode) {
-                applyMergeResultLocked(merge, pack.originalFilesByName, fromSync = replacePassthroughStore)
+                applyMergeResultLocked(
+                    merge, pack.originalFilesByName, fromSync = replacePassthroughStore,
+                    settingsFromSync = replacePassthroughStore
+                )
             }.let { summary ->
                 val withReadFailures = summary.copy(
                     failedOriginalIds = summary.failedOriginalIds + pack.unreadableOriginalIds
@@ -191,7 +193,9 @@ class BackupRepository(
         pack: KudosBackupPackage,
         mode: BackupImportMode = BackupImportMode.RECONCILE,
         normalizeQueuePreservation: Boolean = true,
-        admit: suspend () -> Boolean = { true }
+        admit: suspend () -> Boolean = { true },
+        /** True for the Library Sync Folder: settings and corrections then go by recency (T-541). */
+        fromSync: Boolean = false
     ): BackupRestoreSummary = persistenceGate.withLock {
         if (!admit()) throw ImportDeclined()
         withContext(Dispatchers.IO) {
@@ -199,7 +203,9 @@ class BackupRepository(
             prepareForImport(mode)
             val current = captureLibrarySnapshot(pack.fontFilesByFileName.keys, pack.fontFilesByFileName)
             val merge = mergePackage(current, pack, mode, normalizeQueuePreservation)
-            withOverlaysAside(mode) { applyMergeResultLocked(merge, pack.originalFilesByName) }.let { summary ->
+            withOverlaysAside(mode) {
+                applyMergeResultLocked(merge, pack.originalFilesByName, settingsFromSync = fromSync)
+            }.let { summary ->
                 recordAfterCommit(summary) { recordImportedManifest(pack.rawManifestJson, mode) }
             }
         }
@@ -290,8 +296,12 @@ class BackupRepository(
         }
     }
 
-    internal fun applyPronunciations(corrections: io.github.cidy02.kudos.reader.speech.PronunciationCorrections) {
-        pronunciationStore.apply(corrections)
+    internal fun applyPronunciations(
+        corrections: io.github.cidy02.kudos.reader.speech.PronunciationCorrections,
+        fromSync: Boolean = false,
+        archiveDate: Instant? = null
+    ) {
+        pronunciationStore.apply(corrections, fromSync = fromSync, archiveDate = archiveDate, now = clock())
     }
 
     internal suspend fun recoverInterruptedReplace() = persistenceGate.withLock {
@@ -492,7 +502,8 @@ class BackupRepository(
     ): BackupLibrarySnapshot = withContext(Dispatchers.IO) {
         val stored = captureStoredRows()
         val works = stored.works
-        val settings = BackupSettings.fromSettings(settingsRepository.snapshot())
+        // iOS `KudosBackupSettings.capture`: the values, this device's edit stamps and its extras.
+        val settings = settingsRepository.captureBackupSettings()
         // iOS `KudosBackupService.mayReplaceEPUB` protects preserved local files;
         // a stale false flag must not hide real bytes from that protection.
         val epubWorkIds = works
@@ -568,11 +579,14 @@ class BackupRepository(
     private suspend fun applyMergeResultLocked(
         merge: BackupMergeResult,
         originalFiles: Map<String, ByteArray>,
-        fromSync: Boolean = false
+        fromSync: Boolean = false,
+        settingsFromSync: Boolean = false
     ): BackupRestoreSummary {
         if (merge.mode != BackupImportMode.REPLACE_LIBRARY) {
-            val summary = applyMergeResultWithFiles(merge, originalFiles, fromSync = fromSync)
-            return restorePronunciations(summary, merge)
+            val summary = applyMergeResultWithFiles(
+                merge, originalFiles, fromSync = fromSync, settingsFromSync = settingsFromSync
+            )
+            return restorePronunciations(summary, merge, settingsFromSync)
         }
         val fileUndo = BackupFileUndo()
         val summary = try {
@@ -596,12 +610,22 @@ class BackupRepository(
         }
         fileUndo.discard()
         // iOS merges corrections even for Replace; never sweep local-only words.
-        return restorePronunciations(summary, merge)
+        return restorePronunciations(summary, merge, settingsFromSync)
     }
 
-    private fun restorePronunciations(summary: BackupRestoreSummary, merge: BackupMergeResult): BackupRestoreSummary =
+    private fun restorePronunciations(
+        summary: BackupRestoreSummary,
+        merge: BackupMergeResult,
+        fromSync: Boolean
+    ): BackupRestoreSummary =
         try {
-            pronunciationStore.apply(merge.sourceManifest.pronunciations)
+            // iOS `KudosBackupPronunciations.apply`: a sync takes each correction by its stamp.
+            pronunciationStore.apply(
+                merge.sourceManifest.pronunciations,
+                fromSync = fromSync,
+                archiveDate = SyncedSettingsPayload.archiveDate(merge.sourceManifest),
+                now = clock()
+            )
             summary.copy(pronunciationsUnreadable = merge.capturedSnapshot.pronunciationsUnreadable)
         } catch (_: Exception) {
             // The library has committed. Do not report a failed/rolled-back Replace.
@@ -613,7 +637,8 @@ class BackupRepository(
         merge: BackupMergeResult,
         originalFiles: Map<String, ByteArray>,
         fileUndo: BackupFileUndo? = null,
-        fromSync: Boolean = false
+        fromSync: Boolean = false,
+        settingsFromSync: Boolean = false
     ): BackupRestoreSummary {
         val (applied, beforeApply, writtenWorks) = database.withTransaction {
             val stored = captureStoredRows()
@@ -720,7 +745,15 @@ class BackupRepository(
         deferredFiles += originals.deferred.map { "work:$it" }
 
         if (applied.mode != BackupImportMode.REPLACE_LIBRARY) {
-            settingsRepository.replaceAll(snapshot.settings.toSettings())
+            // iOS `KudosBackupSettings.apply(to:fromSync:archiveDate:)` (T-541): a sync takes a
+            // setting only when it is newer than this device's; an explicit restore takes the
+            // file's values. Privacy gates are only ever tightened either way.
+            val source = merge.sourceManifest
+            settingsRepository.applyBackupSettings(
+                SyncedSettingsPayload.incoming(source.settings, snapshot.settings, clock()),
+                fromSync = settingsFromSync,
+                archiveDate = SyncedSettingsPayload.archiveDate(source)
+            )
         }
         return applied.summary.copy(
             failedOriginalIds = originals.failed,

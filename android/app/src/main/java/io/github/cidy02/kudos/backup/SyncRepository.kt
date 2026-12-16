@@ -319,7 +319,11 @@ class SyncRepository(
                     // An older Android wrote these as unknown keys. Its digest can match
                     // without ever having restored them into the newly added local store.
                     if (!ownPronunciations) {
-                        backupRepository.applyPronunciations(manifest.pronunciations)
+                        backupRepository.applyPronunciations(
+                            manifest.pronunciations,
+                            fromSync = true,
+                            archiveDate = SyncedSettingsPayload.archiveDate(manifest)
+                        )
                     }
                     folderViewIsCurrent = true
                     // Files can land in the folder after the manifest that lists their work.
@@ -826,7 +830,8 @@ class SyncRepository(
             val summary = backupRepository.importPackage(
                 KudosBackupPackage(manifest, epubFiles, fontFiles),
                 normalizeQueuePreservation = next >= manifest.works.size,
-                admit = this::folderImportStillAllowed
+                admit = this::folderImportStillAllowed,
+                fromSync = true
             )
             if (!countedThisManifest) {
                 manifestSummary = summary

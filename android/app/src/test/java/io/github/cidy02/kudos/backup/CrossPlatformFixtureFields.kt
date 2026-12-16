@@ -129,7 +129,9 @@ internal object CrossPlatformFixtureFields {
         assertEquals(FONT_FILE, font.fileName)
         assertEquals(fontDate, font.dateAdded)
         assertArrayEquals(fontBytes, fonts.readFont(FONT_FILE))
-        assertEquals(pronunciations, KokoroPronunciationStore(root).load())
+        // DATA-5: a folder sync also dates each correction it brings (iOS `inferred`), which is
+        // this device's own bookkeeping and never travels; the corrections themselves must match.
+        assertEquals(pronunciations, KokoroPronunciationStore(root).load().copy(stamps = null, inferred = null))
         val collection = checkNotNull(database.collectionDao().getById(COLLECTION_ID)) {
             "Brief 3ge: incoming soft-deleted collection was dropped by restore"
         }

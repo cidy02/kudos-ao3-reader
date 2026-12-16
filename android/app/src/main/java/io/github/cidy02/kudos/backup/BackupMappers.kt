@@ -527,7 +527,12 @@ fun CoreBackupSettings.toBackupSettingsPayload(): BackupSettingsPayload {
         autoPreserveSmallSeriesOnSaveForLater = autoPreserveSmallSeriesOnSaveForLater,
         autoPreserveSeriesWorkThreshold = autoPreserveSeriesWorkThreshold,
         libraryPageArrangement = libraryPageArrangement?.toJson(),
-        useEmbeddedCoverArt = useEmbeddedCoverArt
+        useEmbeddedCoverArt = useEmbeddedCoverArt,
+        // iOS `capture`: nil when empty, so a device with no edits writes neither key.
+        modifiedAt = modifiedAt.takeIf { it.isNotEmpty() }?.let { stamps ->
+            JsonObject(stamps.mapValues { JsonPrimitive(BackupValidator.formatInstant(it.value)) })
+        },
+        extras = extras.takeIf { it.isNotEmpty() }?.let(::JsonObject)
     )
 }
 

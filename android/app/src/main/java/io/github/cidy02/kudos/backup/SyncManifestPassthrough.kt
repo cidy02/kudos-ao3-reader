@@ -42,8 +42,6 @@ private val knownPronunciationKeys: Set<String> by lazy {
     PronunciationCorrections.serializer().descriptor.elementNameSet()
 }
 
-private val settingsMapKeys = setOf("modifiedAt", "extras")
-
 @OptIn(ExperimentalSerializationApi::class)
 private val recordListDescriptors: Map<String, SerialDescriptor> by lazy {
     mapOf(
@@ -171,35 +169,11 @@ private class RecordMatcher(
     }
 }
 
-private fun mergeJsonObjectWithMaps(
-    outgoing: JsonObject,
-    replaced: JsonObject,
-    knownKeys: Set<String>,
-    mapKeys: Set<String>
-): JsonObject {
-    val merged = linkedMapOf<String, JsonElement>()
-    merged.putAll(outgoing)
-    mapKeys.forEach { mapKey ->
-        val oldVal = replaced[mapKey]
-        val newVal = outgoing[mapKey]
-        if (newVal is JsonObject && oldVal is JsonObject) {
-            merged[mapKey] = JsonObject(oldVal + newVal)
-        } else if (newVal == null && oldVal != null) {
-            merged[mapKey] = oldVal
-        }
-    }
-    replaced.forEach { (key, value) ->
-        if (key !in knownKeys && key !in mapKeys && key !in merged) {
-            merged[key] = value
-        }
-    }
-    return JsonObject(merged)
-}
-
 /**
  * Carries unmodeled fields from [replaced] into [outgoing] across all manifest levels:
- * top-level unknown keys/arrays, `settings` (including `modifiedAt` and `extras` map entries),
- * `pronunciations` (including `stamps`), and every record list Android writes.
+ * top-level unknown keys/arrays, `settings` (with the `modifiedAt` and `extras` entries of the
+ * settings this build does not hold, [SyncedSettingsOverlay]), `pronunciations` (with the
+ * `stamps` this device did not write), and every record list Android writes.
  * Records absent from [outgoing] (deleted) are never resurrected, with one exception: a
  * deletion marker of a kind this build does not apply, which it never removes (DATA-1).
  */
@@ -212,22 +186,14 @@ internal fun carryUnknownRecordKeys(outgoing: JsonObject, replaced: JsonObject?)
     val oldSettings = replaced["settings"] as? JsonObject
     val newSettings = outgoing["settings"] as? JsonObject
     if (oldSettings != null && newSettings != null) {
-        result["settings"] = mergeJsonObjectWithMaps(
-            outgoing = newSettings,
-            replaced = oldSettings,
-            knownKeys = knownSettingsKeys,
-            mapKeys = settingsMapKeys
-        )
+        result["settings"] = SyncedSettingsOverlay.settings(newSettings, oldSettings, knownSettingsKeys)
     }
 
     val oldPronunciations = replaced["pronunciations"] as? JsonObject
     val newPronunciations = outgoing["pronunciations"] as? JsonObject
     if (oldPronunciations != null && newPronunciations != null) {
-        result["pronunciations"] = mergeJsonObjectWithMaps(
-            outgoing = newPronunciations,
-            replaced = oldPronunciations,
-            knownKeys = knownPronunciationKeys,
-            mapKeys = setOf("stamps")
+        result["pronunciations"] = SyncedSettingsOverlay.pronunciations(
+            newPronunciations, oldPronunciations, knownPronunciationKeys
         )
     }
 
