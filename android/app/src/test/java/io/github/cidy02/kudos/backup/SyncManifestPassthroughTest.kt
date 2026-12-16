@@ -739,10 +739,13 @@ class SyncManifestPassthroughTest {
             fixture.getValue("pronunciations").jsonObject["stamps"],
             written.getValue("pronunciations").jsonObject["stamps"]
         )
-        assertEquals(
-            fixture.getValue("settings").jsonObject["modifiedAt"],
-            written.getValue("settings").jsonObject["modifiedAt"]
-        )
+        // DATA-5: a library replace leaves this device's settings alone, as iOS (`apply` runs only
+        // when mode != .replaceLibrary). readerMode is a named field this device always writes with
+        // its own value, so the archive's stamp for "paged" does not travel on with it; the
+        // settings this device never held pass on with their stamps.
+        val fixtureStamps = fixture.getValue("settings").jsonObject.getValue("modifiedAt").jsonObject
+        val writtenStamps = written.getValue("settings").jsonObject.getValue("modifiedAt").jsonObject
+        assertEquals(JsonObject(fixtureStamps - "readerMode"), writtenStamps)
         assertEquals(
             fixture.getValue("settings").jsonObject["extras"],
             written.getValue("settings").jsonObject["extras"]

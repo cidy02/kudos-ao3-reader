@@ -131,3 +131,19 @@ DAO or migration changed.
 - Device-only: change Keep screen awake on Android, then text size on an iPhone, sync both; each
   should keep both edits. Covered in unit tests on two Android repositories only.
 - An iOS run reading Android's `modifiedAt`/`extras`/`pronunciations.stamps` (no iOS build here).
+
+## CI
+
+- 09310736 (run 49645710345): three real failures, all tests that pinned pre-DATA-5 behaviour.
+  `ManifestRound5Test` (the streamed root shapes now also leave out the raw `modifiedAt`, `extras`
+  and `stamps` payloads), `SyncRepositoryTest` (an explicit zip restore now takes the archive's
+  custom font once its file lands, as iOS `incomingWins` is true outside sync; renamed
+  `zipRestoreInstallsValidFontAndTakesItsSelector`), and `SyncManifestPassthroughTest` below.
+- 778c7f6f (run 49694185580): those two fixed. `backupExportAfterImportedBackupPreservesUnmodeledFields…`
+  now printed its message: after a library replace the export had every folder stamp but
+  `readerMode`. That is right: a replace leaves settings alone (iOS applies settings only when
+  mode != .replaceLibrary), and readerMode is a named field this device writes with its own value,
+  so the archive's stamp for "paged" must not travel with it. The test now expects exactly that.
+  Other failures were known timing flakes (ActionParityFormsTest, LibraryHistoryScreenTest,
+  LargeTextScreensTest, ReadingLogServiceTest, fixed on its own branch) and the release packaging
+  out-of-memory, fixed on DATA-2 (Gradle heap 6 GB).
