@@ -39,13 +39,13 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   tall, 0.05 to 4 em wide and at least twice as wide as tall, on a baseline within 0.3 em of the letter before it. A
   long stretch may be drawn as up to four such strokes in a row, which count as between the same two letters. No real
   character of that shape stands there: a hyphen or dash stands higher, a serif face's about 0.2 em up, so a Hebrew
-  word's "-" is kept; an underscore stands lower, and a full stop is about as tall as it is wide. An ellipsis is
-  never taken for one: U+2024 to U+2026 are kept, and so is a run of characters at one origin with the same code
-  (PDFium gives an ellipsis glyph as three full stops there). The letter read
-  before the stroke takes in its width, so the word is not split where the stretch stood. LibreOffice writes a
-  stretched word in pieces, and PDFium can read the word's closing space between them; a drawn space whose middle lies
-  outside the two characters read either side of it, while those two touch, is dropped for that reason (the word's
-  real end still shows as a gap).
+  word's "-" is kept; an underscore stands lower, and a full stop is about as tall as it is wide. An ellipsis is never
+  taken for one: U+2024 to U+2026 are kept, and so is a run of full stops at one origin (PDFium gives an ellipsis glyph
+  as three full stops there). A stroke glyph that PDFium reads as two other characters at one origin ("~~") is still a
+  stroke. The letter read before the stroke takes in its width, so the word is not split where the stretch stood.
+  LibreOffice writes a stretched word in pieces, and PDFium can read the word's closing space between them; a drawn
+  space whose middle lies outside the two characters read either side of it, while those two touch, is dropped for that
+  reason (the word's real end still shows as a gap).
 - **Fallback-font glyphs.** Word processors draw a glyph the main font lacks (an emoji, a dingbat) after the rest of
   its line, back in a gap left for it. A character on the open line's baseline whose box falls inside the line and
   fits a gap there without covering a neighbouring glyph is put into the line at its place, as long as that place
@@ -122,18 +122,19 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   baseline, starting within 2.5 of its sizes right of the initial, with nothing on its baseline to its left over the
   initial (so it starts a line there). A large chapter number before its title, a word after a small superscript, or a
   large word inside a paragraph has none, and stays in its line. That look reads the whole page, so it is made at most
-  64 times a page; a line's leading spaces are skipped once, not for each glyph, so a line of spaces stays fast. A word
-  space follows it when whitespace stood between them before lines were trimmed (a space glyph or PDFium's space hint,
-  as after a one-letter word such as "I" or "A"), or when the gap from the initial's advance is wider than half an em;
-  otherwise it joins with no space. That line keeps its own box, baseline and sizes, so the paragraph is not split at
-  its indent and is not flagged larger or as a heading. A line that holds a joined initial always starts a paragraph.
-  Lines beside the initial are measured from their own left edge, and lines below it from the initial's, for the
-  first-line indent; a line beside it counts the initial's left edge as its own for the centred test, so a short last
-  line beside it does not read as centred, and a line counts as beside the block that holds the initial when it ends
-  right of the initial's left edge, so that short line also stays in the paragraph. An initial already joined to a line
-  is not joined again, so two stacked initials (a large "O" above a large "N") each keep their letter. Left-to-right
-  text only. A word processor that does not enlarge the initial (LibreOffice leaves it at text size when the paragraph
-  is shorter than the initial's lines) still draws the gap set after it, which reads as a word space ("T he").
+  64 times a page; a line's leading spaces are skipped once, not for each glyph, so a line of spaces stays fast, and the
+  initial is the first glyph after them, so spaces drawn before it do not hide it. A word space follows it when
+  whitespace stood between them before lines were trimmed (a space glyph or PDFium's space hint, as after a one-letter
+  word such as "I" or "A"), or when the gap from the initial's advance is wider than half an em; otherwise it joins with
+  no space. That line keeps its own box, baseline and sizes, so the paragraph is not split at its indent and is not
+  flagged larger or as a heading. A line that holds a joined initial always starts a paragraph. Lines beside the initial
+  are measured from their own left edge, and lines below it from the initial's, for the first-line indent; a line beside
+  it counts the initial's left edge as its own for the centred test, so a short last line beside it does not read as
+  centred, and a line counts as beside the block that holds the initial when it ends right of the initial's left edge,
+  so that short line also stays in the paragraph. An initial already joined to a line is not joined again, so two
+  stacked initials (a large "O" above a large "N") each keep their letter. Left-to-right text only. A word processor
+  that does not enlarge the initial (LibreOffice leaves it at text size when the paragraph is shorter than the initial's
+  lines) still draws the gap set after it, which reads as a word space ("T he").
 - **Right-to-left text** (Hebrew, Arabic, Syriac, Thaana, NKo, Samaritan, Mandaic, their presentation forms and the
   right-to-left blocks of the supplementary planes) arrives in logical order with x decreasing. A line may run leftward
   once it holds such a letter, or when the next letter of a strong direction ahead (up to PDFium's next line break) is
@@ -147,11 +148,15 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   as left to right. A line is marked right-to-left when it has more right-to-left than left-to-right letters, and a
   right-to-left paragraph's first-line indent is looked for at the right edge. One glyph that stands for several
   characters (an Arabic lam-alef) gives each of them the same box and baseline, and PDFium hands them back in reverse; a
-  run of such characters that holds a right-to-left letter is turned back to reading order ("لا", not "ال"). PDFium
-  gives the glyph a font draws for a bracket or guillemet in a right-to-left line, which is the mirror image: in a
-  right-to-left line, one whose next non-space character lies to its left (or, at the line's end, whose previous one
-  lies to its right) is swapped for its pair, so "(הים)" reads as written; a bracket in a left-to-right run inside such
-  a line keeps its own ("(1990)"). Points and vowel marks with boxes of their own are not handled (see REVIEW-LATER).
+  run of such characters that holds a right-to-left letter is turned back to reading order ("لا", not "ال"). Brackets
+  and guillemets in a right-to-left line come back either as meant (most writers map the drawn glyph back) or as the
+  glyph drawn, which a right-to-left run mirrors (LibreOffice: "(" opening a word reads as ")"). A line shows which when
+  its brackets pair up only as given or only once each is swapped for its pair, and the page goes by its right-to-left
+  lines' votes. On a page that votes for drawn glyphs, a line whose brackets pair up only once swapped is swapped whole,
+  so "(הים)" reads as written; with no vote, or a tie, every bracket keeps its code. A line that mixes runs (a bracket
+  beside a Latin word or a number can be drawn in a left-to-right run) or has a lone bracket ("1)", "3 < 5") keeps its
+  codes, so such a line can still read mirrored (see REVIEW-LATER). Points and vowel marks with boxes of their own are
+  not handled (see REVIEW-LATER).
 - **Chinese and Japanese** (Han, kana, Bopomofo, CJK punctuation, fullwidth and halfwidth forms) never get a space
   between two such characters, inside a line or where wrapped lines join. Hangul is deliberately not in that set:
   Korean spaces its words, and its gaps are measured like any other script's.
@@ -160,57 +165,70 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   letter spacing, even where PDFium hints a space between every letter. A line is letter-spaced when the median gap
   between its letters is clearly above zero (six or more gaps), or, for a short heading ("THE END", "Act II"), when
   two to five gaps are all clearly positive and equal, as tracking makes them.
-- **Joining wrapped lines.** Lines of one paragraph join with a space, except: a line ending in a letter and a
-  hyphen, followed by a line starting with a lowercase letter, loses the hyphen and joins with nothing (so a
-  compound broken at its own hyphen, "well-" then "known", also becomes one word; see REVIEW-LATER), unless the
-  next line starts with the word "and", "or", "nor" or "to" followed by a hyphenated word (a suspended hyphen,
-  "pre-" then "and post-storm", which keeps the hyphen and a space; "col-" then "or", "pho-" then "to" lose it),
-  or the next line's first word is itself hyphenated and its first part has four letters or more or is a common short
-  word ("a", "and", "at", "by", "do", "for", "go", "in", "it", "me", "of", "on", "or", "the", "to", "up"): a compound
-  broken at its own hyphen ("face-" then "to-face", "mother-" then "in-law", "forget-" then "me-not"), which keeps
-  the hyphen and joins with nothing; "moth-" then "er-in-law" and "dou-" then "ble-edged" lose it. Or the hyphen
-  follows a fragment at a word's start that the next line's word starts with, of one letter or of two or three
-  letters with no vowel (a, e, i, o, u, y): a stammer, "I d-" then "don't", "th-" then "that", which keeps the hyphen
-  and joins with nothing; "mur-" then "mured", "Bar-" then "bara" and "co-" then "coon" lose it. A hyphen after a
-  letter, followed by a line starting with a capital or a figure, keeps the hyphen and joins with nothing
-  ("non-" then "English", "COVID-" then "19", "W-" then "What"), and "teen" and "teenth" never count as a compound's
-  own word ("nine-" then "teenth-century" reads "nineteenth-century"); a line ending
-  in an em or en dash after a letter, or a line starting with an em dash that runs straight into the next word after
-  a line ending in a letter, joins with nothing; Chinese and Japanese join with nothing. A short line whose next
-  line's first word would have fitted on it keeps its line break (verse, letters).
+- **Joining wrapped lines.** Lines of one paragraph join with a space, except: a line ending in a letter and a hyphen,
+  followed by a line starting with a lowercase letter, loses the hyphen and joins with nothing (so a compound broken at
+  its own hyphen, "well-" then "known", also becomes one word; see REVIEW-LATER), unless the next line starts with the
+  word "and", "or", "nor" or "to" followed by a hyphenated word (a suspended hyphen, "pre-" then "and post-storm", which
+  keeps the hyphen and a space; "col-" then "or", "pho-" then "to" lose it), or the next line's first word is itself
+  hyphenated and its first part has four letters or more or is a common short word ("a", "and", "at", "by", "do", "for",
+  "go", "in", "it", "me", "of", "on", "or", "the", "to", "up"): a compound broken at its own hyphen ("face-" then
+  "to-face", "mother-" then "in-law", "forget-" then "me-not"), which keeps the hyphen and joins with nothing; "moth-"
+  then "er-in-law" and "dou-" then "ble-edged" lose it. Or the hyphen follows a fragment at a word's start that the next
+  line's word starts with, of one letter or of two or three letters with no vowel (a, e, i, o, u, y): a stammer, "I d-"
+  then "don't", "th-" then "that", which keeps the hyphen and joins with nothing; "mur-" then "mured", "Bar-" then
+  "bara" and "co-" then "coon" lose it. A hyphen after a letter, followed by a line starting with a capital or a figure,
+  keeps the hyphen and joins with nothing ("non-" then "English", "COVID-" then "19", "W-" then "What", "Mac-" then
+  "Donald"), unless the line ends in a word in capitals (two capitals or more before the hyphen) and the next starts
+  with two capitals: a word set in capitals and broken, which loses the hyphen ("UNBELIEV-" then "ABLE"; "LIGHT-" then
+  "HOUSE" and "ANGLO-" then "SAXON" lose it too, see REVIEW-LATER), and "teen" and "teenth" never count as a compound's
+  own word ("nine-" then "teenth-century" reads "nineteenth-century"); a line ending in an em or en dash after a letter,
+  or a line starting with an em dash that runs straight into the next word after a line ending in a letter, joins with
+  nothing; Chinese and Japanese join with nothing. A short line whose next line's first word would have fitted on it
+  keeps its line break (verse, letters).
 - **Scene breaks.** A drawn rule across the text, a centred line of spaces at a page edge, or an empty band clearly
   taller than the document's usual paragraph gap (at least 2.2 times its median and two line heights) becomes a scene
   break. In a document whose paragraphs mostly follow one another with no space between (three or more such boundaries,
   and more of them than all other gaps), the usual gap counts as none. A boundary counts as one with no space when its
-  gap is at most the line gap inside the block above (or below, when the block above has one line) plus a point, so
-  loose spacing such as 1.15 is no obstacle. In such a document a band of 0.9 of a line height, one blank line, is a
-  break only between two blocks of body text (lines at the text column's left edge, one of them at least 0.85 of the
-  page's measure wide, or a short paragraph that starts where the page's paragraphs start their first line, between half
-  an em and six ems in, and goes on, if at all, at the left edge or there: a line of dialogue, but not two or more lines
-  all at that indent that end within the indent of the right edge, a quote set in by the indent on both sides); beside
-  verse, an inset poem or quote, a short heading or a page number it takes two line heights, as elsewhere. A page number
-  within 15% of the page's height from its foot, with no text below it and a line's height of space above it, is page
-  chrome like one in the bottom band, and gets no scene break above it. A band next to a heading (a one-line block set
-  larger than the body, a centred line, or a single bold line of at most 80 characters), above it or below it, is the
-  heading's own space and does not (a centred line of spaces at a page edge still does); so a centred text dinkus ("~",
-  "* * *") with space around it is the break itself and gets no second marker. A one-line block counts as centred when
-  both margins are over a tenth of the page and differ by at most 8% of the page width if the line is shorter than 0.6
-  of the measure; a longer line is measured inside the text column (the left and right edges of the page's lines at
-  least 0.85 of the measure wide), where its two margins may differ by at most 2% of the page width, so a book with a
-  wide gutter is no obstacle; unless it starts within a point of where one of the page's indented paragraphs starts its
-  first line (a one-line paragraph after a first-line indent stands roughly mid-page too, and must not read as centred).
-  Only one-line blocks are flagged centred, so a heading of two centred lines still gets a scene break above it after a
-  wide band (see REVIEW-LATER).
-- **One-line paragraphs between indented ones.** A first-line indent is measured from the block's lines below its
-  first, so a block that so far holds one indented line cannot show the next paragraph's indent. When the next line
-  starts at that same indent, the line after it starts at least 0.9 em to its left (and no more than 0.35 of the page)
-  no farther down than the line spacing, the one line ends at least two em short of them, and the next line ends no
-  more than 6 em short of the line after it (a shorter one is the last line of an inset block), the next line opens a
-  new paragraph (left-to-right text, and never beside a drop cap, whose lines start right of the initial). A chat log
-  set with a hanging indent and no space between messages looks the same and is split there (see REVIEW-LATER). A line
-  at the text's left edge wholly left of a one-line block that opens at the paragraph indent edge is that paragraph's
-  second line, not text set beside it, when the first line ends within the second line's own width of the right edge
-  (a last word that did not fit, "fog?").
+  gap is at most the line gap inside the block above (or below, when the block above has one line; between two one-line
+  blocks, the median line gap of the page's blocks of two lines or more) plus a point, so loose spacing such as 1.15 is
+  no obstacle. In such a document a band of 0.9 of a line height, one blank line, is a break only between two blocks of
+  body text (lines at the text column's left edge, one of them at least 0.85 of the page's measure wide, or a short
+  paragraph that starts where the page's paragraphs start their first line, between half an em and six ems in, and goes
+  on, if at all, at the left edge or there: a line of dialogue or a run of them, but not two or more lines all at that
+  indent that end within the indent of the right edge and each but the last past three quarters of that inset measure, a
+  quote set in by the indent on both sides, unless they are lines of dialogue as below); beside verse, an inset poem or
+  quote, a short heading or a page number it takes two line heights, as elsewhere. A page number within 15% of the
+  page's height from its foot, with no text below it and a line's height of space above it, is page chrome like one in
+  the bottom band, and gets no scene break above it. A band next to a heading (a one-line block set larger than the
+  body, a centred line, or a single bold line of at most 80 characters), above it or below it, is the heading's own
+  space and does not (a centred line of spaces at a page edge still does); so a centred text dinkus ("~", "* * *") with
+  space around it is the break itself and gets no second marker. A one-line block counts as centred when both margins
+  are over a tenth of the page and differ by at most 8% of the page width if the line is shorter than 0.6 of the
+  measure; a longer line is measured inside the text column (the left and right edges of the page's lines at least 0.85
+  of the measure wide), where its two margins may differ by at most 2% of the page width, so a book with a wide gutter
+  is no obstacle; unless it starts within a point of where one of the page's indented paragraphs starts its first line
+  (a one-line paragraph after a first-line indent stands roughly mid-page too, and must not read as centred). Only
+  one-line blocks are flagged centred, so a heading of two centred lines still gets a scene break above it after a wide
+  band (see REVIEW-LATER).
+- **One-line paragraphs between indented ones.** A first-line indent is measured from the block's lines below its first,
+  so a block that so far holds one indented line cannot show the next paragraph's indent. When the next line starts at
+  that same indent, the line after it starts at least 0.9 em to its left (and no more than 0.35 of the page) no farther
+  down than the line spacing, the one line ends at least two em short of them, and the next line ends no more than 6 em
+  short of the line after it (a shorter one is the last line of an inset block), the next line opens a new paragraph
+  (left-to-right text, and never beside a drop cap, whose lines start right of the initial). A chat log set with a
+  hanging indent and no space between messages looks the same and is split there (see REVIEW-LATER). A line at the
+  text's left edge wholly left of a one-line block that opens at the paragraph indent edge is that paragraph's second
+  line, not text set beside it, when the first line ends within the second line's own width of the right edge (a last
+  word that did not fit, "fog?"). A number alone there ("12", "II", "3.", "4)") is a page number, a heading or a list's
+  mark and stays apart; "I." and a year ending a sentence ("1952.") count as words.
+- **Dialogue.** Two lines that both start at the page's first-line indent, where the first ends a sentence (".", "!",
+  "?" or "…" before any closing quotation marks) and the second opens a speech (an opening quotation mark, "„", or an em
+  or horizontal dash), are two paragraphs: a line of dialogue after narration or after another line of dialogue. Layout
+  keeps such lines in one block, as it keeps a quote set in by the indent, so the paragraph step splits them. Left to
+  right only. A quote's wrapped line that ends a sentence just before an opening quotation mark gains a paragraph break
+  there (see REVIEW-LATER). In layout, a one-line paragraph at the indent that runs past the inset's right edge and
+  fills the measure is a paragraph, not the first line of a block set in on the left only, so a run of dialogue after it
+  starts a new block.
 - **Block quotes.** While lines are built into blocks, a change between a centred line and an uncentred one ends the
   block only when the two lines do not share an edge (the left one, or the right one when both run right to left, within
   half an em), so a short last line of an inset quote, which looks centred, stays in its quote. A block of two lines or
@@ -219,29 +237,36 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   right only, not beside a drop cap or other text standing left of the block (a word set large that is not joined as
   an initial), and not when both lines look centred (a centred stanza's longer line).
 - **First-line indent edge.** Each page's paragraph indent edge is the left edge seen most often (within a point) on a
-  left-to-right line followed, a normal line gap below, by a line at the page's leftmost edge 0.9 to 6 em to its left.
-  A normal gap is one within the page's paragraph break ratio, or 1.6 sizes if that is less, so 1.5 and double line
-  spacing count. Lines that start there are paragraph starts, not an inset: the out-of-inset rule above does not
-  apply to a block at that edge, and a line there followed by one at the margin never splits as a change of
-  alignment, however balanced it looks (a ragged first line can sit mid-page). The shared-edge rule applies there
-  only to a block set in on both sides by the indent (a quote or letter whose lines start where the first lines do):
-  two lines at that edge stay together when the first ends within 3 em of where such a block would end (as far in
-  from the text's right edge as the indent is from its left) and the second does not pass it, or the first runs the
-  full measure (a block inset on the left only); but not when the second and the line after it, both at that edge,
-  each end a quarter of that block's measure short of it (a run of dialogue lines). A block of two or more such lines
-  ends where a line at that edge runs more than an em past that right edge: the next paragraph's first line. Set
+  left-to-right line followed, a normal line gap below, by a line at the page's leftmost edge 0.9 to 6 em to its left. A
+  normal gap is one within the page's paragraph break ratio, or 1.6 sizes if that is less, so 1.5 and double line
+  spacing count. Lines that start there are paragraph starts, not an inset: the out-of-inset rule above does not apply
+  to a block at that edge, and a line there followed by one at the margin never splits as a change of alignment, however
+  balanced it looks (a ragged first line can sit mid-page). The shared-edge rule applies there only to a block set in on
+  both sides by the indent (a quote or letter whose lines start where the first lines do): two lines at that edge stay
+  together when the first ends within 3 em of where such a block would end (as far in from the text's right edge as the
+  indent is from its left) and the second does not pass it, or the first runs the full measure (a block inset on the
+  left only), or the first, in a block of two lines or more, runs past that right edge but stops short of the margin,
+  the second's first word would not have fitted after it, and the second does not go on at the margin (a ragged block
+  set in on the left only, wrapping); but not when the second and the line after it, both at that edge, each end a
+  quarter of that block's measure short of it (a run of dialogue lines). A block of two or more such lines ends where a
+  line at that edge runs more than an em past that right edge: the next paragraph's first line; unless the long line
+  wrapped inside a block set in on the left only (the line after it starts at that edge again, the long line stops short
+  of the margin, and the next line's first word would not have fitted after it). A block that already holds a line past
+  that edge, a one-line block included, ends at such a line only when the line after it goes on at the margin. Set
   ragged, a quote's lines and the next paragraph's first line can end anywhere, so this is only reliable on justified
   pages (see REVIEW-LATER).
 - **Small caps.** A line's leading is compared with its largest character size (`KPLLine.maxSize`), and a type-size
   change needs both the median and the largest sizes to differ, so small caps lines stay one paragraph.
-- **Rotated text.** Each character's direction comes from its text matrix (`FPDFText_GetMatrix`) mapped to the page.
-  A negative font size turns the glyphs half a turn, so it turns the direction too (and its size counts as positive):
-  a negative size under a text matrix turned half a turn sets text upright.
-  When most of a page's characters run in one other direction (a landscape page drawn turned without `/Rotate`, or a
-  portrait page with `/Rotate 90`), the whole page is read in that direction. On such a turned page PDFium lists the
-  lines of a column by their place across the screen, which for text running down the screen is last line first; a
-  run of lines of one column that each sit above the one before is therefore put back top first (columns and
-  separate runs keep their order). `/Rotate 180` and `270` pages already come in order.
+- **Rotated text.** Each character's direction comes from its text matrix (`FPDFText_GetMatrix`) mapped to the page. A
+  negative font size turns the glyphs half a turn, so it turns the direction too (and its size counts as positive): a
+  negative size under a text matrix turned half a turn sets text upright. A Type 3 font whose own matrix mirrors its
+  glyphs can turn them back: where the glyphs of a negative size still step forward (a neighbouring glyph's origin in
+  the same text object lies along the text direction), the direction stands. When most of a page's characters run in one
+  other direction (a landscape page drawn turned without `/Rotate`, or a portrait page with `/Rotate 90`), the whole
+  page is read in that direction. On such a turned page PDFium lists the lines of a column by their place across the
+  screen, which for text running down the screen is last line first; a run of lines of one column that each sit above
+  the one before is therefore put back top first (columns and separate runs keep their order). `/Rotate 180` and `270`
+  pages already come in order.
 - **Sideways groups.** A page is turned only for a group of two or more lines that has more lines and more
   characters than its left-to-right text, and then that left-to-right text is still read, however little there is,
   so no letters are lost ("THE END" on a page with a long sideways stamp). Otherwise text in one other quarter-turn

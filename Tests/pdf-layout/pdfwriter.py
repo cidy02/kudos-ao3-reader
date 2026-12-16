@@ -64,8 +64,9 @@ class Page:
         self.raw_contents = raw_contents  # e.g. "99 0 R" for a reference to a missing object
 
 
-def _type3_font(add, glyph_d1):
-    """A Type 3 font whose every glyph has advance 500/1000 em and the d1 box `glyph_d1` (llx lly urx ury)."""
+def _type3_font(add, glyph_d1, matrix="0.001 0 0 0.001 0 0"):
+    """A Type 3 font whose every glyph has advance 500/1000 em, the d1 box `glyph_d1` (llx lly urx ury) and the
+    FontMatrix `matrix`."""
     names = [_glyph_name(c) for c in T3_CHARS]
     procs = {}
     for name in names:
@@ -81,7 +82,7 @@ def _type3_font(add, glyph_d1):
     to_unicode = add(f"<< /Length {len(cmap_bytes)} >>\nstream\n".encode("latin-1") + cmap_bytes + b"\nendstream")
     charprocs = " ".join(f"/{name} {procs[name]} 0 R" for name in names)
     widths = " ".join("500" for _ in codes)
-    return add(f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [0.001 0 0 0.001 0 0] "
+    return add(f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [{matrix}] "
                f"/CharProcs << {charprocs} >> /Encoding << /Type /Encoding /Differences [{differences}] >> "
                f"/FirstChar {codes[0]} /LastChar {codes[-1]} /Widths [{widths}] /ToUnicode {to_unicode} 0 R >>")
 
@@ -114,9 +115,14 @@ UNI_GROUPS = [
     ("\u2024", 250, "60 0 180 100"),
     # A ligature: one glyph whose ToUnicode entry is two characters, as fonts map lam with alef (see LIGATURES).
     ("\ue000\ue001", 500, "40 0 460 700"),
+    # Glyphs that PDFium reads as a few characters at one origin: a stroke on the baseline mapped to "~~", and an
+    # ellipsis (three dots on the baseline, inked as thinly as a stroke) mapped to "...".
+    ("\ue002", 500, "0 0 500 60"),
+    ("\ue003", 1000, "60 0 940 60"),
 ]
-# Stand-ins for ligature glyphs (lam-alef, and a Latin "fi"), and the text their one code maps to, in reading order.
-LIGATURES = {"\ue000": "\u0644\u0627", "\ue001": "fi"}
+# Stand-ins for ligature glyphs (lam-alef, a Latin "fi", a stroke and an ellipsis), and the text their one code maps
+# to, in reading order.
+LIGATURES = {"\ue000": "\u0644\u0627", "\ue001": "fi", "\ue002": "~~", "\ue003": "..."}
 UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
 
 
@@ -171,6 +177,7 @@ def write_pdf(pages, path):
     font_ids["Z"] = _type3_font(add, "0 0 0 0")          # every glyph box has zero size
     font_ids["R"] = _type3_font(add, "450 -200 50 700")  # every glyph box has right < left
     font_ids["N"] = _type3_font(add, "40 0 460 700")     # ordinary glyph boxes, every advance 500/1000 em
+    font_ids["M"] = _type3_font(add, "40 0 460 700", "-0.001 0 0 0.001 0 0")  # as N, FontMatrix mirrors x
     font_ids["U"] = _unicode_type3_font(add)              # Hebrew, Japanese, emoji (see UNI_GROUPS)
     resources = "<< /Font << " + " ".join(f"/{k} {v} 0 R" for k, v in font_ids.items()) + " >> >>"
     pages_index = len(objs) + 1 + 2 * len(pages)

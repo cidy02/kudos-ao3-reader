@@ -820,6 +820,37 @@ static void test_right_to_left_brackets_mirror(void) {
     kpl_page_free(page);
 }
 
+static void test_right_to_left_brackets_as_meant_stay(void) {
+    // Most writers map a right-to-left bracket back to the character meant: the page's brackets already pair up in
+    // reading order, so none may be swapped, though each sits where a mirrored glyph would.
+    KPLPage *page = new_page();
+    const uint32_t codes[] = { 0x05D0, 0x05D1, ' ', '(', 0x05D2, 0x05D3, ')', ' ', '[', 0x05D4, ']' };
+    float right = 540.0f;
+    for (size_t index = 0; index < sizeof(codes) / sizeof(codes[0]); index++) {
+        add_char(page, codes[index], (KPLRect){ right - 6.0f, 89.4f, right, 103.0f }, 100.0f, 12.0f, 0);
+        right -= 6.0f;
+    }
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "brackets as meant: layout failed");
+    CHECK(page->lineCount == 1 && page->lines[0].rtl, "brackets as meant: expected one right-to-left line");
+    if (page->lineCount == 1) {
+        uint32_t seen[32];
+        size_t count = 0;
+        for (size_t index = 0; index < page->lines[0].charCount && count < 32; index++) {
+            uint32_t code = page->chars[page->lines[0].firstChar + index].code;
+            if (code != ' ') {
+                seen[count++] = code;
+            }
+        }
+        const uint32_t expected[] = { 0x05D0, 0x05D1, '(', 0x05D2, 0x05D3, ')', '[', 0x05D4, ']' };
+        int same = count == sizeof(expected) / sizeof(expected[0]);
+        for (size_t index = 0; same && index < count; index++) {
+            same = seen[index] == expected[index];
+        }
+        CHECK(same, "brackets as meant: brackets already in reading order were swapped");
+    }
+    kpl_page_free(page);
+}
+
 int main(void) {
     test_bad_box_keeps_line_and_measure();
     test_zero_size_boxes_count();
@@ -842,6 +873,7 @@ int main(void) {
     test_internal_marks_never_reach_callers();
     test_leading_spaces_stay_fast();
     test_right_to_left_brackets_mirror();
+    test_right_to_left_brackets_as_meant_stay();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

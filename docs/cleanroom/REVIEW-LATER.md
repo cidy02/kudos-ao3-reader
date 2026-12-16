@@ -225,6 +225,8 @@ is measured inside the text column.
     a fix needs another signal (a closing quote mark at the line's end, say) and tests for both.
     Round 13 note: lines at the page's paragraph indent edge now count as paragraph starts, not an inset, so such a
     run no longer splits the paragraph after it; the one-line paragraphs within the run can still join one another.
+    Fixed in round 15: a line that opens with a quotation mark or dash after one that ends a sentence starts a new
+    paragraph (see item 73 for what that costs), with a test.
 50. PDF paragraphs: an indented block quote (every line set in from both margins) with no space around it joins the
     paragraph above or below it. The round 11 build does the same; a fix would compare both margins of the block with
     the text column, and needs a test with a quote that has a first-line indent of its own.
@@ -318,3 +320,34 @@ before; 64 paragraphs cut, 65 before).
 68. PDF layout, Arabic with FreeSans: Arabic punctuation set in LibreOffice's FreeSans can split the word next to it
     (seen in a round 14 reviewer's repros); not looked into.
 69. PDF layout: a Hebrew prefix letter joined to a year by a hyphen ("ב-1990") still comes out "ב1990-" (item 22).
+
+### Round 15 (2026-12-16)
+Fixed in round 15, each with a test: a drop cap after leading spaces is found again; right-to-left brackets go by a vote
+of the page's lines, so a page whose writer maps glyphs back keeps them as written; a scene break between two one-line
+paragraphs uses the page's usual line gap; a one-line paragraph that fills its line, a long line wrapping inside a block
+set in on the left only, and a run of dialogue lines after narration each split where they should; a word in capitals
+broken across lines joins without its hyphen; a number alone under a one-line paragraph stays apart; text in a Type 3
+font whose matrix mirrors it, set at a negative size, reads in order; and a stroke glyph read as two characters is
+dropped as a kashida (40 generated LibreOffice books: 223 errors, 409 before; 64 paragraphs cut, as before).
+
+70. PDF layout, right-to-left brackets: a line that mixes runs or has a lone bracket keeps its codes, so in
+    LibreOffice's PDFs "(abc)" and "(good morning)" inside Hebrew still read mirrored, "3 < 5" now reads "3 > 5" on a
+    page that votes for drawn glyphs (round 14 had it right), brackets around digits or an ellipsis gain spaces
+    ("( 123 )"), and "()" alone reads ")(". A writer that maps glyphs back once for the whole document leaves no way to tell; a
+    fix needs the glyph's direction from the font.
+71. PDF layout, scripts (reviewers' notes, not looked into): Hebrew drop caps; the list of capitals with a mark above
+    used for drop caps has wrong entries; punctuation in the newer right-to-left scripts (Syriac, Thaana, NKo and the
+    rest) is not classed.
+72. PDF paragraphs, line joins: a word in capitals broken at its own hyphen ("ANGLO-" then "SAXON", "NON-" then
+    "ENGLISH") now loses the hyphen, as "UNBELIEV-" then "ABLE" should. Needs a word list.
+73. PDF paragraphs, dialogue: a quote set in by the indent whose wrapped line ends a sentence just before a line opening
+    with a quotation mark or dash gains a paragraph break there.
+74. PDF layout, quotes set in on the left only on a ragged page (item 63): one generated book (seed 32) has 14 errors,
+    against 10 in round 13; the quote's middle and last lines can still be cut off.
+75. PDF layout, first-line indent edge: the edge is found only for indents of 0.9 to 6 em, so a one-inch indent at 10 to
+    12 point text (6 to 7 em) is not found.
+76. PDF layout and paragraphs, dialogue: two rules now split a one-line paragraph from what follows, the layout rule for
+    a one-line paragraph that runs past the inset's edge and the paragraph rule for a sentence end before a speech. The
+    generated LibreOffice dialogue books pass without the layout rule but not without the paragraph rule; the layout
+    rule is kept because it also splits a paragraph that opens without a quotation mark (dialogue_turns, page 3). A
+    one-line paragraph that ends less than an em past the inset's edge is not covered by it.

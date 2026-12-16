@@ -449,7 +449,8 @@ static int kpl_find_or_add_font(KPLPage *page, size_t *fontCapacity, const char 
 /// higher (a serif face's hyphen sits 0.2 em up, so Hebrew "-" between letters is kept), an underscore lower, and a
 /// full stop is about as tall as it is wide. A leader or an ellipsis (U+2024 to U+2026, or one glyph that PDFium
 /// reads as "...", each dot at the glyph's origin) is dots on the baseline whose ink box looks just like a stroke's,
-/// so those are never taken for one.
+/// so those are never taken for one. A stroke glyph that PDFium reads as two characters at one origin ("~~") is
+/// still a stroke: only full stops sharing an origin make an ellipsis.
 static int kpl_is_kashida_stroke(const KPLPage *page, FPDF_TEXTPAGE text, const KPLAffine *toPage, int index,
                                  int count) {
     if (page->charCount == 0 || index + 1 >= count || FPDFText_IsGenerated(text, index) == 1) {
@@ -459,7 +460,8 @@ static int kpl_is_kashida_stroke(const KPLPage *page, FPDF_TEXTPAGE text, const 
     unsigned int stroke = FPDFText_GetUnicode(text, index);
     double strokeX = 0, strokeY = 0, nextX = 0, nextY = 0;
     if ((stroke >= 0x2024 && stroke <= 0x2026)
-        || (FPDFText_GetUnicode(text, index + 1) == stroke && FPDFText_GetCharOrigin(text, index, &strokeX, &strokeY)
+        || (stroke == '.' && FPDFText_GetUnicode(text, index + 1) == stroke
+            && FPDFText_GetCharOrigin(text, index, &strokeX, &strokeY)
             && FPDFText_GetCharOrigin(text, index + 1, &nextX, &nextY) && fabs(strokeX - nextX) <= 0.01
             && fabs(strokeY - nextY) <= 0.01)) {
         return 0;  // an ellipsis, or one glyph standing for a few characters ("..." for an ellipsis glyph)
@@ -577,6 +579,29 @@ static void kpl_drop_stray_spaces(KPLPage *page) {
 }
 
 /// Reads every character with its geometry and style. Coordinates are converted to page space.
+/// For a character drawn at a negative font size: +1 when the origins of its text object's glyphs step along its
+/// matrix's x axis (a font matrix that mirrors the glyphs cancels the half turn), -1 when they step against it or
+/// there is no neighbour in the same object to tell by.
+static double kpl_origin_step_sign(FPDF_TEXTPAGE text, int index, int count, FPDF_PAGEOBJECT object,
+                                   FS_MATRIX matrix) {
+    double x = 0, y = 0, otherX = 0, otherY = 0;
+    if (object == NULL || !FPDFText_GetCharOrigin(text, index, &x, &y)) {
+        return -1.0;
+    }
+    for (int step = 1; step >= -1; step -= 2) {
+        int other = index + step;
+        if (other < 0 || other >= count || FPDFText_IsGenerated(text, other) == 1
+            || FPDFText_GetTextObject(text, other) != object || !FPDFText_GetCharOrigin(text, other, &otherX, &otherY)) {
+            continue;
+        }
+        double along = ((otherX - x) * matrix.a + (otherY - y) * matrix.b) * step;
+        if (along != 0) {
+            return along > 0 ? 1.0 : -1.0;
+        }
+    }
+    return -1.0;
+}
+
 static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffine *toPage) {
     int count = FPDFText_CountChars(text);
     if (count <= 0) {
@@ -724,8 +749,10 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
             }
             // The direction the text runs, in page (reading-frame) space. More than about 10 degrees off
             // left-to-right horizontal is sideways or diagonal text: kept out of lines (see kpl_build_lines).
-            // A negative font size turns the glyphs half a turn on top of the matrix (PDF 9.4.4).
-            double sign = fontSize < 0 ? -1.0 : 1.0;
+            // A negative font size turns the glyphs half a turn on top of the matrix (PDF 9.4.4), unless the font's
+            // own matrix (a Type 3 font's FontMatrix) mirrors them back: the way the text object's glyph origins
+            // step says which.
+            double sign = fontSize < 0 ? kpl_origin_step_sign(text, index, count, object, matrix) : 1.0;
             double dx = 0, dy = 0;
             kpl_direction(toPage, sign * matrix.a, sign * matrix.b, &dx, &dy);
             if (!(dx > 0) || fabs(dy) > 0.18 * dx) {
@@ -967,7 +994,8 @@ static void kpl_quarter_turn_votes(FPDF_TEXTPAGE text, const KPLAffine *toPage, 
         int turns = 0;
         double scale = 1.0;
         if (FPDFText_GetMatrix(text, index, &matrix)) {
-            double sign = FPDFText_GetFontSize(text, index) < 0 ? -1.0 : 1.0;  // as in kpl_read_chars
+            double sign = FPDFText_GetFontSize(text, index) < 0  // as in kpl_read_chars
+                ? kpl_origin_step_sign(text, index, count, FPDFText_GetTextObject(text, index), matrix) : 1.0;
             double dx = 0, dy = 0;
             kpl_direction(toPage, sign * matrix.a, sign * matrix.b, &dx, &dy);
             // Page space is y-down, so +y is a quarter turn clockwise from +x.
@@ -2470,8 +2498,6 @@ static float kpl_letter_spacing(const KPLChar *chars, const float *gaps, size_t 
     return kpl_minf(median, 0.5f * lineSize);
 }
 
-/// Closes the line made of chars [start, list->count): trims whitespace at both ends of a line that has other
-/// characters, puts word spaces where the gaps between letters call for them, then measures the line.
 /// The other half of a bracket or quotation mark that right-to-left text draws mirrored, or 0.
 static uint32_t kpl_mirrored_pair(uint32_t code) {
     switch (code) {
@@ -2491,39 +2517,87 @@ static uint32_t kpl_mirrored_pair(uint32_t code) {
     }
 }
 
-/// A right-to-left line's characters are in reading order, but a bracket in its right-to-left runs is the glyph
-/// drawn there, which is its mirror image: "(" opening a word reads as ")". A bracket whose next character (or, at
-/// the line's end, previous one) lies the other way from left-to-right order was drawn in such a run, so it is
-/// swapped for its pair; one in a left-to-right run (a Latin word, a number) keeps its own code.
-static void kpl_mirror_rtl_brackets(KPLChar *chars, size_t count) {
+/// Which way a bracket pairs: 1 opening, -1 closing, 0 not a bracket; kind says which pair (0 to 5).
+static int kpl_bracket_side(uint32_t code, int *kind) {
+    static const uint32_t opening[] = {'(', '[', '{', 0x00AB, 0x2039, '<'};
+    static const uint32_t closing[] = {')', ']', '}', 0x00BB, 0x203A, '>'};
+    for (int index = 0; index < 6; index++) {
+        if (code == opening[index] || code == closing[index]) {
+            *kind = index;
+            return code == opening[index] ? 1 : -1;
+        }
+    }
+    return 0;
+}
+
+/// Whether a line's brackets pair up when read as given (swapped 0) or each swapped for its pair (swapped 1): no
+/// kind closes before it opens, and none is left open. *found counts the brackets.
+static int kpl_brackets_pair_up(const KPLChar *chars, size_t count, int swapped, size_t *found) {
+    int depth[6] = {0, 0, 0, 0, 0, 0};
+    int ok = 1;
+    *found = 0;
     for (size_t index = 0; index < count; index++) {
-        uint32_t pair = kpl_mirrored_pair(chars[index].code);
-        if (pair == 0) {
+        int kind = 0;
+        int side = kpl_bracket_side(chars[index].code, &kind);
+        if (side == 0) {
             continue;
         }
-        float centre = chars[index].box.x0 + chars[index].box.x1;
-        int leftward = 1;  // a bracket alone takes the line's direction
-        size_t next = index + 1;
-        while (next < count && kpl_char_is_space(&chars[next])) {
-            next++;
+        (*found)++;
+        depth[kind] += swapped ? -side : side;
+        ok = ok && depth[kind] >= 0;
+    }
+    for (int kind = 0; kind < 6; kind++) {
+        ok = ok && depth[kind] == 0;
+    }
+    return ok;
+}
+
+/// PDFium returns a right-to-left line's brackets either as meant (most writers map the drawn glyph back) or as the
+/// glyph drawn, which a right-to-left run mirrors (LibreOffice): "(" opening a word reads as ")". A line shows which
+/// when its brackets pair up only as given or only once each is swapped for its pair. The page goes by its
+/// right-to-left lines' votes; with no vote, or as many lines that read right as given, every bracket keeps its
+/// code. On a page drawn that way, only a line whose brackets pair up once swapped is swapped, whole. Where a line
+/// mixes runs (a bracket beside a Latin word or a number can be drawn in a left-to-right run and keep its glyph)
+/// or has a lone bracket ("1)", "3 < 5"), its brackets keep their codes: a writer that maps glyphs back to text
+/// once for the whole document leaves no way to tell which a code was.
+static void kpl_mirror_page_brackets(KPLPage *page) {
+    size_t asGiven = 0;
+    size_t asDrawn = 0;
+    for (size_t index = 0; index < page->lineCount; index++) {
+        const KPLLine *line = &page->lines[index];
+        const KPLChar *chars = &page->chars[line->firstChar];
+        size_t found = 0;
+        if (!line->rtl) {
+            continue;
         }
-        if (next < count) {
-            leftward = chars[next].box.x0 + chars[next].box.x1 < centre;
-        } else {
-            size_t back = index;
-            while (back > 0 && kpl_char_is_space(&chars[back - 1])) {
-                back--;
-            }
-            if (back > 0) {
-                leftward = chars[back - 1].box.x0 + chars[back - 1].box.x1 > centre;
-            }
+        int given = kpl_brackets_pair_up(chars, line->charCount, 0, &found);
+        if (found == 0) {
+            continue;
         }
-        if (leftward) {
-            chars[index].code = pair;
+        int drawn = kpl_brackets_pair_up(chars, line->charCount, 1, &found);
+        asGiven += given && !drawn;
+        asDrawn += drawn && !given;
+    }
+    if (asDrawn <= asGiven) {
+        return;
+    }
+    for (size_t index = 0; index < page->lineCount; index++) {
+        const KPLLine *line = &page->lines[index];
+        KPLChar *chars = &page->chars[line->firstChar];
+        size_t found = 0;
+        if (!line->rtl || kpl_brackets_pair_up(chars, line->charCount, 0, &found)
+            || !kpl_brackets_pair_up(chars, line->charCount, 1, &found)) {
+            continue;
+        }
+        for (size_t at = 0; at < line->charCount; at++) {
+            uint32_t pair = kpl_mirrored_pair(chars[at].code);
+            chars[at].code = pair != 0 ? pair : chars[at].code;
         }
     }
 }
 
+/// Closes the line made of chars [start, list->count): trims whitespace at both ends of a line that has other
+/// characters, puts word spaces where the gaps between letters call for them, then measures the line.
 static int kpl_finish_line(KPLCharList *list, size_t start, KPLLineList *lines, const KPLLineWork *work) {
     float *scratch = work->scratch;
     KPLChar *spare = work->spare;
@@ -2634,9 +2708,6 @@ static int kpl_finish_line(KPLCharList *list, size_t start, KPLLineList *lines, 
     // stand for the whole line; small capitals are 0.7 to 0.8 of the full size, well inside the cap.
     line.maxSize = kpl_minf(line.maxSize, 1.5f * line.size);
     line.rtl = rtlCount > ltrCount;
-    if (line.rtl) {
-        kpl_mirror_rtl_brackets(&list->chars[start], end - start);
-    }
 
     // Baseline: median over full-size characters, so a superscript cannot move it.
     size_t baselineCount = 0;
@@ -2844,7 +2915,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
             }
             if (large && glyphs >= 1 && glyphs <= 2 && capLooks < KPL_DROP_CAP_LOOKS) {
                 capLooks++;
-                const KPLChar *capFirst = &out.chars[lineStart];
+                const KPLChar *capFirst = &out.chars[capScan];
                 capAlone = kpl_text_beside_cap(page, capBox, out.chars[capScan].code, capFirst->baseline,
                                                capFirst->size);
             }
@@ -2922,6 +2993,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
     free(page->lines);
     page->lines = lines.lines;
     page->lineCount = lines.count;
+    kpl_mirror_page_brackets(page);
     return KPL_OK;
 }
 
@@ -3093,15 +3165,88 @@ static int kpl_indent_follows_one_liner(const KPLPage *page, size_t index, float
         && previous->box.x1 < rightEdge - 2.0f * size && line->box.x1 >= next->box.x1 - 6.0f * size;
 }
 
+/// The width of a line's first word, its glyphs up to the first space (the whole line if it has none).
+static float kpl_first_word_width(const KPLPage *page, const KPLLine *line) {
+    float left = FLT_MAX;
+    float right = -FLT_MAX;
+    for (size_t index = 0; index < line->charCount; index++) {
+        const KPLChar *ch = &page->chars[line->firstChar + index];
+        if (kpl_char_is_space(ch)) {
+            break;
+        }
+        left = kpl_minf(left, ch->box.x0);
+        right = kpl_maxf(right, ch->box.x1);
+    }
+    return right > left ? right - left : 0.0f;
+}
+
+/// Whether the line after lines[index] starts at `edge`, a line's pitch or so below it (no more than 1.5 times the
+/// step from the line before): at the paragraph indent edge, the long line that reached the margin wrapped inside a
+/// block set in on the left only; at the text's left edge, it opened a paragraph.
+static int kpl_continues_at(const KPLPage *page, size_t index, float size, float edge) {
+    if (index == 0 || index + 1 >= page->lineCount || edge == FLT_MAX) {
+        return 0;
+    }
+    const KPLLine *previous = &page->lines[index - 1];
+    const KPLLine *line = &page->lines[index];
+    const KPLLine *next = &page->lines[index + 1];
+    float step = line->baseline - previous->baseline;
+    float nextStep = next->baseline - line->baseline;
+    return !next->whitespaceOnly && !next->rtl && fabsf(next->box.x0 - edge) <= 0.5f * size
+        && nextStep >= 0.5f * size && nextStep <= 1.5f * step;
+}
+
+/// Whether lines[index], from the paragraph indent edge, wrapped inside a ragged block set in on the left only:
+/// it stops short of the margin, the next line goes on at that edge (kpl_continues_at), and that line's first word
+/// would not have fitted after it. A one-line paragraph that fills the measure does not wrap.
+static int kpl_wraps_in_left_inset(const KPLPage *page, size_t index, float size, float indentEdge,
+                                   float textRight) {
+    if (!kpl_continues_at(page, index, size, indentEdge)) {
+        return 0;
+    }
+    const KPLLine *line = &page->lines[index];
+    return line->box.x1 < textRight - 0.25f * size
+        && line->box.x1 + 0.25f * size + kpl_first_word_width(page, &page->lines[index + 1])
+               > textRight + 0.25f * size;
+}
+
 /// Whether `line`, set at the page's left text edge wholly left of the one-line block `current` that opens at the
 /// paragraph indent edge, is that paragraph's second line: a word too long to fit at the end of the first line
 /// (which ends within the line's own width of the right text edge). A short last word wrapped there ends left of
-/// the indent and would otherwise read as set beside the block.
-static int kpl_wrapped_after_indent(const KPLBlock *current, const KPLLine *previous, const KPLLine *line,
-                                    float size, float indentEdge, float textLeft, float textRight) {
-    return current->lineCount == 1 && !line->rtl && !previous->rtl && indentEdge < FLT_MAX
-        && fabsf(current->box.x0 - indentEdge) <= 0.5f * size && fabsf(line->box.x0 - textLeft) <= 0.5f * size
-        && previous->box.x1 + (line->box.x1 - line->box.x0) > textRight - 0.5f * size;
+/// the indent and would otherwise read as set beside the block. A number alone ("12", "II", "3.", "4)"; not "I.",
+/// nor "1952." that ends a sentence) is a page number, a heading or a list's mark, not a paragraph's last word.
+static int kpl_wrapped_after_indent(const KPLPage *page, const KPLBlock *current, const KPLLine *previous,
+                                    const KPLLine *line, float size, float indentEdge, float textLeft,
+                                    float textRight) {
+    if (!(current->lineCount == 1 && !line->rtl && !previous->rtl && indentEdge < FLT_MAX
+          && fabsf(current->box.x0 - indentEdge) <= 0.5f * size && fabsf(line->box.x0 - textLeft) <= 0.5f * size
+          && previous->box.x1 + (line->box.x1 - line->box.x0) > textRight - 0.5f * size)) {
+        return 0;
+    }
+    size_t marks = 0, digits = 0, numerals = 0, closers = 0;
+    for (size_t index = 0; index < line->charCount; index++) {
+        const KPLChar *ch = &page->chars[line->firstChar + index];
+        if (kpl_char_is_space(ch)) {
+            continue;
+        }
+        uint32_t code = ch->code;
+        marks++;
+        if (closers > 0) {
+            return 1;  // something after the closing mark: a word
+        }
+        if (code >= '0' && code <= '9') {
+            digits++;
+        } else if (code == 'I' || code == 'V' || code == 'X' || code == 'L' || code == 'C' || code == 'D'
+                   || code == 'M') {
+            numerals++;
+        } else if ((code == '.' || code == ')') && marks > 1) {
+            closers++;
+        } else {
+            return 1;
+        }
+    }
+    int number = (digits > 0 && numerals == 0 && (closers == 0 || digits <= 2)) || (numerals >= 2 && digits == 0);
+    return marks == 0 || !number;
 }
 
 /// The drop cap joined to the start of `line` (see kpl_join_drop_caps), or NULL. The initial stands at the
@@ -3291,7 +3436,7 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
                 startBlock = 1;  // vertical space larger than a line gap
             } else if (line->box.x0 > current->box.x1 + size
                        || (line->box.x1 < kpl_minf(current->box.x0, blockCapLeft) - size
-                           && !kpl_wrapped_after_indent(current, previous, line, size, indentEdge, textLeft,
+                           && !kpl_wrapped_after_indent(page, current, previous, line, size, indentEdge, textLeft,
                                                         textRight))) {
                 startBlock = 1;  // beside, not below, the block (whose drop cap is its left edge)
             } else if (current->lineCount >= 2 && blockCapLeft == FLT_MAX && !line->rtl && !previous->rtl
@@ -3307,29 +3452,45 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
                 // other text (a large initial) are not inset. A centred stanza's longer line, and a ragged right-set
                 // block's, start further left and stay.
                 startBlock = 1;
-            } else if (current->lineCount >= 2 && blockCapLeft == FLT_MAX && !line->rtl && !previous->rtl
+            } else if ((current->lineCount >= 2 || current->box.x1 > insetRight + 0.5f * size)
+                       && blockCapLeft == FLT_MAX && !line->rtl && !previous->rtl
                        && blockLeftHigh - current->box.x0 <= 0.5f * size
                        && fabsf(current->box.x0 - indentEdge) <= 0.5f * size
                        && fabsf(line->box.x0 - indentEdge) <= 0.5f * size
-                       && current->box.x1 <= insetRight + 0.5f * size && line->box.x1 > insetRight + size) {
+                       && line->box.x1 > insetRight + size
+                       && (current->box.x1 <= insetRight + 0.5f * size
+                               ? !kpl_wraps_in_left_inset(page, index, size, indentEdge, textRight)
+                               : kpl_continues_at(page, index, size, textLeft))) {
                 // Lines that all start at the paragraph indent edge and stay within an inset block's right edge
                 // (kpl_inset_by_indent: a quote set in as far as the first lines, or a run of short lines), then a
                 // line from that edge reaching past it, which no line of such a block does: the first line of the
-                // next paragraph.
+                // next paragraph. Unless the line after it starts at that edge again: a block set in on the left
+                // only (verse, a letter) whose long line ran to the margin and wrapped. Once such a block has a
+                // long line, a line from that edge is a paragraph's first only when the next goes on at the margin.
                 startBlock = 1;
             } else if (previousCentered != lineCentered
                        && !(kpl_lines_share_edge(&previousSeen, &lineSeen, 0.5f * size)
                             && (fabsf(lineSeen.box.x0 - indentEdge) > 0.5f * size
                                 || kpl_inset_by_indent(previous, line,
                                                        index + 1 < page->lineCount ? &page->lines[index + 1] : NULL,
-                                                       size, indentEdge, insetRight, textRight)))
+                                                       size, indentEdge, insetRight, textRight)
+                                || (current->lineCount >= 2 && previous->box.x1 > insetRight + size
+                                    && previous->box.x1 < textRight - 0.25f * size
+                                    && previous->box.x1 + 0.25f * size + kpl_first_word_width(page, line)
+                                           > textRight + 0.25f * size
+                                    && !kpl_continues_at(page, index, size, textLeft))))
                        && !(!line->rtl && fabsf(previous->box.x0 - indentEdge) <= 0.5f * size
                             && line->box.x0 < indentEdge - 0.9f * size)) {
                 // Alignment changed. Two lines that start at one edge (the left, or the right in right-to-left
                 // text) are set flush, however inset: a block quote's full first line passes the centred test,
                 // its short last line does not. At the edge where the page's paragraphs start their first line
-                // the two are a short paragraph (a line of dialogue) and the next one. A line there followed by one
-                // at the margin is a paragraph's first line and its second, however balanced the first looks.
+                // the two are a short paragraph (a line of dialogue) and the next one, unless they are lines of a
+                // quote set in by the indent (kpl_inset_by_indent), or the first, in a block of two lines or more,
+                // runs past an inset's right edge but stops short of the margin, the second's first word would not
+                // have fitted after it, and the second does not go on at the margin: a ragged block set in on the
+                // left only, wrapping (a long one-line paragraph and the next look the same; one that fills the
+                // measure is a paragraph). A line there followed by one at the margin is a paragraph's first line
+                // and its second, however balanced the first looks.
                 startBlock = 1;
             } else if (!(previousCentered && lineCentered)) {
                 // First-line indent: this line starts clearly inside the block's body, on the left of

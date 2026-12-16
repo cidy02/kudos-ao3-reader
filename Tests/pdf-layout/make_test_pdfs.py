@@ -489,6 +489,15 @@ LINE_JOINS_KEPT = [
     "19 notice on the door?",
 ]
 
+LINE_JOINS_CAPITALS = [
+    "The sign over the door said NO ADMITTANCE WITHOUT WRITTEN PERMIS-",
+    "SION, and the paper said STORM WRECKS THE OLD LIGHT-",
+    "HOUSE, though Angus Mac-",
+    "Donald shouted I AM NOT GOING BACK TO THAT UNBELIEV-",
+    "ABLE PLACE, I C-",
+    "CAN'T, and sat down on the wall.",
+]
+
 
 def case_line_joins():
     # (\x97 is the em dash in the base fonts' WinAnsi encoding.) Wrapped lines of one paragraph: a word broken by a
@@ -501,7 +510,9 @@ def case_line_joins():
     # Page 2: hyphens at a line's end that stay: a suspended one ("pre-" then "and post-storm") and a stammer ("d-"
     # then "don't"); and two that go though they look alike ("ad-" then "dress", "re-" then "order").
     page2 = "".join(text(line, LEFT, TOP - 14 * i) for i, line in enumerate(LINE_JOINS_KEPT))
-    return [Page(content), Page(page2)]
+    # Page 3: words in capitals broken across lines join without the hyphen; a name and a stammer keep it.
+    page3 = "".join(text(line, LEFT, TOP - 14 * i) for i, line in enumerate(LINE_JOINS_CAPITALS))
+    return [Page(content), Page(page2), Page(page3)]
 
 
 def case_styled_runs():
@@ -737,6 +748,14 @@ def case_negative_font_size():
 
 
 
+def case_mirrored_type3_negative_size():
+    # A Type 3 font whose FontMatrix mirrors x, set at a negative size and turned upright by a text matrix that mirrors
+    # y: the two x flips cancel, so the glyphs advance rightward and the lines read as one ordinary paragraph.
+    codes = [type3_encode(line).encode("latin-1").hex() for line in wrap(PROSE[0], 78)]
+    content = "".join(f"BT /M -12 Tf 1 0 0 -1 {LEFT} {TOP - 14 * i} Tm <{code}> Tj ET\n" for i, code in enumerate(codes))
+    return [Page(content)]
+
+
 # A one-line paragraph ending a little short of where a block set in by the indent on both sides would end, then a
 # run of short lines of dialogue at the indent: no quote. Every "N" glyph is 6 points wide; the text runs from 72 to 540
 # and paragraphs open 36 points in, so such a block would end at 504.
@@ -815,7 +834,9 @@ KASHIDA_LINES = [("سلا\u0003م من البحر", "سلام من البحر"),
                  ("abc~def", "abc~def"), ("سلا~~م من الب\u0003\u0003حر", "سلام من البحر"),
                  # Hebrew with a hyphen and one-dot leaders, which PDFium reads as ".".
                  ("\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0\u2024\u05d1\u2024\u05d2\u05d5\u05dc\u05df",
-                  "\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0.\u05d1.\u05d2\u05d5\u05dc\u05df")]
+                  "\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0.\u05d1.\u05d2\u05d5\u05dc\u05df"),
+                 # One stroke glyph read as "~~" is dropped; one ellipsis glyph read as "..." stays.
+                 ("سلا\ue002م من البحر", "سلام من البحر"), ("سلا\ue003م من البحر", "سلا...م من البحر")]
 
 
 def case_kashida_strokes():
@@ -920,6 +941,75 @@ def case_drop_cap():
     cap = text(PROSE[0][0], LEFT, TOP - 28, size=52)
     return [Page(cap + drop_cap_lines()), Page(drop_cap_lines() + cap)]
 
+
+def case_drop_cap_after_spaces():
+    # The initial's text object starts with two body-size space glyphs before the capital, drawn before its
+    # paragraph (page 1) and after it (page 2): the capital is measured against the line beside it, not the spaces.
+    cap = f"BT {LEFT - 6} {TOP - 28} Td /F1 12 Tf (  ) Tj /F1 52 Tf ({PROSE[0][0]}) Tj ET\n"
+    return [Page(cap + drop_cap_lines()), Page(drop_cap_lines() + cap)]
+
+
+
+# A line of narration as long as the page's longest, at the first-line indent, between lines of dialogue there.
+DIALOGUE_FULL_LINE = ("The keeper climbed the tower stairs one slow step at a time while the gulls argued on the "
+                      "railing.")
+# One sentence of narration that ends a few ems short of a quote's right edge, then a line of dialogue.
+DIALOGUE_NARRATION = "Tobin had been out on the breakwater since the lamps were lit at six that evening."
+DIALOGUE_AFTER_NARRATION = "\"We could still make the last ferry if we run,\" she said."
+
+
+def case_dialogue_turns():
+    # Paragraphs marked only by a first-line indent. Page 1: two short lines of dialogue, a one-line paragraph of
+    # narration that fills the measure, and another line of dialogue, each at the indent. Page 2: a one-line
+    # paragraph of narration that ends where a quote set in by the indent might wrap, a line of dialogue, one blank
+    # line, and an unindented paragraph. Page 3: the full line of narration, then a paragraph that opens without a
+    # quotation mark at the indent and goes on at the margin.
+    content = ""
+    y = TOP
+    pieces = [PROSE[0], DIALOGUE_REPLY, "\"Forty,\" she said.", DIALOGUE_FULL_LINE, DIALOGUE_LINE, PROSE[1]]
+    for piece in pieces:
+        for number, line in enumerate([piece] if piece == DIALOGUE_FULL_LINE else wrap(piece, 92)):
+            content += text(line, LEFT + (48 if number == 0 else 0), y)
+            y -= 14
+    page1 = Page(content)
+    content = ""
+    y = TOP
+    for index, piece in enumerate([PROSE[0], DIALOGUE_NARRATION, DIALOGUE_AFTER_NARRATION, PROSE[1]]):
+        for number, line in enumerate(wrap(piece, 92)):
+            content += text(line, LEFT + (48 if number == 0 and index < 3 else 0), y)
+            y -= 14
+        if index == 2:
+            y -= 14
+    page2 = Page(content)
+    content = ""
+    y = TOP
+    for piece in [PROSE[0], DIALOGUE_FULL_LINE, PROSE[1]]:
+        for number, line in enumerate([piece] if piece == DIALOGUE_FULL_LINE else wrap(piece, 92)):
+            content += text(line, LEFT + (48 if number == 0 else 0), y)
+            y -= 14
+    return [page1, page2, Page(content)]
+
+
+FERRY_PROSE = ("The ferry came in late that evening, long after the lamps along the harbour wall had been lit, and the "
+               "keeper stood on the quay with his coat buttoned to the chin and watched the boat swing round the end "
+               "of the pier while the gulls settled on the roof of the fish market for the night.")
+
+
+def case_number_under_one_liner():
+    # Paragraphs marked by a first-line indent, the last of one line that all but fills the measure, then a short line
+    # at the left margin right under it: "12" (page 1) and "II." (page 2) stand alone; a last word wrapped there,
+    # "home." (page 3), belongs to the paragraph.
+    pages = []
+    for last in ("12", "II.", "home."):
+        content = ""
+        y = TOP
+        for _ in range(4):
+            for number, line in enumerate(wrap(FERRY_PROSE, 80)):
+                content += text(line, LEFT + (24 if number == 0 else 0), y)
+                y -= 14
+        content += text(wrap(FERRY_PROSE, 80)[0], LEFT + 24, y) + text(last, LEFT, y - 14)
+        pages.append(Page(content))
+    return pages
 
 CAP_BESIDE = ["he keeper climbed the tower stairs one slow step at a time while the gulls argued on the",
               "rail below him and the boats knocked against the quay in the grey light before morning",
@@ -1399,6 +1489,7 @@ CASES = {
     "small_caps_and_letter_spacing": case_small_caps_and_letter_spacing,
     "rotated_text": case_rotated_text,
     "negative_font_size": case_negative_font_size,
+    "mirrored_type3_negative_size": case_mirrored_type3_negative_size,
     "rtl_line_openers": case_rtl_line_openers,
     "rtl_mixed_spacing": case_rtl_mixed_spacing,
     "rtl_astral": case_rtl_astral,
@@ -1409,6 +1500,9 @@ CASES = {
     "turned_page_order": case_turned_page_order,
     "letter_spaced_headings": case_letter_spaced_headings,
     "drop_cap": case_drop_cap,
+    "drop_cap_after_spaces": case_drop_cap_after_spaces,
+    "dialogue_turns": case_dialogue_turns,
+    "number_under_one_liner": case_number_under_one_liner,
     "same_baseline_columns": case_same_baseline_columns,
     "half_sideways": case_half_sideways,
     "huge_media_box": case_huge_media_box,

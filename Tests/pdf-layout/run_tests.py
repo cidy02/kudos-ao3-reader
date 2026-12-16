@@ -154,10 +154,10 @@ def check_indent_only_dialogue(doc):
     check(texts(doc["pages"][0]) == paragraphs, "indent only: a line of dialogue joined a paragraph beside it")
     check(texts(doc["pages"][1]) == paragraphs[0:2] + [MARKER] + paragraphs[2:3],
           "indent only: one blank line after a line of dialogue made no break")
-    # Two lines of dialogue in a row still join each other (REVIEW-LATER item 49); the paragraph after them is its own.
+    # Two lines of dialogue in a row are a paragraph each.
     got = texts(doc["pages"][2])
-    check(got[0] == m.PROSE[0] and got[-1] == m.PROSE[1],
-          f"indent only: two lines of dialogue joined a paragraph {got}")
+    check(got == [m.PROSE[0], m.DIALOGUE_REPLY, m.DIALOGUE_LINE, m.PROSE[1]],
+          f"indent only: two lines of dialogue in a row not a paragraph each {got}")
 
 
 def check_hanging_chat(doc):
@@ -190,7 +190,7 @@ def check_line_joins(doc):
                      "could not quite remembered the next"):
             check(want in got, f"line joins: {want!r} not in the text")
         check(blocks[0]["italic"] == ["remembered"], f"line joins: italic range {blocks[0]['italic']}")
-    kept = texts(doc["pages"][1]) if len(doc["pages"]) == 2 else []
+    kept = texts(doc["pages"][1]) if len(doc["pages"]) == 3 else []
     check(len(kept) == 1 and "both the pre- and post-storm" in kept[0] and "only: I d-don't know" in kept[0]
           and "give the address himself" in kept[0] and "to reorder the new" in kept[0]
           and all(want in kept[0] for want in ("met face-to-face about", "and the color of", "old photo, which",
@@ -201,6 +201,11 @@ def check_line_joins(doc):
                                                 "nineteenth-century house by the seventeen-year-old non-English "
                                                 "sailor, and the COVID-19 notice")),
           f"line joins: line-end hyphens kept or dropped wrongly {kept}")
+    capitals = texts(doc["pages"][2]) if len(doc["pages"]) == 3 else []
+    check(capitals == ["The sign over the door said NO ADMITTANCE WITHOUT WRITTEN PERMISSION, and the paper said STORM "
+                       "WRECKS THE OLD LIGHTHOUSE, though Angus Mac-Donald shouted I AM NOT GOING BACK TO THAT "
+                       "UNBELIEVABLE PLACE, I C-CAN'T, and sat down on the wall."],
+          f"line joins: words in capitals broken across lines joined wrongly {capitals}")
 
 
 def check_styles(doc):
@@ -285,6 +290,11 @@ def check_negative_font_size(doc):
           "negative font size: text set upright by a turned matrix misread")
 
 
+def check_mirrored_type3_negative_size(doc):
+    check(texts(doc["pages"][0]) == [m.PROSE[0]],
+          "mirrored Type 3 font at a negative size: the cancelling flips were not read as left-to-right text")
+
+
 def check_rtl_line_openers(doc):
     expected = ["- " + m.HEB_A, "12 " + m.ARABIC, "Lantern " + m.HEB_B, "- " + m.HEB_B]
     check(texts(doc["pages"][0]) == ["\n".join(expected)],
@@ -325,6 +335,34 @@ def check_drop_cap(doc):
     for index, page in enumerate(doc["pages"]):
         check(texts(page) == [m.PROSE[0]], f"drop cap: page {index + 1} initial not joined to its paragraph")
         check(not any(b["larger"] for b in page["blocks"]), f"drop cap: page {index + 1} flagged larger")
+
+
+def check_drop_cap_after_spaces(doc):
+    for index, page in enumerate(doc["pages"]):
+        check(texts(page) == [m.PROSE[0]], f"drop cap after spaces: page {index + 1} initial not joined")
+
+
+def check_dialogue_turns(doc):
+    pages = [texts(page) for page in doc["pages"]]
+    check(len(pages) == 3, "dialogue turns: page count")
+    if len(pages) == 3:
+        check(pages[0] == [m.PROSE[0], m.DIALOGUE_REPLY, "\"Forty,\" she said.", m.DIALOGUE_FULL_LINE,
+                           m.DIALOGUE_LINE, m.PROSE[1]],
+              f"dialogue turns: a line of dialogue or a full line of narration joined another {pages[0]}")
+        check(pages[1] == [m.PROSE[0], m.DIALOGUE_NARRATION, m.DIALOGUE_AFTER_NARRATION, MARKER, m.PROSE[1]],
+              f"dialogue turns: narration and a line of dialogue joined, or no scene break {pages[1]}")
+        check(pages[2] == [m.PROSE[0], m.DIALOGUE_FULL_LINE, m.PROSE[1]],
+              f"dialogue turns: a full line of narration joined the paragraph after it {pages[2]}")
+
+
+def check_number_under_one_liner(doc):
+    first = m.wrap(m.FERRY_PROSE, 80)[0]
+    pages = [texts(page) for page in doc["pages"]]
+    check(len(pages) == 3, "number under one-liner: page count")
+    if len(pages) == 3:
+        check(pages[0][-2:] == [first, "12"], f"number under one-liner: page number glued {pages[0][-2:]}")
+        check(pages[1][-2:] == [first, "II."], f"number under one-liner: numeral glued {pages[1][-2:]}")
+        check(pages[2][-1] == first + " home.", f"number under one-liner: wrapped last word split {pages[2][-2:]}")
 
 
 def check_drop_cap_paragraphs(doc):
@@ -603,12 +641,16 @@ CHECKS = {
     "small_caps_and_letter_spacing": check_small_caps_and_letter_spacing,
     "rotated_text": check_rotated_text,
     "negative_font_size": check_negative_font_size,
+    "mirrored_type3_negative_size": check_mirrored_type3_negative_size,
     "rtl_line_openers": check_rtl_line_openers,
     "rtl_mixed_spacing": check_rtl_mixed_spacing,
     "rtl_astral": check_rtl_astral,
     "turned_page_order": check_turned_page_order,
     "letter_spaced_headings": check_letter_spaced_headings,
     "drop_cap": check_drop_cap,
+    "drop_cap_after_spaces": check_drop_cap_after_spaces,
+    "dialogue_turns": check_dialogue_turns,
+    "number_under_one_liner": check_number_under_one_liner,
     "same_baseline_columns": check_same_baseline_columns,
     "half_sideways": check_half_sideways,
     "huge_media_box": check_huge_media_box,

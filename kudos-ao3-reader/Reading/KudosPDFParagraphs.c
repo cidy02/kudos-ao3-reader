@@ -489,6 +489,36 @@ static float kpp_block_line_gap(const KPLPage *page, const KPLBlock *block) {
     return smallest;
 }
 
+/// The page's usual space between the lines of a paragraph: the median of its blocks' line gaps
+/// (kpp_block_line_gap), for a gap between two one-line paragraphs, or -1 when no block has two lines.
+static float kpp_page_line_gap(const KPLPage *page) {
+    float gaps[64];
+    size_t count = 0;
+    for (size_t blockIndex = 0; blockIndex < page->blockCount && count < 64; blockIndex++) {
+        const KPLBlock *block = &page->blocks[blockIndex];
+        if (kpp_block_skippable(page, block)) {
+            continue;
+        }
+        float gap = kpp_block_line_gap(page, block);
+        if (gap >= 0.0f) {
+            gaps[count++] = gap;
+        }
+    }
+    if (count == 0) {
+        return -1.0f;
+    }
+    for (size_t index = 1; index < count; index++) {  // insertion sort: at most 64
+        float value = gaps[index];
+        size_t place = index;
+        while (place > 0 && gaps[place - 1] > value) {
+            gaps[place] = gaps[place - 1];
+            place--;
+        }
+        gaps[place] = value;
+    }
+    return gaps[count / 2];
+}
+
 /// The first-line indent of the page's paragraphs: how far right of the text column's left edge the first line of a
 /// paragraph starts whose second line is a full line at that edge (the most common such offset, between half an em
 /// and six ems), or -1 when the page has none.
@@ -524,11 +554,62 @@ static float kpp_page_first_line_indent(const KPLPage *page, float pageMeasure, 
     return best;
 }
 
+/// Whether `line` starts with an opening quotation mark or a quotation dash: a line of dialogue opens there.
+static int kpp_line_opens_speech(const KPLPage *page, const KPLLine *line) {
+    const KPLChar *chars = kpp_line_chars(page, line);
+    for (size_t index = 0; index < line->charCount; index++) {
+        uint32_t code = chars[index].code;
+        if (code == ' ' || code == 0x00A0) {
+            continue;
+        }
+        return code == 0x201C || code == 0x2018 || code == 0x00AB || code == 0x2039 || code == 0x201E
+            || code == '"' || code == 0x2014 || code == 0x2015;
+    }
+    return 0;
+}
+
+/// Whether `line` ends a sentence: its last mark is . ! ? or an ellipsis, closing quotation marks after it aside.
+static int kpp_line_ends_sentence(const KPLPage *page, const KPLLine *line) {
+    const KPLChar *chars = kpp_line_chars(page, line);
+    size_t end = line->charCount;
+    while (end > 0 && (chars[end - 1].code == ' ' || chars[end - 1].code == 0x00A0)) {
+        end--;
+    }
+    while (end > 0) {
+        uint32_t code = chars[end - 1].code;
+        if (code != 0x201D && code != 0x2019 && code != 0x00BB && code != 0x203A && code != '"' && code != '\'') {
+            break;
+        }
+        end--;
+    }
+    if (end == 0) {
+        return 0;
+    }
+    uint32_t last = chars[end - 1].code;
+    return last == '.' || last == '!' || last == '?' || last == 0x2026;
+}
+
+/// Two one-line paragraphs at the page's first-line indent (`indent` from `columnLeft`, -1 for none): the first
+/// ends a sentence and the second opens a speech (a run of dialogue, or a line of narration and then one of
+/// dialogue). Layout keeps such lines in one block, as it does a quote set in by the indent; a quote's wrapped line
+/// seldom ends a sentence just before an opening quotation mark, and if it does the quote gains a paragraph break.
+static int kpp_dialogue_lines(const KPLPage *page, const KPLLine *previous, const KPLLine *line, float columnLeft,
+                              float indent) {
+    if (indent <= 0.0f || previous->rtl || line->rtl) {
+        return 0;
+    }
+    float size = line->size > 0.0f ? line->size : 10.0f;
+    return fabsf(previous->box.x0 - columnLeft - indent) <= 0.5f * size
+        && fabsf(line->box.x0 - columnLeft - indent) <= 0.5f * size
+        && kpp_line_opens_speech(page, line) && kpp_line_ends_sentence(page, previous);
+}
+
 /// Body prose, for a scene break of one blank line: lines set at the text column's left edge, one of them as wide as
 /// the page's prose; or, where the page's paragraphs open at a first-line indent (`indent`, -1 for none), short
 /// paragraphs that start there and go on, if at all, at the left edge or the indent (a line of dialogue, or a run of
 /// them). Verse, an inset poem or block quote (also one set in on both sides by just the indent, its lines staying
-/// within `columnRight` less the indent), a short heading and a page number are not.
+/// within `columnRight` less the indent and each but the last wrapped past three quarters of that inset measure,
+/// unless its lines are a run of dialogue: kpp_dialogue_lines), a short heading and a page number are not.
 static int kpp_block_is_body_prose(const KPLPage *page, const KPLBlock *block, float pageMeasure, float columnLeft,
                                    float columnRight, float indent) {
     size_t lines = 0;
@@ -538,11 +619,20 @@ static int kpp_block_is_body_prose(const KPLPage *page, const KPLBlock *block, f
     int atParagraphEdges = 1;
     int allAtIndent = 1;        // every line starts at the indent
     int withinInset = 1;        // and ends within the right edge of a block inset by the indent on both sides
+    int shortBeforeLast = 0;    // a line before the last ends in the inset's first three quarters: not wrapped
+    float insetRight = columnRight - indent;
+    float shortRight = insetRight - 0.25f * (insetRight - (columnLeft + indent));
+    float previousRight = -FLT_MAX;
+    int dialogue = 1;           // each line after the first opens a speech after one that ended (kpp_dialogue_lines)
+    const KPLLine *previousLine = NULL;
     for (size_t index = 0; index < block->lineCount; index++) {
         const KPLLine *line = &page->lines[block->firstLine + index];
         if (kpp_line_whitespace_only(page, line) || kpp_is_margin_page_number_line(page, line)) {
             continue;
         }
+        dialogue = dialogue
+                   && (previousLine == NULL || kpp_dialogue_lines(page, previousLine, line, columnLeft, indent));
+        previousLine = line;
         float lineSize = line->size > 0.0f ? line->size : 10.0f;
         float offset = line->box.x0 - columnLeft;
         int atIndent = indent >= 0.0f && fabsf(offset - indent) <= 0.5f * lineSize;
@@ -550,7 +640,9 @@ static int kpp_block_is_body_prose(const KPLPage *page, const KPLBlock *block, f
             atParagraphEdges = 0;
         }
         allAtIndent = allAtIndent && atIndent;
-        withinInset = withinInset && line->box.x1 <= columnRight - indent + 0.5f * lineSize;
+        withinInset = withinInset && line->box.x1 <= insetRight + 0.5f * lineSize;
+        shortBeforeLast = shortBeforeLast || (lines > 0 && previousRight < shortRight);
+        previousRight = line->box.x1;
         lines++;
         widest = fmaxf(widest, line->box.x1 - line->box.x0);
         left = line->box.x0 < left ? line->box.x0 : left;
@@ -559,8 +651,8 @@ static int kpp_block_is_body_prose(const KPLPage *page, const KPLBlock *block, f
     if (lines == 0) {
         return 0;
     }
-    if (atParagraphEdges && lines >= 2 && allAtIndent && withinInset) {
-        return 0;  // a block quote set in by the indent on both sides
+    if (atParagraphEdges && lines >= 2 && allAtIndent && withinInset && !shortBeforeLast && !dialogue) {
+        return 0;  // a block quote set in by the indent on both sides; short lines there are a run of dialogue
     }
     return (widest >= pageMeasure * 0.85f && left <= columnLeft + 0.5f * size) || atParagraphEdges;
 }
@@ -799,8 +891,10 @@ static int kpp_starts_compound_tail(const KPLChar *chars, size_t count) {
 /// How two wrapped lines of one paragraph join: KPPJoinSpace (a space), KPPJoinTight (nothing between: a dash that
 /// touches a letter on either side of the break, "old—" then "swallowing", "from" then "—she"), or KPPJoinDehyphen
 /// (drop the line-end hyphen and join: a word broken across lines, "unremark-" then "able", the next line starting
-/// with a lowercase letter). A compound broken at its own hyphen ("well-" then "known") is joined the same way. A
-/// hyphen before a capital or a digit is the text's own ("W-" then "What", "COVID-" then "19") and stays, tight.
+/// with a lowercase letter, or a word in capitals going on in capitals: "UNBELIEV-" then "ABLE"). A compound broken
+/// at its own hyphen ("well-" then "known", "LIGHT-" then "HOUSE") is joined the same way. Any other hyphen before a
+/// capital or a digit is the text's own ("W-" then "What", "Mac-" then "Donald", "COVID-" then "19") and stays,
+/// tight.
 enum { KPPJoinSpace = 0, KPPJoinTight = 1, KPPJoinDehyphen = 2 };
 
 static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPLLine *next) {
@@ -826,7 +920,16 @@ static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPL
     uint32_t last = before[end - 1].code, beforeLast = before[end - 2].code;
     uint32_t first = after[start].code;
     uint32_t second = start + 1 < next->charCount ? after[start + 1].code : 0;
-    if (end == previous->charCount && last == '-' && kpp_is_letter_code(beforeLast) && kpp_is_lowercase_code(first)) {
+    size_t capitals = 0;  // the capitals that end the line before its hyphen, if its last word is all capitals
+    for (size_t index = end - 1; index > 0 && kpp_is_letter_code(before[index - 1].code); index--) {
+        capitals = kpp_is_uppercase_code(before[index - 1].code) ? capitals + 1 : 0;
+        if (capitals == 0) {
+            break;
+        }
+    }
+    int shouted = capitals >= 2 && kpp_is_uppercase_code(first) && kpp_is_uppercase_code(second);
+    if (end == previous->charCount && last == '-' && kpp_is_letter_code(beforeLast)
+        && (kpp_is_lowercase_code(first) || shouted)) {
         if (kpp_is_suspended_hyphen(after + start, next->charCount - start)) {
             return KPPJoinSpace;  // "pre-" then "and post-storm": the hyphen stands for a word's missing half
         }
@@ -838,7 +941,7 @@ static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPL
     }
     if (end == previous->charCount && last == '-' && kpp_is_letter_code(beforeLast)
         && (kpp_is_uppercase_code(first) || (first >= '0' && first <= '9'))) {
-        return KPPJoinTight;  // "W-" then "What", "non-" then "English": a word is never broken before a capital
+        return KPPJoinTight;  // "W-" then "What", "non-" then "English": a lowercase word never breaks before a capital
     }
     if (end == previous->charCount && (last == 0x2014 || last == 0x2013) && kpp_is_letter_code(beforeLast)
         && start == 0) {
@@ -1229,6 +1332,7 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
     KPPRanges italicRaw = { NULL, 0, 0 };
     KPPRanges boldRaw = { NULL, 0, 0 };
 
+    float pageLineGap = kpp_page_line_gap(page);
     for (size_t blockIndex = 0; blockIndex < page->blockCount && ok; blockIndex++) {
         const KPLBlock *block = &page->blocks[blockIndex];
         if (kpp_block_skippable(page, block)) {
@@ -1254,6 +1358,9 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
             float lineGap = kpp_block_line_gap(page, previous);
             if (lineGap < 0.0f) {
                 lineGap = kpp_block_line_gap(page, block);
+            }
+            if (lineGap < 0.0f) {
+                lineGap = pageLineGap;  // two one-line paragraphs (dialogue): the page's paragraphs say
             }
             if (gap <= fmaxf(2.0f, lineGap + 1.0f)) {
                 builder->tightBoundaryCount++;
@@ -1317,6 +1424,21 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
                     ok = kpp_emit_scene_break(entries);
                     nextRule++;
                 }
+            }
+            if (ok && text.length > 0 && previousLine != NULL
+                && kpp_dialogue_lines(page, previousLine, line, columnLeft, indent)) {
+                int centered = segmentLineCount == 1 && segmentFirstLine != NULL
+                    && kpp_is_line_centered(page, segmentFirstLine, pageMeasure, columnLeft, columnRight);
+                size_t entryIndex = entries->count;
+                ok = kpp_emit_block(entries, &text, &italicRaw, &boldRaw, centered, 0);
+                if (ok && segmentLineCount == 1 && segmentFirstLine != NULL) {
+                    ok = kpp_add_single(builder, pageIndex, entryIndex, segmentFirstLine);
+                }
+                italicRaw.count = 0;
+                boldRaw.count = 0;
+                previousLine = NULL;
+                segmentFirstLine = NULL;
+                segmentLineCount = 0;
             }
             if (ok && text.length > 0) {
                 int keepBreak = kpp_should_keep_line_break(page, previousLine, line, pageMeasure);

@@ -385,6 +385,193 @@ def check_letter_drop_caps(tool, build_dir):
     return 0
 
 
+def check_dialogue_scene_breaks(tool, build_dir):
+    """Paragraphs marked by a first-line indent alone, at 1.5 and double line spacing, with runs of two or three
+    one-line dialogue paragraphs, some followed by a blank paragraph: each blank paragraph, and nothing else, is a
+    scene break (a gap between two one-liners is measured against the page's line spacing). Returns the failure
+    count."""
+    failures = 0
+    flush = ('<style:style style:name="F" style:family="paragraph" style:parent-style-name="P">'
+             '<style:paragraph-properties fo:text-indent="0in"/></style:style>')
+    for spacing, seed in (("100%", 5), ("150%", 8), ("200%", 11)):
+        rng = random.Random(seed)
+        story = narration(seed, 12)
+        body = ""
+        breaks_after = []
+        for index, text in enumerate(story):
+            body += f'<text:p text:style-name="P">{text}</text:p>'
+            run = dialogue_lines(rng, rng.randint(2, 3))
+            body += "".join(f'<text:p text:style-name="P">{line}</text:p>' for line in run)
+            if index % 3 == 1 and index + 1 < len(story):
+                body += '<text:p text:style-name="P"/>'
+                breaks_after.append(story[index + 1])
+        body = body.replace('<text:p text:style-name="P"/><text:p text:style-name="P">',
+                            '<text:p text:style-name="P"/><text:p text:style-name="F">')
+        document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align="justify", indent="0.4in", body=body)
+        document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{spacing}"')
+        document = document.replace("</office:automatic-styles>", flush + "</office:automatic-styles>")
+        name = f"dialogue_breaks_{spacing[:-1]}_{seed}"
+        pages = convert(build_dir, name, document, tool)
+        blocks = [block for page in pages for block in page]
+        # A blank paragraph that falls at the foot or head of a page leaves no gap to see.
+        tops = [page[0] for page in pages if page]
+        breaks_after = [text for text in breaks_after if not any(top.startswith(text[:40]) for top in tops)]
+        expected_breaks = len(breaks_after)
+        found = [blocks[i + 1] for i, block in enumerate(blocks[:-1]) if block == "* * *"]
+        wrong = len(found) != expected_breaks or any(not after.startswith(text[:40]) for after, text in
+                                                     zip(found, breaks_after))
+        if wrong:
+            failures += 1
+            print(f"FAIL libreoffice {name}: {len(found)} scene breaks, expected {expected_breaks}")
+            for after in found[:4]:
+                print("    before:", after[:80])
+    return failures
+
+
+BOOK_PAGE = ('<style:page-layout style:name="B"><style:page-layout-properties fo:page-width="6in" fo:page-height="9in" '
+             'fo:margin-left="0.9in" fo:margin-right="0.9in" fo:margin-top="0.8in" fo:margin-bottom="0.8in"/>'
+             '</style:page-layout>')
+BOOK_MASTER = ('<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="B"/>'
+               '</office:master-styles>')
+
+
+def check_double_spaced_dialogue(tool, build_dir):
+    """Two one-line dialogue paragraphs between paragraphs of narration, all marked by a first-line indent alone and
+    set at 1.5 and double line spacing: the gap between the two one-liners is the page's line spacing, no scene
+    break. Returns the failure count."""
+    failures = 0
+    said = ["\u201cYou came back,\u201d he said.", "\u201cI said I would come back before the winter.\u201d"]
+    for spacing, seed in (("200%", 3), ("150%", 3), ("200%", 6)):
+        story = narration(seed, 9)
+        paragraphs = story[:1] + said + story[1:]
+        body = "".join(f'<text:p text:style-name="P">{text}</text:p>' for text in paragraphs)
+        document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align="justify", indent="0.4in", body=body)
+        document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{spacing}"')
+        document = document.replace("</office:automatic-styles>", BOOK_PAGE + "</office:automatic-styles>")
+        document = document.replace("<office:body>", BOOK_MASTER + "<office:body>")
+        name = f"double_dialogue_{spacing[:-1]}_{seed}"
+        blocks = [block for page in convert(build_dir, name, document, tool) for block in page]
+        if "* * *" in blocks:
+            failures += 1
+            print(f"FAIL libreoffice {name}: scene break between one-line paragraphs")
+            index = blocks.index("* * *")
+            for block in blocks[max(0, index - 1):index + 2]:
+                print("   ", block[:80])
+    return failures
+
+
+def check_left_inset_blocks(tool, build_dir):
+    """Paragraphs with a half-inch first-line indent around a stanza and a letter set in half an inch on the left only
+    (lines broken by hand, one of them long enough to run to the margin and wrap), justified and ragged, at single
+    and 1.5 line spacing: every paragraph of narration is one block of its own, neither cut nor joined to the inset
+    text, and the inset text keeps all its words, its long lines whole. Returns the failure count."""
+    failures = 0
+    stanza = ["Rain on the slipway, lamps on the quay,", "a heron asleep on the ferry rope,",
+              "and the slow brown river turning over and over under the arches of the old bridge toward the sea,",
+              "and nobody counting the barges in."]
+    letter = ["Dear Wenna,", "The orchard is bare and the geese have gone.",
+              "I walk down to the ferry steps every evening since you went away, and every evening the river is the "
+              "same brown colour and the herons stand on the far bank, and the ferryman asks after you and I tell him "
+              "you are well.", "Your loving sister,", "Elske"]
+    inset = ('<style:style style:name="V" style:family="paragraph" style:parent-style-name="Standard">'
+             '<style:paragraph-properties fo:text-align="start" fo:margin-left="0.5in" fo:margin-bottom="0in" '
+             'fo:text-indent="0in"/></style:style>')
+    for align, spacing, seed in (("justify", "100%", 4), ("justify", "150%", 4), ("start", "100%", 7)):
+        story = narration(seed, 6)
+        body = ""
+        for index, text in enumerate(story):
+            body += f'<text:p text:style-name="P">{text}</text:p>'
+            if index in (1, 3):
+                lines = stanza if index == 1 else letter
+                body += '<text:p text:style-name="V">' + "<text:line-break/>".join(lines) + "</text:p>"
+        document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align=align, indent="0.5in", body=body)
+        document = document.replace("</office:automatic-styles>", BOOK_PAGE + inset + "</office:automatic-styles>")
+        document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{spacing}"')
+        document = document.replace("<office:body>", BOOK_MASTER + "<office:body>")
+        name = f"left_inset_{align}_{spacing[:-1]}"
+        pages = convert(build_dir, name, document, tool)
+        blocks = [block for page in pages for block in page]
+        blocks += [pages[i][-1] + " " + pages[i + 1][0] for i in range(len(pages) - 1) if pages[i] and pages[i + 1]]
+        cut = [text for text in story if text not in blocks]
+        words = " ".join(blocks).split()
+        lost = [word for word in " ".join(stanza + letter).split() if word not in words]
+        split = [line for line in (stanza[2], letter[2]) if not any(line in block for block in blocks)]
+        if cut or lost or split:
+            failures += 1
+            print(f"FAIL libreoffice {name}: {len(cut)} paragraphs cut or joined, {len(lost)} inset words lost, "
+                  f"{len(split)} wrapped inset lines split")
+            for text in cut[:3]:
+                print("   ", text[:100])
+    return failures
+
+
+def dialogue_lines(rng, count):
+    """One-line dialogue paragraphs, each well short of the measure."""
+    lines = []
+    for _ in range(count):
+        words = " ".join(rng.choice(DIALOGUE_WORDS) for _ in range(rng.randint(2, 5)))
+        lines.append(f"\u201c{words[0].upper() + words[1:]}.\u201d {rng.choice(['she said.', 'he said.'])}")
+    return lines
+
+
+def check_dialogue_runs(tool, build_dir):
+    """Runs of two to four one-line dialogue paragraphs, some of them over half the measure and ending a few ems
+    short of the right edge, between paragraphs of narration with a first-line indent, and a narration paragraph of
+    one line that all but fills the measure just before a run, and a blank paragraph after two of the runs: every
+    line of dialogue and that one-line paragraph are blocks of their own, and each blank paragraph is a scene break.
+    Returns the failure count."""
+    failures = 0
+    flush = ('<style:style style:name="F" style:family="paragraph" style:parent-style-name="P">'
+             '<style:paragraph-properties fo:text-indent="0in"/></style:style>')
+    for align, spacing, seed in (("justify", "100%", 2), ("start", "100%", 5), ("justify", "115%", 9)):
+        rng = random.Random(seed)
+        story = narration(seed, 8)
+        expected, body, breaks_before = [], "", []
+        for index, text in enumerate(story):
+            expected.append(text)
+            body += f'<text:p text:style-name="P">{text}</text:p>'
+            if index == 3:
+                full = ("Over the bell and the stair the gulls were calling across the quay until the evening tide "
+                        "came in.")
+                expected.append(full)
+                body += f'<text:p text:style-name="P">{full}</text:p>'
+            if index % 2 == 1:
+                said = []
+                for _ in range(rng.randint(2, 4)):
+                    words = " ".join(rng.choice(DIALOGUE_WORDS) for _ in range(rng.randint(5, 9)))
+                    said.append(f"\u201c{words[0].upper() + words[1:]}{rng.choice('.!?')}\u201d "
+                                f"{rng.choice(['she said.', 'he said.', 'said Tobin.'])}")
+                expected += said
+                body += "".join(f'<text:p text:style-name="P">{text}</text:p>' for text in said)
+                if index in (3, 5):
+                    body += '<text:p text:style-name="P"/>'
+                    breaks_before.append(story[index + 1])
+        body = body.replace('<text:p text:style-name="P"/><text:p text:style-name="P">',
+                            '<text:p text:style-name="P"/><text:p text:style-name="F">')
+        document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align=align, indent="0.4in", body=body)
+        document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{spacing}"')
+        document = document.replace("</office:automatic-styles>",
+                                    BOOK_PAGE + flush + "</office:automatic-styles>")
+        document = document.replace("<office:body>", BOOK_MASTER + "<office:body>")
+        name = f"dialogue_runs_{align}_{spacing[:-1]}"
+        pages = convert(build_dir, name, document, tool)
+        blocks = [block for page in pages for block in page]
+        blocks += [pages[i][-1] + " " + pages[i + 1][0] for i in range(len(pages) - 1) if pages[i] and pages[i + 1]]
+        joined = [text for text in expected if text not in blocks]
+        # A blank paragraph that falls at the foot or head of a page leaves no gap to see.
+        tops = [page[0] for page in pages if page]
+        marked = [after for block, after in zip(blocks, blocks[1:]) if block == "* * *"]
+        missed = [text for text in breaks_before
+                  if not any(top.startswith(text[:40]) for top in tops + marked)]
+        if joined or missed:
+            failures += 1
+            print(f"FAIL libreoffice {name}: {len(joined)} paragraphs not blocks of their own, "
+                  f"{len(missed)} scene breaks missed")
+            for text in (joined + missed)[:3]:
+                print("   ", text[:80])
+    return failures
+
+
 def main():
     tool, build_dir = sys.argv[1], os.path.join(sys.argv[2], "libreoffice")
     if shutil.which("soffice") is None:
@@ -418,6 +605,10 @@ def main():
     failures += check_line_spacing(tool, build_dir)
     failures += check_quote_inset_by_indent(tool, build_dir)
     failures += check_rtl_marks(tool, build_dir)
+    failures += check_dialogue_scene_breaks(tool, build_dir)
+    failures += check_double_spaced_dialogue(tool, build_dir)
+    failures += check_left_inset_blocks(tool, build_dir)
+    failures += check_dialogue_runs(tool, build_dir)
     failures += check_letter_drop_caps(tool, build_dir)
     print(f"LibreOffice check: {failures} failures")
     return 1 if failures else 0
