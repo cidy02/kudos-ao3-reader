@@ -64,22 +64,30 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   end short (a paragraph's last line) while the text after it starts at its column's edge.
 
   A running head or foot has no such evidence, and the body next to it may run across its gap. The gap is split as
-  one when the line is the page's top or bottom line, is cut in at most three pieces, is set at body size or smaller
-  (at most 1.15 times the page's median text size, weighted by width) and not bold (a chapter heading "3 ⇥ The
-  Fall" keeps its number), the gap is at least 3.5 em wide (a footnote's number or a section number stands closer to
-  its text), the tab-stop rule above does not hold (a contents list's first and last entries), and either
+  one when the line is the page's top or bottom line, lies in the top or bottom 12% of the page, is cut in at most
+  three pieces, the gap is at least 3.5 em wide (a footnote's number or a section number stands closer to its text),
+  the tab-stop rule above does not hold (a contents list's first and last entries), and the line sits on the text
+  measure as a head does: the whole line centred on the measure, or one side at an edge of the measure (within
+  1.5 em) and the other reaching the other edge or centred on the measure (within 2 em). The measure is the 10th
+  percentile of where the page's runs start and the 90th of where they end. A chapter heading "3 ⇥ The Fall" ends
+  far short of the right edge and keeps its number. Then either
   - the line lies in the outer margin band the paragraph rules use for page chrome (top 6.5%, bottom 8%,
-    `KPL_TOP_MARGIN_BAND`/`KPL_BOTTOM_MARGIN_BAND`, shared through `KudosPDFLayout.h`), at least 2.5 em from any
-    other line, and the gap is at least 6 em wide, or
-  - the line lies in the top or bottom 12% of the page, its baseline stands from the nearest body line's by at
-    least the body's own line spacing (the median baseline step) plus 0.3 em, and by at least 1.5 em (2.5 em when
-    fewer than three steps can be measured), and one whole side of the gap is a page number of 1 to 4 digits with
-    dashes or dots around it ("CHAPTER ONE", then "17"; "18", then "THE LANTERNS"; a word processor's default
-    header about 1.75 em above the body).
+    `KPL_TOP_MARGIN_BAND`/`KPL_BOTTOM_MARGIN_BAND`, shared through `KudosPDFLayout.h`), its baseline is at least
+    2.5 em from any other line's, and the gap is at least 6 em wide; or
+  - one whole side of the gap is a page number of 1 to 4 digits with dashes or dots around it ("CHAPTER ONE", then
+    "17"; "18", then "THE LANTERNS"), at its edge of the measure unless the whole line is centred, the line is not
+    bold and is set no larger than 1.15 times the larger of the page's body size (the size that covers the middle of
+    its text, by width) and the size of the body line next to it, and either its baseline is at least 2.5 em from the
+    body's and the gap at least 6 em, or the line is cut in at most two pieces and its baseline stands from the
+    body's by at least the body's own line step there plus 0.3 em, and by at least 1.5 em (a word processor's default
+    header, about 1.75 em above the body). The line step is read next to the line, in its column: from the body line
+    beside it to the next line further in that overlaps it, so a block quote or a second column on other baselines
+    elsewhere on the page does not change it; where no such line is found, 2.5 em is needed.
 
   Roman numerals are not read ("vi" may be a word). So the margin page-number rules can drop the number and repeated
-  heads can be recognised, while a body line at the page's edge (a justified line drawn a word at a time, a line
-  under or over the body, a footnote) keeps its words together. In right-to-left lines the gap is measured only
+  heads can be recognised, while a body line at the page's edge at the body's own spacing (a justified line drawn a
+  word at a time, a line under or over the body, a footnote) keeps its words together; `REVIEW-LATER.md` item 34
+  lists the cases the rule gets wrong. In right-to-left lines the gap is measured only
   between two right-to-left letters, because at a change of direction the next character in logical order is not the
   visual neighbour. At most 256 runs (those on the gap's own baseline included) are read per gap; a gap with more
   around it keeps its line whole.

@@ -72,13 +72,18 @@ test('R2 on non-canonical text: edits rewrite only the blocks they touch', () =>
 });
 
 test('R1 no-op round trip: an unchanged document hands back the exact input text', () => {
-  const inputs = ['', 'plain', 'a\r\nb\r\n\r\nc', '<p>x</p>\n\n\n<p>y</p>  ', '  <B>x</B> <font color=red>y</font><script>1</script>  ', 'x &amp; <3 ____spacer____'];
+  const inputs = ['', 'plain', 'a\r\nb\r\n\r\nc', '<p>x</p>\n\n\n<p>y</p>  ', '  <B>x</B> <font color=red>y</font><script>1</script>  ', 'x &amp; <3 ____spacer____', 'a ____spa\uD800cer____ b'];
   fc.assert(fc.property(fc.oneof(fc.constantFrom(...inputs), fc.string({ maxLength: 60 }), docArb('content').map((d) => serializeDoc(d).html)), (x) => {
     const loaded = load(x, 'content');
     assert.equal(snapshotHtml(loaded, loaded.doc), x);
     const again = load(x, 'content');
     assert.equal(snapshotHtml(loaded, again.doc), x, 'an equal document is "no edit" too');
   }), params);
+});
+
+test('load drops a lone surrogate before escaping the marker, so a marker split by one survives as text', () => {
+  const loaded = load('a ____spa\uD800cer____ b', 'content');
+  assert.ok(loaded.doc.textContent.includes('____spacer____'), loaded.doc.textContent);
 });
 
 test('every generated document is valid for the schema', () => {

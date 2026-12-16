@@ -370,19 +370,24 @@ def check_edge_body_lines(doc):
 
 def check_running_head_spacing(doc):
     pages = doc["pages"]
-    check(len(pages) == 3, "running head spacing: page count")
-    if len(pages) != 3:
+    check(len(pages) == 7, "running head spacing: page count")
+    if len(pages) != 7:
         return
-    first = [t.replace("\n", " ") for t in texts(pages[0])]
+    blocks = [[t.replace("\n", " ") for t in texts(page)] for page in pages]
+    first = blocks[0]
     check(m.HEAD_TITLE in first and not any((m.HEAD_TITLE + " 7") in b for b in first),
           f"running head spacing: a head set close above the body kept its page number: {[b[:30] for b in first]}")
-    second = [t.replace("\n", " ") for t in texts(pages[1])]
     foot = " ".join(m.DOUBLE_FOOT)
-    check(any(foot in b for b in second), f"running head spacing: double-spaced foot line split or a word lost: "
-          f"{[b[-40:] for b in second]}")
-    third = [t.replace("\n", " ") for t in texts(pages[2])]
-    check(any(" ".join(m.BOLD_HEADING) in b for b in third),
-          f"running head spacing: bold chapter heading lost its number: {[b[:30] for b in third]}")
+    check(any(b.endswith(foot) for b in blocks[1]), f"running head spacing: double-spaced foot line split or a word "
+          f"lost: {[b[-40:] for b in blocks[1]]}")
+    heading = " ".join(m.BOLD_HEADING)
+    for number, name in ((2, "bold"), (3, "italic")):
+        check(any(heading in b for b in blocks[number]),
+              f"running head spacing: {name} chapter heading lost its number: {[b[:30] for b in blocks[number]]}")
+    for number, (head, page_number) in ((4, m.OUTER_HEAD), (5, m.OUTER_HEAD), (6, m.CENTRED_FOOT)):
+        check(head in blocks[number] and not any((head + " " + page_number) in b for b in blocks[number]),
+              f"running head spacing: page {number + 1} head or foot kept its page number: "
+              f"{[b[:30] for b in blocks[number]]}")
 
 
 def check_wide_caesura_verse(doc):

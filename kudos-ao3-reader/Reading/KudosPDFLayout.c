@@ -1470,14 +1470,18 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
 /// only where both edges facing the gap line up like justified columns: on at least two of the lines and two thirds
 /// of them (the gap's own line included), within KPL_JUSTIFIED_EDGE_EM of the edge.
 #define KPL_JUSTIFIED_EDGE_EM 0.3f
-/// A running head or foot is the page's top or bottom line, not bold and set no larger than KPL_RUNNING_HEAD_MAX_SIZE
-/// times the body size, cut in at most KPL_RUNNING_HEAD_PIECES pieces, and either
-/// - standing in the page's outer margin band (KPL_TOP_MARGIN_BAND, KPL_BOTTOM_MARGIN_BAND), apart from the body by at
-///   least KPL_RUNNING_HEAD_SPACE_EM, at a gap of at least KPL_RUNNING_HEAD_GAP_EM, or
-/// - within KPL_RUNNING_HEAD_BAND of the top or bottom edge with one whole side of the gap a page number, at a gap of
-///   at least KPL_RUNNING_HEAD_NUMBER_GAP_EM (a footnote's number stands closer to its text), apart from the body by
-///   at least the body's own leading plus KPL_RUNNING_HEAD_MARGIN_EM (and at least KPL_RUNNING_HEAD_CLEAR_EM), so a
-///   justified body line at the page's edge, at any line spacing, never counts.
+/// A running head or foot is the page's top or bottom line, cut in at most KPL_RUNNING_HEAD_PIECES pieces and set on
+/// the text measure as a head is (the whole line centred on the measure, or one side at an edge of the measure and
+/// the other side reaching the other edge or centred; a chapter heading "3 ⇥ The Fall" ends far short of the right
+/// edge). It is split at a gap of at least KPL_RUNNING_HEAD_GAP_EM when it stands at least KPL_RUNNING_HEAD_SPACE_EM
+/// from the body and either lies in the page's outer margin band (KPL_TOP_MARGIN_BAND, KPL_BOTTOM_MARGIN_BAND) or is
+/// "head-like": one side of the gap is a 1–4 digit page number (at its edge of the measure, unless the whole line is
+/// centred), and the line is not bold and is set no larger than KPL_RUNNING_HEAD_MAX_SIZE times the body size or the
+/// size of the body line next to it. A head-like line set closer to the body, as word processors set a header by
+/// default, is split at a gap of at least KPL_RUNNING_HEAD_NUMBER_GAP_EM (a footnote's number stands closer to its
+/// text) when it is cut in at most KPL_RUNNING_HEAD_CLOSE_PIECES pieces and stands from the body by at least the
+/// body's own line step there plus KPL_RUNNING_HEAD_MARGIN_EM (and at least KPL_RUNNING_HEAD_CLEAR_EM), so a body line
+/// at the body's own spacing never counts.
 #define KPL_RUNNING_HEAD_BAND 0.12f
 #define KPL_RUNNING_HEAD_SPACE_EM 2.5f
 #define KPL_RUNNING_HEAD_CLEAR_EM 1.5f
@@ -1486,6 +1490,10 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
 #define KPL_RUNNING_HEAD_GAP_EM 6.0f
 #define KPL_RUNNING_HEAD_NUMBER_GAP_EM 3.5f
 #define KPL_RUNNING_HEAD_PIECES 3u
+#define KPL_RUNNING_HEAD_CLOSE_PIECES 2u
+#define KPL_RUNNING_HEAD_EDGE_EM 1.5f
+#define KPL_RUNNING_HEAD_CENTRE_EM 2.0f
+#define KPL_RUNNING_HEAD_STEP_SCAN 64u
 
 /// Context for telling a column gutter from a wide gap inside a line: the page's runs, its characters in stream
 /// order (for reading how far the text after a gap reaches), and its page box (for the margin bands).
@@ -1494,15 +1502,10 @@ typedef struct {
     const KPLChar *chars;
     size_t charCount;
     KPLRect pageBox;
-    float bodySize;     // the page's most common type size, by width of text (0 when unknown)
-    float bodyLeading;  // the median distance between successive baselines (0 when unknown)
+    float bodySize;   // the size that covers the middle of the page's text, by width (0 when unknown)
+    float bodyLeft;   // the text measure: a low percentile of where runs start (0 and 0 when unknown)
+    float bodyRight;  // and a high percentile of where they end
 } KPLGutterContext;
-
-static int kpl_compare_floats(const void *a, const void *b) {
-    float x = *(const float *)a;
-    float y = *(const float *)b;
-    return (x > y) - (x < y);
-}
 
 typedef struct {
     float size;
@@ -1515,31 +1518,38 @@ static int kpl_compare_size_weights(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-/// Fills in the body type size (the size that covers the middle of the page's text, by width) and the body leading
-/// (the median distance between successive baselines more than half that size apart). Both stay 0 when the page has
-/// too little text, or memory is short, to tell.
+/// Fills in the body type size (the size that covers the middle of the page's text, by width) and the text measure
+/// (the 10th percentile of where the page's runs start and the 90th of where they end, from at least six runs). Each
+/// stays 0 when the page has too little text, or memory is short, to tell.
 static void kpl_body_metrics(KPLGutterContext *context) {
     const KPLRunIndex *index = &context->runs;
     context->bodySize = 0.0f;
-    context->bodyLeading = 0.0f;
+    context->bodyLeft = 0.0f;
+    context->bodyRight = 0.0f;
     if (index->count == 0) {
         return;
     }
     KPLSizeWeight *weights = malloc(index->count * sizeof(KPLSizeWeight));
-    float *steps = malloc(index->count * sizeof(float));
-    if (weights == NULL || steps == NULL) {
+    float *starts = malloc(index->count * sizeof(float));
+    float *ends = malloc(index->count * sizeof(float));
+    if (weights == NULL || starts == NULL || ends == NULL) {
         free(weights);
-        free(steps);
+        free(starts);
+        free(ends);
         return;
     }
     double total = 0.0;
     size_t n = 0;
     for (size_t i = 0; i < index->count; i++) {
-        float width = index->runs[i].x1 - index->runs[i].x0;
+        float x0 = index->runs[i].x0;
+        float x1 = index->runs[i].x1;
+        float width = x1 - x0;
         float size = index->runs[i].size;
         if (width > 0.0f && size > 0.0f && isfinite(width) && isfinite(size)) {
             weights[n].size = size;
             weights[n].width = width;
+            starts[n] = x0;
+            ends[n] = x1;
             total += width;
             n++;
         }
@@ -1555,23 +1565,15 @@ static void kpl_body_metrics(KPLGutterContext *context) {
             }
         }
     }
-    if (context->bodySize > 0.0f) {
-        size_t m = 0;
-        float last = index->runs[0].baseline;
-        for (size_t i = 1; i < index->count; i++) {
-            float step = index->runs[i].baseline - last;
-            if (step > 0.5f * context->bodySize && isfinite(step)) {
-                steps[m++] = step;
-                last = index->runs[i].baseline;
-            }
-        }
-        if (m >= 3) {
-            qsort(steps, m, sizeof(float), kpl_compare_floats);
-            context->bodyLeading = steps[m / 2];
-        }
+    if (n >= 6) {
+        qsort(starts, n, sizeof(float), kpl_compare_float);
+        qsort(ends, n, sizeof(float), kpl_compare_float);
+        context->bodyLeft = starts[n / 10];
+        context->bodyRight = ends[n - 1 - n / 10];
     }
     free(weights);
-    free(steps);
+    free(starts);
+    free(ends);
 }
 
 /// The horizontal extent of the text that starts at stream index `at` (the character after a wide gap) and goes on
@@ -1664,15 +1666,59 @@ static int kpl_rest_is_page_number(const KPLGutterContext *context, size_t at, c
     return context->charCount - at <= KPL_GUTTER_LOOKAHEAD && state.digits > 0;
 }
 
+/// The step from the body line on baseline index `near` (the line next to a page's top or bottom line) to the next
+/// line of the same column further into the body (`direction` +1 going down the page, -1 going up): the first run
+/// beyond it, more than half its size away, that overlaps the near line's extent. Reads at most
+/// KPL_RUNNING_HEAD_STEP_SCAN runs; 0 when none is found. `*nearSize` gets the near line's largest size.
+static float kpl_body_step(const KPLRunIndex *index, size_t near, int direction, float *nearSize) {
+    const KPLRun *first = &index->runs[near];
+    float lineX0 = first->x0, lineX1 = first->x1, lineSize = first->size;
+    size_t at = near;
+    size_t read = 0;
+    // The near line's own runs.
+    while (read < KPL_RUNNING_HEAD_STEP_SCAN) {
+        if (direction > 0 ? at + 1 >= index->count : at == 0) {
+            break;
+        }
+        const KPLRun *next = &index->runs[direction > 0 ? at + 1 : at - 1];
+        if (fabsf(next->baseline - first->baseline) >= 0.5f * kpl_maxf(lineSize, next->size)) {
+            break;
+        }
+        at = direction > 0 ? at + 1 : at - 1;
+        read++;
+        lineX0 = kpl_minf(lineX0, next->x0);
+        lineX1 = kpl_maxf(lineX1, next->x1);
+        lineSize = kpl_maxf(lineSize, next->size);
+    }
+    *nearSize = lineSize;
+    while (read < KPL_RUNNING_HEAD_STEP_SCAN) {
+        if (direction > 0 ? at + 1 >= index->count : at == 0) {
+            break;
+        }
+        at = direction > 0 ? at + 1 : at - 1;
+        read++;
+        const KPLRun *run = &index->runs[at];
+        float step = fabsf(run->baseline - first->baseline);
+        if (step > 0.5f * lineSize && run->x0 < lineX1 && run->x1 > lineX0 && isfinite(step)) {
+            return step;
+        }
+    }
+    return 0.0f;
+}
+
 /// Whether the line on `baseline`, whose glyphs reach from `inkTop` to `inkBottom` (page space, y down), is the
 /// page's top or bottom line of (upright) text standing apart from the body: within KPL_RUNNING_HEAD_BAND of that
-/// edge of the page, with a blank band of at least KPL_RUNNING_HEAD_SPACE_EM between it and the nearest other line.
+/// edge of the page, with its baseline at least KPL_RUNNING_HEAD_SPACE_EM from the nearest other line's.
 /// `outer` says it also lies in the page's outer margin band, where the paragraph rules take a line for page chrome.
+/// `clear` says it stands from the body by at least the body's own line step there plus KPL_RUNNING_HEAD_MARGIN_EM
+/// (and KPL_RUNNING_HEAD_CLEAR_EM), or KPL_RUNNING_HEAD_SPACE_EM when that step cannot be read; it is set for a line
+/// in the band even when the line is not apart. `nearSize` gets the size of the body line next to it (0 if none).
 static int kpl_edge_line_apart(const KPLGutterContext *context, float baseline, float size, float inkTop,
-                               float inkBottom, int *outer, int *clear) {
+                               float inkBottom, int *outer, int *clear, float *nearSize) {
     const KPLRunIndex *index = &context->runs;
     *outer = 0;
     *clear = 0;
+    *nearSize = 0.0f;
     float height = context->pageBox.y1 - context->pageBox.y0;
     if (index->count == 0 || !(height > 0.0f)) {
         return 0;
@@ -1683,6 +1729,7 @@ static int kpl_edge_line_apart(const KPLGutterContext *context, float baseline, 
     // The nearest other line on the side of the body: the first run beyond `reach` below (top line) or above
     // (bottom line), found by binary search in the sorted runs.
     float space = INFINITY;
+    float step = 0.0f;
     if (top && baseline - context->pageBox.y0 <= KPL_RUNNING_HEAD_BAND * height) {
         size_t lo = 0, hi = index->count;
         while (lo < hi) {
@@ -1693,7 +1740,10 @@ static int kpl_edge_line_apart(const KPLGutterContext *context, float baseline, 
                 hi = mid;
             }
         }
-        space = lo < index->count ? index->runs[lo].baseline - baseline : INFINITY;
+        if (lo < index->count) {
+            space = index->runs[lo].baseline - baseline;
+            step = kpl_body_step(index, lo, 1, nearSize);
+        }
         *outer = inkBottom < context->pageBox.y0 + KPL_TOP_MARGIN_BAND * height;
     } else if (bottom && context->pageBox.y1 - baseline <= KPL_RUNNING_HEAD_BAND * height) {
         size_t lo = 0, hi = index->count;
@@ -1705,19 +1755,47 @@ static int kpl_edge_line_apart(const KPLGutterContext *context, float baseline, 
                 hi = mid;
             }
         }
-        space = lo > 0 ? baseline - index->runs[lo - 1].baseline : INFINITY;
+        if (lo > 0) {
+            space = baseline - index->runs[lo - 1].baseline;
+            step = kpl_body_step(index, lo - 1, -1, nearSize);
+        }
         *outer = inkTop > context->pageBox.y1 - KPL_BOTTOM_MARGIN_BAND * height;
     } else {
         return 0;
     }
-    // `clear`: at least the body's own line spacing from the body, plus a clear margin (a header or footer set
-    // close to the text, as word processors do by default). Unknown leading falls back to the wide band.
-    float leading = context->bodyLeading;
-    float clearSpace = leading > 0.0f
-        ? kpl_maxf(KPL_RUNNING_HEAD_CLEAR_EM * size, leading + KPL_RUNNING_HEAD_MARGIN_EM * size)
+    // `clear`: at least the body's own line step from the body, plus a clear margin (a header or footer set close
+    // to the text, as word processors do by default). The step is read next to the line, in its column, so other
+    // spacings elsewhere on the page (a block quote, a second column on other baselines) do not lower it.
+    float clearSpace = step > 0.0f
+        ? kpl_maxf(KPL_RUNNING_HEAD_CLEAR_EM * size, step + KPL_RUNNING_HEAD_MARGIN_EM * size)
         : KPL_RUNNING_HEAD_SPACE_EM * size;
     *clear = space >= clearSpace;
     return space >= KPL_RUNNING_HEAD_SPACE_EM * size;
+}
+
+/// Whether a line reaching from `lineX0` to `lineX1`, with a gap from `gapX0` to `gapX1`, sits on the text measure
+/// as a running head does: the whole line centred on the measure, or one side at its edge of the measure and the other
+/// side reaching the other edge or centred on the measure. `numberSide` names the side that must be at its edge (1 left, 0 right, -1 either). A chapter
+/// heading "3 ⇥ The Fall" ends far short of the right edge and is not centred. True when the measure is unknown.
+static int kpl_head_on_measure(const KPLGutterContext *context, float lineX0, float lineX1, float gapX0, float gapX1,
+                               int numberSide, float size) {
+    float left = context->bodyLeft, right = context->bodyRight;
+    if (!(right > left)) {
+        return 1;
+    }
+    float edge = KPL_RUNNING_HEAD_EDGE_EM * size;
+    float centre = KPL_RUNNING_HEAD_CENTRE_EM * size;
+    float middle = 0.5f * (left + right);
+    int leftEdge = lineX0 <= left + edge;
+    int rightEdge = lineX1 >= right - edge;
+    int leftCentred = fabsf(0.5f * (lineX0 + gapX0) - middle) <= centre;
+    int rightCentred = fabsf(0.5f * (gapX1 + lineX1) - middle) <= centre;
+    int numberLeftOk = leftEdge && (rightEdge || rightCentred);
+    int numberRightOk = rightEdge && (leftEdge || leftCentred);
+    if (fabsf(0.5f * (lineX0 + lineX1) - middle) <= centre) {
+        return 1;  // the whole line centred, as a footer "Jane Author ⇥ 1" set on a centre tab
+    }
+    return numberSide == 1 ? numberLeftOk : numberSide == 0 ? numberRightOk : (numberLeftOk || numberRightOk);
 }
 
 /// Counts the values among `values` within `tolerance` of `edge`.
@@ -1743,8 +1821,9 @@ static size_t kpl_count_near(const float *values, size_t count, float edge, floa
 ///    the edges facing the gap line up on both sides (KPL_JUSTIFIED_EDGE_EM); otherwise no gutter;
 ///  - otherwise it is a gutter when one of them starts or ends where the text after the gap starts or ends (a line
 ///    below may also start up to 3 em further in, for an indented first line): two columns.
-/// A running head or foot has no such neighbours: it is split when it stands apart from the body in the margin, as
-/// kpl_edge_line_apart and KPL_RUNNING_HEAD_GAP_EM describe, so a page number can be told from the head.
+/// A running head or foot has no such neighbours: it is split when it stands apart from the body at the page's top
+/// or bottom edge, as the KPL_RUNNING_HEAD_* constants and kpl_edge_line_apart describe, so a page number can be told
+/// from the head.
 static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const KPLChar *lineFirst,
                              const KPLChar *lastLetter, const KPLChar *ch, int rtl) {
     const KPLRunIndex *index = &context->runs;
@@ -1882,19 +1961,37 @@ static int kpl_column_gutter(const KPLGutterContext *context, size_t at, const K
     }
     float inkTop = kpl_minf(lastLetter->box.y0, ch->box.y0);
     float inkBottom = kpl_maxf(lastLetter->box.y1, ch->box.y1);
-    int outer = 0, clear = 0;
-    // A running head is not set larger than the body (a chapter heading "3 ⇥ The Fall" is), so a larger line keeps
-    // its number. Unknown body size: no size limit.
-    int bodySized = !(context->bodySize > 0.0f) || size <= KPL_RUNNING_HEAD_MAX_SIZE * context->bodySize;
-    // Nor bold, which chapter headings often are and running heads rarely.
-    uint32_t boldFlags = KPL_CHAR_BOLD | KPL_CHAR_DRAWN_BOLD;
-    bodySized = bodySized && (lastLetter->flags & boldFlags) == 0 && (ch->flags & boldFlags) == 0;
     float gap = gutterEnd - gutterStart;
-    if (bodySized && pieces <= KPL_RUNNING_HEAD_PIECES && gap >= KPL_RUNNING_HEAD_NUMBER_GAP_EM * size) {
-        int apart = kpl_edge_line_apart(context, baseline, size, inkTop, inkBottom, &outer, &clear);
-        if ((apart && outer && gap >= KPL_RUNNING_HEAD_GAP_EM * size)
-            || (clear && (kpl_line_is_page_number(lineFirst, lastLetter) || kpl_rest_is_page_number(context, at, ch)))) {
-            return 1;  // a running head or foot: the body's lines next to it say nothing about it
+    if (pieces <= KPL_RUNNING_HEAD_PIECES && gap >= KPL_RUNNING_HEAD_NUMBER_GAP_EM * size) {
+        int outer = 0, clear = 0;
+        float nearSize = 0.0f;
+        int apart = kpl_edge_line_apart(context, baseline, size, inkTop, inkBottom, &outer, &clear, &nearSize);
+        // The line's extent: its pieces (at most KPL_RUNNING_HEAD_PIECES here).
+        float lineX0 = gutterStart, lineX1 = gutterEnd;
+        for (size_t piece = 0; piece < pieces; piece++) {
+            lineX0 = kpl_minf(lineX0, pieceX0[piece]);
+            lineX1 = kpl_maxf(lineX1, pieceX1[piece]);
+        }
+        if (apart && outer && gap >= KPL_RUNNING_HEAD_GAP_EM * size
+            && kpl_head_on_measure(context, lineX0, lineX1, gutterStart, gutterEnd, -1, size)) {
+            return 1;  // a running head or foot in the margin: the body's lines next to it say nothing about it
+        }
+        if (apart || clear) {
+            int numberBefore = kpl_line_is_page_number(lineFirst, lastLetter);
+            int number = numberBefore || kpl_rest_is_page_number(context, at, ch);
+            // Not bold (chapter headings often are, running heads rarely) and not larger than the body.
+            uint32_t boldFlags = KPL_CHAR_BOLD | KPL_CHAR_DRAWN_BOLD;
+            float bodySize = kpl_maxf(context->bodySize, nearSize);
+            int headLike = number && (lastLetter->flags & boldFlags) == 0 && (ch->flags & boldFlags) == 0
+                && (!(bodySize > 0.0f) || size <= KPL_RUNNING_HEAD_MAX_SIZE * bodySize);
+            if (headLike) {
+                int numberLeft = rtl ? !numberBefore : numberBefore;
+                headLike = kpl_head_on_measure(context, lineX0, lineX1, gutterStart, gutterEnd, numberLeft, size);
+            }
+            if (headLike && ((apart && gap >= KPL_RUNNING_HEAD_GAP_EM * size)
+                             || (clear && pieces <= KPL_RUNNING_HEAD_CLOSE_PIECES))) {
+                return 1;  // a running head or foot with its page number
+            }
         }
     }
     if (stitched > 0) {
@@ -2358,7 +2455,7 @@ static KPLError kpl_build_lines(KPLPage *page) {
     // is right-to-left. A right-to-left line may open with a dash, digits or a Latin word ("- " before a line of
     // dialogue, "12" before an Arabic sentence); its direction is that of the letters that follow.
     unsigned char *aheadRtl = malloc(room);
-    KPLGutterContext gutters = { { NULL, 0 }, page->chars, page->charCount, page->pageBox, 0.0f, 0.0f };
+    KPLGutterContext gutters = { { NULL, 0 }, page->chars, page->charCount, page->pageBox, 0.0f, 0.0f, 0.0f };
     int ok = work.scratch != NULL && work.gaps != NULL && work.classes != NULL && work.spare != NULL
         && aheadRtl != NULL;
     ok = ok && kpl_build_run_index(page, &gutters.runs);

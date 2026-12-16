@@ -809,24 +809,40 @@ def case_wide_caesura_verse():
 # Cases for defects found in review round 6 (2026-12-16).
 
 HEAD_TITLE = "The Lanterns"
-DOUBLE_FOOT = ["at", "the", "age", "of", "12"]
+DOUBLE_FOOT = ["then", "1984"]
 BOLD_HEADING = ("3", "The Fall")
+OUTER_HEAD = ("THE LANTERNS", "17")
+CENTRED_FOOT = ("Jane Author", "1")
 
 
 def case_running_head_spacing():
     # Page 1: a running head set close above the body, as a word processor's default header (its baseline 21 pt
     # above the body's first line, single-spaced 14 pt body): the page number must come apart. Page 2: a
-    # double-spaced body (28 pt) whose last line, justified a word at a time and ending in a number, sits in the
-    # bottom band 28 pt under the line before: no word may come apart. Page 3: a bold chapter heading at body size
-    # set with a tab in the top margin band: "3" must stay with its title.
+    # double-spaced body (28 pt) with a long single-spaced block quote in the middle, whose last line "then ⇥ 1984"
+    # (justified a word at a time) sits in the bottom band 28 pt under the line before: no word may come apart
+    # (the step next to the line, not the page's commonest step, decides). Page 3: a bold chapter heading at body
+    # size set with a tab in the top margin band. Page 4: the same heading in italic, 5.5 em gap, 30 pt above the body
+    # below the margin band: "3" must stay with its title in both. Page 5: a 10 pt head 30 pt above a three-line page:
+    # the number must come apart. Page 6: a bold head across the measure in the top margin band: the number must come
+    # apart. Page 7: a footer centred on the measure, "Jane Author ⇥ 1", 21 pt under the body: the number must come
+    # apart.
     page1 = (text(HEAD_TITLE, LEFT, TOP + 21) + text("7", 530, TOP + 21)
              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
-    rows = 24
-    double = "".join(text(line, LEFT, TOP - 28 * i) for i, line in enumerate(EDGE_LINES[:rows]))
-    page2 = double + spread_words(DOUBLE_FOOT, [72, 150, 250, 350, 525], TOP - 28 * rows)
+    double_top = "".join(text(line, LEFT, TOP - 28 * i) for i, line in enumerate(EDGE_LINES[:6]))
+    quote = paragraph(EDGE_LINES[6:36], LEFT + 36, TOP - 28 * 6, pitch=14)[0]
+    double_end = "".join(text(line, LEFT, 132 - 28 * i) for i, line in enumerate(EDGE_LINES[36:39]))
+    page2 = double_top + quote + double_end + spread_words(DOUBLE_FOOT, [LEFT, 500], 48)
     page3 = (text(BOLD_HEADING[0], LEFT, 765, "F3", 12) + text(BOLD_HEADING[1], LEFT + 120, 765, "F3", 12)
              + paragraph(EDGE_LINES[:40], LEFT, 720)[0])
-    return [Page(page1), Page(page2), Page(page3)]
+    page4 = (text(BOLD_HEADING[0], LEFT, 730, "F2", 12) + text(BOLD_HEADING[1], LEFT + 66, 730, "F2", 12)
+             + paragraph(EDGE_LINES[:40], LEFT, 700)[0])
+    page5 = (text(OUTER_HEAD[0], LEFT, 730, "F1", 10) + text(OUTER_HEAD[1], 518, 730, "F1", 10)
+             + paragraph(EDGE_LINES[:3], LEFT, 700)[0])
+    page6 = (text(OUTER_HEAD[0], LEFT, 760, "F3", 12) + text(OUTER_HEAD[1], 512, 760, "F3", 12)
+             + paragraph(EDGE_LINES[:40], LEFT, 720)[0])
+    page7 = (paragraph(EDGE_LINES[:46], LEFT, TOP)[0]
+             + text(CENTRED_FOOT[0], 230, 69) + text(CENTRED_FOOT[1], 350, 69))
+    return [Page(page1), Page(page2), Page(page3), Page(page4), Page(page5), Page(page6), Page(page7)]
 
 
 CASES = {

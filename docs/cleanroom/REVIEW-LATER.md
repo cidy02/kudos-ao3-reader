@@ -103,21 +103,24 @@ These are what was left open on purpose:
     translating `lib/**` logic. Owner decision: rewrite both parts from a behaviour-only description by a writer who
     has not read the Ruby (the tag list can be taken from observed AO3 output), or accept them. Neither file is in
     `otwarchive-citations-check.md` yet. This branch changes neither file.
-34. PDF layout (rounds 4 to 6): wide gaps on one baseline are split only on clear evidence, as
+34. PDF layout (rounds 4 to 7): wide gaps on one baseline are split only on clear evidence, as
     `docs/PDF_ENGINE_PDFIUM.md` (Columns) describes. Known limits of the final rule: (a) tab-stop text is told from
     row-by-row columns by width (the narrow side under 8.5 em, or 4.25 em when every line has three or more pieces);
     (b) lines drawn across the gap in one go (verse with a caesura whose halves are both over 8.5 em, or columns drawn
     row by row) are split only when both facing edges line up like justified columns (within 0.3 em, on two thirds of
     the lines within 4 em), so ragged-right columns drawn row by row stay glued row by row (rare in fiction), and
     justified columns whose window is mostly short paragraph-end lines (dense dialogue) may too; (c) a running head
-    or foot is split only as the page's top or bottom line, in at most three pieces, at body size or smaller (at most
-    1.15 times the page's median text size) and not bold, at a gap of 3.5 em or more, and either (i) in the outer
-    margin band (top 6.5%, bottom 8%), at least 2.5 em from the body, with a gap of 6 em or more, or (ii) clear of the
-    body by its own line spacing plus 0.3 em (at least 1.5 em; 2.5 em when the page has too few lines to measure the
-    spacing) with a 1–4 digit page number on one side. Roman numerals are not read, so a roman-numbered head below the
-    outer band stays whole; a header set closer to a double-spaced body than one of its line steps stays glued to its
-    number; and a lone body-size line set the same way at a page's top or bottom edge (a contents entry "Epilogue … 41"
-    alone at a page's foot) is split too, and the app then drops its number as an edge page number; (d) a two-word line justified by word
+    or foot is split only as described in `PDF_ENGINE_PDFIUM.md` (top or bottom line in the 12% band, at most three
+    pieces, set on the text measure, then the outer-band rule or the page-number rule). Known limits: a three-piece
+    header set closer than 2.5 em ("Jane Author ⇥ The Lanterns ⇥ 1") keeps its number; a header set nearer a
+    double-spaced body than one of its line steps plus 0.3 em stays glued to its number; a two-piece line ending in a
+    number set below extra paragraph space (or below a block quote's last line followed by the body's wider spacing)
+    can count as clear and lose its number to the edge page-number rule; a regular-weight heading of up to 1.15 times
+    the body size that spans the measure or is centred, with its number at an edge, is split like a head; the measure
+    is a percentile of run edges, so a page of mostly short or indented runs may misplace it; roman numerals are not
+    read, so a roman-numbered head below the outer band stays whole; and a lone line set like a head at a page's top
+    or bottom (a contents entry "Epilogue … 41" alone at a page's foot) is split too, and the app then drops its
+    number as an edge page number; (d) a two-word line justified by word
     spacing (Tw) has no second stretched space to tell it from a trailing space before a gutter.
 35. PDF paragraphs: `kpp_has_text_in_vertical_band` scans every block for each gap between blocks, so a page with
     thousands of blocks takes seconds (about 4 s on a 16,000-segment test page, the same in every earlier build).
@@ -129,10 +132,13 @@ These are what was left open on purpose:
     without named holders.
 37. Editor: loading keeps literal `____spacer____` text (escaping it before the cleaner), where AO3's own cleaner
     would delete it; Kudos's `cleaned` string therefore differs from AO3's for such input (README, departure S5). An
-    unedited document is still handed back byte for byte (R1), marker included: round 5 switched R1 off for such
-    text, but round 6 found the app restores the loaded text itself when Rich Text made no edit
-    (`DraftSession+Handoff.swift`), so the switch only moved the caret and was reverted. A stored literal marker can
-    therefore still reach AO3 unescaped, and AO3 then turns it into an empty paragraph. The fix belongs in the app's
-    AO3 submit path (escape a flanked `spacer` in the posted chapter HTML fields) and needs a Mac build to test.
+    unedited document is still handed back byte for byte (R1), marker included. Round 5 switched R1 off for such text;
+    round 6 reverted that, because on a switch from Rich Text to HTML with no edit the app restores the loaded text
+    itself (`DraftSession+Handoff.swift`), so the switch there only moved the caret. Round 7 found that Done, Save and
+    Post from Rich Text save the core's snapshot instead (`DraftSession+Checkpoints.swift`), where round 5's change
+    had escaped the marker. So a stored literal marker reaches AO3 unescaped whenever the text goes out as loaded: an
+    unedited document from Rich Text, any text from HTML mode, a marker typed in HTML mode. AO3 then deletes it from
+    the writer's text (a marker alone between blank lines leaves a blank paragraph). The fix belongs in the app's AO3
+    submit path (escape the `s` of a flanked `spacer` in the posted chapter HTML fields) and needs a Mac build to test.
 38. Read Aloud: Core ML `CPUAndGPU` keeps the Kokoro model off the Neural Engine only; Core ML may still fall back to
     the CPU (BNNS), so the iOS 26 BNNS crash path is not ruled out for this model.
