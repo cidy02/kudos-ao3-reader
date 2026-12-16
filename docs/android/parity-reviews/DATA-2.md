@@ -200,4 +200,11 @@ and EPUB-install call sites), `backup/BackupValidator.kt` (one line), `core/mode
   `ActionParityFormsTest`, `SettingsA66ParityTest`).
 - Run 49693856650 on 2c536642: passed (`./gradlew build` successful, Kokoro variant job passed).
   Its step "Room schemas not in git" printed `17.json`.
-- Run on the review commits: to be filled in.
+- Run 49696959958 on 57ce32b6 (review fixes and this note): 4625 tests, 2 failed, both timing
+  flakes outside this package (`Brief3caScreenTest.row47NonemptyAccountPageFilteredToZeroHasClearWhichOnlyChangesLocalFilters`,
+  a `ComposeTimeoutException`; `ReadingLogServiceTest.readerViewModelRecordsLocatorActivityAndClampedListeningMode`,
+  already listed as a flake in SHELL-2). `:app:packageRelease` also failed; the new `--stacktrace`
+  shows why: `java.lang.OutOfMemoryError: Java heap space` in `PackageAndroidArtifact`, so the
+  occasional packaging failure is the runner's Gradle heap, not code. The new DATA-2 tests passed.
+  Owner decision: raise `org.gradle.jvmargs` for CI. 2c536642's run, with the same code apart from
+  the review fixes, passed in full.
