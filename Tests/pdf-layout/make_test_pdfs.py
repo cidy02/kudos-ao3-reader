@@ -689,8 +689,9 @@ RUNNING_HEADS = [("CHAPTER ONE", "17"), ("18", "THE LANTERNS"), ("Jane Author", 
 
 def case_running_heads():
     # Running heads and feet set with a tab: a wide gap and no space glyph between the head and the page number, and
-    # nothing around them but the body. The number must come apart from the head (the paragraph rules then drop it
-    # as a margin page number, and the app drops repeated heads). Page 1: number at the right of the head; page 2: at
+    # nothing around them but the body. The number must come apart from the head (the paragraph rules drop it as a
+    # margin page number when its ink lies in the margin band, as on page 3; on pages 1 and 2 it ends just below the
+    # band and stays a paragraph of its own, `REVIEW-LATER.md` item 39). Page 1: number at the right of the head; page 2: at
     # its left; page 3: a foot; page 4: a head with no number, standing apart from the body in the top margin; page 5:
     # a head with a roman page number, apart from the body in the top margin.
     body = paragraph(wrap(PROSE[0] + " " + PROSE[1], 85), LEFT, 700)[0]
@@ -816,12 +817,10 @@ CENTRED_FOOT = ("Jane Author", "1")
 LONG_HEAD = ("17", "The Lanterns of the Long Night Returning")
 CONTENTS_ROW = ("Part One", "The Fall", "3")
 COLUMN_TOP = ["came in", "1984"]
-
-
-def centred(txt, y, font="F1", size=12, middle=None):
-    # A rough centring for the base-14 Times faces (about half an em per character).
-    middle = middle if middle is not None else (LEFT + 525) / 2
-    return text(txt, round(middle - 0.25 * size * len(txt)), y, font, size)
+CAPS_TITLE = "THE LANTERNS"
+NO_NUMBER = ("Prologue", "The Fall")
+NARROW_YEAR = ("they came in", "1984")
+WIDE_TITLE = "The Lanterns of the Long Night Returning Home"
 
 
 def case_running_head_spacing():
@@ -836,8 +835,8 @@ def case_running_head_spacing():
     # page: the number must come apart. Page 6: a bold head across the measure in the top margin band: the number must
     # come apart. Page 7: a footer centred on the measure, "Jane Author ⇥ 1", 21 pt under the body: the number must
     # come apart. Page 8: a bold "3 ⇥ The Fall" centred, 30 pt above the body below the margin band: stays whole (bold,
-    # which running heads rarely are). Page 9: a close header whose number sits on a tab stop 60 pt short of the right edge: the
-    # number must come apart. Page 10: a close header "Jane Author ⇥ 17" with the number centred: the number must come
+    # which running heads rarely are). Page 9: a close header whose number sits on a tab stop 80 pt short of the body's right edge:
+    # the number must come apart. Page 10: a close header "Jane Author ⇥ 17" with the number centred: the number must come
     # apart. Page 11: an italic "3 ⇥ The Fall" over three lines (too few runs to place the measure): stays whole.
     # Page 12: a 16 pt regular "3 ⇥ The Fall" centred over a 12 pt body: stays whole (larger than the body).
     # Page 13: a close header "17 ⇥ (long title)" whose whole line is centred, its title off centre: the number must
@@ -847,6 +846,14 @@ def case_running_head_spacing():
     # Page 16: two columns on offset baselines, the left single-spaced, the right double-spaced; the right column's
     # first line "came in ⇥ 1984" (justified a word at a time) stands one double step above the next line of its own
     # column: stays whole (the step is read in the line's own column, not from the left column's lines between).
+    # Page 17: a regular "3 ⇥ The Fall" with a 7 em gap 30 pt above the body: stays whole (a chapter heading's shape,
+    # though it stands apart at a wide gap). Page 18: a close header "17 ⇥ THE LANTERNS" with its title centred on
+    # the body: the number must come apart. Page 19: "17 ⇥ (long title)" with the number indented and the title starting
+    # before the middle and ending at the body's right edge: the number must come apart. Page 20: a top line "Prologue ⇥ The Fall" 24 pt above the body: stays whole (no page
+    # number). Page 21: a top line "they came in ⇥ 1984" with a 3 em gap, 24 pt above the body: stays whole (too
+    # narrow a gap). Pages 22 and 23: "3 ⇥ The Fall" centred 30 pt above the body with only the title, then only the
+    # number, bold: stays whole. Page 24: a chapter's first page set low, its top line "they came in ⇥ 1984" 30 pt
+    # above the body but far below the top band: stays whole.
     page1 = (text(HEAD_TITLE, LEFT, TOP + 21) + text("7", 530, TOP + 21)
              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
     double_top = "".join(text(line, LEFT, TOP - 28 * i) for i, line in enumerate(EDGE_LINES[:6]))
@@ -865,7 +872,7 @@ def case_running_head_spacing():
              + text(CENTRED_FOOT[0], 230, 69) + text(CENTRED_FOOT[1], 350, 69))
     page8 = (text(BOLD_HEADING[0], 250, 730, "F3", 12) + text(BOLD_HEADING[1], 306, 730, "F3", 12)
              + paragraph(EDGE_LINES[:40], LEFT, 700)[0])
-    page9 = (text(HEAD_TITLE, LEFT, TOP + 21) + text("7", 460, TOP + 21)
+    page9 = (text(HEAD_TITLE, LEFT, TOP + 21) + text("7", 400, TOP + 21)
              + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
     page10 = (text(CENTRED_FOOT[0], LEFT, TOP + 21) + text("17", 292, TOP + 21)
               + paragraph(EDGE_LINES[:40], LEFT, TOP)[0])
@@ -882,8 +889,20 @@ def case_running_head_spacing():
     left = "".join(text(line[:34], LEFT, TOP - 7 - 14 * i) for i, line in enumerate(EDGE_LINES[:40]))
     right = "".join(text(line[:34], 320, TOP - 28 * i) for i, line in enumerate(EDGE_LINES[:20]))
     page16 = spread_words(COLUMN_TOP, [320, 500], TOP + 28) + left + right
+    body = paragraph(EDGE_LINES[:40], LEFT, TOP)[0]
+    page17 = text(BOLD_HEADING[0], LEFT, 730) + text(BOLD_HEADING[1], LEFT + 90, 730) + paragraph(EDGE_LINES[:40],
+                                                                                                    LEFT, 700)[0]
+    page18 = text(LONG_HEAD[0], LEFT, TOP + 21) + text(CAPS_TITLE, 232, TOP + 21) + body
+    page19 = text(LONG_HEAD[0], 150, TOP + 21) + text(WIDE_TITLE, 250, TOP + 21) + body
+    page20 = spread_words(NO_NUMBER, [LEFT, 300], TOP + 24) + body
+    page21 = spread_words(NARROW_YEAR, [LEFT, 168], TOP + 24) + body
+    lower = paragraph(EDGE_LINES[:40], LEFT, 700)[0]
+    page22 = text(BOLD_HEADING[0], 250, 730) + text(BOLD_HEADING[1], 306, 730, "F3") + lower
+    page23 = text(BOLD_HEADING[0], 250, 730, "F3") + text(BOLD_HEADING[1], 306, 730) + lower
+    page24 = spread_words(NARROW_YEAR, [LEFT, 400], 480) + paragraph(EDGE_LINES[:20], LEFT, 450)[0]
     return [Page(page) for page in (page1, page2, page3, page4, page5, page6, page7, page8, page9, page10, page11,
-                                    page12, page13, page14, page15, page16)]
+                                    page12, page13, page14, page15, page16, page17, page18, page19, page20, page21,
+                                    page22, page23, page24)]
 
 
 CASES = {

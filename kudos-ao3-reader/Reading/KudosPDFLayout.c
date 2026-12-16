@@ -1470,8 +1470,9 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
 /// only where both edges facing the gap line up like justified columns: on at least two of the lines and two thirds
 /// of them (the gap's own line included), within KPL_JUSTIFIED_EDGE_EM of the edge.
 #define KPL_JUSTIFIED_EDGE_EM 0.3f
-/// A running head or foot is the page's top or bottom line, cut in at most KPL_RUNNING_HEAD_PIECES pieces, that does
-/// not have a chapter heading's shape (kpl_chapter_heading_shape: "3 ⇥ The Fall"). It is split at a gap of at least
+/// A running head or foot is the page's top or bottom line, within KPL_RUNNING_HEAD_BAND of that edge of the page and
+/// cut in at most KPL_RUNNING_HEAD_PIECES pieces, that does not have a chapter heading's shape
+/// (kpl_chapter_heading_shape: "3 ⇥ The Fall"). It is split at a gap of at least
 /// KPL_RUNNING_HEAD_GAP_EM when it stands at least KPL_RUNNING_HEAD_SPACE_EM from the body and either lies in the
 /// page's outer margin band (KPL_TOP_MARGIN_BAND, KPL_BOTTOM_MARGIN_BAND) or is "head-like": one side of the gap is a
 /// 1–4 digit page number, and neither character next to the gap is bold or set larger than KPL_RUNNING_HEAD_MAX_SIZE
@@ -1479,7 +1480,8 @@ static int kpl_build_run_index(const KPLPage *page, KPLRunIndex *index) {
 /// processors set a header by default, is split at a gap of at least KPL_RUNNING_HEAD_NUMBER_GAP_EM (a footnote's
 /// number stands closer to its text) when it is cut in at most KPL_RUNNING_HEAD_CLOSE_PIECES pieces and stands from
 /// the body by at least the body's own line step there plus KPL_RUNNING_HEAD_MARGIN_EM (and at least
-/// KPL_RUNNING_HEAD_CLEAR_EM), so a body line at the body's own spacing never counts.
+/// KPL_RUNNING_HEAD_CLEAR_EM), so a body line at the body's own spacing never counts; a line with its number first
+/// takes this closer rule only where the text measure is known (kpl_body_metrics).
 #define KPL_RUNNING_HEAD_BAND 0.12f
 #define KPL_RUNNING_HEAD_SPACE_EM 2.5f
 #define KPL_RUNNING_HEAD_CLEAR_EM 1.5f

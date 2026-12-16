@@ -103,7 +103,7 @@ These are what was left open on purpose:
     translating `lib/**` logic. Owner decision: rewrite both parts from a behaviour-only description by a writer who
     has not read the Ruby (the tag list can be taken from observed AO3 output), or accept them. Neither file is in
     `otwarchive-citations-check.md` yet. This branch changes neither file.
-34. PDF layout (rounds 4 to 8): wide gaps on one baseline are split only on clear evidence, as
+34. PDF layout (rounds 4 to 9): wide gaps on one baseline are split only on clear evidence, as
     `docs/PDF_ENGINE_PDFIUM.md` (Columns) describes. Known limits of the final rule: (a) tab-stop text is told from
     row-by-row columns by width (the narrow side under 8.5 em, or 4.25 em when every line has three or more pieces);
     (b) lines drawn across the gap in one go (verse with a caesura whose halves are both over 8.5 em, or columns drawn
@@ -118,11 +118,18 @@ These are what was left open on purpose:
     set apart from the body by extra paragraph space, at the page's top or bottom (or below a block quote's last line
     followed by the body's wider spacing), can count as clear and lose its number to the edge page-number rule; a
     chapter heading "3 ⇥ The Fall" that is not bold and no larger than 1.15 times the body is split like a head when
-    the whole line is centred, or its title starts past the middle or reaches the far edge (a bold heading in the
-    outer margin band is split too); the measure is read only on pages with six or more runs and is a percentile of
+    the whole line or its title alone is centred, or its title starts past the middle or reaches the far edge (a bold
+    heading in the outer margin band is split too), and the app may then drop the "3" as an edge page number; a head
+    with its number first and its title on a tab stop left of the middle ("17 ⇥ The Lanterns", the title short of
+    centre) keeps its number; a header or footer that stays glued and is set at the body's own line step (a
+    LibreOffice document whose default paragraph style is 1.5 or double spaced spaces its header the same way)
+    is joined into the body's first or last paragraph ("The Lanterns 1 Mara counted…"), where the app's edge rules
+    cannot remove it; the measure is read only on pages with six or more runs and is a percentile of
     run edges, so a page of mostly short or indented runs may misplace it, and on a sparser page a number-first line
     is judged on the wider evidence alone; roman numerals are not read, so a roman-numbered head below the outer band
-    stays whole; and a lone line set like a head at a page's top or bottom (a contents entry "Epilogue … 41" alone
+    stays whole; the right-to-left branch of the chapter-heading shape, the three-piece limit, the 1.5 em floor and
+    2.5 em fallback on the close spacing, the near line's size and the 64-run scan limit have no test of their own;
+    and a lone line set like a head at a page's top or bottom (a contents entry "Epilogue … 41" alone
     at a page's foot) is split too, and the app then drops its number as an edge page number; (d) a two-word line
     justified by word spacing (Tw) has no second stretched space to tell it from a trailing space before a gutter.
 35. PDF paragraphs: `kpp_has_text_in_vertical_band` scans every block for each gap between blocks, so a page with
@@ -145,3 +152,11 @@ These are what was left open on purpose:
     submit path (escape the `s` of a flanked `spacer` in the posted chapter HTML fields) and needs a Mac build to test.
 38. Read Aloud: Core ML `CPUAndGPU` keeps the Kokoro model off the Neural Engine only; Core ML may still fall back to
     the CPU (BNNS), so the iOS 26 BNNS crash path is not ruled out for this model.
+39. PDF import (app side, round 9): a running head's page number that the layout splits off but whose ink lies just
+    below the paragraph rules' margin band (a LibreOffice header with default 2 cm margins, or `running_heads`
+    pages 1 and 2) stays a paragraph of its own, second on the page ("The Lanterns", "1", body…).
+    `PDFParagraphRepair.withoutRunningHeadersAndFooters` drops bare numbers only from a page's first and last blocks,
+    before it removes repeated heads, so the number survives as a stray paragraph, and `joinBrokenParagraphs` can join
+    it to the previous page's paragraph when that ends in a comma. Fix in Swift (run the edge bare-number pass again
+    after repeated heads are removed), or mark split-off head numbers in the C layout so the app drops them wherever
+    they sit. Needs a Mac build to test.
