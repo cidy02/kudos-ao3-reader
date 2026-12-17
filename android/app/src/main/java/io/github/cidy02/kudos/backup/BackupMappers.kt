@@ -5,7 +5,9 @@ import io.github.cidy02.kudos.core.model.Bookmark
 import io.github.cidy02.kudos.core.model.CustomFont
 import io.github.cidy02.kudos.core.model.ReadingAnnotation
 import io.github.cidy02.kudos.core.model.ReadingQueue
+import io.github.cidy02.kudos.core.model.ReadingQueueKind
 import io.github.cidy02.kudos.core.model.ReadingQueueMembership
+import io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates
 import io.github.cidy02.kudos.core.model.SavedSearch
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.SyncTombstone
@@ -31,6 +33,9 @@ fun BackupLibrarySnapshot.toV2Manifest(
     val collectionIdsByWork = collections
         .flatMap { collection -> collection.workIds.map { workId -> workId to collection.id } }
         .groupBy({ BackupPaths.normalizeIdForComparison(it.first) }, { it.second })
+    // DATA-4: each queue's sources ride in its record; a saved-search link counts only while its search exists.
+    val sourcesByQueue = queueSources.groupBy { BackupPaths.normalizeIdForComparison(it.queueID) }
+    val liveSearchIds = savedSearches.mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
 
     return KudosBackupManifest(
         version = BackupVersion.CURRENT,
@@ -62,11 +67,17 @@ fun BackupLibrarySnapshot.toV2Manifest(
         readingQueues = readingQueues
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
             .map { queue ->
-                queue.toBackupReadingQueue(
-                    queueTagNamesByQueueId[queue.id]
-                        ?: queueTagNamesByQueueId[BackupPaths.normalizeIdForComparison(queue.id)]
-                        .orEmpty()
-                )
+                with(QueueAndSessionRecords) {
+                    queue.toBackupReadingQueue(
+                        queueTagNamesByQueueId[queue.id]
+                            ?: queueTagNamesByQueueId[BackupPaths.normalizeIdForComparison(queue.id)]
+                            .orEmpty()
+                    ).withSources(
+                        queue,
+                        sourcesByQueue[BackupPaths.normalizeIdForComparison(queue.id)].orEmpty(),
+                        liveSearchIds
+                    )
+                }
             },
         readingQueueMemberships = readingQueueMemberships
             .sortedBy { BackupPaths.normalizeIdForComparison(it.id) }
@@ -456,7 +467,8 @@ fun WorkCollection.toBackupCollection(): BackupCollection {
         colorHex = colorHex,
         keepsWorksOffline = keepsWorksOffline,
         showsOnHome = showsOnHome,
-        workOrderRaw = workOrderRaw
+        workOrderRaw = workOrderRaw,
+        lastMembershipChangedAt = lastMembershipChangedAt?.let(BackupValidator::formatInstant)
     )
 }
 
@@ -491,7 +503,10 @@ fun BackupCollection.toWorkCollection(
         colorHex = colorHex,
         keepsWorksOffline = keepsWorksOffline,
         showsOnHome = showsOnHome ?: false,
-        workOrderRaw = workOrderRaw.orEmpty()
+        workOrderRaw = workOrderRaw.orEmpty(),
+        lastMembershipChangedAt = WorkRecordFieldsMerge.parseArchiveDate(
+            lastMembershipChangedAt, "collection.lastMembershipChangedAt"
+        )
     )
 }
 
@@ -500,7 +515,8 @@ fun SavedSearch.toBackupSavedSearch(): BackupSavedSearch {
         id = BackupPaths.canonicalUuid(id, "savedSearch.id"),
         name = name,
         dateAdded = BackupValidator.formatInstant(dateAdded),
-        filters = filtersJson.toJsonObjectOrEmpty()
+        filters = filtersJson.toJsonObjectOrEmpty(),
+        lastOpenedAt = lastOpenedAt?.let(BackupValidator::formatInstant)
     )
 }
 
@@ -512,7 +528,8 @@ fun BackupSavedSearch.toSavedSearch(
         id = BackupPaths.canonicalUuid(id, "savedSearch.id"),
         name = nameOverride,
         dateAdded = BackupValidator.parseInstant(dateAdded, "savedSearch.dateAdded", exportedAt),
-        filtersJson = filters.toString()
+        filtersJson = filters.toString(),
+        lastOpenedAt = WorkRecordFieldsMerge.parseArchiveDate(lastOpenedAt, "savedSearch.lastOpenedAt")
     )
 }
 
@@ -597,8 +614,13 @@ fun ReadingQueue.toBackupReadingQueue(tagNames: List<String> = emptyList()): Bac
         colorHex = colorHex,
         tagNames = tagNames.normalizedNames().sorted(),
         isPinned = isPinned,
-        keepsWorksOffline = keepsWorksOffline,
-        notes = notes
+        // iOS: a smart queue never keeps works offline.
+        keepsWorksOffline = if (kindRaw == ReadingQueueKind.SMART) false else keepsWorksOffline,
+        notes = notes,
+        // iOS: rules travel only on a queue whose kind uses them.
+        smartRulesJSON = smartRulesJSON.takeUnless {
+            kindRaw == ReadingQueueKind.CUSTOM || kindRaw == ReadingQueueKind.SAVED_FOR_LATER
+        }
     )
 }
 
@@ -630,7 +652,7 @@ fun ReadingSessionEntity.toBackupReadingSession(): BackupReadingSession {
         chapterCountAtVisit = chapterCountAtVisit,
         didFinish = didFinish,
         lastModifiedAt = BackupValidator.formatInstant(lastModifiedAt)
-    )
+    ).let { with(ReadingSessionRecords) { it.withRecordedFields(this@toBackupReadingSession) } }
 }
 
 fun BackupReadingSession.toReadingSession(exportedAt: Instant? = null): ReadingSessionEntity {
@@ -668,7 +690,12 @@ fun BackupReadingSession.toReadingSession(exportedAt: Instant? = null): ReadingS
         lastModifiedAt = lastModifiedAt.takeIf { it.isNotBlank() }?.let {
             BackupValidator.parseInstant(it, "readingSession.lastModifiedAt", exportedAt)
         } ?: ended
-    )
+    ).let { session ->
+        // DATA-4, iOS new-session restore: the snapshot over the defaults, then the chapter timing.
+        with(ReadingSessionRecords) {
+            session.withSnapshot(this@toReadingSession).withChapterTiming(this@toReadingSession, fillOnly = false)
+        }
+    }
 }
 
 fun ReadingFavoriteEntity.toBackupReadingFavorite(): BackupReadingFavorite = BackupReadingFavorite(
@@ -763,8 +790,14 @@ fun BackupReadingQueue.toReadingQueue(exportedAt: Instant? = null): ReadingQueue
         hue = hue,
         colorHex = colorHex,
         isPinned = isPinned ?: false,
-        keepsWorksOffline = keepsWorksOffline,
-        notes = notes
+        keepsWorksOffline = if (kindRaw == ReadingQueueKind.SMART) false else keepsWorksOffline,
+        notes = notes,
+        // DATA-4, iOS: a custom queue or Saved for Later never stores rules. The source clocks are
+        // set by the queue-source pass, not here.
+        smartRulesJSON = smartRulesJSON.takeUnless {
+            kindRaw.ifBlank { ReadingQueueKind.CUSTOM } == ReadingQueueKind.CUSTOM ||
+                kindRaw == ReadingQueueKind.SAVED_FOR_LATER
+        }
     )
 }
 
@@ -777,7 +810,20 @@ fun ReadingQueueMembership.toBackupReadingQueueMembership(): BackupReadingQueueM
         lastModifiedAt = lastModifiedAt?.let(BackupValidator::formatInstant),
         sortOrderInQueue = sortOrderInQueue,
         note = note
-    )
+    ).let { backup ->
+        // DATA-4, iOS `init?(membership:)`: the state only when recorded or not `inLine`, and the
+        // origin as `ReadingQueueMembershipOrigin.normalized` reads it.
+        val state = ReadingQueueMembershipStates.state(stateRaw)
+        val recorded = stateWasRecorded || state != ReadingQueueMembershipStates.IN_LINE
+        val origin = ReadingQueueMembershipStates.normalizedOrigin(originKindRaw, originSearchID, originLabel)
+        backup.copy(
+            stateRaw = state.takeIf { recorded },
+            stateWasRecorded = true.takeIf { recorded },
+            originKindRaw = origin?.first,
+            originSearchID = origin?.second?.let { runCatching { BackupPaths.canonicalUuid(it) }.getOrNull() },
+            originLabel = origin?.third
+        )
+    }
 }
 
 fun BackupReadingQueueMembership.toReadingQueueMembership(
@@ -800,7 +846,19 @@ fun BackupReadingQueueMembership.toReadingQueueMembership(
         ) ?: queued,
         sortOrderInQueue = sortOrderInQueue,
         note = note
-    )
+    ).let { membership ->
+        // DATA-4, iOS new-membership restore: `restoredState`, recorded as the archive says (or
+        // whenever it is not `inLine`), and the normalized origin.
+        val (state, recorded) = QueueAndSessionRecords.newMembershipState(this)
+        val origin = ReadingQueueMembershipStates.normalizedOrigin(originKindRaw, originSearchID, originLabel)
+        membership.copy(
+            stateRaw = state,
+            stateWasRecorded = recorded,
+            originKindRaw = origin?.first,
+            originSearchID = origin?.second,
+            originLabel = origin?.third
+        )
+    }
 }
 
 fun ReadingAnnotation.toBackupAnnotation(): BackupAnnotation {

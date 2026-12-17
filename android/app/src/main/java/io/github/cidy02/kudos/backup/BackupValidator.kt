@@ -228,13 +228,17 @@ object BackupValidator {
         // Queues/annotations/tombstones are applied by BackupMergeService; carry
         // them through here unchanged so re-export doesn't drop anything.
         // DATA-3: followed tags, tag aliases and insights events are checked as iOS decodes them.
-        return TagAndInsightsRecords.validate(
-            manifest.copy(
-                works = works,
-                bookmarks = bookmarks,
-                fonts = fonts,
-                collections = collections,
-                savedSearches = savedSearches
+        // DATA-4: so are the queue sources, membership origins and the other new record dates.
+        return QueueAndSessionRecords.validate(
+            TagAndInsightsRecords.validate(
+                manifest.copy(
+                    works = works,
+                    bookmarks = bookmarks,
+                    fonts = fonts,
+                    collections = collections,
+                    savedSearches = savedSearches
+                ),
+                now
             ),
             now
         )

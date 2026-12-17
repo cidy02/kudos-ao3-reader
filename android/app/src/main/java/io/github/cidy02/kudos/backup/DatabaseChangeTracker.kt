@@ -25,7 +25,9 @@ class DatabaseChangeTracker(
         "followed_tags",
         "tag_aliases",
         "chapter_update_events",
-        "own_ao3_action_events"
+        "own_ao3_action_events",
+        // DATA-4: a queue's sources travel in the queue's record.
+        "queue_sources"
     ) {
         override fun onInvalidated(tables: Set<String>) {
             appScope.launch(Dispatchers.IO) {

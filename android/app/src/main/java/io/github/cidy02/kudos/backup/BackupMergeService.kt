@@ -7,6 +7,7 @@ import io.github.cidy02.kudos.core.model.ReadingAnnotation
 import io.github.cidy02.kudos.core.model.ReadingQueue
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
 import io.github.cidy02.kudos.core.model.ReadingQueueMembership
+import io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates
 import io.github.cidy02.kudos.core.model.SavedSearch
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.SyncTombstone
@@ -17,6 +18,7 @@ import io.github.cidy02.kudos.core.model.collectionMembershipRecordId
 import io.github.cidy02.kudos.core.model.readiumProgress
 import io.github.cidy02.kudos.core.model.totalProgressionIn
 import io.github.cidy02.kudos.data.local.entity.FandomReadWatermarkEntity
+import io.github.cidy02.kudos.data.local.entity.QueueSourceEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingFavoriteEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
 import io.github.cidy02.kudos.reader.ReaderProgressGate
@@ -91,8 +93,7 @@ object BackupMergeService {
         val archivedTombstones = manifest.tombstones + manifest.insightsEventTombstones.orEmpty()
             .filter { SyncTombstoneRecordType.isInsightsEvent(it.recordTypeRaw) }
         archivedTombstones.forEach { archived ->
-            // A kind this build does not apply (iOS followedTag/tagAlias/queueSource/insights events, or a
-            // newer app's kind) touches no local data, like iOS skipping a kind it does not know; a blank
+            // A kind this build does not apply (a newer app's kind) touches no local data, like iOS skipping a kind it does not know; a blank
             // kind still fails the import (owner decision 18 A, 2026-11-25). DATA-1: a trusted, signed
             // one is still kept, so every manifest this device writes carries it on.
             val kind = archived.recordTypeRaw.trim()
@@ -450,6 +451,21 @@ object BackupMergeService {
             }
         }
 
+        // DATA-4, iOS `restore`: each archived queue's sources after the saved searches, then the
+        // smart-queue sweep. The pass also sets the queues' two source clocks.
+        val queueSourceMerge = QueueAndSessionRecords.mergeQueueSources(
+            current = current.queueSources,
+            incomingQueues = manifest.readingQueues,
+            queues = finishedQueues,
+            queueIdRemap = queueMerge.queueIdRemap,
+            savedSearches = savedSearches,
+            tombstoneIndex = tombstoneIndex,
+            mode = mode,
+            now = now,
+            tombstonesById = tombstonesById
+        )
+        val restoredQueues = queueSourceMerge.queues.sortedBy { it.sortOrder }
+
         val readingSessions = mergeReadingSessions(
             current = current.readingSessions,
             incoming = manifest.readingSessions,
@@ -536,7 +552,8 @@ object BackupMergeService {
                 epubWorkIds = currentEpubIds + epubFilesToWrite.keys,
                 fontFilesByFileName = current.fontFilesByFileName + fontMerge.filesToWrite,
                 tombstones = tombstonesById.values.sortedBy { it.id },
-                readingQueues = finishedQueues,
+                readingQueues = restoredQueues,
+                queueSources = queueSourceMerge.sources,
                 readingQueueMemberships = queueMerge.memberships,
                 annotations = annotationMerge.items,
                 readingSessions = readingSessions,
@@ -577,7 +594,7 @@ object BackupMergeService {
                 }
             },
             removedReadingQueues = current.readingQueues.filter { local ->
-                finishedQueues.none {
+                restoredQueues.none {
                     BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id)
                 }
             },
@@ -606,6 +623,11 @@ object BackupMergeService {
             },
             removedOwnAO3ActionEvents = current.ownAO3ActionEvents.filter { local ->
                 ownAO3ActionEvents.none { BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id) }
+            },
+            removedQueueSources = current.queueSources.filter { local ->
+                queueSourceMerge.sources.none {
+                    BackupPaths.normalizeIdForComparison(it.id) == BackupPaths.normalizeIdForComparison(local.id)
+                }
             },
             workIdRemap = workIdRemap
         )
@@ -792,6 +814,9 @@ object BackupMergeService {
                 result.snapshot.ownAO3ActionEvents, fresh.ownAO3ActionEvents, { it.id }) {
                 resolved("ownAO3ActionEvent", remerged.ownAO3ActionEvents, it, { row -> row.id }, { row -> row.lastModifiedAt })
             },
+            // DATA-4: a source changed since capture (a check, a visit) is kept as it is now.
+            queueSources = retain("queueSource", captured.queueSources, result.snapshot.queueSources,
+                fresh.queueSources, { it.id }),
             // Adopted archive deletions are not local apply conflicts to cancel.
             tombstones = retain("tombstone", captured.tombstones, result.snapshot.tombstones.filterNot {
                 BackupPaths.normalizeIdForComparison(it.id) in result.adoptedIncomingTombstoneIds
@@ -826,7 +851,8 @@ object BackupMergeService {
             ) { it.id },
             removedOwnAO3ActionEvents = unchanged(
                 "ownAO3ActionEvent", result.removedOwnAO3ActionEvents, fresh.ownAO3ActionEvents
-            ) { it.id }
+            ) { it.id },
+            removedQueueSources = unchanged("queueSource", result.removedQueueSources, fresh.queueSources) { it.id }
         )
         val omissionKinds = mapOf(
             SyncTombstoneRecordType.BOOKMARK to "bookmark",
@@ -1485,7 +1511,11 @@ object BackupMergeService {
             val restored = archived.toWorkCollection(exportedAt = exportedAt)
             collectionsById[id] = restored.copy(
                 dateAdded = existing?.let { minInstant(it.dateAdded, restored.dateAdded) } ?: restored.dateAdded,
-                workIds = restored.workIds.map { remapWorkId(it, workIdRemap) }.distinct()
+                workIds = restored.workIds.map { remapWorkId(it, workIdRemap) }.distinct(),
+                // DATA-4, iOS: Replace too keeps the newer membership clock, and an absent key the local one.
+                lastMembershipChangedAt = restored.lastMembershipChangedAt
+                    ?.let { maxInstant(existing?.lastMembershipChangedAt, it) }
+                    ?: existing?.lastMembershipChangedAt
             )
             if (existing == null) created += 1 else updated += 1
         }
@@ -1710,7 +1740,11 @@ object BackupMergeService {
             colorHex = chosenHex,
             keepsWorksOffline = keepsOffline,
             showsOnHome = onHome,
-            workOrderRaw = orderRaw
+            workOrderRaw = orderRaw,
+            // DATA-4, iOS: the newer of the two in every mode; an absent key keeps the local one.
+            lastMembershipChangedAt = WorkRecordFieldsMerge.parseArchiveDate(
+                archived.lastMembershipChangedAt, "collection.lastMembershipChangedAt"
+            )?.let { maxInstant(existing.lastMembershipChangedAt, it) } ?: existing.lastMembershipChangedAt
         )
     }
 
@@ -1756,6 +1790,8 @@ object BackupMergeService {
                 names += restoredName
                 created += 1
             } else {
+                // DATA-4, iOS: a visit moves forward, or Replace takes the archive's.
+                val opened = WorkRecordFieldsMerge.parseArchiveDate(archived.lastOpenedAt, "savedSearch.lastOpenedAt")
                 searchesById[id] = existing.copy(
                     name = archived.name,
                     dateAdded = BackupValidator.parseInstant(
@@ -1763,7 +1799,10 @@ object BackupMergeService {
                         "savedSearch.dateAdded",
                         exportedAt
                     ),
-                    filtersJson = archived.filters.toString()
+                    filtersJson = archived.filters.toString(),
+                    lastOpenedAt = if (opened != null && (mode == BackupImportMode.REPLACE_LIBRARY ||
+                            existing.lastOpenedAt == null || opened.isAfter(existing.lastOpenedAt))
+                    ) opened else existing.lastOpenedAt
                 )
                 names += archived.name
                 updated += 1
@@ -1949,7 +1988,14 @@ object BackupMergeService {
                         // a restore rename it, and nothing may soft-delete it —
                         // there is no UI that could ever bring it back.
                         name = if (isSystemQueue) ReadingQueueKind.SAVED_FOR_LATER_NAME else restored.name,
-                        kindRaw = if (isSystemQueue) ReadingQueueKind.SAVED_FOR_LATER else restored.kindRaw,
+                        // DATA-4, iOS: an archive's "custom" (how older builds read any kind they
+                        // did not know) never downgrades a queue this device knows as another kind.
+                        kindRaw = when {
+                            isSystemQueue -> ReadingQueueKind.SAVED_FOR_LATER
+                            restored.kindRaw == ReadingQueueKind.CUSTOM && existing.kindRaw != ReadingQueueKind.CUSTOM ->
+                                existing.kindRaw
+                            else -> restored.kindRaw
+                        },
                         // Archived sort is not applied to Saved for Later. iOS
                         // keeps `min(local, -1000)` from ensure.
                         sortOrder = if (isSystemQueue) {
@@ -1970,13 +2016,19 @@ object BackupMergeService {
                         dateUpdated = maxOf(existing.dateUpdated, restored.dateUpdated),
                         lastMembershipChangedAt = maxInstant(existing.lastMembershipChangedAt, restored.lastMembershipChangedAt)
                     )
-                    val filled = fillQueueFields(existing, archived, incomingWins = true, exportedAt = exportedAt)
+                    val filled = fillQueueFields(
+                        existing.copy(kindRaw = base.kindRaw), archived, incomingWins = true, exportedAt = exportedAt
+                    )
                     queuesById[id] = base.copy(
                         hue = filled.hue,
                         colorHex = filled.colorHex,
                         isPinned = filled.isPinned,
                         keepsWorksOffline = filled.keepsWorksOffline,
-                        notes = filled.notes
+                        notes = filled.notes,
+                        smartRulesJSON = filled.smartRulesJSON,
+                        // Set by the queue-source pass below, never by the queue record alone.
+                        searchSourcesModifiedAt = existing.searchSourcesModifiedAt,
+                        sourcesModifiedAt = existing.sourcesModifiedAt
                     )
                     queuesUpdated += 1
                 } else {
@@ -2000,6 +2052,17 @@ object BackupMergeService {
         val membershipsById = currentMemberships.associateByTo(linkedMapOf()) {
             BackupPaths.normalizeIdForComparison(it.id)
         }
+        // X-4 (DATA-4), iOS `work.queueMemberships.first(where: { $0.queue?.id == queue.id })`: a
+        // work is in a queue once. The same work added to the same queue on two devices offline
+        // has two ids; the archive's row lands on this device's row, which keeps its id.
+        fun pairKey(queueId: String, workId: String) =
+            "${BackupPaths.normalizeIdForComparison(queueId)}|${BackupPaths.normalizeIdForComparison(workId)}"
+        val membershipIdByPair = linkedMapOf<String, String>()
+        membershipsById.forEach { (id, membership) ->
+            membershipIdByPair.putIfAbsent(pairKey(membership.queueID, membership.workID), id)
+        }
+        // Local rows the archive accounted for (matched or created), for Replace's cleanup.
+        val resolvedMembershipIds = mutableSetOf<String>()
         var membershipsCreated = 0
         var membershipsUpdated = 0
         var membershipsSuppressed = 0
@@ -2016,6 +2079,8 @@ object BackupMergeService {
             )
             if (queueId !in queuesById) return@forEach
             if (workId !in worksById) return@forEach
+            // iOS: smart queues compute their works from rules; never attach stored memberships.
+            if (queuesById[queueId]?.kindRaw == ReadingQueueKind.SMART) return@forEach
 
             val incomingModified = sanitizeArchivedLastModifiedAt(
                 archived.lastModifiedAt,
@@ -2033,19 +2098,77 @@ object BackupMergeService {
                 else -> Unit
             }
 
-            val existing = membershipsById[id]
             val restored = archived.toReadingQueueMembership(exportedAt)
                 .copy(queueID = queueId, workID = workId)
+            val pair = pairKey(queueId, workId)
+            // The pair first; an id match whose row is for another pair keeps the old behaviour
+            // (the archive's row takes that id), as the table allows one row per id.
+            val existingId = membershipIdByPair[pair] ?: id.takeIf { it in membershipsById }
+            val existing = existingId?.let { membershipsById[it] }
             if (existing == null) {
                 membershipsById[id] = restored
+                membershipIdByPair[pair] = id
+                resolvedMembershipIds += id
                 membershipsCreated += 1
-            } else if (mode != BackupImportMode.MERGE &&
-                (mode == BackupImportMode.REPLACE_LIBRARY ||
-                    SyncMerge.shouldApplyIncoming(existing.lastModifiedAt ?: existing.queuedAt, incomingModified))
-            ) {
-                membershipsById[id] = restored
-                membershipsUpdated += 1
+                return@forEach
             }
+            val matchedId = checkNotNull(existingId)
+            resolvedMembershipIds += matchedId
+            if (BackupPaths.normalizeIdForComparison(existing.queueID) != queueId ||
+                BackupPaths.normalizeIdForComparison(existing.workID) != workId
+            ) {
+                // Same id, another pair: the archive's row replaces it, as before X-4.
+                if (mode != BackupImportMode.MERGE &&
+                    (mode == BackupImportMode.REPLACE_LIBRARY ||
+                        SyncMerge.shouldApplyIncoming(existing.lastModifiedAt ?: existing.queuedAt, incomingModified))
+                ) {
+                    membershipIdByPair.remove(pairKey(existing.queueID, existing.workID))
+                    membershipsById[matchedId] = restored
+                    membershipIdByPair[pair] = matchedId
+                    membershipsUpdated += 1
+                }
+                return@forEach
+            }
+            val membershipWins = when (mode) {
+                BackupImportMode.MERGE -> false
+                BackupImportMode.REPLACE_LIBRARY -> true
+                BackupImportMode.RECONCILE ->
+                    SyncMerge.shouldApplyIncoming(existing.lastModifiedAt ?: existing.queuedAt, incomingModified)
+            }
+            if (membershipWins) {
+                // iOS: order, note, state and origin from the archive; the local id, queue, work and
+                // queuedAt stay. The state moves only when the archive recorded one (or Replace);
+                // the origin only when the archive has one (Replace takes its absence too).
+                var updated = existing.copy(
+                    sortOrderInQueue = archived.sortOrderInQueue,
+                    note = archived.note,
+                    lastModifiedAt = incomingModified ?: restored.lastModifiedAt
+                )
+                if (mode == BackupImportMode.REPLACE_LIBRARY || archived.stateRaw != null || archived.stateWasRecorded == true) {
+                    updated = updated.copy(
+                        stateRaw = ReadingQueueMembershipStates.state(archived.stateRaw),
+                        stateWasRecorded = archived.stateWasRecorded ?: (archived.stateRaw != null)
+                    )
+                }
+                val origin = ReadingQueueMembershipStates.normalizedOrigin(
+                    archived.originKindRaw, archived.originSearchID, archived.originLabel
+                )
+                if (mode == BackupImportMode.REPLACE_LIBRARY || origin != null) {
+                    updated = updated.copy(
+                        originKindRaw = origin?.first,
+                        originSearchID = origin?.second,
+                        originLabel = origin?.third
+                    )
+                }
+                if (updated != existing) {
+                    membershipsById[matchedId] = updated
+                    membershipsUpdated += 1
+                }
+            }
+        }
+        // iOS deletes any membership left pointing at a smart queue.
+        membershipsById.entries.removeAll { (_, membership) ->
+            queuesById[BackupPaths.normalizeIdForComparison(membership.queueID)]?.kindRaw == ReadingQueueKind.SMART
         }
 
         if (mode != BackupImportMode.REPLACE_LIBRARY) {
@@ -2070,9 +2193,10 @@ object BackupMergeService {
         }
 
         if (mode == BackupImportMode.REPLACE_LIBRARY && incomingMemberships != null) {
+            // X-4: a local row matched by (queue, work) keeps its own id, so it counts as listed.
             val incomingMembershipIds = incomingMemberships.mapTo(mutableSetOf()) {
                 BackupPaths.canonicalUuid(it.id, "membership.id")
-            }
+            } + resolvedMembershipIds
             val systemQueueIds = queuesById.values
                 .filter { it.kindRaw == ReadingQueueKind.SAVED_FOR_LATER }
                 .mapTo(HashSet()) { BackupPaths.normalizeIdForComparison(it.id) }
@@ -2085,6 +2209,7 @@ object BackupMergeService {
         }
 
         return QueueMerge(
+            queueIdRemap = queueIdRemap,
             queues = queuesById.values.sortedBy { it.sortOrder },
             memberships = membershipsById.values.sortedBy { it.sortOrderInQueue },
             queueTagNamesByQueueId = queueTagNamesByQueueId,
@@ -2115,10 +2240,23 @@ object BackupMergeService {
         } else {
             existing.isPinned
         }
-        val keepsOffline = if (archived.keepsWorksOffline != null && (incomingWins || existing.keepsWorksOffline == null)) {
+        // iOS: a smart queue never keeps works offline (`nil` would read as "never asked").
+        val keepsOffline = if (existing.kindRaw == ReadingQueueKind.SMART) {
+            false
+        } else if (archived.keepsWorksOffline != null && (incomingWins || existing.keepsWorksOffline == null)) {
             archived.keepsWorksOffline
         } else {
             existing.keepsWorksOffline
+        }
+        // DATA-4, iOS: a missing key never clears stored rules (Replace included), and a custom
+        // queue or Saved for Later never stores them: they would be re-exported as a smart queue.
+        val rules = if (archived.smartRulesJSON != null &&
+            existing.kindRaw != ReadingQueueKind.CUSTOM && existing.kindRaw != ReadingQueueKind.SAVED_FOR_LATER &&
+            (incomingWins || existing.smartRulesJSON == null)
+        ) {
+            archived.smartRulesJSON
+        } else {
+            existing.smartRulesJSON
         }
         val queueNotes = if (archived.notes != null && (incomingWins || existing.notes == null)) {
             archived.notes
@@ -2133,7 +2271,8 @@ object BackupMergeService {
             colorHex = chosenHex,
             isPinned = pinned,
             keepsWorksOffline = keepsOffline,
-            notes = queueNotes
+            notes = queueNotes,
+            smartRulesJSON = rules
         )
     }
 
@@ -2172,10 +2311,40 @@ object BackupMergeService {
                 resolvedLocalIds += id
             } else {
                 resolvedLocalIds += id
+                // DATA-4, iOS: chapter timing the row lacks is filled in, whatever the clocks say
+                // (a sitting a legacy archive restored without timing, met again in Merge or an
+                // older-clock Reconcile). The reached chapters are a union.
+                val filled = with(ReadingSessionRecords) { existing.withChapterTiming(archived, fillOnly = true) }
+                byId[id] = filled
                 if (mode != BackupImportMode.MERGE &&
                     SyncMerge.shouldApplyIncoming(existing.lastModifiedAt, incomingModified)
                 ) {
+                    // iOS `apply`: the snapshot fields `archived ?? local`, then the timing in full.
+                    val applied = with(ReadingSessionRecords) {
+                        filled.withSnapshot(archived).withChapterTiming(archived, fillOnly = false)
+                    }
                     byId[id] = restored.copy(
+                        fandoms = applied.fandoms,
+                        relationships = applied.relationships,
+                        characters = applied.characters,
+                        freeformTags = applied.freeformTags,
+                        rating = applied.rating,
+                        warnings = applied.warnings,
+                        categories = applied.categories,
+                        authorAccounts = applied.authorAccounts,
+                        language = applied.language,
+                        isCompleteAtVisit = applied.isCompleteAtVisit,
+                        metadataSnapshotRecorded = applied.metadataSnapshotRecorded,
+                        ao3SeriesID = applied.ao3SeriesID,
+                        seriesPosition = applied.seriesPosition,
+                        publishedYear = applied.publishedYear,
+                        chapterSecondsJSON = applied.chapterSecondsJSON,
+                        chapterWordsJSON = applied.chapterWordsJSON,
+                        skimmedChaptersJSON = applied.skimmedChaptersJSON,
+                        skimmedStoryChaptersJSON = applied.skimmedStoryChaptersJSON,
+                        reachedStoryChaptersJSON = applied.reachedStoryChaptersJSON,
+                        endedAtChapterEnd = applied.endedAtChapterEnd,
+                        peekedAtEnding = applied.peekedAtEnding,
                         id = existing.id,
                         tzOffsetSeconds = archived.tzOffsetSeconds ?: existing.tzOffsetSeconds,
                         startProgress = archived.startProgress ?: existing.startProgress,
@@ -2614,6 +2783,8 @@ object BackupMergeService {
     )
 
     private data class QueueMerge(
+        /** Archived queue id to the local one (Saved for Later is matched by kind), both normalized. */
+        val queueIdRemap: Map<String, String>,
         val queues: List<ReadingQueue>,
         val memberships: List<ReadingQueueMembership>,
         val queueTagNamesByQueueId: Map<String, List<String>>,
@@ -2878,6 +3049,7 @@ internal class TombstoneIndex(
     private val fandomReadWatermarkById = mutableMapOf<String, SyncTombstone>()
     private val followedTagById = mutableMapOf<String, SyncTombstone>()
     private val tagAliasById = mutableMapOf<String, SyncTombstone>()
+    private val queueSourceById = mutableMapOf<String, SyncTombstone>()
 
     init {
         tombstones.forEach { tombstone ->
@@ -2925,6 +3097,10 @@ internal class TombstoneIndex(
                     indexNewest(followedTagById, recordId, tombstone)
                 SyncTombstoneRecordType.TAG_ALIAS ->
                     indexNewest(tagAliasById, recordId, tombstone)
+                // DATA-4: the record id is derived from the queue and the source's identity
+                // (iOS `QueueSourceDraft.tombstoneID`), never a row id.
+                SyncTombstoneRecordType.QUEUE_SOURCE ->
+                    indexNewest(queueSourceById, recordId, tombstone)
                 // Insights-event markers are read by TagAndInsightsRecords straight from the held
                 // set (iOS `TombstoneIndex.insightsEvents`), so Replace sees them too.
                 else -> Unit
@@ -3050,6 +3226,13 @@ internal class TombstoneIndex(
         SyncMerge.tombstoneResolution(
             incomingModifiedAt,
             tagAliasById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
+        )
+
+    /** DATA-4, iOS `queueSourceResolution`: [id] is [QueueSourceRules.tombstoneId]. */
+    fun queueSourceResolution(id: String, incomingModifiedAt: Instant?): TombstoneResolution =
+        SyncMerge.tombstoneResolution(
+            incomingModifiedAt,
+            queueSourceById[BackupPaths.normalizeIdForComparison(id)]?.lastModifiedAt
         )
 
     private fun canonicalSourceUrl(raw: String): String? {

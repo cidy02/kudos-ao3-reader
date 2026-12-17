@@ -45,7 +45,7 @@ class RoomDaoTest {
 
     @Test
     fun databaseCreatesAtCurrentSchemaVersion() = runBlocking {
-        assertEquals(18, database.openHelper.readableDatabase.version)
+        assertEquals(19, database.openHelper.readableDatabase.version)
         assertEquals(0, database.workDao().count())
     }
 

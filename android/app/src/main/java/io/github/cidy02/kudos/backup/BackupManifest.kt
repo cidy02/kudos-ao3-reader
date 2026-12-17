@@ -209,7 +209,9 @@ data class BackupCollection(
     val colorHex: String? = null,
     val keepsWorksOffline: Boolean? = null,
     val showsOnHome: Boolean? = null,
-    val workOrderRaw: String? = null
+    val workOrderRaw: String? = null,
+    /** DATA-4, iOS T-541: when a work last joined or left the shelf. Nil from an older archive. */
+    val lastMembershipChangedAt: String? = null
 )
 
 @Serializable
@@ -217,7 +219,9 @@ data class BackupSavedSearch(
     val id: String,
     val name: String,
     val dateAdded: String,
-    val filters: JsonObject = buildJsonObject {}
+    val filters: JsonObject = buildJsonObject {},
+    /** DATA-4, iOS `KudosBackupSavedSearch.lastOpenedAt`; omitted when never opened. */
+    val lastOpenedAt: String? = null
 )
 
 @Serializable
@@ -237,7 +241,51 @@ data class BackupReadingQueue(
     val tagNames: List<String>? = null,
     val isPinned: Boolean? = null,
     val keepsWorksOffline: Boolean? = null,
-    val notes: String? = null
+    val notes: String? = null,
+    /**
+     * DATA-4, iOS T-533 smart-queue rules: one JSON string, omitted when the queue has none or
+     * its kind does not use rules. An absent key never clears stored rules.
+     */
+    val smartRulesJSON: String? = null,
+    /** DATA-4, iOS saved-search sources and their clock; omitted when never recorded. */
+    val searchSources: List<BackupQueueSearchLink>? = null,
+    val searchSourcesModifiedAt: String? = null,
+    /** DATA-4, iOS T-530 author/series/tag sources (and unknown kinds, verbatim) and their clock. */
+    val sources: List<BackupQueueSource>? = null,
+    val sourcesModifiedAt: String? = null
+)
+
+/** iOS `KudosBackupQueueSearchLink` (synthesized `Codable`: `searchID` required). */
+@Serializable
+data class BackupQueueSearchLink(
+    @SerialName("searchID") val searchID: String,
+    val lastCheckedAt: String? = null,
+    val newResultCount: Int? = null
+)
+
+/**
+ * iOS `KudosBackupQueueSource`. Every key this build does not know is kept in [unknownFields]
+ * and written back after the known ones, sorted, as iOS does, so a newer build's source kind
+ * survives a round trip through Android.
+ */
+@Serializable(with = BackupQueueSourceSerializer::class)
+data class BackupQueueSource(
+    val id: String,
+    val kindRaw: String = "",
+    val targetKey: String = "",
+    val displayName: String? = null,
+    val subtitle: String? = null,
+    val authorUsername: String? = null,
+    val authorPseud: String? = null,
+    val ao3SeriesID: Int? = null,
+    val tagName: String? = null,
+    val tagCategoryRaw: String? = null,
+    val urlString: String? = null,
+    val dateAdded: String? = null,
+    val lastOpenedAt: String? = null,
+    val lastCheckedAt: String? = null,
+    val newResultCount: Int? = null,
+    val unknownFields: JsonObject? = null
 )
 
 @Serializable
@@ -264,7 +312,34 @@ data class BackupReadingSession(
     val wordCount: Int = 0,
     val chapterCountAtVisit: Int = 0,
     val didFinish: Boolean = false,
-    val lastModifiedAt: String = ""
+    val lastModifiedAt: String = "",
+    /**
+     * DATA-4, iOS metadata snapshot (T-536): every key written only when the sitting recorded a
+     * snapshot (`metadataSnapshotRecorded`). [ao3SeriesID] and [publishedYear] are iOS `Int??`:
+     * then always present, a missing value as JSON null.
+     */
+    val fandoms: List<String>? = null,
+    val relationships: List<String>? = null,
+    val characters: List<String>? = null,
+    val freeformTags: List<String>? = null,
+    val rating: String? = null,
+    val warnings: List<String>? = null,
+    val categories: List<String>? = null,
+    val authorAccounts: List<String>? = null,
+    val language: String? = null,
+    val isCompleteAtVisit: Boolean? = null,
+    val metadataSnapshotRecorded: Boolean? = null,
+    @Serializable(with = PresentNullJsonSerializer::class) val ao3SeriesID: JsonElement? = null,
+    val seriesPosition: Int? = null,
+    @Serializable(with = PresentNullJsonSerializer::class) val publishedYear: JsonElement? = null,
+    /** DATA-4, iOS D7 chapter timing: omitted when the sitting recorded no chapter signal. */
+    val chapterSecondsJSON: String? = null,
+    val chapterWordsJSON: String? = null,
+    val skimmedChaptersJSON: String? = null,
+    val skimmedStoryChaptersJSON: String? = null,
+    val reachedStoryChaptersJSON: String? = null,
+    val endedAtChapterEnd: Boolean? = null,
+    val peekedAtEnding: Boolean? = null
 )
 
 @Serializable
@@ -355,7 +430,17 @@ data class BackupReadingQueueMembership(
     val queuedAt: String = "",
     val lastModifiedAt: String? = null,
     val sortOrderInQueue: Int = 0,
-    val note: String = ""
+    val note: String = "",
+    /**
+     * DATA-4, iOS: omitted for an unrecorded `inLine` membership, so older archives stay
+     * byte-identical; `stateWasRecorded` tells an explicit sort into `inLine` from a writer
+     * that dropped the key.
+     */
+    val stateRaw: String? = null,
+    val stateWasRecorded: Boolean? = null,
+    val originKindRaw: String? = null,
+    @SerialName("originSearchID") val originSearchID: String? = null,
+    val originLabel: String? = null
 )
 
 /** Apple v8 in-book annotation transport. */

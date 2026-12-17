@@ -460,4 +460,62 @@ object KudosDatabaseMigrations {
             )
         }
     }
+
+    /**
+     * v18 → v19 (DATA-4): the iOS record keys Android dropped. Reading sessions gain the metadata
+     * snapshot and D7 chapter timing, memberships their state and origin, saved searches
+     * `lastOpenedAt`, queues the smart rules and both source-list clocks, and `queue_sources`
+     * holds iOS `QueueSavedSearchLink` rows. Defaults match iOS's; no backfill.
+     */
+    val MIGRATION_18_19 = object : Migration(18, 19) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            listOf(
+                "fandoms TEXT NOT NULL DEFAULT '[]'",
+                "relationships TEXT NOT NULL DEFAULT '[]'",
+                "characters TEXT NOT NULL DEFAULT '[]'",
+                "freeformTags TEXT NOT NULL DEFAULT '[]'",
+                "rating TEXT NOT NULL DEFAULT ''",
+                "warnings TEXT NOT NULL DEFAULT '[]'",
+                "categories TEXT NOT NULL DEFAULT '[]'",
+                "authorAccounts TEXT NOT NULL DEFAULT '[]'",
+                "language TEXT NOT NULL DEFAULT ''",
+                "isCompleteAtVisit INTEGER NOT NULL DEFAULT 0",
+                "metadataSnapshotRecorded INTEGER NOT NULL DEFAULT 0",
+                "ao3SeriesID INTEGER",
+                "seriesPosition INTEGER NOT NULL DEFAULT 0",
+                "publishedYear INTEGER",
+                "chapterSecondsJSON TEXT",
+                "chapterWordsJSON TEXT",
+                "skimmedChaptersJSON TEXT",
+                "skimmedStoryChaptersJSON TEXT",
+                "reachedStoryChaptersJSON TEXT",
+                "endedAtChapterEnd INTEGER",
+                "peekedAtEnding INTEGER"
+            ).forEach { column -> db.execSQL("ALTER TABLE reading_sessions ADD COLUMN $column") }
+            listOf(
+                "stateRaw TEXT NOT NULL DEFAULT 'inLine'",
+                "stateWasRecorded INTEGER NOT NULL DEFAULT 0",
+                "originKindRaw TEXT",
+                "originSearchID TEXT",
+                "originLabel TEXT"
+            ).forEach { column -> db.execSQL("ALTER TABLE reading_queue_memberships ADD COLUMN $column") }
+            db.execSQL("ALTER TABLE saved_searches ADD COLUMN lastOpenedAt INTEGER")
+            listOf(
+                "smartRulesJSON TEXT",
+                "searchSourcesModifiedAt INTEGER",
+                "sourcesModifiedAt INTEGER"
+            ).forEach { column -> db.execSQL("ALTER TABLE reading_queues ADD COLUMN $column") }
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `queue_sources` (`id` TEXT NOT NULL, `queueID` TEXT NOT NULL, " +
+                    "`searchID` TEXT, `sourceKindRaw` TEXT, `targetKey` TEXT, `displayName` TEXT, `subtitle` TEXT, " +
+                    "`authorUsername` TEXT, `authorPseud` TEXT, `ao3SeriesID` INTEGER, `tagName` TEXT, " +
+                    "`tagCategoryRaw` TEXT, `urlString` TEXT, `lastOpenedAt` INTEGER, `lastCheckedAt` INTEGER, " +
+                    "`newResultCount` INTEGER, `dateAdded` INTEGER, `unknownPayloadJSON` TEXT, PRIMARY KEY(`id`), " +
+                    "FOREIGN KEY(`queueID`) REFERENCES `reading_queues`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                    "FOREIGN KEY(`searchID`) REFERENCES `saved_searches`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_queue_sources_queueID` ON `queue_sources` (`queueID`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_queue_sources_searchID` ON `queue_sources` (`searchID`)")
+        }
+    }
 }
