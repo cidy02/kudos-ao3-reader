@@ -45,6 +45,9 @@ internal class ReaderSpeechSeekSession(
 ) {
     private var locator: Locator? = null
 
+    /** A hold is under way: Read Aloud's page-follow must not fight the reader's hand (iOS). */
+    val isHolding: Boolean get() = locator != null
+
     fun begin(from: Locator?) {
         if (from == null) return
         locator = from

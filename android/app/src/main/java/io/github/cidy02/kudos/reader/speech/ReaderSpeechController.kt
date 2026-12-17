@@ -11,6 +11,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import io.github.cidy02.kudos.reader.ReaderPlaybackClock
 import io.github.cidy02.kudos.reader.ReaderSpeechSource
+import io.github.cidy02.kudos.reader.ReaderSpeechUnit
 import io.github.cidy02.kudos.reader.ReaderTimeEstimate
 import io.github.cidy02.kudos.reader.settings.ReaderPreferences
 import io.github.cidy02.kudos.reader.speech.kokoro.KokoroEngineSwitch
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.readium.r2.shared.publication.Locator
 
 enum class SpeechStatus {
     RESOLVING,
@@ -73,7 +75,7 @@ class ReaderSpeechController(
     private val _downloadFailure = MutableStateFlow<String?>(null)
     val downloadFailure: StateFlow<String?> = _downloadFailure.asStateFlow()
 
-    private val currentQueue = mutableListOf<String>()
+    private val currentQueue = mutableListOf<ReaderSpeechUnit>()
     private var source: ReaderSpeechSource? = null
     private var pausedAtQueuePosition = false
     private var seekWasPlaying = false
@@ -86,6 +88,27 @@ class ReaderSpeechController(
     private var currentPosition: Int? = null
     private var playbackState = PlaybackState.STATE_STOPPED
     private val playbackClock = ReaderPlaybackClock()
+
+    /**
+     * iOS `resumeLocator`: where the voice was last heard. Set only when an engine reports
+     * audio (`onAudible`), never when a paragraph is queued; ⏭/⏮ count from it while playing.
+     */
+    var resumeLocator: Locator? = null
+        private set
+    /** Bumped whenever speech is cut off, so a late audio report from it commits nothing. */
+    private var playback = 0
+    /** A ⏭/⏮ waits for its first audio to confirm it (iOS `onChapterSkipCommitted`). */
+    private var chapterSkipPending = false
+    private val positionSaves = ReaderSpeechPositionSaveThrottle()
+    private var onAdvance: ((Locator) -> Unit)? = null
+    private var onStretch: ((Locator) -> Unit)? = null
+    private var onSpokenRange: ((Locator) -> Unit)? = null
+    private var onSessionEnded: (() -> Unit)? = null
+    private var onSavePosition: ((Locator) -> Unit)? = null
+    private var onChapterSkipCommitted: (() -> Unit)? = null
+
+    val isSessionActive: Boolean
+        get() = _status.value == SpeechStatus.PLAYING || _status.value == SpeechStatus.PAUSED
 
     private val mediaSession: MediaSession = MediaSession(appContext, "kudos.reader.tts").apply {
         setCallback(object : MediaSession.Callback() {
@@ -187,7 +210,46 @@ class ReaderSpeechController(
 
     fun startReading(paragraphs: List<String>) {
         val iterator = paragraphs.iterator()
-        startReading(ReaderSpeechSource { if (iterator.hasNext()) iterator.next() else null })
+        startReading(ReaderSpeechSource { if (iterator.hasNext()) ReaderSpeechUnit(iterator.next()) else null })
+    }
+
+    /**
+     * iOS `attachReader`: installs the open reader's page-follow callbacks. [onAdvance] moves
+     * the page to a paragraph the voice has reached, [onStretch] to a later stretch of the
+     * same paragraph, [onSpokenRange] marks the stretch being heard, [onSessionEnded] clears
+     * that mark, [onSavePosition] saves the voice's place (once per boundary, as iOS's
+     * `ReaderSpeechPositionSaveThrottle`), and [onChapterSkipCommitted] confirms a ⏭/⏮ once
+     * its chapter is heard. Every one runs only from an engine's audio report, on the main
+     * thread. A session already under way catches the page and its mark up at once.
+     */
+    fun attachReader(
+        onAdvance: (Locator) -> Unit,
+        onStretch: (Locator) -> Unit,
+        onSpokenRange: (Locator) -> Unit,
+        onSessionEnded: () -> Unit,
+        onSavePosition: (Locator) -> Unit,
+        onChapterSkipCommitted: () -> Unit = {}
+    ) {
+        this.onAdvance = onAdvance
+        this.onStretch = onStretch
+        this.onSpokenRange = onSpokenRange
+        this.onSessionEnded = onSessionEnded
+        this.onSavePosition = onSavePosition
+        this.onChapterSkipCommitted = onChapterSkipCommitted
+        val locator = resumeLocator
+        if (isSessionActive && locator != null) {
+            onAdvance(locator)
+            onSpokenRange(locator)
+        }
+    }
+
+    fun detachReader() {
+        onAdvance = null
+        onStretch = null
+        onSpokenRange = null
+        onSessionEnded = null
+        onSavePosition = null
+        onChapterSkipCommitted = null
     }
 
     fun startReading(paragraphs: ReaderSpeechSource) {
@@ -214,21 +276,28 @@ class ReaderSpeechController(
     fun beginSeeking() {
         seekWasPlaying = _status.value == SpeechStatus.PLAYING
         pausedAtQueuePosition = true
+        // The voice being cut off cannot move the page under the reader's hold.
+        playback++
         // Let an in-flight paragraph pull finish so seeking cannot drop its text.
         tts.stop()
-        seekPreview.value = currentQueue.getOrNull(currentIndex)
+        seekPreview.value = currentQueue.getOrNull(currentIndex)?.text
         _status.value = SpeechStatus.PAUSED
         publishPlaybackState(PlaybackState.STATE_PAUSED)
     }
 
-    /** Re-anchor to the reader's release locator, preserving a paused session as on iOS. */
-    fun endSeeking(paragraphs: ReaderSpeechSource) {
+    /**
+     * Re-anchor to the reader's release locator, preserving a paused session as on iOS. The
+     * page is not moved here: the voice moves it once the new place is heard, and a
+     * [chapterSkip] is confirmed then (iOS `goToSpineChapterStart`).
+     */
+    fun endSeeking(paragraphs: ReaderSpeechSource, chapterSkip: Boolean = false) {
         if (!pausedAtQueuePosition) return
         val resumePlaying = seekWasPlaying
-        stop()
+        halt()
         currentQueue.clear()
         source = paragraphs
         currentIndex = 0
+        chapterSkipPending = chapterSkip
         pausedAtQueuePosition = true
         _status.value = SpeechStatus.PAUSED
         publishPlaybackState(PlaybackState.STATE_PAUSED)
@@ -252,10 +321,13 @@ class ReaderSpeechController(
 
     private fun speakCurrent() {
         currentSpeakJob?.cancel()
+        playback++
         tts.stop()
         pausedAtQueuePosition = false
         seekPreview.value = null
         _status.value = SpeechStatus.PLAYING
+        // This job's audio reports count only until speech is cut off again.
+        val generation = playback
         currentSpeakJob = scope.launch {
             while (true) {
                 while (currentIndex >= currentQueue.size) {
@@ -267,19 +339,23 @@ class ReaderSpeechController(
                         if (pausedAtQueuePosition) return@launch
                         _status.value = SpeechStatus.STOPPED
                         publishPlaybackState(PlaybackState.STATE_STOPPED)
+                        endSession()
                         return@launch
                     }
                     currentQueue.add(next)
                     if (pausedAtQueuePosition) return@launch
                 }
                 if (pausedAtQueuePosition) return@launch
-                val text = currentQueue[currentIndex]
+                val unit = currentQueue[currentIndex]
+                val utterance = "utt_$currentIndex"
                 tts.setRate(currentPreferences.speechRate)
                 tts.setPitch(currentPreferences.speechPitch)
-                onUtteranceStart?.invoke("utt_$currentIndex")
                 publishPlaybackState(PlaybackState.STATE_PLAYING)
                 // Pack checks and a newly downloaded Kokoro model may perform blocking IO.
-                withContext(Dispatchers.Default) { tts.speak(text) }
+                // The engine reports its audio from its own thread; it is handled on Main.
+                withContext(Dispatchers.Default) {
+                    tts.speak(unit.text) { scope.launch { audible(unit, utterance, generation) } }
+                }
                 if (pausedAtQueuePosition) return@launch
                 currentIndex++
             }
@@ -316,7 +392,45 @@ class ReaderSpeechController(
         }
     }
 
+    /**
+     * iOS `handleAudible`, THE commit point: the engine's audio for [unit] is heard now. Only
+     * here does the voice note reading activity, save its place, move the page and mark the
+     * spoken range. A report from speech that has since been cut off commits nothing.
+     */
+    private fun audible(unit: ReaderSpeechUnit, utterance: String, generation: Int) {
+        if (generation != playback) return
+        onUtteranceStart?.invoke(utterance)
+        unit.locator?.let { locator ->
+            resumeLocator = locator
+            if (positionSaves.shouldSave(locator.toJSON().toString(), ReaderSpeechPositionSaveThrottle.Event.UTTERANCE_BOUNDARY)) {
+                onSavePosition?.invoke(locator)
+                positionSaves.didSave(ReaderSpeechPositionSaveThrottle.Event.UTTERANCE_BOUNDARY)
+            }
+            if (unit.startsParagraph) onAdvance?.invoke(locator) else onStretch?.invoke(locator)
+            onSpokenRange?.invoke(locator)
+        }
+        if (chapterSkipPending) {
+            chapterSkipPending = false
+            onChapterSkipCommitted?.invoke()
+        }
+    }
+
+    /** Read Aloud ended: nothing is being heard, so the spoken-range mark goes. */
+    private fun endSession() {
+        resumeLocator = null
+        chapterSkipPending = false
+        positionSaves.reset()
+        onSessionEnded?.invoke()
+    }
+
     fun stop() {
+        halt()
+        endSession()
+    }
+
+    /** Cuts speech off, keeping the session's place for a re-anchor (seek, chapter skip). */
+    private fun halt() {
+        playback++
         currentSpeakJob?.cancel()
         currentSpeakJob = null
         pullingParagraph = false
@@ -332,7 +446,9 @@ class ReaderSpeechController(
     }
 
     fun shutdown() {
+        playback++
         currentSpeakJob?.cancel()
+        detachReader()
         scope.cancel()
         (tts as? AutomaticTTSService)?.shutdown()
         onSkipNext = {}

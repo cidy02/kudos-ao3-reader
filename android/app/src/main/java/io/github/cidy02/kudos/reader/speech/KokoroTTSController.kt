@@ -145,7 +145,9 @@ class KokoroTTSController(private val context: Context) : TTSService {
         return tts != null
     }
 
-    override suspend fun speak(text: String) {
+    override suspend fun speak(text: String) = speak(text) {}
+
+    override suspend fun speak(text: String, onAudible: () -> Unit) {
         if (!ensureReady()) return
         
         val previous = synthesisJob
@@ -200,6 +202,7 @@ class KokoroTTSController(private val context: Context) : TTSService {
                 track.play()
             }
 
+            var heard = false
             try {
                 for (chunk in chunks) {
                     if (!isActive) break
@@ -216,6 +219,8 @@ class KokoroTTSController(private val context: Context) : TTSService {
                         
                         if (!isActive) break
                         
+                        // iOS: Kokoro commits when its player has the clip, never when it is queued.
+                        if (!heard) { heard = true; onAudible() }
                         track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
                     } catch (e: Exception) {
                         // The kind of failure only: the exception may quote the text being read aloud,

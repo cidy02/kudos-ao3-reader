@@ -9,6 +9,7 @@ import org.readium.r2.shared.publication.Manifest
 import org.readium.r2.shared.publication.Metadata
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.publication.Locator
+import org.readium.r2.shared.publication.html.cssSelector
 import org.readium.r2.shared.publication.services.content.Content
 import org.readium.r2.shared.publication.services.content.ContentService
 import io.github.cidy02.kudos.reader.readium.ReadiumNavigatorController
@@ -111,10 +112,10 @@ class ReaderContentTextTest {
         )
         val source = ReaderContentText.source(publication, current)
         assertTrue(reads.isEmpty())
-        assertEquals("Current chapter.", source.next())
+        assertEquals("Current chapter.", source.next()?.text)
         assertEquals(current, requestedFrom)
         assertEquals(listOf("current.xhtml"), reads)
-        assertEquals("Last chapter.", source.next())
+        assertEquals("Last chapter.", source.next()?.text)
         assertEquals(listOf("current.xhtml", "last.xhtml"), reads)
         assertNull(source.next())
     }
@@ -132,11 +133,68 @@ class ReaderContentTextTest {
                     element("last.xhtml", "The end.")
                 ), mutableListOf())
             }
-            return buildList { while (true) add(source.next() ?: break) }
+            return buildList { while (true) add(source.next()?.text ?: break) }
         }
         assertEquals(listOf("Story.", "The end."), spoken(false))
         assertEquals(listOf("A note.", "Story.", "Final note.", "The end."), spoken(true))
     }
+
+    // READ-4: each spoken stretch carries its place (Readium `Content.Element.locator`), so
+    // the page can follow the voice and the heard stretch can be marked (iOS `TTSSpeechUnit`).
+    @Test
+    fun eachStretchCarriesItsParagraphsPlaceAndALongParagraphIsNarrowedToEachStretch() = runBlocking {
+        val sentence = "The keeper checks the clock and records the weather in the log."
+        val long = (1..10).joinToString(" ") { sentence }
+        val short = located("ch1.xhtml", "#p1", "A short paragraph.")
+        val paragraph = located("ch1.xhtml", "#p2", long)
+        val source = ReaderContentText.source(true) {
+            countingContent(listOf(textElement(short), textElement(paragraph)), mutableListOf())
+        }
+        val first = source.next()!!
+        assertEquals("A short paragraph.", first.text)
+        assertEquals(short, first.locator)
+        assertTrue(first.startsParagraph)
+        val stretches = buildList { while (true) add(source.next() ?: break) }
+        assertTrue(stretches.size > 1)
+        assertEquals(listOf(true) + List(stretches.size - 1) { false }, stretches.map { it.startsParagraph })
+        stretches.forEach { unit ->
+            assertEquals(unit.text, unit.locator?.text?.highlight)
+            assertEquals("#p2", unit.locator?.locations?.cssSelector)
+            assertEquals(paragraph.href, unit.locator?.href)
+        }
+        // Each stretch is found after the one before it, with the text around it as context.
+        assertEquals(long, stretches.joinToString(" ") { it.text })
+        assertTrue(stretches[1].locator!!.text.before!!.trimEnd().endsWith(stretches[0].text.takeLast(20)))
+        assertTrue(stretches[0].locator!!.text.after!!.trimStart().startsWith(stretches[1].text.take(20)))
+    }
+
+    @Test
+    fun aStretchNotFoundAsWrittenKeepsItsParagraphsPlace() {
+        val raw = "Read it at\n   https://archiveofourown.org/works/1 today. Then the second sentence."
+        val paragraph = located("ch1.xhtml", "#p", raw)
+        val chunks = listOf("Read it at archiveofourown.org today.", "Then the second sentence.")
+        val locators = ReaderContentText.chunkLocators(paragraph, chunks)
+        assertEquals(paragraph, locators[0])
+        assertEquals("Then the second sentence.", locators[1].text.highlight)
+        // Whitespace in the page's text (a line break, indentation) does not hide a stretch.
+        val wrapped = located("ch1.xhtml", "#q", "One  two\n three. Four five.")
+        assertEquals(
+            listOf("One  two\n three.", "Four five."),
+            ReaderContentText.chunkLocators(wrapped, listOf("One two three.", "Four five.")).map { it.text.highlight }
+        )
+        assertEquals(listOf(paragraph), ReaderContentText.chunkLocators(paragraph, listOf("Only one.")))
+    }
+
+    private fun located(href: String, selector: String, text: String): Locator = Locator.fromJSON(org.json.JSONObject(
+        """{"href":"$href","type":"application/xhtml+xml","locations":{"progression":0.25,"cssSelector":"$selector"}}"""
+    ))!!.copy(text = Locator.Text(before = "Earlier words. ", highlight = text))
+
+    private fun textElement(location: Locator): Content.Element = Content.TextElement(
+        locator = location,
+        role = Content.TextElement.Role.Body,
+        segments = listOf(Content.TextElement.Segment(location, location.text.highlight!!, emptyList())),
+        attributes = emptyList()
+    )
 
     // Readium's own parser: the app's `locatorFromJson` refuses a bare locator by design.
     private fun locator(href: String): Locator = Locator.fromJSON(org.json.JSONObject(

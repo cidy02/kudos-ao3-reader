@@ -138,7 +138,9 @@ class KokoroV1TTSController(
     }
 
     @android.annotation.SuppressLint("LogNotTimber")
-    override suspend fun speak(text: String) {
+    override suspend fun speak(text: String) = speak(text) {}
+
+    override suspend fun speak(text: String, onAudible: () -> Unit) {
         if (!ensureReady()) return
         val previous = synthesisJob
         stop()
@@ -185,6 +187,7 @@ class KokoroV1TTSController(
                 audioTrack = track
                 track.play()
             }
+            var heard = false
             try {
                 for (chunk in chunks) {
                     if (!isActive) break
@@ -198,6 +201,8 @@ class KokoroV1TTSController(
                                 synthesizer?.synthesize(piece, voiceStyle(), currentRate)
                             }
                             if (samples == null || samples.isEmpty() || !isActive) continue
+                            // iOS: Kokoro commits when its player has the clip, never when it is queued.
+                            if (!heard) { heard = true; onAudible() }
                             track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
                         }
                     } catch (e: Exception) {
