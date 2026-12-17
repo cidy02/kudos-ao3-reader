@@ -1,0 +1,48 @@
+# WAVE2: combining the wave 2 packages
+
+Branch `claude/android-parity-wave2`, cut from `claude/android-parity-wave1` (2d90ed67).
+
+## Merged, in order
+
+1. SHELL-3 (ec0d5ae8): app-wide Undo and "Added to queue" toast centre.
+2. DATA-8 (94e32814, then b594fe7d with its second review): large-backup streaming and iOS's
+   archive limits.
+3. DATA-3 (20d5b0d2): followed tags, tag aliases, saved series and Insights events; Room 17 → 18.
+4. READ-3 (55803bcc): multi-chapter EPUB for HTML, plain-text and ZIP imports; converter version 3.
+5. LIB-1 (2ede6373): Home weekly stats line.
+6. LIB-2 (eb5e8153): empty Library state and toolbar gating.
+
+DATA-3, READ-3, LIB-1 and LIB-2 were cut from 5984b3f4 (SHELL-3 plus DATA-8's first push), so each
+was built and tested on SHELL-3 and the streaming export.
+
+No textual conflicts. Places two packages touched, read after the merge:
+- DATA-8 and DATA-3 both changed `BackupRepository.kt`, `BackupValidator.kt` and
+  `SyncManifestPassthrough.kt`. DATA-3's four new lists are read into the export snapshot that
+  DATA-8's streamed writer serialises, and its merge and tombstone steps sit in the import
+  transaction, which DATA-8 did not change. Nothing crosses.
+- LIB-1 and LIB-2 both pass the reading-log DAO in `AppNavHost.kt`, one to Home and one to the
+  Library dashboard; the hunks are separate.
+
+## Self-review notes
+
+- SHELL-3: read `ActionToastHost.kt`. Undo re-asks its guard before drawing and before running,
+  so a work hidden again by privacy cannot be restored from a stale toast; timing and TalkBack
+  announcements match iOS `ActionToastCenter`. No screen calls it yet (each area moves its own
+  toasts), and the "Undo toasts" row of `docs/REGRESSION_TEST_MATRIX.md` (a shared doc) still
+  needs an Android line.
+- DATA-8: a second review fixed two real bugs (export copy-out could leave a corrupt or truncated
+  backup; a large manifest could fail silently). What is still weaker than iOS is listed in
+  DATA-8.md: EPUBs over a third of the heap restore without their file, the manifest is parsed
+  whole, overlapping entries and long names are not refused, and export cannot be cancelled
+  early. The streamed stager is not yet used by folder sync.
+- DATA-3: one deliberate difference from iOS (below) and saved series kept on the device.
+- READ-3: rebuilt imports only fill empty metadata fields, where iOS overwrites; EPUB entries are
+  stored uncompressed.
+- LIB-1, LIB-2: notes list their spacing and toolbar-order differences and one owner question.
+
+## CI
+
+Each package passed its own run apart from tests on the known flaky list and plugin or Robolectric
+downloads: SHELL-3 49705911355, DATA-8 49877872224, DATA-3 49887347699, READ-3 49879413433 and
+49879413444, LIB-1 49880255775, LIB-2 49882943084. The combined run is recorded below once it
+finishes.

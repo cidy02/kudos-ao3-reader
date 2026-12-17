@@ -2,6 +2,16 @@
 
 Newest first. Each entry: decision · why · evidence · how to reverse · backup (if lossy).
 
+## 2026-12-17: Android parity task, wave 2 combined (Claude, under the owner's grant of 2026-12-13)
+
+- **`claude/android-parity-wave2` merges SHELL-3, DATA-8, DATA-3, READ-3, LIB-1 and LIB-2** onto wave1 with no textual conflicts (notes in `docs/android/parity-reviews/WAVE2.md`). Later packages branch from it. Reverse: rebase them onto the integration branch once the waves land.
+- **A peer's unfollow removes a followed tag even when its archive has no `followedTags` key** (DATA-3). iOS leaves that key out when the list is empty, so an iPhone that unfollows its last tag would never pass the unfollow on; this looks like an iOS bug and is reported to the owner. Reverse: in `BackupMergeService`, skip followed-tag removals when the key is absent (DATA-3.md has the line).
+- **Saved series stay on the device** (no backup, no sync), as on iOS today.
+- **Rebuilding an imported HTML, text or ZIP work fills only empty metadata fields** (READ-3); iOS overwrites them. Android keeps what the reader edited. Reverse: assign the converter's metadata unconditionally in `WorkImporter`.
+- **Converter version 2 → 3 for HTML, text and ZIP; the stale check is per format**, so PDFs stamped 2 stay current. Older imports show Rebuild; nothing rebuilds on its own.
+- **DATA-8 uses iOS MiniZip's limits** (250,000 entries, 1 GB per entry, 64 GB in all, compression ratio 1,100) and streams export to a cache file before copying it to the chosen place, truncating the target and deleting it if the copy fails.
+- **Library's ••• follows iOS** (LIB-2): the always-on Reading Queues and Recently Deleted items are gone; both stay reachable as on iOS. Whether Android keeps them is an open owner question.
+
 ## 2026-12-16: Android parity task, wave 1 combined (Claude, under the owner's grant of 2026-12-13)
 
 - **`claude/android-parity-wave1` merges the five wave 1 branches** (READINGLOG-FLAKE, WRITE-1, SHELL-2, DATA-2, DATA-5) onto wave0 with no textual conflicts. Its default CI job passed in full (run 49701378904); the Kokoro job failed only on a Robolectric download and one known timing test. Wave 2 packages (SHELL-3, DATA-8 so far) branch from wave1. Reverse: rebase them onto the integration branch once wave 0 and 1 land.
