@@ -138,4 +138,9 @@ one (a peer then falls back to the queue's `dateUpdated`). Android does the same
 
 ## CI
 
-Final run: see the report (run id and result are given there, as this note is pushed with the code).
+Final Android run on `f6a39f36`: run 49971831527, **success** on attempt 6 (both jobs green;
+4896 unit tests, 10 skipped). Earlier attempts of the same commit failed only on tests on the
+known-flaky list (LibraryHistoryScreenTest, ActionParityFormsTest, Brief3caScreenTest,
+CommentsViewModelDraftTest, EmbeddedWorkCoverImageTest, PickedDocumentReaderTest) or on plugin-portal
+download errors; every DATA-4 test passed in each attempt that ran the tests. This note was
+committed after that run (docs only).
