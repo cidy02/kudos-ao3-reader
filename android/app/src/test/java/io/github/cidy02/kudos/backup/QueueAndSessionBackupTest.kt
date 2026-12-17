@@ -416,7 +416,9 @@ class QueueAndSessionBackupTest {
         assertEquals("""{"futureKey":{"a":[true,null],"b":1}}""", restored.queueSources.single { it.id == future.id }.unknownPayloadJSON)
         val again = root(restored).getValue("readingQueues").jsonArray.single().jsonObject
         assertEquals(written.getValue("sources"), again.getValue("sources"))
-        assertEquals(at(11), restored.readingQueues.single().sourcesModifiedAt)
+        // iOS sets `sourcesModifiedAt` only in Replace; a Reconcile takes the saved-search list's stamp.
+        assertNull(restored.readingQueues.single().sourcesModifiedAt)
+        assertEquals(at(10), restored.readingQueues.single().searchSourcesModifiedAt)
     }
 
     @Test
