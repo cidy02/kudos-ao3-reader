@@ -414,11 +414,18 @@ private fun ReaderReading(
             val epubPreferences = remember(state.preferences) {
                 ReadiumSettingsAdapter.toEpubPreferences(state.preferences)
             }
-            val initialLocator = remember(publication, state.restoreTarget) {
-                ReadiumProgressAdapter.initialLocator(state.restoreTarget, publication)
-            }
             val tocEntries = remember(publication) { ReadiumTocAdapter.entries(publication) }
             val sections = remember(publication) { ReadiumTocAdapter.sections(publication) }
+            val initialLocator = remember(publication, state.restoreTarget, state.openingStoryChapter) {
+                // An AO3 chapter link opens at the start of that chapter (iOS `initialSpineIndex`
+                // wins over the saved locator); a chapter this copy lacks opens as usual.
+                state.openingStoryChapter
+                    ?.let { sections.spineIndexForStoryChapter(it) }
+                    ?.let { spine ->
+                        ReadiumProgressAdapter.initialLocator(ReaderRestoreTarget.Fallback(spine, 0.0), publication)
+                    }
+                    ?: ReadiumProgressAdapter.initialLocator(state.restoreTarget, publication)
+            }
             LaunchedEffect(publication, launchNonce) {
                 val pending = io.github.cidy02.kudos.app.ReaderLaunchRequest.peek(state.work.id)
                     ?: return@LaunchedEffect

@@ -141,12 +141,14 @@ import io.github.cidy02.kudos.works.detail.WorkDetailTagSections
 import io.github.cidy02.kudos.works.detail.WorkQueueLine
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun WorkDetailScreen(
@@ -170,9 +172,23 @@ fun WorkDetailScreen(
     onComposeComment: (Long) -> Unit = onOpenComments,
     onFilterLibraryTag: (String) -> Unit = {},
     onOpenLocalWork: (String) -> Unit = {},
-    privacyGate: io.github.cidy02.kudos.app.PrivacyGate = io.github.cidy02.kudos.app.PrivacyGate()
+    privacyGate: io.github.cidy02.kudos.app.PrivacyGate = io.github.cidy02.kudos.app.PrivacyGate(),
+    /** AO3 chapter id of the chapter link that opened this page (iOS `linkedChapterID`). */
+    linkedChapterId: Long? = null,
+    authState: kotlinx.coroutines.flow.StateFlow<io.github.cidy02.kudos.auth.AO3AuthState>? = null,
+    authGeneration: kotlinx.coroutines.flow.StateFlow<Int>? = null,
+    /** The signed-in session, for reading a work page that only registered users may see. */
+    signedInClient: io.github.cidy02.kudos.network.ao3.writes.AO3AuthenticatedClient? = null,
+    chapterIndexRepository: io.github.cidy02.kudos.network.ao3.chapters.AO3ChapterIndexRepository? = null
 ) {
     var state by remember(source) { mutableStateOf(WorkDetailUiState()) }
+    val context = LocalContext.current
+    val currentAuth = authState?.collectAsState()?.value
+    val currentGeneration = authGeneration?.collectAsState()?.value
+    val isSignedIn = currentAuth is io.github.cidy02.kudos.auth.AO3AuthState.SignedIn
+    // A page opened from an AO3 id alone (a link, or a listing's work after the process was
+    // killed): iOS `LinkedWorkLandingView`'s loading, login and error states apply to it.
+    val opensById = source is WorkDetailSource.Ao3WorkId || source is WorkDetailSource.RemoteUrl
     var newTagName by remember { mutableStateOf("") }
     var confirmRemove by remember { mutableStateOf(false) }
     var showingMyCopy by remember { mutableStateOf(false) }
@@ -329,7 +345,11 @@ fun WorkDetailScreen(
             return
         }
 
-        when (val result = repo.fetch(workId)) {
+        // iOS `LinkedWorkLandingView.canFetchRemote`: a saved session still being restored is
+        // waited for, so a restricted work is read in it rather than refused as signed out.
+        authState?.first { LinkedWorkLanding.canFetchRemote(it) }
+        val signedIn = authState?.value is io.github.cidy02.kudos.auth.AO3AuthState.SignedIn
+        when (val result = repo.fetchSignedIn(workId, signedInClient?.takeIf { signedIn })) {
             is AO3Result.Success -> {
                 val remote = result.value.toRemoteSummary(workId)
                 // The page's own heading, byline and summary are read now. This said "Title and
@@ -337,17 +357,34 @@ fun WorkDetailScreen(
                 state = WorkDetailUiState(remote = remote, loading = false)
             }
             is AO3Result.Failure -> {
+                // iOS: "Log In to AO3" when AO3 wants a session, otherwise the error with Retry.
                 state = WorkDetailUiState(
                     loading = false,
-                    error = "Couldn't load AO3 work #$workId: ${result.error.displayMessage()} " +
-                        "Open it from Search, Browse, or Library when possible."
+                    opensById = true,
+                    landing = LinkedWorkLanding.stateFor(result.error, signedIn, result.error.displayMessage())
                 )
             }
         }
     }
 
+    /** The AO3 id this page was opened with, when it was opened from an id alone. */
+    val sourceAo3Id: Long? = when (source) {
+        is WorkDetailSource.Ao3WorkId -> source.workId
+        is WorkDetailSource.RemoteUrl -> WorkTags.ao3WorkIdFromUrl(source.url)
+        else -> null
+    }
+
+    /** iOS landing `load()` again (Retry, or a sign-in that may now see the work). */
+    fun reloadLanding() {
+        val workId = sourceAo3Id ?: return
+        scope.launch {
+            state = WorkDetailUiState(loading = true, opensById = true)
+            hydrateFromAo3WorkId(workId)
+        }
+    }
+
     LaunchedEffect(source) {
-        state = WorkDetailUiState(loading = true)
+        state = WorkDetailUiState(loading = true, opensById = opensById)
         when (source) {
             is WorkDetailSource.LocalWork -> refreshLocal(source.workId, remote = null)
             is WorkDetailSource.RemoteSummary -> {
@@ -376,6 +413,11 @@ fun WorkDetailScreen(
                 error = "Open a work from Search or Library."
             )
         }
+    }
+
+    // iOS: `onChange(of: auth.sessionGeneration) { if needsLogin && auth.isLoggedIn { load() } }`.
+    LaunchedEffect(currentGeneration, isSignedIn) {
+        if (isSignedIn && state.landing == LinkedWorkLanding.State.NeedsLogin) reloadLanding()
     }
 
     DebugShotEffect("work-detail", ready = !state.loading && state.local != null) { name ->
@@ -1286,6 +1328,37 @@ fun WorkDetailScreen(
         )
     }
 
+    /**
+     * iOS `openLinkedChapter(in:openingContents:)`: the linked chapter's story position, read
+     * from the work's `/navigate` index (in the session when signed in), and checked against
+     * the downloaded copy. Null when there is no link or no index to read; [LinkedChapterStop]
+     * when the read failed, the session changed, or the copy lacks the chapter.
+     */
+    suspend fun linkedStoryChapter(work: SavedWork): Int? {
+        val chapterId = linkedChapterId ?: return null
+        val repository = chapterIndexRepository ?: return null
+        val workId = WorkIdentityIndex.ao3WorkId(work) ?: state.ao3WorkId ?: return null
+        val generation = authGeneration?.value
+        val chapters = when (val result = repository.chapters(workId)) {
+            is AO3Result.Success -> result.value
+            is AO3Result.Failure -> throw LinkedChapterStop(result.error.displayMessage())
+        }
+        // iOS: a sign-in or sign-out during the read ends it quietly.
+        if (authGeneration?.value != generation) throw LinkedChapterStop()
+        val position = LinkedChapterTarget.storyChapter(chapterId, chapters)
+        val storyChapterCount = if (position == null) null else withContext(Dispatchers.IO) {
+            runCatching {
+                ChapterLengthCache.lengths(work.id, workRepository.fileStore.workEpubPath(work.id).toFile(),
+                    context.cacheDir)?.positions?.size
+            }.getOrNull()
+        }
+        currentCoroutineContext().ensureActive()
+        if (position == null || !LinkedChapterTarget.isInDownload(position, storyChapterCount)) {
+            throw LinkedChapterStop(LinkedChapterTarget.NOT_IN_DOWNLOAD_MESSAGE)
+        }
+        return position
+    }
+
     fun launchReading(openContents: Boolean = false, startReadAloud: Boolean = false) {
         if (state.working) return
         scope.launch {
@@ -1295,13 +1368,22 @@ fun WorkDetailScreen(
                     ?: state.remote?.let { workImporter.prepareForReading(it) }
                 when (result) {
                     is WorkImportResult.Success -> {
+                        val storyChapter = try {
+                            linkedStoryChapter(result.work)
+                        } catch (stop: LinkedChapterStop) {
+                            // The copy is ready and the page shows it; the reader stays closed.
+                            refreshLocal(result.work.id, state.remote)
+                            stop.notice?.let { state = state.copy(error = it) }
+                            return@launch
+                        }
                         launchReaderAfterRefresh(
                             result.work.id,
                             openContents,
                             startReadAloud,
                             refresh = { refreshLocal(result.work.id, state.remote) },
                             canLaunch = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
-                            onOpenReader = onOpenReader
+                            onOpenReader = onOpenReader,
+                            storyChapter = storyChapter
                         )
                     }
                     is WorkImportResult.Failure -> state = state.copy(error = result.error.displayMessage())
@@ -1477,9 +1559,14 @@ fun WorkDetailScreen(
                 val updated = workRepository.updateCoverArtPreference(work.id, preference)
                 if (updated != null) refreshLocal(updated.id, state.remote)
             }
-        }
+        },
+        onRetryLanding = { reloadLanding() },
+        onClose = onDismiss
     )
 }
+
+/** Ends a linked-chapter Read without opening the reader (iOS `openLinkedChapter`'s early returns). */
+private class LinkedChapterStop(val notice: String? = null) : Exception()
 
 internal suspend fun launchReaderAfterRefresh(
     workId: String,
@@ -1487,12 +1574,13 @@ internal suspend fun launchReaderAfterRefresh(
     startReadAloud: Boolean,
     refresh: suspend () -> Unit,
     canLaunch: () -> Boolean = { true },
-    onOpenReader: (String) -> Boolean
+    onOpenReader: (String) -> Boolean,
+    storyChapter: Int? = null
 ) {
     refresh()
     currentCoroutineContext().ensureActive()
     if (!canLaunch()) return
-    ReaderLaunchRequest.request(workId, openContents, startReadAloud)
+    ReaderLaunchRequest.request(workId, openContents, startReadAloud, storyChapter)
     val token = ReaderLaunchRequest.tokenFor(workId)
     val opened = try {
         onOpenReader(workId)
@@ -1547,7 +1635,9 @@ private fun WorkDetailContent(
     onOpenLocalWork: (String) -> Unit,
     onRevealSeriesWork: (SavedWork) -> Unit,
     globalUseEmbeddedCoverArt: Boolean,
-    onSetCoverArtPreference: (CoverArtPreference) -> Unit
+    onSetCoverArtPreference: (CoverArtPreference) -> Unit,
+    onRetryLanding: () -> Unit = {},
+    onClose: () -> Unit = {}
 ) {
     val tokens = LocalKudosTokens.current
     val context = LocalContext.current
@@ -1556,6 +1646,17 @@ private fun WorkDetailContent(
     }
     val palette = remember(workHue, tokens.theme) {
         SubjectPalette.fromHue(workHue, tokens.theme)
+    }
+
+    state.landing?.let { landing ->
+        io.github.cidy02.kudos.works.detail.LinkedWorkLandingView(
+            landing = landing,
+            palette = palette,
+            onLogin = onLogin,
+            onRetry = onRetryLanding,
+            onClose = onClose
+        )
+        return
     }
 
     val busy = state.working || state.queuingSeries
@@ -1816,7 +1917,7 @@ private fun WorkDetailContent(
     )
 
     if (state.loading) {
-        LoadingStateCard("Loading work details")
+        LoadingStateCard(if (state.opensById) LinkedWorkLanding.LOADING_MESSAGE else "Loading work details")
         return
     }
 
@@ -2181,7 +2282,11 @@ private data class WorkDetailUiState(
     val queuingSeries: Boolean = false,
     val error: String? = null,
     val ao3Message: String? = null,
-    val isSubscribed: Boolean? = null
+    val isSubscribed: Boolean? = null,
+    /** Opened from an AO3 id alone: loading reads "Opening work…" as iOS's link landing does. */
+    val opensById: Boolean = false,
+    /** iOS `LinkedWorkLandingView`'s login or error state, shown in place of the work. */
+    val landing: LinkedWorkLanding.State? = null
 ) {
     val title: String = local?.title ?: remote?.title ?: "Work"
     val author: String = local?.author ?: remote?.authorText ?: ""

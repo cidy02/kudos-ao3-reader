@@ -50,6 +50,15 @@ data class ReaderSection(
 val List<ReaderSection>.storyChapterCount: Int
     get() = count { it.kind == ReaderSectionKind.CHAPTER }
 
+/**
+ * iOS `[ReaderSection].spineIndex(forStoryChapter:)`: the spine item of the 1-based story
+ * chapter [position], or null when the copy has no such chapter (or [position] is not positive).
+ */
+fun List<ReaderSection>.spineIndexForStoryChapter(position: Int): Int? {
+    if (position <= 0) return null
+    return firstOrNull { it.storyChapterIndex == position }?.spineIndex
+}
+
 /** iOS's chapter-aware Comments mapping, including front/back matter. */
 internal fun List<ReaderSection>.commentsChapter(spineIndex: Int?): Int? {
     if (spineIndex == null) return null

@@ -77,6 +77,15 @@ class ReaderViewModel(
     private var settingsJob: Job? = null
     private var trackedLaunchToken: Long? = null
 
+    /**
+     * The story chapter an AO3 chapter link asked for (iOS `initialSpineIndex`). Read before
+     * the screen consumes the launch request, and used by the first successful open only: a
+     * reload after a rebuild opens at the reader's own place (iOS drops it after a relock).
+     */
+    private var linkedStoryChapter: Int? =
+        io.github.cidy02.kudos.app.ReaderLaunchRequest.peek(workId)?.storyChapter
+    private var openingGate = ReaderOpeningPositionGate(protectsOpeningPosition = false)
+
     internal val readerSettingsRepository: SettingsRepository get() = settingsRepository
 
     /** iOS KeepScreenAwakeModifier: the screen stays lit while a book is open, if asked. */
@@ -121,14 +130,20 @@ class ReaderViewModel(
         viewModelScope.launch {
             _state.value = when (val result = repository.open(workId)) {
                 is ReaderOpenResult.Failure -> ReaderUiState.Error(result.error, result.work)
-                is ReaderOpenResult.Success -> ReaderUiState.Reading(
-                    work = result.work,
-                    epubPath = result.epubPath,
-                    restoreTarget = result.restoreTarget,
-                    preferences = settingsRepository.speechPreferences.first().applyTo(result.preferences),
-                    endOfWork = EndOfWorkActions.forWork(result.work),
-                    finished = result.work.isFinished
-                )
+                is ReaderOpenResult.Success -> {
+                    val opening = linkedStoryChapter
+                    linkedStoryChapter = null
+                    openingGate = ReaderOpeningPositionGate(protectsOpeningPosition = opening != null)
+                    ReaderUiState.Reading(
+                        work = result.work,
+                        epubPath = result.epubPath,
+                        restoreTarget = result.restoreTarget,
+                        preferences = settingsRepository.speechPreferences.first().applyTo(result.preferences),
+                        endOfWork = EndOfWorkActions.forWork(result.work),
+                        finished = result.work.isFinished,
+                        openingStoryChapter = opening
+                    )
+                }
             }
             if (_state.value is ReaderUiState.Reading) {
                 observeAnnotations()
@@ -181,6 +196,10 @@ class ReaderViewModel(
             viewport = it.viewport?.takeIf { viewport -> viewport.spineIndex == progress.spineIndex }
         ) }
         if (isScrubbing) return
+        // A linked chapter's landing is not a reading position until the reader moves (iOS
+        // `onLocatorChange` guarded by `initialPositionPersistence.allowsPersistence`).
+        openingGate.observeSettledLocator(progress.locatorJson)
+        if (!openingGate.allowsPersistence) return
         repository.noteLocation(workId, progress)
         if (previousLocator != null &&
             !progress.locatorJson.isNullOrBlank() &&
@@ -204,7 +223,10 @@ class ReaderViewModel(
         autoFinishedThisSession = true
         enqueueSessionLifecycle {
             flushDeferredProgress()
-            (_state.value as? ReaderUiState.Reading)?.liveProgress?.let { repository.persistLocation(workId, it) }
+            // iOS `handlePublicationEnd(persistingLocator: allowsPersistence ? … : nil)`.
+            if (openingGate.allowsPersistence) {
+                (_state.value as? ReaderUiState.Reading)?.liveProgress?.let { repository.persistLocation(workId, it) }
+            }
             repository.finishAtPublicationEnd(workId)
             updateReading { it.copy(
                 finished = true,

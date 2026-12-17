@@ -17,6 +17,12 @@ sealed interface ReaderUiState {
         val preferences: ReaderPreferences,
         val endOfWork: EndOfWorkActions,
         val finished: Boolean,
+        /**
+         * The 1-based story chapter an AO3 chapter link named, for this open only (iOS
+         * `ReadiumReaderView.initialSpineIndex`). The screen opens at its spine item when its
+         * sections have one; null for every ordinary open and after a reload.
+         */
+        val openingStoryChapter: Int? = null,
         /** Latest navigator position for bottom progress chrome (not a second save path). */
         val liveProgress: ReaderProgress? = null,
         val viewport: ReaderViewport? = null,
