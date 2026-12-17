@@ -44,5 +44,9 @@ No textual conflicts. Places two packages touched, read after the merge:
 
 Each package passed its own run apart from tests on the known flaky list and plugin or Robolectric
 downloads: SHELL-3 49705911355, DATA-8 49877872224, DATA-3 49887347699, READ-3 49879413433 and
-49879413444, LIB-1 49880255775, LIB-2 49882943084. The combined run is recorded below once it
-finishes.
+49879413444, LIB-1 49880255775, LIB-2 49882943084.
+
+Combined run 49960055446 on c28273d5: compile, lint (0 errors) and release packaging passed;
+4,871 unit tests ran. The default job failed only on `CoverArtBackupTest` (a 5 s DataStore
+timeout) and the Kokoro job only on `LibraryHistoryScreenTest` and `LargeTextScreensTest`, all
+three on the known flaky list. Failed jobs were rerun.
