@@ -37,7 +37,18 @@ object BackupValidator {
             throw BackupError.EntryTooLarge(BackupPaths.MANIFEST)
         }
 
-        val raw = parseJsonObjectOrNull(bytes)
+        // DATA-8 second review: a manifest under the device budget can still exhaust the heap once it is a
+        // tree. Running out is reported as "too large", never as a crash, and never as a silently dropped
+        // raw tree (which would lose the unknown keys the next export carries forward).
+        return try {
+            decodeManifestWithRawUnbounded(bytes)
+        } catch (_: OutOfMemoryError) {
+            throw BackupError.EntryTooLarge(BackupPaths.MANIFEST)
+        }
+    }
+
+    private fun decodeManifestWithRawUnbounded(bytes: ByteArray): Pair<KudosBackupManifest, JsonObject?> {
+        val raw = parseJsonObjectOrNull(bytes, rethrowOutOfMemory = true)
         val manifest = try {
             if (raw != null) {
                 BackupJson.decodeFromJsonElement(

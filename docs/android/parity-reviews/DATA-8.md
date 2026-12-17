@@ -126,3 +126,71 @@ not start a run). Build and unit tests: compiled, 4748 tests, 10 skipped, 1 fail
 `ActionParityFormsTest.queuePickerTogglesAllMembersAndCreatesWithoutClosing`, which is on the
 known list of failures on the base and untouched here; no out-of-memory. The Kokoro v1.0 job
 failed before compiling (the Compose Gradle plugin could not be downloaded) and was re-run.
+
+## Second review
+
+Read against `MiniZip.swift`, `KudosBackupExport.swift` (`writeArchive`, `readableArchiveAssetSize`),
+`KudosBackup.swift` (`makeContents`) and `SettingsBackupPage.makePreReplaceBackup`. No local SDK; CI below.
+
+### Checked
+- **Hostile input** (`BackupZipArchive`): end-record scan window, ZIP64 locator and record (disk
+  numbers, counts and offsets as non-negative 64-bit, start inside the file), saturated classic fields
+  without ZIP64 refused, ZIP64 extras walked in spec order with truncation and missing-field errors,
+  encryption bit and methods, stored sizes, empty deflate claiming bytes, per-entry and running totals
+  (overflow-checked `Long`s), ratio, entry count checked before `toInt`, strict UTF-8 names, traversal,
+  absolute, drive/scheme and backslash names, duplicates. All match MiniZip; Android is stricter in
+  three places: an entry's data must end before the central directory (MiniZip only bounds it by the
+  file), every entry's size and CRC are verified as it streams (output is capped at the declared size
+  plus one byte, so a lying ZIP64 size cannot inflate past it), and `.`/blank path segments are refused.
+  A `LazyByteMap` value is returned only after the CRC check. Data descriptors are harmless (sizes come
+  from the central directory, as on iOS).
+- **Resources**: the archive channel, `Inflater` and cached copies are closed or deleted on success,
+  error and cancellation (`use`, `finally` with `NonCancellable`); a closed archive makes later lazy
+  reads fail as "missing", not crash. The picked file is copied once, bounded by size and free space, so
+  a change to it during import cannot reach the reader; the cached copy is immutable.
+- **Export**: manifest first, entries in iOS order, DEFLATE, Java's `ZipOutputStream` writes ZIP64 only
+  past 65,535 entries or 4 GiB offsets, with ZIP64 extras in the order MiniZip reads. A file that changes
+  size fails the export and the partial file is deleted, as `writeArchive` does; a file that vanishes is
+  skipped and named, as on iOS.
+- **Manifest budget**: `heap / 8` coerced into 8 MiB … 1 GB, so never below 8 MiB, and
+  `Runtime.maxMemory()` returning `Long.MAX_VALUE` clamps to 1 GB with no overflow. A manifest over the
+  budget is refused from its central record before any byte is read (`EntryTooLarge`).
+
+### Fixed
+- `548e7b02`: the copy from the cache to the picked document opened with mode `"w"`, which some
+  providers do not truncate (Android's own docs say to use `"wt"`), so overwriting a larger backup could
+  leave its old end record behind a shorter archive; and a copy that failed half way (no space, a cloud
+  upload failing on close, cancellation) left a truncated `.kudosbackup` under the user's name. It now
+  opens `"wt"` (falling back to `"w"` for a provider that refuses it) and deletes the document if the
+  copy or its close fails (`BackupStagingFiles.copyOut`). The Replace undo copy is now `fsync`ed before
+  it is published and before anything is deleted, so a crash or power loss just after Replace cannot
+  leave the only undo empty; the file export also no longer flushes and closes on the main thread.
+  Tests: `BackupCopyOutTest`, `CrossPlatformRestoreTest.aDurableFileExportReadsBackAndAFailedOneLeavesNothing`.
+- `8594084c`: a manifest under the heap budget can still run out of memory as a JSON tree (the budget
+  assumes about 8x). `parseJsonObjectOrNull` swallowed the `OutOfMemoryError` and the decode fell back
+  to a typed decode without the raw tree, so the import could succeed while dropping the unknown keys
+  the next export carries forward, or crash on the second attempt. The backup decode now rethrows it and
+  reports `EntryTooLarge(manifest.json)`, the same message as a manifest over the budget. Other callers
+  of `parseJsonObjectOrNull` are unchanged. No test: an out-of-memory cannot be forced reliably in a JVM test.
+
+### Still weaker than iOS, or shared risks
+- EPUBs and originals are still decoded whole, up to `heap / 3`; a larger one is restored without its
+  file and reported, where iOS would read it. Streaming the EPUB write would remove this.
+- The manifest is still one in-memory tree; very large manifests now fail cleanly but do not import.
+- Shared with iOS: overlapping entries are not refused, so a hostile archive can make many entries
+  share one compressed stream (bounded by the ratio, 1 GB per entry and 64 GB in all: CPU time, not
+  memory, and only for entries the manifest names). Long names are not capped below the format's
+  65,535 bytes, so a hostile central directory of many long names can exhaust the heap during the
+  review (a crash, no data touched). A file that exists but cannot be opened is skipped from the undo
+  copy and reported, as iOS's `makeContents` does; Replace still proceeds.
+- The streamed export does not check cancellation between entries; a cancelled export runs to the end
+  and is then deleted.
+- `PickedDocumentReader`'s sniff copy of a shared backup has a size bound but no free-space check.
+- `SafetyCopies.place` relies on an existence check before `ATOMIC_MOVE`, which can replace on Linux
+  (pre-existing; names carry a timestamp and attempt number).
+
+### CI
+Run 49877872224 on `8594084c`. First attempt: build and unit tests compiled, 4754 tests, 10 skipped,
+1 failure (`SettingsA66ParityTest.appearanceShowsSixNamedAccentsAndWarnsBeforeCustomPicker`, on the
+known flaky list); the Kokoro job failed before compiling (Compose Gradle plugin download). After
+re-running the failed jobs both jobs passed, with the six new tests.

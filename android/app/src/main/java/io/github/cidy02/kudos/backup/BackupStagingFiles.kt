@@ -81,6 +81,26 @@ internal object BackupStagingFiles {
         }
     }
 
+    /**
+     * Copies a finished export out to the document the user picked. [open] should truncate (mode "wt"):
+     * a provider may keep an existing document's old tail after a shorter write, and the old end record
+     * there would make a corrupt archive look like a backup. If the copy fails after the document was
+     * opened, [discard] removes it, so a half-written archive is never left behind under the user's name
+     * (DATA-8 second review).
+     */
+    fun copyOut(source: File, open: () -> java.io.OutputStream?, discard: () -> Unit) {
+        val output = open() ?: throw IOException("Could not open the chosen location for writing.")
+        try {
+            output.use { out ->
+                source.inputStream().use { it.copyTo(out, 64 * 1024) }
+                out.flush()
+            }
+        } catch (error: Throwable) {
+            runCatching(discard)
+            throw error
+        }
+    }
+
     private const val SPACE_CHECK_INTERVAL = 32L * 1024L * 1024L
     private const val MIN_FREE_BYTES = 64L * 1024L * 1024L
 }
