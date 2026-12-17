@@ -204,7 +204,8 @@ def check_line_joins(doc):
     capitals = texts(doc["pages"][2]) if len(doc["pages"]) == 3 else []
     check(capitals == ["The sign over the door said NO ADMITTANCE WITHOUT WRITTEN PERMISSION, and the paper said STORM "
                        "WRECKS THE OLD LIGHTHOUSE, though Angus Mac-Donald shouted I AM NOT GOING BACK TO THAT "
-                       "UNBELIEVABLE PLACE, I C-CAN'T, and sat down on the wall."],
+                       "UNBELIEVABLE PLACE, I C-CAN'T, NO-NOT NOW, and sat down on the wall by the DNA-based "
+                       "test kit."],
           f"line joins: words in capitals broken across lines joined wrongly {capitals}")
 
 
@@ -293,6 +294,8 @@ def check_negative_font_size(doc):
 def check_mirrored_type3_negative_size(doc):
     check(texts(doc["pages"][0]) == [m.PROSE[0]],
           "mirrored Type 3 font at a negative size: the cancelling flips were not read as left-to-right text")
+    check(texts(doc["pages"][1]) == [m.MIRRORED_WORDS],
+          "mirrored Type 3 font at a negative size: a word of one glyph in its own text object was lost")
 
 
 def check_rtl_line_openers(doc):
@@ -303,7 +306,8 @@ def check_rtl_line_openers(doc):
 
 def check_rtl_mixed_spacing(doc):
     shalom = m.SHALOM
-    expected = ["בשנה ב1990 היה", "سلام123من", "abc" + shalom + "def", "hello " + shalom + " world"]
+    expected = ["בשנה ב1990 היה", "سلام123من", "abc" + shalom + "def", "hello " + shalom + " world",
+                shalom + "... " + m.HEB_B]
     # Lines only: which of these test lines share a block is not what this checks.
     got = [line for text in texts(doc["pages"][0]) for line in text.split("\n")]
     check(got == expected, "rtl spacing: space invented (or lost) at a change of direction")
@@ -338,8 +342,9 @@ def check_drop_cap(doc):
 
 
 def check_drop_cap_after_spaces(doc):
-    for index, page in enumerate(doc["pages"]):
+    for index, page in enumerate(doc["pages"][:2]):
         check(texts(page) == [m.PROSE[0]], f"drop cap after spaces: page {index + 1} initial not joined")
+    check(texts(doc["pages"][2]) == ["IV", m.PROSE[0]], "drop cap after spaces: page 3 initial not joined")
 
 
 def check_dialogue_turns(doc):
@@ -358,11 +363,13 @@ def check_dialogue_turns(doc):
 def check_number_under_one_liner(doc):
     first = m.wrap(m.FERRY_PROSE, 80)[0]
     pages = [texts(page) for page in doc["pages"]]
-    check(len(pages) == 3, "number under one-liner: page count")
-    if len(pages) == 3:
+    check(len(pages) == 5, "number under one-liner: page count")
+    if len(pages) == 5:
         check(pages[0][-2:] == [first, "12"], f"number under one-liner: page number glued {pages[0][-2:]}")
         check(pages[1][-2:] == [first, "II."], f"number under one-liner: numeral glued {pages[1][-2:]}")
         check(pages[2][-1] == first + " home.", f"number under one-liner: wrapped last word split {pages[2][-2:]}")
+        check(pages[3][-1] == first + " DID.", f"number under one-liner: word in capitals split {pages[3][-2:]}")
+        check(pages[4][-2:] == [first, "XIV"], f"number under one-liner: numeral glued {pages[4][-2:]}")
 
 
 def check_drop_cap_paragraphs(doc):
@@ -390,8 +397,10 @@ def check_drop_cap_paragraphs(doc):
 def check_inset_quote(doc):
     pages = [texts(page) for page in doc["pages"]]
     quote = " ".join(m.INSET_QUOTE)
-    check(len(pages) == 3, "inset quote: page count")
-    if len(pages) == 3:
+    check(len(pages) == 4, "inset quote: page count")
+    if len(pages) == 4:
+        check(pages[3][-2:] == [m.SHORT_INDENTED[2], m.PROSE[1]],
+              f"inset quote: a one-line paragraph near the margin joined the paragraph after it {pages[3][-2:]}")
         check(pages[2] == [m.PROSE[0], " ".join(m.LEFT_INSET_QUOTE), " ".join(m.LEFT_INSET_AFTER)],
               f"inset quote: a quote inset on the left joined to the paragraph after it {pages[2]}")
         check(pages[0] == [m.PROSE[0], quote, m.PROSE[1]], "inset quote: a block quote split after its first line")
@@ -414,6 +423,11 @@ def check_kashida_strokes(doc):
     got = [line for text in texts(doc["pages"][0]) for line in text.split("\n")]
     want = [logical for _, logical in m.KASHIDA_LINES]
     check(got == want, f"kashida strokes: {got}")
+
+
+def check_c1_controls(doc):
+    got = texts(doc["pages"][0])
+    check(got == ["\u201cabc\u2014def\u2026\u201d \u2018ghi\u2019 jk\u2013lm"], f"C1 controls: {got}")
 
 
 def check_lam_alef(doc):
@@ -620,6 +634,7 @@ CHECKS = {
     "drop_cap_paragraphs": check_drop_cap_paragraphs,
     "large_glyphs_inline": check_large_glyphs_inline,
     "kashida_strokes": check_kashida_strokes,
+    "c1_controls": check_c1_controls,
     "lam_alef": check_lam_alef,
     "centered_stanza": check_centered_stanza,
     "edge_blank_scene_break": check_edge_blank,

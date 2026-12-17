@@ -181,7 +181,7 @@ DIALOGUE_DOCUMENT = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def check_dialogue_runs(tool, build_dir):
+def check_dialogue_cuts(tool, build_dir):
     """Paragraphs marked by a first-line indent alone, with runs of one-line dialogue: no paragraph may be cut in two
     within a page (runs of one-liners may still join, REVIEW-LATER item 49). Returns the failure count."""
     failures = 0
@@ -266,6 +266,60 @@ def narration(seed, count):
         return text[0].upper() + text[1:] + rng.choice(".?!.")
 
     return [" ".join(sentence() for _ in range(rng.randint(2, 6))) for _ in range(count)]
+
+
+DINKUS_DOCUMENT = """<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+ xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+ office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+<office:font-face-decls><style:font-face style:name="F" svg:font-family="'{font}'"/></office:font-face-decls>
+<office:styles><style:default-style style:family="paragraph"><style:text-properties style:font-name="F"
+ fo:font-size="{size}pt" fo:language="en" fo:country="US" fo:hyphenate="false"/></style:default-style>
+<style:style style:name="Standard" style:family="paragraph"/></office:styles>
+<office:automatic-styles>
+<style:page-layout style:name="B"><style:page-layout-properties fo:page-width="6in" fo:page-height="9in"
+ fo:margin-left="0.9in" fo:margin-right="0.9in" fo:margin-top="0.8in" fo:margin-bottom="0.8in"/></style:page-layout>
+<style:style style:name="P" style:family="paragraph" style:parent-style-name="Standard">
+<style:paragraph-properties fo:text-align="start" fo:margin-bottom="0in" fo:text-indent="0.5in"/></style:style>
+<style:style style:name="C" style:family="paragraph" style:parent-style-name="P">
+<style:paragraph-properties fo:text-align="center" fo:text-indent="0in"/></style:style>
+</office:automatic-styles>
+<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="B"/></office:master-styles>
+<office:body><office:text>{body}</office:text></office:body></office:document>
+"""
+
+
+def check_dinkus_before_indent(tool, build_dir):
+    """Ragged paragraphs marked by a first-line indent alone, with centred dinkuses ("* * *") between them and no
+    space around them: the first line of a paragraph after a dinkus, from the indent and about as far from the right
+    edge, looks centred too, but must not join the dinkus. Returns the failure count."""
+    failures = 0
+    for font, size, seed in (("FreeSerif", 10, 3), ("Liberation Serif", 11, 7), ("DejaVu Sans", 10, 11)):
+        story = narration(seed, 24)
+        body = ""
+        for index, text in enumerate(story):
+            body += f'<text:p text:style-name="P">{text}</text:p>'
+            if index % 2 == 1 and index + 1 < len(story):
+                body += '<text:p text:style-name="C">* * *</text:p>'
+        name = f"dinkus_{seed}"
+        source = os.path.join(build_dir, name + ".fodt")
+        with open(source, "w", encoding="utf-8") as handle:
+            handle.write(DINKUS_DOCUMENT.format(font=font, size=size, body=body))
+        subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", build_dir, source],
+                       check=True, capture_output=True, timeout=180)
+        doc = json.loads(subprocess.run([tool, "paragraphs", os.path.join(build_dir, name + ".pdf")],
+                                        capture_output=True, text=True, check=True).stdout)
+        joined = [b["text"] for page in doc["pages"] for b in page["blocks"]
+                  if b["text"].startswith("* * *") and b["text"].strip() != "* * *"]
+        if joined:
+            failures += 1
+            print(f"FAIL libreoffice {name}: {len(joined)} dinkuses joined the paragraph after them")
+            for text in joined[:3]:
+                print("   ", text[:100])
+    return failures
 
 
 def check_line_spacing(tool, build_dir):
@@ -388,12 +442,13 @@ def check_letter_drop_caps(tool, build_dir):
 def check_dialogue_scene_breaks(tool, build_dir):
     """Paragraphs marked by a first-line indent alone, at 1.5 and double line spacing, with runs of two or three
     one-line dialogue paragraphs, some followed by a blank paragraph: each blank paragraph, and nothing else, is a
-    scene break (a gap between two one-liners is measured against the page's line spacing). Returns the failure
-    count."""
+    scene break (a gap between two one-liners is measured against the page's line spacing). Also in FreeSerif, whose
+    lines' boxes are taller than their step. Returns the failure count."""
     failures = 0
     flush = ('<style:style style:name="F" style:family="paragraph" style:parent-style-name="P">'
              '<style:paragraph-properties fo:text-indent="0in"/></style:style>')
-    for spacing, seed in (("100%", 5), ("150%", 8), ("200%", 11)):
+    for spacing, seed, font in (("100%", 5, "Liberation Serif"), ("150%", 8, "Liberation Serif"),
+                                ("200%", 11, "Liberation Serif"), ("100%", 24, "FreeSerif")):
         rng = random.Random(seed)
         story = narration(seed, 12)
         body = ""
@@ -407,7 +462,7 @@ def check_dialogue_scene_breaks(tool, build_dir):
                 breaks_after.append(story[index + 1])
         body = body.replace('<text:p text:style-name="P"/><text:p text:style-name="P">',
                             '<text:p text:style-name="P"/><text:p text:style-name="F">')
-        document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align="justify", indent="0.4in", body=body)
+        document = DIALOGUE_DOCUMENT.format(font=font, align="justify", indent="0.4in", body=body)
         document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{spacing}"')
         document = document.replace("</office:automatic-styles>", flush + "</office:automatic-styles>")
         name = f"dialogue_breaks_{spacing[:-1]}_{seed}"
@@ -600,7 +655,7 @@ def main():
     failures += check_soft_breaks(tool, build_dir)
     failures += check_kashida(tool, build_dir)
     failures += check_lam_alef(tool, build_dir)
-    failures += check_dialogue_runs(tool, build_dir)
+    failures += check_dialogue_cuts(tool, build_dir)
     failures += check_word_drop_cap(tool, build_dir)
     failures += check_line_spacing(tool, build_dir)
     failures += check_quote_inset_by_indent(tool, build_dir)
@@ -610,6 +665,7 @@ def main():
     failures += check_left_inset_blocks(tool, build_dir)
     failures += check_dialogue_runs(tool, build_dir)
     failures += check_letter_drop_caps(tool, build_dir)
+    failures += check_dinkus_before_indent(tool, build_dir)
     print(f"LibreOffice check: {failures} failures")
     return 1 if failures else 0
 

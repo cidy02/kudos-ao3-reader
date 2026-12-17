@@ -187,6 +187,8 @@ paragraph at the first-line indent, are no longer marked centred; kashida stroke
 letters on either side instead of splitting words or reading as hyphens; a suspended hyphen ("pre-" then "and
 post-storm") and a stammer ("I d-" then "don't") keep their hyphen; scene gaps in books whose paragraphs have no
 space between them are found; and a one-line paragraph followed by an indented one is no longer joined to it.
+(Round 16 found that a ragged paragraph's first line right after a centred dinkus could still read as centred; fixed
+then.)
 
 44. PDF scene breaks: a heading of two centred lines after a wide band still gets a scene break above it, because only
     one-line blocks are flagged centred (item 43 covers one-line headings). A fix would flag a block centred when
@@ -226,7 +228,8 @@ is measured inside the text column.
     Round 13 note: lines at the page's paragraph indent edge now count as paragraph starts, not an inset, so such a
     run no longer splits the paragraph after it; the one-line paragraphs within the run can still join one another.
     Fixed in round 15: a line that opens with a quotation mark or dash after one that ends a sentence starts a new
-    paragraph (see item 73 for what that costs), with a test.
+    paragraph (see item 73 for what that costs), with a test. Round 16: that covers a line opening with a curly double
+    quotation mark, "„" or an em or horizontal dash after a sentence end; other forms still join (item 79).
 50. PDF paragraphs: an indented block quote (every line set in from both margins) with no space around it joins the
     paragraph above or below it. The round 11 build does the same; a fix would compare both margins of the block with
     the text column, and needs a test with a quote that has a first-line indent of its own.
@@ -318,7 +321,8 @@ before; 64 paragraphs cut, 65 before).
     glyph that also maps to "Á", so the first word keeps a duplicate letter (6 of 40 accented-cap documents in the
     round 14 repros; Liberation Serif is fine).
 68. PDF layout, Arabic with FreeSans: Arabic punctuation set in LibreOffice's FreeSans can split the word next to it
-    (seen in a round 14 reviewer's repros); not looked into.
+    (seen in a round 14 reviewer's repros); not looked into. A round 16 reviewer saw more such splits with FreeSans than
+    with the other fonts tried.
 69. PDF layout: a Hebrew prefix letter joined to a year by a hyphen ("ב-1990") still comes out "ב1990-" (item 22).
 
 ### Round 15 (2026-12-16)
@@ -334,7 +338,8 @@ dropped as a kashida (40 generated LibreOffice books: 223 errors, 409 before; 64
     LibreOffice's PDFs "(abc)" and "(good morning)" inside Hebrew still read mirrored, "3 < 5" now reads "3 > 5" on a
     page that votes for drawn glyphs (round 14 had it right), brackets around digits or an ellipsis gain spaces
     ("( 123 )"), and "()" alone reads ")(". A writer that maps glyphs back once for the whole document leaves no way to tell; a
-    fix needs the glyph's direction from the font.
+    fix needs the glyph's direction from the font. Round 16: a parenthesis opened on one line and closed on the next is
+    now paired over the run of lines and reads right; "3 < 5" still reads "3 > 5" on such a page.
 71. PDF layout, scripts (reviewers' notes, not looked into): Hebrew drop caps; the list of capitals with a mark above
     used for drop caps has wrong entries; punctuation in the newer right-to-left scripts (Syriac, Thaana, NKo and the
     rest) is not classed.
@@ -345,9 +350,52 @@ dropped as a kashida (40 generated LibreOffice books: 223 errors, 409 before; 64
 74. PDF layout, quotes set in on the left only on a ragged page (item 63): one generated book (seed 32) has 14 errors,
     against 10 in round 13; the quote's middle and last lines can still be cut off.
 75. PDF layout, first-line indent edge: the edge is found only for indents of 0.9 to 6 em, so a one-inch indent at 10 to
-    12 point text (6 to 7 em) is not found.
+    12 point text (6 to 7 em) is not found. Round 16: the scan also needs the indented line's paragraph to go on at the
+    margin a normal line gap below, so a page of one-line paragraphs, or one where most paragraphs fit on one line,
+    shows no edge at all (item 78).
 76. PDF layout and paragraphs, dialogue: two rules now split a one-line paragraph from what follows, the layout rule for
     a one-line paragraph that runs past the inset's edge and the paragraph rule for a sentence end before a speech. The
     generated LibreOffice dialogue books pass without the layout rule but not without the paragraph rule; the layout
     rule is kept because it also splits a paragraph that opens without a quotation mark (dialogue_turns, page 3). A
     one-line paragraph that ends less than an em past the inset's edge is not covered by it.
+
+### Round 16 (2026-12-17)
+Fixed in round 16, each with a test: a parenthesis that opens on one right-to-left line and closes on the next reads
+right; a word in capitals such as "DID." under a one-line paragraph is no longer taken for a Roman numeral; a one-line
+paragraph near the margin no longer glues to the indented paragraph after it, and one that runs past a left inset's
+edge splits from the next; a shouted stammer ("NO-" then "NOT") and an abbreviation in a compound ("DNA-" then "based")
+keep their hyphen; C1 control codes read as the Windows-1252 quotes, dashes and ellipsis they stand for; no space is
+invented beside an ellipsis drawn left to right next to a Hebrew word; a dinkus before a ragged paragraph no longer
+pulls the paragraph's first line out as centred; a blank-line scene break in a document with no space between
+paragraphs is measured against the line step, so it is found in fonts with a tall line gap (FreeSerif); and the drop-cap
+scan and a single mirrored Type 3 glyph were fixed (generated LibreOffice books, 40 seeds: 254 merged paragraphs, 259
+before; 7 scene breaks missed, 17 before; no new error of any kind in three sweeps).
+
+77. PDF paragraphs, scene breaks: a quote set single-spaced inside a document set at 1.5 or double spacing has a line
+    step of its own, so the blank-line rule can read the spacing around it wrongly. Not tested.
+78. PDF layout, first-line indent edge (item 75): the edge comes only from an indented line followed, a normal line gap
+    below, by a line at the margin. A page made mostly of one-line paragraphs (dialogue) shows none, and the rules that
+    depend on the edge (one-line paragraphs, quotes set in by the indent, dialogue) are then off for that page.
+79. PDF paragraphs, dialogue (item 49): a line that ends a speech with a dash inside the quote ("—”"), speech in straight
+    or single quotation marks, and an en dash used as the speech mark are not read as dialogue, so such one-line
+    paragraphs can still join.
+80. PDF layout, fallback glyphs: an emoji drawn as several code points (a flag, a skin tone, a family joined with
+    zero-width joiners) is put back into its line by its first code point only; the rest are not placed with it.
+81. PDF layout, right-to-left running heads: the running-head and page-number rules were written for left-to-right
+    pages; a round 16 reviewer reported a right-to-left running head handled wrongly. Not reproduced or looked into.
+82. PDF layout, direction: a round 16 reviewer reported a left-to-right line flipped to right-to-left by a single
+    right-to-left letter. The rule counts letters (more right-to-left than left-to-right), so one letter should not
+    flip a line; not reproduced.
+83. PDF layout, columns: a round 16 reviewer reported very narrow columns (a few words a line) and text written row by
+    row across columns read wrongly. Not looked into.
+84. PDF layout, Type 3 fonts: a font matrix that mirrors the glyphs at a positive size is handled only for a single
+    glyph (round 16); longer runs of such text are not tested.
+85. PDF layout, inset lines: a run of short indented lines that are not dialogue (a list, an address) stays one block,
+    its lines joined with line breaks, as before round 14. The last line on a page cannot see the line after it, so
+    the rules that look one or two lines ahead keep it with its block.
+86. PDF paragraphs, dialogue: a blank line after a one-line speech, followed by a flush one-line paragraph that is not
+    body text, is not read as a scene break; and in some generated FreeSerif books (seeds 21 and 22) two speeches in a
+    row still join.
+87. PDF paragraphs, minor: a line opening "— she" after a speech is joined back to it; kpp_block_line_gap uses -1 for
+    a block of one line, but a block whose lines' ink boxes overlap (very tight leading) has a negative gap too, which
+    the search for the smallest gap then passes over.

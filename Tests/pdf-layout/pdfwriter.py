@@ -119,6 +119,8 @@ UNI_GROUPS = [
     # ellipsis (three dots on the baseline, inked as thinly as a stroke) mapped to "...".
     ("\ue002", 500, "0 0 500 60"),
     ("\ue003", 1000, "60 0 940 60"),
+    # C1 control codes, which some writers map their quotes and dashes to (Windows code page numbers as Unicode).
+    ("\x81\x85\x91\x92\x93\x94\x96\x97", 500, "40 0 460 700"),
 ]
 # Stand-ins for ligature glyphs (lam-alef, a Latin "fi", a stroke and an ellipsis), and the text their one code maps
 # to, in reading order.

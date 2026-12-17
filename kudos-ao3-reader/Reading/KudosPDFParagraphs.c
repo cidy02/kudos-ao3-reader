@@ -813,8 +813,9 @@ static int kpp_is_suspended_hyphen(const KPLChar *chars, size_t count) {
 /// whose hyphen stays. The fragment is one to three letters starting a word (after a space, a hyphen or an opening
 /// quote), matched without regard to case. A fragment of two or three letters must have no vowel (a, e, i, o, u or
 /// y, and only basic Latin letters): a word broken after a syllable that its rest repeats ("mur-" then "mured",
-/// "Bar-" then "bara", "co-" then "coon") has one, as every syllable does.
-static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *after, size_t count) {
+/// "Bar-" then "bara", "co-" then "coon") has one, as every syllable does. In a shouted line (`shouted`: capitals on
+/// both sides) a fragment with a vowel is a stammer too ("NO-" then "NOT"): words in capitals are seldom hyphenated.
+static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *after, size_t count, int shouted) {
     if (end < 2 || count == 0) {
         return 0;
     }
@@ -834,7 +835,7 @@ static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *afte
     }
     for (size_t index = 0; index < length; index++) {
         uint32_t code = kpp_lower_ascii(before[from + index].code);
-        if (length > 1 && (code > 'z' || strchr("aeiouy", (int)code) != NULL)) {
+        if (length > 1 && !shouted && (code > 'z' || strchr("aeiouy", (int)code) != NULL)) {
             return 0;
         }
         if (code != kpp_lower_ascii(after[index].code)) {
@@ -891,10 +892,11 @@ static int kpp_starts_compound_tail(const KPLChar *chars, size_t count) {
 /// How two wrapped lines of one paragraph join: KPPJoinSpace (a space), KPPJoinTight (nothing between: a dash that
 /// touches a letter on either side of the break, "old—" then "swallowing", "from" then "—she"), or KPPJoinDehyphen
 /// (drop the line-end hyphen and join: a word broken across lines, "unremark-" then "able", the next line starting
-/// with a lowercase letter, or a word in capitals going on in capitals: "UNBELIEV-" then "ABLE"). A compound broken
-/// at its own hyphen ("well-" then "known", "LIGHT-" then "HOUSE") is joined the same way. Any other hyphen before a
-/// capital or a digit is the text's own ("W-" then "What", "Mac-" then "Donald", "COVID-" then "19") and stays,
-/// tight.
+/// with a lowercase letter, or a word in capitals going on in capitals: "UNBELIEV-" then "ABLE", though not a
+/// shouted stammer, "NO-" then "NOT"). A compound broken at its own hyphen ("well-" then "known", "LIGHT-" then
+/// "HOUSE") is joined the same way. A word of two capitals or more before a lowercase rest keeps its hyphen ("DNA-"
+/// then "based"), and so does any other hyphen before a capital or a digit, the text's own ("W-" then "What", "Mac-"
+/// then "Donald", "COVID-" then "19"), tight.
 enum { KPPJoinSpace = 0, KPPJoinTight = 1, KPPJoinDehyphen = 2 };
 
 static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPLLine *next) {
@@ -933,9 +935,12 @@ static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPL
         if (kpp_is_suspended_hyphen(after + start, next->charCount - start)) {
             return KPPJoinSpace;  // "pre-" then "and post-storm": the hyphen stands for a word's missing half
         }
-        if (kpp_is_stutter(before, end, after + start, next->charCount - start)
+        if (kpp_is_stutter(before, end, after + start, next->charCount - start, shouted)
             || kpp_starts_compound_tail(after + start, next->charCount - start)) {
             return KPPJoinTight;  // "d-" then "don't": a stammer keeps its hyphen; so does "face-" then "to-face"
+        }
+        if (capitals >= 2 && !shouted) {
+            return KPPJoinTight;  // "DNA-" then "based": a word in capitals is not broken before a lowercase rest
         }
         return KPPJoinDehyphen;
     }
@@ -1215,6 +1220,7 @@ typedef struct {
     float upperLineHeight;
     int isEdgeBlankBlock;
     int betweenProse;   // both blocks are body prose (see kpp_block_is_body_prose)
+    float lineGap;      // the empty space between the lines of a paragraph there (negative where they overlap)
 } KPPGapCandidate;
 
 typedef struct {
@@ -1383,7 +1389,8 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
                     int betweenProse
                         = kpp_block_is_body_prose(page, previous, pageMeasure, columnLeft, columnRight, indent)
                           && kpp_block_is_body_prose(page, block, pageMeasure, columnLeft, columnRight, indent);
-                    KPPGapCandidate candidate = { pageIndex, entries->count, gap, upperLineHeight, 0, betweenProse };
+                    KPPGapCandidate candidate = { pageIndex, entries->count, gap, upperLineHeight, 0, betweenProse,
+                                                  lineGap };
                     ok = ok && kpp_add_candidate(builder, candidate);
                 }
             }
@@ -1525,13 +1532,13 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
             if (wy0 > lastBody->box.y1 && lastBodyEndEntryIndex != KPPNone) {
                 float gap = wy0 - lastBody->box.y1;
                 if (gap > 2.0f && !kpp_has_drawn_in_vertical_band(page, lastBody->box.y1, wy1)) {
-                    KPPGapCandidate candidate = { pageIndex, lastBodyEndEntryIndex, gap, 0.0f, 1, 0 };
+                    KPPGapCandidate candidate = { pageIndex, lastBodyEndEntryIndex, gap, 0.0f, 1, 0, 0.0f };
                     ok = kpp_add_candidate(builder, candidate);
                 }
             } else if (wy1 < firstBody->box.y0 && firstBodyEntryIndex != KPPNone) {
                 float gap = firstBody->box.y0 - wy1;
                 if (gap > 2.0f && !kpp_has_drawn_in_vertical_band(page, wy0, firstBody->box.y0)) {
-                    KPPGapCandidate candidate = { pageIndex, firstBodyEntryIndex, gap, 0.0f, 1, 0 };
+                    KPPGapCandidate candidate = { pageIndex, firstBodyEntryIndex, gap, 0.0f, 1, 0, 0.0f };
                     ok = kpp_add_candidate(builder, candidate);
                 }
             }
@@ -1700,9 +1707,14 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
                 float referenceHeight = documentMedianLineHeight > c.upperLineHeight ? documentMedianLineHeight
                                                                                      : c.upperLineHeight;
                 // Between two paragraphs of body prose in a book with no space between paragraphs, one blank line
-                // is enough; next to verse, a block quote or a lone line it is that block's own space.
-                float lines = indentOnly && c.betweenProse ? 0.9f : 2.0f;
-                isBreak = c.gap >= paragraphGap * 2.2f && c.gap >= referenceHeight * lines;
+                // is enough: the gap is wider than the space between lines by most of a line's step (its height and
+                // that space; a face whose lines' boxes overlap, as FreeSerif's tall ones do, has a step shorter
+                // than its boxes). Next to verse, a block quote or a lone line it is that block's own space.
+                if (indentOnly && c.betweenProse) {
+                    isBreak = c.gap - c.lineGap >= 0.9f * (referenceHeight + c.lineGap);
+                } else {
+                    isBreak = c.gap >= paragraphGap * 2.2f && c.gap >= referenceHeight * 2.0f;
+                }
             }
             if (!isBreak) {
                 continue;

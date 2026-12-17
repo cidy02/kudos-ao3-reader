@@ -28,8 +28,8 @@ The code each writer produced (`.agents/skills/ao3-ground-truth/SKILL.md` refers
 | Word counter | `kudos-ao3-reader/Models/AO3WordCounter.swift` |
 
 Only these five editor-core files were rewritten clean-room. The rest of `editor-core/src/` (load, build, serializer,
-editor, paste cleaner, bridge) was not part of the rewrite. Fixes made later to the clean-room files in fifteen
-rounds of adversarial review (2026-12-14 to 2026-12-16), in the PDF layout files and in `clean.ts`, `sanitize.ts`,
+editor, paste cleaner, bridge) was not part of the rewrite. Fixes made later to the clean-room files in sixteen
+rounds of adversarial review (2026-12-14 to 2026-12-17), in the PDF layout files and in `clean.ts`, `sanitize.ts`,
 `paragraph-maker.ts` and `addressable.ts`, were made under the same rules (never open MuPDF, the old port or
 otwarchive); every fixer whose reads are recorded kept to them, and the round 3 PDF fixer's reads are not recorded.
 Who made each change and what they read is in `review-rounds-record.md`.

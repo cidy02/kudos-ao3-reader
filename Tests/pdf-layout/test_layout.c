@@ -851,6 +851,37 @@ static void test_right_to_left_brackets_as_meant_stay(void) {
     kpl_page_free(page);
 }
 
+static void test_right_to_left_brackets_across_lines(void) {
+    // A bracket pair that wraps: the drawn glyphs ")" on the first line and "(" on the second pair up only once each
+    // is swapped, though each line alone holds a lone bracket.
+    KPLPage *page = new_page();
+    const uint32_t first[] = { 0x05D0, 0x05D1, ' ', ')', 0x05D2, 0x05D3, ' ', 0x05D4, 0x05D5 };
+    const uint32_t second[] = { 0x05D6, 0x05D7, '(', ' ', 0x05D8, 0x05D9 };
+    float right = 540.0f;
+    for (size_t index = 0; index < sizeof(first) / sizeof(first[0]); index++) {
+        add_char(page, first[index], (KPLRect){ right - 6.0f, 89.4f, right, 103.0f }, 100.0f, 12.0f, 0);
+        right -= 6.0f;
+    }
+    right = 540.0f;
+    for (size_t index = 0; index < sizeof(second) / sizeof(second[0]); index++) {
+        add_char(page, second[index], (KPLRect){ right - 6.0f, 103.4f, right, 117.0f }, 114.0f, 12.0f, 0);
+        right -= 6.0f;
+    }
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "brackets across lines: layout failed");
+    CHECK(page->lineCount == 2, "brackets across lines: expected two lines");
+    if (page->lineCount == 2) {
+        int opens = 0, closes = 0;
+        for (size_t index = 0; index < page->lines[0].charCount; index++) {
+            opens += page->chars[page->lines[0].firstChar + index].code == '(';
+        }
+        for (size_t index = 0; index < page->lines[1].charCount; index++) {
+            closes += page->chars[page->lines[1].firstChar + index].code == ')';
+        }
+        CHECK(opens == 1 && closes == 1, "brackets across lines: a wrapped pair was not read in reading order");
+    }
+    kpl_page_free(page);
+}
+
 int main(void) {
     test_bad_box_keeps_line_and_measure();
     test_zero_size_boxes_count();
@@ -874,6 +905,7 @@ int main(void) {
     test_leading_spaces_stay_fast();
     test_right_to_left_brackets_mirror();
     test_right_to_left_brackets_as_meant_stay();
+    test_right_to_left_brackets_across_lines();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

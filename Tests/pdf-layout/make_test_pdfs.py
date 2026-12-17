@@ -398,11 +398,16 @@ def inset_quote_page(gap, indent):
 LEFT_INSET_QUOTE = ["Keep the light burning, my mother wrote, whatever the weather does to", "the harbour wall."]
 LEFT_INSET_AFTER = [LEFT_INSET_QUOTE[0] + " me",
                     "she said again, and nobody on the quay could tell whether she was laughing or not."]
+SHORT_INDENTED = ["Nobody came to the door.", "She knocked again, harder.",
+                  "Somewhere inside the house a clock was striking the hour, slowly and rather sadly too."]
 
 
 def case_inset_quote():
     # Page 1: paragraphs with space between them. Page 2: paragraphs marked by first-line indents alone. Page 3: a
-    # quote inset on the left only, between indented paragraphs with no space around it.
+    # quote inset on the left only, between indented paragraphs with no space around it. Page 4: two short one-line
+    # paragraphs at the indent, a one-line paragraph that ends a short word from the margin, and a paragraph whose first
+    # line, at the indent, stops short of the margin too and whose second goes on at the margin: the last two are
+    # paragraphs, not a block set in on the left whose long line wrapped.
     page3 = prose_page(PROSE[0:1], indent=24)
     y = TOP - 14 * len(wrap(PROSE[0]))
     for line in LEFT_INSET_QUOTE:
@@ -411,7 +416,15 @@ def case_inset_quote():
     for index, line in enumerate(LEFT_INSET_AFTER):
         page3 += text(line, LEFT + (24 if index == 0 else 0), y)
         y -= 14
-    return [inset_quote_page(12, 0), inset_quote_page(0, 22), Page(page3)]
+    page4 = prose_page(PROSE[0:1], indent=24)
+    y = TOP - 14 * len(wrap(PROSE[0]))
+    for line in SHORT_INDENTED:
+        page4 += text(line, LEFT + 24, y)
+        y -= 14
+    for index, line in enumerate(wrap(PROSE[1])):
+        page4 += text(line, LEFT + (24 if index == 0 else 0), y)
+        y -= 14
+    return [inset_quote_page(12, 0), inset_quote_page(0, 22), Page(page3), Page(page4)]
 
 
 def case_edge_blank_scene_break():
@@ -495,7 +508,9 @@ LINE_JOINS_CAPITALS = [
     "HOUSE, though Angus Mac-",
     "Donald shouted I AM NOT GOING BACK TO THAT UNBELIEV-",
     "ABLE PLACE, I C-",
-    "CAN'T, and sat down on the wall.",
+    "CAN'T, NO-",
+    "NOT NOW, and sat down on the wall by the DNA-",
+    "based test kit.",
 ]
 
 
@@ -510,7 +525,8 @@ def case_line_joins():
     # Page 2: hyphens at a line's end that stay: a suspended one ("pre-" then "and post-storm") and a stammer ("d-"
     # then "don't"); and two that go though they look alike ("ad-" then "dress", "re-" then "order").
     page2 = "".join(text(line, LEFT, TOP - 14 * i) for i, line in enumerate(LINE_JOINS_KEPT))
-    # Page 3: words in capitals broken across lines join without the hyphen; a name and a stammer keep it.
+    # Page 3: words in capitals broken across lines join without the hyphen; a name, a stammer ("C-" then "CAN'T",
+    # "NO-" then "NOT") and a word in capitals before a lowercase rest ("DNA-" then "based") keep it.
     page3 = "".join(text(line, LEFT, TOP - 14 * i) for i, line in enumerate(LINE_JOINS_CAPITALS))
     return [Page(content), Page(page2), Page(page3)]
 
@@ -751,9 +767,20 @@ def case_negative_font_size():
 def case_mirrored_type3_negative_size():
     # A Type 3 font whose FontMatrix mirrors x, set at a negative size and turned upright by a text matrix that mirrors
     # y: the two x flips cancel, so the glyphs advance rightward and the lines read as one ordinary paragraph.
+    # Page 2: each word its own text object, so "a" and "I" are objects of one glyph with no neighbour to step to.
     codes = [type3_encode(line).encode("latin-1").hex() for line in wrap(PROSE[0], 78)]
     content = "".join(f"BT /M -12 Tf 1 0 0 -1 {LEFT} {TOP - 14 * i} Tm <{code}> Tj ET\n" for i, code in enumerate(codes))
-    return [Page(content)]
+    words = ""
+    for row, line in enumerate(wrap(MIRRORED_WORDS, 60)):
+        x = LEFT
+        for word in line.split():
+            code = type3_encode(word).encode("latin-1").hex()
+            words += f"BT /M -12 Tf 1 0 0 -1 {x} {TOP - 14 * row} Tm <{code}> Tj ET\n"
+            x += 6 * (len(word) + 1)
+    return [Page(content), Page(words)]
+
+
+MIRRORED_WORDS = "I saw a gull and a crab on a rock by the sea, and I left a note for Tobin at the quay."
 
 
 # A one-line paragraph ending a little short of where a block set in by the indent on both sides would end, then a
@@ -817,13 +844,15 @@ def case_rtl_line_openers():
 def case_rtl_mixed_spacing():
     # Words that change direction with no space between them get none: a Hebrew prefix letter on a year, digits
     # inside an Arabic word, and a Hebrew word between Latin letters, all drawn as one text object each. Real
-    # spaces at a change of direction stay.
+    # spaces at a change of direction stay. Last, an ellipsis after a Hebrew word, its dots drawn left to right at the
+    # word's left end: it touches the word.
     content = ""
     y = TOP
     for line in [visual_rtl("בשנה ב1990 היה"),
                  visual_rtl("سلام123من"),
                  "abc" + SHALOM[::-1] + "def",
-                 "hello " + SHALOM[::-1] + " world"]:
+                 "hello " + SHALOM[::-1] + " world",
+                 visual_rtl(SHALOM + "... " + HEB_B)]:
         content += u_text(line, 300, y)
         y -= 30
     return [Page(content)]
@@ -849,6 +878,13 @@ def case_kashida_strokes():
         content += u_text(visual_rtl(drawn) if drawn[0] != "a" else drawn, 300, y)
         y -= 40
     return [Page(content)]
+
+
+def case_c1_controls():
+    # A font whose map gives C1 control codes for quotes, dashes and an ellipsis (U+0093 for a left double quote, as a
+    # Windows code page reads): they read as those marks; U+0081, which Windows leaves unused, is dropped (it ends the
+    # line, so its blank advance makes no gap).
+    return [Page(u_text("\x93abc\x97def\x85\x94 \x91ghi\x92 jk\x96lm\x81", LEFT, TOP))]
 
 
 # Arabic lines with lam-alef ligatures ("\ue000" draws one glyph that maps to lam then alef), as a word and inside
@@ -945,8 +981,11 @@ def case_drop_cap():
 def case_drop_cap_after_spaces():
     # The initial's text object starts with two body-size space glyphs before the capital, drawn before its
     # paragraph (page 1) and after it (page 2): the capital is measured against the line beside it, not the spaces.
+    # Page 3: a chapter number drawn after three tabs, above a drop cap drawn before its paragraph.
     cap = f"BT {LEFT - 6} {TOP - 28} Td /F1 12 Tf (  ) Tj /F1 52 Tf ({PROSE[0][0]}) Tj ET\n"
-    return [Page(cap + drop_cap_lines()), Page(drop_cap_lines() + cap)]
+    head = text("\t\t\tIV", LEFT, TOP + 60)
+    plain_cap = text(PROSE[0][0], LEFT, TOP - 28, size=52)
+    return [Page(cap + drop_cap_lines()), Page(drop_cap_lines() + cap), Page(head + plain_cap + drop_cap_lines())]
 
 
 
@@ -998,16 +1037,19 @@ FERRY_PROSE = ("The ferry came in late that evening, long after the lamps along 
 def case_number_under_one_liner():
     # Paragraphs marked by a first-line indent, the last of one line that all but fills the measure, then a short line
     # at the left margin right under it: "12" (page 1) and "II." (page 2) stand alone; a last word wrapped there,
-    # "home." (page 3), belongs to the paragraph.
+    # "home." (page 3), belongs to the paragraph, and so does a word in capitals made of numeral letters, "DID."
+    # (page 4), which no numeral is spelt as; "XIV" (page 5) stands alone. Pages 4 and 5 indent by more, so that
+    # the short line ends left of the indent.
     pages = []
-    for last in ("12", "II.", "home."):
+    for last in ("12", "II.", "home.", "DID.", "XIV"):
         content = ""
         y = TOP
+        indent = 40 if last in ("DID.", "XIV") else 24
         for _ in range(4):
             for number, line in enumerate(wrap(FERRY_PROSE, 80)):
-                content += text(line, LEFT + (24 if number == 0 else 0), y)
+                content += text(line, LEFT + (indent if number == 0 else 0), y)
                 y -= 14
-        content += text(wrap(FERRY_PROSE, 80)[0], LEFT + 24, y) + text(last, LEFT, y - 14)
+        content += text(wrap(FERRY_PROSE, 80)[0], LEFT + indent, y) + text(last, LEFT, y - 14)
         pages.append(Page(content))
     return pages
 
@@ -1495,6 +1537,7 @@ CASES = {
     "rtl_astral": case_rtl_astral,
     "kashida_strokes": case_kashida_strokes,
     "lam_alef": case_lam_alef,
+    "c1_controls": case_c1_controls,
     "centered_stanza": case_centered_stanza,
     "indent_only_dialogue": case_indent_only_dialogue,
     "turned_page_order": case_turned_page_order,
