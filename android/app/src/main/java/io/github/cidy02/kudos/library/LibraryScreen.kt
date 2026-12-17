@@ -6,6 +6,8 @@ import io.github.cidy02.kudos.ui.components.workDeletionMessage
 
 import io.github.cidy02.kudos.works.finishedActionLabel
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import io.github.cidy02.kudos.core.model.LibraryPageArrangement
 import io.github.cidy02.kudos.core.model.LibraryShelf
 import io.github.cidy02.kudos.core.model.LibraryStyleList
@@ -204,7 +206,9 @@ fun LibraryScreen(
     authorNewestWorks: AuthorNewestWorkStore? = null,
     onOpenRemoteWork: (io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary) -> Unit = {},
     metadataRefresh: io.github.cidy02.kudos.works.WorkMetadataRefresh? = null,
-    ao3ListCount: (AccountListType) -> String? = { null }
+    ao3ListCount: (AccountListType) -> String? = { null },
+    /** iOS empty state's Browse AO3: `router.selection = .browse` (switch to the Browse tab). */
+    onOpenBrowse: () -> Unit = {}
 ) {
     val viewModel: LibraryViewModel = viewModel(
         factory = LibraryViewModel.factory(
@@ -296,7 +300,12 @@ fun LibraryScreen(
             libraryChrome.allSelected = allSelected
             libraryChrome.showPrivacyToggle = state.showPrivacyToggle
             libraryChrome.revealAll = state.revealAllActive
-            libraryChrome.hasSavedWorks = state.hasSavedWorks
+            // iOS: Select while a visible, non-queue-only work exists; Filter while any work
+            // passes privacy; Reading Insights by `showsReadingInsightsMenuEntry` (or Hide mode).
+            libraryChrome.showsSelect = state.totalSaved - state.hiddenByPrivacyCount > 0
+            libraryChrome.showsFilters = state.hasVisibleWorks
+            libraryChrome.showsReadingInsights = state.showsReadingInsightsEntry
+            libraryChrome.emptyMenuDestinations = LibraryEmptyState.moreMenuDestinations(state.showsEmptyLibrary)
             libraryChrome.filtersActive = state.hasActiveQueryOrFilters
             libraryChrome.filterBadgeCount = state.filters.activeCount + if (state.searchQuery.isBlank()) 0 else 1
             libraryChrome.washHue = state.continueReading.firstOrNull()?.item?.work
@@ -313,6 +322,7 @@ fun LibraryScreen(
             libraryChrome.actions.onOpenReadingQueues = onOpenReadingQueues
             libraryChrome.actions.onOpenReadingStatistics = onOpenReadingStatistics
             libraryChrome.actions.onOpenRecentlyDeleted = onOpenRecentlyDeleted
+            libraryChrome.actions.onOpenAO3List = onOpenAO3List
         }
         DisposableEffect(libraryChrome) {
             onDispose { libraryChrome.reset() }
@@ -512,7 +522,28 @@ fun LibraryScreen(
         )
     }
 
-    LibraryContent(
+    val importProgress by io.github.cidy02.kudos.works.ExternalFileImport.progress.collectAsState()
+    val importFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<android.net.Uri> ->
+        // The app's one import path (as Settings › Import): download-date confirmation,
+        // import and the summary notice, as iOS's shared `workFileImporter`.
+        io.github.cidy02.kudos.works.ExternalFileImport.offer(uris)
+    }
+    if (section == null && state.showsEmptyLibrary && !state.selectionMode) {
+        val tokens = LocalKudosTokens.current
+        Box(
+            Modifier.fillMaxSize()
+                .background(if (tokens.theme == ReaderTheme.Light) tokens.cardFill else tokens.background)
+        ) {
+            LibraryEmptyLibraryView(
+                importProgress = importProgress,
+                canImport = workImporter != null,
+                onBrowse = onOpenBrowse,
+                onImportFiles = { importFilesLauncher.launch(io.github.cidy02.kudos.settings.EpubOpenMimeTypes) }
+            )
+        }
+    } else LibraryContent(
         arrangement = effectiveArrangement,
         onEditShelves = onEditShelves,
         headerFacts = headerFacts,

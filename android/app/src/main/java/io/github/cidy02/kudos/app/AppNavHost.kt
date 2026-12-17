@@ -264,6 +264,7 @@ fun AppNavHost(
                 settingsRepository = container.settingsRepository,
                 queueRepository = container.readingQueueRepository,
                 downloadQueue = container.downloadQueue,
+                readingLogDao = container.database.readingLogDao(),
                 privacyGate = container.privacyGate,
                 libraryChrome = libraryChrome,
                 onOpenWork = { workId ->
@@ -292,7 +293,8 @@ fun AppNavHost(
                 onOpenSection = { kind -> navController.navigate(Routes.librarySection(kind.id)) },
                 ao3ListCount = { kind ->
                     accountScope?.let { container.accountListCountsCache.get(kind, it)?.displayText }
-                }
+                },
+                onOpenBrowse = { navController.navigateShellRoot(Routes.Browse) }
             )
         }
         sharedComposable(Routes.Collections) {

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -44,6 +45,11 @@ class LibraryViewModel(
     private val selectedWorkIds = MutableStateFlow<Set<String>>(emptySet())
     private val readingQueues = MutableStateFlow<List<LibraryQueuePreview>>(emptyList())
     private val deletedQueueCount = MutableStateFlow(0)
+    /**
+     * False until the first queue read finishes: an empty Library that holds only a queue
+     * must not flash the empty state while the queues load (iOS reads them with `@Query`).
+     */
+    private val queuesLoaded = MutableStateFlow(queueRepository == null)
     private val queueRefreshTick = MutableStateFlow(0)
     private val readingSessions = readingLogDao?.observeSessions()
         ?: flowOf(emptyList<ReadingSessionEntity>())
@@ -106,14 +112,45 @@ class LibraryViewModel(
         )
     }
 
+    /**
+     * What iOS's toolbar and empty state read besides the shelves: every live work (privacy
+     * aside), whether Hide mode is on, and Recently Deleted's visible rows.
+     */
+    private val emptyStateFacts = combine(
+        repository.observeSnapshot().map { it.items.size to it.privacy }.distinctUntilChanged(),
+        workRepository.observeRecentlyDeleted(),
+        workRepository.observeRecentlyDeletedCollections(),
+        deletedQueueCount
+    ) { (liveCount, privacy), deletedWorks, deletedCollections, deletedQueues ->
+        LibraryEmptyFacts(liveCount, deletedWorks, deletedCollections.size, deletedQueues, privacy)
+    }
+
     val state: StateFlow<LibraryUiState> = combine(
         libraryBase,
         selectionMode,
         selectedWorkIds,
         privacyGate.state,
-        dashboardExtras
-    ) { base, selecting, ids, revealed, extras ->
+        combine(dashboardExtras, emptyStateFacts, queuesLoaded) { extras, facts, loaded ->
+            Triple(extras, facts, loaded)
+        }
+    ) { base, selecting, ids, revealed, (extras, facts, queuesReady) ->
+        val visibleDeleted = LibraryEmptyState.visibleRecentlyDeletedCount(
+            works = facts.deletedWorks,
+            collectionCount = facts.deletedCollectionCount,
+            queueCount = facts.deletedQueueCount
+        ) { LibraryPrivacy.visibility(it, facts.privacy, revealed) != LibraryPrivacyVisibility.Hidden }
         base.copy(
+            showsEmptyLibrary = !base.loading && base.error == null && queuesReady && LibraryEmptyState.shows(
+                hasVisibleWorks = base.hasVisibleWorks,
+                collectionCount = base.collections.size,
+                userQueueCount = extras.queues.count { !it.isSystemQueue },
+                recentlyDeletedCount = visibleDeleted
+            ),
+            showsReadingInsightsEntry = LibraryEmptyState.showsReadingInsights(
+                hideModeOn = facts.hideModeOn,
+                liveWorkCount = facts.liveWorkCount,
+                sessionCount = extras.readingSessions.size
+            ),
             selectionMode = selecting,
             selectedWorkIds = if (selecting) ids else emptySet(),
             revealedWorkIds = revealed.revealedIds,
@@ -513,6 +550,7 @@ class LibraryViewModel(
             deletedQueueCount.value = runCatching {
                 queues.listRecentlyDeletedQueues().size
             }.getOrDefault(0)
+            queuesLoaded.value = true
         }
     }
 
@@ -540,6 +578,19 @@ class LibraryViewModel(
                 }
             }
     }
+}
+
+private data class LibraryEmptyFacts(
+    val liveWorkCount: Int,
+    val deletedWorks: List<io.github.cidy02.kudos.core.model.SavedWork>,
+    val deletedCollectionCount: Int,
+    val deletedQueueCount: Int,
+    val privacy: io.github.cidy02.kudos.core.model.PrivacySettings
+) {
+    /** iOS `hideMature && matureMode == .hide`. */
+    val hideModeOn: Boolean
+        get() = privacy.hideMatureContent &&
+            privacy.matureContentMode == io.github.cidy02.kudos.core.model.MatureContentMode.Hide
 }
 
 private data class LibraryDashboardExtras(

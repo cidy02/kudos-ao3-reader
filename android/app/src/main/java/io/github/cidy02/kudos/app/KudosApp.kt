@@ -65,29 +65,35 @@ private suspend fun importExternalFiles(
 ): ExternalImportNotice? {
     val imported = mutableListOf<String>()
     val failed = preparationFailures.toMutableList()
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        for (selection in selections) {
-            val item = selection.pending
-            val label = item.displayName?.substringAfterLast('/')?.ifBlank { null } ?: "file"
-            try {
-                val bytes = io.github.cidy02.kudos.works.readPickedDocument(context, item.uri)
-                when (val result = container.workImporter.importLocalEpub(
-                    item.displayName, bytes, selection.downloadedAt
-                )) {
-                    is io.github.cidy02.kudos.works.WorkImportResult.Success ->
-                        imported += "“${result.work.title}”"
-                    is io.github.cidy02.kudos.works.WorkImportResult.Failure -> {
-                        val message = (result.error as? io.github.cidy02.kudos.network.ao3.AO3Error.Validation)
-                            ?.message ?: "couldn't be imported"
-                        failed += "$label: $message"
+    val progress = io.github.cidy02.kudos.works.ExternalFileImport
+    try {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            for ((index, selection) in selections.withIndex()) {
+                progress.reportProgress(progress.importingProgress(index, selections.size))
+                val item = selection.pending
+                val label = item.displayName?.substringAfterLast('/')?.ifBlank { null } ?: "file"
+                try {
+                    val bytes = io.github.cidy02.kudos.works.readPickedDocument(context, item.uri)
+                    when (val result = container.workImporter.importLocalEpub(
+                        item.displayName, bytes, selection.downloadedAt
+                    )) {
+                        is io.github.cidy02.kudos.works.WorkImportResult.Success ->
+                            imported += "“${result.work.title}”"
+                        is io.github.cidy02.kudos.works.WorkImportResult.Failure -> {
+                            val message = (result.error as? io.github.cidy02.kudos.network.ao3.AO3Error.Validation)
+                                ?.message ?: "couldn't be imported"
+                            failed += "$label: $message"
+                        }
                     }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    failed += "$label: ${error.message ?: "couldn't be imported"}"
                 }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                failed += "$label: ${error.message ?: "couldn't be imported"}"
             }
         }
+    } finally {
+        progress.reportProgress(null)
     }
     return buildString {
         if (imported.isNotEmpty()) {
@@ -191,7 +197,15 @@ fun KudosApp(
         // consume() empties the queue, which changes this effect's key and cancels it, so
         // the preparation runs in the composition's scope rather than the effect's.
         scope.launch {
-            val preparation = io.github.cidy02.kudos.works.prepareDocumentImports(context, uris)
+            val importProgress = io.github.cidy02.kudos.works.ExternalFileImport
+            importProgress.reportProgress(io.github.cidy02.kudos.works.ExternalFileImport.CHECKING_DOWNLOAD_DATES)
+            val preparation = try {
+                io.github.cidy02.kudos.works.prepareDocumentImports(context, uris) { index, count ->
+                    importProgress.reportProgress(importProgress.checkingProgress(index, count))
+                }
+            } finally {
+                importProgress.reportProgress(null)
+            }
             pendingImports = pendingImports + preparation.imports
             pendingBackups = pendingBackups + preparation.backups
             importPreparationFailures = importPreparationFailures + preparation.failures

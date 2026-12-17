@@ -47,6 +47,27 @@ object ExternalFileImport {
         }
     }
 
+    private val _progress = MutableStateFlow<String?>(null)
+
+    /**
+     * What the shared import is doing, or null when idle (iOS `workFileImporter`'s
+     * `isImporting` and `progressText`): "Checking download dates…", "Checking 2 of 5…",
+     * "Importing 2 of 5…". Library's empty state shows it on its Import Files button.
+     */
+    val progress: StateFlow<String?> = _progress.asStateFlow()
+
+    fun reportProgress(text: String?) {
+        _progress.value = text
+    }
+
+    /** iOS copy for the checking step: "Checking 2 of 5…". */
+    fun checkingProgress(index: Int, count: Int): String = "Checking ${index + 1} of $count…"
+
+    /** iOS copy for the import step: "Importing 2 of 5…". */
+    fun importingProgress(index: Int, count: Int): String = "Importing ${index + 1} of $count…"
+
+    const val CHECKING_DOWNLOAD_DATES = "Checking download dates…"
+
     /** Takes the queued URIs and clears the queue, so one file imports once. */
     fun consume(): List<Uri> {
         val current = _pending.value
