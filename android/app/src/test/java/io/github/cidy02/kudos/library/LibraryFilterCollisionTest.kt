@@ -122,7 +122,9 @@ class LibraryFilterCollisionTest {
         val saved = LibraryWorkListItem(work("Saved").copy(isSaved = true, rating = "General Audiences"))
         val queued = LibraryWorkListItem(work("Queued").copy(isQueuedForLater = true, rating = "General Audiences"), inSavedForLater = true)
         val hidden = LibraryWorkListItem(work("Hidden").copy(isSaved = true, rating = "Explicit"))
-        val other = LibraryWorkListItem(work("Other").copy(rating = "Teen And Up"))
+        // AO3's full name: a short "Teen And Up" is an unknown rating, hidden in Hide mode, and
+        // a Teen filter no uncovered work supplies is dropped (LIB-3, iOS keepingWorkFacets).
+        val other = LibraryWorkListItem(work("Other").copy(rating = "Teen And Up Audiences"))
         val filters = LibraryFilterState(rating = AO3Rating.TEEN)
         val state = LibraryQuery.buildState(
             LibrarySnapshot(listOf(saved, queued, hidden, other), emptyList(), emptyList(),

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -127,7 +128,8 @@ class LibraryFilterPanelParityTest {
             hasText("Authors") or hasText("Categories") or hasText("Tags and creators"), useUnmergedTree = true
         ).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].single().text }
         assertEquals(listOf("Authors", "Authors", "Categories", "Tags and creators"), headings)
-        compose.onNode(hasText("Authors") and hasClickAction()).performScrollTo().performClick()
+        // The group's heading reads "Authors" too: the row is the second.
+        compose.onAllNodesWithText("Authors")[1].performScrollTo().performClick()
         compose.onAllNodes(hasText("ZZQ Hidden Writer 7735")).assertCountEquals(0)
         compose.onNode(hasText("Second Hand") and hasAnyAncestor(isDialog()) and
             SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).assertExists()
