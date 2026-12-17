@@ -5,10 +5,8 @@ package io.github.cidy02.kudos.works.converters
  * behaviour: one definition of "looks like a chapter heading", which iOS shares
  * between the plain-text and PDF converters.
  *
- * Ported for [PDFParagraphRepair] (a running header that is a chapter heading keeps
- * its first copy). Android's plain-text converter still uses its own, older rule;
- * READ-3 (multi-chapter plain text) should switch it to this one rather than port a
- * second copy.
+ * Used by [PDFParagraphRepair] (a running header that is a chapter heading keeps its
+ * first copy) and by [PlainTextWorkConverter] to split chapters.
  */
 internal object ChapterHeadingRules {
 

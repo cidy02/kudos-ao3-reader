@@ -18,7 +18,8 @@ data class WorkConversionRecord(
     val converterPlatform: String? = null
 ) {
     // Each app judges only its own version scale; legacy and foreign stamps ask before rebuilding.
-    val isStale: Boolean get() = converterPlatform == "android" && converterVersion < CURRENT_VERSION
+    // A stamp is stale only when this record's format changed its output after the stamp.
+    val isStale: Boolean get() = converterPlatform == "android" && converterVersion < outputVersion(format)
 
     val originalPathExtension: String
         get() = originalFileName.substringAfterLast('/').drop(1).substringAfterLast('.', "").ifEmpty { format }
@@ -27,10 +28,25 @@ data class WorkConversionRecord(
 
     companion object {
         /**
-         * Bump here whenever Android's imported-document converters change their output.
+         * The stamp written on every new conversion. Bump it whenever a converter's output
+         * changes, and record in [OUTPUT_CHANGED_AT] which formats changed, so only those
+         * works offer a rebuild.
          * 2: PDF text from PdfBox instead of MuPDF, iOS's header/footer rules (READ-1).
+         * 3: HTML, plain text and ZIP build iOS's multi-chapter EPUB with title, language,
+         *    subjects and word count (READ-3). PDF output is unchanged.
          */
-        const val CURRENT_VERSION = 2
+        const val CURRENT_VERSION = 3
+
+        /** The stamp at which each format's output last changed; a format not listed changed at [CURRENT_VERSION]. */
+        private val OUTPUT_CHANGED_AT = mapOf(
+            "pdf" to 2,
+            "html" to 3,
+            "plainText" to 3,
+            "zip" to 3
+        )
+
+        /** The oldest Android stamp whose [format] output is still current. */
+        fun outputVersion(format: String): Int = OUTPUT_CHANGED_AT[format] ?: CURRENT_VERSION
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         private const val APPLE_EPOCH_SECONDS = 978307200L
 

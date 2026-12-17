@@ -58,7 +58,7 @@ class HTMLWorkConverterXhtmlTest {
         // Full convert path: chapter inside the EPUB zip also parses as XML.
         val epub = HTMLWorkConverter().convert("Title", html.toByteArray(Charsets.UTF_8))
         assertNotNull(epub)
-        val chapterBytes = readZipEntry(epub!!, "OEBPS/content.html")
+        val chapterBytes = readZipEntry(epub!!, "OEBPS/chapter-1.xhtml")
         assertNotNull(chapterBytes)
         val chapterText = chapterBytes!!.toString(Charsets.UTF_8).trimStart()
         assertTrue(chapterText.contains("<br />") || chapterText.contains("<br/>"))

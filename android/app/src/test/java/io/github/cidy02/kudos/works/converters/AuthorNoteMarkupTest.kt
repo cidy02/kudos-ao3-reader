@@ -111,7 +111,7 @@ class AuthorNoteMarkupTest {
         val epub = HTMLWorkConverter().convert("Titled Work", html.toByteArray(Charsets.UTF_8))
         assertNotNull(epub)
 
-        val chapter = readZipEntry(epub!!, "OEBPS/content.html")?.toString(Charsets.UTF_8)
+        val chapter = readZipEntry(epub!!, "OEBPS/chapter-1.xhtml")?.toString(Charsets.UTF_8)
         assertNotNull(chapter)
         assertTrue(chapter!!.contains("author-note"))
         assertTrue(chapter.contains("""href="style.css""""))
@@ -135,7 +135,7 @@ class AuthorNoteMarkupTest {
 
         val epub = HTMLWorkConverter().convert("Titled Work", html.toByteArray(Charsets.UTF_8))
         assertNotNull(epub)
-        val chapter = readZipEntry(epub!!, "OEBPS/content.html")?.toString(Charsets.UTF_8)
+        val chapter = readZipEntry(epub!!, "OEBPS/chapter-1.xhtml")?.toString(Charsets.UTF_8)
         assertNotNull(chapter)
         assertFalse(chapter!!.contains("author-note"))
         // Stylesheet is always present (harmless when unused).

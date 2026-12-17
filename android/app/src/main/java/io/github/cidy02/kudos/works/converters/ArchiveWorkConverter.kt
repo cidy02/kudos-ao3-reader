@@ -10,8 +10,8 @@ import java.util.zip.ZipInputStream
  *
  * Two cases, in order:
  *  1. The archive *contains* an EPUB — extract and use it directly.
- *  2. Otherwise, stitch readable HTML/text members into one work, in natural
- *     sort order so `chapter2` sorts before `chapter10`.
+ *  2. Otherwise, convert each readable HTML/text member and stitch their chapters
+ *     into one work, in natural sort order so `chapter2` sorts before `chapter10`.
  */
 object ArchiveWorkConverter {
 
@@ -35,33 +35,49 @@ object ArchiveWorkConverter {
                 ImportedFileFormat.sniff(body, name) == ImportedFileFormat.EPUB
         }?.let { return it.second }
 
-        // 2. Stitch readable members together.
-        val chapters = members
+        // 2. Stitch readable members together (iOS `convertArchive`): each member is
+        //    converted on its own, so a member keeps its own chapter splits and title.
+        var metadata = EpubBuilder.Metadata(title = title)
+        val chapters = mutableListOf<EpubBuilder.Chapter>()
+        members
             .filter { (name, _) -> name.isReadableMember() }
             .sortedWith(compareBy(NaturalOrder) { it.first })
-            .mapNotNull { (name, body) -> chapterFrom(name, body) }
+            .forEach { (name, body) ->
+                val converted = convertMember(name, body) ?: return@forEach
+                // The first member that knows these wins; later ones only fill gaps, so a
+                // stray readme.txt cannot rename the work.
+                metadata = metadata.copy(
+                    author = metadata.author.ifEmpty { converted.metadata.author },
+                    summary = metadata.summary.ifEmpty { converted.metadata.summary },
+                    sourceUrl = metadata.sourceUrl.ifEmpty { converted.metadata.sourceUrl },
+                    subjects = metadata.subjects.ifEmpty { converted.metadata.subjects }
+                )
+                chapters += converted.chapters
+            }
 
         if (chapters.isEmpty()) return null
-        return EpubBuilder.buildEpub(title, chapters)
+        return EpubBuilder.archive(metadata, chapters)
     }
 
-    private fun chapterFrom(name: String, body: ByteArray): EpubBuilder.Chapter? {
+    /** iOS `chaptersFromMember`: the member's file name, without extension, is its fallback title. */
+    private fun convertMember(name: String, body: ByteArray): HTMLWorkConverter.Result? {
         val text = TextDecoding.decode(body) ?: return null
-        if (text.isBlank()) return null
-        val chapterTitle = name.substringAfterLast('/').substringBeforeLast('.')
-        val html = when (ImportedFileFormat.sniff(body, name)) {
-            ImportedFileFormat.HTML -> HTMLWorkConverter().sanitizedBody(text)
-            else -> PlainTextWorkConverter().paragraphs(text)
+        val fallbackTitle = name.substringAfterLast('/').substringBeforeLast('.')
+        return if (name.substringAfterLast('.').lowercase() in HTML_EXTENSIONS) {
+            HTMLWorkConverter().convertHtml(text, fallbackTitle)
+        } else {
+            PlainTextWorkConverter().convertText(text, fallbackTitle)
         }
-        return if (html.isBlank()) null else EpubBuilder.Chapter(chapterTitle, html)
     }
 
     private fun String.isReadableMember(): Boolean {
         val lower = substringAfterLast('/').lowercase()
         if (lower.isEmpty() || lower.startsWith(".") || contains("__MACOSX")) return false
-        return lower.endsWith(".html") || lower.endsWith(".htm") ||
-            lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".xhtml")
+        return lower.substringAfterLast('.', "") in READABLE_EXTENSIONS
     }
+
+    private val HTML_EXTENSIONS = setOf("html", "htm", "xhtml")
+    private val READABLE_EXTENSIONS = HTML_EXTENSIONS + setOf("txt", "text", "md", "markdown")
 
     private fun readMembers(bytes: ByteArray): List<Pair<String, ByteArray>>? = runCatching {
         val out = mutableListOf<Pair<String, ByteArray>>()

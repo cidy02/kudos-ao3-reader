@@ -53,17 +53,15 @@ class TextDecodingTest {
         }
         val epub = ArchiveWorkConverter.convert("Story", out.toByteArray())
         assertNotNull("readable members should build an EPUB", epub)
-        // The EPUB's documents are deflated, so read the entry rather than the bytes.
-        val content = java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(epub!!)).use { zis ->
+        // The EPUB's documents are deflated, so read the entries rather than the bytes.
+        // Each member is its own spine document (iOS convertArchive), in natural order.
+        val chapters = java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(epub!!)).use { zis ->
             generateSequence { zis.nextEntry }
-                .firstOrNull { it.name.endsWith("content.html") }
-                ?.let { zis.readBytes().toString(Charsets.UTF_8) }
+                .filter { it.name.startsWith("OEBPS/chapter-") }
+                .associate { it.name to zis.readBytes().toString(Charsets.UTF_8) }
         }
-        assertNotNull("EPUB should contain content.html", content)
-        assertTrue(
-            "chapter2 must precede chapter10",
-            content!!.indexOf("Second.") < content.indexOf("Tenth.")
-        )
+        assertTrue("chapter2 must come first", chapters["OEBPS/chapter-1.xhtml"]!!.contains("Second."))
+        assertTrue("chapter10 must come second", chapters["OEBPS/chapter-2.xhtml"]!!.contains("Tenth."))
     }
 
     @Test

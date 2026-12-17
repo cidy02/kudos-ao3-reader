@@ -5,76 +5,94 @@ import io.github.cidy02.kudos.files.TextDecoding
 /**
  * Plain text / Markdown → EPUB (iOS `PlainTextWorkConverter`).
  *
- * Reflows hard-wrapped prose: archives from the mailing-list era wrap at ~70
- * columns, and treating each wrapped line as its own paragraph makes the work
- * unreadable in a reflowable reader.
+ * The only real decisions are where chapters break and where paragraphs do. A line that
+ * [ChapterHeadingRules.isChapterHeading] accepts as a whole ("Chapter 3", "Chapter Two -
+ * Rising", "Part IV", "12.", `## Heading`, `***`) starts a new chapter; everything else
+ * is prose. Hard-wrapped lines are joined into paragraphs, because archives from the
+ * mailing-list era wrap at ~70 columns.
  *
- * Author's notes are recognised with [AuthorNoteDetector] (iOS port) and wrapped
- * as `<aside class="author-note">`, matching HTML imports and
+ * Author's notes are recognised with [AuthorNoteDetector] (iOS port) and wrapped as
+ * `<aside class="author-note">`, matching HTML imports and
  * [EpubBuilder.AUTHOR_NOTE_STYLESHEET].
  */
 class PlainTextWorkConverter {
 
+    /** [title] names the work and its first chapter when that chapter has no heading. */
     fun convert(title: String, bytes: ByteArray): ByteArray? {
         val text = TextDecoding.decode(bytes) ?: return null
-        val body = paragraphs(text)
-        return if (body.isBlank()) null else EpubBuilder.buildEpub(title, body)
+        val result = convertText(text, title) ?: return null
+        return EpubBuilder.archive(result.metadata, result.chapters)
+    }
+
+    /** iOS `PlainTextWorkConverter.convert(text:fallbackTitle:)`; null when there is no text. */
+    fun convertText(text: String, fallbackTitle: String): HTMLWorkConverter.Result? {
+        val normalized = text
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            // Some exports use a form feed as the page/chapter break.
+            .replace('\u000C', '\n')
+        val chapters = chapters(normalized, fallbackTitle)
+        if (chapters.isEmpty()) return null
+        return HTMLWorkConverter.Result(EpubBuilder.Metadata(title = fallbackTitle), chapters)
     }
 
     /**
-     * Blank-line-separated blocks become paragraphs; single newlines are unwrapped.
-     * Consecutive author's-note blocks share one `<aside>` (iOS
-     * `HTMLWorkSanitizer.paragraphs`).
+     * One chapter's body for [text] with no chapter splitting: blank-line-separated
+     * paragraphs, author's notes wrapped (iOS `HTMLWorkSanitizer.paragraphs(from:)`).
      */
-    fun paragraphs(text: String): String {
-        val blocks = paragraphBlocks(text)
-        if (blocks.isEmpty()) return ""
-        // Headings stay structural (not fed through the note detector as prose).
-        // Build per-block HTML for headings, then note-wrap the rest as a run.
-        // Simpler and iOS-aligned: detect notes on unwrapped prose blocks only;
-        // headings are never notes in the iOS converter path either.
-        val rendered = mutableListOf<String>()
-        val proseRun = mutableListOf<String>()
-        fun flushProse() {
-            if (proseRun.isEmpty()) return
-            rendered += paragraphsWithAuthorNotes(proseRun)
-            proseRun.clear()
+    fun paragraphs(text: String): String =
+        paragraphsWithAuthorNotes(paragraphs(text.replace("\r\n", "\n").replace('\r', '\n').split("\n")))
+
+    private fun chapters(text: String, fallbackTitle: String): List<EpubBuilder.Chapter> {
+        val chapters = mutableListOf<EpubBuilder.Chapter>()
+        var currentTitle = ""
+        val currentLines = mutableListOf<String>()
+
+        fun flush() {
+            val blocks = paragraphs(currentLines)
+            currentLines.clear()
+            if (blocks.isEmpty()) return
+            val title = currentTitle.ifEmpty {
+                if (chapters.isEmpty()) fallbackTitle else "Chapter ${chapters.size + 1}"
+            }
+            chapters += EpubBuilder.Chapter(title, paragraphsWithAuthorNotes(blocks))
         }
-        for (block in blocks) {
-            if (block.looksLikeHeading()) {
-                flushProse()
-                rendered += "<h2>${escape(block)}</h2>"
+
+        for (line in text.split("\n")) {
+            if (ChapterHeadingRules.isChapterHeading(line)) {
+                flush()
+                currentTitle = headingTitle(line)
             } else {
-                proseRun += block
+                currentLines += line
             }
         }
-        flushProse()
-        return rendered.joinToString("\n")
+        flush()
+        return chapters
     }
 
-    /** Unwrapped paragraph strings (blank-line separated). Exposed for tests. */
-    fun paragraphBlocks(text: String): List<String> {
-        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
-        return normalized.split(Regex("\n[ \t]*\n+"))
-            .map { block ->
-                // Unwrap hard line breaks inside a paragraph.
-                block.trim().replace(Regex("\n[ \t]*"), " ")
-            }
-            .filter { it.isNotEmpty() }
+    /** A `***` scene break carries no title, and Markdown `#` marks are noise in Contents. */
+    private fun headingTitle(line: String): String {
+        val trimmed = line.trim()
+        if (trimmed.all { it == '*' || it == ' ' }) return ""
+        return trimmed.trim('#', ' ').trim()
     }
 
-    /** `Chapter 3`, `## Heading`, or a short standalone line in title case. */
-    private fun String.looksLikeHeading(): Boolean {
-        if (contains('\n')) return false
-        if (startsWith("#")) return true
-        return length <= 60 && Regex(
-            """^(chapter|part|prologue|epilogue)\b.*""",
-            RegexOption.IGNORE_CASE
-        ).matches(this)
+    /**
+     * iOS `PlainTextWorkConverter.paragraphs(of:)`: blank-line-separated blocks become
+     * paragraphs, and single newlines inside a block are joined with a space.
+     */
+    internal fun paragraphs(lines: List<String>): List<String> {
+        val paragraphs = mutableListOf<String>()
+        val current = mutableListOf<String>()
+        fun flush() {
+            val joined = current.joinToString(" ") { it.trim() }.trim()
+            if (joined.isNotEmpty()) paragraphs += joined
+            current.clear()
+        }
+        for (line in lines) {
+            if (line.isBlank()) flush() else current += line
+        }
+        flush()
+        return paragraphs
     }
-
-    private fun escape(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
 }
