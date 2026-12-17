@@ -37,12 +37,24 @@ data class KudosBackupManifest(
     val readingSessions: List<BackupReadingSession>? = null,
     val readingFavorites: List<BackupReadingFavorite>? = null,
     val fandomReadWatermarks: List<BackupFandomReadWatermark>? = null,
+    /**
+     * DATA-3, iOS `followedTags` / `tagAliases`: omitted when empty, as iOS writes them, so an
+     * absent key is "an older writer" and leaves local rows alone.
+     */
+    val followedTags: List<BackupFollowedTag>? = null,
+    val tagAliases: List<BackupTagAlias>? = null,
+    /**
+     * DATA-3, iOS `chapterUpdateEvents` / `ownAO3ActionEvents`: always written, `[]` included.
+     * Absent means an older writer; an explicit empty array is a snapshot with none (Replace).
+     */
+    val chapterUpdateEvents: List<BackupChapterUpdateEvent>? = null,
+    val ownAO3ActionEvents: List<BackupOwnAO3ActionEvent>? = null,
     /** Apple sync tombstones — decoded so we do not fail on v5+ archives. */
     val tombstones: List<BackupTombstone> = emptyList(),
     /**
      * Apple `insightsEventTombstones`: deletion markers for `chapterUpdateEvent` and
      * `ownAO3ActionEvent`, kept out of [tombstones] so older importers never meet those
-     * kinds. Omitted when empty, as iOS writes it. Kept and re-emitted, never applied (DATA-1).
+     * kinds. Omitted when empty, as iOS writes it. Applied to the insights events (DATA-3).
      */
     val insightsEventTombstones: List<BackupTombstone>? = null,
     val pronunciations: io.github.cidy02.kudos.reader.speech.PronunciationCorrections =
@@ -273,6 +285,66 @@ data class BackupFandomReadWatermark(
     @SerialName("newestWorkIDSeen") val newestWorkIDSeen: Int? = null,
     val newestWorkTitleSeen: String = "",
     val lastModifiedAt: String = ""
+)
+
+/**
+ * iOS `KudosBackupFollowedTag`. Optional values are omitted until a feed check or an edit sets
+ * them; a missing switch reads as iOS's default. Dates use iOS's archive strategy
+ * ([WorkRecordFieldsMerge.parseArchiveDate]).
+ */
+@Serializable
+data class BackupFollowedTag(
+    val id: String,
+    @SerialName("ao3TagID") val ao3TagID: Int = 0,
+    val name: String = "",
+    val tagCategoryRaw: String? = null,
+    @SerialName("tagURLString") val tagURLString: String? = null,
+    val showOnHome: Boolean = true,
+    val completeOnly: Boolean = false,
+    val hideExplicit: Boolean = false,
+    val followedAt: String? = null,
+    val lastCheckedAt: String? = null,
+    @SerialName("lastSeenWorkID") val lastSeenWorkID: Int? = null,
+    val lastSeenPublishedAt: String? = null,
+    @SerialName("seenWorkIDs") val seenWorkIDs: List<Int>? = null,
+    val lastModifiedAt: String? = null
+)
+
+/** iOS `KudosBackupTagAlias`. `parentFandoms` is omitted when there are none. */
+@Serializable
+data class BackupTagAlias(
+    val id: String,
+    val name: String = "",
+    val canonicalName: String = "",
+    val kindRaw: String = "freeform",
+    val parentFandoms: List<String>? = null,
+    val learnedAt: String? = null,
+    val lastModifiedAt: String? = null
+)
+
+/**
+ * iOS `ChapterUpdateObservation` as Swift's synthesized `Codable` writes it: no `id` (it is
+ * derived), every non-optional member required, `workID` and `postedDate` omitted when nil.
+ */
+@Serializable
+data class BackupChapterUpdateEvent(
+    @SerialName("workID") val workID: String? = null,
+    @SerialName("ao3WorkID") val ao3WorkID: Int,
+    val previousChapterCount: Int,
+    val chapterCount: Int,
+    val detectedAt: String,
+    val postedDate: String? = null,
+    val lastModifiedAt: String
+)
+
+/** iOS `OwnAO3ActionObservation` (synthesized `Codable`, no `id`). */
+@Serializable
+data class BackupOwnAO3ActionEvent(
+    @SerialName("ao3WorkID") val ao3WorkID: Int,
+    val account: String,
+    val kindRaw: String,
+    val bookmarkIsPrivate: Boolean? = null,
+    val lastModifiedAt: String
 )
 
 @Serializable

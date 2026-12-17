@@ -20,7 +20,12 @@ class DatabaseChangeTracker(
         "reading_sessions",
         "collections",
         "collection_work_cross_refs",
-        "sync_tombstones"
+        "sync_tombstones",
+        // DATA-3: synced like the rest (iOS marks folder sync dirty on each). saved_series is device-local.
+        "followed_tags",
+        "tag_aliases",
+        "chapter_update_events",
+        "own_ao3_action_events"
     ) {
         override fun onInvalidated(tables: Set<String>) {
             appScope.launch(Dispatchers.IO) {

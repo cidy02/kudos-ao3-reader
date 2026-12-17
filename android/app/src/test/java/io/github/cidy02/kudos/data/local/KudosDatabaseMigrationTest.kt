@@ -490,6 +490,78 @@ class KudosDatabaseMigrationTest {
     }
 
     @Test
+    fun schema17MigratesToCurrentAndPassesRoomValidation() = migrateFromExportedSchema(17)
+
+    /**
+     * DATA-3: v18 only adds the five iOS tables (followed tags, tag aliases, saved series and the
+     * two insights observations). Existing rows are untouched and the new tables start empty and
+     * take rows with iOS's optional values left null.
+     */
+    @Test
+    fun migrate17To18AddsDataThreeTablesAndKeepsExistingRows() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "kudos-migration-17-18"
+        context.deleteDatabase(dbName)
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(16) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        createLegacyWorkFixture(db, 16)
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        val tables = listOf(
+            "followed_tags", "tag_aliases", "saved_series", "chapter_update_events", "own_ao3_action_events"
+        )
+        try {
+            KudosDatabaseMigrations.MIGRATION_16_17.migrate(db)
+            db.version = 17
+            val worksBefore = columnNames(db, "works")
+            tables.forEach { assertTrue(it, columnNames(db, it).isEmpty()) }
+
+            KudosDatabaseMigrations.MIGRATION_17_18.migrate(db)
+            db.version = 18
+
+            assertEquals(worksBefore, columnNames(db, "works"))
+            tables.forEach { table ->
+                db.query("SELECT COUNT(*) FROM `$table`").use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(table, 0, cursor.getInt(0))
+                }
+            }
+            db.execSQL(
+                "INSERT INTO followed_tags (id, ao3TagID, name, showOnHome, completeOnly, hideExplicit, " +
+                    "followedAt, lastModifiedAt) VALUES ('tag-1', 27785, 'Doctor Who (2005)', 1, 0, 0, 1750000000000, 1750000000000)"
+            )
+            db.query("SELECT tagCategoryRaw, lastCheckedAt, seenWorkIDsRaw FROM followed_tags WHERE id = 'tag-1'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.isNull(0))
+                assertTrue(cursor.isNull(1))
+                assertTrue(cursor.isNull(2))
+            }
+            db.execSQL(
+                "INSERT INTO own_ao3_action_events (id, ao3WorkID, account, kindRaw, lastModifiedAt) " +
+                    "VALUES ('event-1', 42, 'alice', 'bookmark', 1750000000000)"
+            )
+            db.query("SELECT bookmarkIsPrivate FROM own_ao3_action_events WHERE id = 'event-1'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.isNull(0))
+            }
+            assertLegacyWorkSurvived(db)
+            assertEquals(18, db.version)
+        } finally {
+            db.close()
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
     fun migrate14To15AddsSittingMetadataDefaultsAndKeepsExistingRows() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "kudos-migration-14-15"
@@ -693,11 +765,12 @@ class KudosDatabaseMigrationTest {
                 KudosDatabaseMigrations.MIGRATION_13_14,
                 KudosDatabaseMigrations.MIGRATION_14_15,
                 KudosDatabaseMigrations.MIGRATION_15_16,
-                KudosDatabaseMigrations.MIGRATION_16_17
+                KudosDatabaseMigrations.MIGRATION_16_17,
+                KudosDatabaseMigrations.MIGRATION_17_18
             )
             .build()
         try {
-            assertEquals(17, room.openHelper.writableDatabase.version)
+            assertEquals(18, room.openHelper.writableDatabase.version)
         } finally {
             room.close()
             context.deleteDatabase(name)
@@ -719,11 +792,12 @@ class KudosDatabaseMigrationTest {
                 KudosDatabaseMigrations.MIGRATION_13_14,
                 KudosDatabaseMigrations.MIGRATION_14_15,
                 KudosDatabaseMigrations.MIGRATION_15_16,
-                KudosDatabaseMigrations.MIGRATION_16_17
+                KudosDatabaseMigrations.MIGRATION_16_17,
+                KudosDatabaseMigrations.MIGRATION_17_18
             )
             .build()
         try {
-            assertEquals(17, db.openHelper.readableDatabase.version)
+            assertEquals(18, db.openHelper.readableDatabase.version)
         } finally {
             db.close()
         }

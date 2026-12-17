@@ -647,6 +647,10 @@ class BackupRepository(
         val readingSessions = database.readingLogDao().getAllSessions()
         val readingFavorites = database.readingLogDao().getAllFavorites()
         val fandomReadWatermarks = database.readingLogDao().getAllWatermarks()
+        val followedTags = database.followedTagDao().getAll()
+        val tagAliases = database.tagAliasDao().getAll()
+        val chapterUpdateEvents = database.insightsEventDao().getAllChapterUpdates()
+        val ownAO3ActionEvents = database.insightsEventDao().getAllOwnActions()
         val tagNamesById = database.tagDao().getAll().associate { it.id to it.name }
         val queueTagNamesByQueueId = database.readingLogDao().getAllQueueTags()
             .groupBy({ it.queueId }, { tagNamesById[it.tagId] })
@@ -657,7 +661,9 @@ class BackupRepository(
             tombstones = tombstones, readingQueues = readingQueues,
             readingQueueMemberships = memberships, annotations = annotations,
             readingSessions = readingSessions, readingFavorites = readingFavorites,
-            fandomReadWatermarks = fandomReadWatermarks, queueTagNamesByQueueId = queueTagNamesByQueueId
+            fandomReadWatermarks = fandomReadWatermarks, queueTagNamesByQueueId = queueTagNamesByQueueId,
+            followedTags = followedTags, tagAliases = tagAliases,
+            chapterUpdateEvents = chapterUpdateEvents, ownAO3ActionEvents = ownAO3ActionEvents
         )
     }
 
@@ -1051,6 +1057,32 @@ class BackupRepository(
         snapshot.readingSessions.forEach { database.readingLogDao().upsertSession(it) }
         snapshot.readingFavorites.forEach { database.readingLogDao().upsertFavorite(it) }
         snapshot.fandomReadWatermarks.forEach { database.readingLogDao().upsertWatermark(it) }
+
+        // DATA-3, the same guard: only rows the merge removed, and only if unchanged since capture
+        // (a feed check or an AO3 action can write while an import runs).
+        database.withTransaction {
+            val heldTags = database.followedTagDao().getAll().associateBy { it.id }
+            merge.removedFollowedTags.forEach { captured ->
+                if (heldTags[captured.id] == captured) database.followedTagDao().deleteById(captured.id)
+            }
+            val heldAliases = database.tagAliasDao().getAll().associateBy { it.id }
+            merge.removedTagAliases.forEach { captured ->
+                if (heldAliases[captured.id] == captured) database.tagAliasDao().deleteById(captured.id)
+            }
+            val events = database.insightsEventDao()
+            val heldChapters = events.getAllChapterUpdates().associateBy { it.id }
+            merge.removedChapterUpdateEvents.forEach { captured ->
+                if (heldChapters[captured.id] == captured) events.deleteChapterUpdate(captured.id)
+            }
+            val heldActions = events.getAllOwnActions().associateBy { it.id }
+            merge.removedOwnAO3ActionEvents.forEach { captured ->
+                if (heldActions[captured.id] == captured) events.deleteOwnAction(captured.id)
+            }
+        }
+        snapshot.followedTags.forEach { database.followedTagDao().upsert(it) }
+        snapshot.tagAliases.forEach { database.tagAliasDao().upsert(it) }
+        snapshot.chapterUpdateEvents.forEach { database.insightsEventDao().upsertChapterUpdate(it) }
+        snapshot.ownAO3ActionEvents.forEach { database.insightsEventDao().upsertOwnAction(it) }
     }
 
     /**

@@ -17,22 +17,23 @@ object SyncTombstoneRecordType {
     const val READING_FAVORITE = "readingFavorite"
     const val FANDOM_READ_WATERMARK = "fandomReadWatermark"
 
-    // iOS kinds this build stores and re-emits but does not apply (DATA-1). DATA-3 moves the
-    // ones it models into KNOWN.
+    // DATA-3: applied since this build stores followed tags, tag aliases and insights events.
     const val FOLLOWED_TAG = "followedTag"
     const val TAG_ALIAS = "tagAlias"
-    const val QUEUE_SOURCE = "queueSource"
     const val CHAPTER_UPDATE_EVENT = "chapterUpdateEvent"
     const val OWN_AO3_ACTION_EVENT = "ownAO3ActionEvent"
 
+    // An iOS kind this build stores and re-emits but does not apply (DATA-1); DATA-4 models it.
+    const val QUEUE_SOURCE = "queueSource"
+
     /**
-     * Kinds this build applies. iOS writes more (followedTag, tagAlias, queueSource and the
-     * insights events); merge does not apply those (owner decision 18 A) but keeps them, see
-     * [isPassThrough].
+     * Kinds this build applies. iOS writes one more (queueSource); merge does not apply it
+     * (owner decision 18 A) but keeps it, see [isPassThrough].
      */
     val KNOWN: Set<String> = setOf(
         SAVED_WORK, WORK_COLLECTION, READING_QUEUE, READING_QUEUE_MEMBERSHIP, WORK_COLLECTION_MEMBERSHIP,
-        READING_ANNOTATION, BOOKMARK, SAVED_SEARCH, READING_SESSION, READING_FAVORITE, FANDOM_READ_WATERMARK
+        READING_ANNOTATION, BOOKMARK, SAVED_SEARCH, READING_SESSION, READING_FAVORITE, FANDOM_READ_WATERMARK,
+        FOLLOWED_TAG, TAG_ALIAS, CHAPTER_UPDATE_EVENT, OWN_AO3_ACTION_EVENT
     )
 
     /**
@@ -46,10 +47,10 @@ object SyncTombstoneRecordType {
     }
 
     /**
-     * A non-blank kind this build does not apply: iOS's followedTag, tagAlias, queueSource and
-     * insights events, or a later app's kind. Such a marker is kept (when signed by a trusted
-     * key, the rule for every kind) and written back out unchanged, so a third device still
-     * sees the deletion, but it never touches local data (DATA-1). A blank kind is not one:
+     * A non-blank kind this build does not apply: iOS's queueSource, or a later app's kind.
+     * Such a marker is kept (when signed by a trusted key, the rule for every kind) and written
+     * back out unchanged, so a third device still sees the deletion, but it never touches local
+     * data (DATA-1). A blank kind is not one:
      * it still fails the import.
      */
     fun isPassThrough(kind: String): Boolean {
