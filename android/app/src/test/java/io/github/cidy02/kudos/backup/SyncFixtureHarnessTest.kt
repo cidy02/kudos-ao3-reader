@@ -525,8 +525,6 @@ class SyncFixtureHarnessTest {
                 "DATA-7 (X-6; not yet in DATA-7's scope list)",
                 "X-6: iOS restores the Recently Deleted copy while its window is open; Android lets the tombstone suppress it"
             ),
-            "b1" to Gap("DATA-4", "X-4: Android keys memberships by id, iOS by (queue, work)"),
-            "b1r" to Gap("DATA-4", "X-4: Android keys memberships by id, iOS by (queue, work)"),
             "b3/empty-string locator" to Gap(
                 "iOS (X-10, DEC-21: blank anchors never dedupe; Android is the decided behaviour)",
                 "X-10: iOS dedupes two bookmarks with an empty locator"
@@ -552,7 +550,9 @@ class SyncFixtureHarnessTest {
          */
         val STALE_ANDROID_COLUMNS = mapOf(
             "b3/Replace, annotations key absent" to "A-563: an absent key keeps rows",
-            "e1/key omitted" to "A-563: an absent key keeps rows and mints no tombstones"
+            "e1/key omitted" to "A-563: an absent key keeps rows and mints no tombstones",
+            "b1" to "DATA-4 (X-4): memberships match by (queue, work) and keep the local id",
+            "b1r" to "DATA-4 (X-4): memberships match by (queue, work) and keep the local id"
         )
 
         /** v9 op-log fixtures: no shipped build has a v9 reducer, so neither platform runs them. */

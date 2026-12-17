@@ -18,8 +18,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * DATA-1: deletion markers of a kind Android does not apply (iOS queueSource and later kinds;
- * followedTag, tagAlias and the insights kinds until DATA-3 applied them) are kept and written
+ * DATA-1: deletion markers of a kind Android does not apply (later apps' kinds; followedTag,
+ * tagAlias and the insights kinds until DATA-3 applied them, queueSource until DATA-4) are kept and written
  * back out unchanged, under iOS's adoption rules, and never touch local data.
  *
  * iOS references: KudosTests/NewestTombstoneWinsTests.swift (newest wins, the adopted row
@@ -104,7 +104,7 @@ class PassThroughTombstoneTest {
         // DATA-3: followedTag and tagAlias are applied kinds now; they round-trip the same way.
         val followed = signed(SyncTombstoneRecordType.FOLLOWED_TAG, uuid(1), uuid(101), earlier)
         val alias = signed("anotherLaterKind", uuid(2), uuid(102), earlier)
-        val source = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(3), uuid(103), later)
+        val source = signed(LATER_KIND, uuid(3), uuid(103), later)
         val future = signed("someLaterKind", uuid(4), uuid(104), later)
         val chapter = signed(SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT, uuid(5), uuid(105), earlier)
         val action = signed(SyncTombstoneRecordType.OWN_AO3_ACTION_EVENT, uuid(6), uuid(106), later)
@@ -147,12 +147,12 @@ class PassThroughTombstoneTest {
     fun unsignedOrUntrustedMarkersOfThoseKindsAreNotKept() {
         // iOS `TombstoneSigning.shouldAdopt`: a signature from a trusted key or nothing.
         val unsigned = buildJsonObject {
-            put("id", uuid(1)); put("recordID", uuid(101)); put("recordTypeRaw", SyncTombstoneRecordType.QUEUE_SOURCE)
+            put("id", uuid(1)); put("recordID", uuid(101)); put("recordTypeRaw", LATER_KIND)
             put("createdAt", BackupValidator.formatInstant(earlier)); put("lastModifiedAt", BackupValidator.formatInstant(earlier))
             put("sourceURL", ""); put("deletedOnDeviceID", ""); put("deletionReason", "")
         }
         val untrusted = iosJson(signed("aKindFromALaterApp", uuid(2), uuid(102), earlier, key = stranger))
-        val forged = iosJson(signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(3), uuid(103), earlier))
+        val forged = iosJson(signed(LATER_KIND, uuid(3), uuid(103), earlier))
             .let { JsonObject(it + ("recordID" to JsonPrimitive(uuid(999)))) }
 
         val result = merge(iosManifest(listOf(unsigned, untrusted, forged)))
@@ -163,7 +163,7 @@ class PassThroughTombstoneTest {
 
     @Test
     fun aMalformedMarkerOfAnUnappliedKindIsSkippedAndTheImportGoesOn() {
-        val good = iosJson(signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(1), uuid(101), earlier))
+        val good = iosJson(signed(LATER_KIND, uuid(1), uuid(101), earlier))
         val badRecordId = JsonObject(good + mapOf("id" to JsonPrimitive(uuid(2)), "recordID" to JsonPrimitive("not-a-uuid"), "recordTypeRaw" to JsonPrimitive("futureKind")))
         val badDate = JsonObject(good + mapOf("id" to JsonPrimitive(uuid(3)), "createdAt" to JsonPrimitive("yesterday")))
         val farFuture = JsonObject(good + mapOf("id" to JsonPrimitive(uuid(4)), "createdAt" to JsonPrimitive("2099-01-01T00:00:00.000Z")))
@@ -176,7 +176,7 @@ class PassThroughTombstoneTest {
     fun createdAtStaysSignedAndLastModifiedAtIsPinnedAndClampedToExportedAt() {
         // iOS `makeTombstone` pins lastModifiedAt to createdAt; the restore clamps it to exportedAt (G5).
         val afterExport = Instant.parse("2026-11-05T18:00:00.000Z")
-        val marker = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(1), uuid(101), afterExport)
+        val marker = signed(LATER_KIND, uuid(1), uuid(101), afterExport)
         val wire = JsonObject(iosJson(marker) + ("lastModifiedAt" to JsonPrimitive("2026-11-05T23:00:00.000Z")))
 
         val kept = merge(iosManifest(listOf(wire))).snapshot.tombstones.single()
@@ -190,8 +190,8 @@ class PassThroughTombstoneTest {
         // NewestTombstoneWinsTests.aLaterDeletionReplacesTheEarlierTombstone and
         // theAdoptedRowStillVerifiesAndTakesTheSignedIdentity, for a queue source.
         val record = uuid(101)
-        val local = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(1), record, earlier, device = "android")
-        val peerLater = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(2), record, later, reason = "again")
+        val local = signed(LATER_KIND, uuid(1), record, earlier, device = "android")
+        val peerLater = signed(LATER_KIND, uuid(2), record, later, reason = "again")
 
         val result = merge(
             iosManifest(listOf(iosJson(peerLater))),
@@ -212,8 +212,8 @@ class PassThroughTombstoneTest {
     fun anOlderIncomingMarkerLeavesTheLaterOneAlone() {
         // NewestTombstoneWinsTests.anOlderIncomingTombstoneLeavesTheLaterOneAlone.
         val record = uuid(101)
-        val local = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(1), record, later, device = "android")
-        val older = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(2), record, earlier)
+        val local = signed(LATER_KIND, uuid(1), record, later, device = "android")
+        val older = signed(LATER_KIND, uuid(2), record, earlier)
 
         val result = merge(
             iosManifest(listOf(iosJson(older))),
@@ -227,7 +227,7 @@ class PassThroughTombstoneTest {
     fun anIncomingMarkerNeverOverwritesAnotherRecordsRowWithTheSameId() {
         // `id` is unsigned: reusing a local row's id must not replace that row.
         val localWork = signed(SyncTombstoneRecordType.SAVED_WORK, uuid(1), uuid(300), earlier, device = "android")
-        val collision = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(1), uuid(101), later)
+        val collision = signed(LATER_KIND, uuid(1), uuid(101), later)
 
         val result = merge(
             iosManifest(listOf(iosJson(collision))),
@@ -248,7 +248,7 @@ class PassThroughTombstoneTest {
 
     @Test
     fun keptMarkersSurviveEveryImportMode() {
-        val marker = iosJson(signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(1), uuid(101), earlier))
+        val marker = iosJson(signed(LATER_KIND, uuid(1), uuid(101), earlier))
         BackupImportMode.values().forEach { mode ->
             val result = merge(iosManifest(listOf(marker)), mode = mode)
             assertEquals(mode.name, listOf(uuid(1)), result.snapshot.tombstones.map { it.id })
@@ -257,7 +257,7 @@ class PassThroughTombstoneTest {
 
     @Test
     fun exportWithNoInsightsMarkersOmitsTheKey() {
-        val result = merge(iosManifest(listOf(iosJson(signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(1), uuid(101), earlier)))))
+        val result = merge(iosManifest(listOf(iosJson(signed(LATER_KIND, uuid(1), uuid(101), earlier)))))
         val out = BackupJson.encodeToString(KudosBackupManifest.serializer(), result.snapshot.toV2Manifest(exportedAt = now))
         assertFalse(out.contains("insightsEventTombstones"))
     }
@@ -270,8 +270,8 @@ class PassThroughTombstoneTest {
         val untrustedAlias = iosJson(signed("aKindFromALaterApp", uuid(1), uuid(101), earlier, key = stranger))
         val untrustedChapter = iosJson(signed(SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT, uuid(2), uuid(102), earlier, key = stranger))
         val droppedWork = iosJson(signed(SyncTombstoneRecordType.SAVED_WORK, uuid(3), uuid(103), earlier, key = stranger))
-        val keptHere = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(4), uuid(104), later)
-        val folderCopyOfSameRecord = iosJson(signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(5), uuid(104), earlier))
+        val keptHere = signed(LATER_KIND, uuid(4), uuid(104), later)
+        val folderCopyOfSameRecord = iosJson(signed(LATER_KIND, uuid(5), uuid(104), earlier))
         val replaced = manifestJson(iosManifest(
             listOf(untrustedAlias, droppedWork, folderCopyOfSameRecord),
             listOf(untrustedChapter)
@@ -291,7 +291,7 @@ class PassThroughTombstoneTest {
 
     @Test
     fun aMarkerKeptHereKeepsTheFoldersUnknownFields() {
-        val marker = signed(SyncTombstoneRecordType.QUEUE_SOURCE, uuid(1), uuid(101), earlier)
+        val marker = signed(LATER_KIND, uuid(1), uuid(101), earlier)
         val folderCopy = JsonObject(iosJson(marker) + ("futureField" to JsonPrimitive("kept")))
         // Raw, as read from the folder: a typed decode would drop the unknown field.
         val replaced = JsonObject(manifestJson(iosManifest(emptyList())) + ("tombstones" to JsonArray(listOf(folderCopy))))
@@ -304,12 +304,13 @@ class PassThroughTombstoneTest {
 
     @Test
     fun passThroughKindsAreExactlyTheNonBlankKindsThisBuildDoesNotApply() {
-        listOf(SyncTombstoneRecordType.QUEUE_SOURCE, "aKindFromALaterApp")
+        listOf(LATER_KIND, "anotherKindFromALaterApp")
             .forEach { assertTrue(it, SyncTombstoneRecordType.isPassThrough(it)) }
-        // DATA-3 applies these four now.
+        // DATA-3 applies the first four now, DATA-4 queueSource.
         listOf(
             SyncTombstoneRecordType.FOLLOWED_TAG, SyncTombstoneRecordType.TAG_ALIAS,
-            SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT, SyncTombstoneRecordType.OWN_AO3_ACTION_EVENT
+            SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT, SyncTombstoneRecordType.OWN_AO3_ACTION_EVENT,
+            SyncTombstoneRecordType.QUEUE_SOURCE
         ).forEach {
             assertTrue(it, it in SyncTombstoneRecordType.KNOWN)
             assertFalse(it, SyncTombstoneRecordType.isPassThrough(it))
@@ -327,5 +328,8 @@ class PassThroughTombstoneTest {
 
     private companion object {
         fun uuid(n: Int): String = "%08d-0000-4000-8000-%012d".format(n, n)
+
+        /** DATA-4 applies iOS's queueSource, so the pass-through cases use a later app's kind. */
+        const val LATER_KIND = "aKindFromALaterApp"
     }
 }

@@ -5,6 +5,7 @@ import androidx.room.Query
 import androidx.room.Upsert
 import io.github.cidy02.kudos.data.local.entity.ReadingQueueEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingQueueMembershipEntity
+import io.github.cidy02.kudos.data.local.entity.QueueSourceEntity
 
 @Dao
 interface ReadingQueueDao {
@@ -130,4 +131,17 @@ interface ReadingQueueDao {
         """
     )
     suspend fun getActiveMembershipCountForWork(workId: String): Int
+
+    /** DATA-4, iOS `QueueSavedSearchLink` rows. */
+    @Upsert
+    suspend fun upsertSource(source: QueueSourceEntity)
+
+    @Query("SELECT * FROM queue_sources")
+    suspend fun getAllSources(): List<QueueSourceEntity>
+
+    @Query("SELECT * FROM queue_sources WHERE queueID = :queueId")
+    suspend fun getSourcesForQueue(queueId: String): List<QueueSourceEntity>
+
+    @Query("DELETE FROM queue_sources WHERE id = :id")
+    suspend fun deleteSourceById(id: String)
 }

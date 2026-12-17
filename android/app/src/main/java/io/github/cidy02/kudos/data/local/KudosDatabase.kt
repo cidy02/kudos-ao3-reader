@@ -11,6 +11,7 @@ import io.github.cidy02.kudos.data.local.entity.OwnAO3ActionEventEntity
 import io.github.cidy02.kudos.data.local.entity.SavedSeriesEntity
 import io.github.cidy02.kudos.data.local.entity.TagAliasEntity
 import io.github.cidy02.kudos.data.local.entity.QueueTagCrossRef
+import io.github.cidy02.kudos.data.local.entity.QueueSourceEntity
 import io.github.cidy02.kudos.data.local.entity.FandomReadWatermarkEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingFavoriteEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
@@ -62,9 +63,10 @@ import io.github.cidy02.kudos.data.local.entity.WorkTagCrossRef
         TagAliasEntity::class,
         SavedSeriesEntity::class,
         ChapterUpdateEventEntity::class,
-        OwnAO3ActionEventEntity::class
+        OwnAO3ActionEventEntity::class,
+        QueueSourceEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = true
 )
 @TypeConverters(KudosTypeConverters::class)

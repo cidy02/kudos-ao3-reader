@@ -42,7 +42,31 @@ data class ReadingSessionEntity(
     val wordCount: Int = 0,
     val chapterCountAtVisit: Int = 0,
     val didFinish: Boolean = false,
-    val lastModifiedAt: Instant
+    val lastModifiedAt: Instant,
+    // DATA-4, iOS `ReadingSession` metadata snapshot (T-536). The values a sitting saw of its work.
+    // iOS writes them; Android keeps and re-exports them (it does not record them yet).
+    @ColumnInfo(defaultValue = "'[]'") val fandoms: List<String> = emptyList(),
+    @ColumnInfo(defaultValue = "'[]'") val relationships: List<String> = emptyList(),
+    @ColumnInfo(defaultValue = "'[]'") val characters: List<String> = emptyList(),
+    @ColumnInfo(defaultValue = "'[]'") val freeformTags: List<String> = emptyList(),
+    @ColumnInfo(defaultValue = "") val rating: String = "",
+    @ColumnInfo(defaultValue = "'[]'") val warnings: List<String> = emptyList(),
+    @ColumnInfo(defaultValue = "'[]'") val categories: List<String> = emptyList(),
+    @ColumnInfo(defaultValue = "'[]'") val authorAccounts: List<String> = emptyList(),
+    @ColumnInfo(defaultValue = "") val language: String = "",
+    @ColumnInfo(defaultValue = "0") val isCompleteAtVisit: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val metadataSnapshotRecorded: Boolean = false,
+    val ao3SeriesID: Int? = null,
+    @ColumnInfo(defaultValue = "0") val seriesPosition: Int = 0,
+    val publishedYear: Int? = null,
+    // DATA-4, iOS D7 chapter timing (T-536). Null = not recorded (older rows, Android sittings).
+    val chapterSecondsJSON: String? = null,
+    val chapterWordsJSON: String? = null,
+    val skimmedChaptersJSON: String? = null,
+    val skimmedStoryChaptersJSON: String? = null,
+    val reachedStoryChaptersJSON: String? = null,
+    val endedAtChapterEnd: Boolean? = null,
+    val peekedAtEnding: Boolean? = null
 ) {
     val mode: ReadingSessionMode get() = ReadingSessionMode.fromRaw(modeRaw)
 }

@@ -519,7 +519,9 @@ class SyncManifestPassthroughTest {
                     listOf(
                         JsonObject(
                             base.getValue("collections").jsonArray.single().jsonObject + mapOf(
-                                "lastMembershipChangedAt" to JsonPrimitive(12345)
+                                // DATA-4: `lastMembershipChangedAt` is a typed date now (a bad one fails
+                                // the archive, as on iOS), so a later build's key stands in for it.
+                                "futureCollectionStamp" to JsonPrimitive(12345)
                             )
                         )
                     )
@@ -574,8 +576,8 @@ class SyncManifestPassthroughTest {
             written.getValue("works").jsonArray.single().jsonObject["futureMalformedWork"]
         )
         assertEquals(
-            malformed.getValue("collections").jsonArray.single().jsonObject["lastMembershipChangedAt"],
-            written.getValue("collections").jsonArray.single().jsonObject["lastMembershipChangedAt"]
+            malformed.getValue("collections").jsonArray.single().jsonObject["futureCollectionStamp"],
+            written.getValue("collections").jsonArray.single().jsonObject["futureCollectionStamp"]
         )
         assertEquals(
             malformed.getValue("readingSessions").jsonArray.single().jsonObject["futureSessionSeconds"],
@@ -2852,7 +2854,7 @@ class SyncManifestPassthroughTest {
      * DATA-1: deletion markers of the kinds Android does not apply survive import, folder-sync
      * publish and backup export unchanged, so a third device restored from the folder still
      * sees the deletion. DATA-3: followed-tag, tag-alias and insights markers are applied kinds
-     * now; they still round-trip field for field, and the untrusted one carried is a queueSource. iOS references: NewestTombstoneWinsTests, FollowedTagBackupTests,
+     * now (DATA-4: queueSource too); they still round-trip field for field, and the untrusted one carried is a later app's kind. iOS references: NewestTombstoneWinsTests, FollowedTagBackupTests,
      * TagAliasBackupTests, QueueSourceBackupTests, InsightsP3BackupTests.
      */
     @Test
@@ -2898,7 +2900,7 @@ class SyncManifestPassthroughTest {
             marker(3, SyncTombstoneRecordType.QUEUE_SOURCE),
             marker(4, "aKindFromALaterApp"),
             // Not trusted here: not kept in Room, but the folder's copy is carried on.
-            marker(5, SyncTombstoneRecordType.QUEUE_SOURCE, key = stranger)
+            marker(5, "aKindFromALaterApp", key = stranger)
         )
         val insights = listOf(
             marker(6, SyncTombstoneRecordType.CHAPTER_UPDATE_EVENT),

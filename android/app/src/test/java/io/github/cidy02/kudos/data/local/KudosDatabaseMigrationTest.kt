@@ -562,6 +562,121 @@ class KudosDatabaseMigrationTest {
     }
 
     @Test
+    fun schema18MigratesToCurrentAndPassesRoomValidation() = migrateFromExportedSchema(18)
+
+    /**
+     * DATA-4: v19 adds iOS's session snapshot and chapter timing, membership state and origin,
+     * `saved_searches.lastOpenedAt`, the queue's smart rules and source clocks, and the
+     * `queue_sources` table. Existing rows keep their values and take iOS's defaults.
+     */
+    @Test
+    fun migrate18To19AddsDataFourColumnsWithIosDefaultsAndKeepsRows() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "kudos-migration-18-19"
+        context.deleteDatabase(dbName)
+        val schema = Json.parseToJsonElement(
+            File("schemas/io.github.cidy02.kudos.data.local.KudosDatabase/18.json").readText()
+        ).jsonObject.getValue("database").jsonObject
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(18) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        for (entity in schema.getValue("entities").jsonArray) {
+                            val table = entity.jsonObject.getValue("tableName").jsonPrimitive.content
+                            db.execSQL(
+                                entity.jsonObject.getValue("createSql").jsonPrimitive.content
+                                    .replace("\${TABLE_NAME}", table)
+                            )
+                        }
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        val db = helper.writableDatabase
+        try {
+            db.execSQL(
+                "INSERT INTO reading_queues (id, name, kindRaw, sortOrder, dateCreated, dateUpdated, isDeleted, isPinned) " +
+                    "VALUES ('queue-1', 'Holiday', 'custom', 0, 1750000000000, 1750000000000, 0, 0)"
+            )
+            db.execSQL(
+                "INSERT INTO reading_queue_memberships (id, queueID, workID, queuedAt, sortOrderInQueue, note) " +
+                    "VALUES ('member-1', 'queue-1', 'work-1', 1750000000000, 3, 'kept note')"
+            )
+            db.execSQL(
+                "INSERT INTO saved_searches (id, name, dateAdded, filtersJson) " +
+                    "VALUES ('search-1', 'Slow burn', 1750000000000, '{}')"
+            )
+            db.execSQL(
+                "INSERT INTO reading_sessions (id, workID, sourceURL, workTitle, startedAt, endedAt, durationSeconds, " +
+                    "modeRaw, deviceID, rulesVersion, lastSpineIndex, chapterTitle, endingProgress, wordCount, " +
+                    "chapterCountAtVisit, didFinish, lastModifiedAt) VALUES ('session-1', 'work-1', '', 'Kept', " +
+                    "1750000000000, 1750000600000, 600.0, 'read', '', 1, 2, 'Chapter 2', 0.5, 1000, 3, 0, 1750000600000)"
+            )
+
+            KudosDatabaseMigrations.MIGRATION_18_19.migrate(db)
+            db.version = 19
+
+            db.query(
+                "SELECT fandoms, rating, isCompleteAtVisit, metadataSnapshotRecorded, ao3SeriesID, seriesPosition, " +
+                    "chapterSecondsJSON, endedAtChapterEnd, workTitle FROM reading_sessions WHERE id = 'session-1'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("[]", cursor.getString(0))
+                assertEquals("", cursor.getString(1))
+                assertEquals(0, cursor.getInt(2))
+                assertEquals(0, cursor.getInt(3))
+                assertTrue(cursor.isNull(4))
+                assertEquals(0, cursor.getInt(5))
+                assertTrue(cursor.isNull(6))
+                assertTrue(cursor.isNull(7))
+                assertEquals("Kept", cursor.getString(8))
+            }
+            db.query(
+                "SELECT stateRaw, stateWasRecorded, originKindRaw, note FROM reading_queue_memberships WHERE id = 'member-1'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("inLine", cursor.getString(0))
+                assertEquals(0, cursor.getInt(1))
+                assertTrue(cursor.isNull(2))
+                assertEquals("kept note", cursor.getString(3))
+            }
+            db.query("SELECT lastOpenedAt FROM saved_searches WHERE id = 'search-1'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.isNull(0))
+            }
+            db.query(
+                "SELECT smartRulesJSON, searchSourcesModifiedAt, sourcesModifiedAt FROM reading_queues WHERE id = 'queue-1'"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.isNull(0))
+                assertTrue(cursor.isNull(1))
+                assertTrue(cursor.isNull(2))
+            }
+            // A source row goes with the saved search it links (iOS cascade).
+            db.execSQL("PRAGMA foreign_keys = ON")
+            db.execSQL("INSERT INTO queue_sources (id, queueID, searchID) VALUES ('link-1', 'queue-1', 'search-1')")
+            db.execSQL(
+                "INSERT INTO queue_sources (id, queueID, sourceKindRaw, targetKey) " +
+                    "VALUES ('link-2', 'queue-1', 'author', 'user:someone')"
+            )
+            db.execSQL("DELETE FROM saved_searches WHERE id = 'search-1'")
+            db.query("SELECT id FROM queue_sources").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("link-2", cursor.getString(0))
+                assertFalse(cursor.moveToNext())
+            }
+            assertEquals(19, db.version)
+        } finally {
+            db.close()
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
     fun migrate14To15AddsSittingMetadataDefaultsAndKeepsExistingRows() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "kudos-migration-14-15"
@@ -766,11 +881,12 @@ class KudosDatabaseMigrationTest {
                 KudosDatabaseMigrations.MIGRATION_14_15,
                 KudosDatabaseMigrations.MIGRATION_15_16,
                 KudosDatabaseMigrations.MIGRATION_16_17,
-                KudosDatabaseMigrations.MIGRATION_17_18
+                KudosDatabaseMigrations.MIGRATION_17_18,
+                KudosDatabaseMigrations.MIGRATION_18_19
             )
             .build()
         try {
-            assertEquals(18, room.openHelper.writableDatabase.version)
+            assertEquals(19, room.openHelper.writableDatabase.version)
         } finally {
             room.close()
             context.deleteDatabase(name)
@@ -793,11 +909,12 @@ class KudosDatabaseMigrationTest {
                 KudosDatabaseMigrations.MIGRATION_14_15,
                 KudosDatabaseMigrations.MIGRATION_15_16,
                 KudosDatabaseMigrations.MIGRATION_16_17,
-                KudosDatabaseMigrations.MIGRATION_17_18
+                KudosDatabaseMigrations.MIGRATION_17_18,
+                KudosDatabaseMigrations.MIGRATION_18_19
             )
             .build()
         try {
-            assertEquals(18, db.openHelper.readableDatabase.version)
+            assertEquals(19, db.openHelper.readableDatabase.version)
         } finally {
             db.close()
         }

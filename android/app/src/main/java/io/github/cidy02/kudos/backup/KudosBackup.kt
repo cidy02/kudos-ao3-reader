@@ -14,6 +14,7 @@ import io.github.cidy02.kudos.data.local.entity.ChapterUpdateEventEntity
 import io.github.cidy02.kudos.data.local.entity.FandomReadWatermarkEntity
 import io.github.cidy02.kudos.data.local.entity.FollowedTagEntity
 import io.github.cidy02.kudos.data.local.entity.OwnAO3ActionEventEntity
+import io.github.cidy02.kudos.data.local.entity.QueueSourceEntity
 import io.github.cidy02.kudos.data.local.entity.TagAliasEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingFavoriteEntity
 import io.github.cidy02.kudos.data.local.entity.ReadingSessionEntity
@@ -59,6 +60,8 @@ data class BackupLibrarySnapshot(
     val tagAliases: List<TagAliasEntity> = emptyList(),
     val chapterUpdateEvents: List<ChapterUpdateEventEntity> = emptyList(),
     val ownAO3ActionEvents: List<OwnAO3ActionEventEntity> = emptyList(),
+    /** DATA-4: every queue's sources (saved-search links and author/series/tag/unknown kinds). */
+    val queueSources: List<QueueSourceEntity> = emptyList(),
     val queueTagNamesByQueueId: Map<String, List<String>> = emptyMap(),
     val pronunciations: io.github.cidy02.kudos.reader.speech.PronunciationCorrections =
         io.github.cidy02.kudos.reader.speech.PronunciationCorrections(),
@@ -189,6 +192,8 @@ data class BackupMergeResult(
     val removedTagAliases: List<TagAliasEntity> = emptyList(),
     val removedChapterUpdateEvents: List<ChapterUpdateEventEntity> = emptyList(),
     val removedOwnAO3ActionEvents: List<OwnAO3ActionEventEntity> = emptyList(),
+    /** DATA-4: captured queue sources this merge dropped (removed, swept or tombstoned). */
+    val removedQueueSources: List<QueueSourceEntity> = emptyList(),
     /**
      * The archive's work id to the id of the work it became here, for every work this merge
      * brought in or matched (iOS `restoredWorksByArchivedID`). A work a tombstone suppressed is

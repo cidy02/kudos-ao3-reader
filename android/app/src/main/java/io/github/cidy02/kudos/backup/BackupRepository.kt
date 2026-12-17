@@ -651,6 +651,7 @@ class BackupRepository(
         val tagAliases = database.tagAliasDao().getAll()
         val chapterUpdateEvents = database.insightsEventDao().getAllChapterUpdates()
         val ownAO3ActionEvents = database.insightsEventDao().getAllOwnActions()
+        val queueSources = database.readingQueueDao().getAllSources()
         val tagNamesById = database.tagDao().getAll().associate { it.id to it.name }
         val queueTagNamesByQueueId = database.readingLogDao().getAllQueueTags()
             .groupBy({ it.queueId }, { tagNamesById[it.tagId] })
@@ -663,7 +664,8 @@ class BackupRepository(
             readingSessions = readingSessions, readingFavorites = readingFavorites,
             fandomReadWatermarks = fandomReadWatermarks, queueTagNamesByQueueId = queueTagNamesByQueueId,
             followedTags = followedTags, tagAliases = tagAliases,
-            chapterUpdateEvents = chapterUpdateEvents, ownAO3ActionEvents = ownAO3ActionEvents
+            chapterUpdateEvents = chapterUpdateEvents, ownAO3ActionEvents = ownAO3ActionEvents,
+            queueSources = queueSources
         )
     }
 
@@ -1030,6 +1032,23 @@ class BackupRepository(
                     membership.toDomain() == capturedMemberships[membership.id]
                 ) {
                     database.readingQueueDao().deleteMembershipById(membership.id)
+                }
+            }
+        }
+
+        // DATA-4: queue sources after their queues and saved searches (foreign keys). A row the
+        // merge dropped goes only if it is unchanged since capture; a row whose queue or search
+        // was deleted meanwhile is not written back.
+        database.withTransaction {
+            val heldSources = database.readingQueueDao().getAllSources().associateBy { it.id }
+            merge.removedQueueSources.forEach { captured ->
+                if (heldSources[captured.id] == captured) database.readingQueueDao().deleteSourceById(captured.id)
+            }
+            val liveQueueIds = database.readingQueueDao().getAllQueues().mapTo(HashSet()) { it.id }
+            val liveSearchIds = database.savedSearchDao().getAll().mapTo(HashSet()) { it.id }
+            snapshot.queueSources.forEach { source ->
+                if (source.queueID in liveQueueIds && (source.searchID == null || source.searchID in liveSearchIds)) {
+                    database.readingQueueDao().upsertSource(source)
                 }
             }
         }

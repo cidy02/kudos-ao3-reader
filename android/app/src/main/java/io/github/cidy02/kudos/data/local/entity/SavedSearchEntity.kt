@@ -13,5 +13,7 @@ data class SavedSearchEntity(
     @PrimaryKey val id: String,
     val name: String,
     val dateAdded: Instant,
-    val filtersJson: String
+    val filtersJson: String,
+    /** DATA-4, iOS `SavedSearch.lastOpenedAt`. */
+    val lastOpenedAt: Instant? = null
 )

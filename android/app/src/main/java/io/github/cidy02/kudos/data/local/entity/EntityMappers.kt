@@ -263,11 +263,15 @@ fun CustomFontEntity.toDomain(): CustomFont {
 }
 
 fun SavedSearch.toEntity(): SavedSearchEntity {
-    return SavedSearchEntity(id = id, name = name, dateAdded = dateAdded, filtersJson = filtersJson)
+    return SavedSearchEntity(
+        id = id, name = name, dateAdded = dateAdded, filtersJson = filtersJson, lastOpenedAt = lastOpenedAt
+    )
 }
 
 fun SavedSearchEntity.toDomain(): SavedSearch {
-    return SavedSearch(id = id, name = name, dateAdded = dateAdded, filtersJson = filtersJson)
+    return SavedSearch(
+        id = id, name = name, dateAdded = dateAdded, filtersJson = filtersJson, lastOpenedAt = lastOpenedAt
+    )
 }
 
 fun SyncTombstone.toEntity(): SyncTombstoneEntity {
@@ -318,7 +322,10 @@ fun ReadingQueue.toEntity(): ReadingQueueEntity {
         colorHex = colorHex,
         isPinned = isPinned,
         keepsWorksOffline = keepsWorksOffline,
-        notes = notes
+        notes = notes,
+        smartRulesJSON = smartRulesJSON,
+        searchSourcesModifiedAt = searchSourcesModifiedAt,
+        sourcesModifiedAt = sourcesModifiedAt
     )
 }
 
@@ -338,7 +345,10 @@ fun ReadingQueueEntity.toDomain(): ReadingQueue {
         colorHex = colorHex,
         isPinned = isPinned,
         keepsWorksOffline = keepsWorksOffline,
-        notes = notes
+        notes = notes,
+        smartRulesJSON = smartRulesJSON,
+        searchSourcesModifiedAt = searchSourcesModifiedAt,
+        sourcesModifiedAt = sourcesModifiedAt
     )
 }
 
@@ -350,7 +360,12 @@ fun ReadingQueueMembership.toEntity(): ReadingQueueMembershipEntity {
         queuedAt = queuedAt,
         lastModifiedAt = lastModifiedAt,
         sortOrderInQueue = sortOrderInQueue,
-        note = note
+        note = note,
+        stateRaw = stateRaw,
+        stateWasRecorded = stateWasRecorded,
+        originKindRaw = originKindRaw,
+        originSearchID = originSearchID,
+        originLabel = originLabel
     )
 }
 
@@ -362,7 +377,12 @@ fun ReadingQueueMembershipEntity.toDomain(): ReadingQueueMembership {
         queuedAt = queuedAt,
         lastModifiedAt = lastModifiedAt,
         sortOrderInQueue = sortOrderInQueue,
-        note = note
+        note = note,
+        stateRaw = stateRaw,
+        stateWasRecorded = stateWasRecorded,
+        originKindRaw = originKindRaw,
+        originSearchID = originSearchID,
+        originLabel = originLabel
     )
 }
 

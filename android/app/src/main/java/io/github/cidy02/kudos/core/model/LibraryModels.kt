@@ -57,5 +57,7 @@ data class SavedSearch(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val dateAdded: Instant = Instant.now(),
-    val filtersJson: String = "{}"
+    val filtersJson: String = "{}",
+    /** DATA-4, iOS `SavedSearch.lastOpenedAt`. */
+    val lastOpenedAt: Instant? = null
 )

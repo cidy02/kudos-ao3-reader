@@ -23,17 +23,14 @@ object SyncTombstoneRecordType {
     const val CHAPTER_UPDATE_EVENT = "chapterUpdateEvent"
     const val OWN_AO3_ACTION_EVENT = "ownAO3ActionEvent"
 
-    // An iOS kind this build stores and re-emits but does not apply (DATA-1); DATA-4 models it.
+    // DATA-4: applied since this build stores queue sources (it was pass-through after DATA-1).
     const val QUEUE_SOURCE = "queueSource"
 
-    /**
-     * Kinds this build applies. iOS writes one more (queueSource); merge does not apply it
-     * (owner decision 18 A) but keeps it, see [isPassThrough].
-     */
+    /** Kinds this build applies. A later app's kind is kept but not applied, see [isPassThrough]. */
     val KNOWN: Set<String> = setOf(
         SAVED_WORK, WORK_COLLECTION, READING_QUEUE, READING_QUEUE_MEMBERSHIP, WORK_COLLECTION_MEMBERSHIP,
         READING_ANNOTATION, BOOKMARK, SAVED_SEARCH, READING_SESSION, READING_FAVORITE, FANDOM_READ_WATERMARK,
-        FOLLOWED_TAG, TAG_ALIAS, CHAPTER_UPDATE_EVENT, OWN_AO3_ACTION_EVENT
+        FOLLOWED_TAG, TAG_ALIAS, CHAPTER_UPDATE_EVENT, OWN_AO3_ACTION_EVENT, QUEUE_SOURCE
     )
 
     /**
@@ -47,7 +44,7 @@ object SyncTombstoneRecordType {
     }
 
     /**
-     * A non-blank kind this build does not apply: iOS's queueSource, or a later app's kind.
+     * A non-blank kind this build does not apply: a later app's kind.
      * Such a marker is kept (when signed by a trusted key, the rule for every kind) and written
      * back out unchanged, so a third device still sees the deletion, but it never touches local
      * data (DATA-1). A blank kind is not one:
@@ -142,6 +139,8 @@ data class SyncTombstone(
 object ReadingQueueKind {
     const val SAVED_FOR_LATER = "savedForLater"
     const val CUSTOM = "custom"
+    /** iOS T-533 smart queue: works come from its rules, never from stored memberships or sources. */
+    const val SMART = "smart"
     const val SAVED_FOR_LATER_NAME = "Saved for Later"
 
     /**
@@ -168,7 +167,12 @@ data class ReadingQueue(
     val colorHex: String? = null,
     val isPinned: Boolean = false,
     val keepsWorksOffline: Boolean? = null,
-    val notes: String? = null
+    val notes: String? = null,
+    /** DATA-4, iOS T-533: the smart-queue rules document, raw. */
+    val smartRulesJSON: String? = null,
+    /** DATA-4, iOS: when this queue's saved-search sources / other sources last changed. */
+    val searchSourcesModifiedAt: Instant? = null,
+    val sourcesModifiedAt: Instant? = null
 ) {
     val displayName: String
         get() = if (kindRaw == ReadingQueueKind.SAVED_FOR_LATER) {
@@ -185,8 +189,39 @@ data class ReadingQueueMembership(
     val queuedAt: Instant = Instant.now(),
     val lastModifiedAt: Instant? = null,
     val sortOrderInQueue: Int = 0,
-    val note: String = ""
+    val note: String = "",
+    /** DATA-4, iOS `ReadingQueueMembershipState` raw value (`new` / `inLine`). */
+    val stateRaw: String = ReadingQueueMembershipStates.IN_LINE,
+    val stateWasRecorded: Boolean = false,
+    val originKindRaw: String? = null,
+    val originSearchID: String? = null,
+    val originLabel: String? = null
 )
+
+/** Matches iOS `ReadingQueueMembershipState` and `ReadingQueueMembershipOriginKind` raw values. */
+object ReadingQueueMembershipStates {
+    const val NEW = "new"
+    const val IN_LINE = "inLine"
+    val ALL: Set<String> = setOf(NEW, IN_LINE)
+    val ORIGIN_KINDS: Set<String> = setOf("search", "link", "source", "manual")
+
+    /** iOS `ReadingQueueMembership.state`: an unknown raw value reads as `inLine`. */
+    fun state(raw: String?): String = raw?.takeIf { it in ALL } ?: IN_LINE
+
+    /**
+     * iOS `ReadingQueueMembershipOrigin.normalized`: the label trimmed (blank is none); a known
+     * kind keeps its kind; with no known kind, a search id makes it `search`, a label alone
+     * `manual`; with neither, there is no origin. Returns kind, search id, label.
+     */
+    fun normalizedOrigin(kindRaw: String?, searchID: String?, label: String?): Triple<String, String?, String?>? {
+        val cleanLabel = label?.trim()?.takeIf { it.isNotEmpty() }
+        if (kindRaw != null && kindRaw in ORIGIN_KINDS) return Triple(kindRaw, searchID, cleanLabel)
+        if (searchID != null || cleanLabel != null) {
+            return Triple(if (searchID != null) "search" else "manual", searchID, cleanLabel)
+        }
+        return null
+    }
+}
 
 /** In-book annotation (Apple ReadingAnnotation / BackupAnnotation). */
 data class ReadingAnnotation(
