@@ -555,6 +555,38 @@ def check_small_blank_lines(tool, build_dir):
     return failures
 
 
+def check_no_false_breaks(tool, build_dir):
+    """Paragraphs marked by a first-line indent alone, with no scene break anywhere: once at exact line spacing with
+    one word in each fourth paragraph set larger than the spacing allows, and once with a run of paragraphs in the
+    middle set apart by space after each. No scene break may be found. Returns the failure count."""
+    failures = 0
+    for name, size in (("exact_big_word", "16pt"), ("exact_big_word_24", "24pt"), ("spaced_section", None)):
+        story = narration(17, 16)
+        body = ""
+        for index, text in enumerate(story):
+            if size and index % 4 == 1:
+                words = text.split(" ")
+                words[len(words) // 2] = f'<text:span text:style-name="B">{words[len(words) // 2]}</text:span>'
+                text = " ".join(words)
+            style = "S" if not size and 5 <= index < 11 else "P"
+            body += f'<text:p text:style-name="{style}">{text}</text:p>'
+        extra = ('<style:style style:name="B" style:family="text">'
+                 f'<style:text-properties fo:font-size="{size or "12pt"}"/></style:style>'
+                 '<style:style style:name="S" style:family="paragraph" style:parent-style-name="P">'
+                 '<style:paragraph-properties fo:margin-bottom="0.17in"/></style:style>')
+        document = DIALOGUE_DOCUMENT.format(font="Liberation Serif", align="justify", indent="0.4in", body=body)
+        if size:
+            document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{size}"')
+        document = document.replace("</office:automatic-styles>", extra + BOOK_PAGE + "</office:automatic-styles>")
+        document = document.replace("<office:body>", BOOK_MASTER + "<office:body>")
+        pages = convert(build_dir, name, document, tool)
+        found = sum(block == "* * *" for page in pages for block in page)
+        if found:
+            failures += 1
+            print(f"FAIL libreoffice {name}: {found} scene breaks, expected none")
+    return failures
+
+
 def check_left_inset_blocks(tool, build_dir):
     """Paragraphs with a half-inch first-line indent around a stanza and a letter set in half an inch on the left only
     (lines broken by hand, one of them long enough to run to the margin and wrap), justified and ragged, at single
@@ -703,6 +735,7 @@ def main():
     failures += check_dialogue_scene_breaks(tool, build_dir)
     failures += check_double_spaced_dialogue(tool, build_dir)
     failures += check_small_blank_lines(tool, build_dir)
+    failures += check_no_false_breaks(tool, build_dir)
     failures += check_left_inset_blocks(tool, build_dir)
     failures += check_dialogue_runs(tool, build_dir)
     failures += check_letter_drop_caps(tool, build_dir)

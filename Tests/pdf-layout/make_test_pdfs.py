@@ -511,9 +511,12 @@ LINE_JOINS_CAPITALS = [
     "CAN'T, NO-",
     "NOT NOW, and sat down on the wall by the DNA-",
     "based test kit. IT WAS THE COLDEST WIN-",
-    "ter, and MAMA AND PA-",
-    "PA'S STALL SOLD FRESH CO-",
-    "CONUT MILK.",
+    "ter, and they were all so AN-",
+    "ANGRY THE STALL SOLD FRESH COCO-",
+    "NUT MILK. He said NO-",
+    "NO! and the FBI DNA-",
+    "based report named a UNESCO-",
+    "listed site.",
 ]
 
 

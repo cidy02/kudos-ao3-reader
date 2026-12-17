@@ -415,16 +415,22 @@ two right-to-left letters is kept, not dropped as a kashida. The blank-line swee
 generated books in seven settings) missed 5 scene breaks, 45 in round 16, with no false ones; three sweeps of 40
 generated books each and the earlier merge and split checks show no change from round 16, and the LibreOffice check and
 the sanitizer run over 1161 files pass; a Hebrew book with many brackets reads 18 of 30 bracketed paragraphs right (16
-in round 15, 12 in round 16).
-
-88. PDF paragraphs, stammers in capitals: "TO-" then "TOTAL" and "DE-" then "DEPARTS" lose their hyphen, the price of
-    keeping "PA-" then "PA'S" and "CO-" then "CONUT" right; the two cannot be told apart by spelling.
+in round 15, 12 in round 16). (Round 18 found three of these round 17 rules too strict, see Round 18: the bracket rule
+missed nested brackets and lines that close one bracket and open another, so brackets in ordinary Hebrew prose read
+right in 168 of 212 paragraphs, 211 in round 16; the stammer rule dropped the hyphen from shouts such as "NO-" then
+"NO!"; and the scene-break rule found breaks in runs of paragraphs set apart by space.) 88. PDF paragraphs, stammers in
+capitals: a word in capitals broken after a syllable that its rest repeats ("FRESH CO-" then "CONUT", "PA-" then "PA'S",
+"MUR-" then "MUR", "BAR-" then "BARA", "BA-" then "BAN") keeps its hyphen, because it cannot be told from a shouted
+stammer ("NO-" then "NO!") by spelling. Round 17 dropped the hyphen from such words and lost it from shouts; round 18
+went back to keeping it.
 89. PDF layout, right-to-left lines: the characters measured as having no direction include combining marks, IPA,
     Latin Extended Additional (Vietnamese) and the letters of Thai, Devanagari and other scripts not named in the
     engine notes, so such a word inside a right-to-left line is measured as punctuation would be. Not tested.
 90. PDF layout, brackets: a parenthesis that opens in a right-to-left line's first word and closes on the next line, one
     split by a page or column break, or one spanning more than four lines is not paired across lines, so it can read
-    mirrored.
+    mirrored. Nested brackets ("(… [x] …"), brackets of two kinds that cross ("[… «…] …»") and a line that closes one
+    bracket and opens another (")… (…") are paired since round 18 (the first and the last with tests); one Hebrew
+    paragraph of 212 in the round 18 reviewer's set still reads mirrored, as in round 16.
 91. PDF layout, Roman numerals: "MIX.", "LIV.", "DC.", "CD." and "XL." are numerals written the standard way, so such a
     word alone under a one-line paragraph still stays apart as a page number or heading.
 92. PDF layout, centred lines: a centred subtitle that starts at the paragraph indent edge still joins the paragraph
@@ -434,3 +440,42 @@ in round 15, 12 in round 16).
 94. PDF paragraphs, scene breaks: a blank line set smaller or more tightly than the text is still missed now and then
     (5 times in the round 17 sweeps, against 45 in round 16).
 
+### Round 18 (2026-12-17)
+Fixed in round 18, each with a test: the round 17 regressions named above (bracket runs count brackets per kind, so
+nested and crossing brackets pair, and may run through a line that closes one bracket and opens another, with lines up
+to 3.5 type sizes apart, as at 250% spacing; a shouted stammer keeps its hyphen again, item 88; an abbreviation in a
+compound may have up to six capitals and only loses its hyphen after two words in capitals, so "FBI DNA-" then "based"
+keeps it; a paragraph's line gap is the median of its lines' gaps, the page's usual gap where that is wider, so one
+large word at exact spacing makes no scene break; and in a run of paragraphs set apart by space after each, inside a
+book with none, a boundary needs a whole blank line to be a scene break). Brackets in the round 18 reviewer's Hebrew
+prose read right in 211 of 212 paragraphs (168 in round 17, 211 in round 16); false scene breaks in the other round 18
+reviewer's books fell from 148 to 87 with no new ones, and the missed ones did not change. The round 17 sweeps, the
+merge and split checks, the right-to-left and bracket comparisons and the LibreOffice check show no change from round
+17 apart from these, and the sanitizer runs over the round 17 files and the round 18 reviewers' 443 PDFs pass.
+
+95. PDF layout, right-to-left lines: letter-spaced (tracked) Hebrew or Arabic comes apart into single letters, because
+    PDFium reports the spacing it adds inside a right-to-left run as real text, not as generated. Not fixed.
+96. PDF layout, tracked headings: a short heading set with wide letter spacing and drawn with no space glyph ("THE
+    END", "Act II") reads letter by letter in LibreOffice's PDFs. Not fixed.
+97. PDF layout, right-to-left lines: a right-to-left line that opens with two Latin words is cut after them. Not fixed.
+98. PDF layout, Arabic with FreeSans: the root of item 68 is that LibreOffice draws FreeSans's missing Arabic
+    punctuation from a fallback font after the line, so it lands at the line's end; Thaana and N'Ko text comes out
+    scrambled. Not fixed.
+99. PDF layout, brackets and lists: a right-aligned list whose markers end in a bracket ("1)") votes the page the wrong
+    way, so the brackets in its items read mirrored (0 of 108 such paragraphs right in the round 18 reviewer's set, the
+    same in rounds 16 and 17).
+100. PDF layout, control codes: a backspace (U+0008) dropped from inside a left-to-right word leaves a space there.
+101. PDF paragraphs, headings: a bold one-line heading set at body size with no space above can be joined to the end of
+     the paragraph above it (also in rounds 16 and 17).
+102. PDF paragraphs, attributions: a right-aligned attribution line ("— Mara") can be joined to the paragraph after it
+     (also in rounds 16 and 17).
+103. PDF paragraphs, scene breaks: a page number in Roman numerals in the footer can get a false scene break above it
+     (also in rounds 16 and 17).
+104. PDF paragraphs, dialogue: a one-line speech followed by a one-line paragraph of narration can be joined into one
+     paragraph (also in rounds 16 and 17; see item 49).
+105. PDF paragraphs, hyphens: "mtDNA-" then "based" reads "mtDNAbased" (a lowercase letter before the capitals), and
+     "x-" then "ray" loses its hyphen (also in round 16).
+106. PDF paragraphs, columns: a two-column page set ragged keeps stray line breaks inside paragraphs, because short
+     lines are measured against the whole page's width, not the column's.
+107. PDF paragraphs, scene breaks: the 87 false scene breaks left in the round 18 reviewer's books are at 200% line
+     spacing (Caladea, Liberation Serif) and come from the line pitch problem of item 77; round 16 had them too.

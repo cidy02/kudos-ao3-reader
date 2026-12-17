@@ -205,7 +205,8 @@ def check_line_joins(doc):
     check(capitals == ["The sign over the door said NO ADMITTANCE WITHOUT WRITTEN PERMISSION, and the paper said STORM "
                        "WRECKS THE OLD LIGHTHOUSE, though Angus Mac-Donald shouted I AM NOT GOING BACK TO THAT "
                        "UNBELIEVABLE PLACE, I C-CAN'T, NO-NOT NOW, and sat down on the wall by the DNA-based "
-                       "test kit. IT WAS THE COLDEST WINter, and MAMA AND PAPA'S STALL SOLD FRESH COCONUT MILK."],
+                       "test kit. IT WAS THE COLDEST WINter, and they were all so AN-ANGRY THE STALL SOLD FRESH "
+                       "COCONUT MILK. He said NO-NO! and the FBI DNA-based report named a UNESCO-listed site."],
           f"line joins: words in capitals broken across lines joined wrongly {capitals}")
 
 

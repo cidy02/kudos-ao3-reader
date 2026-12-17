@@ -468,26 +468,29 @@ static float kpp_page_line_measure(const KPLPage *page, KPPFloats *scratch) {
     return p90 > pageWidth * 0.65f ? p90 : pageWidth * 0.65f;
 }
 
-/// The usual space between the ink boxes of a block's lines (the smallest between neighbours, as a paragraph's lines
-/// are set alike; negative where tall boxes overlap, as tight leading or a face like FreeSerif makes them), or NAN
-/// when the block has fewer than two lines.
+/// The usual space between the ink boxes of a block's lines (the median between neighbours, the upper one of an
+/// even count, so a word set large that pushes one line's box into the next does not set it; negative where tall
+/// boxes overlap, as tight leading or a face like FreeSerif makes them), or NAN when the block has fewer than two
+/// lines. Blocks longer than 64 lines are measured on their first 64.
 static float kpp_block_line_gap(const KPLPage *page, const KPLBlock *block) {
-    float smallest = NAN;
+    float gaps[64];
+    size_t count = 0;
     const KPLLine *above = NULL;
-    for (size_t index = 0; index < block->lineCount; index++) {
+    for (size_t index = 0; index < block->lineCount && count < 64; index++) {
         const KPLLine *line = &page->lines[block->firstLine + index];
         if (kpp_line_whitespace_only(page, line)) {
             continue;
         }
         if (above != NULL) {
-            float gap = line->box.y0 - above->box.y1;
-            if (isnan(smallest) || gap < smallest) {
-                smallest = gap;
-            }
+            gaps[count++] = line->box.y0 - above->box.y1;
         }
         above = line;
     }
-    return smallest;
+    if (count == 0) {
+        return NAN;
+    }
+    qsort(gaps, count, sizeof(float), kpp_compare_float);
+    return gaps[count / 2];
 }
 
 /// The page's usual space between the lines of a paragraph: the median of its blocks' line gaps
@@ -814,10 +817,12 @@ static int kpp_is_suspended_hyphen(const KPLChar *chars, size_t count) {
 /// whose hyphen stays. The fragment is one to three letters starting a word (after a space, a hyphen or an opening
 /// quote), matched without regard to case. A fragment of two or three letters must have no vowel (a, e, i, o, u or
 /// y, and only basic Latin letters): a word broken after a syllable that its rest repeats ("mur-" then "mured",
-/// "Bar-" then "bara", "co-" then "coon") has one, as every syllable does. In a shouted line (`shouted`: capitals on
-/// both sides) a fragment of two letters with a vowel is a stammer too when the word after it is one or two letters
-/// longer ("NO-" then "NOT"), but not when the word is the fragment again or longer ("PA-" then "PA", "CO-" then
-/// "CONUT"), nor a fragment of three letters ("MUR-" then "MUR", "BAR-" then "BARA"): words broken after a syllable.
+/// "Bar-" then "bara", "co-" then "coon") has one, as every syllable does. In a shout (`shouted`: capitals on both
+/// sides) the fragment may hold a vowel, since a shout is spelled out letter by letter ("NO-" then "NOT", "NO-" then
+/// "NO!", "WHA-" then "WHAT?", "SO AN-" then "ANGRY"). A word in capitals broken after such a syllable ("FRESH CO-"
+/// then "CONUT", "MAMA AND PA-" then "PA'S") looks the same and keeps its hyphen too: a shout spoilt by a lost hyphen
+/// reads worse than a broken word that keeps one, and a writer's own hyphen ends a line more often than a
+/// typesetter's in the PDFs this reader takes.
 static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *after, size_t count, int shouted) {
     if (end < 2 || count == 0) {
         return 0;
@@ -835,13 +840,6 @@ static int kpp_is_stutter(const KPLChar *before, size_t end, const KPLChar *afte
         || before[from - 1].code == '"' || before[from - 1].code == 0x201C || before[from - 1].code == 0x2018;
     if (!wordStart) {
         return 0;
-    }
-    if (shouted) {
-        size_t word = 0;
-        while (word < count && kpp_is_letter_code(after[word].code)) {
-            word++;
-        }
-        shouted = length == 2 && word > length && word <= length + 2;
     }
     for (size_t index = 0; index < length; index++) {
         uint32_t code = kpp_lower_ascii(before[from + index].code);
@@ -899,27 +897,28 @@ static int kpp_starts_compound_tail(const KPLChar *chars, size_t count) {
     return 0;
 }
 
-/// Whether the capitals starting at before[start] (the last word of a line, before its hyphen) make a whole word that
-/// stands among words not in capitals: the character before them is no letter, and the word before them, if any, is
-/// not two capitals or more with no lowercase letter (a line set all in capitals, "THE COLDEST WIN-", whose words
-/// break as any others do).
-static int kpp_capitals_stand_alone(const KPLChar *before, size_t start) {
-    if (start > 0 && kpp_is_letter_code(before[start - 1].code)) {
-        return 0;
-    }
+/// Whether the word ending before before[start] and the one before it are both two capitals or more with no
+/// lowercase letter: a run of words set in capitals ("THE COLDEST WIN-", "MAMA AND PA-"), whose last word breaks as
+/// any other word does, not a shout or an abbreviation among ordinary words ("VERY CA-", "FBI DNA-").
+static int kpp_after_capital_words(const KPLChar *before, size_t start) {
     size_t at = start;
-    while (at > 0 && !kpp_is_letter_code(before[at - 1].code)) {
-        at--;
-    }
-    size_t capitals = 0;
-    while (at > 0 && kpp_is_letter_code(before[at - 1].code)) {
-        if (kpp_is_lowercase_code(before[at - 1].code)) {
-            return 1;
+    for (int words = 0; words < 2; words++) {
+        while (at > 0 && !kpp_is_letter_code(before[at - 1].code)) {
+            at--;
         }
-        capitals += kpp_is_uppercase_code(before[at - 1].code) ? 1u : 0u;
-        at--;
+        size_t capitals = 0;
+        while (at > 0 && kpp_is_letter_code(before[at - 1].code)) {
+            if (kpp_is_lowercase_code(before[at - 1].code)) {
+                return 0;
+            }
+            capitals += kpp_is_uppercase_code(before[at - 1].code) ? 1u : 0u;
+            at--;
+        }
+        if (capitals < 2) {
+            return 0;
+        }
     }
-    return capitals < 2;
+    return 1;
 }
 
 /// How two wrapped lines of one paragraph join: KPPJoinSpace (a space), KPPJoinTight (nothing between: a dash that
@@ -927,9 +926,9 @@ static int kpp_capitals_stand_alone(const KPLChar *before, size_t start) {
 /// (drop the line-end hyphen and join: a word broken across lines, "unremark-" then "able", the next line starting
 /// with a lowercase letter, or a word in capitals going on in capitals: "UNBELIEV-" then "ABLE", though not a
 /// shouted stammer, "NO-" then "NOT"). A compound broken at its own hyphen ("well-" then "known", "LIGHT-" then
-/// "HOUSE") is joined the same way. A whole word of two to five capitals before a lowercase rest, after a word that
-/// is not in capitals (kpp_capitals_stand_alone), keeps its hyphen ("DNA-" then "based"; a line set all in
-/// capitals, "COLDEST WIN-" then "ter", is broken as any other), and so does any other hyphen before a capital or a
+/// "HOUSE") is joined the same way. A whole word of two to six capitals before a lowercase rest keeps its hyphen
+/// ("DNA-" then "based", "UNESCO-" then "listed") unless it ends a run of words in capitals (kpp_after_capital_words:
+/// "THE COLDEST WIN-" then "ter" is broken as any other word), and so does any other hyphen before a capital or a
 /// digit, the text's own ("W-" then "What", "Mac-" then "Donald", "COVID-" then "19"), tight.
 enum { KPPJoinSpace = 0, KPPJoinTight = 1, KPPJoinDehyphen = 2 };
 
@@ -963,6 +962,7 @@ static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPL
             break;
         }
     }
+    int capitalsLine = capitals >= 2 && kpp_after_capital_words(before, end - 1 - capitals);
     int shouted = capitals >= 2 && kpp_is_uppercase_code(first) && kpp_is_uppercase_code(second);
     if (end == previous->charCount && last == '-' && kpp_is_letter_code(beforeLast)
         && (kpp_is_lowercase_code(first) || shouted)) {
@@ -973,7 +973,8 @@ static int kpp_line_join(const KPLPage *page, const KPLLine *previous, const KPL
             || kpp_starts_compound_tail(after + start, next->charCount - start)) {
             return KPPJoinTight;  // "d-" then "don't": a stammer keeps its hyphen; so does "face-" then "to-face"
         }
-        if (capitals >= 2 && capitals <= 5 && !shouted && kpp_capitals_stand_alone(before, end - 1 - capitals)) {
+        if (capitals >= 2 && capitals <= 6 && !shouted && !capitalsLine && (end - 1 - capitals == 0
+                || !kpp_is_letter_code(before[end - 2 - capitals].code))) {
             return KPPJoinTight;  // "DNA-" then "based": a short word in capitals is not broken before a lowercase rest
         }
         return KPPJoinDehyphen;
@@ -1426,8 +1427,11 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
                     int betweenProse
                         = kpp_block_is_body_prose(page, previous, pageMeasure, columnLeft, columnRight, indent)
                           && kpp_block_is_body_prose(page, block, pageMeasure, columnLeft, columnRight, indent);
+                    // Measured against the page's usual line gap where that is wider: a block of one or two lines
+                    // whose own gap a large word or a tighter quote narrows does not make its boundary a band.
+                    float bandLineGap = isnan(pageLineGap) ? lineGap : fmaxf(lineGap, pageLineGap);
                     KPPGapCandidate candidate = { pageIndex, entries->count, gap, upperLineHeight, 0, betweenProse,
-                                                  lineGap };
+                                                  bandLineGap };
                     ok = ok && kpp_add_candidate(builder, candidate);
                 }
             }
@@ -1748,8 +1752,27 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
                 // more (a blank line set smaller or at tighter spacing than the text, and a face whose lines' boxes
                 // overlap, as FreeSerif's tall ones do, still give that). Next to verse, a block quote or a lone line
                 // it is that block's own space.
+                // A band of under a full line step (line height and gap) counts only alone: where the paragraph next
+                // to it is set off by the same space, it is a passage set with space between its paragraphs (a
+                // letter, an author's note) inside the book.
                 if (indentOnly && c.betweenProse) {
-                    isBreak = c.gap - c.lineGap >= 0.75f * referenceHeight;
+                    float band = c.gap - c.lineGap;
+                    int spacedRun = 0;
+                    for (size_t side = 0; side < 2; side++) {
+                        size_t other = side == 0 ? index - 1 : index + 1;
+                        if ((side == 0 && index == 0) || other >= candidateCount) {
+                            continue;
+                        }
+                        const KPPGapCandidate *n = &candidates[other];
+                        size_t apart = n->insertIndex > c.insertIndex ? n->insertIndex - c.insertIndex
+                                                                     : c.insertIndex - n->insertIndex;
+                        if (n->pageIndex == c.pageIndex && apart == 1 && !n->isEdgeBlankBlock
+                            && fabsf(n->gap - c.gap) <= 0.15f * c.gap + 1.0f) {
+                            spacedRun = 1;
+                        }
+                    }
+                    isBreak = band >= 0.75f * referenceHeight
+                              && (!spacedRun || band >= 0.9f * (referenceHeight + fmaxf(c.lineGap, 0.0f)));
                 } else {
                     isBreak = c.gap >= paragraphGap * 2.2f && c.gap >= referenceHeight * 2.0f;
                 }

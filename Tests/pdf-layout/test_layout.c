@@ -940,6 +940,44 @@ static void test_right_to_left_brackets_far_apart_not_paired(void) {
     kpl_page_free(page);
 }
 
+static void check_bracket_run(float step, int chain) {
+    // A page drawn mirrored, with a parenthesis that wraps: its first line holds an opener and then a whole pair in
+    // square brackets ("(… [x] …"), the middle line holds none or, with chain set, a closer and a new opener
+    // (")… (…"), and the last line closes. The whole run is swapped, at ordinary and at wide line spacing.
+    KPLPage *page = new_page();
+    const uint32_t opens[] = { 0x05D0, 0x05D1, ' ', ')', 0x05D2, ' ', ']', 0x05D3, '[', ' ', 0x05D4 };
+    const uint32_t middle[] = { 0x05D5, 0x05D6, ' ', 0x05D7, 0x05D8 };
+    const uint32_t middleChain[] = { 0x05D5, 0x05D6, '(', ' ', 0x05D7, ' ', ')', 0x05D8 };
+    const uint32_t closes[] = { 0x05D9, 0x05DB, '(', ' ', 0x05DC, 0x05DE };
+    add_rtl_line(page, opens, sizeof(opens) / sizeof(opens[0]), 100.0f);
+    if (chain) {
+        add_rtl_line(page, middleChain, sizeof(middleChain) / sizeof(middleChain[0]), 100.0f + step);
+    } else {
+        add_rtl_line(page, middle, sizeof(middle) / sizeof(middle[0]), 100.0f + step);
+    }
+    add_rtl_line(page, closes, sizeof(closes) / sizeof(closes[0]), 100.0f + 2.0f * step);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "bracket run: layout failed");
+    CHECK(page->lineCount == 3, "bracket run: expected three lines");
+    if (page->lineCount == 3) {
+        CHECK(bracket_index(page, 0, '(') != SIZE_MAX && bracket_index(page, 0, '[') < bracket_index(page, 0, ']'),
+              "bracket run: the first line was not swapped");
+        CHECK(bracket_index(page, 2, ')') != SIZE_MAX && bracket_index(page, 2, '(') == SIZE_MAX,
+              "bracket run: the last line's closer was not swapped");
+        if (chain) {
+            CHECK(bracket_index(page, 1, ')') < bracket_index(page, 1, '('),
+                  "bracket run: the chain line was not swapped");
+        }
+    }
+    kpl_page_free(page);
+}
+
+static void test_right_to_left_bracket_runs(void) {
+    check_bracket_run(14.0f, 0);
+    check_bracket_run(14.0f, 1);
+    check_bracket_run(36.0f, 0);  // three times the type size apart, as at 250% line spacing
+    check_bracket_run(36.0f, 1);
+}
+
 static void test_right_to_left_prefix_hyphen_number(void) {
     // "ב-1990" as PDFium hands it back: the prefix letter, the digits, then the hyphen drawn between the two. The gap
     // from the prefix to the digits holds the hyphen, so no word space goes there.
@@ -990,6 +1028,7 @@ int main(void) {
     test_right_to_left_brackets_across_lines();
     test_right_to_left_lone_bracket_not_paired_across_lines();
     test_right_to_left_brackets_far_apart_not_paired();
+    test_right_to_left_bracket_runs();
     test_right_to_left_prefix_hyphen_number();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
