@@ -78,14 +78,17 @@ object LibraryQuery {
         val visibleSaved = visible.filter { !it.item.work.isQueueOnlyWork }
         val savedItems = snapshot.items.filter { !it.work.isQueueOnlyWork }
         val hiddenCount = savedItems.size - visibleSaved.size
-        val filtered = apply(visibleSaved, searchQuery, filters, sort)
+        // iOS LibraryView.privacySafeFilters: a selection only covered works supply is dropped,
+        // so a relock under Hide Mature takes it off the shelves and the rail too.
+        val safeFilters = filters.keepingUncoveredWorkFacets(visible, snapshot.privacy.hideMatureContent)
+        val filtered = apply(visibleSaved, searchQuery, safeFilters, sort)
         // Fandom chips / facet filters narrow every shelf (Apple LibraryView).
-        val shelfSource = filterOnly(visible, searchQuery, filters)
+        val shelfSource = filterOnly(visible, searchQuery, safeFilters)
         val matureCount = savedItems.count { isMatureWork(it.work) }
         return LibraryUiState(
             loading = false,
             searchQuery = searchQuery,
-            filters = filters,
+            filters = safeFilters,
             sort = sort,
             totalSaved = savedItems.size,
             hiddenByPrivacyCount = hiddenCount,
@@ -94,7 +97,7 @@ object LibraryQuery {
             continueReading = continueReading(shelfSource),
             readingHistory = readingHistory(shelfSource),
             recentlyAdded = sortDisplayItems(
-                filterOnly(visibleSaved, searchQuery, filters),
+                filterOnly(visibleSaved, searchQuery, safeFilters),
                 LibrarySort.RecentlyAdded
             ),
             favorites = sortDisplayItems(
@@ -303,6 +306,8 @@ object LibraryQuery {
         if (!tagSource(work.workCharacters, work.workTags).containsAll(filters.characters)) return false
         if (!tagSource(work.workFreeforms, work.workTags).containsAll(filters.freeforms)) return false
         if (filters.excludeTags.any { it in work.workTags }) return false
+        // iOS: every selected author is one of the work's names (exact, as the picker offers them).
+        if (filters.authors.isNotEmpty() && !LibraryAuthorNames.on(work).toSet().containsAll(filters.authors)) return false
         if (filters.language.isNotEmpty() && !matchesFacetText(listOf(work.language), filters.language)) return false
         // A local count <= 0 is unknown. Bounds must never hide an unrefreshed work.
         if (work.wordCount > 0) {

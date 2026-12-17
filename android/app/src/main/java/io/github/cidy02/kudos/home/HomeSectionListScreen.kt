@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -143,7 +144,7 @@ fun HomeSectionListScreen(
         context.getSharedPreferences(HomeSectionPreferences, Context.MODE_PRIVATE)
     }
 
-    var filters by remember(kind) { mutableStateOf(LibraryFilterState()) }
+    var rawFilters by remember(kind) { mutableStateOf(LibraryFilterState()) }
     var sort by remember(kind) { mutableStateOf(LibrarySort.Natural) }
     var addToQueueWorkId by remember { mutableStateOf<String?>(null) }
     var addToCollectionWorkId by remember { mutableStateOf<String?>(null) }
@@ -179,6 +180,12 @@ fun HomeSectionListScreen(
     val sectionItems = remember(displayItems, displayById, kind) {
         kind.works(displayItems.map { it.item.work }) { true }
             .mapNotNull { displayById[it.id] }
+    }
+    // iOS HomeSectionListView `safeFilters`: with Hide Mature on, a selection only covered works
+    // supply is dropped, so a relock takes it off the list, the chips and the panel.
+    val sectionHidesMature = snapshot?.privacy?.hideMatureContent == true
+    val filters = remember(rawFilters, sectionItems, sectionHidesMature) {
+        rawFilters.keepingUncoveredWorkFacets(sectionItems, sectionHidesMature)
     }
     val filteredItems = remember(sectionItems, filters, sort) {
         val narrowed = if (filters.hasActiveFilters) {
@@ -279,7 +286,7 @@ fun HomeSectionListScreen(
                         filtersActive = filters.hasActiveFilters,
                         badgeCount = filters.activeCount,
                         onClick = { showFilters = true },
-                        onClearFilters = { filters = LibraryFilterState() }
+                        onClearFilters = { rawFilters = LibraryFilterState() }
                     )
                 }
                 Box {
@@ -383,10 +390,10 @@ fun HomeSectionListScreen(
                     cardActions = cardActions,
                     isSelecting = isSelecting,
                     selection = selection,
-                    onFiltersChange = { filters = it },
+                    onFiltersChange = { rawFilters = it },
                     onUpdatePillChange = { updatePill = it },
                     onEditFilters = { showFilters = true },
-                    onClearFilters = { filters = LibraryFilterState(); sort = LibrarySort.Natural },
+                    onClearFilters = { rawFilters = LibraryFilterState(); sort = LibrarySort.Natural },
                     bottomPadding = if (isSelecting) 100.dp else 18.dp
                 )
             }
@@ -419,7 +426,7 @@ fun HomeSectionListScreen(
                                 filters = filters,
                                 updatePill = updatePill,
                                 snapshot = snapshot,
-                                onFiltersChange = { filters = it },
+                                onFiltersChange = { rawFilters = it },
                                 onUpdatePillChange = { updatePill = it }
                             )
                         }
@@ -467,8 +474,8 @@ fun HomeSectionListScreen(
                                 works = sectionItems,
                                 filters = filters,
                                 snapshot = snapshot,
-                                onFiltersChange = { filters = it },
-                                onClear = { filters = LibraryFilterState(); sort = LibrarySort.Natural },
+                                onFiltersChange = { rawFilters = it },
+                                onClear = { rawFilters = LibraryFilterState(); sort = LibrarySort.Natural },
                                 onEdit = { showFilters = true }
                             )
                         }
@@ -528,11 +535,11 @@ fun HomeSectionListScreen(
             userTags = snapshot?.userTags.orEmpty(),
             collections = snapshot?.collections.orEmpty(),
             matchingItems = sectionItems,
-            onFiltersChange = { filters = it },
+            onFiltersChange = { rawFilters = it },
             onSortChange = { sort = it },
             onApply = { showFilters = false },
             onClear = {
-                filters = LibraryFilterState()
+                rawFilters = LibraryFilterState()
                 sort = LibrarySort.Natural
             },
             onDismiss = { showFilters = false }
@@ -734,14 +741,15 @@ private fun HomeSectionFilterRail(
                 )
             }
         }
-        items(
+        // Keyed by place too: an author, a user tag and a language can all read "English".
+        itemsIndexed(
             homeFilterSummaryLabels(
                 filters,
                 snapshot,
                 includeCompletion = kind != HomeSectionKind.ReadingNow
             ),
-            key = { it }
-        ) { label ->
+            key = { index, label -> "summary:$index:$label" }
+        ) { _, label ->
             SubjectChip(text = label, style = SubjectChipStyle.Tinted, palette = palette)
         }
     }
@@ -900,6 +908,8 @@ private fun homeFilterSummaryLabels(
     val tagNames = snapshot?.userTags.orEmpty().associate { it.id to it.normalizedName }
     val collectionNames = snapshot?.collections.orEmpty().associate { it.id to it.name }
     filters.userTagIds.mapTo(this) { tagNames[it] ?: it }
+    // iOS LibraryFilters.summaryLabels: authors follow the user's own tags.
+    addAll(filters.authors.sorted())
     filters.collectionIds.mapTo(this) { collectionNames[it] ?: it }
     addAll(filters.ratings.sorted())
     if (filters.rating != AO3Rating.ANY) add(filters.rating.title)

@@ -166,7 +166,6 @@ fun CollectionDetailScreen(
     var sort by remember(collectionId) { mutableStateOf(LibrarySort.Natural) }
     val index by remember(workRepository) { workRepository.observeLibraryIndex() }
         .collectAsState(initial = io.github.cidy02.kudos.works.WorkLibraryIndex())
-    val filtersActive = filterText.isNotBlank() || filters.hasActiveFilters || sort != LibrarySort.Natural
     fun clearFilters() { filterText = ""; filters = LibraryFilterState(); sort = LibrarySort.Natural }
     var showFilterDialog by remember(collectionId) { mutableStateOf(false) }
 
@@ -229,8 +228,14 @@ fun CollectionDetailScreen(
     val filterItems = remember(orderedWorks, index, privacy, reveal) {
         LibraryQuery.scopedItems(orderedWorks, index, privacy, reveal)
     }
-    val visibleWorks = remember(filterItems, filterText, filters, sort) {
-        LibraryQuery.applyScoped(filterItems, filterText, filters, sort)
+    // iOS Collections.swift `privacySafeFilters`: with Hide Mature on, a selection only covered
+    // works supply is dropped, so a relock takes it off the list, the badge and the panel.
+    val safeFilters = remember(filters, filterItems, privacy.hideMatureContent) {
+        filters.keepingUncoveredWorkFacets(filterItems, privacy.hideMatureContent)
+    }
+    val filtersActive = filterText.isNotBlank() || safeFilters.hasActiveFilters || sort != LibrarySort.Natural
+    val visibleWorks = remember(filterItems, filterText, safeFilters, sort) {
+        LibraryQuery.applyScoped(filterItems, filterText, safeFilters, sort)
     }
 
     // Remove acts on what the filter still shows (audit A12-5, the same fault on iOS).
@@ -387,7 +392,7 @@ fun CollectionDetailScreen(
                 if (works.isNotEmpty()) {
                     FilterButton(
                         filtersActive = filtersActive,
-                        badgeCount = filters.activeCount + (if (filterText.isNotBlank()) 1 else 0),
+                        badgeCount = safeFilters.activeCount + (if (filterText.isNotBlank()) 1 else 0),
                         onClick = { showFilterDialog = true },
                         onClearFilters = ::clearFilters
                     )
@@ -580,7 +585,7 @@ fun CollectionDetailScreen(
     if (showFilterDialog) {
         LibraryFilterPanel(
             palette = palette,
-            filters = filters, sort = sort, userTags = index.userTags, collections = index.collections,
+            filters = safeFilters, sort = sort, userTags = index.userTags, collections = index.collections,
             matchingItems = filterItems,
             searchQuery = filterText, onSearchQueryChange = { filterText = it },
             onFiltersChange = { filters = it }, onSortChange = { sort = it },

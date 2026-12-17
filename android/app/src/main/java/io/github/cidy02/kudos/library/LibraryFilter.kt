@@ -1,9 +1,13 @@
 package io.github.cidy02.kudos.library
 
+import io.github.cidy02.kudos.browse.FandomDisplayName
+import io.github.cidy02.kudos.core.model.SavedWork
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorIdentities
 import io.github.cidy02.kudos.network.ao3.search.AO3Rating
 import io.github.cidy02.kudos.network.ao3.search.AO3Category
 import io.github.cidy02.kudos.network.ao3.search.AO3Warning
 import io.github.cidy02.kudos.search.FilterSelectionState
+import io.github.cidy02.kudos.search.matchesRatingText
 
 enum class LibraryFinishedFilter { Any, Finished, Unfinished }
 
@@ -31,7 +35,9 @@ data class LibraryFilterState(
     val language: String = "",
     val wordsFrom: String = "",
     val wordsTo: String = "",
-    val excludeTags: Set<String> = emptySet()
+    val excludeTags: Set<String> = emptySet(),
+    /** iOS `LibraryFilters.authors`: bylines of uncovered works. Several names match a work that has every one. */
+    val authors: Set<String> = emptySet()
 ) {
     val activeCount: Int
         get() = listOf(
@@ -44,10 +50,111 @@ data class LibraryFilterState(
             wordsFrom.isNotBlank() || wordsTo.isNotBlank()
         ).count { it } + userTagIds.size + collectionIds.size + ratings.size + warnings.size +
             excludedWarnings.size + categories.size + excludedCategories.size + fandoms.size +
-            relationships.size + characters.size + freeforms.size + excludeTags.size
+            relationships.size + characters.size + freeforms.size + excludeTags.size + authors.size
 
     val hasActiveFilters: Boolean
         get() = activeCount > 0
+
+    /**
+     * iOS `LibraryFilters.hasWorkFacets`: a selection that only a work's own AO3 metadata can
+     * supply, so a covered work must not keep it alive. Android's text `ratings` set is one too.
+     */
+    val hasWorkFacets: Boolean
+        get() = fandoms.isNotEmpty() || characters.isNotEmpty() || relationships.isNotEmpty() ||
+            freeforms.isNotEmpty() || excludeTags.isNotEmpty() || language.isNotEmpty() ||
+            authors.isNotEmpty() || rating != AO3Rating.ANY || ratings.isNotEmpty()
+
+    /**
+     * iOS `LibraryFilters.keepingWorkFacets(from:)`: each work-derived selection must still be
+     * supplied by one of [works] (the uncovered works). A fandom may also be a bare family name,
+     * as the dashboard's family chips select one.
+     */
+    fun keepingWorkFacets(works: List<SavedWork>): LibraryFilterState {
+        if (!hasWorkFacets) return this
+        fun tagSet(categorized: List<String>, fallback: List<String>) = categorized.ifEmpty { fallback }
+        var result = this
+        if (fandoms.isNotEmpty()) {
+            val names = works.flatMapTo(mutableSetOf()) { tagSet(it.workFandoms, it.workTags) }
+            val offered = names + names.map(FandomDisplayName::bareTitle)
+            result = result.copy(fandoms = fandoms.intersect(offered))
+        }
+        if (characters.isNotEmpty()) {
+            result = result.copy(characters = characters.intersect(
+                works.flatMapTo(mutableSetOf()) { tagSet(it.workCharacters, it.workTags) }))
+        }
+        if (relationships.isNotEmpty()) {
+            result = result.copy(relationships = relationships.intersect(
+                works.flatMapTo(mutableSetOf()) { tagSet(it.workRelationships, it.workTags) }))
+        }
+        if (freeforms.isNotEmpty()) {
+            result = result.copy(freeforms = freeforms.intersect(
+                works.flatMapTo(mutableSetOf()) { tagSet(it.workFreeforms, it.workTags) }))
+        }
+        if (excludeTags.isNotEmpty()) {
+            result = result.copy(excludeTags = excludeTags.intersect(works.flatMapTo(mutableSetOf()) { it.workTags }))
+        }
+        if (authors.isNotEmpty()) {
+            result = result.copy(authors = authors.intersect(LibraryAuthorNames.distinct(works).toSet()))
+        }
+        // iOS keeps the ratings an uncovered work carries; a blank rating carries none.
+        if (rating != AO3Rating.ANY && works.none { rating.matchesRatingText(it.rating) }) {
+            result = result.copy(rating = AO3Rating.ANY)
+        }
+        if (ratings.isNotEmpty()) {
+            val carried = works.mapTo(mutableSetOf()) { it.rating.trim().lowercase() }
+            result = result.copy(ratings = ratings.filterTo(mutableSetOf()) { it.trim().lowercase() in carried })
+        }
+        if (language.isNotEmpty() && works.none { it.language.equals(language, ignoreCase = true) }) {
+            result = result.copy(language = "")
+        }
+        return result
+    }
+
+    /**
+     * iOS `LibraryFilters.keepingUncoveredWorkFacets(in:gate:hideMature:)`: with Hide Mature on,
+     * a selection only covered works supply is dropped. [items] is the page's population;
+     * covered means not [LibraryPrivacyVisibility.Visible] (Hide mode drops them before here).
+     */
+    fun keepingUncoveredWorkFacets(items: List<LibraryDisplayItem>, hideMature: Boolean): LibraryFilterState {
+        if (!hideMature || !hasWorkFacets) return this
+        return keepingWorkFacets(items.filter { it.privacyVisibility == LibraryPrivacyVisibility.Visible }.map { it.item.work })
+    }
+}
+
+/** iOS `LibraryFilters.authorNames(on:)` and `authorNames(in:)`. */
+object LibraryAuthorNames {
+    /**
+     * Verified AO3 identities win. A legacy AO3 byline is comma-separated, while an imported
+     * creator can have a comma in their name, so a work with no AO3 id is one name.
+     */
+    fun on(work: SavedWork): List<String> {
+        val verified = AO3AuthorIdentities.displayNames(work.authorIdentitiesJSON).mapNotNull(::trimmedName)
+        if (verified.isNotEmpty()) return verified
+        if (work.ao3WorkID == null && ao3WorkIdFromPath(work.sourceUrl) == null) {
+            return listOfNotNull(trimmedName(work.author))
+        }
+        return work.author.split(',').mapNotNull(::trimmedName)
+    }
+
+    /** Distinct names, sorted. Callers pass uncovered works only. */
+    fun distinct(works: List<SavedWork>): List<String> =
+        works.flatMapTo(LinkedHashSet()) { on(it) }.sorted()
+
+    private fun trimmedName(raw: String): String? = raw.trim().takeIf { it.isNotEmpty() }
+
+    /**
+     * iOS `WorkTags.ao3WorkID(from:)`: the path component after the first `works`, as a whole
+     * number, on any host. Not [io.github.cidy02.kudos.works.WorkTags.ao3WorkIdFromUrl], which
+     * also reads a number's leading digits ("12abc").
+     */
+    internal fun ao3WorkIdFromPath(url: String): Long? {
+        if (url.isEmpty()) return null
+        val path = runCatching { java.net.URI(url).path }.getOrNull() ?: return null
+        val parts = path.split('/').filter { it.isNotEmpty() }
+        val index = parts.indexOf("works")
+        if (index < 0 || index + 1 >= parts.size) return null
+        return parts[index + 1].toLongOrNull()
+    }
 }
 
 fun LibraryFilterState.warningSelection(warning: AO3Warning): FilterSelectionState = when (warning.title) {
@@ -124,6 +231,7 @@ internal fun LibraryFilterState.activeMembers(
     for (name in relationships.sorted()) add("relationship", name, name) { it.copy(relationships = it.relationships - name) }
     for (name in freeforms.sorted()) add("tag", name, name) { it.copy(freeforms = it.freeforms - name) }
     for (name in excludeTags.sorted()) add("excluded tag", name, "−$name") { it.copy(excludeTags = it.excludeTags - name) }
+    for (name in authors.sorted()) add("author", name, name) { it.copy(authors = it.authors - name) }
     if (rating != AO3Rating.ANY) add("rating", rating.appleCaseName, rating.title) { it.copy(rating = AO3Rating.ANY) }
     val warningOrder = AO3Warning.entries.map { it.title }
     for (name in warnings.sortedWith(compareBy<String> { warningOrder.indexOf(it) }.thenBy { it })) {
