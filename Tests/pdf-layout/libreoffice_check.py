@@ -515,6 +515,46 @@ def check_double_spaced_dialogue(tool, build_dir):
     return failures
 
 
+def check_small_blank_lines(tool, build_dir):
+    """Paragraphs marked by a first-line indent alone, with a blank paragraph after every third one, where the blank
+    paragraph is set at tighter line spacing or in smaller type than the text, or the whole text at 90% spacing in
+    FreeSerif (whose lines' boxes overlap there): each blank paragraph, and nothing else, is a scene break. Returns
+    the failure count."""
+    failures = 0
+    for name, font, spacing, blank_spacing, blank_size in (
+            ("blank_tight_115", "Liberation Serif", "115%", "100%", "12pt"),
+            ("blank_small_type", "Liberation Serif", "100%", "100%", "10pt"),
+            ("blank_freeserif_90", "FreeSerif", "90%", "90%", "12pt")):
+        story = narration(7, 13)
+        body = ""
+        breaks_after = []
+        for index, text in enumerate(story):
+            body += f'<text:p text:style-name="P">{text}</text:p>'
+            if index % 3 == 2 and index + 1 < len(story):
+                body += '<text:p text:style-name="E"/>'
+                breaks_after.append(story[index + 1])
+        blank = ('<style:style style:name="E" style:family="paragraph" style:parent-style-name="P">'
+                 f'<style:paragraph-properties fo:line-height="{blank_spacing}"/>'
+                 f'<style:text-properties fo:font-size="{blank_size}"/></style:style>')
+        document = DIALOGUE_DOCUMENT.format(font=font, align="justify", indent="0.4in", body=body)
+        document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{spacing}"')
+        document = document.replace("</office:automatic-styles>", blank + BOOK_PAGE + "</office:automatic-styles>")
+        document = document.replace("<office:body>", BOOK_MASTER + "<office:body>")
+        pages = convert(build_dir, name, document, tool)
+        blocks = [block for page in pages for block in page]
+        # A blank paragraph that falls at the foot or head of a page leaves no gap to see.
+        tops = [page[0] for page in pages if page]
+        breaks_after = [text for text in breaks_after if not any(top.startswith(text[:40]) for top in tops)]
+        found = [blocks[i + 1] for i, block in enumerate(blocks[:-1]) if block == "* * *"]
+        if len(found) != len(breaks_after) or any(not after.startswith(text[:40]) for after, text in
+                                                  zip(found, breaks_after)):
+            failures += 1
+            print(f"FAIL libreoffice {name}: {len(found)} scene breaks, expected {len(breaks_after)}")
+            for after in found[:4]:
+                print("    before:", after[:80])
+    return failures
+
+
 def check_left_inset_blocks(tool, build_dir):
     """Paragraphs with a half-inch first-line indent around a stanza and a letter set in half an inch on the left only
     (lines broken by hand, one of them long enough to run to the margin and wrap), justified and ragged, at single
@@ -662,6 +702,7 @@ def main():
     failures += check_rtl_marks(tool, build_dir)
     failures += check_dialogue_scene_breaks(tool, build_dir)
     failures += check_double_spaced_dialogue(tool, build_dir)
+    failures += check_small_blank_lines(tool, build_dir)
     failures += check_left_inset_blocks(tool, build_dir)
     failures += check_dialogue_runs(tool, build_dir)
     failures += check_letter_drop_caps(tool, build_dir)

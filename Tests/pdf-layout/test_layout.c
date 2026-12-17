@@ -882,6 +882,88 @@ static void test_right_to_left_brackets_across_lines(void) {
     kpl_page_free(page);
 }
 
+static void add_rtl_line(KPLPage *page, const uint32_t *codes, size_t count, float baseline) {
+    float right = 540.0f;
+    for (size_t index = 0; index < count; index++) {
+        add_char(page, codes[index], (KPLRect){ right - 6.0f, baseline - 10.6f, right, baseline + 3.0f }, baseline,
+                 12.0f, 0);
+        right -= 6.0f;
+    }
+}
+
+static size_t bracket_index(const KPLPage *page, size_t line, uint32_t code) {
+    for (size_t index = 0; index < page->lines[line].charCount; index++) {
+        if (page->chars[page->lines[line].firstChar + index].code == code) {
+            return index;
+        }
+    }
+    return SIZE_MAX;
+}
+
+static void test_right_to_left_lone_bracket_not_paired_across_lines(void) {
+    // A page drawn mirrored: a pair on one line, a list mark's lone bracket on the next, then a pair that wraps. The
+    // list mark must not pair with the wrapped pair's first half (which would vote for reading as given), so the
+    // page still reads as drawn: the one-line pair and the wrapped pair are swapped, the lone mark keeps its code.
+    KPLPage *page = new_page();
+    const uint32_t pair[] = { 0x05D0, 0x05D1, ' ', ')', 0x05D2, 0x05D3, '(', ' ', 0x05D4, 0x05D5 };
+    const uint32_t mark[] = { 0x05D0, '(', ' ', 0x05D4, 0x05D5, ' ', 0x05D6 };
+    const uint32_t opens[] = { 0x05D6, 0x05D7, ' ', 0x05D8, ' ', ')', 0x05D9, 0x05DB };
+    const uint32_t closes[] = { 0x05DC, 0x05DE, '(', ' ', 0x05E0, 0x05E1 };
+    add_rtl_line(page, pair, sizeof(pair) / sizeof(pair[0]), 100.0f);
+    add_rtl_line(page, mark, sizeof(mark) / sizeof(mark[0]), 114.0f);
+    add_rtl_line(page, opens, sizeof(opens) / sizeof(opens[0]), 128.0f);
+    add_rtl_line(page, closes, sizeof(closes) / sizeof(closes[0]), 142.0f);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "lone bracket: layout failed");
+    CHECK(page->lineCount == 4, "lone bracket: expected four lines");
+    if (page->lineCount == 4) {
+        CHECK(bracket_index(page, 0, '(') < bracket_index(page, 0, ')'), "lone bracket: one-line pair not swapped");
+        CHECK(bracket_index(page, 1, '(') != SIZE_MAX, "lone bracket: a list mark's lone bracket was changed");
+        CHECK(bracket_index(page, 2, '(') != SIZE_MAX && bracket_index(page, 3, ')') != SIZE_MAX,
+              "lone bracket: the wrapped pair was not swapped");
+    }
+    kpl_page_free(page);
+}
+
+static void test_right_to_left_brackets_far_apart_not_paired(void) {
+    // Lone brackets on two lines far apart (other blocks) do not pair: both keep their codes.
+    KPLPage *page = new_page();
+    const uint32_t first[] = { 0x05D0, 0x05D1, ' ', ')', 0x05D2, 0x05D3 };
+    const uint32_t second[] = { 0x05D6, 0x05D7, '(', ' ', 0x05D8, 0x05D9 };
+    add_rtl_line(page, first, sizeof(first) / sizeof(first[0]), 100.0f);
+    add_rtl_line(page, second, sizeof(second) / sizeof(second[0]), 400.0f);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "far brackets: layout failed");
+    CHECK(page->lineCount == 2, "far brackets: expected two lines");
+    if (page->lineCount == 2) {
+        CHECK(bracket_index(page, 0, ')') != SIZE_MAX && bracket_index(page, 1, '(') != SIZE_MAX,
+              "far brackets: lines far apart were paired");
+    }
+    kpl_page_free(page);
+}
+
+static void test_right_to_left_prefix_hyphen_number(void) {
+    // "ב-1990" as PDFium hands it back: the prefix letter, the digits, then the hyphen drawn between the two. The gap
+    // from the prefix to the digits holds the hyphen, so no word space goes there.
+    KPLPage *page = new_page();
+    const uint32_t word[] = { 0x05D1, '1', '9', '9', '0', '-' };
+    const float left[] = { 534.0f, 504.0f, 510.0f, 516.0f, 522.0f, 528.0f };
+    for (size_t index = 0; index < 6; index++) {
+        add_char(page, word[index], (KPLRect){ left[index], 89.4f, left[index] + 6.0f, 103.0f }, 100.0f, 12.0f, 0);
+    }
+    const uint32_t after[] = { 0x05D4, 0x05D9, 0x05D4 };
+    for (size_t index = 0; index < 3; index++) {
+        float x = 492.0f - 6.0f * (float)index;
+        add_char(page, after[index], (KPLRect){ x - 6.0f, 89.4f, x, 103.0f }, 100.0f, 12.0f, 0);
+    }
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "prefix hyphen: layout failed");
+    CHECK(page->lineCount == 1, "prefix hyphen: expected one line");
+    if (page->lineCount == 1 && page->lines[0].charCount > 1) {
+        CHECK(page->chars[page->lines[0].firstChar].code == 0x05D1
+                  && page->chars[page->lines[0].firstChar + 1].code == '1',
+              "prefix hyphen: a space was put between the prefix letter and the digits");
+    }
+    kpl_page_free(page);
+}
+
 int main(void) {
     test_bad_box_keeps_line_and_measure();
     test_zero_size_boxes_count();
@@ -906,6 +988,9 @@ int main(void) {
     test_right_to_left_brackets_mirror();
     test_right_to_left_brackets_as_meant_stay();
     test_right_to_left_brackets_across_lines();
+    test_right_to_left_lone_bracket_not_paired_across_lines();
+    test_right_to_left_brackets_far_apart_not_paired();
+    test_right_to_left_prefix_hyphen_number();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

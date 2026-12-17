@@ -441,13 +441,24 @@ static int kpl_find_or_add_font(KPLPage *page, size_t *fontCapacity, const char 
     return (int)page->fontCount++;
 }
 
+/// The character a C1 control code (U+0080 to U+009F) stands for in a PDF whose font maps its codes the Windows
+/// way, as some writers do: U+0093 is a left double quote, U+0097 an em dash. Codes Windows leaves unused map to 0.
+static uint32_t kpl_c1_as_windows(uint32_t code) {
+    static const uint16_t windows[32] = {
+        0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,
+        0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A,
+        0x0153, 0, 0x017E, 0x0178};
+    return code >= 0x80 && code <= 0x9F ? windows[code - 0x80] : code;
+}
+
 /// A kashida: the stroke a justified Arabic line draws inside a word to stretch it. It is no text, but PDFs map
 /// its glyph to whatever the font's text map says: PDFium has reported LibreOffice's as U+0002, U+0003, U+0004,
 /// "$", "#" and ".". Its ink is a thin stroke lying on the baseline (its bottom from 0.05 em below it to 0.08 em
 /// above), at most 0.15 em tall, 0.05 to 4 em wide and at least twice as wide as tall, its baseline within 0.3 em
 /// of the letter before, between two right-to-left letters (up to four strokes in a row). A hyphen or dash stands
 /// higher (a serif face's hyphen sits 0.2 em up, so Hebrew "-" between letters is kept), an underscore lower, and a
-/// full stop is about as tall as it is wide. A leader or an ellipsis (U+2024 to U+2026, or one glyph that PDFium
+/// full stop is about as tall as it is wide. A leader or an ellipsis (U+2024 to U+2026, the C1 code U+0085 that a
+/// Windows-1252 text map uses for one (kpl_c1_as_windows), or one glyph that PDFium
 /// reads as "...", each dot at the glyph's origin) is dots on the baseline whose ink box looks just like a stroke's,
 /// so those are never taken for one. A stroke glyph that PDFium reads as two characters at one origin ("~~") is
 /// still a stroke: only full stops sharing an origin make an ellipsis.
@@ -459,7 +470,8 @@ static int kpl_is_kashida_stroke(const KPLPage *page, FPDF_TEXTPAGE text, const 
     // A long stretch can be drawn as a few strokes in a row: look past the others to the letter they lead to.
     unsigned int stroke = FPDFText_GetUnicode(text, index);
     double strokeX = 0, strokeY = 0, nextX = 0, nextY = 0;
-    if ((stroke >= 0x2024 && stroke <= 0x2026)
+    uint32_t meant = kpl_c1_as_windows(stroke);
+    if ((meant >= 0x2024 && meant <= 0x2026)
         || (stroke == '.' && FPDFText_GetUnicode(text, index + 1) == stroke
             && FPDFText_GetCharOrigin(text, index, &strokeX, &strokeY)
             && FPDFText_GetCharOrigin(text, index + 1, &nextX, &nextY) && fabs(strokeX - nextX) <= 0.01
@@ -610,15 +622,6 @@ static double kpl_origin_step_sign(FPDF_TEXTPAGE text, int index, int count, FPD
     return -1.0;
 }
 
-/// The character a C1 control code (U+0080 to U+009F) stands for in a PDF whose font maps its codes the Windows
-/// way, as some writers do: U+0093 is a left double quote, U+0097 an em dash. Codes Windows leaves unused map to 0.
-static uint32_t kpl_c1_as_windows(uint32_t code) {
-    static const uint16_t windows[32] = {
-        0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,
-        0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A,
-        0x0153, 0, 0x017E, 0x0178};
-    return code >= 0x80 && code <= 0x9F ? windows[code - 0x80] : code;
-}
 
 /// Reads every character with its geometry and style. Coordinates are converted to page space.
 static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffine *toPage) {
@@ -2395,12 +2398,50 @@ static int kpl_is_neutral_code(uint32_t code) {
     return !kpl_is_strong_rtl(code) && !kpl_is_strong_ltr(code) && !kpl_is_digit(code);
 }
 
+/// The widest empty stretch of [low, high] that no glyph of chars[wordStart..wordEnd) outside chars[skipStart..skipEnd)
+/// covers: what a reader sees between two runs of a word when a third run's glyph (a hyphen PDFium hands back after
+/// the digits it stands before, "ב-1990") is drawn between them. Words longer than 64 characters are not looked into.
+static float kpl_free_stretch(const KPLChar *chars, size_t wordStart, size_t wordEnd, size_t skipStart,
+                              size_t skipEnd, float low, float high) {
+    if (high <= low || wordEnd - wordStart > 64) {
+        return high - low;
+    }
+    float starts[64];
+    float ends[64];
+    size_t count = 0;
+    for (size_t at = wordStart; at < wordEnd; at++) {
+        if (at >= skipStart && at < skipEnd) {
+            continue;
+        }
+        float x0 = kpl_maxf(kpl_advance_x0(&chars[at]), low);
+        float x1 = kpl_minf(kpl_advance_x1(&chars[at]), high);
+        if (x1 <= x0) {
+            continue;
+        }
+        size_t slot = count++;
+        while (slot > 0 && starts[slot - 1] > x0) {
+            starts[slot] = starts[slot - 1];
+            ends[slot] = ends[slot - 1];
+            slot--;
+        }
+        starts[slot] = x0;
+        ends[slot] = x1;
+    }
+    float widest = 0.0f;
+    float reached = low;
+    for (size_t at = 0; at < count; at++) {
+        widest = kpl_maxf(widest, starts[at] - reached);
+        reached = kpl_maxf(reached, ends[at]);
+    }
+    return kpl_maxf(widest, high - reached);
+}
+
 /// The empty space between each pair of neighbouring characters of one line: `gaps[i]` is the gap between
 /// chars[i - 1] and chars[i] (only meaningful when neither is whitespace). Inside a run of one direction it is the
 /// distance between the two glyphs. Where a word changes direction ("abc" then a Hebrew word then "def", or a
 /// Hebrew letter followed by digits), logically neighbouring characters are not visual neighbours (logical order
 /// jumps to the far end of the other run), so the gap there is measured between the two runs' extents: the
-/// distance a reader sees between them.
+/// distance a reader sees between them, less any glyph of the word drawn between them (kpl_free_stretch).
 static void kpl_line_gaps(const KPLChar *chars, size_t count, float *gaps, unsigned char *classes) {
     for (size_t index = 0; index < count; index++) {
         uint32_t code = chars[index].code;
@@ -2448,6 +2489,7 @@ static void kpl_line_gaps(const KPLChar *chars, size_t count, float *gaps, unsig
         // drawn left to right at its left end): only their run's extent says how far they stand from it.
         float previousMin = 0.0f;
         float previousMax = 0.0f;
+        size_t previousStart = wordStart;
         size_t at = wordStart;
         while (at < wordEnd) {
             size_t runStart = at;
@@ -2465,10 +2507,14 @@ static void kpl_line_gaps(const KPLChar *chars, size_t count, float *gaps, unsig
             if (runStart > wordStart) {
                 float previousCentre = (previousMin + previousMax) * 0.5f;
                 float centre = (runMin + runMax) * 0.5f;
-                gaps[runStart] = centre >= previousCentre ? runMin - previousMax : previousMin - runMax;
+                float low = centre >= previousCentre ? previousMax : runMax;
+                float high = centre >= previousCentre ? runMin : previousMin;
+                gaps[runStart] = high <= low ? high - low
+                                             : kpl_free_stretch(chars, wordStart, wordEnd, previousStart, at, low, high);
             }
             previousMin = runMin;
             previousMax = runMax;
+            previousStart = runStart;
         }
     }
 }
@@ -2585,23 +2631,67 @@ static int kpl_brackets_pair_up(const KPLPage *page, size_t first, size_t last, 
     return ok;
 }
 
+/// Whether lines[index] reads straight on from lines[index - 1] in one column: right to left, the next baseline down
+/// within two and a half of the larger line size, and the two lines overlapping across the page.
+static int kpl_bracket_line_follows(const KPLPage *page, size_t index) {
+    const KPLLine *above = &page->lines[index - 1];
+    const KPLLine *line = &page->lines[index];
+    float size = above->maxSize > line->maxSize ? above->maxSize : line->maxSize;
+    float step = line->baseline - above->baseline;
+    return line->rtl && step > 0.3f * size && step <= 2.5f * size
+        && line->box.x0 < above->box.x1 && above->box.x0 < line->box.x1;
+}
+
+/// Whether lines[index]'s last bracket, read as given (swapped 0) or swapped, opens and stands after the line's first
+/// word: a bracket a line leaves open for the next one to close, not a list mark ("1)") at the line's start.
+static int kpl_bracket_left_open(const KPLPage *page, size_t index, int swapped) {
+    const KPLLine *line = &page->lines[index];
+    int side = 0;
+    int afterSpace = 0;
+    int seenSpace = 0;
+    for (size_t offset = 0; offset < line->charCount; offset++) {
+        uint32_t code = page->chars[line->firstChar + offset].code;
+        int kind = 0;
+        int here = kpl_bracket_side(code, &kind);
+        if (here != 0) {
+            side = swapped ? -here : here;
+            afterSpace = seenSpace;
+        }
+        seenSpace = seenSpace || kpl_is_whitespace(code);
+    }
+    return side == 1 && afterSpace;
+}
+
 /// The run of right-to-left lines from lines[first] whose brackets settle how they read: the line alone when its
-/// brackets pair up only as given or only swapped, or with the next lines (up to three more, all right to left) up to
-/// the first that makes them do so, as when a bracket opens on one line and closes on the next. Returns 1 for read
-/// as given, 2 for swapped, 0 for none (no brackets, or no such run), and sets *last.
+/// brackets pair up only as given or only swapped; or, when they pair up neither way and its last bracket is left
+/// open after its first word (kpl_bracket_left_open), with the lines that follow straight on in one column
+/// (kpl_bracket_line_follows; up to three more) up to the first that makes them pair up one way only, as when a
+/// bracket opens on one line and closes on the next. A line on the way that settles on its own ends the search, so a
+/// lone bracket (":)", "1)") is never paired with another line's. Returns 1 for read as given, 2 for swapped, 0 for
+/// none (no brackets, or no such run), and sets *last.
 static int kpl_bracket_run(const KPLPage *page, size_t first, size_t *last) {
     *last = first;
     size_t found = 0;
     if (!page->lines[first].rtl) {
         return 0;
     }
-    for (size_t end = first; end < page->lineCount && end <= first + 3 && page->lines[end].rtl; end++) {
+    for (size_t end = first; end < page->lineCount && end <= first + 3; end++) {
+        if (end > first) {
+            size_t alone = 0;
+            if (!kpl_bracket_line_follows(page, end)
+                || kpl_brackets_pair_up(page, end, end, 0, &alone) != kpl_brackets_pair_up(page, end, end, 1, &alone)) {
+                return 0;
+            }
+        }
         int given = kpl_brackets_pair_up(page, first, end, 0, &found);
         if (found == 0 && end == first) {
             return 0;
         }
         int drawn = kpl_brackets_pair_up(page, first, end, 1, &found);
         if (given != drawn) {
+            if (end > first && !kpl_bracket_left_open(page, first, drawn)) {
+                return 0;
+            }
             *last = end;
             return given ? 1 : 2;
         }
@@ -2610,13 +2700,14 @@ static int kpl_bracket_run(const KPLPage *page, size_t first, size_t *last) {
 }
 
 /// PDFium returns a right-to-left line's brackets either as meant (most writers map the drawn glyph back) or as the
-/// glyph drawn, which a right-to-left run mirrors (LibreOffice): "(" opening a word reads as ")". A line, or a run of
-/// lines that a bracket pair spans (kpl_bracket_run), shows which when its brackets pair up only as given or only once
-/// each is swapped for its pair. The page goes by those runs' votes; with no vote, or as many that read right as
-/// given, every bracket keeps its code. On a page drawn that way, only a run whose brackets pair up once swapped is
-/// swapped, whole. Where a line mixes runs (a bracket beside a Latin word or a number can be drawn in a left-to-right
-/// run and keep its glyph) or has a lone bracket ("1)", "3 < 5"), its brackets keep their codes: a writer that maps
-/// glyphs back to text once for the whole document leaves no way to tell which a code was.
+/// glyph drawn, which a right-to-left run mirrors (LibreOffice): "(" opening a word reads as ")". A line, or a run
+/// of lines that a bracket pair spans (kpl_bracket_run), shows which when its brackets pair up only as given or
+/// only once each is swapped for its pair. The page goes by those runs' votes; with no vote, or as many that read
+/// right as given, every bracket keeps its code. On a page drawn that way, only a run whose brackets pair up once
+/// swapped is swapped, whole. Where a line mixes runs (a bracket beside a Latin word or a number can be drawn in a
+/// left-to-right run and keep its glyph) or has a bracket that pairs with nothing ("1)", "3 < 5"), its brackets
+/// keep their codes: a writer that maps glyphs back to text once for the whole document leaves no way to tell which
+/// a code was.
 static void kpl_mirror_page_brackets(KPLPage *page) {
     size_t asGiven = 0;
     size_t asDrawn = 0;

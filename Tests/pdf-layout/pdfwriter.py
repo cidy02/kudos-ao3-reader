@@ -121,10 +121,12 @@ UNI_GROUPS = [
     ("\ue003", 1000, "60 0 940 60"),
     # C1 control codes, which some writers map their quotes and dashes to (Windows code page numbers as Unicode).
     ("\x81\x85\x91\x92\x93\x94\x96\x97", 500, "40 0 460 700"),
+    # An ellipsis glyph inked as thinly as a stroke and mapped to the C1 code U+0085 (see LIGATURES).
+    ("\ue004", 1000, "60 0 940 60"),
 ]
 # Stand-ins for ligature glyphs (lam-alef, a Latin "fi", a stroke and an ellipsis), and the text their one code maps
 # to, in reading order.
-LIGATURES = {"\ue000": "\u0644\u0627", "\ue001": "fi", "\ue002": "~~", "\ue003": "..."}
+LIGATURES = {"\ue000": "\u0644\u0627", "\ue001": "fi", "\ue002": "~~", "\ue003": "...", "\ue004": "\x85"}
 UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
 
 

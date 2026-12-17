@@ -510,7 +510,10 @@ LINE_JOINS_CAPITALS = [
     "ABLE PLACE, I C-",
     "CAN'T, NO-",
     "NOT NOW, and sat down on the wall by the DNA-",
-    "based test kit.",
+    "based test kit. IT WAS THE COLDEST WIN-",
+    "ter, and MAMA AND PA-",
+    "PA'S STALL SOLD FRESH CO-",
+    "CONUT MILK.",
 ]
 
 
@@ -865,7 +868,10 @@ KASHIDA_LINES = [("سلا\u0003م من البحر", "سلام من البحر"),
                  ("\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0\u2024\u05d1\u2024\u05d2\u05d5\u05dc\u05df",
                   "\u05d1\u05d9\u05ea\u2010\u05e1\u05e4\u05e8 \u05d0.\u05d1.\u05d2\u05d5\u05dc\u05df"),
                  # One stroke glyph read as "~~" is dropped; one ellipsis glyph read as "..." stays.
-                 ("سلا\ue002م من البحر", "سلام من البحر"), ("سلا\ue003م من البحر", "سلا...م من البحر")]
+                 ("سلا\ue002م من البحر", "سلام من البحر"), ("سلا\ue003م من البحر", "سلا...م من البحر"),
+                 # An ellipsis mapped to the C1 code U+0085 between Hebrew letters stays, as "…".
+                 ("\u05e9\u05dc\u05d5\u05dd\ue004\u05e2\u05d5\u05dc\u05dd",
+                  "\u05e9\u05dc\u05d5\u05dd\u2026\u05e2\u05d5\u05dc\u05dd")]
 
 
 def case_kashida_strokes():

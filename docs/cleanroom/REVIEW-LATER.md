@@ -56,10 +56,10 @@ These are what was left open on purpose:
 21. Licence texts: KleidiAI's NOTICE (Apache-2.0, built into ONNX Runtime via XNNPACK) could not be fetched; the
     copyright lines of the small Rust crates inside NemoTextProcessing need `cargo tree` for text-processing-rs
     v0.3.0.
-22. PDF layout, known limits after round 2: 32-bit float coordinates break lines on pages around 2e9 points wide;
-    PDFium orders "ב-1990" as "ב1990-" and Kudos keeps its order; glyphs put back more than 512 characters behind
-    start a new line; (wide tab stops inside a line: fixed in rounds 3 and 4, see `PDF_ENGINE_PDFIUM.md`, Columns); a short line of single-letter words with no space
-    glyphs can be read as letter-spaced.
+22. PDF layout, known limits after round 2: 32-bit float coordinates break lines on pages around 2e9 points wide; PDFium
+    orders "ב-1990" as "ב1990-" and Kudos keeps its order; glyphs put back more than 512 characters behind start a new
+    line; (wide tab stops inside a line: fixed in rounds 3 and 4, see `PDF_ENGINE_PDFIUM.md`, Columns); a short line of
+    single-letter words with no space glyphs can be read as letter-spaced.
 23. Editor: a paste just under the 8 × 510,000-byte output cap still takes about 3 s.
 24. `android/Scripts/fetch-sherpa-onnx.sh` still names the deleted `build-mupdf.sh` (Android lane).
 25. SWCompression and BitByteData are still linked in project.pbxproj though nothing imports them (see item 14).
@@ -337,9 +337,9 @@ dropped as a kashida (40 generated LibreOffice books: 223 errors, 409 before; 64
 70. PDF layout, right-to-left brackets: a line that mixes runs or has a lone bracket keeps its codes, so in
     LibreOffice's PDFs "(abc)" and "(good morning)" inside Hebrew still read mirrored, "3 < 5" now reads "3 > 5" on a
     page that votes for drawn glyphs (round 14 had it right), brackets around digits or an ellipsis gain spaces
-    ("( 123 )"), and "()" alone reads ")(". A writer that maps glyphs back once for the whole document leaves no way to tell; a
-    fix needs the glyph's direction from the font. Round 16: a parenthesis opened on one line and closed on the next is
-    now paired over the run of lines and reads right; "3 < 5" still reads "3 > 5" on such a page.
+    ("( 123 )"), and "()" alone reads ")(". A writer that maps glyphs back once for the whole document leaves no way to
+    tell; a fix needs the glyph's direction from the font. Round 16: a parenthesis opened on one line and closed on the
+    next is now paired over the run of lines and reads right; "3 < 5" still reads "3 > 5" on such a page.
 71. PDF layout, scripts (reviewers' notes, not looked into): Hebrew drop caps; the list of capitals with a mark above
     used for drop caps has wrong entries; punctuation in the newer right-to-left scripts (Syriac, Thaana, NKo and the
     rest) is not classed.
@@ -369,33 +369,68 @@ invented beside an ellipsis drawn left to right next to a Hebrew word; a dinkus 
 pulls the paragraph's first line out as centred; a blank-line scene break in a document with no space between
 paragraphs is measured against the line step, so it is found in fonts with a tall line gap (FreeSerif); and the drop-cap
 scan and a single mirrored Type 3 glyph were fixed (generated LibreOffice books, 40 seeds: 254 merged paragraphs, 259
-before; 7 scene breaks missed, 17 before; no new error of any kind in three sweeps).
+before; 7 scene breaks missed, 17 before; no new error of any kind in three sweeps). Round 17 found that these changes
+did bring new errors that those sweeps did not cover: brackets paired between lines far apart or with a list marker's
+lone bracket, "ב-1990" read as "ב 1990-", words in a line set in capitals keeping their hyphen ("WIN-" then "ter", "PA-"
+then "PA'S"), and blank lines set smaller or tighter than the text missed as scene breaks. All are fixed in round 17.
 
-77. PDF paragraphs, scene breaks: a quote set single-spaced inside a document set at 1.5 or double spacing has a line
-    step of its own, so the blank-line rule can read the spacing around it wrongly. Not tested.
+77. PDF layout, line pitch: a quote set single-spaced inside a document set at 1.5 or double spacing gives the page a
+    line pitch of its own (the smallest well-populated spacing is taken as the line pitch), so the body's 1.5 spacing
+    reads as a paragraph gap and its paragraphs are cut into single lines (round 17: 20 paragraphs cut on one generated
+    page; the same in rounds 15 and 16).
 78. PDF layout, first-line indent edge (item 75): the edge comes only from an indented line followed, a normal line gap
     below, by a line at the margin. A page made mostly of one-line paragraphs (dialogue) shows none, and the rules that
     depend on the edge (one-line paragraphs, quotes set in by the indent, dialogue) are then off for that page.
-79. PDF paragraphs, dialogue (item 49): a line that ends a speech with a dash inside the quote ("—”"), speech in straight
-    or single quotation marks, and an en dash used as the speech mark are not read as dialogue, so such one-line
-    paragraphs can still join.
+79. PDF paragraphs, dialogue (item 49): a line that ends a speech with a dash inside the quote ("—”"), speech in
+    straight or single quotation marks, and an en dash used as the speech mark are not read as dialogue, so such
+    one-line paragraphs can still join.
 80. PDF layout, fallback glyphs: an emoji drawn as several code points (a flag, a skin tone, a family joined with
     zero-width joiners) is put back into its line by its first code point only; the rest are not placed with it.
 81. PDF layout, right-to-left running heads: the running-head and page-number rules were written for left-to-right
     pages; a round 16 reviewer reported a right-to-left running head handled wrongly. Not reproduced or looked into.
-82. PDF layout, direction: a round 16 reviewer reported a left-to-right line flipped to right-to-left by a single
-    right-to-left letter. The rule counts letters (more right-to-left than left-to-right), so one letter should not
-    flip a line; not reproduced.
+82. PDF layout, direction: a left-to-right line holding a few Hebrew letters can come out with its words in reverse
+    order (reproduced in round 17). The line is still marked left to right; the order is the one PDFium hands back.
 83. PDF layout, columns: a round 16 reviewer reported very narrow columns (a few words a line) and text written row by
     row across columns read wrongly. Not looked into.
 84. PDF layout, Type 3 fonts: a font matrix that mirrors the glyphs at a positive size is handled only for a single
-    glyph (round 16); longer runs of such text are not tested.
+    glyph (round 16); a run of such text breaks into one letter per line (reproduced in round 17).
 85. PDF layout, inset lines: a run of short indented lines that are not dialogue (a list, an address) stays one block,
     its lines joined with line breaks, as before round 14. The last line on a page cannot see the line after it, so
     the rules that look one or two lines ahead keep it with its block.
 86. PDF paragraphs, dialogue: a blank line after a one-line speech, followed by a flush one-line paragraph that is not
     body text, is not read as a scene break; and in some generated FreeSerif books (seeds 21 and 22) two speeches in a
     row still join.
-87. PDF paragraphs, minor: a line opening "— she" after a speech is joined back to it; kpp_block_line_gap uses -1 for
-    a block of one line, but a block whose lines' ink boxes overlap (very tight leading) has a negative gap too, which
-    the search for the smallest gap then passes over.
+87. PDF paragraphs, minor: a line opening "— she" after a speech is joined back to it. (The second half of this item,
+    the -1 that kpp_block_line_gap used for a block of one line, was fixed in round 17: a block with overlapping line
+    boxes now gives its negative gap.)
+
+### Round 17 (2026-12-17)
+Fixed in round 17, each with a test: the round 16 regressions named above (bracket runs now need right-to-left lines set
+one under another in one column, at most 2.5 type sizes apart, starting on a line whose last bracket opens after its
+first word; the gap between two runs of a word is the widest stretch no glyph covers; a stammer in capitals needs a
+two-letter fragment and a next word one or two letters longer; an abbreviation in a compound needs two to five capitals
+not after another word in capitals; in a book with no space between paragraphs, a blank line between two of them is a
+scene break when it adds three quarters of a line's height to the line gap); and an ellipsis written as U+0085 between
+two right-to-left letters is kept, not dropped as a kashida. The blank-line sweeps of the round 17 reviewer (21
+generated books in seven settings) missed 5 scene breaks, 45 in round 16, with no false ones; three sweeps of 40
+generated books each and the earlier merge and split checks show no change from round 16, and the LibreOffice check and
+the sanitizer run over 1161 files pass; a Hebrew book with many brackets reads 18 of 30 bracketed paragraphs right (16
+in round 15, 12 in round 16).
+
+88. PDF paragraphs, stammers in capitals: "TO-" then "TOTAL" and "DE-" then "DEPARTS" lose their hyphen, the price of
+    keeping "PA-" then "PA'S" and "CO-" then "CONUT" right; the two cannot be told apart by spelling.
+89. PDF layout, right-to-left lines: the characters measured as having no direction include combining marks, IPA,
+    Latin Extended Additional (Vietnamese) and the letters of Thai, Devanagari and other scripts not named in the
+    engine notes, so such a word inside a right-to-left line is measured as punctuation would be. Not tested.
+90. PDF layout, brackets: a parenthesis that opens in a right-to-left line's first word and closes on the next line, one
+    split by a page or column break, or one spanning more than four lines is not paired across lines, so it can read
+    mirrored.
+91. PDF layout, Roman numerals: "MIX.", "LIV.", "DC.", "CD." and "XL." are numerals written the standard way, so such a
+    word alone under a one-line paragraph still stays apart as a page number or heading.
+92. PDF layout, centred lines: a centred subtitle that starts at the paragraph indent edge still joins the paragraph
+    below it on some ragged pages (fewer than in round 15).
+93. PDF paragraphs, trade-offs from rounds 14 to 16: a letter set in on the left only, justified in Liberation Serif,
+    can split at a line that starts at the indent edge, and a stanza whose last line is long can split from it.
+94. PDF paragraphs, scene breaks: a blank line set smaller or more tightly than the text is still missed now and then
+    (5 times in the round 17 sweeps, against 45 in round 16).
+
