@@ -205,6 +205,7 @@ fun AppNavHost(
                 authorRepository = container.authorRepository,
                 inboxRepository = container.inboxRepository,
                 shellChrome = shellChrome,
+                readingLogDao = container.database.readingLogDao(),
                 onOpenAccount = onOpenAccount,
                 onOpenWork = { workId ->
                     navigateToWorkDetail(WorkDetailSource.LocalWork(workId))
@@ -243,7 +244,8 @@ fun AppNavHost(
                 },
                 onOpenCollection = { collectionId ->
                     navController.navigate(Routes.collectionDetail(collectionId))
-                }
+                },
+                onOpenReadingInsights = { navController.navigate(Routes.ReadingStatistics) }
             )
         }
         sharedComposable(Routes.Library) {

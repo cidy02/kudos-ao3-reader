@@ -68,6 +68,7 @@ fun HomeScreen(
     authorRepository: io.github.cidy02.kudos.network.ao3.author.AO3AuthorRepository? = null,
     inboxRepository: io.github.cidy02.kudos.network.ao3.inbox.AO3InboxRepository? = null,
     shellChrome: HomeShellChrome? = null,
+    readingLogDao: io.github.cidy02.kudos.data.local.dao.ReadingLogDao? = null,
     onOpenAccount: () -> Unit = {},
     onOpenWork: (String) -> Unit,
     onOpenReader: (String) -> Unit,
@@ -79,7 +80,8 @@ fun HomeScreen(
     onOpenComments: (Long) -> Unit = {},
     onOpenQueue: (String) -> Unit = {},
     onOpenQueues: () -> Unit = {},
-    onOpenCollection: (String) -> Unit = {}
+    onOpenCollection: (String) -> Unit = {},
+    onOpenReadingInsights: () -> Unit = {}
 ) {
     val appContext = LocalContext.current.applicationContext
     val updateSearchSeenStore = remember(appContext) {
@@ -97,10 +99,15 @@ fun HomeScreen(
             authRepository = authRepository,
             accountListRepository = accountListRepository,
             privacyGate = privacyGate,
-            updateSearchSeenStore = updateSearchSeenStore
+            updateSearchSeenStore = updateSearchSeenStore,
+            readingLogDao = readingLogDao
         )
     )
     val state by viewModel.state.collectAsState()
+    val readingStats by viewModel.readingStats.collectAsState()
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        viewModel.onResumed()
+    }
     val authState by authRepository.state.collectAsState()
     val signedInUsername = (authState as? io.github.cidy02.kudos.auth.AO3AuthState.SignedIn)?.username
     val pageCacheChanges by io.github.cidy02.kudos.network.ao3.AO3PageCache.shared.changes.collectAsState()
@@ -282,6 +289,9 @@ fun HomeScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
+                item(key = "stats") {
+                    HomeStatsLine(stats = readingStats, onOpen = onOpenReadingInsights)
+                }
                 item {
                     ContinueReadingBlock(
                         shelf = readingShelf,
