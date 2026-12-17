@@ -133,4 +133,14 @@ Under `android/app/src/test/java/io/github/cidy02/kudos/`:
 
 ## CI
 
-Final run: pending (filled in after the last push).
+Final Android run: 49993163978 on `8cff427a` (the code commit; this doc-only commit does not
+start the Android workflow).
+
+- "Build and unit tests" (`./gradlew build`, all unit tests including the ones above, lint):
+  success on the first attempt.
+- "Kokoro v1.0 variant": failed on all three attempts, only on known flaky tests or infra, never
+  on a WORK-4 test:
+  - attempt 1: `CoverArtBackupTest`, `CommentsViewModelDraftTest`, `LibraryHistoryScreenTest`;
+  - attempt 2: `LibraryHistoryScreenTest`;
+  - attempt 3: Robolectric `nativeruntime-dist-compat` download refused by Maven Central (429).
+  Reruns stopped after three list-only failures, as the brief says.
