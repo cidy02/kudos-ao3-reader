@@ -114,7 +114,10 @@ class BackupReplacePresenceTest {
 
             val after = device.manifest()
             assertEquals(before["readingQueues"], after["readingQueues"])
-            assertEquals(replacement, after["readingQueueMemberships"])
+            // DATA-4 (X-4): the archive's row is the same (queue, work), so it lands on the local
+            // membership and keeps the local id, as iOS does.
+            val expected = JsonArray(listOf(JsonObject(membership + ("note" to JsonPrimitive("Archived queue note")))))
+            assertEquals(expected, after["readingQueueMemberships"])
             assertTrue(device.tombstoneTypes().isEmpty())
         }
     }

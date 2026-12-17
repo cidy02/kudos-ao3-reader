@@ -519,7 +519,9 @@ class SyncManifestPassthroughTest {
                     listOf(
                         JsonObject(
                             base.getValue("collections").jsonArray.single().jsonObject + mapOf(
-                                "lastMembershipChangedAt" to JsonPrimitive(12345)
+                                // DATA-4: `lastMembershipChangedAt` is a typed date now (a bad one fails
+                                // the archive, as on iOS), so a later build's key stands in for it.
+                                "futureCollectionStamp" to JsonPrimitive(12345)
                             )
                         )
                     )
@@ -574,8 +576,8 @@ class SyncManifestPassthroughTest {
             written.getValue("works").jsonArray.single().jsonObject["futureMalformedWork"]
         )
         assertEquals(
-            malformed.getValue("collections").jsonArray.single().jsonObject["lastMembershipChangedAt"],
-            written.getValue("collections").jsonArray.single().jsonObject["lastMembershipChangedAt"]
+            malformed.getValue("collections").jsonArray.single().jsonObject["futureCollectionStamp"],
+            written.getValue("collections").jsonArray.single().jsonObject["futureCollectionStamp"]
         )
         assertEquals(
             malformed.getValue("readingSessions").jsonArray.single().jsonObject["futureSessionSeconds"],

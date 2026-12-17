@@ -406,7 +406,11 @@ class QueueAndSessionBackupTest {
         assertEquals(1, written.getValue("searchSources").jsonArray.size)
 
         val restored = merge(BackupLibrarySnapshot(savedSearches = listOf(search)), archive(snapshot)).snapshot
-        assertEquals(sources.map { it.id }.toSet(), restored.queueSources.map { it.id }.toSet())
+        // A saved-search link travels without an id (iOS `KudosBackupQueueSearchLink`), so it gets a new one.
+        val restoredLink = restored.queueSources.single { it.searchID != null }
+        assertEquals(at(4), restoredLink.lastCheckedAt)
+        assertEquals(0, restoredLink.newResultCount) // the search was opened after the check
+        assertEquals(sources.drop(1).map { it.id }.toSet(), restored.queueSources.filter { it.searchID == null }.map { it.id }.toSet())
         val tag = restored.queueSources.single { it.sourceKindRaw == "tag" }
         assertEquals(sources[3], tag)
         assertEquals("""{"futureKey":{"a":[true,null],"b":1}}""", restored.queueSources.single { it.id == future.id }.unknownPayloadJSON)
