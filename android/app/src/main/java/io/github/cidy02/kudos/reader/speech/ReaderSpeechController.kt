@@ -304,7 +304,7 @@ class ReaderSpeechController(
         if (resumePlaying) speakCurrent()
     }
 
-    private suspend fun nextParagraph(): String? {
+    private suspend fun nextParagraph(): ReaderSpeechUnit? {
         val pullJob = currentSpeakJob
         pullingParagraph = true
         return try {
