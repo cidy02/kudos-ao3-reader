@@ -206,7 +206,8 @@ def check_line_joins(doc):
                        "WRECKS THE OLD LIGHTHOUSE, though Angus Mac-Donald shouted I AM NOT GOING BACK TO THAT "
                        "UNBELIEVABLE PLACE, I C-CAN'T, NO-NOT NOW, and sat down on the wall by the DNA-based "
                        "test kit. IT WAS THE COLDEST WINter, and they were all so AN-ANGRY THE STALL SOLD FRESH "
-                       "COCONUT MILK. He said NO-NO! and the FBI DNA-based report named a UNESCO-listed site."],
+                       "COCONUT MILK. He said NO-NO! and the FBI DNA-based report named a UNESCO-listed site. "
+                       "IT WAS A COLD WINter, said THE KEEPER'S WINdow."],
           f"line joins: words in capitals broken across lines joined wrongly {capitals}")
 
 

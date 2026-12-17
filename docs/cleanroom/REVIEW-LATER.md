@@ -479,3 +479,30 @@ merge and split checks, the right-to-left and bracket comparisons and the LibreO
      lines are measured against the whole page's width, not the column's.
 107. PDF paragraphs, scene breaks: the 87 false scene breaks left in the round 18 reviewer's books are at 200% line
      spacing (Caladea, Liberation Serif) and come from the line pitch problem of item 77; round 16 had them too.
+
+### Round 19 (2026-12-17)
+Fixed in round 19, each with a test: the round 18 regressions the two reviewers found. In a book with no space between
+paragraphs, a scene of one paragraph keeps both its breaks (only three or more boundaries in a row with the same gap
+count as a spaced passage, and such a run goes on across a page turn); a paragraph whose last lines are set smaller is
+measured against the space above its last line, so the band below it still counts as a blank line; and a word in
+capitals broken after two words in capitals loses its hyphen when one of them has a single letter or an apostrophe ("IT
+WAS A COLD WIN-", "THE KEEPER'S WIN-"). A right-to-left bracket run no longer reaches across the space between two
+paragraphs, at single or wide spacing (its lines must be set at one step), and a first line that opens with a bracket
+can start a run again (only the last bracket it leaves open must come after its first word). Against round 17, the
+round 19 reviewers' books show no new missed or false scene breaks, 32 fewer false ones and 7 fewer missed ones, and
+their right-to-left
+paragraphs read right in 786 of 1344 (752 in round 18, 265 in round 17), with none that round 17 read right read wrong.
+The round 17 sweeps, the merge and split checks, the right-to-left and bracket comparisons and the LibreOffice check
+show no change from round 18 apart from these, and the sanitizer runs pass.
+
+108. PDF layout, right-to-left lines: a bracket run can still pair a line with the first line of the next paragraph when
+     no extra space sets the two paragraphs apart and the step stays the same (a run whose first line settles nothing
+     and the paragraph after it opens with a closer), so both lines read mirrored. Not fixed.
+109. PDF layout, right-to-left lines: a parenthesis that runs over more than four lines is never paired, and a line with
+     more than 16 brackets of one kind left open is not counted, so such lines read as given on a page that votes for
+     drawn glyphs. Not fixed.
+110. PDF paragraphs, hyphens: "MARA'S WIN-" then "dow" keeps its hyphen ("WIN-dow"), because only one of the two words
+     before is in capitals. Not fixed.
+111. PDF paragraphs, scene breaks: in a book with no space between paragraphs, a paragraph whose last line alone is set
+     smaller (a one-line tail in smaller type) can lose the scene break below it, because the boundary is measured
+     against the page's line gap; round 17 missed these too. Not fixed.

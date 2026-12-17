@@ -897,28 +897,39 @@ static int kpp_starts_compound_tail(const KPLChar *chars, size_t count) {
     return 0;
 }
 
-/// Whether the word ending before before[start] and the one before it are both two capitals or more with no
-/// lowercase letter: a run of words set in capitals ("THE COLDEST WIN-", "MAMA AND PA-"), whose last word breaks as
-/// any other word does, not a shout or an abbreviation among ordinary words ("VERY CA-", "FBI DNA-").
+/// Whether the word ending before before[start] and the one before it are both in capitals, with no lowercase letter
+/// and three capitals or more between them: a run of words set in capitals ("THE COLDEST WIN-", "IT WAS A COLD WIN-",
+/// "THE KEEPER'S WIN-", "MAMA AND PA-"), whose last word breaks as any other word does, not a shout or an abbreviation
+/// among ordinary words ("VERY CA-", "FBI DNA-"). An apostrophe between letters belongs to the word.
 static int kpp_after_capital_words(const KPLChar *before, size_t start) {
     size_t at = start;
+    size_t total = 0;
     for (int words = 0; words < 2; words++) {
         while (at > 0 && !kpp_is_letter_code(before[at - 1].code)) {
             at--;
         }
         size_t capitals = 0;
-        while (at > 0 && kpp_is_letter_code(before[at - 1].code)) {
-            if (kpp_is_lowercase_code(before[at - 1].code)) {
+        while (at > 0) {
+            uint32_t code = before[at - 1].code;
+            if ((code == '\'' || code == 0x2019) && at > 1 && kpp_is_letter_code(before[at - 2].code) && capitals > 0) {
+                at--;
+                continue;
+            }
+            if (!kpp_is_letter_code(code)) {
+                break;
+            }
+            if (kpp_is_lowercase_code(code)) {
                 return 0;
             }
-            capitals += kpp_is_uppercase_code(before[at - 1].code) ? 1u : 0u;
+            capitals += kpp_is_uppercase_code(code) ? 1u : 0u;
             at--;
         }
-        if (capitals < 2) {
+        if (capitals == 0) {
             return 0;
         }
+        total += capitals;
     }
-    return 1;
+    return total >= 3;
 }
 
 /// How two wrapped lines of one paragraph join: KPPJoinSpace (a space), KPPJoinTight (nothing between: a dash that
@@ -1256,7 +1267,52 @@ typedef struct {
     int isEdgeBlankBlock;
     int betweenProse;   // both blocks are body prose (see kpp_block_is_body_prose)
     float lineGap;      // the empty space between the lines of a paragraph there (negative where they overlap)
+    float pageLineGap;  // the page's usual such space (kpp_page_line_gap), NAN when no block has two lines
+    float tailGap;      // the space above the upper block's last line, NAN when it has one line
 } KPPGapCandidate;
+
+/// How many boundaries in a row have about the same gap as candidates[index] (within 15% and a point), counting it:
+/// the candidates are sorted by page and position, so its neighbours in the array are the boundaries next to it when
+/// they are candidates too. A run goes on from a page's last boundary to the next page's first (the paragraph between
+/// them crosses the page turn), as a spaced passage often runs across a page turn. `entryCounts` holds each page's
+/// entry count before any scene break was added (NULL: a run stays on one page).
+static size_t kpp_spaced_run_length(const KPPGapCandidate *candidates, size_t count, size_t index,
+                                    const size_t *entryCounts, size_t pageCount) {
+    const KPPGapCandidate *c = &candidates[index];
+    size_t length = 1;
+    for (int step = -1; step <= 1; step += 2) {
+        size_t at = index;
+        size_t page = c->pageIndex;
+        size_t position = c->insertIndex;
+        while ((step < 0 ? at > 0 : at + 1 < count)) {
+            at = step < 0 ? at - 1 : at + 1;
+            const KPPGapCandidate *n = &candidates[at];
+            if (n->isEdgeBlankBlock || fabsf(n->gap - c->gap) > 0.15f * c->gap + 1.0f) {
+                break;
+            }
+            int follows;
+            if (n->pageIndex == page) {
+                size_t apart = n->insertIndex > position ? n->insertIndex - position : position - n->insertIndex;
+                follows = apart == 1;
+            } else if (entryCounts == NULL || n->pageIndex >= pageCount || page >= pageCount) {
+                follows = 0;
+            } else if (n->pageIndex == page + 1) {
+                follows = position + 1 == entryCounts[page] && n->insertIndex == 1;
+            } else if (n->pageIndex + 1 == page) {
+                follows = position == 1 && n->insertIndex + 1 == entryCounts[n->pageIndex];
+            } else {
+                follows = 0;
+            }
+            if (!follows) {
+                break;
+            }
+            page = n->pageIndex;
+            position = n->insertIndex;
+            length++;
+        }
+    }
+    return length;
+}
 
 typedef struct {
     size_t pageIndex;
@@ -1417,21 +1473,26 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
                                                       blockIndex)) {
                     ok = kpp_floats_push(&builder->allGaps, gap);
                     float upperLineHeight = 0.0f;
+                    float tailGap = NAN;
+                    const KPLLine *lastLine = NULL;
                     for (size_t back = previous->lineCount; back > 0; back--) {
                         const KPLLine *line = &page->lines[previous->firstLine + back - 1];
-                        if (!kpp_line_whitespace_only(page, line)) {
+                        if (kpp_line_whitespace_only(page, line)) {
+                            continue;
+                        }
+                        if (lastLine == NULL) {
+                            lastLine = line;
                             upperLineHeight = line->box.y1 - line->box.y0;
+                        } else {
+                            tailGap = lastLine->box.y0 - line->box.y1;
                             break;
                         }
                     }
                     int betweenProse
                         = kpp_block_is_body_prose(page, previous, pageMeasure, columnLeft, columnRight, indent)
                           && kpp_block_is_body_prose(page, block, pageMeasure, columnLeft, columnRight, indent);
-                    // Measured against the page's usual line gap where that is wider: a block of one or two lines
-                    // whose own gap a large word or a tighter quote narrows does not make its boundary a band.
-                    float bandLineGap = isnan(pageLineGap) ? lineGap : fmaxf(lineGap, pageLineGap);
                     KPPGapCandidate candidate = { pageIndex, entries->count, gap, upperLineHeight, 0, betweenProse,
-                                                  bandLineGap };
+                                                  lineGap, pageLineGap, tailGap };
                     ok = ok && kpp_add_candidate(builder, candidate);
                 }
             }
@@ -1573,13 +1634,13 @@ static int kpp_process_page(KPPBuilder *builder, const KPLPage *page, KPPPage *e
             if (wy0 > lastBody->box.y1 && lastBodyEndEntryIndex != KPPNone) {
                 float gap = wy0 - lastBody->box.y1;
                 if (gap > 2.0f && !kpp_has_drawn_in_vertical_band(page, lastBody->box.y1, wy1)) {
-                    KPPGapCandidate candidate = { pageIndex, lastBodyEndEntryIndex, gap, 0.0f, 1, 0, 0.0f };
+                    KPPGapCandidate candidate = { pageIndex, lastBodyEndEntryIndex, gap, 0.0f, 1, 0, 0.0f, NAN, NAN };
                     ok = kpp_add_candidate(builder, candidate);
                 }
             } else if (wy1 < firstBody->box.y0 && firstBodyEntryIndex != KPPNone) {
                 float gap = firstBody->box.y0 - wy1;
                 if (gap > 2.0f && !kpp_has_drawn_in_vertical_band(page, wy0, firstBody->box.y0)) {
-                    KPPGapCandidate candidate = { pageIndex, firstBodyEntryIndex, gap, 0.0f, 1, 0, 0.0f };
+                    KPPGapCandidate candidate = { pageIndex, firstBodyEntryIndex, gap, 0.0f, 1, 0, 0.0f, NAN, NAN };
                     ok = kpp_add_candidate(builder, candidate);
                 }
             }
@@ -1736,6 +1797,10 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
         if (candidateCount > 1) {
             qsort(candidates, candidateCount, sizeof(KPPGapCandidate), kpp_compare_candidates_descending);
         }
+        size_t *entryCounts = document->pageCount > 0 ? malloc(document->pageCount * sizeof(size_t)) : NULL;
+        for (size_t pageIndex = 0; entryCounts != NULL && pageIndex < document->pageCount; pageIndex++) {
+            entryCounts[pageIndex] = document->pages[pageIndex].count;
+        }
         for (size_t index = 0; index < candidateCount; index++) {
             KPPGapCandidate c = candidates[index];
             if (c.pageIndex >= document->pageCount) {
@@ -1752,27 +1817,26 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
                 // more (a blank line set smaller or at tighter spacing than the text, and a face whose lines' boxes
                 // overlap, as FreeSerif's tall ones do, still give that). Next to verse, a block quote or a lone line
                 // it is that block's own space.
-                // A band of under a full line step (line height and gap) counts only alone: where the paragraph next
-                // to it is set off by the same space, it is a passage set with space between its paragraphs (a
-                // letter, an author's note) inside the book.
+                // A band of under a full line step (line height and gap) does not count inside a run of three or
+                // more boundaries in a row with the same space: that is a passage set with space between its
+                // paragraphs (a letter, an author's note) inside the book. Two in a row are the breaks around a
+                // scene of one paragraph.
                 if (indentOnly && c.betweenProse) {
-                    float band = c.gap - c.lineGap;
-                    int spacedRun = 0;
-                    for (size_t side = 0; side < 2; side++) {
-                        size_t other = side == 0 ? index - 1 : index + 1;
-                        if ((side == 0 && index == 0) || other >= candidateCount) {
-                            continue;
-                        }
-                        const KPPGapCandidate *n = &candidates[other];
-                        size_t apart = n->insertIndex > c.insertIndex ? n->insertIndex - c.insertIndex
-                                                                     : c.insertIndex - n->insertIndex;
-                        if (n->pageIndex == c.pageIndex && apart == 1 && !n->isEdgeBlankBlock
-                            && fabsf(n->gap - c.gap) <= 0.15f * c.gap + 1.0f) {
-                            spacedRun = 1;
-                        }
+                    // Measured against the page's usual line gap where that is wider and the block above ends at
+                    // body size: a block of one or two lines whose own gap a large word or a tighter quote narrows
+                    // does not make its boundary a band. A block whose last line is set smaller is measured against
+                    // the space above that line where that is narrower, as smaller type is set closer.
+                    float lineGap = c.lineGap;
+                    if (c.upperLineHeight >= 0.9f * referenceHeight) {
+                        lineGap = isnan(c.pageLineGap) ? lineGap : fmaxf(lineGap, c.pageLineGap);
+                    } else if (!isnan(c.tailGap)) {
+                        lineGap = fminf(lineGap, c.tailGap);
                     }
+                    float band = c.gap - lineGap;
                     isBreak = band >= 0.75f * referenceHeight
-                              && (!spacedRun || band >= 0.9f * (referenceHeight + fmaxf(c.lineGap, 0.0f)));
+                              && (kpp_spaced_run_length(candidates, candidateCount, index, entryCounts,
+                                                       document->pageCount) < 3
+                                  || band >= 0.9f * (referenceHeight + fmaxf(lineGap, 0.0f)));
                 } else {
                     isBreak = c.gap >= paragraphGap * 2.2f && c.gap >= referenceHeight * 2.0f;
                 }
@@ -1805,6 +1869,7 @@ KPPDocument *kpp_builder_finish(KPPBuilder *builder) {
                 break;
             }
         }
+        free(entryCounts);
     }
     kpp_builder_free(builder);
     return document;

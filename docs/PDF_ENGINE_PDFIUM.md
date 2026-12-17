@@ -166,15 +166,17 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   lines' votes. Brackets are paired over a run of up to four right-to-left lines set one under another in the same
   column (each overlapping the one above and at most 3.5 type sizes below it, so 250% line spacing still counts), so a
   parenthesis opened on one line and closed on the next votes, and is swapped, as one pair. The run ends on the first
-  line that settles it; a line between may close one bracket and open another (")… (…"). A run only counts when its
-  first line does not settle on its own, closes no bracket it did not open, and leaves brackets open, each after its
-  first word (counted per kind, so "(… [x] …" leaves its parenthesis open and "[… «…] …»" still pairs), so a list
-  marker's lone bracket ("1)" or "(א") is not paired with a bracket on a later line. On a page that votes for drawn
-  glyphs, a line whose brackets pair up only once swapped is swapped whole, so "(הים)" reads as written; with no vote,
-  or a tie, every bracket keeps its code. A line that mixes runs (a bracket beside a Latin word or a number can be drawn
-  in a left-to-right run) or has a bracket left unpaired in its run ("1)", "3 < 5") keeps its codes, so such a line can
-  still read mirrored (see REVIEW-LATER). Points and vowel marks with boxes of their own are not handled (see
-  REVIEW-LATER).
+  line that settles it; a line between may close brackets and open others (")… (…"). A run only counts when its first
+  line does not settle on its own, closes no bracket it did not open (counted per kind, so "(… [x] …" leaves its
+  parenthesis open and "[… «…] …»" still pairs), and leaves brackets open, the last of them after its first word, so a
+  list marker's lone bracket ("1)" or "(א") is not paired with a bracket on a later line; and only when its lines are
+  set at one step (the widest step in the run at most a tenth and half a point wider than the narrowest, counting the
+  steps to the lines just above and below it that would join it), so a run does not reach across the space between two
+  paragraphs. On a page that votes for drawn glyphs, a line whose brackets pair up only once swapped is swapped whole,
+  so "(הים)" reads as written; with no vote, or a tie, every bracket keeps its code. A line that mixes runs (a bracket
+  beside a Latin word or a number can be drawn in a left-to-right run) or has a bracket left unpaired in its run ("1)",
+  "3 < 5") keeps its codes, so such a line can still read mirrored (see REVIEW-LATER). Points and vowel marks with boxes
+  of their own are not handled (see REVIEW-LATER).
 - **Chinese and Japanese** (Han, kana, Bopomofo, CJK punctuation, fullwidth and halfwidth forms) never get a space
   between two such characters, inside a line or where wrapped lines join. Hangul is deliberately not in that set:
   Korean spaces its words, and its gaps are measured like any other script's.
@@ -203,12 +205,13 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   set in capitals and broken, which loses the hyphen ("UNBELIEV-" then "ABLE"; "LIGHT-" then "HOUSE" and "ANGLO-" then
   "SAXON" lose it too, see REVIEW-LATER); a word of two to six capitals followed by a lowercase word ("DNA-" then
   "based", "FBI DNA-" then "based", "UNESCO-" then "listed") keeps its hyphen and joins with nothing, since it is an
-  abbreviation in a compound, unless the two words before it are also in capitals (a line set in capitals, "THE COLDEST
-  WIN-" then "ter", loses it), and "teen" and "teenth" never count as a compound's own word ("nine-" then
-  "teenth-century" reads "nineteenth-century"); a line ending in an em or en dash after a letter, or a line starting
-  with an em dash that runs straight into the next word after a line ending in a letter, joins with nothing; Chinese and
-  Japanese join with nothing. A short line whose next line's first word would have fitted on it keeps its line break
-  (verse, letters).
+  abbreviation in a compound, unless the two words before it are also in capitals, with three capitals or more between
+  them (a line set in capitals, "THE COLDEST WIN-", "IT WAS A COLD WIN-" or "THE KEEPER'S WIN-" then "ter", loses it; a
+  one-letter word counts, and an apostrophe between letters is part of its word), and "teen" and "teenth" never count as
+  a compound's own word ("nine-" then "teenth-century" reads "nineteenth-century"); a line ending in an em or en dash
+  after a letter, or a line starting with an em dash that runs straight into the next word after a line ending in a
+  letter, joins with nothing; Chinese and Japanese join with nothing. A short line whose next line's first word would
+  have fitted on it keeps its line break (verse, letters).
 - **Scene breaks.** A drawn rule across the text, a centred line of spaces at a page edge, or an empty band clearly
   taller than the document's usual paragraph gap (at least 2.2 times its median and two line heights) becomes a scene
   break. In a document whose paragraphs mostly follow one another with no space between (three or more such boundaries,
@@ -216,31 +219,34 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   gap is at most the usual line gap inside the block above (the median of its lines' gaps, so one large word does not
   set it; or below, when the block above has one line; between two one-line blocks, the median line gap of the page's
   blocks of two lines or more) plus a point, and at least two points, so loose spacing such as 1.15 is no obstacle. In
-  such a document a band wider than the line gap above it (the block's own, or the page's usual one when that is wider)
-  by at least three quarters of a line's height, one blank line even when that line is set smaller or more tightly than
-  the text, is a break only between two blocks of body text (lines at the text column's left edge, one of them at least
-  0.85 of the page's measure wide, or a short paragraph that starts where the page's paragraphs start their first line,
-  between half an em and six ems in, and goes on, if at all, at the left edge or there: a line of dialogue or a run of
-  them, but not two or more lines all at that indent that end within the indent of the right edge and each but the last
-  past three quarters of that inset measure, a quote set in by the indent on both sides, unless they are lines of
-  dialogue as below); beside verse, an inset poem or quote, a short heading or a page number it takes two line heights,
-  as elsewhere. Where a boundary next to it on the same page has about the same gap (within 15% and a point), as in a
-  run of paragraphs set apart by space after each in a book that otherwise has none, the band must also be at least nine
-  tenths of a line's height plus the line gap, a whole blank line. A page number within 15% of the page's height from
-  its foot, with no text below it and a line's height of space above it, is page chrome like one in the bottom band, and
-  gets no scene break above it. A band next to a heading (a one-line block set larger than the body, a centred line, or
-  a single bold line of at most 80 characters), above it or below it, is the heading's own space and does not (a centred
-  line of spaces at a page edge still does); so a centred text dinkus ("~", "* * *") with space around it is the break
-  itself and gets no second marker. A one-line block counts as centred when both margins are over a tenth of the page
-  and differ by at most 8% of the page width if the line is shorter than 0.6 of the measure; a longer line is measured
-  inside the text column (the left and right edges of the page's lines at least 0.85 of the measure wide), where its two
-  margins may differ by at most 2% of the page width, so a book with a wide gutter is no obstacle; unless it starts
-  within a point of where one of the page's indented paragraphs starts its first line (a one-line paragraph after a
-  first-line indent stands roughly mid-page too, and must not read as centred). While lines are built, a line that looks
-  centred but starts at the page's paragraph indent edge and goes on at the text's left, right after a centred line that
-  does not start there (a dinkus, "* * *", then a ragged paragraph's first line), counts as uncentred, so it stays with
-  its paragraph. Only one-line blocks are flagged centred, so a heading of two centred lines still gets a scene break
-  above it after a wide band (see REVIEW-LATER).
+  such a document a band wider than the line gap above it (the block's own; the page's usual one when that is wider and
+  the block's last line is set at body size; or, when its last line is set smaller, the space above that line when that
+  is narrower) by at least three quarters of a line's height, one blank line even when that line is set smaller or more
+  tightly than the text, is a break only between two blocks of body text (lines at the text column's left edge, one of
+  them at least 0.85 of the page's measure wide, or a short paragraph that starts where the page's paragraphs start
+  their first line, between half an em and six ems in, and goes on, if at all, at the left edge or there: a line of
+  dialogue or a run of them, but not two or more lines all at that indent that end within the indent of the right edge
+  and each but the last past three quarters of that inset measure, a quote set in by the indent on both sides, unless
+  they are lines of dialogue as below); beside verse, an inset poem or quote, a short heading or a page number it takes
+  two line heights, as elsewhere. Where it is one of three or more boundaries in a row with about the same gap (within
+  15% and a point; a run goes on across a page turn when the paragraph between crosses it), as in a run of paragraphs
+  set apart by space after each in a book that otherwise has none, the band must also be at least nine tenths of a
+  line's height plus the line gap, a whole blank line. Two in a row are the breaks around a scene of one paragraph and
+  need no more. A page number within 15% of the page's height from its foot, with no text below it and a line's height
+  of space above it, is page chrome like one in the bottom band, and gets no scene break above it. A band next to a
+  heading (a one-line block set larger than the body, a centred line, or a single bold line of at most 80 characters),
+  above it or below it, is the heading's own space and does not (a centred line of spaces at a page edge still does); so
+  a centred text dinkus ("~", "* * *") with space around it is the break itself and gets no second marker. A one-line
+  block counts as centred when both margins are over a tenth of the page and differ by at most 8% of the page width if
+  the line is shorter than 0.6 of the measure; a longer line is measured inside the text column (the left and right
+  edges of the page's lines at least 0.85 of the measure wide), where its two margins may differ by at most 2% of the
+  page width, so a book with a wide gutter is no obstacle; unless it starts within a point of where one of the page's
+  indented paragraphs starts its first line (a one-line paragraph after a first-line indent stands roughly mid-page too,
+  and must not read as centred). While lines are built, a line that looks centred but starts at the page's paragraph
+  indent edge and goes on at the text's left, right after a centred line that does not start there (a dinkus, "* * *",
+  then a ragged paragraph's first line), counts as uncentred, so it stays with its paragraph. Only one-line blocks are
+  flagged centred, so a heading of two centred lines still gets a scene break above it after a wide band (see
+  REVIEW-LATER).
 - **One-line paragraphs between indented ones.** A first-line indent is measured from the block's lines below its first,
   so a block that so far holds one indented line cannot show the next paragraph's indent. When the next line starts at
   that same indent, the line after it starts at least 0.9 em to its left (and no more than 0.35 of the page) no farther

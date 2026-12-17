@@ -971,6 +971,25 @@ static void check_bracket_run(float step, int chain) {
     kpl_page_free(page);
 }
 
+static void test_right_to_left_bracket_run_uneven(void) {
+    // The same opener and closer, but the closer sits after a step twice as wide as the one before it, as across the
+    // space between two paragraphs. The run doesn't reach across that space, so the first line isn't paired with it.
+    KPLPage *page = new_page();
+    const uint32_t opens[] = { 0x05D0, 0x05D1, ' ', ')', 0x05D2, ' ', 0x05D4 };
+    const uint32_t middle[] = { 0x05D5, 0x05D6, ' ', 0x05D7, 0x05D8 };
+    const uint32_t closes[] = { 0x05D9, 0x05DB, '(', ' ', 0x05DC, 0x05DE };
+    add_rtl_line(page, opens, sizeof(opens) / sizeof(opens[0]), 100.0f);
+    add_rtl_line(page, middle, sizeof(middle) / sizeof(middle[0]), 114.0f);
+    add_rtl_line(page, closes, sizeof(closes) / sizeof(closes[0]), 142.0f);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "uneven bracket run: layout failed");
+    CHECK(page->lineCount == 3, "uneven bracket run: expected three lines");
+    if (page->lineCount == 3) {
+        CHECK(bracket_index(page, 0, ')') != SIZE_MAX && bracket_index(page, 2, '(') != SIZE_MAX,
+              "uneven bracket run: lines across a wider step were paired");
+    }
+    kpl_page_free(page);
+}
+
 static void test_right_to_left_bracket_runs(void) {
     check_bracket_run(14.0f, 0);
     check_bracket_run(14.0f, 1);
@@ -1029,6 +1048,7 @@ int main(void) {
     test_right_to_left_lone_bracket_not_paired_across_lines();
     test_right_to_left_brackets_far_apart_not_paired();
     test_right_to_left_bracket_runs();
+    test_right_to_left_bracket_run_uneven();
     test_right_to_left_prefix_hyphen_number();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

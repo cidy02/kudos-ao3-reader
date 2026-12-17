@@ -516,7 +516,9 @@ LINE_JOINS_CAPITALS = [
     "NUT MILK. He said NO-",
     "NO! and the FBI DNA-",
     "based report named a UNESCO-",
-    "listed site.",
+    "listed site. IT WAS A COLD WIN-",
+    "ter, said THE KEEPER'S WIN-",
+    "dow.",
 ]
 
 

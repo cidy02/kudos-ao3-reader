@@ -587,6 +587,50 @@ def check_no_false_breaks(tool, build_dir):
     return failures
 
 
+def check_short_scenes(tool, build_dir):
+    """Paragraphs marked by a first-line indent alone, with blank paragraphs as scene breaks: once with scenes of a
+    single paragraph (two breaks one paragraph apart) whose blank paragraphs are set at 100% while the text is set
+    looser, and once at 200% with the last 30 words (two or three lines) of each paragraph before a break set in smaller
+    type. Each blank paragraph, and nothing else, is a scene break. (A tail of a single smaller line is not covered: it
+    is an open item in REVIEW-LATER.md.) Returns the failure count."""
+    failures = 0
+    for name, font, spacing, small in (("single_scene_115", "Liberation Serif", "115%", None),
+                                       ("single_scene_150", "Carlito", "150%", None),
+                                       ("small_tail_200", "DejaVu Sans", "200%", "8pt")):
+        story = narration(23, 14)
+        breaks_after = []
+        body = ""
+        for index, text in enumerate(story):
+            if small and index in (3, 4, 9, 10):
+                words = text.split(" ")
+                cut = max(1, len(words) - 30)
+                tail = " ".join(words[cut:])
+                text = " ".join(words[:cut]) + ' <text:span text:style-name="T">' + tail + "</text:span>"
+            body += f'<text:p text:style-name="P">{text}</text:p>'
+            if index in (3, 4, 9, 10):
+                body += '<text:p text:style-name="E"/>'
+                breaks_after.append(story[index + 1])
+        extra = ('<style:style style:name="E" style:family="paragraph" style:parent-style-name="P">'
+                 '<style:paragraph-properties fo:line-height="100%"/></style:style>'
+                 '<style:style style:name="T" style:family="text">'
+                 f'<style:text-properties fo:font-size="{small or "12pt"}"/></style:style>')
+        document = DIALOGUE_DOCUMENT.format(font=font, align="justify", indent="0.4in", body=body)
+        document = document.replace('fo:margin-bottom="0in"', f'fo:margin-bottom="0in" fo:line-height="{spacing}"')
+        document = document.replace("</office:automatic-styles>", extra + BOOK_PAGE + "</office:automatic-styles>")
+        document = document.replace("<office:body>", BOOK_MASTER + "<office:body>")
+        pages = convert(build_dir, name, document, tool)
+        blocks = [block for page in pages for block in page]
+        # A blank paragraph that falls at the foot or head of a page leaves no gap to see.
+        tops = [page[0] for page in pages if page]
+        breaks_after = [text for text in breaks_after if not any(top.startswith(text[:40]) for top in tops)]
+        found = [blocks[i + 1] for i, block in enumerate(blocks[:-1]) if block == "* * *"]
+        if len(found) != len(breaks_after) or any(not after.startswith(text[:40]) for after, text in
+                                                  zip(found, breaks_after)):
+            failures += 1
+            print(f"FAIL libreoffice {name}: {len(found)} scene breaks, expected {len(breaks_after)}")
+    return failures
+
+
 def check_left_inset_blocks(tool, build_dir):
     """Paragraphs with a half-inch first-line indent around a stanza and a letter set in half an inch on the left only
     (lines broken by hand, one of them long enough to run to the margin and wrap), justified and ragged, at single
@@ -736,6 +780,7 @@ def main():
     failures += check_double_spaced_dialogue(tool, build_dir)
     failures += check_small_blank_lines(tool, build_dir)
     failures += check_no_false_breaks(tool, build_dir)
+    failures += check_short_scenes(tool, build_dir)
     failures += check_left_inset_blocks(tool, build_dir)
     failures += check_dialogue_runs(tool, build_dir)
     failures += check_letter_drop_caps(tool, build_dir)

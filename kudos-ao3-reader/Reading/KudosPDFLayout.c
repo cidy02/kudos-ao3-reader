@@ -2644,14 +2644,15 @@ static int kpl_bracket_line_follows(const KPLPage *page, size_t index) {
 }
 
 /// Whether lines[index], read as given (swapped 0) or swapped, leaves brackets open for the lines after it to close,
-/// and only such: no bracket closes there that the line did not open, and every one left open stands after the line's
-/// first word ("(… [x] …" leaves its parenthesis open; a list mark at the line's start, "1)" or "(א", is no such
-/// bracket).
+/// and only such: no bracket closes there that the line did not open (counted per kind, as kpl_brackets_pair_up
+/// counts them, so "([)]" crosses but pairs), and the last bracket it leaves open stands after the line's first word
+/// ("(… [x] …" leaves its parenthesis open, and so does "(… «x" with both; a list mark alone at the line's start,
+/// "1)" or "(א", is no such bracket).
 static int kpl_bracket_left_open(const KPLPage *page, size_t index, int swapped) {
     const KPLLine *line = &page->lines[index];
-    int openAfterSpace[6][16];  // per kind, as kpl_brackets_pair_up counts them: "([)]" crosses but pairs
+    size_t openAt[6][16];  // the offsets of the brackets of each kind still open
     size_t open[6] = {0, 0, 0, 0, 0, 0};
-    int seenSpace = 0;
+    size_t firstSpace = SIZE_MAX;
     for (size_t offset = 0; offset < line->charCount; offset++) {
         uint32_t code = page->chars[line->firstChar + offset].code;
         int kind = 0;
@@ -2661,25 +2662,47 @@ static int kpl_bracket_left_open(const KPLPage *page, size_t index, int swapped)
             if (open[kind] == 16) {
                 return 0;
             }
-            openAfterSpace[kind][open[kind]++] = seenSpace;
+            openAt[kind][open[kind]++] = offset;
         } else if (side == -1) {
             if (open[kind] == 0) {
                 return 0;
             }
             open[kind]--;
         }
-        seenSpace = seenSpace || kpl_is_whitespace(code);
-    }
-    size_t left = 0;
-    for (int kind = 0; kind < 6; kind++) {
-        for (size_t at = 0; at < open[kind]; at++) {
-            if (!openAfterSpace[kind][at]) {
-                return 0;
-            }
+        if (firstSpace == SIZE_MAX && kpl_is_whitespace(code)) {
+            firstSpace = offset;
         }
-        left += open[kind];
     }
-    return left > 0;
+    size_t last = 0;
+    int any = 0;
+    for (int kind = 0; kind < 6; kind++) {
+        if (open[kind] > 0) {
+            size_t at = openAt[kind][open[kind] - 1];
+            last = !any || at > last ? at : last;
+            any = 1;
+        }
+    }
+    return any && firstSpace != SIZE_MAX && last > firstSpace;
+}
+
+/// Whether the lines lines[first..last] are set at one line step, with no wider step, such as the space between two
+/// paragraphs, inside them: no step between them is wider than the narrowest step among them and the steps to the
+/// lines just above and below (where those follow on, kpl_bracket_line_follows) by more than a tenth and half a point.
+static int kpl_bracket_run_even(const KPLPage *page, size_t first, size_t last) {
+    float narrowest = INFINITY;
+    float widest = 0.0f;
+    for (size_t index = first + 1; index <= last; index++) {
+        float step = page->lines[index].baseline - page->lines[index - 1].baseline;
+        narrowest = fminf(narrowest, step);
+        widest = fmaxf(widest, step);
+    }
+    if (first > 0 && kpl_bracket_line_follows(page, first)) {
+        narrowest = fminf(narrowest, page->lines[first].baseline - page->lines[first - 1].baseline);
+    }
+    if (last + 1 < page->lineCount && kpl_bracket_line_follows(page, last + 1)) {
+        narrowest = fminf(narrowest, page->lines[last + 1].baseline - page->lines[last].baseline);
+    }
+    return widest <= narrowest * 1.1f + 0.5f;
 }
 
 /// The run of right-to-left lines from lines[first] whose brackets settle how they read: the line alone when its
@@ -2688,7 +2711,9 @@ static int kpl_bracket_left_open(const KPLPage *page, size_t index, int swapped)
 /// way only, as when a bracket opens on one line and closes on the next (a line between may close one and open
 /// another). Such a run counts only when, read that way, the first line leaves brackets open for the lines after it
 /// (kpl_bracket_left_open), so a list mark's lone bracket ("1)" at a line's start) is never paired with another
-/// line's. Returns 1 for read as given, 2 for swapped, 0 for none (no brackets, or no such run), and sets *last.
+/// line's, and when its lines are set at one step (kpl_bracket_run_even), so it does not reach across the space
+/// between two paragraphs. Returns 1 for read as given, 2 for swapped, 0 for none (no brackets, or no such run), and
+/// sets *last.
 static int kpl_bracket_run(const KPLPage *page, size_t first, size_t *last) {
     *last = first;
     size_t found = 0;
@@ -2705,7 +2730,8 @@ static int kpl_bracket_run(const KPLPage *page, size_t first, size_t *last) {
         }
         int drawn = kpl_brackets_pair_up(page, first, end, 1, &found);
         if (given != drawn) {
-            if (end > first && !kpl_bracket_left_open(page, first, drawn)) {
+            if (end > first
+                && (!kpl_bracket_left_open(page, first, drawn) || !kpl_bracket_run_even(page, first, end))) {
                 return 0;
             }
             *last = end;
