@@ -256,7 +256,10 @@ class ReaderSpeechController(
         if (_status.value == SpeechStatus.MODEL_NOT_DOWNLOADED ||
             _status.value == SpeechStatus.RESOLVING ||
             _status.value == SpeechStatus.UNAVAILABLE) return
-        stop()
+        // A session already running ends (its mark goes); a fresh start has nothing to end.
+        val wasActive = isSessionActive
+        halt()
+        if (wasActive) endSession() else forgetSession()
         currentQueue.clear()
         source = paragraphs
         currentIndex = 0
@@ -417,10 +420,14 @@ class ReaderSpeechController(
 
     /** Read Aloud ended: nothing is being heard, so the spoken-range mark goes. */
     private fun endSession() {
+        forgetSession()
+        onSessionEnded?.invoke()
+    }
+
+    private fun forgetSession() {
         resumeLocator = null
         chapterSkipPending = false
         positionSaves.reset()
-        onSessionEnded?.invoke()
     }
 
     fun stop() {
