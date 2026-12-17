@@ -163,4 +163,15 @@ lint. On a real phone:
 
 ## CI
 
-Final run: see the run id in the package report (Android workflow on the code commit).
+Final code commit `25e98170`: Android workflow run 49997110035 passed on attempt 3 (both
+jobs, Build and unit tests and the Kokoro v1.0 variant); the CI workflow run 49997110906
+passed first time.
+
+- Attempt 1: Build and unit tests failed only on `LibraryHistoryScreenTest` (known flaky).
+- Attempt 2: failed only on `CommentsViewModelDraftTest` and `ActionParityFormsTest`
+  (known flaky).
+- Attempt 3: success.
+
+Earlier runs on this branch caught two of this package's own bugs, both fixed: a compile
+error (`nextParagraph` still typed as a string) and a fresh start reporting a session end
+that never began. This docs-only commit does not change the code CI checked.
