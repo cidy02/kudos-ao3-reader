@@ -11,6 +11,8 @@ Branch `claude/android-parity-wave2`, cut from `claude/android-parity-wave1` (2d
 4. READ-3 (55803bcc): multi-chapter EPUB for HTML, plain-text and ZIP imports; converter version 3.
 5. LIB-1 (2ede6373): Home weekly stats line.
 6. LIB-2 (eb5e8153): empty Library state and toolbar gating.
+7. DATA-4 (598c0366, cut from 82f70f9a, so a clean merge): queue sources, membership state and
+   origin, session snapshot and chapter timing, smart-queue rules; Room 18 → 19; X-4 fix.
 
 DATA-3, READ-3, LIB-1 and LIB-2 were cut from 5984b3f4 (SHELL-3 plus DATA-8's first push), so each
 was built and tested on SHELL-3 and the streaming export.
@@ -50,3 +52,12 @@ Combined run 49960055446 on c28273d5: compile, lint (0 errors) and release packa
 4,871 unit tests ran. The default job failed only on `CoverArtBackupTest` (a 5 s DataStore
 timeout) and the Kokoro job only on `LibraryHistoryScreenTest` and `LargeTextScreensTest`, all
 three on the known flaky list. Failed jobs were rerun.
+
+DATA-4's own run 49971831527 on f6a39f36 passed both jobs (4,896 tests) on attempt 6; the earlier
+attempts failed only on known flaky tests, mostly `LibraryHistoryScreenTest`, which also fails on
+wave 2 itself.
+
+DATA-4 self-review: read the 18 → 19 migration (CI's migration test checks it against the
+committed 19.json) and the `SavedSearchDao` change from replace-insert to `@Upsert`, which matters
+because a replace would delete the search and, through the new cascade, its queue links. Seven
+decisions and two possible iOS issues are in DATA-4.md.

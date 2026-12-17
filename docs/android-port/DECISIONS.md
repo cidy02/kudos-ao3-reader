@@ -11,6 +11,7 @@ Newest first. Each entry: decision · why · evidence · how to reverse · backu
 - **Converter version 2 → 3 for HTML, text and ZIP; the stale check is per format**, so PDFs stamped 2 stay current. Older imports show Rebuild; nothing rebuilds on its own.
 - **DATA-8 uses iOS MiniZip's limits** (250,000 entries, 1 GB per entry, 64 GB in all, compression ratio 1,100) and streams export to a cache file before copying it to the chosen place, truncating the target and deleting it if the copy fails.
 - **Library's ••• follows iOS** (LIB-2): the always-on Reading Queues and Recently Deleted items are gone; both stay reachable as on iOS. Whether Android keeps them is an open owner question.
+- **DATA-4 joins wave 2** (Room 19). Memberships now match by queue and work first and keep the local id (X-4); duplicates already on a device are not folded together; when the archive wins, the local `queuedAt` stays, as on iOS. Android stores and re-exports session snapshots, chapter timing, smart-queue rules and queue sources but does not yet record or evaluate them; those belong to later packages. Reasons and reversals are in DATA-4.md.
 
 ## 2026-12-16: Android parity task, wave 1 combined (Claude, under the owner's grant of 2026-12-13)
 
