@@ -98,6 +98,9 @@ so it has no authors case to port. REGRESSION_TEST_MATRIX row: "Library filters"
    with the reveal, until the filters are next edited. Nothing covered is ever shown or
    matched either way. To reverse: on a reveal-state or Hide Mature change, write
    `keepingUncoveredWorkFacets` back into `LibraryViewModel.filters` and each page's state.
+   Android's Library section pages share the dashboard's filters (iOS gives each section page
+   its own), so there the selection is pruned against the whole Library rather than the
+   section; it is still only ever kept by an uncovered work.
 4. **The byline split uses iOS's path rule** (`LibraryAuthorNames.ao3WorkIdFromPath`): the path
    component after the first `works`, as a whole number, on any host. Android's
    `WorkTags.ao3WorkIdFromUrl` also accepts leading digits ("12abc") and was not used. To
@@ -143,4 +146,19 @@ so it has no authors case to port. REGRESSION_TEST_MATRIX row: "Library filters"
 
 ## CI
 
-Final run: see the report (run id and result are filled in below after the last push).
+Final Android commit 052b9f07, run 49995931689. Later commits touch only this note, which
+does not start the Android workflow.
+
+- Attempt 1: both jobs failed only on known flaky tests (OwnWorksScreenTest,
+  CommentsViewModelDraftTest, LibraryHistoryScreenTest, SettingsSet1ParityTest). Every LIB-3
+  test passed.
+- Attempt 2: "Build and unit tests" passed in full (4904 tests). The Kokoro variant failed only
+  LibraryHistoryScreenTest.historyAndFavoritesFilterHelpAndScopeControlSelection (4904 tests,
+  1 failed, 10 skipped).
+- Attempt 3 (Kokoro only): failed before tests ran, on a Robolectric jar download from Maven
+  Central (HTTP 429).
+
+Result: the main job is green; the Kokoro variant is red only on the known flaky list and an
+infrastructure download error. Reruns stopped after three such attempts, as the brief says.
+The earlier run 49992674844 (commit b17f5741) found two real failures in LIB-3's own tests,
+fixed in 052b9f07.
