@@ -107,6 +107,7 @@ fun LibraryFilterPanel(
         matchingItems?.filter { it.privacyVisibility == LibraryPrivacyVisibility.Visible }
             ?.map { it.item.work } ?: works
     }
+    val authorOptions = remember(facetWorks) { LibraryAuthorNames.distinct(facetWorks) }
     val languages = remember(facetWorks) {
         facetWorks.map { it.language }.filter { it.isNotEmpty() }.distinct().sorted()
     }
@@ -164,7 +165,7 @@ fun LibraryFilterPanel(
                         activeMembers.forEach { member ->
                             val state = when (member.facet) {
                                 "excluded tag", "excluded category", "excluded warning" -> FilterSelectionState.EXCLUDED
-                                "your tag", "fandom", "character", "relationship", "tag", "category", "warning" ->
+                                "your tag", "author", "fandom", "character", "relationship", "tag", "category", "warning" ->
                                     FilterSelectionState.INCLUDED
                                 else -> FilterSelectionState.CLEAR
                             }
@@ -179,6 +180,12 @@ fun LibraryFilterPanel(
                     LibraryChoiceRow("Rating", AO3Rating.entries, draft.rating, { it.title }) {
                         setDraft(draft.copy(rating = it))
                     }
+                }
+                // iOS LibraryFilterPanel: Authors is its own group, right under Sort and Rating.
+                LibraryFilterGroup("Authors") {
+                    LibraryMultiSelectRow(
+                        "Authors", authorOptions.map { it to it }, draft.authors
+                    ) { setDraft(draft.copy(authors = it)) }
                 }
                 val darkSymbols = tokens.theme.isDarkFamily
                 LibraryFilterGrid("Categories", if (isAccessibilityFontScale()) 1 else 2, AO3Category.entries) { category ->

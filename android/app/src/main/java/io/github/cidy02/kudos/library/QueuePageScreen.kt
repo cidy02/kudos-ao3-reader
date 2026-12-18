@@ -121,8 +121,6 @@ fun QueuePageScreen(
     val index by remember(workRepository) { workRepository?.observeLibraryIndex()
         ?: flowOf(io.github.cidy02.kudos.works.WorkLibraryIndex()) }
         .collectAsState(initial = io.github.cidy02.kudos.works.WorkLibraryIndex())
-    val filtersActive = filters.hasActiveFilters || filterText.isNotBlank() || sort != LibrarySort.Natural
-    val filterBadge = filters.activeCount + (if (filterText.isNotBlank()) 1 else 0)
     var onlyTag by remember(queueId) { mutableStateOf<String?>(null) }
     var displayMode by rememberStoredChoice("library.readingQueueBrowser.displayMode.$queueId", QueueDisplayMode.Compact)
     var expandAll by rememberSaveable { mutableStateOf(false) }
@@ -194,12 +192,19 @@ fun QueuePageScreen(
     val current = queue
     val palette = if (current == null) tokens.scopePalette else queuePalette(tokens.theme, current)
     val preservedIds = works.filter { it.hasEpub && (bytes[it.id] ?: 0L) > 0 }.map { it.id }.toSet()
-    val narrowed = quick != QueueQuickFilter.All || filtersActive || onlyTag != null
     val hidesMature = works.any { isHiddenMature(it, shownSettings, reveal) }
     val filterItems = remember(works, index, shownSettings.privacy, reveal) {
         LibraryQuery.scopedItems(works, index, shownSettings.privacy, reveal)
     }
-    val filtered = LibraryQuery.applyScoped(filterItems, filterText, filters, sort).filter { work ->
+    // iOS ReadingQueueBrowser: with Hide Mature on, a selection only covered works supply is
+    // dropped, so a relock takes it off the list, the badge and the panel.
+    val safeFilters = remember(filters, filterItems, shownSettings.privacy.hideMatureContent) {
+        filters.keepingUncoveredWorkFacets(filterItems, shownSettings.privacy.hideMatureContent)
+    }
+    val filtersActive = safeFilters.hasActiveFilters || filterText.isNotBlank() || sort != LibrarySort.Natural
+    val filterBadge = safeFilters.activeCount + (if (filterText.isNotBlank()) 1 else 0)
+    val narrowed = quick != QueueQuickFilter.All || filtersActive || onlyTag != null
+    val filtered = LibraryQuery.applyScoped(filterItems, filterText, safeFilters, sort).filter { work ->
         quick.matches(work, work.id in preservedIds) &&
             (onlyTag == null || onlyTag in userTags[work.id].orEmpty())
     }
@@ -542,7 +547,7 @@ fun QueuePageScreen(
     if (showFilters) {
         LibraryFilterPanel(
             palette = palette,
-            filters = filters, sort = sort, userTags = index.userTags, collections = index.collections,
+            filters = safeFilters, sort = sort, userTags = index.userTags, collections = index.collections,
             searchQuery = filterText, onSearchQueryChange = { filterText = it },
             matchingItems = filterItems,
             onFiltersChange = { filters = it }, onSortChange = { sort = it },

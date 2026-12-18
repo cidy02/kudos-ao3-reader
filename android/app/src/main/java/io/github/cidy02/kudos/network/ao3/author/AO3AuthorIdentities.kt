@@ -3,6 +3,7 @@ package io.github.cidy02.kudos.network.ao3.author
 import io.github.cidy02.kudos.network.ao3.AO3Constants
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -53,6 +54,35 @@ object AO3AuthorIdentities {
         val pseud = identity.text("pseud")
         return if (pseud == null || pseud == username) username else "$pseud ($username)"
     }
+
+    /**
+     * Every identity's `displayName`, in order, as iOS `verifiedAuthorIdentities.map(\.displayName)`.
+     * iOS decodes the array whole (`AO3AuthorIdentityCodec.decode`): one entry without a text
+     * `displayName` or a known `kind`, or with an optional field of the wrong type, gives no
+     * identities at all.
+     */
+    fun displayNames(json: String): List<String> {
+        if (json.isBlank()) return emptyList()
+        val identities = runCatching { Json.parseToJsonElement(json) as? JsonArray }.getOrNull() ?: return emptyList()
+        val names = ArrayList<String>(identities.size)
+        for (element in identities) {
+            val identity = element as? JsonObject ?: return emptyList()
+            fun text(key: String): String? = (identity[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            fun absent(key: String): Boolean = identity[key].let { it == null || it is JsonNull }
+            if (OPTIONAL_TEXT_KEYS.any { !absent(it) && text(it) == null }) return emptyList()
+            if (!absent("userID") &&
+                (identity["userID"] as? JsonPrimitive)?.takeIf { !it.isString }?.contentOrNull?.toIntOrNull() == null
+            ) return emptyList()
+            if (text("kind") !in IDENTITY_KINDS) return emptyList()
+            names += text("displayName") ?: return emptyList()
+        }
+        return names
+    }
+
+    private val OPTIONAL_TEXT_KEYS = listOf("username", "pseud", "userURL", "pseudURL", "avatarURL")
+
+    /** iOS `AO3AuthorIdentity.Kind`'s raw values. */
+    private val IDENTITY_KINDS = setOf("registered", "orphaned", "anonymous", "deleted")
 
     /** First decoded identity's `displayName`, matching iOS `verifiedAuthorIdentities.first?.displayName`. */
     fun firstDisplayName(json: String): String? {
