@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +63,7 @@ import io.github.cidy02.kudos.ui.subject.SubjectSkeletonBlock
 import io.github.cidy02.kudos.ui.subject.SubjectToggle
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.ui.subject.subjectSkeletonAlpha
+import io.github.cidy02.kudos.ui.theme.monospacedDigit
 import io.github.cidy02.kudos.works.WorkRepository
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -300,7 +302,7 @@ fun SettingsPrivacySettingsPage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     WorkSymbolTileView(
-                        WorkSymbolTile.rating("Explicit", dark = tokens.isDarkFamily),
+                        WorkSymbolTile.rating("Explicit", dark = tokens.theme.isDarkFamily),
                         22.dp,
                         Modifier.clearAndSetSemantics { }
                     )
@@ -408,22 +410,6 @@ fun SettingsPrivacySettingsPage(
     )
 }
 
-@Composable
-private fun SettingsToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 46.dp)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, Modifier.weight(1f), color = LocalKudosTokens.current.primaryInk, fontSize = 14.5.sp,
-            lineHeight = 20.sp)
-        SubjectToggle(checked = checked, onCheckedChange = onCheckedChange, contentDescription = label)
-    }
-}
-
 /**
  * iOS `SettingsPrivacyPage.dataRow`: the title and its measured figure, and an inline destructive
  * button. The button is the only control, so a stray tap on the text cannot start a clear. At
@@ -442,7 +428,7 @@ private fun SettingsDataRow(
         Column(modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = tokens.primaryInk, fontSize = 14.5.sp, lineHeight = 20.sp)
             Text(detail, color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp,
-                fontFeatureSettings = "tnum")
+                style = LocalTextStyle.current.monospacedDigit())
         }
     }
     val action: @Composable () -> Unit = {
