@@ -242,7 +242,9 @@ class SettingsAccountPagesTest {
         showPrivacy { opened++ }
         val freeableIds = works.observeFreeableCopies().first().map { it.id }
         await("1 work · " + LocalStorageFootprint.formatted(scanner.copyBytes(freeableIds)!!))
-        assertOrder("Mature and Explicit works", "Hide mature content", "Blur", "Hide Completely",
+        // Blur and Hide Completely are the two halves of one segmented control, side by side.
+        assertEquals(top(hasText("Blur")), top(hasText("Hide Completely")))
+        assertOrder("Mature and Explicit works", "Hide mature content", "Blur",
             "Require biometric to reveal",
             "Applies to your Library, Home and history. Revealed works hide again when Kudos locks.",
             "Data on this device", "Browse cache", "Reading history", "Reading positions",
