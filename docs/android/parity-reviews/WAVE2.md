@@ -13,6 +13,15 @@ Branch `claude/android-parity-wave2`, cut from `claude/android-parity-wave1` (2d
 6. LIB-2 (eb5e8153): empty Library state and toolbar gating.
 7. DATA-4 (598c0366, cut from 82f70f9a, so a clean merge): queue sources, membership state and
    origin, session snapshot and chapter timing, smart-queue rules; Room 18 → 19; X-4 fix.
+8. LIB-3 (0c5c7050): Library filter Authors facet and privacy pruning of every work facet.
+9. READ-4 (a705b348): Read Aloud follow-along (page follows the voice, spoken-range mark,
+   position saved from the voice).
+10. WORK-4 (e14e824c): AO3 chapter links open the reader at that chapter; landing screen for
+    id-only opens (signed-out, not found, retry).
+
+LIB-3, READ-4 and WORK-4 were cut from a7f82a66. The only main file two of them share is
+`reader/ReaderScreen.kt` (READ-4 speech follow and skip; WORK-4 the initial locator); the hunks are
+separate.
 
 DATA-3, READ-3, LIB-1 and LIB-2 were cut from 5984b3f4 (SHELL-3 plus DATA-8's first push), so each
 was built and tested on SHELL-3 and the streaming export.
@@ -61,3 +70,14 @@ DATA-4 self-review: read the 18 → 19 migration (CI's migration test checks it 
 committed 19.json) and the `SavedSearchDao` change from replace-insert to `@Upsert`, which matters
 because a replace would delete the search and, through the new cascade, its queue links. Seven
 decisions and two possible iOS issues are in DATA-4.md.
+
+LIB-3, READ-4, WORK-4 runs: LIB-3 49995931689 (default job passed; Kokoro job only flaky tests and
+a Maven Central 429), READ-4 49997110035 (both jobs passed on attempt 3), WORK-4 49993163978
+(default job passed; Kokoro job only flaky tests and a Maven Central 429).
+
+Self-review of the merge: read WORK-4's `ReaderScreen` hunk against READ-4's; a chapter link's
+opening locator and the voice's page moves do not touch the same state. Each package's own
+decisions are in its note. Possible iOS bugs they report: WORK-4 (a sign-in change during the
+chapter-index read ends silently), LIB-3 (`hasUndeterminedRating` accepts an AO3 id from any host;
+anonymous identities are offered as authors), DATA-4 (null year or series id clears another
+device's value; `sourcesModifiedAt` set only by Replace).
