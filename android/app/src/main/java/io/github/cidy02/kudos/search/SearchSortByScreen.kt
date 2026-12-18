@@ -109,7 +109,7 @@ internal fun SearchSortByPage(
                 SubjectRowSeparator()
                 SortToggleRow(
                     "Set Aside Unusual Stats",
-                    "More kudos than hits, or thousands of kudos and almost no bookmarks",
+                    UNUSUAL_STATS_SUBTITLE,
                     ranking.setsAsideUnusual,
                     enabled = ranking.isActive
                 ) { onFiltersChange(filters.copy(loadedWorksRanking = ranking.copy(setsAsideUnusual = it))) }
@@ -291,6 +291,13 @@ private fun iconFor(column: AO3SearchSort): ImageVector = when (column) {
     AO3SearchSort.COMMENTS -> Icons.Outlined.ChatBubbleOutline
     AO3SearchSort.BOOKMARKS -> Icons.Outlined.BookmarkBorder
 }
+
+/**
+ * iOS `ReaderResponseCopy.unusualStatsSubtitle`: names the T-520 margin that
+ * [io.github.cidy02.kudos.network.ao3.search.LoadedWorksRanker.kudosExceedHits] applies.
+ */
+internal const val UNUSUAL_STATS_SUBTITLE =
+    "At least 20 more kudos than hits, with at least 20 hits, or thousands of kudos and almost no bookmarks"
 
 private fun iconFor(rank: LoadedWorksRank): ImageVector = when (rank) {
     LoadedWorksRank.AO3_ORDER -> Icons.AutoMirrored.Outlined.FormatListBulleted

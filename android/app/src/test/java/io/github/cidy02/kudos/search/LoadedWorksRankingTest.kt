@@ -100,8 +100,11 @@ class LoadedWorksRankingTest {
             assertEquals("Not enough figures to rank", ranked.last().signal)
             assertTrue(ranked.mapNotNull { it.score }.all { it.isFinite() })
         }
+        // Four kudos and no hits used to be set aside as "more kudos than hits". The
+        // margin (hits >= 20 and kudos >= hits + 20) leaves it in the list, and hits of 0
+        // still cannot be divided, so it stays unranked.
         val odd = listOf(work(1, kudos = 4, hits = 0), work(2, kudos = 10, hits = 100))
-        assertTrue(LoadedWorksRanker.rank(odd, settings(LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED), now = now).last().isSetAside)
+        assertFalse(LoadedWorksRanker.rank(odd, settings(LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED), now = now).last().isSetAside)
         val kept = LoadedWorksRanker.rank(odd, settings(LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED, setAside = false), now = now)
         assertEquals(listOf(2L, 1L), ids(kept))
         assertNull(kept.last().score)
@@ -129,8 +132,11 @@ class LoadedWorksRankingTest {
     fun wordsAndMissingFiguresNeverDivideByZero() {
         val figures = LoadedWorksRanker.Figures(work(1, kudos = 100, hits = 1_000, words = 2_000), now)
         assertTrue(isClose(LoadedWorksRanker.rawFigure(LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS, figures), 50.0))
+        // Zero words is under the 1,000-word floor, so the figure is the kudos count.
         val noWords = LoadedWorksRanker.Figures(work(2, kudos = 100, hits = 1_000, words = 0), now)
-        assertNull(LoadedWorksRanker.rawFigure(LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS, noWords))
+        assertTrue(isClose(LoadedWorksRanker.rawFigure(LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS, noWords), 100.0))
+        val unknownWords = LoadedWorksRanker.Figures(work(5, kudos = 100, hits = 1_000, words = null), now)
+        assertNull(LoadedWorksRanker.rawFigure(LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS, unknownWords))
         val sparse = LoadedWorksRanker.Figures(work(3, kudos = null, hits = null, words = null), now)
         assertNull(sparse.kudos)
         assertNull(sparse.hits)
@@ -309,8 +315,10 @@ class LoadedWorksRankingTest {
         assertEquals(listOf(1L, 2L, 3L, 4L), ids(plain))
         val cautious = LoadedWorksRanker.rank(works, settings(LoadedWorksRank.SAVES_PER_KUDOS, cautious = true), now = now)
         assertEquals(listOf(2L, 1L, 3L, 4L), ids(cautious))
+        // Median 0.3. Saves per kudos weighs the 50 kudos, not the 60 hits:
+        // 50 of 550 parts of its own figure.
         val first = cautious.first { it.work.id == 1L }
-        assertTrue(isClose(first.score, (60 * 0.6 + 500 * 0.3) / 560))
+        assertTrue(isClose(first.score, (50 * 0.6 + 500 * 0.3) / 550))
         assertTrue(first.signal?.endsWith("saves per 100 kudos") == true)
         assertTrue(first.signal?.startsWith("60") == true)
     }
@@ -489,5 +497,155 @@ class LoadedWorksRankingTest {
         val hidden = rankSearchWorks(works, settings.copy(showsSignal = false), now = now)
         assertEquals(listOf(2L, 1L), hidden.map { it.work.remote.id })
         assertTrue(hidden.all { it.signal == null })
+    }
+
+    // T-520 review fixes. Ported from iOS QualitySignalsTests ("T-520 review fixes"):
+    // the ranking parts only; the tone chip is FIND-2.
+
+    /** iOS QualitySignalsTests.unusualStatsNeedAMarginOf20, part (a). */
+    @Test
+    fun unusualStatsNeedAMarginOf20() {
+        val atMargin = LoadedWorksRanker.Figures(work(1, kudos = 40, hits = 20, bookmarks = 20), now)
+        val oneKudoUnder = LoadedWorksRanker.Figures(work(2, kudos = 39, hits = 20, bookmarks = 20), now)
+        val hitsUnder = LoadedWorksRanker.Figures(work(3, kudos = 100, hits = 19, bookmarks = 50), now)
+        assertTrue(LoadedWorksRanker.isUnusual(atMargin))
+        assertFalse(LoadedWorksRanker.isUnusual(oneKudoUnder))
+        assertFalse(LoadedWorksRanker.isUnusual(hitsUnder))
+        // Inside the margin, but set aside for thousands of kudos and almost no bookmarks.
+        val insideTheMargin = LoadedWorksRanker.Figures(work(4, kudos = 1_000, hits = 990, bookmarks = 1), now)
+        assertFalse(LoadedWorksRanker.kudosExceedHits(1_000, 990))
+        assertTrue(LoadedWorksRanker.isUnusual(insideTheMargin))
+        assertEquals(
+            "At least 20 more kudos than hits, with at least 20 hits, or thousands of kudos and almost no bookmarks",
+            UNUSUAL_STATS_SUBTITLE
+        )
+    }
+
+    /** iOS QualitySignalsTests.kudosPerThousandWordsFloorsTheDenominatorAt1000, part (b). */
+    @Test
+    fun kudosPerThousandWordsFloorsTheDenominatorAt1000() {
+        val justUnder = LoadedWorksRanker.Figures(work(1, kudos = 10, hits = 200, words = 999), now)
+        val atFloor = LoadedWorksRanker.Figures(work(2, kudos = 10, hits = 200, words = 1_000), now)
+        val longer = LoadedWorksRanker.Figures(work(3, kudos = 10, hits = 200, words = 2_000), now)
+        assertTrue(isClose(LoadedWorksRanker.rawFigure(LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS, justUnder), 10.0))
+        assertTrue(isClose(LoadedWorksRanker.rawFigure(LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS, atFloor), 10.0))
+        assertTrue(isClose(LoadedWorksRanker.rawFigure(LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS, longer), 5.0))
+        assertTrue(LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS.subtitle.contains("favours short works"))
+        assertEquals(
+            "Kudos \u00F7 max(words, 1,000) \u00D7 1,000; favours short works",
+            LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS.subtitle
+        )
+    }
+
+    /** iOS QualitySignalsTests.momentumRanksGrowthAgainstEarlierKudosFlooredAt20, part (c). */
+    @Test
+    fun momentumRanksGrowthAgainstEarlierKudosFlooredAt20() {
+        val works = listOf(
+            work(1, kudos = 30, hits = 400),
+            work(2, kudos = 40, hits = 400),
+            work(3, kudos = 140, hits = 400)
+        )
+        val previous = mapOf(1L to 10, 2L to 20, 3L to 100)
+        val ranked = LoadedWorksRanker.rank(works, settings(LoadedWorksRank.MOMENTUM), previous, now)
+        assertEquals(listOf(1L, 2L, 3L), ids(ranked))
+        assertTrue(isClose(ranked[0].score, 1.0))
+        assertTrue(isClose(ranked[1].score, 1.0))
+        assertTrue(isClose(ranked[2].score, 0.4))
+        assertEquals("+20 kudos since you last saw it", ranked[0].signal)
+        assertEquals("+40 kudos since you last saw it", ranked[2].signal)
+
+        // Work 8 was seen before, but its current kudos are unknown, so momentum cannot
+        // rank it. Counting every previousKudos key would say 2 of 40.
+        val page = (1L..40L).map { work(it, kudos = 10, hits = 200) }.toMutableList()
+        page[7] = work(8, kudos = null, hits = null, words = null)
+        val earlier = mapOf(7L to 10, 8L to 4)
+        assertEquals(
+            "1 of 40 seen before",
+            LoadedWorksRanker.seenBeforeLine(page, settings(LoadedWorksRank.MOMENTUM), earlier, now)
+        )
+        assertNull(LoadedWorksRanker.seenBeforeLine(page, settings(LoadedWorksRank.SAVES_PER_KUDOS), earlier, now))
+        val results = rankSearchResults(page.map { CanonicalWork(null, it) }, settings(LoadedWorksRank.MOMENTUM), earlier, now)
+        assertEquals(
+            "Ranked 1 loaded work by kudos growth since you last saw them. 1 of 40 seen before",
+            results.caption
+        )
+    }
+
+    /**
+     * iOS QualitySignalsTests.extremeCountsDoNotTrap. Android counts are 32-bit, so the
+     * extremes are Int.MAX_VALUE; the gain line must not turn the Double back into an Int.
+     */
+    @Test
+    fun extremeCountsDoNotTrap() {
+        assertFalse(LoadedWorksRanker.kudosExceedHits(Int.MAX_VALUE, Int.MAX_VALUE))
+        assertTrue(LoadedWorksRanker.kudosExceedHits(Int.MAX_VALUE, 20))
+        assertEquals(Int.MAX_VALUE.toDouble(), LoadedWorksRanker.momentumGain(Int.MAX_VALUE, -1)!!, 0.0)
+        val huge = Long.MAX_VALUE.toDouble()
+        val line = LoadedWorksRanker.signal(LoadedWorksRank.MOMENTUM, huge, setAside = false, hasPrevious = true)
+        assertTrue(line?.startsWith("+") == true)
+        assertFalse(line!!.startsWith("+2,147,483,647 "))
+        // Android only: bookmarks x 100 in Int would wrap negative and read as "almost no bookmarks".
+        val manyBookmarks = LoadedWorksRanker.Figures(work(1, kudos = 5_000, hits = 90_000, bookmarks = Int.MAX_VALUE), now)
+        assertFalse(LoadedWorksRanker.isUnusual(manyBookmarks))
+    }
+
+    /** iOS QualitySignalsTests.cautiousPerKudosSignalsWeighByKudos, part (d). */
+    @Test
+    fun cautiousPerKudosSignalsWeighByKudos() {
+        val works = listOf(
+            work(1, kudos = 50, hits = 60, comments = 30, bookmarks = 30),
+            work(2, kudos = 1_000, hits = 20_000, comments = 400, bookmarks = 400),
+            work(3, kudos = 500, hits = 10_000, comments = 100, bookmarks = 100),
+            work(4, kudos = 500, hits = 10_000, comments = 50, bookmarks = 50)
+        )
+        val expected = (50 * 0.6 + 500 * 0.3) / 550
+        for (rank in listOf(LoadedWorksRank.SAVES_PER_KUDOS, LoadedWorksRank.COMMENTS_PER_KUDOS)) {
+            val ranked = LoadedWorksRanker.rank(works, settings(rank, cautious = true), now = now)
+            assertTrue(rank.name, isClose(ranked.first { it.work.id == 1L }.score, expected))
+        }
+        // Kudos per hit still shrinks by the 60 hits. Weighing it by the 50 kudos would
+        // move this score, so the evidence switch cannot be flattened.
+        val own = 50.0 / 60.0
+        val typical = 1_000.0 / 20_000.0
+        val shrunkByHits = (60 * own + 500 * typical) / (60 + 500)
+        val adjusted = LoadedWorksRanker.rank(works, settings(LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED, cautious = true), now = now)
+        assertTrue(isClose(adjusted.first { it.work.id == 1L }.score, shrunkByHits / typical))
+    }
+
+    /** iOS QualitySignalsTests.rankedWorksLineNamesTheOrder: the results line and the comments subtitle. */
+    @Test
+    fun rankedWorksLineNamesTheOrder() {
+        assertEquals(
+            "Ranked 40 loaded works by kudos per hit against similar works",
+            RankedWorksCaptionCopy.line(40, LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED, null)
+        )
+        assertEquals(
+            "Ranked 40 loaded works by kudos growth since you last saw them. 12 of 40 seen before",
+            RankedWorksCaptionCopy.line(40, LoadedWorksRank.MOMENTUM, "12 of 40 seen before")
+        )
+        assertNull(RankedWorksCaptionCopy.line(40, LoadedWorksRank.AO3_ORDER, null))
+        assertNull(RankedWorksCaptionCopy.line(0, LoadedWorksRank.SAVES_PER_KUDOS, null))
+        assertEquals("Comments, replies included, \u00F7 kudos", LoadedWorksRank.COMMENTS_PER_KUDOS.subtitle)
+
+        // AO3's order shows no line; a rank shows it, counting only the works it placed.
+        val works = listOf(
+            CanonicalWork(null, work(1, kudos = 10, hits = 100)),
+            CanonicalWork(null, work(2, kudos = 0, hits = 0)),
+            CanonicalWork(null, work(3, kudos = 200, hits = 100, bookmarks = 10))
+        )
+        assertNull(rankSearchResults(works, LoadedWorksRanking(), now = now).caption)
+        assertEquals(
+            "Ranked 1 loaded work by kudos per hit against similar works",
+            rankSearchResults(works, settings(LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED), now = now).caption
+        )
+    }
+
+    /** The saved-filter keys stay as they were, so older saved searches still decode. */
+    @Test
+    fun savedRankKeysAreUnchanged() {
+        assertEquals(
+            listOf("ao3Order", "kudosPerHitAdjusted", "savesPerKudos", "commentsPerKudos", "momentum", "kudosPerThousandWords"),
+            LoadedWorksRank.entries.map { it.storageKey }
+        )
     }
 }
