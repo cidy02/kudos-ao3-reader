@@ -3,29 +3,31 @@ package io.github.cidy02.kudos.onboarding
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.SyncProblem
-import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WifiOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,16 +38,79 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.app.KudosAppContainer
 import io.github.cidy02.kudos.backup.SyncResult
+import io.github.cidy02.kudos.ui.components.KudosButton
+import io.github.cidy02.kudos.ui.components.KudosButtonSize
+import io.github.cidy02.kudos.ui.components.KudosButtonVariant
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.ReaderTheme
+import io.github.cidy02.kudos.ui.subject.SubjectMetrics
 import io.github.cidy02.kudos.ui.subject.SubjectPalette
+import io.github.cidy02.kudos.ui.theme.KudosType
+import io.github.cidy02.kudos.ui.theme.weight
 import kotlinx.coroutines.launch
+
+/**
+ * The sync-folder setup's words (iOS `SyncOnboardingBoardCopy` and the literals in
+ * `SyncFolderOnboardingView`), kept pure so tests can pin them to iOS's `SystemBoardCopyTests`.
+ * Titles of the four rows are sentence case, as iOS's. The one Android adaptation is the first
+ * row: iOS names iCloud Drive; Android names the system folder picker and "a cloud storage app",
+ * because the picker lists whatever storage apps are installed (DECISIONS 2026-10-05).
+ */
+object SyncOnboardingBoardCopy {
+    const val TITLE = "Protect Your Library"
+    const val SUBTITLE = "Optional. You can set this up any time in Settings."
+    const val CHOOSE_FOLDER = "Choose Sync Folder"
+    const val CONNECTING = "Connecting sync folder"
+    const val NOT_NOW = "Not Now"
+    const val DONT_REMIND = "Don't remind me again"
+    const val COULDNT_CONNECT = "Couldn't Connect"
+
+    data class Point(val icon: ImageVector, val title: String, val message: String)
+
+    /** iOS's four rows in order: folder, wifi.slash, clock, ipad.and.iphone. */
+    val points: List<Point> = listOf(
+        Point(
+            Icons.Outlined.Folder,
+            "Choose a folder",
+            "Pick one in the system folder picker; Kudos keeps a second copy of your library there. " +
+                "In a cloud storage app's folder, that app keeps it on your other devices too."
+        ),
+        Point(
+            Icons.Outlined.WifiOff,
+            "Works fully offline",
+            "Skip this and Kudos still works; nothing needs the internet."
+        ),
+        Point(
+            Icons.Outlined.Schedule,
+            "Changes take a moment",
+            "Kudos saves the same file as a backup. Updates are not instant."
+        ),
+        Point(
+            Icons.Outlined.Devices,
+            "More than one device?",
+            "Point each one at the same folder, then pair them in Settings."
+        )
+    )
+
+    /** iOS's system blue for the hero and row symbols: #007AFF, #0A84FF in a dark scheme. */
+    fun iconBlue(theme: ReaderTheme): Color =
+        if (theme.isDarkFamily) Color(0xFF0A84FF) else Color(0xFF007AFF)
+
+    /** The hero tile under the symbol: #E5F1FF, or the blue at 18 % in a dark scheme. */
+    fun heroTileFill(theme: ReaderTheme): Color =
+        if (theme.isDarkFamily) iconBlue(theme).copy(alpha = 0.18f) else Color(0xFFE5F1FF)
+}
 
 @Composable
 fun SyncFolderOnboardingScreen(
@@ -114,94 +179,122 @@ fun SyncFolderOnboardingContent(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalKudosTokens.current
-    OnboardingScaffold(modifier = modifier, content = {
-        SyncFolderHeader()
-        SyncFolderPoints(connectionError)
-    }, footer = {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
-                .toggleable(
-                    value = dontRemindAgain,
-                    role = Role.Checkbox,
-                    onValueChange = onDontRemindAgainChange
+    // iOS: OnboardingScaffold(introSpacing: 30, topInset: 44, bottomInset: 8), footer spacing 12.
+    OnboardingScaffold(
+        modifier = modifier,
+        introSpacing = 30.dp,
+        topInset = 44.dp,
+        bottomInset = 8.dp,
+        footerSpacing = 12.dp,
+        content = {
+            SyncFolderHeader()
+            SyncFolderPoints(connectionError)
+        },
+        footer = {
+            // Android keeps its checkbox, read by Not Now and Back (DECISIONS 2026-10-21);
+            // iOS has a third "Don't Remind Me Again" button. See parity-reviews/SHELL-7.md.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .toggleable(
+                        value = dontRemindAgain,
+                        enabled = !isConnecting,
+                        role = Role.Checkbox,
+                        onValueChange = onDontRemindAgainChange
+                    )
+            ) {
+                Checkbox(
+                    checked = dontRemindAgain,
+                    onCheckedChange = null,
+                    enabled = !isConnecting,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = tokens.accent,
+                        checkmarkColor = SubjectPalette.label(tokens.accent),
+                        uncheckedColor = tokens.secondaryInk
+                    )
                 )
-        ) {
-            Checkbox(
-                checked = dontRemindAgain,
-                onCheckedChange = null,
-                colors = CheckboxDefaults.colors(
-                    checkedColor = tokens.accent,
-                    checkmarkColor = SubjectPalette.label(tokens.accent),
-                    uncheckedColor = tokens.secondaryInk
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    SyncOnboardingBoardCopy.DONT_REMIND,
+                    style = KudosType.subheadline,
+                    color = tokens.primaryInk,
+                    modifier = Modifier.weight(1f)
                 )
-            )
-            Text("Don't remind me again", style = MaterialTheme.typography.bodyMedium,
-                color = tokens.primaryInk, lineHeight = 21.sp)
-        }
-        Button(
-            onClick = onChooseFolder,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = tokens.accent,
-                contentColor = SubjectPalette.label(tokens.accent),
-                disabledContainerColor = tokens.glassFill(0.12),
-                disabledContentColor = tokens.secondaryInk
-            ),
-            enabled = !isConnecting
-        ) {
-            if (isConnecting) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(24.dp),
-                    color = tokens.accentInk
+            }
+            KudosButton(
+                onClick = onChooseFolder,
+                variant = KudosButtonVariant.Primary,
+                size = KudosButtonSize.Confirm,
+                enabled = !isConnecting,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isConnecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp).semantics {
+                            contentDescription = SyncOnboardingBoardCopy.CONNECTING
+                        },
+                        color = LocalContentColor.current,
+                        strokeWidth = 2.5.dp
+                    )
+                } else {
+                    Text(SyncOnboardingBoardCopy.CHOOSE_FOLDER)
+                }
+            }
+            TextButton(
+                onClick = onNotNow,
+                enabled = !isConnecting,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = tokens.accentInk,
+                    disabledContentColor = tokens.secondaryInk
                 )
-            } else {
-                Text("Choose Sync Folder", style = MaterialTheme.typography.titleMedium, lineHeight = 24.sp)
+            ) {
+                Text(SyncOnboardingBoardCopy.NOT_NOW, style = KudosType.body, textAlign = TextAlign.Center)
             }
         }
-        TextButton(onClick = onNotNow, enabled = !isConnecting,
-            colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentInk,
-                disabledContentColor = tokens.secondaryInk)) {
-            Text("Not Now", lineHeight = 20.sp)
-        }
-    })
+    )
 }
 
 @Composable
 private fun SyncFolderHeader() {
+    val tokens = LocalKudosTokens.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = LocalKudosTokens.current.glassFill(0.09),
-            modifier = Modifier.size(108.dp)
+        // iOS: icloud.and.arrow.down at 36 in system blue, on a 64 tile with the card corner.
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .background(
+                    SyncOnboardingBoardCopy.heroTileFill(tokens.theme),
+                    RoundedCornerShape(SubjectMetrics.cornerRadius)
+                ),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Outlined.Folder,
+                imageVector = Icons.Outlined.CloudDownload,
                 contentDescription = null,
-                modifier = Modifier.padding(24.dp),
-                tint = LocalKudosTokens.current.accent
+                modifier = Modifier.size(36.dp),
+                tint = SyncOnboardingBoardCopy.iconBlue(tokens.theme)
             )
         }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = "Protect Your Library",
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                color = LocalKudosTokens.current.primaryInk,
-                lineHeight = 40.sp,
-                textAlign = TextAlign.Center
+                text = SyncOnboardingBoardCopy.TITLE,
+                // iOS `.title.weight(.heavy)`.
+                style = KudosType.title1.weight(FontWeight.ExtraBold),
+                color = tokens.primaryInk,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() }
             )
             Text(
-                text = "Optional. You can set this up anytime in Settings",
-                style = MaterialTheme.typography.titleSmall,
-                lineHeight = 20.sp,
-                color = LocalKudosTokens.current.secondaryInk,
+                text = SyncOnboardingBoardCopy.SUBTITLE,
+                style = KudosType.subheadline,
+                color = tokens.secondaryInk,
                 textAlign = TextAlign.Center
             )
         }
@@ -210,39 +303,27 @@ private fun SyncFolderHeader() {
 
 @Composable
 private fun SyncFolderPoints(error: String?) {
+    val blue = SyncOnboardingBoardCopy.iconBlue(LocalKudosTokens.current.theme)
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        OnboardingPoint(
-            icon = Icons.Outlined.Folder,
-            title = "Choose a Folder",
-            body = "Choose where Kudos keeps another copy of your library. " +
-                "Use the system folder picker. If the folder belongs to a cloud storage app, " +
-                "that app can keep it up to date on your devices."
-        )
-        OnboardingPoint(
-            icon = Icons.Outlined.WifiOff,
-            title = "Works Fully Offline",
-            body = "You can use Kudos without an internet connection. If you skip this, " +
-                "you can choose a folder later in Settings."
-        )
-        OnboardingPoint(
-            icon = Icons.Outlined.SyncProblem,
-            title = "Changes May Take Time",
-            body = "Kudos saves the same kind of file as a backup in your folder. Updates " +
-                "aren't instant."
-        )
-        OnboardingPoint(
-            icon = Icons.Outlined.VerifiedUser,
-            title = "Using More Than One Device?",
-            body = "To let another device remove items from your library, pair it in Settings " +
-                "→ Sync Folder → Deletion signing. Pairing takes a few seconds."
-        )
-        if (error != null) {
+        SyncOnboardingBoardCopy.points.forEach { point ->
             OnboardingPoint(
-                icon = Icons.Outlined.ErrorOutline,
-                title = "Couldn't Connect",
+                icon = point.icon,
+                title = point.title,
+                body = point.message,
+                iconWidth = 30.dp,
+                horizontalSpacing = 14.dp,
+                messageStyle = KudosType.footnote,
+                iconColor = blue
+            )
+        }
+        if (error != null) {
+            // iOS draws this row with the default row style (accent symbol, Subheadline).
+            OnboardingPoint(
+                icon = Icons.Outlined.WarningAmber,
+                title = SyncOnboardingBoardCopy.COULDNT_CONNECT,
                 body = error
             )
         }

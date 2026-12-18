@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.support.ChangelogEntry
+import io.github.cidy02.kudos.ui.subject.ReaderTheme
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -107,6 +109,71 @@ class FirstRunStateTest {
         assertTrue(state.welcomeCompleted)
         assertTrue(state.syncPermanentlyDismissed)
         assertEquals("3.0", store.lastSeenChangelogVersion.first())
+    }
+
+    /** iOS `SystemBoardCopyTests.welcomeDescribesTheRunningPlatform` (SHELL-7), adapted for Android. */
+    @Test
+    fun welcomeCopyIsIOSWordingWithAndroidDeviceAndLock() {
+        assertEquals("Welcome to", WelcomeBoardCopy.TITLE_LEAD)
+        assertEquals("Kudos", WelcomeBoardCopy.TITLE_NAME)
+        assertEquals(
+            listOf("Read anywhere", "All of AO3, native", "Yours, on this device"),
+            WelcomeBoardCopy.points.map { it.title }
+        )
+        assertEquals("Download works and read them offline, with themes, fonts and Read Aloud.",
+            WelcomeBoardCopy.points[0].message)
+        assertEquals("Search, browse fandoms, leave kudos and comments, and keep up with subscriptions.",
+            WelcomeBoardCopy.points[1].message)
+        // iOS: "...stay on your iPhone. Mature works can hide behind Face ID."
+        assertEquals("Your library, queues and history stay on your device. " +
+            "Mature works can hide behind device unlock.", WelcomeBoardCopy.points[2].message)
+        // The strapline moved from under the title to the footer, with the disclaimer.
+        assertEquals("Free to use · Ad-free · Built by fans. " +
+            "Kudos is open source and not affiliated with the OTW or AO3.", WelcomeBoardCopy.FOOTER)
+        WelcomeBoardCopy.points.forEach { point ->
+            assertFalse("No Face ID or iPhone on Android: ${point.message}",
+                point.message.contains("Face ID") || point.message.contains("iPhone"))
+        }
+        val title = WelcomeBoardCopy.title(Color.Black, Color.Red)
+        assertEquals("Welcome to\nKudos", title.text)
+        val kudos = title.spanStyles.single { title.text.substring(it.start, it.end) == "Kudos" }
+        assertEquals(Color.Red, kudos.item.color)
+    }
+
+    /** iOS `SystemBoardCopyTests.syncOnboardingOneTapDismissWritesExistingPreference` (copy part). */
+    @Test
+    fun syncOnboardingRowsAreIOSSentenceCaseWithTheAndroidPicker() {
+        assertEquals(
+            listOf("Choose a folder", "Works fully offline", "Changes take a moment", "More than one device?"),
+            SyncOnboardingBoardCopy.points.map { it.title }
+        )
+        // Sentence case: only the first letter of each title is upper case (iOS SyncOnboardingBoardCopy).
+        SyncOnboardingBoardCopy.points.forEach { point ->
+            assertTrue(point.title, point.title.drop(1).none { it.isUpperCase() })
+        }
+        val folder = SyncOnboardingBoardCopy.points[0].message
+        assertTrue(folder.contains("system folder picker"))
+        assertTrue(folder.contains("a second copy of your library"))
+        assertFalse(folder.contains("iCloud") || folder.contains("Apple"))
+        assertEquals("Skip this and Kudos still works; nothing needs the internet.",
+            SyncOnboardingBoardCopy.points[1].message)
+        assertEquals("Kudos saves the same file as a backup. Updates are not instant.",
+            SyncOnboardingBoardCopy.points[2].message)
+        assertEquals("Point each one at the same folder, then pair them in Settings.",
+            SyncOnboardingBoardCopy.points[3].message)
+        assertEquals("Optional. You can set this up any time in Settings.", SyncOnboardingBoardCopy.SUBTITLE)
+        assertEquals("Protect Your Library", SyncOnboardingBoardCopy.TITLE)
+    }
+
+    /** iOS `SyncFolderOnboardingView.iconBlue` / `heroTileFill`. */
+    @Test
+    fun syncOnboardingBlueFollowsTheThemesScheme() {
+        assertEquals(Color(0xFF007AFF), SyncOnboardingBoardCopy.iconBlue(ReaderTheme.Light))
+        assertEquals(Color(0xFF007AFF), SyncOnboardingBoardCopy.iconBlue(ReaderTheme.Sepia))
+        assertEquals(Color(0xFF0A84FF), SyncOnboardingBoardCopy.iconBlue(ReaderTheme.Dark))
+        assertEquals(Color(0xFF0A84FF), SyncOnboardingBoardCopy.iconBlue(ReaderTheme.Oled))
+        assertEquals(Color(0xFFE5F1FF), SyncOnboardingBoardCopy.heroTileFill(ReaderTheme.Light))
+        assertEquals(Color(0xFF0A84FF).copy(alpha = 0.18f), SyncOnboardingBoardCopy.heroTileFill(ReaderTheme.Oled))
     }
 
     @Test
