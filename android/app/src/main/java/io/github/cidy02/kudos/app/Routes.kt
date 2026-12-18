@@ -235,8 +235,21 @@ object Routes {
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
     private const val ARG_WORK_SOURCE = "workSource"
-    const val WorkDetail = "work-detail/{$ARG_WORK_SOURCE}"
-    fun workDetail(encodedSource: String) = "work-detail/${encode(encodedSource)}"
+    /** Navigation's name for the AO3 chapter id a chapter link carries; the address says `chapter=`. */
+    const val ARG_WORK_LINKED_CHAPTER = "linkedChapter"
+    const val WorkDetail = "work-detail/{$ARG_WORK_SOURCE}?chapter={$ARG_WORK_LINKED_CHAPTER}"
+
+    /**
+     * [linkedChapterId] is the AO3 chapter id of a `/works/<id>/chapters/<chapterId>` link (iOS
+     * `WorkDetailView.linkedChapterID`): Read then opens the reader at that chapter.
+     */
+    fun workDetail(encodedSource: String, linkedChapterId: Long? = null) =
+        "work-detail/${encode(encodedSource)}" +
+            (linkedChapterId?.takeIf { it > 0 }?.let { "?chapter=$it" } ?: "")
+
+    /** The positive AO3 chapter id a Work Detail entry was opened with, or null. */
+    fun workDetailLinkedChapter(entry: NavBackStackEntry): Long? =
+        routeArg(entry, ARG_WORK_LINKED_CHAPTER)?.toLongOrNull()?.takeIf { it > 0 }
 
     private const val ARG_READER_WORK_ID = "workId"
     const val Reader = "reader/{$ARG_READER_WORK_ID}"

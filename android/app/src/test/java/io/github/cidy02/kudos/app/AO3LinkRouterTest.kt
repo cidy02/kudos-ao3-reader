@@ -45,7 +45,23 @@ class AO3LinkRouterTest {
         // Pushed on the current tab's stack: the tab doesn't change.
         assertEquals(
             Navigation.Push(Routes.workDetail(NavArgCodecs.encodeWorkDetailSource(WorkDetailSource.Ao3WorkId(123)))),
+            router.navigation(OpenWork(123, null), onAccountSheet = false, isDemo = false)
+        )
+    }
+
+    // WORK-4 (iOS `LinkedWorkLandingView(workID:chapterID:)`): the chapter travels with the work.
+    @Test fun aChapterLinkCarriesItsChapterToWorkDetail() {
+        val source = NavArgCodecs.encodeWorkDetailSource(WorkDetailSource.Ao3WorkId(123))
+        assertEquals(
+            Navigation.Push(Routes.workDetail(source, linkedChapterId = 456)),
             router.navigation(OpenWork(123, 456), onAccountSheet = false, isDemo = false)
+        )
+        assertEquals("work-detail/ao3%3A123?chapter=456", Routes.workDetail(source, linkedChapterId = 456))
+        assertEquals("work-detail/ao3%3A123", Routes.workDetail(source, linkedChapterId = null))
+        // From the Account sheet the work still opens on Home, with its chapter.
+        assertEquals(
+            Navigation.LeaveAccount(Routes.Home, Routes.workDetail(source, linkedChapterId = 456)),
+            router.navigation(OpenWork(123, 456), onAccountSheet = true, isDemo = false)
         )
     }
 

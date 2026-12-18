@@ -10,7 +10,7 @@ import io.github.cidy02.kudos.works.WorkDetailSource
 sealed interface AO3LinkAction {
     /**
      * A work on AO3 -> its native page. [chapterId] is kept from a chapter link
-     * (iOS `pendingWorkLink.chapterID`); Work Detail does not yet open at it.
+     * (iOS `pendingWorkLink.chapterID`), so Read opens the reader at that chapter.
      */
     data class OpenWork(val workId: Long, val chapterId: Long?) : AO3LinkAction
 
@@ -144,7 +144,10 @@ object AO3LinkRouter {
             if (onAccountSheet) Navigation.LeaveAccount(Routes.Home, route) else Navigation.Push(route)
         return when (action) {
             is AO3LinkAction.OpenWork -> nativeScreen(
-                Routes.workDetail(NavArgCodecs.encodeWorkDetailSource(WorkDetailSource.Ao3WorkId(action.workId)))
+                Routes.workDetail(
+                    NavArgCodecs.encodeWorkDetailSource(WorkDetailSource.Ao3WorkId(action.workId)),
+                    linkedChapterId = action.chapterId
+                )
             )
             is AO3LinkAction.OpenAuthor -> nativeScreen(Routes.authorProfile(action.route))
             is AO3LinkAction.OpenTagWorks -> nativeScreen(Routes.tagWorks(action.tag))

@@ -1225,12 +1225,20 @@ fun AppNavHost(
         }
         sharedComposable(
             Routes.WorkDetail,
-            arguments = listOf(Routes.navArgOf("workSource"))
+            arguments = listOf(
+                Routes.navArgOf("workSource"),
+                navArgument(Routes.ARG_WORK_LINKED_CHAPTER) { type = NavType.StringType; nullable = true }
+            )
         ) { backStackEntry ->
             val source = Routes.routeArg(backStackEntry, "workSource")
                 ?.let(::resolveWorkDetailSource)
             WorkDetailScreen(
                 source = source,
+                linkedChapterId = Routes.workDetailLinkedChapter(backStackEntry),
+                authState = container.authRepository.state,
+                authGeneration = container.authRepository.generation,
+                signedInClient = container.authenticatedClient,
+                chapterIndexRepository = container.chapterIndexRepository,
                 privacyGate = container.privacyGate,
                 onOpenLocalWork = { navigateToWorkDetail(WorkDetailSource.LocalWork(it)) },
                 onFilterLibraryTag = { name ->

@@ -173,6 +173,31 @@ class ReaderProgressGate {
     }
 }
 
+/**
+ * Keeps a chapter-targeted open (an AO3 chapter link) from replacing the saved resume place
+ * merely because the navigator reported where it landed. Port of iOS
+ * `ReadiumInitialPositionPersistenceGate` (`ReadiumProgressPersistence.swift`): the first
+ * locator is the landing; persistence starts once a different one arrives. Ordinary opens
+ * pass straight through.
+ */
+class ReaderOpeningPositionGate(private val protectsOpeningPosition: Boolean) {
+    private var openingLocator: String? = null
+    private var hasMoved = false
+
+    val allowsPersistence: Boolean
+        get() = !protectsOpeningPosition || hasMoved
+
+    fun observeSettledLocator(locatorJson: String?) {
+        if (!protectsOpeningPosition || hasMoved || locatorJson.isNullOrEmpty()) return
+        val opening = openingLocator
+        if (opening == null) {
+            openingLocator = locatorJson
+            return
+        }
+        hasMoved = locatorJson != opening
+    }
+}
+
 enum class NoteOutcome {
     IGNORED,
     WRITTEN,

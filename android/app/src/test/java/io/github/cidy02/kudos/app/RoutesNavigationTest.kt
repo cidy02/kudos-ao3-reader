@@ -39,7 +39,10 @@ class RoutesNavigationTest {
             composable("start") { }
             composable(Routes.AuthorAbout, arguments = listOf(Routes.navArgOf("authorUsername"))) { }
             composable(Routes.Reader, arguments = listOf(Routes.navArgOf("workId"))) { }
-            composable(Routes.WorkDetail, arguments = listOf(Routes.navArgOf("workSource"))) { }
+            composable(Routes.WorkDetail, arguments = listOf(
+                Routes.navArgOf("workSource"),
+                navArgument(Routes.ARG_WORK_LINKED_CHAPTER) { type = NavType.StringType; nullable = true }
+            )) { }
 
             composable(
                 Routes.AuthorWorks,
@@ -225,6 +228,20 @@ class RoutesNavigationTest {
         assertTrue(navController.openReaderFromWorkDetail("two"))
         assertEquals("two", Routes.routeArg(navController.currentBackStackEntry!!, "workId"))
         assertEquals(Routes.WorkDetail, navController.previousBackStackEntry!!.destination.route)
+    }
+
+    // WORK-4: a chapter link's AO3 chapter id reaches Work Detail; other entries carry none.
+    @Test fun workDetailCarriesALinkedChapterOnlyWhenOneWasGiven() {
+        navController.navigate(Routes.workDetail("ao3:123", linkedChapterId = 456))
+        val linked = navController.currentBackStackEntry!!
+        assertEquals("ao3:123", Routes.routeArg(linked, "workSource"))
+        assertEquals(456L, Routes.workDetailLinkedChapter(linked))
+        assertEquals(Routes.WorkDetail, linked.destination.route)
+
+        navController.navigate(Routes.workDetail("local:one"))
+        val plain = navController.currentBackStackEntry!!
+        assertEquals("local:one", Routes.routeArg(plain, "workSource"))
+        assertEquals(null, Routes.workDetailLinkedChapter(plain))
     }
 
     @Test fun chapterCommentsRequestsChapterOneWithoutRequestingAComposer() {
