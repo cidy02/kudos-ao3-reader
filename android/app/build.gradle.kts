@@ -218,6 +218,11 @@ tasks.withType<Test>().configureEach {
     System.getProperty("kudos.writeGolden")?.let { systemProperty("kudos.writeGolden", it) }
     // A-567 P1 opt-in harness only: unset in ordinary runs, so the default test heap is unchanged.
     System.getenv("A567_TEST_HEAP")?.let { maxHeapSize = it }
+    // Robolectric holds memory across test classes; with about 600 classes in one JVM the default
+    // 512 MB heap ran out late in the run (wave 2 run 50209814424). A fresh test JVM every 150
+    // classes keeps the default heap, which EmbeddedCoverArtLoader and BackupVersion size their
+    // limits from, so the byte-cap tests see the same budget as before.
+    forkEvery = 150
     // The agent sessions have no Android SDK and cannot reach the CI report artifact, so a failing
     // test's assertion message and stack trace go to the build log too.
     testLogging {
