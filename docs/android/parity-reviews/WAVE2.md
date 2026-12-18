@@ -81,3 +81,10 @@ decisions are in its note. Possible iOS bugs they report: WORK-4 (a sign-in chan
 chapter-index read ends silently), LIB-3 (`hasUndeterminedRating` accepts an AO3 id from any host;
 anonymous identities are offered as authors), DATA-4 (null year or series id clears another
 device's value; `sourcesModifiedAt` set only by Replace).
+
+Combined run with LIB-3, READ-4 and WORK-4: run 50209814424 on 98f66db2 ran the test JVM out of
+heap after about 4,250 tests in the Kokoro job, so cdb231b4 forks a fresh test JVM every 150 test
+classes (DECISIONS 2026-12-17). Run 50212523161 on cdb231b4: Kokoro job passed in full; default job
+compiled, linted (0 errors), built the release and ran 4,934 tests, failing only on
+`ActionParityFormsTest` and `CommentsViewModelDraftTest`, both on the known flaky list. Failed jobs
+were rerun.
