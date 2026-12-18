@@ -71,6 +71,7 @@ internal fun WritingChapterFormScreen(model: WritingChapterFormState, workTitle:
                 delete = { run { model.deleteChapter(confirmed = true) } }) else null)
         return
     }
+    RichEditorPrewarmEffect() // iOS `.richEditorPrewarm` on this form (§9.3).
     BackHandler(onBack = onBack)
     ProvidePushedShellChrome(hasSubjectHeader = true, hideTabBar = true, onBack = onBack)
     state.saveError?.let { WritingErrorAlert("AO3 could not save the chapter", it, model::dismissError) }

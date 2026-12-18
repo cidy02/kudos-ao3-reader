@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.writing
 
 import io.github.cidy02.kudos.comments.CommentMarkupTag
+import io.github.cidy02.kudos.writing.rich.RichEditorCommandArgs
 import java.net.URI
 import java.util.Locale
 
@@ -15,6 +16,41 @@ object WritingMarkup {
             add(8, WritingTag("p", "Paragraph"))
             add(9, WritingTag("br", "Line break"))
         }
+
+    /**
+     * The page command for a toolbar tag in Rich Text (§7.2 `command`): iOS `AO3MarkupTag.richCommand` and
+     * `FormatCommand.bridgeCommand`. Null for the link, which opens the link sheet first ([linkCommand]).
+     */
+    fun richCommand(element: String): RichEditorCommandArgs? {
+        fun mark(name: String) = command("toggleMark", "mark", name)
+        fun block(name: String) = command("setBlock", "block", name)
+        return when (element) {
+            "strong" -> mark("bold")
+            "em" -> mark("italic")
+            "u" -> mark("underline")
+            "s" -> mark("strikethrough")
+            "sup" -> mark("superscript")
+            "sub" -> mark("subscript")
+            "small" -> mark("smaller")
+            "code" -> mark("code")
+            "p" -> block("body")
+            "blockquote" -> block("quote")
+            "ul" -> block("bulletedList")
+            "ol" -> block("numberedList")
+            "h3" -> block("heading")
+            "details" -> block("foldOut")
+            "hr" -> command("insertSceneBreak", "style", "line")
+            "br" -> RichEditorCommandArgs("insertLineBreak")
+            else -> null
+        }
+    }
+
+    /** `FormatCommand.setLink(url:)` for the link sheet in Rich Text. */
+    fun linkCommand(url: String): RichEditorCommandArgs = command("setLink", "url", url)
+
+    private fun command(name: String, key: String, value: String) = RichEditorCommandArgs(
+        name, kotlinx.serialization.json.JsonObject(mapOf(key to kotlinx.serialization.json.JsonPrimitive(value)))
+    )
 
     data class Insertion(val text: String, val contentOffset: Int, val contentLength: Int)
 
