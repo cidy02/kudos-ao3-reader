@@ -322,7 +322,7 @@ class SettingsAccountPagesTest {
 
         compose.onNodeWithContentDescription("Free… Downloads of finished works").performScrollTo().performClick()
         compose.onNodeWithText("Free 1 File").performClick()
-        compose.waitUntil(15_000) { !files.workEpubExists(finished.id) }
+        compose.waitUntil(15_000) { runBlocking { !files.workEpubExists(finished.id) } }
         compose.waitUntil(15_000) {
             compose.onAllNodes(hasContentDescription("Free… Downloads of finished works") and isNotEnabled())
                 .fetchSemanticsNodes().isNotEmpty()
