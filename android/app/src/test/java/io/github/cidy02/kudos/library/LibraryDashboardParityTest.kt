@@ -135,7 +135,7 @@ class LibraryDashboardParityTest {
         directory.toFile().deleteRecursively()
     }
 
-    private fun show(section: LibrarySectionKind? = null) {
+    private fun show(section: LibrarySectionKind? = null, libraryChrome: LibraryShellChrome? = null) {
         val chrome = PushedShellChrome()
         compose.setContent {
             val density = LocalDensity.current
@@ -149,11 +149,13 @@ class LibraryDashboardParityTest {
                             val title = chrome.customTitle
                             if (title == null) Spacer(Modifier.weight(1f)) else Text(title, Modifier.weight(1f))
                             chrome.trailingContent?.invoke(this)
+                            if (libraryChrome != null) LibraryToolbarActions(libraryChrome)
                         }
                         Box(Modifier.weight(1f)) {
                             LibraryScreen(
                                 repository = library, workRepository = works, settingsRepository = settings,
-                                queueRepository = queues, section = section, onOpenWork = {}, onOpenReader = {},
+                                queueRepository = queues, section = section, libraryChrome = libraryChrome,
+                                onOpenWork = {}, onOpenReader = {},
                                 onOpenSection = { opened += it }, ao3ListCount = { if (it.listKey == "Bookmarks") "27" else null }
                             )
                         }
@@ -437,4 +439,44 @@ class LibraryDashboardParityTest {
         assertEquals(listOf("Local Edition"), runBlocking { works.listRecentlyDeleted().map { it.title } })
     }
 
+    /**
+     * LIB-4, iOS `LibraryView` select mode: the dashboard keeps its carousels with "N of M selected"
+     * over them, and "Show Detailed List" / "Show Carousels" switch views without losing the selection.
+     */
+    @Test fun selectModeKeepsTheDashboardAndTheListToggleKeepsTheSelection() {
+        val libraryChrome = LibraryShellChrome()
+        show(libraryChrome = libraryChrome)
+        waitFor("3 works · 1 downloaded · 2 KB")
+        compose.runOnIdle { libraryChrome.actions.onEnterSelect() }
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(hasContentDescription("0 of 3 selected")).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Still the dashboard: the shelves are there, the All Works link is not.
+        compose.onNodeWithText("Favorites").assertExists()
+        compose.onNodeWithText("3 works · 1 downloaded · 2 KB").assertDoesNotExist()
+        compose.onAllNodes(hasContentDescription("Favourite from AO3", substring = true)).onFirst().performClick()
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(hasContentDescription("1 of 3 selected")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        compose.onNodeWithContentDescription("Show Detailed List").performClick()
+        compose.onNodeWithContentDescription("Favourite from AO3, by C writer").assertIsSelected()
+        compose.onNodeWithContentDescription("1 of 3 selected").assertDoesNotExist()
+        compose.onNodeWithText("Favorites").assertDoesNotExist()
+
+        compose.onNodeWithContentDescription("Show Carousels").performClick()
+        compose.onNodeWithContentDescription("1 of 3 selected").assertExists()
+        compose.onNodeWithText("Favorites").assertExists()
+        compose.runOnIdle { assertEquals(false, libraryChrome.selectionShowsList) }
+
+        // Leaving Select and coming back opens on the carousels again (iOS enterSelectMode).
+        compose.onNodeWithContentDescription("Show Detailed List").performClick()
+        compose.onNodeWithContentDescription("Done").performClick()
+        waitFor("3 works · 1 downloaded · 2 KB")
+        compose.runOnIdle { libraryChrome.actions.onEnterSelect() }
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(hasContentDescription("0 of 3 selected")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Show Detailed List").assertExists()
+    }
 }

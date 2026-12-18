@@ -81,6 +81,11 @@ data class LibraryUiState(
     val readingQueues: List<LibraryQueuePreview> = emptyList(),
     /** True while multi-select is active (Select toolbar). */
     val selectionMode: Boolean = false,
+    /**
+     * iOS `showingSelectionList`: in Select, the flat detailed list instead of the dashboard
+     * (toolbar "Show Detailed List" / "Show Carousels"). Always false outside Select.
+     */
+    val selectionShowsList: Boolean = false,
     /** Selected work ids while [selectionMode] is true. */
     val selectedWorkIds: Set<String> = emptySet(),
     /** Session-only mature reveals (Tap to reveal). */

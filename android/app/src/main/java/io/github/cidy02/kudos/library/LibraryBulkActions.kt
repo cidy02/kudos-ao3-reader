@@ -1,9 +1,5 @@
 package io.github.cidy02.kudos.library
 
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -30,11 +26,8 @@ import androidx.compose.ui.unit.dp
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.WorkDownloadAction
 import io.github.cidy02.kudos.core.model.WorkDownloadSemantics
-import io.github.cidy02.kudos.reader.ReaderWorkActions
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.works.finishedActionLabel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal enum class LibraryBulkPicker { Queue, Collection, Tag }
 
@@ -116,27 +109,4 @@ private fun libraryBulkMenu(selection: List<LibraryDisplayItem>, actions: Librar
         add("Remove Downloads" to { actions.onSetDownloaded(false, ids) })
     }
     add((if (allFavorited) "Favorited" else "Favorite") to { actions.onSetFavorite(!allFavorited, ids) })
-}
-
-internal suspend fun shareLibraryEpubs(context: Context, works: List<SavedWork>): String? {
-    val uris = withContext(Dispatchers.IO) {
-        val files = ReaderWorkActions(context)
-        works.mapNotNull { files.fileAddress(it)?.uri }
-    }
-    if (uris.isEmpty()) return "These works have no readable EPUBs to export."
-    val clip = ClipData.newRawUri("EPUBs", uris.first())
-    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
-    val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
-        type = "application/epub+zip"
-        if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first())
-        else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-        clipData = clip
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    return try {
-        context.startActivity(Intent.createChooser(send, "Export EPUBs"))
-        null
-    } catch (_: ActivityNotFoundException) {
-        "No app on this device can export EPUBs."
-    }
 }

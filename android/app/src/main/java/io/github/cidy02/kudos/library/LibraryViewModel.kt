@@ -42,6 +42,8 @@ class LibraryViewModel(
     private val filters = MutableStateFlow(LibraryFilterState())
     private val sort = MutableStateFlow(LibrarySort.Natural)
     private val selectionMode = MutableStateFlow(false)
+    /** iOS `showingSelectionList`: Select's "Show Detailed List" instead of the dashboard. */
+    private val selectionShowsList = MutableStateFlow(false)
     private val selectedWorkIds = MutableStateFlow<Set<String>>(emptySet())
     private val readingQueues = MutableStateFlow<List<LibraryQueuePreview>>(emptyList())
     private val deletedQueueCount = MutableStateFlow(0)
@@ -127,13 +129,13 @@ class LibraryViewModel(
 
     val state: StateFlow<LibraryUiState> = combine(
         libraryBase,
-        selectionMode,
+        combine(selectionMode, selectionShowsList) { selecting, list -> selecting to list },
         selectedWorkIds,
         privacyGate.state,
         combine(dashboardExtras, emptyStateFacts, queuesLoaded) { extras, facts, loaded ->
             Triple(extras, facts, loaded)
         }
-    ) { base, selecting, ids, revealed, (extras, facts, queuesReady) ->
+    ) { base, (selecting, showsList), ids, revealed, (extras, facts, queuesReady) ->
         val visibleDeleted = LibraryEmptyState.visibleRecentlyDeletedCount(
             works = facts.deletedWorks,
             collectionCount = facts.deletedCollectionCount,
@@ -152,6 +154,7 @@ class LibraryViewModel(
                 sessionCount = extras.readingSessions.size
             ),
             selectionMode = selecting,
+            selectionShowsList = selecting && showsList,
             selectedWorkIds = if (selecting) ids else emptySet(),
             revealedWorkIds = revealed.revealedIds,
             revealAllActive = revealed.revealAll,
@@ -263,6 +266,8 @@ class LibraryViewModel(
     // region Multi-select
 
     fun enterSelectionMode(initialWorkId: String? = null) {
+        // iOS `enterSelectMode`: Select always opens on the dashboard.
+        selectionShowsList.value = false
         selectionMode.value = true
         selectedWorkIds.value = if (initialWorkId != null) {
             LibrarySelection.selectOnly(initialWorkId)
@@ -273,6 +278,7 @@ class LibraryViewModel(
 
     fun exitSelectionMode() {
         selectionMode.value = false
+        selectionShowsList.value = false
         selectedWorkIds.value = LibrarySelection.clear()
     }
 
@@ -282,6 +288,12 @@ class LibraryViewModel(
             return
         }
         selectedWorkIds.update { LibrarySelection.toggle(it, workId) }
+    }
+
+    /** iOS's "Show Detailed List" / "Show Carousels" toolbar toggle; the selection is kept. */
+    fun toggleSelectionList() {
+        if (!selectionMode.value) return
+        selectionShowsList.update { !it }
     }
 
     fun setSelection(workIds: Set<String>) {

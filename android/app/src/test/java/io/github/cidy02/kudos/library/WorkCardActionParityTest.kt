@@ -90,4 +90,50 @@ class WorkCardActionParityTest {
         compose.onNodeWithText("To Top").performClick()
         compose.runOnIdle { assertEquals(1, movedTop) }
     }
+
+    /** iOS `WorkCardActions`: a work menu's top row is Read, then Share when WorkShareLink has a link. */
+    @Test fun workMenuOffersShareAfterReadWhenTheWorkHasALink() {
+        val actions = LibraryCardActions(
+            onOpenWork = {}, onOpenReader = {}, onToggleFavorite = {}, onToggleFinished = {},
+            onRemove = {}, onDownloadAction = { _, _ -> }, onSelect = {}, onReveal = {},
+            onAddToQueue = {}, onAddToCollection = {}, onOpenComments = {}
+        )
+        compose.setContent { KudosTheme(themeMode = io.github.cidy02.kudos.ui.theme.KudosThemeMode.Light) {
+            LibraryWorkMenu(
+                expanded = true,
+                onDismiss = {},
+                work = work.copy(id = "linked", hasEpub = true, ao3WorkID = 123,
+                    sourceUrl = "https://archiveofourown.org/works/123"),
+                actions = actions
+            )
+        } }
+        val labels = listOf("Read", "Share", "Select")
+        val tops = labels.map { compose.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top }
+        assertTrue(tops.zipWithNext().all { (before, after) -> before < after })
+        compose.onNodeWithText("Share").performClick()
+        val started = org.robolectric.Shadows.shadowOf(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+        ).nextStartedActivity
+        assertEquals(android.content.Intent.ACTION_CHOOSER, started?.action)
+    }
+
+    /** iOS `WorkShareLink.url(for:)` is nil without an AO3 page, an http(s) source or an EPUB on disk. */
+    @Test fun workMenuLeavesShareOutWithoutALinkOrFile() {
+        val actions = LibraryCardActions(
+            onOpenWork = {}, onOpenReader = {}, onToggleFavorite = {}, onToggleFinished = {},
+            onRemove = {}, onDownloadAction = { _, _ -> }, onSelect = {}, onReveal = {},
+            onAddToQueue = {}, onAddToCollection = {}, onOpenComments = {}
+        )
+        compose.setContent { KudosTheme(themeMode = io.github.cidy02.kudos.ui.theme.KudosThemeMode.Light) {
+            LibraryWorkMenu(
+                expanded = true,
+                onDismiss = {},
+                work = work.copy(id = "unshareable", hasEpub = false, sourceUrl = "file:///imported.epub"),
+                actions = actions
+            )
+        } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Select").assertExists()
+        compose.onNodeWithText("Share").assertDoesNotExist()
+    }
 }
