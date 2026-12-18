@@ -25,7 +25,6 @@ import io.github.cidy02.kudos.auth.AO3AuthState
 import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.network.ao3.browse.FandomCatalogCache
 import io.github.cidy02.kudos.ui.components.KudosRefreshBox
-import io.github.cidy02.kudos.ui.components.DestructiveConfirmation
 import io.github.cidy02.kudos.ui.components.LogOutConfirmation
 import io.github.cidy02.kudos.ui.subject.*
 import io.github.cidy02.kudos.works.WorkRepository
@@ -77,7 +76,7 @@ fun PrivacyDataScreen(
         footprint = footprintScanner?.measure()
     }
     var browseCacheCleared by remember { mutableStateOf(false) }
-    var confirming by remember { mutableStateOf<String?>(null) }
+    var confirming by remember { mutableStateOf<LocalDataClear?>(null) }
     var confirmingLogout by remember { mutableStateOf(false) }
     fun bytes(value: Long?) = value?.let { LocalStorageFootprint.formatted(it) } ?: "—"
     fun count(value: Int?, noun: String) = value?.let { countLabel(it, noun) } ?: "—"
@@ -98,61 +97,61 @@ fun PrivacyDataScreen(
                 }
             }
             item {
-                PrivacySection("Stored on this device") {
+                PrivacySection("Stored on This Device") {
                     if (footprintScanner != null) {
                         // Like iOS, conditional rows stay absent until positive; always-visible
                         // figures show an em dash until the off-main scan finishes.
-                        val rows = footprint?.sizeRows() ?: listOf("Downloaded works" to null,
-                            "Draft recovery" to null, "Caches" to null)
+                        val rows = footprint?.sizeRows() ?: listOf("Downloaded Works" to null,
+                            "Draft Recovery" to null, "Caches" to null)
                         rows.forEachIndexed { index, (label, value) ->
                             if (index > 0) SubjectRowSeparator()
                             PrivacyFigureRow(label, bytes(value))
                         }
                         SubjectRowSeparator()
-                        PrivacyFigureRow("Reading positions", count(positions?.size, "work"))
+                        PrivacyFigureRow("Reading Positions", count(positions?.size, "work"))
                         SubjectRowSeparator()
-                        PrivacyFigureRow("Local collections", footprint?.localCollections?.toString() ?: "—")
+                        PrivacyFigureRow("Local Collections", footprint?.localCollections?.toString() ?: "—")
                         SubjectRowSeparator()
-                        PrivacyFigureRow("Saved searches", footprint?.savedSearches?.toString() ?: "—")
+                        PrivacyFigureRow("Saved Searches", footprint?.savedSearches?.toString() ?: "—")
                         SubjectRowSeparator()
                     }
-                    PrivacyFigureRow("Search history", "Not recorded", monospaced = false)
+                    PrivacyFigureRow("Search History", "Not recorded", monospaced = false)
                 }
                 PrivacyFootnote(PrivacyCopy.stored)
             }
             item {
                 PrivacySection("Clear") {
-                    PrivacyFigureRow("Free up space", count(freeable?.size, "file"), destructive = true,
-                        enabled = !freeable.isNullOrEmpty(), onClick = { confirming = "space" })
+                    PrivacyFigureRow("Free Up Space", count(freeable?.size, "file"), destructive = true,
+                        enabled = !freeable.isNullOrEmpty(), onClick = { confirming = LocalDataClear.Downloads })
                     SubjectRowSeparator()
-                    PrivacyFigureRow("Clear reading positions", count(positions?.size, "work"), destructive = true,
-                        enabled = !positions.isNullOrEmpty(), onClick = { confirming = "positions" })
+                    PrivacyFigureRow("Clear Reading Positions", count(positions?.size, "work"), destructive = true,
+                        enabled = !positions.isNullOrEmpty(), onClick = { confirming = LocalDataClear.Positions })
                     SubjectRowSeparator()
-                    PrivacyFigureRow("Clear reading history", count(history?.size, "work"), destructive = true,
-                        enabled = !history.isNullOrEmpty(), onClick = { confirming = "history" })
+                    PrivacyFigureRow("Clear Reading History", count(history?.size, "work"), destructive = true,
+                        enabled = !history.isNullOrEmpty(), onClick = { confirming = LocalDataClear.History })
                     SubjectRowSeparator()
-                    PrivacyFigureRow(if (browseCacheCleared) "Browse cache cleared" else "Clear browse cache",
+                    PrivacyFigureRow(if (browseCacheCleared) "Browse Cache Cleared" else "Clear Browse Cache",
                         if (footprintScanner != null) bytes(footprint?.cacheBytes) else null,
                         destructive = !browseCacheCleared, enabled = !browseCacheCleared,
-                        onClick = { confirming = "browse" })
+                        onClick = { confirming = LocalDataClear.BrowseCache })
                 }
                 PrivacyFootnote(PrivacyCopy.clear)
             }
             item {
-                PrivacySection("AO3 session") {
+                PrivacySection("AO3 Session") {
                     val signedIn = auth as? AO3AuthState.SignedIn
                     if (signedIn != null) {
-                        PrivacyFigureRow("Signed in", signedIn.username, monospaced = false)
+                        PrivacyFigureRow("Signed In", signedIn.username, monospaced = false)
                         SubjectRowSeparator()
-                        SettingsActionRow("Remove AO3 session", destructive = true, onClick = { confirmingLogout = true })
+                        SettingsActionRow("Remove AO3 Session", destructive = true, onClick = { confirmingLogout = true })
                     } else {
-                        PrivacyFigureRow("AO3 account", "Not signed in", monospaced = false)
+                        PrivacyFigureRow("AO3 Account", "Not signed in", monospaced = false)
                     }
                 }
                 PrivacyFootnote(PrivacyCopy.session + (notice?.let { " $it" } ?: ""))
             }
             item {
-                PrivacySection("Read Aloud downloads") {
+                PrivacySection("Read Aloud Downloads") {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(PrivacyCopy.voiceTitle, color = tokens.primaryInk, fontSize = 15.sp,
@@ -164,33 +163,18 @@ fun PrivacyDataScreen(
         }
     }
 
-    val confirmations = listOf(
-        Triple("space", "Free Up Space?", "Removes the copies of works you've finished reading and didn't download, favourite or queue. Kudos gets them again from AO3 if you open them."),
-        Triple("positions", "Clear Reading Positions?", "Clears your place in every work. Your works and their order in Continue Reading stay the same."),
-        Triple("history", "Clear Reading History?", "Moves works that only remain in your reading history to Recently Deleted for 90 days. Your saved and downloaded works stay where they are, and you can download these works from AO3 again."),
-        Triple("browse", "Clear Browse Cache?", "Removes saved fandom and category lists. Your reading, saved works, and downloads stay untouched; Browse rebuilds the lists next time you open it.")
+    LocalDataClearDialogs(
+        confirming = confirming,
+        onDismiss = { confirming = null },
+        historyCount = history?.size ?: 0,
+        downloadCount = freeable?.size ?: 0,
+        positionCount = positions?.size ?: 0,
+        cacheLabel = if (footprintScanner != null) bytes(footprint?.cacheBytes) else "",
+        workRepository = workRepository,
+        cache = cache,
+        onBrowseCacheCleared = { browseCacheCleared = true },
+        onMeasure = { measurement++ }
     )
-    for ((key, title, message) in confirmations) {
-        DestructiveConfirmation(show = confirming == key, title = title, text = message,
-            confirmText = when (key) {
-                "space" -> "Free ${count(freeable?.size, "File")}"
-                "positions" -> "Clear ${count(positions?.size, "Position")}"
-                "history" -> "Clear ${count(history?.size, "Work")}"
-                else -> if (footprintScanner != null) "Clear ${bytes(footprint?.cacheBytes)}" else "Clear"
-            }, confirmBeforeDelete = true,
-            onConfirm = {
-                confirming = null
-                scope.launch {
-                    when (key) {
-                        "space" -> workRepository?.freeFinishedCopies()
-                        "positions" -> workRepository?.clearReadingPositions()
-                        "history" -> workRepository?.softDeleteHistoryOnly()
-                        else -> { cache.clear(); browseCacheCleared = true }
-                    }
-                    measurement++
-                }
-            }, onDismissRequest = { confirming = null })
-    }
     LogOutConfirmation(show = confirmingLogout, onConfirm = {
         confirmingLogout = false
         scope.launch { authRepository?.logout() }

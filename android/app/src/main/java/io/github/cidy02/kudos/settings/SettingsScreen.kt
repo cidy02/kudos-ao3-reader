@@ -29,7 +29,8 @@ fun SettingsScreen(
     onReportBug: () -> Unit = {},
     authRepository: AO3AuthRepository? = null,
     onLogin: () -> Unit = {},
-    onOpenAbout: () -> Unit = {},
+    onOpenAO3Preferences: () -> Unit = {},
+    onMarkChangelogSeen: suspend () -> Unit = {},
     appUpdateRepository: AppUpdateRepository? = null,
     workImporter: WorkImporter? = null,
     fandomCatalogCache: FandomCatalogCache? = null,
@@ -110,16 +111,22 @@ fun SettingsScreen(
             SettingsReadingQueuesPageWrapper(onOpenQueueStorage, repository, settings)
         }
         composable("account") {
-            SettingsAccountPage(authRepository, onLogin)
+            SettingsAccountPage(authRepository, onLogin, onOpenAO3Preferences)
         }
         composable("privacy_settings") {
-            SettingsPrivacySettingsPage(repository, settings, navController)
+            SettingsPrivacySettingsPage(
+                repository, settings,
+                onOpenPrivacyData = { navController.navigate("privacy") },
+                workRepository = workRepository,
+                fandomCatalogCache = fandomCatalogCache,
+                footprintScanner = footprintScanner
+            )
         }
         composable("privacy") {
             PrivacyDataScreen(workRepository, fandomCatalogCache, settings, authRepository, footprintScanner)
         }
         composable("about") {
-            SettingsAboutPage(onOpenAbout, onReportBug, navController, appUpdateRepository)
+            SettingsAboutPage(onReportBug, appUpdateRepository, onMarkChangelogSeen)
         }
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -69,7 +70,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun AboutScreen(
     onReportBug: () -> Unit,
-    onMarkChangelogSeen: suspend () -> Unit = {}
+    onMarkChangelogSeen: suspend () -> Unit = {},
+    /** Rows Settings adds under the links (Android's Software Update), above the disclaimer. */
+    extraItems: (LazyListScope.() -> Unit)? = null
 ) {
     val navController = rememberNavController()
     val back: () -> Unit = { navController.popBackStack() }
@@ -78,7 +81,8 @@ fun AboutScreen(
             AboutMainPage(
                 onReportBug = onReportBug,
                 onMarkChangelogSeen = onMarkChangelogSeen,
-                onOpen = { page -> navController.navigate(page) }
+                onOpen = { page -> navController.navigate(page) },
+                extraItems = extraItems
             )
         }
         composable(AboutPage.Licence) { AboutDocumentPage(AboutDocument.Licence, onBack = back) }
@@ -118,7 +122,8 @@ internal enum class AboutDocument(val title: String, @param:RawRes val resource:
 private fun AboutMainPage(
     onReportBug: () -> Unit,
     onMarkChangelogSeen: suspend () -> Unit,
-    onOpen: (String) -> Unit
+    onOpen: (String) -> Unit,
+    extraItems: (LazyListScope.() -> Unit)?
 ) {
     // Every link goes through the app's link router (iOS `router.open`): http(s) only, AO3 pages in
     // the app's web view, the rest in the browser.
@@ -213,6 +218,7 @@ private fun AboutMainPage(
                 SettingsLinkRow(label = "Legal Notices", onClick = { onOpen(AboutPage.Legal) })
             }
         }
+        extraItems?.invoke(this)
         item {
             Text(
                 text = AboutBoardCopy.DISCLAIMER,

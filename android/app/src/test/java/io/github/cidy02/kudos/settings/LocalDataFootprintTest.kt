@@ -153,8 +153,8 @@ class LocalDataFootprintTest {
 
     @Test fun hidesOnlyIosConditionalRowsAtZeroAndFormatsCountsAndDecimalBytes() {
         val zero = LocalStorageFootprint(0, 0, 0, 0, 0, 0, 0, 0, 0)
-        assertEquals(listOf("Downloaded works", "Draft recovery", "Caches"), zero.sizeRows().map { it.first })
-        assertEquals(listOf("Downloaded works", "Works you're reading", "Original files kept", "Imported fonts", "Draft recovery", "Caches"),
+        assertEquals(listOf("Downloaded Works", "Draft Recovery", "Caches"), zero.sizeRows().map { it.first })
+        assertEquals(listOf("Downloaded Works", "Works You're Reading", "Original Files Kept", "Imported Fonts", "Draft Recovery", "Caches"),
             zero.copy(readingCopyBytes = 1, preservedOriginalBytes = 1, importedFontBytes = 1).sizeRows().map { it.first })
         val previous = Locale.getDefault()
         try {

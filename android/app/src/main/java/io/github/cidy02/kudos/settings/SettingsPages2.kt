@@ -1,6 +1,5 @@
 package io.github.cidy02.kudos.settings
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,14 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
@@ -33,7 +27,6 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
-import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Icon
@@ -62,11 +55,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.navigation.NavController
-import io.github.cidy02.kudos.BuildConfig
 import io.github.cidy02.kudos.KudosApplication
-import io.github.cidy02.kudos.auth.AO3AuthRepository
-import io.github.cidy02.kudos.auth.AO3AuthState
 import io.github.cidy02.kudos.backup.PairingCard
 import io.github.cidy02.kudos.backup.SyncResult
 import io.github.cidy02.kudos.core.model.AppThemeSetting
@@ -74,7 +63,6 @@ import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.core.model.LibraryPageArrangement
 import io.github.cidy02.kudos.core.model.ReaderFontCatalog
 import io.github.cidy02.kudos.core.model.WorkSymbolPlacement
-import io.github.cidy02.kudos.core.model.MatureContentMode
 import io.github.cidy02.kudos.core.model.LibraryShelf
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.files.CustomFontRepository
@@ -90,7 +78,6 @@ import io.github.cidy02.kudos.library.libraryShelfCounts
 import io.github.cidy02.kudos.reader.settings.ReaderSettingsMapper
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import io.github.cidy02.kudos.network.ao3.AO3Error
-import io.github.cidy02.kudos.ui.components.LogOutConfirmation
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
 import io.github.cidy02.kudos.ui.subject.SectionRuleHeader
 import io.github.cidy02.kudos.ui.subject.SubjectFormRow
@@ -300,225 +287,81 @@ internal fun settingsAvailabilityDate(instant: Instant): String {
     return DateTimeFormatter.ofPattern(pattern, locale).format(instant.atZone(ZoneId.systemDefault()))
 }
 
-@Composable
-fun SettingsAccountPage(authRepository: AO3AuthRepository?, onLogin: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var confirmingLogOut by remember { mutableStateOf(false) }
-    LogOutConfirmation(
-        show = confirmingLogOut,
-        onConfirm = {
-            confirmingLogOut = false
-            scope.launch { authRepository?.logout() }
-        },
-        onDismissRequest = { confirmingLogOut = false }
-    )
-    val authState by (authRepository?.state ?: flowOf(AO3AuthState.SignedOut))
-        .collectAsState(initial = AO3AuthState.SignedOut)
-    // iOS shows the sign-in notice (a session that ended, say) in place of the footnote (A66 #17).
-    val notice by (authRepository?.noticeMessage ?: flowOf(null)).collectAsState(initial = null)
-    SettingsPage(title = "AO3 Account") {
-        item {
-            SettingsSection(
-                footnote = notice ?: ("Sign in to use your AO3 bookmarks, history, subscriptions, kudos, " +
-                    "comments, and restricted works in Kudos.")
-            ) {
-                when (authState) {
-                    is AO3AuthState.SignedIn -> {
-                        // iOS: `Label("Signed In", systemImage: "checkmark.circle.fill")` in green (A70b).
-                        SubjectFormRow(
-                            "Signed In",
-                            value = (authState as AO3AuthState.SignedIn).username,
-                            leadingIcon = Icons.Filled.CheckCircle,
-                            statusInk = androidx.compose.ui.graphics.Color(0xFF34C759)
-                        )
-                        SubjectRowSeparator()
-                        SettingsActionRow(
-                            label = "Log Out",
-                            icon = Icons.AutoMirrored.Outlined.Logout,
-                            onClick = { confirmingLogOut = true },
-                            // iOS `Button(role: .destructive)` (SettingsAccountPages.swift:147).
-                            destructive = true
-                        )
-                    }
-                    AO3AuthState.Restoring, AO3AuthState.SigningIn -> {
-                        SubjectFormRow("Checking AO3 session…")
-                    }
-                    else -> {
-                        SettingsActionRow(
-                            label = "Log In to AO3…",
-                            icon = Icons.Outlined.Info,
-                            onClick = onLogin
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SettingsPrivacySettingsPage(
-    repository: SettingsRepository,
-    settings: KudosSettings,
-    navController: NavController
-) {
-    val scope = rememberCoroutineScope()
-    val hide = settings.privacy.hideMatureContent
-    val footnote = when {
-        !hide -> "You see Mature and Explicit works normally."
-        settings.privacy.matureContentMode == MatureContentMode.Hide ->
-            "Kudos hides Mature and Explicit works from your Library, History, and " +
-                "Favorites until you reveal them."
-        else ->
-            "Kudos blurs Mature and Explicit works in your Library, History, and " +
-                "Favorites until you tap to reveal them."
-    }
-    SettingsPage(title = "Privacy") {
-        item {
-            SettingsSection(footnote = footnote) {
-                SubjectFormRow(
-                    "Hide mature content",
-                    trailing = {
-                        SubjectToggle(
-                            checked = hide,
-                            onCheckedChange = { scope.launch { repository.updateHideMatureContent(it) } }
-                        )
-                    }
-                )
-                if (hide) {
-                    SubjectRowSeparator()
-                    SubjectSegmentedControl(
-                        options = MatureContentMode.entries,
-                        selected = settings.privacy.matureContentMode,
-                        onSelect = { mode -> scope.launch { repository.updateMatureContentMode(mode) } },
-                        title = { mode -> if (mode == MatureContentMode.Hide) "Hide" else "Blur" },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                    )
-                    SubjectRowSeparator()
-                    SubjectFormRow(
-                        label = "Require biometric to reveal",
-                        trailing = {
-                            SubjectToggle(
-                                checked = settings.privacy.requireBiometricToReveal,
-                                onCheckedChange = { scope.launch { repository.updateRequireBiometricToReveal(it) } },
-                                contentDescription = "Require biometric to reveal"
-                            )
-                        }
-                    )
-                }
-                SubjectRowSeparator()
-                SettingsLinkRow(
-                    label = "Privacy & Local Data",
-                    icon = Icons.Outlined.PanTool,
-                    onClick = { navController.navigate("privacy") }
-                )
-            }
-        }
-    }
-}
-
+/**
+ * Settings › About is iOS's `AboutView` itself (`SettingsRoute.about`): identity, What's New, the
+ * links, Legal Notices and the disclaimer, with Android's Software Update panel added under the
+ * links. The account sheet's About opens the same screen without it.
+ */
 @Composable
 fun SettingsAboutPage(
-    onOpenAbout: () -> Unit,
     onReportBug: () -> Unit,
-    navController: NavController,
-    appUpdateRepository: AppUpdateRepository?
+    appUpdateRepository: AppUpdateRepository?,
+    onMarkChangelogSeen: suspend () -> Unit = {}
 ) {
+    io.github.cidy02.kudos.account.AboutScreen(
+        onReportBug = onReportBug,
+        onMarkChangelogSeen = onMarkChangelogSeen,
+        extraItems = if (appUpdateRepository == null) null else {
+            { item { SettingsSoftwareUpdateSection(appUpdateRepository) } }
+        }
+    )
+}
+
+/** The GitHub release check (Android only; iOS updates come from the App Store). */
+@Composable
+private fun SettingsSoftwareUpdateSection(appUpdateRepository: AppUpdateRepository) {
     val tokens = LocalKudosTokens.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val updateState by (appUpdateRepository?.state ?: flowOf(AppUpdateState.Idle))
-        .collectAsState(initial = AppUpdateState.Idle)
-
-    SettingsPage(title = "About") {
-        item {
-            SettingsSection(
-                footnote = "These settings only change Kudos. Change anything AO3 stores about your " +
-                    "account in AO3 Preferences."
-            ) {
-                SubjectFormRow("Version", value = BuildConfig.VERSION_NAME)
-                SubjectRowSeparator()
-                SettingsLinkRow(
-                    label = "Privacy and local data",
-                    icon = Icons.Outlined.PanTool,
-                    onClick = { navController.navigate("privacy") }
-                )
-                SubjectRowSeparator()
-                SettingsActionRow(
-                    label = "About Kudos",
-                    icon = Icons.Outlined.Info,
-                    onClick = onOpenAbout
-                )
-                SubjectRowSeparator()
-                SettingsActionRow(
-                    label = "Report a Bug",
-                    icon = Icons.Outlined.BugReport,
-                    onClick = onReportBug
-                )
-                SubjectRowSeparator()
-                SettingsActionRow(
-                    label = "Source on GitHub",
-                    icon = Icons.Outlined.Code,
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/cidy02/kudos-ao3-reader"))
-                        runCatching { context.startActivity(intent) }
-                    }
-                )
-            }
-        }
-        if (appUpdateRepository != null) {
-            item {
-                Column(Modifier.padding(top = 22.dp)) {
-                    SectionRuleHeader("Software Update")
-                    SettingsPanel(Modifier.padding(top = 10.dp)) {
-                        when (val state = updateState) {
-                            AppUpdateState.Idle, AppUpdateState.UpToDate -> {
-                                SubjectFormRow(
-                                    "Status",
-                                    value = "Up to date",
-                                    onClick = { scope.launch { appUpdateRepository.checkNow(autoDownload = true) } }
-                                )
-                                SubjectRowSeparator()
-                                SubjectFormRow(
-                                    "Check Now",
-                                    onClick = { scope.launch { appUpdateRepository.checkNow(autoDownload = true) } }
-                                )
-                            }
-                            AppUpdateState.Checking -> SubjectFormRow("Checking GitHub for updates…")
-                            is AppUpdateState.UpdateAvailable ->
-                                SubjectFormRow("Version ${state.match.version} is available")
-                            is AppUpdateState.Downloading ->
-                                SubjectFormRow("Downloading version ${state.match.version}…")
-                            is AppUpdateState.ReadyToInstall -> {
-                                SubjectFormRow(
-                                    "Install Update",
-                                    onClick = {
-                                        runCatching {
-                                            context.startActivity(appUpdateRepository.installIntentFor(state.apkPath))
-                                        }
-                                    }
-                                )
-                            }
-                            is AppUpdateState.Failed -> {
-                                SubjectFormRow("Status", value = state.message)
-                                SubjectRowSeparator()
-                                SubjectFormRow(
-                                    "Try Again",
-                                    onClick = { scope.launch { appUpdateRepository.checkNow(autoDownload = true) } }
-                                )
+    val updateState by appUpdateRepository.state.collectAsState(initial = AppUpdateState.Idle)
+    Column(Modifier.padding(top = 22.dp)) {
+        SectionRuleHeader("Software Update")
+        SettingsPanel(Modifier.padding(top = 10.dp)) {
+            when (val state = updateState) {
+                AppUpdateState.Idle, AppUpdateState.UpToDate -> {
+                    SubjectFormRow(
+                        "Status",
+                        value = "Up to date",
+                        onClick = { scope.launch { appUpdateRepository.checkNow(autoDownload = true) } }
+                    )
+                    SubjectRowSeparator()
+                    SubjectFormRow(
+                        "Check Now",
+                        onClick = { scope.launch { appUpdateRepository.checkNow(autoDownload = true) } }
+                    )
+                }
+                AppUpdateState.Checking -> SubjectFormRow("Checking GitHub for updates…")
+                is AppUpdateState.UpdateAvailable ->
+                    SubjectFormRow("Version ${state.match.version} is available")
+                is AppUpdateState.Downloading ->
+                    SubjectFormRow("Downloading version ${state.match.version}…")
+                is AppUpdateState.ReadyToInstall -> {
+                    SubjectFormRow(
+                        "Install Update",
+                        onClick = {
+                            runCatching {
+                                context.startActivity(appUpdateRepository.installIntentFor(state.apkPath))
                             }
                         }
-                    }
-                    Text(
-                        text = "Kudos Android is Alpha until it reaches iOS feature parity — expect rougher edges and more frequent updates.",
-                        color = tokens.secondaryInk,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        modifier = Modifier.padding(horizontal = SubjectMetrics.accountGutter).padding(top = 8.dp)
+                    )
+                }
+                is AppUpdateState.Failed -> {
+                    SubjectFormRow("Status", value = state.message)
+                    SubjectRowSeparator()
+                    SubjectFormRow(
+                        "Try Again",
+                        onClick = { scope.launch { appUpdateRepository.checkNow(autoDownload = true) } }
                     )
                 }
             }
         }
+        Text(
+            text = "Kudos Android is Alpha until it reaches iOS feature parity — expect rougher edges and more frequent updates.",
+            color = tokens.secondaryInk,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(horizontal = SubjectMetrics.accountGutter).padding(top = 8.dp)
+        )
     }
 }
 
