@@ -88,3 +88,21 @@ classes (DECISIONS 2026-12-17). Run 50212523161 on cdb231b4: Kokoro job passed i
 compiled, linted (0 errors), built the release and ran 4,934 tests, failing only on
 `ActionParityFormsTest` and `CommentsViewModelDraftTest`, both on the known flaky list. Failed jobs
 were rerun.
+
+## Third batch: LIB-4, FIND-1, SHELL-7
+
+Cut from 7ae664ee; no main file is shared between them, and each merged cleanly.
+- LIB-4 (9b9d72fc): Library Select keeps the dashboard with iOS's list/carousel toggle; covered
+  works can't be selected; Share in work menus; iOS's EPUB export sheet with Include Cover. Own run
+  50222398278 passed.
+- FIND-1 (587b2b2f): loaded-works ranking maths to iOS T-520 and the "Ranked N loaded works"
+  caption. Own run 50216757083 passed.
+- SHELL-7 (bb8d2cef): Welcome and sync-folder onboarding copy and layout. Own run 50216955600
+  passed on attempt 2 (attempt 1: two flaky tests and `AccountShortcutsScreenTest`, a 15 s timeout
+  in a screen SHELL-7 does not touch; added to the watch list).
+
+Possible iOS issues they report: LIB-4 (70-character title cut can pass the 255-byte file name
+limit with CJK or emoji; copies deleted as soon as the share sheet completes), FIND-1 (`isUnusual`
+can overflow on `bookmarks * 100`; Momentum subtitle still describes the old absolute gain; the
+seen-before count includes set-aside works), SHELL-7 (the Face ID line is chosen by the device name
+"iPhone", so Touch ID iPhones are told Face ID and iPads are told nothing).
