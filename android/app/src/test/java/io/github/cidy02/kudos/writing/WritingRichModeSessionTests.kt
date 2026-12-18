@@ -59,10 +59,14 @@ class WritingRichModeSessionTests {
         assertEquals(1f, field.view.alpha)
     }
 
+    /** A child scope the session owns: `finish()` cancels its scope, which must not be the test's own. */
+    private fun TestScope.ownedScope(): kotlinx.coroutines.CoroutineScope =
+        kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.Job(coroutineContext[kotlinx.coroutines.Job]))
+
     private fun TestScope.session(transport: FakeRichTransport, writes: MutableList<Pair<String, Int>>,
         changes: MutableList<String>): WritingEditorSession = WritingEditorSession(
         WritingNativeTextField(context, "<p>Form</p>"), "<p>Form</p>", WritingTextRecovery(temporary.newFolder().toPath()),
-        "Writer", "work:17", "content", this, { testScheduler.currentTime }, onCheckpoint = { changes += it },
+        "Writer", "work:17", "content", ownedScope(), { testScheduler.currentTime }, onCheckpoint = { changes += it },
         count = { 1 }, write = { text, sequence -> writes += text to sequence },
         richTransportFactory = { transport })
 
@@ -131,7 +135,7 @@ class WritingRichModeSessionTests {
     @Test fun anHtmlOnlyFieldHasNoRichTransport() = runTest {
         val session = WritingEditorSession(
             WritingNativeTextField(context, "Summary"), "Summary", WritingTextRecovery(temporary.newFolder().toPath()),
-            "Writer", "work:17", "summary", this, { testScheduler.currentTime }, count = { 1 }, write = { _, _ -> })
+            "Writer", "work:17", "summary", ownedScope(), { testScheduler.currentTime }, count = { 1 }, write = { _, _ -> })
         assertEquals(DraftHandoffOutcome.Unavailable, session.draft.switchToRich())
         assertFalse(session.editor.isFrozen)
         session.finish()

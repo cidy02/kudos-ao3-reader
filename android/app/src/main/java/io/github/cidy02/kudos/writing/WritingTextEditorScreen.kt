@@ -161,9 +161,14 @@ internal fun WritingTextEditorContent(
         onBack()
     }
     // iOS `closeEditor`: Rich Text waits for its commit; HTML is the instant synchronous checkpoint.
+    var isClosing by remember { mutableStateOf(false) }
     val close: (() -> Unit) -> Unit = { then ->
         if (draft.owner == DraftEditorMode.Rich) {
-            scope.launch { onDone(session.commitForDone()); then() }
+            // A second tap while the page commits must not finish the screen twice.
+            if (!isClosing) {
+                isClosing = true
+                scope.launch { onDone(session.commitForDone()); then() }
+            }
         } else {
             onDone(session.done()); then()
         }
