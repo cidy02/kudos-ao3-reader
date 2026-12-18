@@ -1313,7 +1313,10 @@ fun AppNavHost(
                         container.annotationRepository,
                         workId,
                         container.writeRepository,
-                        readerWorkImporter = container.workImporter
+                        readerWorkImporter = container.workImporter,
+                        readingQueueRepository = container.readingQueueRepository,
+                        privacyReveal = { container.privacyGate.state.value },
+                        postingPseudStore = container.postingPseudStore
                     )
                 )
                 ReaderScreen(
@@ -1337,7 +1340,9 @@ fun AppNavHost(
                     },
                     settingsRepository = container.settingsRepository,
                     customFontRepository = container.customFontRepository,
-                    onOpenLink = linkOpener::openAO3Link
+                    onOpenLink = linkOpener::openAO3Link,
+                    // iOS end card's Start: `nextWorkDestination = .reader(next)`, pushed over this reader.
+                    onOpenWork = { nextWorkId -> navController.navigate(Routes.reader(nextWorkId)) }
                 )
             }
         }

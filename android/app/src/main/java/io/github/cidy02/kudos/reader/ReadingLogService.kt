@@ -174,6 +174,32 @@ class ReadingLogService(
         persist(session, work, now)
     }
 
+    /**
+     * iOS `ReaderEndOfWorkFacts.readingLog(of:in:)`, read once when the reader reaches the end:
+     * every logged sitting of [workId] plus the open one (`currentTotalDuration`), and the
+     * 4:00-to-4:00 reading days they span (`readingDayCount`). The open sitting's day counts only
+     * once it has run long enough to be logged, so a quick reopen at the end adds no evening.
+     */
+    suspend fun endOfWorkLog(workId: String): ReaderEndOfWorkFacts.ReadingLog {
+        val rows = dao.getAllSessions().filter { it.workID == workId }
+        val now = clock()
+        val zone = zoneIdProvider()
+        val open = mutex.withLock { openSessions[workId] }
+        val openSeconds = open?.let { openSeconds(it, now) }
+        val duration = rows.filter { it.id != open?.recordId }.sumOf { it.durationSeconds } + (openSeconds ?: 0.0)
+        val days = rows.mapTo(mutableSetOf()) {
+            ReaderEndOfWorkFacts.readingDay(it.startedAt, it.tzOffsetSeconds, zone)
+        }
+        if (open != null && openSeconds != null && openSeconds >= MINIMUM_PERSISTABLE_SECONDS) {
+            days += ReaderEndOfWorkFacts.readingDay(open.startedAt, open.tzOffsetSeconds, zone)
+        }
+        return ReaderEndOfWorkFacts.ReadingLog(durationSeconds = duration, readingDays = days.size)
+    }
+
+    /** iOS `OpenSession.seconds(at:)`: banked time plus the running stretch, if not paused. */
+    private fun openSeconds(session: OpenSession, now: Instant): Double =
+        session.accumulatedSeconds + if (session.isPaused) 0.0 else elapsed(session.lastResumedAt, now)
+
     private suspend fun persist(session: OpenSession, work: SavedWork, now: Instant) {
         if (session.accumulatedSeconds < MINIMUM_PERSISTABLE_SECONDS) return
         dao.upsertSession(
