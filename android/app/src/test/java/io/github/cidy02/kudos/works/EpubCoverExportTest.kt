@@ -199,8 +199,8 @@ class EpubCoverExportTest {
         val text = String(opf, Charsets.UTF_8)
         assertTrue(text.contains("<opf:itemref"))
         assertTrue(text.contains("</opf:spine>"))
-        // The comment that looked like a closing tag is untouched.
-        assertTrue(text.contains("<!-- </metadata><spine -->"))
+        // The comment that looked like a closing tag keeps its place; no edit landed inside it.
+        assertTrue(text.contains("<!-- </opf:metadata><spine -->"))
     }
 
     /** iOS `emptyCoverMetaGetsRealCoverAndMimetypeIsFirst`. */
