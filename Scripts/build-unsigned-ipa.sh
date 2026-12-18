@@ -43,6 +43,9 @@ if [ ! -d "$ROOT/Packages/FluidAudio" ]; then
   echo "build-unsigned-ipa: missing Packages/FluidAudio — run Scripts/fetch-fluidaudio.sh first." >&2
   exit 1
 fi
+# A tree from an older patch builds without the ONNX engine's text frontend,
+# so check the fetch stamp, not just the folder.
+"$ROOT/Scripts/fetch-fluidaudio.sh" --check
 
 rm -rf "$DERIVED"
 mkdir -p "$OUT_DIR"

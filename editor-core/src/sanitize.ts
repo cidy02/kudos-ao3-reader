@@ -10,8 +10,13 @@ import { isBlank, strip } from './ruby.ts';
 import { InvalidUriError, joinUrl, normalizeUrl, parseUrl } from './addressable.ts';
 import { REMOVE_CONTENTS } from './paragraph-maker.ts';
 
+/**
+ * What the sanitizer removed, by element and attribute name, and how many values it changed. The counts are kept in
+ * objects without a prototype, so a name such as `constructor` or `__proto__` is counted like any other.
+ */
 export type SanitizeReport = { elements: Record<string, number>; attributes: Record<string, number>; normalized: number };
-export const newReport = (): SanitizeReport => ({ elements: {}, attributes: {}, normalized: 0 });
+const newCounts = (): Record<string, number> => Object.create(null) as Record<string, number>;
+export const newReport = (): SanitizeReport => ({ elements: newCounts(), attributes: newCounts(), normalized: 0 });
 export type Variant = 'content' | 'notes' | 'summary';
 export type CleanOptions = { appUrl?: string; report?: SanitizeReport };
 export const DEFAULT_APP_URL = 'https://archiveofourown.org';
@@ -257,8 +262,10 @@ const UNSAFE_ESCAPES: Record<string, string> = { ' ': '%20', '"': '%22' };
 type Env = { node: N; name: string; allowlisted: boolean };
 type Transformer = (env: Env) => void;
 
+/** Adds one to `key`, reading only own properties (a report built by a caller may have a prototype). */
 const bump = (counts: Record<string, number>, key: string) => {
-  counts[key] = (counts[key] ?? 0) + 1;
+  if (Object.hasOwn(counts, key)) counts[key] += 1;
+  else Object.defineProperty(counts, key, { value: 1, writable: true, enumerable: true, configurable: true });
 };
 
 class Sanitizer {

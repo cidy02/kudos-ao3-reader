@@ -1,0 +1,61 @@
+{
+ "pages": [
+  {
+   "error": 0,
+   "blocks": [
+    {
+     "text": "Latarnik szedł powoli po nabrzeżu i liczył łodzie, które wróciły do portu, a mały chłopiec biegł obok niego z koszykiem ryb i opowiadał o starym małżeństwie rybaków, choć nikt nie wierzył, że jutro znowu będzie ładna pogoda.",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "Napis nad drzwiami głosił: WSTĘP TYLKO ZA PISEMNYM POZWOLENIEM, A KOLOR BYŁ ŻÓŁTY JAK SŁOŃCE, lecz stróż tylko machnął ręką na wszystko i powiedział: ja n-nie wiem, co to znaczy, a potem dodał cicho, patrząc na łódź, że tu jest Ł-ładnie, choć zimno, i poszedł do domu przez ciemny las nad brzegiem morza.",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    }
+   ]
+  },
+  {
+   "error": 0,
+   "blocks": [
+    {
+     "text": "Смотритель маяка медленно шёл по набережной и считал лодки, вернувшиеся в гавань ещё до темноты, а маленький мальчик бежал рядом и пел песню о море и о ветре, хотя никто не верил, что завтра снова будет хорошая погода над заливом.",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "Надпись над дверью гласила: ВХОД ТОЛЬКО ПО ПИСЬМЕННОМУ РАЗРЕШЕНИЮ, но старый сторож только махнул рукой на всё это и сказал: я н-не знаю, что это значит, а потом тихо добавил, глядя на лодку: Н-нет, здесь всегда холодно, и ушёл домой через тёмный лес у самого моря.",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    }
+   ]
+  },
+  {
+   "error": 0,
+   "blocks": [
+    {
+     "text": "Ο φύλακας του φάρου περπατούσε αργά στην προκυμαία και μετρούσε τις βάρκες στο λιμάνι πριν νυχτώσει, ενώ ένα μικρό αγόρι έτρεχε δίπλα του και τραγουδούσε για τη θάλασσα και τον αέρα, αν και κανείς δεν πίστευε ότι αύριο θα είχε πάλι καλό καιρό.",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "Η πινακίδα στην πόρτα έγραφε με μεγάλα γράμματα: ΑΠΑΓΟΡΕΥΕΤΑΙ ΑΥΣΤΗΡΑ Η ΕΙΣΟΔΟΣ ΧΩΡΙΣ ΑΔΕΙΑ, αλλά ο γέρος φύλακας κούνησε το χέρι του και είπε μόνο: δ-δεν ξέρω, και ύστερα πρόσθεσε σιγά, κοιτάζοντας τη μικρή βάρκα στο νερό: Ν-ναι, εδώ κάνει πάντα κρύο, και έφυγε για το σπίτι μέσα από το σκοτεινό δάσος.",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    }
+   ]
+  }
+ ]
+}

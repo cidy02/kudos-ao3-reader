@@ -142,7 +142,7 @@ static int dump_layout(const char *path) {
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        fprintf(stderr, "usage: %s paragraphs|lines|layout FILE.pdf\n", argv[0]);
+        fprintf(stderr, "usage: %s paragraphs|lines|firstlines|layout FILE.pdf\n", argv[0]);
         return 2;
     }
     const char *mode = argv[1];
@@ -151,12 +151,14 @@ int main(int argc, char **argv) {
         return dump_layout(path);
     }
     int styled = strcmp(mode, "paragraphs") == 0;
-    if (!styled && strcmp(mode, "lines") != 0) {
+    int first = strcmp(mode, "firstlines") == 0;
+    if (!styled && !first && strcmp(mode, "lines") != 0) {
         fprintf(stderr, "unknown mode %s\n", mode);
         return 2;
     }
     KPLError error = KPL_OK;
-    KPPDocument *document = styled ? kpp_styled_paragraphs(path, &error) : kpp_lines(path, &error);
+    KPPDocument *document = styled ? kpp_styled_paragraphs(path, &error)
+                            : first ? kpp_first_page_lines(path, &error) : kpp_lines(path, &error);
     if (document == NULL) {
         printf("{\"error\": %d}\n", (int)error);
         return 0;

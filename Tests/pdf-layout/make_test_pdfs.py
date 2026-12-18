@@ -10,7 +10,7 @@ import textwrap
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pdfwriter import (Page, hline, paragraph, rect, runs, text, type3_encode, uni_encode, uni_width,  # noqa: E402
-                       write_pdf)
+                       v_encode, write_pdf)
 
 LEFT = 72
 TOP = 720
@@ -1513,6 +1513,47 @@ def case_running_head_spacing():
                                     page22, page23, page24)]
 
 
+# Words broken across lines in Polish, Russian and Greek, small letters and capitals: each page holds a paragraph of
+# lowercase breaks and one of capitals, stammers and a capital before a small letter (see check_unicode_hyphen_joins).
+UNICODE_HYPHEN_PAGES = [
+    [["Latarnik szedł powoli po nabrzeżu i liczył łodzie, które wróciły do portu, a ma-",
+      "ły chłopiec biegł obok niego z koszykiem ryb i opowiadał o starym mał-",
+      "żeństwie rybaków, choć nikt nie wierzył, że jutro znowu będzie ładna pogoda."],
+     ["Napis nad drzwiami głosił: WSTĘP TYLKO ZA PISEMNYM POZWOLENIEM, A KOLOR BYŁ ŻÓŁ-",
+      "TY JAK SŁOŃCE, lecz stróż tylko machnął ręką na wszystko i powiedział: ja n-",
+      "nie wiem, co to znaczy, a potem dodał cicho, patrząc na łódź, że tu jest Ł-",
+      "ładnie, choć zimno, i poszedł do domu przez ciemny las nad brzegiem morza."]],
+    [["Смотритель маяка медленно шёл по набережной и считал лодки, вернувшиеся в га-",
+      "вань ещё до темноты, а маленький мальчик бежал рядом и пел песню о море и о вет-",
+      "ре, хотя никто не верил, что завтра снова будет хорошая погода над заливом."],
+     ["Надпись над дверью гласила: ВХОД ТОЛЬКО ПО ПИСЬМЕННОМУ РАЗРЕШЕ-",
+      "НИЮ, но старый сторож только махнул рукой на всё это и сказал: я н-",
+      "не знаю, что это значит, а потом тихо добавил, глядя на лодку: Н-",
+      "нет, здесь всегда холодно, и ушёл домой через тёмный лес у самого моря."]],
+    [["Ο φύλακας του φάρου περπατούσε αργά στην προκυμαία και μετρούσε τις βάρκες στο λι-",
+      "μάνι πριν νυχτώσει, ενώ ένα μικρό αγόρι έτρεχε δίπλα του και τραγουδούσε για τη θά-",
+      "λασσα και τον αέρα, αν και κανείς δεν πίστευε ότι αύριο θα είχε πάλι καλό καιρό."],
+     ["Η πινακίδα στην πόρτα έγραφε με μεγάλα γράμματα: ΑΠΑΓΟΡΕΥΕΤΑΙ ΑΥΣΤΗΡΑ Η ΕΙΣΟ-",
+      "ΔΟΣ ΧΩΡΙΣ ΑΔΕΙΑ, αλλά ο γέρος φύλακας κούνησε το χέρι του και είπε μόνο: δ-",
+      "δεν ξέρω, και ύστερα πρόσθεσε σιγά, κοιτάζοντας τη μικρή βάρκα στο νερό: Ν-",
+      "ναι, εδώ κάνει πάντα κρύο, και έφυγε για το σπίτι μέσα από το σκοτεινό δάσος."]],
+]
+
+
+def case_unicode_hyphen_joins():
+    pages = []
+    for paragraphs in UNICODE_HYPHEN_PAGES:
+        content = ""
+        y = TOP
+        for lines in paragraphs:
+            for line in lines:
+                content += f"BT /V 10 Tf {LEFT} {y} Td {v_encode(line)} Tj ET\n"
+                y -= 13
+            y -= 13
+        pages.append(Page(content))
+    return pages
+
+
 CASES = {
     "req1_paragraph_lines_one_block": case_req1_paragraph_lines_one_block,
     "req2_no_letters_lost": case_req2_no_letters_lost,
@@ -1572,6 +1613,7 @@ CASES = {
     "edge_body_lines": case_edge_body_lines,
     "wide_caesura_verse": case_wide_caesura_verse,
     "running_head_spacing": case_running_head_spacing,
+    "unicode_hyphen_joins": case_unicode_hyphen_joins,
 }
 
 

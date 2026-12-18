@@ -25,8 +25,14 @@ if [ ! -d "$ROOT/Vendor/PDFium.xcframework" ] || [ ! -d "$ROOT/Vendor/PDFium/inc
     exit 1
 fi
 
+# Packages/ is gitignored too. A missing or stale FluidAudio tree (an older
+# patch) fails the build late with a missing KokoroAneEnglishTextFrontend, so
+# check the fetch stamp up front.
+"$ROOT/Scripts/fetch-fluidaudio.sh" --check
+
 echo "== 1/6 invariants =="
 "$ROOT/Scripts/check-invariants.sh"
+"$ROOT/Scripts/test-fetch-scripts.sh"
 
 echo "== 2/6 binding drift =="
 "$ROOT/Scripts/test-binding-drift.sh"

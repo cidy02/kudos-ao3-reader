@@ -47,24 +47,34 @@ typedef struct {
 /// The scene-break marker emitted for drawn rules and blank-space breaks.
 extern const char *const KPPSceneBreakMarker;
 
-/// One entry per page, each holding that page's paragraph blocks with UTF-16 italic and bold runs.
-/// Returns NULL when the document cannot be opened, with `error` set.
+/// One entry per page, each holding that page's paragraph blocks with UTF-16 italic and bold runs. A page that cannot
+/// be read keeps its slot, empty, with its error.
+/// Returns NULL with `error` set when the document cannot be opened, and with KPL_ERR_MEMORY when memory runs out
+/// while its pages are turned into paragraphs (never a document with pages missing or cut short).
 KPPDocument *kpp_styled_paragraphs(const char *path, KPLError *error);
 
-/// One entry per page, each holding that page's lines (blocks with no styling, one per line).
+/// One entry per page, each holding that page's lines (blocks with no styling, one per line). NULL as for
+/// kpp_styled_paragraphs.
 KPPDocument *kpp_lines(const char *path, KPLError *error);
+
+/// kpp_lines for the first page alone (a document of one page, or of none when the PDF has no pages), without
+/// reading the pages after it.
+KPPDocument *kpp_first_page_lines(const char *path, KPLError *error);
 
 void kpp_document_free(KPPDocument *document);
 
 // Incremental form, so tests can run the rules over pages they built by hand.
 typedef struct KPPBuilder KPPBuilder;
 KPPBuilder *kpp_builder_new(void);
-/// Adds the next page. Returns KPL_OK or KPL_ERR_MEMORY.
+/// Adds the next page. Returns KPL_OK or KPL_ERR_MEMORY. After KPL_ERR_MEMORY the builder has failed: every later
+/// add fails too and kpp_builder_finish frees it and returns NULL, so a caller cannot end up with a page cut short
+/// or later pages in the wrong slots.
 KPLError kpp_builder_add_page(KPPBuilder *builder, const KPLPage *page);
-/// Finishes the document (document-wide heading and scene-break passes) and frees the builder.
+/// Finishes the document (document-wide heading and scene-break passes) and frees the builder. Returns NULL when
+/// the builder has failed or memory runs out.
 KPPDocument *kpp_builder_finish(KPPBuilder *builder);
 
-/// Lines of one page (for kpp_lines and tests). Returns KPL_OK or KPL_ERR_MEMORY.
+/// Lines of one page (for kpp_lines and tests). Returns KPL_OK, or KPL_ERR_MEMORY with `out` left empty.
 KPLError kpp_page_lines(const KPLPage *page, KPPPage *out);
 
 #ifdef __cplusplus

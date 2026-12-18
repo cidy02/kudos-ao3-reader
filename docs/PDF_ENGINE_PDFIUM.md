@@ -211,7 +211,15 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   a compound's own word ("nine-" then "teenth-century" reads "nineteenth-century"); a line ending in an em or en dash
   after a letter, or a line starting with an em dash that runs straight into the next word after a line ending in a
   letter, joins with nothing; Chinese and Japanese join with nothing. A short line whose next line's first word would
-  have fitted on it keeps its line break (verse, letters).
+  have fitted on it keeps its line break (verse, letters), unless it ends in a letter and a hyphen.
+  "Letter", "lowercase" and "capital" in these rules are Unicode's (general category L, Ll, and Lu or Lt), read from
+  tables that `Tests/pdf-layout/gen_unicode_tables.py` generates from Python's `unicodedata` into a marked section of
+  `KudosPDFParagraphs.c` (`make test` checks that the section matches), so Polish, Greek and Cyrillic words break and
+  join as English ones do: "ma-" then "ły" reads "mały", "га-" then "вань" reads "гавань", "ŻÓŁ-" then "TY" reads
+  "ŻÓŁTY", "ΕΙΣΟ-" then "ΔΟΣ" reads "ΕΙΣΟΔΟΣ". A stammer's fragment is matched through Unicode's one-letter lowercase
+  ("Ł-" then "ładnie", "Н-" then "нет" keep the hyphen); no capital outside basic Latin lowers to a basic Latin letter
+  there (the Kelvin sign is left out), and the vowel test for two- and three-letter fragments and the English word
+  lists stay basic Latin, so English text joins exactly as before.
 - **Scene breaks.** A drawn rule across the text, a centred line of spaces at a page edge, or an empty band clearly
   taller than the document's usual paragraph gap (at least 2.2 times its median and two line heights) becomes a scene
   break. In a document whose paragraphs mostly follow one another with no space between (three or more such boundaries,
@@ -326,6 +334,22 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   the mapping is built from the page box's own corner, so a normal-size page whose box starts tens of millions of
   points from the origin keeps its text. Coordinates are single-precision floats, so on a page tens of millions of
   points across, text far from its top left corner loses position detail and its lines may break wrongly.
+
+## Errors and entry points
+
+- A page PDFium cannot read keeps its own slot as an empty page with its error (`KPPPage.error`); the converter OCRs
+  it like any page without text.
+- When memory runs out while pages are turned into paragraphs or lines (`kpp_styled_paragraphs`, `kpp_lines`,
+  `kpp_first_page_lines`), the call returns NULL with `KPL_ERR_MEMORY`, never a document with a page cut short or later
+  pages in the wrong slots. A `KPPBuilder` whose add failed stays failed: later adds fail too and
+  `kpp_builder_finish` frees it and returns NULL. The bridge's `readStyledParagraphsPerPage(forPDFAtPath:)` throws
+  that as `KudosPDFTextErrorOutOfMemory` in `KudosPDFTextErrorDomain` (other codes are the other `KPLError` values),
+  and `PDFWorkConverter` fails the import on it instead of falling back to OCR, which would import a short book as a
+  whole one. The C unit tests are built with `KPP_TESTING`, which lets them fail each allocation in
+  `KudosPDFParagraphs.c` in turn and check that every one fails the document.
+- `kpp_first_page_lines` (bridge: `linesOfFirstPage(forPDFAtPath:)`) gives the first page's lines alone, as
+  `kpp_lines` would, for the metadata page `PDFWorkConverter` parses; it lays out no other page (the line-pitch
+  estimate every page's layout uses still samples up to 12 pages).
 
 The process record is `docs/cleanroom/pdf-process-record.md`.
 

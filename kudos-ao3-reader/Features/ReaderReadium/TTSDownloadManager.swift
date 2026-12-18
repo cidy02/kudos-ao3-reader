@@ -120,7 +120,7 @@ public final class TTSDownloadManager: NSObject {
     /// can say why Kokoro needs a new download. Cleared once the new Int8
     /// pack is installed; Settings also shows it only while that pack is
     /// missing.
-    static let removedLegacyPackDefaultsKey = "readerSpeechRemovedLegacySherpaPack"
+    nonisolated static let removedLegacyPackDefaultsKey = "readerSpeechRemovedLegacySherpaPack"
 
     private static func clearRemovedLegacyPackNote() {
         UserDefaults.standard.removeObject(forKey: removedLegacyPackDefaultsKey)
@@ -358,29 +358,43 @@ public final class TTSDownloadManager: NSObject {
         return isVerifiedPack(pack, in: modelDirectory)
     }
 
-    /// The pack's files and folders are all present (and no file is empty).
-    /// For the Int8 pack, which has no validation marker, this is the whole
-    /// installed check; `nonisolated` so the launch cleanup can ask it.
+    /// The pack is complete: the model and every support file the engine
+    /// reads, with each pinned voice at its exact size
+    /// (`KokoroRuntimeFingerprint.isCompleteRuntime`, the same check the
+    /// installer and the engine use). For the Int8 pack, which has no
+    /// validation marker, this is the whole installed check, so an incomplete
+    /// folder shows as not downloaded and Settings offers the download again
+    /// (the install swaps a complete staged folder over it). `nonisolated` so
+    /// the launch cleanup can ask it.
     nonisolated static func hasRequiredFiles(
         for pack: KokoroModelPack,
         in modelDirectory: URL
     ) -> Bool {
-        let fm = FileManager.default
-        let requiredFiles = pack.requiredFileNames
-        let requiredDirs = KokoroRuntimeFingerprint.supportDirectoryNames
+        KokoroRuntimeFingerprint.isCompleteRuntime(
+            modelFileName: pack.modelFileName,
+            in: modelDirectory
+        )
+    }
 
-        for file in requiredFiles {
-            let path = modelDirectory.appendingPathComponent(file).path
-            if !fm.fileExists(atPath: path) { return false }
-            if (try? fm.attributesOfItem(atPath: path)[.size] as? Int) == 0 { return false }
-        }
+    /// A download, install, verify or cancel is running for `pack` now. Unlike
+    /// `statusPack == pack`, a settled status (idle, completed, failed) does
+    /// not count, so Settings can show notes about the pack while it is idle.
+    func isOperationActive(for pack: KokoroModelPack) -> Bool {
+        Self.isOperationActive(status: status, statusPack: statusPack, for: pack)
+    }
 
-        for dir in requiredDirs {
-            var isDir: ObjCBool = false
-            let path = modelDirectory.appendingPathComponent(dir).path
-            if !fm.fileExists(atPath: path, isDirectory: &isDir) || !isDir.boolValue { return false }
+    static func isOperationActive(
+        status: Status,
+        statusPack: KokoroModelPack?,
+        for pack: KokoroModelPack
+    ) -> Bool {
+        guard statusPack == pack else { return false }
+        switch status {
+        case .downloading, .extracting, .installing, .verifying, .cancelling:
+            return true
+        case .idle, .completed, .failed:
+            return false
         }
-        return true
     }
 
     func refreshStatus(for pack: KokoroModelPack) {
@@ -827,11 +841,7 @@ public final class TTSDownloadManager: NSObject {
     }
 
     private nonisolated static func hasCompleteInt8Runtime(in directory: URL) -> Bool {
-        for fileName in KokoroModelPack.int8V10.requiredFileNames {
-            let file = directory.appendingPathComponent(fileName)
-            guard (try? KokoroRuntimeFingerprint.byteCount(of: file)) ?? 0 > 0 else { return false }
-        }
-        return KokoroRuntimeFingerprint.hasCompleteSupportFiles(in: directory)
+        hasRequiredFiles(for: .int8V10, in: directory)
     }
 
     private nonisolated static func throwIfCancelled(_ isCancelled: () -> Bool) throws {

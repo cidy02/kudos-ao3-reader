@@ -916,10 +916,10 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
             return nil
         }
         let modelURL = modelDirectory.appendingPathComponent(modelPack.modelFileName)
-        let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: modelURL.path),
-              KokoroRuntimeFingerprint.hasCompleteSupportFiles(in: modelDirectory)
-        else {
+        guard KokoroRuntimeFingerprint.isCompleteRuntime(
+            modelFileName: modelPack.modelFileName,
+            in: modelDirectory
+        ) else {
             Log.tts.error("Kokoro ONNX engine unavailable: pack files missing")
             return nil
         }

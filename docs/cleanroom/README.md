@@ -6,7 +6,8 @@ the editor's AO3 cleaning code in editor-core (earlier a port of otwarchive's GP
 
 Each piece was written by a separate writer that saw only a behaviour-only spec and the inputs listed in its record.
 No writer saw the copyleft code or a port of it: not MuPDF's source, headers or documentation, not otwarchive's Ruby,
-not the old editor-core port and not the old word counter. One input is Kudos's own code that was being replaced: the PDF writer read `KudosMuPDF.h` and
+not the old editor-core port and not the old word counter. One input is Kudos's own code that was being replaced: the
+PDF writer read `KudosMuPDF.h` and
 `KudosMuPDF.m`, Kudos's wrapper around MuPDF that held Kudos's paragraph rules and thresholds, which its spec permits
 (pdf-process-record.md, "What was opened", 03:13:15). Its paragraph rules were rewritten in C from that file with the
 same thresholds; `KudosMuPDF.h/.m` were then deleted.
@@ -28,11 +29,11 @@ The code each writer produced (`.agents/skills/ao3-ground-truth/SKILL.md` refers
 | Word counter | `kudos-ao3-reader/Models/AO3WordCounter.swift` |
 
 Only these five editor-core files were rewritten clean-room. The rest of `editor-core/src/` (load, build, serializer,
-editor, paste cleaner, bridge) was not part of the rewrite. Fixes made later to the clean-room files in nineteen
-rounds of adversarial review (2026-12-14 to 2026-12-17), in the PDF layout files and in `clean.ts`, `sanitize.ts`,
-`paragraph-maker.ts` and `addressable.ts`, were made under the same rules (never open MuPDF, the old port or
-otwarchive); every fixer whose reads are recorded kept to them, and the round 3 PDF fixer's reads are not recorded.
-Who made each change and what they read is in `review-rounds-record.md`.
+editor, paste cleaner, bridge) was not part of the rewrite. Fixes made later to the clean-room files in nineteen rounds
+of adversarial review (2026-12-14 to 2026-12-17) and one outside review (2026-12-18), in the PDF layout files and in
+`clean.ts`, `sanitize.ts`, `paragraph-maker.ts` and `addressable.ts`, were made under the same rules (never open MuPDF,
+the old port or otwarchive); every fixer whose reads are recorded kept to them, and the round 3 and round 20 PDF fixers'
+full reads are not recorded. Who made each change and what they read is in `review-rounds-record.md`.
 
 Two Xcode project changes were written as patches and then applied to `AO3_App_OpenSource.xcodeproj` in commit
 5806d2a75; the patches stay here as the record of what changed:

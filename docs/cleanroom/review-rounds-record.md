@@ -1,13 +1,20 @@
 # Adversarial review rounds: who changed the clean-room files, and what they had seen
 
 After the clean-room writers finished (2026-12-13), the branch `claude/rd-license-cleanroom` went through rounds of
-adversarial review from 2026-12-14 (rounds 1 and 2) to 2026-12-17 (rounds 3 to 15 on 2026-12-16, rounds 16 to 19 on
-2026-12-17), at the owner's request ("you
-can use adversarial review subagents with fresh context to find bugs and inaccuracies in your code. until you can't
-find any other"). Each round had separate
-fresh-context reviewer sessions, which reported findings and edited nothing, then separate fixer sessions, which
-edited the code. The coordinating session (the license thread) committed the results. No reviewer or fixer was the
-original writer of the file it touched.
+review from 2026-12-14 to 2026-12-18: adversarial rounds 1 and 2 on 2026-12-14, rounds 3 to 15 on 2026-12-16 and
+rounds 16 to 19 on 2026-12-17, at the owner's request ("you can use adversarial review subagents with fresh context to
+find bugs and inaccuracies in your code. until you can't find any other"), then round 20 on 2026-12-18, an outside
+review by another model family (GPT Astra), also at the owner's request.
+
+Reviewers were always separate fresh-context sessions, which reported findings and edited nothing. Who then fixed the
+findings differed by round, and each row below says which:
+
+- Separate fresh-context fixer sessions fixed rounds 1 to 3, the round 4 and 5 PDF findings, and the round 20 editor
+  and PDF findings.
+- The coordinating session (the license thread) fixed every other row, as marked. It was never the original writer of
+  any clean-room file and worked under the same reading rules as the writers.
+
+The coordinating session committed every round. No reviewer or fixer was the original writer of the file it touched.
 
 Every reviewer and fixer prompt carried the same rules as the writers had:
 
@@ -21,14 +28,15 @@ Every reviewer and fixer prompt carried the same rules as the writers had:
 - Read Aloud: never read eSpeak or espeak-ng source.
 - Never open archiveofourown.org.
 
-Each fixer reported what it read, except the round 3 PDF fixer (see its row). Summary:
+Each fixer reported what it read, except the round 3 and round 20 PDF fixers (see their rows). The last column
+separates clean-room files from supporting files changed in the same round. Summary:
 
-| Round | Area | Fixer read | Clean-room files changed |
+| Round | Area | Fixer read | Files changed (clean-room; supporting) |
 |---|---|---|---|
 | 1 | PDF | spec, `PDF_ENGINE_PDFIUM.md`, current `KudosPDFLayout.*`, `KudosPDFParagraphs.*`, `KudosPDFText.*`, `Tests/pdf-layout`, the reviewer's repro PDFs | `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` |
-| 1 | Editor | spec, goldens, current `editor-core/src`, otwarchive's LICENSE file | `clean.ts`, `sanitize.ts`, `paragraph-maker.ts`, `ruby.ts` |
+| 1 | Editor | spec, goldens, current `editor-core/src`, otwarchive's LICENSE file | clean-room: `clean.ts`, `sanitize.ts`, `paragraph-maker.ts`; supporting: `ruby.ts` |
 | 2 | PDF | spec, `PDF_ENGINE_PDFIUM.md`, current layout files (and this branch's own earlier versions of them, to build a "before" binary), `Tests/pdf-layout`, the reviewer's repros | `KudosPDFLayout.c/.h` |
-| 2 | Editor | current `editor-core/src` files it changed, `docs/cleanroom` records, headings of section 6 of `docs/audits/editor-clean-room-record.md` on `claude/rd-license-editor` | `paragraph-maker.ts`, `addressable.ts` (one regex), new `scan.ts`, `html5.ts` |
+| 2 | Editor | current `editor-core/src` files it changed, `docs/cleanroom` records, headings of section 6 of `docs/audits/editor-clean-room-record.md` on `claude/rd-license-editor` | clean-room: `paragraph-maker.ts`, `addressable.ts` (one regex); supporting: new `scan.ts`, `html5.ts` |
 | 3 | PDF | same rules; the session hit a usage limit before reporting, so its read list is not recorded. Its edits were checked afterwards by the coordinating session (tests, sanitizers, the reviewer's repros) | `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` |
 | 3 | Editor | current `src/{clean,paragraph-maker,serialize,sanitize,load}.ts`, `src/paste/index.ts` (part), `scripts/bundle.ts` (head), the tests it changed, `test/golden/make-corpus.ts`, the spec and README sections it edited | `clean.ts`, `paragraph-maker.ts`, `sanitize.ts` |
 | 4 | PDF | current `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` (parts), `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md` (Columns), the reviewer's repro generators, and a copy of this branch's previous `KudosPDFLayout.c` the reviewer built for comparison | `KudosPDFLayout.c` |
@@ -52,7 +60,13 @@ Each fixer reported what it read, except the round 3 PDF fixer (see its row). Su
 | 18 | PDF | the coordinating session fixed it: current `KudosPDFLayout.c`, `KudosPDFParagraphs.c`, `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md`, `REVIEW-LATER.md`, the reviewers' repro generators (LibreOffice documents and hand-written PDFs they wrote themselves) and their PDFs and outputs, PDFium's character dump of them, this branch's round 16 and 17 builds and source (for comparison), and generated LibreOffice books with known paragraphs (old against new) | `KudosPDFLayout.c` (right-to-left bracket runs: nested and crossing brackets, chain lines, wide spacing), `KudosPDFParagraphs.c` (shouted stammers, capitals in compounds, scene breaks at exact spacing and in spaced runs), `Tests/pdf-layout` |
 | 19 | PDF | the coordinating session fixed it: current `KudosPDFLayout.c`, `KudosPDFParagraphs.c`, `Tests/pdf-layout` sources, `PDF_ENGINE_PDFIUM.md`, `REVIEW-LATER.md`, the reviewers' repro generators (LibreOffice documents and hand-written PDFs they wrote themselves) and their PDFs and outputs, PDFium's character dump of them, this branch's round 17 and 18 builds and source (for comparison), and generated LibreOffice books with known paragraphs (old against new) | `KudosPDFLayout.c` (right-to-left bracket runs: the first line's last open bracket, one step for the run), `KudosPDFParagraphs.c` (scenes of one paragraph, smaller type above a scene break, spaced runs across a page turn, capitals with one-letter words and apostrophes), `Tests/pdf-layout` |
 
-None of the fixers whose reads are recorded opened MuPDF, otwarchive code, the pre-branch versions of the rewritten
-files, or AO3; the round 3 PDF fixer had the same rules in its prompt, but its reads are not recorded.
+| 20 | Editor | a fresh-context fixer session (outside review by GPT Astra): the editor spec (the only file it opened outside `editor-core`), current `editor-core/src`, the goldens and tests | clean-room: `paragraph-maker.ts` (marker symbols), `sanitize.ts` (own-property attribute counts); supporting: `golden.test.ts`, `unit.test.ts`, `paste-cleaner.test.ts`, the regenerated bundle |
+| 20 | PDF | a fresh-context fixer session (outside review by GPT Astra), with the PDF rules in its prompt; it reported keeping them, but its full read list was not saved | clean-room: `KudosPDFParagraphs.c/.h` (out-of-memory failures, generated Unicode tables, spaced runs, first-page lines), `KudosPDFText.h/.m` (bridge errors); supporting: `PDFWorkConverter.swift`, `PDF_ENGINE_PDFIUM.md`, `Tests/pdf-layout` (new `gen_unicode_tables.py`) |
+| 20 | Other | the coordinating session: the fetch and pack scripts, the Read Aloud Swift files and tests, OCR cancellation in `PDFWorkConverter.swift` and `UserDocumentImport.swift`, `editor-core/NOTICE`, `tts-licences.md`, `REVIEW-LATER.md`, this record | none (no clean-room file) |
 
-Findings that were left open are in `REVIEW-LATER.md` ("From the adversarial review").
+None of the fixers whose reads are recorded opened MuPDF, otwarchive code, the pre-branch versions of the rewritten
+files, or AO3; the round 3 and round 20 PDF fixers had the same rules in their prompts, but their full reads are not
+recorded.
+
+Findings that were left open are in `REVIEW-LATER.md` ("From the adversarial review", and "Outside review: GPT Astra"
+for round 20).

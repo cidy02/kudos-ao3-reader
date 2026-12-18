@@ -506,3 +506,42 @@ show no change from round 18 apart from these, and the sanitizer runs pass.
 111. PDF paragraphs, scene breaks: in a book with no space between paragraphs, a paragraph whose last line alone is set
      smaller (a one-line tail in smaller type) can lose the scene break below it, because the boundary is measured
      against the page's line gap; round 17 missed these too. Not fixed.
+
+### Outside review: GPT Astra (2026-12-18)
+GPT Astra reviewed `15010da4d..0a41a7ac2` (verdict HOLD, 19 findings) and every finding was fixed in round 20, each
+with a test where one could be written: paste no longer turns a lone line reading "short", "long" or "br" into
+formatting; the PDFium fetch script deletes only its own work folder inside `PDFIUM_WORK_DIR`; the FluidAudio fetch
+script stamps its checkout and the IPA build and `verify.sh` refuse a checkout made by an older recipe; an iPhone on
+iOS 27 that gave up on the Core ML engine gets the ONNX engine, its download and its voices, and Settings and playback
+share one engine choice; the note about the removed old voice pack shows whenever that pack was removed; a half-copied
+Int8 pack no longer counts as installed, so it can be downloaded again; the legacy-folder test uses literal folder
+names; out-of-memory failures in the PDF paragraph builder fail the import instead of shifting or dropping pages;
+Polish, Greek and Cyrillic words broken with a hyphen join again (generated Unicode tables); the scene-break run scan
+stops at three; a failed final allocation no longer leaks pages; the PDF metadata page is read without laying out the
+whole document a second time, and OCR stops between pages when an import is cancelled; the editor's loss counters use
+objects with no prototype; the voice pack script checks its output against the pinned digest and size;
+`editor-core/NOTICE`, `review-rounds-record.md` and the voices row of `tts-licences.md` now say what happened; and the
+pinned ONNX Runtime build is recorded in `tts-licences.md`. Left open:
+
+112. ONNX Runtime from Microsoft: the plan is to move iOS (and Android) to a Microsoft-published 1.32.0 build. No
+     1.32.0 release of `microsoft/onnxruntime-swift-package-manager` was found on 2026-12-18; the newest seen there was
+     1.24.2, older than the pinned 1.27.1 (a page copy, since GitHub could not be opened live from the cloud machine).
+     ONNX Runtime 1.32.0 itself is out (PyPI, NuGet, Maven). Until Microsoft publishes it, the choices are to wait, to
+     use Microsoft's CocoaPods `onnxruntime-c` pod if it carries 1.32.0 (not checked), or to build Microsoft's `v1.32.0`
+     tag ourselves and host the xcframework with our own checksum. The move touches `project.pbxproj` (package
+     reference and product), `Package.resolved`, `KudosKokoroOnnx.c` (header include and `OrtGetApiBase`, Core ML
+     options), the CPU retry in `OnnxKokoroTTSService.swift`, and the notices, which must be worked out again from the
+     new tag. Not done; the pin was left as it is on purpose.
+113. Shared voice pack: the iOS pack (`kokoro-onnx-v1_0-1`, root `kokoro-onnx-v1_0`, no manifest, 119,019,524 bytes)
+     cannot serve the Android app as it is (root `kokoro-v1_0-onnx-en`, a format-1 manifest, 77,898,299 bytes). The
+     smallest shared release would be one versioned root folder with a manifest, a single copy of the weights and
+     voices, a token map checked against both apps, both lexicons, and each platform's G2P files, with both apps
+     changed together. Not done; the release was left as it is on purpose.
+114. Kokoro voices: which speakers each of the 28 voices was made from is not published, so speaker provenance is
+     unverified (see the voices row of `tts-licences.md`).
+115. The round 20 Swift changes (Read Aloud engine choice, pack completeness check, PDF bridge errors, first-page lines,
+     cancellation) were syntax-checked only; Swift cannot be compiled on the cloud machine. They need a Mac build and
+     the unit tests before the branch lands.
+116. Existing checkouts: a `Packages/FluidAudio` fetched before round 20 has no stamp, so the next `verify.sh` or IPA
+     build stops with a message to run `Scripts/fetch-fluidaudio.sh --force` once.
+117. The round 20 PDF fixer kept to the PDF reading rules by its own report, but its full read list was not saved.

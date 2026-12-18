@@ -54,7 +54,8 @@ nonisolated enum PDFWorkConverter {
         // through paragraph reflow, which merges this page's short ragged label lines
         // into one blob — and the parser then read `Storylink:` as part of `Story:`'s
         // value and produced junk like a rating of "MStatus: Complete".
-        let rawFirstPage = KudosPDFText.linesPerPage(forPDFAtPath: url.path)?.first
+        // Only the first page is read here: the rest of the document is not laid out a second time.
+        let rawFirstPage = KudosPDFText.linesOfFirstPage(forPDFAtPath: url.path)
             ?? lines(of: document.page(at: 0)?.string ?? "")
         let front = CalibreMetadataPage.parse(lines: rawFirstPage)
 
@@ -127,7 +128,22 @@ nonisolated enum PDFWorkConverter {
     /// PDFKit is still used for two things it is good at: document attributes, and
     /// rasterizing pages for the OCR fallback.
     private static func pageBlocks(of document: PDFDocument, path: String) throws -> [[PDFStyledBlock]] {
-        guard let extracted = KudosPDFText.styledParagraphsPerPage(forPDFAtPath: path), !extracted.isEmpty else {
+        let extracted: [[KudosPDFBlock]]
+        do {
+            extracted = try KudosPDFText.readStyledParagraphsPerPage(forPDFAtPath: path)
+        } catch {
+            let failure = error as NSError
+            if failure.domain == KudosPDFTextErrorDomain, failure.code == KudosPDFTextErrorOutOfMemory {
+                // Memory ran out partway through the layout. Falling back would import a book with pages
+                // missing as if it were whole, so the import fails instead.
+                Log.library.error("PDF layout ran out of memory; failing the import")
+                throw error
+            }
+            extracted = []
+        }
+        // The layout above runs in C and cannot stop partway; a cancelled import stops as soon as it returns.
+        try Task.checkCancellation()
+        guard !extracted.isEmpty else {
             // PDFium could not open it at all. PDFKit already opened it (the caller
             // checked), so the document exists but has no text PDFium can reach —
             // treat it as a scan and let OCR decide.
@@ -157,7 +173,7 @@ nonisolated enum PDFWorkConverter {
         // A document can carry text on most pages and an image on one — a scanned
         // title page, or a cover exported as a picture. Those pages are OCR'd
         // individually; without this they import as nothing at all, silently.
-        return withOCRForEmptyPages(pages, of: document)
+        return try withOCRForEmptyPages(pages, of: document)
     }
 
     /// Fills in pages that yielded no text of their own by OCR'ing just those pages.
@@ -167,7 +183,7 @@ nonisolated enum PDFWorkConverter {
     private static func withOCRForEmptyPages(
         _ pages: [[PDFStyledBlock]],
         of document: PDFDocument
-    ) -> [[PDFStyledBlock]] {
+    ) throws -> [[PDFStyledBlock]] {
         let emptyPages = pages.indices.filter { pages[$0].isEmpty }
         guard !emptyPages.isEmpty else { return pages }
 
@@ -179,6 +195,8 @@ nonisolated enum PDFWorkConverter {
             )
         }
         for index in budgeted {
+            // OCR takes up to a second a page, so a cancelled import stops here between pages.
+            try Task.checkCancellation()
             guard let page = document.page(at: index), let image = render(page) else { continue }
             let recognized = recognizeText(in: image)
             guard !recognized.isEmpty else { continue }
@@ -228,6 +246,7 @@ nonisolated enum PDFWorkConverter {
 
         var pages: [[String]] = []
         for index in 0..<pageCount {
+            try Task.checkCancellation()
             guard let page = document.page(at: index), let image = render(page) else {
                 pages.append([])
                 continue

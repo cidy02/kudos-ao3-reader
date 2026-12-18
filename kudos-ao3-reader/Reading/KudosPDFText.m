@@ -4,6 +4,9 @@
 
 #import "KudosPDFParagraphs.h"
 
+NSErrorDomain const KudosPDFTextErrorDomain = @"KudosPDFTextErrorDomain";
+NSInteger const KudosPDFTextErrorOutOfMemory = KPL_ERR_MEMORY;
+
 @implementation KudosPDFBlock
 
 - (instancetype)initWithText:(NSString *)text
@@ -46,8 +49,10 @@ static NSArray<NSValue *> *KudosRanges(const KPPRange *ranges, size_t count) {
     return values;
 }
 
-/// Runs `open` on the file and hands back the C document, or NULL when the path is empty or unreadable.
-static KPPDocument *KudosOpen(NSString *path, KPPDocument *(*open)(const char *, KPLError *)) {
+/// Runs `open` on the file and hands back the C document, or NULL when the path is empty or unreadable, with why in
+/// `outError` (KPL_ERR_MEMORY when memory ran out while the pages were laid out).
+static KPPDocument *KudosOpen(NSString *path, KPPDocument *(*open)(const char *, KPLError *), KPLError *outError) {
+    *outError = KPL_ERR_FILE;
     if (path.length == 0) {
         return NULL;
     }
@@ -58,7 +63,10 @@ static KPPDocument *KudosOpen(NSString *path, KPPDocument *(*open)(const char *,
     KPLError error = KPL_OK;
     KPPDocument *document = open(fileSystemPath, &error);
     if (document == NULL) {
-        NSLog(@"KudosPDFText: could not open PDF (error %d)", (int)error);
+        *outError = error != KPL_OK ? error : KPL_ERR_UNKNOWN;
+        NSLog(@"KudosPDFText: could not open PDF (error %d)", (int)*outError);
+    } else {
+        *outError = KPL_OK;
     }
     return document;
 }
@@ -82,8 +90,21 @@ static KPPDocument *KudosOpen(NSString *path, KPPDocument *(*open)(const char *,
 }
 
 + (nullable NSArray<NSArray<KudosPDFBlock *> *> *)styledParagraphsPerPageForPDFAtPath:(NSString *)path {
-    KPPDocument *document = KudosOpen(path, kpp_styled_paragraphs);
+    return [self styledParagraphsPerPageForPDFAtPath:path error:NULL];
+}
+
++ (nullable NSArray<NSArray<KudosPDFBlock *> *> *)styledParagraphsPerPageForPDFAtPath:(NSString *)path
+                                                                                error:(NSError **)error {
+    KPLError code = KPL_OK;
+    KPPDocument *document = KudosOpen(path, kpp_styled_paragraphs, &code);
     if (document == NULL) {
+        if (error != NULL) {
+            NSString *reason = code == KPL_ERR_MEMORY ? @"Kudos ran out of memory while reading this PDF."
+                                                      : @"Kudos could not open this PDF.";
+            *error = [NSError errorWithDomain:KudosPDFTextErrorDomain
+                                         code:(NSInteger)code
+                                     userInfo:@{NSLocalizedDescriptionKey: reason}];
+        }
         return nil;
     }
     NSMutableArray<NSArray<KudosPDFBlock *> *> *pages = [NSMutableArray arrayWithCapacity:document->pageCount];
@@ -110,7 +131,8 @@ static KPPDocument *KudosOpen(NSString *path, KPPDocument *(*open)(const char *,
 }
 
 + (nullable NSArray<NSArray<NSString *> *> *)linesPerPageForPDFAtPath:(NSString *)path {
-    KPPDocument *document = KudosOpen(path, kpp_lines);
+    KPLError code = KPL_OK;
+    KPPDocument *document = KudosOpen(path, kpp_lines, &code);
     if (document == NULL) {
         return nil;
     }
@@ -125,6 +147,24 @@ static KPPDocument *KudosOpen(NSString *path, KPPDocument *(*open)(const char *,
     }
     kpp_document_free(document);
     return pages;
+}
+
++ (nullable NSArray<NSString *> *)linesOfFirstPageForPDFAtPath:(NSString *)path {
+    KPLError code = KPL_OK;
+    KPPDocument *document = KudosOpen(path, kpp_first_page_lines, &code);
+    if (document == NULL) {
+        return nil;
+    }
+    NSMutableArray<NSString *> *lines = nil;
+    if (document->pageCount > 0) {
+        const KPPPage *page = &document->pages[0];
+        lines = [NSMutableArray arrayWithCapacity:page->count];
+        for (size_t index = 0; index < page->count; index++) {
+            [lines addObject:KudosStringFromBlock(&page->blocks[index])];
+        }
+    }
+    kpp_document_free(document);
+    return lines;
 }
 
 @end

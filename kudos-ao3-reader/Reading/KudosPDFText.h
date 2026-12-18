@@ -4,6 +4,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// The domain of the errors `readStyledParagraphsPerPage(forPDFAtPath:)` throws. Codes are KudosPDFLayout's KPLError
+/// values (1 file unreadable, 2 not a PDF, 3 needs a password, 4 unsupported encryption, 6 out of memory, ...).
+FOUNDATION_EXPORT NSErrorDomain const KudosPDFTextErrorDomain;
+/// The code of the error thrown when memory ran out while the document's pages were turned into paragraphs: the
+/// import must fail, as falling back would make a book with pages missing.
+FOUNDATION_EXPORT NSInteger const KudosPDFTextErrorOutOfMemory;
+
 /// One extracted paragraph block together with its inline italic and bold runs.
 ///
 /// Ranges are UTF-16 `NSRange` values wrapped in `NSValue`, indexing into `text`.
@@ -47,11 +54,23 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSArray<NSArray<KudosPDFBlock *> *> *)styledParagraphsPerPageForPDFAtPath:(NSString *)path
     NS_SWIFT_NAME(styledParagraphsPerPage(forPDFAtPath:));
 
+/// The same blocks as `styledParagraphsPerPage(forPDFAtPath:)`, throwing an error in `KudosPDFTextErrorDomain`
+/// instead of returning nil, so the caller can tell a document that cannot be opened (fall back) from one whose
+/// layout ran out of memory (`KudosPDFTextErrorOutOfMemory`: fail).
++ (nullable NSArray<NSArray<KudosPDFBlock *> *> *)styledParagraphsPerPageForPDFAtPath:(NSString *)path
+                                                                                error:(NSError **)error
+    NS_SWIFT_NAME(readStyledParagraphsPerPage(forPDFAtPath:));
+
 /// One entry per page, each holding that page's lines, not paragraphs (for metadata pages whose `Label: value`
 /// rows must be read one line at a time).
 /// Returns nil when the document cannot be opened.
 + (nullable NSArray<NSArray<NSString *> *> *)linesPerPageForPDFAtPath:(NSString *)path
     NS_SWIFT_NAME(linesPerPage(forPDFAtPath:));
+
+/// The first page's lines, as `linesPerPage(forPDFAtPath:)?.first` gives them, without reading the pages after it.
+/// Returns nil when the document cannot be opened or has no pages.
++ (nullable NSArray<NSString *> *)linesOfFirstPageForPDFAtPath:(NSString *)path
+    NS_SWIFT_NAME(linesOfFirstPage(forPDFAtPath:));
 
 @end
 

@@ -5,6 +5,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState } from 'prosemirror-state';
 import { activate, load, parse, sanitizeValue, schema, serialize, serializeDoc, snapshot, lint, FIELD_LIMITS } from '../src/index.ts';
 import { docArb } from './arb.ts';
+import { paragraphStage } from '../src/clean.ts';
 
 const n = schema.nodes;
 const m = schema.marks;
@@ -12,6 +13,8 @@ const html = (s: string, v: 'content' | 'notes' | 'summary' = 'content') => seri
 const text = (s: string, ...marks: ReturnType<typeof m.strong.create>[]) => schema.text(s, marks);
 const para = (...c: PMNode[]) => n.paragraph!.create(null, c);
 const doc = (...b: PMNode[]) => n.doc!.create(null, b);
+/** A loss report's counts: an object without a prototype, so any element or attribute name counts as itself. */
+const dict = (o: Record<string, number>) => Object.assign(Object.create(null) as Record<string, number>, o);
 
 test('S1-S3: fragment, void elements without a slash, quoting and escapes', () => {
   assert.equal(serialize(doc(para(text('a'), n.hard_break!.create(), text('b')), n.horizontal_rule!.create({ width: '5"0&' }))), '<p>a<br>b</p>\n<hr width="5&quot;0&amp;">');
@@ -123,17 +126,60 @@ test('field variants: class survives in content and notes, never in summary; emb
 
 test('loss report (6.9): dropped elements and attributes are counted, with the AO3 rule that removes them', () => {
   const r = lint('<p style="a" id="b"><font color="red">x</font><font>y</font><marquee>z</marquee><script>1</script></p><p onclick="x" style="c">w</p>', 'content');
-  assert.deepEqual(r.dropped.elements, { font: 2, marquee: 1, script: 1 });
-  assert.deepEqual(r.dropped.attributes, { style: 2, id: 1, onclick: 1 }); // a removed element's own attributes are not counted again
+  assert.deepEqual(r.dropped.elements, dict({ font: 2, marquee: 1, script: 1 }));
+  // a removed element's own attributes are not counted again
+  assert.deepEqual(r.dropped.attributes, dict({ style: 2, id: 1, onclick: 1 }));
   assert.equal(lint('<p class="x y">a</p>', 'summary').dropped.attributes.class, 1);
   const clean = lint('<p>fine <b>text</b></p>', 'content');
-  assert.deepEqual(clean.dropped, { elements: {}, attributes: {} });
+  assert.deepEqual(clean.dropped, { elements: dict({}), attributes: dict({}) });
   assert.equal(clean.preserved, 0);
 });
 
 test('loss report: javascript: links lose the attribute, unknown tags are unwrapped by AO3 and counted as dropped', () => {
   const r = lint('<a href="javascript:x">l</a><section>s</section>', 'content');
-  assert.deepEqual(r.dropped, { elements: { section: 1 }, attributes: { href: 1 } });
+  assert.deepEqual(r.dropped, { elements: dict({ section: 1 }), attributes: dict({ href: 1 }) });
+});
+
+test('loss report: elements and attributes named like Object members are counted as numbers', () => {
+  const names = ['constructor', 'tostring', 'hasownproperty', 'valueof', '__proto__'];
+  const attrs = names.map((a, i) => `${a}="${i}"`).join(' ');
+  const r = lint(`<p ${attrs}>x</p><p ${attrs}>y</p><constructor>z</constructor><tostring>w</tostring>`, 'content');
+  assert.deepEqual(r.dropped.elements, dict({ constructor: 1, tostring: 1 }));
+  const want = dict({});
+  const two = { value: 2, enumerable: true, writable: true, configurable: true };
+  for (const a of names) Object.defineProperty(want, a, two);
+  assert.deepEqual(r.dropped.attributes, want);
+  assert.equal(Object.getPrototypeOf(r.dropped.attributes), null);
+  for (const a of names) assert.equal(typeof r.dropped.attributes[a], 'number', a);
+  assert.equal(JSON.parse(JSON.stringify(r.dropped)).attributes.__proto__, 2, 'the bridge sends an ordinary count');
+  // a name never dropped reads as absent, not as an inherited member
+  const clean = lint('<p>fine</p>', 'content');
+  for (const a of names) assert.equal(clean.dropped.elements[a], undefined, a);
+});
+
+test('plain-text lines that read "br", "short" or "long" stay text at the start, middle and end', () => {
+  for (const w of ['br', 'short', 'long']) {
+    assert.equal(paragraphStage(`${w}\na`), `<p>${w}<br>\na</p>`);
+    assert.equal(paragraphStage(`a\n${w}\nb`), `<p>a<br>\n${w}<br>\nb</p>`);
+    assert.equal(paragraphStage(`a\n${w}`), `<p>a<br>\n${w}</p>`);
+    assert.equal(paragraphStage(`a\n\n${w}\n\nb`), `<p>a</p>\n<p>${w}</p>\n<p>b</p>`);
+    // the word behaves exactly like any other word, whatever newlines surround it
+    for (const tpl of ['W\n\n\nx', 'x\n\n\nW', 'x\nW\n\nW\n\n\nW', 'W', '<b>x\nW</b>', '<title>x\nW\n\ny</title>']) {
+      const like = paragraphStage(tpl.replaceAll('W', 'word')).replaceAll('word', w);
+      assert.equal(paragraphStage(tpl.replaceAll('W', w)), like, tpl);
+    }
+    const value = `${w}\nmiddle ${w}\n${w}\n\n${w}`;
+    assert.equal(sanitizeValue('content', value), `<p>${w}<br>\nmiddle ${w}<br>\n${w}</p>\n<p>${w}</p>`);
+    // load, snapshot with no edit, an edit, and a reload of what the edit wrote
+    const loaded = load(value, 'content');
+    assert.equal(loaded.doc.textContent.split(w).length - 1, 4);
+    assert.equal(snapshot(loaded, loaded.doc).html, value);
+    const st = EditorState.create({ doc: loaded.doc });
+    const edited = st.apply(st.tr.insertText('X', 1)).doc;
+    const written = snapshot(loaded, edited).html;
+    assert.equal(written, `<p>X${w}<br>middle ${w}<br>${w}</p>\n${w}`); // the untouched block keeps its source bytes
+    assert.ok(parse(written, 'content').eq(edited));
+  }
 });
 
 test('R1 through snapshot: an unedited document returns the original bytes, an edited one the serializer output', () => {

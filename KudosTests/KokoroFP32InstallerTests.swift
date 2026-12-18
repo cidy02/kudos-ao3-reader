@@ -21,7 +21,7 @@ struct KokoroFP32InstallerTests {
             atPath: harness.destination.appendingPathComponent("kokoro-v1.0.onnx").path
         ))
         #expect(FileManager.default.fileExists(
-            atPath: harness.destination.appendingPathComponent("voices/a.bin").path
+            atPath: harness.destination.appendingPathComponent("voices/af_heart.bin").path
         ))
         let marker = try String(
             contentsOf: harness.destination.appendingPathComponent(harness.spec.markerFileName),
@@ -199,16 +199,7 @@ struct KokoroFP32InstallerTests {
             int8Directory = root.appendingPathComponent("int8")
             destination = root.appendingPathComponent("fp32")
             downloadedModel = root.appendingPathComponent("incoming-model.onnx")
-            try fileManager.createDirectory(at: int8Directory, withIntermediateDirectories: true)
-            for fileName in KokoroRuntimeFingerprint.rootSupportFileNames {
-                try Data(fileName.utf8).write(to: int8Directory.appendingPathComponent(fileName))
-            }
-            for directoryName in KokoroRuntimeFingerprint.supportDirectoryNames {
-                let directory = int8Directory.appendingPathComponent(directoryName)
-                try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-                try Data("z".utf8).write(to: directory.appendingPathComponent("z.bin"))
-                try Data("a".utf8).write(to: directory.appendingPathComponent("a.bin"))
-            }
+            try KokoroTestSupportTree.write(in: int8Directory)
 
             let modelData = Data("tiny-fp32-model".utf8)
             try modelData.write(to: downloadedModel)
@@ -237,6 +228,36 @@ struct KokoroFP32InstallerTests {
 
         func tearDown() {
             try? FileManager.default.removeItem(at: root)
+        }
+    }
+}
+
+/// A Kokoro v1.0 support tree that passes
+/// `KokoroRuntimeFingerprint.hasCompleteSupportFiles`: the root support
+/// files, every pinned voice at its exact size, and every G2P bundle file.
+enum KokoroTestSupportTree {
+    static func write(in directory: URL) throws {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        for fileName in KokoroRuntimeFingerprint.rootSupportFileNames {
+            try Data(fileName.utf8).write(to: directory.appendingPathComponent(fileName))
+        }
+        let voices = directory.appendingPathComponent(KokoroRuntimeFingerprint.voicesDirectoryName)
+        try fileManager.createDirectory(at: voices, withIntermediateDirectories: true)
+        let voice = Data(count: Int(KokoroRuntimeFingerprint.voiceByteCount))
+        for name in KokoroRuntimeFingerprint.pinnedVoiceNames {
+            try voice.write(to: voices.appendingPathComponent("\(name).bin"))
+        }
+        for bundle in KokoroRuntimeFingerprint.supportDirectoryNames
+        where bundle != KokoroRuntimeFingerprint.voicesDirectoryName {
+            for fileName in KokoroRuntimeFingerprint.g2pBundleFileNames {
+                let url = directory.appendingPathComponent(bundle).appendingPathComponent(fileName)
+                try fileManager.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try Data(fileName.utf8).write(to: url)
+            }
         }
     }
 }

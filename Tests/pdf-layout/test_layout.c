@@ -1021,7 +1021,175 @@ static void test_right_to_left_prefix_hyphen_number(void) {
     kpl_page_free(page);
 }
 
-int main(void) {
+// MARK: - Memory running out, long spaced passages
+
+// Defined in KudosPDFParagraphs.c when it is built with KPP_TESTING (see its Allocation section).
+extern size_t kpp_test_allocations;
+extern size_t kpp_test_fail_at;
+extern size_t kpp_test_run_steps;
+
+static size_t scene_break_count(const KPPDocument *document) {
+    size_t count = 0;
+    size_t markerLength = strlen(KPPSceneBreakMarker);
+    for (size_t pageIndex = 0; pageIndex < document->pageCount; pageIndex++) {
+        const KPPPage *page = &document->pages[pageIndex];
+        for (size_t index = 0; index < page->count; index++) {
+            const KPPBlock *block = &page->blocks[index];
+            int same = block->length == markerLength;
+            for (size_t at = 0; same && at < markerLength; at++) {
+                same = block->text[at] == (uint16_t)(unsigned char)KPPSceneBreakMarker[at];
+            }
+            count += same ? 1u : 0u;
+        }
+    }
+    return count;
+}
+
+typedef KPPDocument *(*OpenDocument)(const char *path, KPLError *error);
+
+/// Opens `path` once to count the paragraph code's allocations, then once for each of them with that one failing:
+/// every such run must give NULL with KPL_ERR_MEMORY, never a document with pages missing, cut short or moved.
+static void sweep_allocation_failures(const char *directory, const char *name, OpenDocument open, const char *mode) {
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/%s.pdf", directory, name);
+    kpp_test_fail_at = 0;
+    kpp_test_allocations = 0;
+    KPLError error = KPL_OK;
+    KPPDocument *reference = open(path, &error);
+    size_t total = kpp_test_allocations;
+    CHECK(reference != NULL && total > 0, "%s %s: could not be read (error %d)", name, mode, (int)error);
+    if (reference == NULL) {
+        return;
+    }
+    size_t wrong = 0;
+    size_t firstWrong = 0;
+    for (size_t at = 1; at <= total; at++) {
+        kpp_test_allocations = 0;
+        kpp_test_fail_at = at;
+        error = KPL_OK;
+        KPPDocument *document = open(path, &error);
+        if (document != NULL || error != KPL_ERR_MEMORY) {
+            wrong++;
+            firstWrong = firstWrong != 0 ? firstWrong : at;
+        }
+        kpp_document_free(document);
+    }
+    kpp_test_fail_at = 0;
+    CHECK(wrong == 0, "%s %s: %zu of %zu failed allocations did not fail the document (first: allocation %zu)",
+          name, mode, wrong, total, firstWrong);
+    kpp_document_free(reference);
+}
+
+static void test_allocation_failures_fail_the_document(const char *directory) {
+    static const char *const names[] = {"line_joins", "drawn_rule_scene_break", "gap_scene_break",
+                                        "indent_only_scene_break", "styled_runs", "bad_page",
+                                        "unicode_hyphen_joins"};
+    for (size_t index = 0; index < sizeof(names) / sizeof(names[0]); index++) {
+        sweep_allocation_failures(directory, names[index], kpp_styled_paragraphs, "paragraphs");
+    }
+    sweep_allocation_failures(directory, "line_joins", kpp_lines, "lines");
+    sweep_allocation_failures(directory, "line_joins", kpp_first_page_lines, "first page lines");
+}
+
+/// One paragraph of `lines` lines of prose at 10 pt, its first line indented, from `baseline` down. Returns the
+/// baseline after it.
+static float add_paragraph(KPLPage *page, size_t lines, float baseline, size_t seed) {
+    for (size_t line = 0; line < lines; line++) {
+        const char *text = kProse[(seed + line) % 4];
+        char piece[128];
+        size_t length = strlen(text);
+        if (line == 0) {
+            length -= 5;                   // the indent's width
+        } else if (line + 1 == lines) {
+            length = length * 2 / 3;       // a paragraph's short last line
+        }
+        memcpy(piece, text, length);
+        piece[length] = '\0';
+        add_text(page, piece, line == 0 ? 97.0f : 72.0f, baseline, 10.0f, 0);
+        baseline += 12.0f;
+    }
+    return baseline;
+}
+
+/// A page of `count` three-line paragraphs set one under another with 10 pt between each two (`spaced`: wider than
+/// three quarters of a line, narrower than a full line step, as a passage set with space after its paragraphs) or
+/// with no space between them at all (the first-line indent alone marks them).
+static KPLPage *indented_page(size_t count, int spaced) {
+    KPLPage *page = new_page();
+    float baseline = 80.0f;
+    for (size_t index = 0; index < count; index++) {
+        baseline = add_paragraph(page, 3, baseline, index) + (spaced ? 10.0f : 0.0f);
+    }
+    if (kpl_build_layout(page, 0.0f) != KPL_OK) {
+        abort();
+    }
+    return page;
+}
+
+/// A book whose paragraphs follow one another with no space between them (12 such pages), then `spacedPages` pages
+/// each holding three paragraphs with space between them (indented_page). Returns NULL when memory ran out.
+static KPPDocument *spaced_passage_book(size_t spacedPages, size_t *addFailures) {
+    KPPBuilder *builder = kpp_builder_new();
+    for (size_t index = 0; index < 12 + spacedPages; index++) {
+        KPLPage *page = indented_page(index < 12 ? 13 : 3, index >= 12);
+        if (kpp_builder_add_page(builder, page) != KPL_OK && addFailures != NULL) {
+            (*addFailures)++;
+        }
+        kpl_page_free(page);
+    }
+    return kpp_builder_finish(builder);
+}
+
+static void test_long_spaced_passage_stays_linear(void) {
+    // A passage set with space between its paragraphs, running across many short pages, in a book whose
+    // paragraphs otherwise have no space between them: no boundary in it is a scene break, and telling so costs each
+    // boundary a few steps, not a walk over the whole passage.
+    kpp_test_run_steps = 0;
+    // (60 pages: 120 spaced boundaries against the 144 with no space before, so the book still reads as one whose
+    // paragraphs have no space between them.)
+    KPPDocument *document = spaced_passage_book(60, NULL);
+    CHECK(document != NULL && document->pageCount == 72, "spaced passage: no document");
+    if (document != NULL) {
+        CHECK(scene_break_count(document) == 0, "spaced passage: %zu scene breaks inside a spaced passage",
+              scene_break_count(document));
+        CHECK(kpp_test_run_steps > 0 && kpp_test_run_steps <= 4 * 120, "spaced passage: %zu steps for 120 boundaries",
+              kpp_test_run_steps);
+    }
+    kpp_document_free(document);
+    // Two such boundaries in a row are the breaks around a scene of one paragraph: both stay.
+    document = spaced_passage_book(1, NULL);
+    CHECK(document != NULL && scene_break_count(document) == 2,
+          "spaced passage: two boundaries in a row gave %zu breaks",
+          document != NULL ? scene_break_count(document) : 0);
+    kpp_document_free(document);
+}
+
+static void test_builder_failure_is_sticky(void) {
+    // A caller that ignores a failed add (as the entry points once did) still gets NULL from kpp_builder_finish, never
+    // a book with a page cut short or later pages in the wrong slots; nothing leaks either way.
+    kpp_test_fail_at = 0;
+    kpp_test_allocations = 0;
+    KPPDocument *reference = spaced_passage_book(3, NULL);
+    size_t total = kpp_test_allocations;
+    size_t wrong = 0;
+    for (size_t at = 1; reference != NULL && at <= total; at++) {
+        kpp_test_allocations = 0;
+        kpp_test_fail_at = at;
+        size_t addFailures = 0;
+        KPPDocument *document = spaced_passage_book(3, &addFailures);
+        kpp_test_fail_at = 0;
+        if (document != NULL) {
+            wrong++;
+        }
+        kpp_document_free(document);
+    }
+    kpp_test_fail_at = 0;
+    CHECK(reference != NULL && total > 0 && wrong == 0, "builder: %zu of %zu failed allocations gave a document", wrong,
+          total);
+    kpp_document_free(reference);
+}
+
+int main(int argc, char **argv) {
     test_bad_box_keeps_line_and_measure();
     test_zero_size_boxes_count();
     test_close_baselines_not_glued();
@@ -1050,6 +1218,11 @@ int main(void) {
     test_right_to_left_bracket_runs();
     test_right_to_left_bracket_run_uneven();
     test_right_to_left_prefix_hyphen_number();
+    test_long_spaced_passage_stays_linear();
+    test_builder_failure_is_sticky();
+    if (argc > 1) {
+        test_allocation_failures_fail_the_document(argv[1]);   // the directory make_test_pdfs.py wrote
+    }
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -1,6 +1,7 @@
 # Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
 """A tiny PDF writer for the layout tests: base-14 fonts, two Type 3 fonts with odd glyph boxes, a Type 3 font for
-Hebrew, Arabic, Japanese, digits, Latin letters and emoji, raw content streams.
+Hebrew, Arabic, Japanese, digits, Latin letters and emoji, another for Polish, Greek and Cyrillic, raw content
+streams.
 
 Every string these tests draw is invented example text."""
 
@@ -129,9 +130,27 @@ UNI_GROUPS = [
 LIGATURES = {"\ue000": "\u0644\u0627", "\ue001": "fi", "\ue002": "~~", "\ue003": "...", "\ue004": "\x85"}
 UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
 
+# A second such font, "V", for Polish, Greek and Cyrillic text (letters and the punctuation that text uses): the "U"
+# font's one-byte codes are nearly all taken.
+V_GROUPS = [
+    (" ", 250, "0 0 0 0"),
+    (",.:-", 250, "40 0 210 100"),
+    ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+     "\u0105\u0107\u0119\u0142\u0144\u00f3\u015b\u017a\u017c\u0104\u0106\u0118\u0141\u0143\u00d3\u015a\u0179\u017b",
+     500, "40 0 460 700"),
+    ("".join(chr(c) for c in range(0x0430, 0x0450)) + "\u0451" + "".join(chr(c) for c in range(0x0410, 0x0430))
+     + "\u0401", 500, "40 0 460 700"),
+    ("".join(chr(c) for c in range(0x03b1, 0x03ca)) + "\u03ac\u03ad\u03ae\u03af\u03cc\u03cd\u03ce"
+     + "".join(chr(c) for c in range(0x0391, 0x03aa) if c != 0x03a2), 500, "40 0 460 700"),
+]
+V_CHARS = "".join(group[0] for group in V_GROUPS)
 
-def _unicode_type3_font(add):
-    metrics = [(ch, width, box) for chars, width, box in UNI_GROUPS for ch in chars]
+
+def _unicode_type3_font(add, groups=None, ligatures=None, cmap_name="KudosUni"):
+    groups = UNI_GROUPS if groups is None else groups
+    ligatures = LIGATURES if ligatures is None else ligatures
+    metrics = [(ch, width, box) for chars, width, box in groups for ch in chars]
+    assert 33 + len(metrics) <= 256, "a one-byte Type 3 font holds at most 223 glyphs here"
     codes = list(range(33, 33 + len(metrics)))
     names = [f"g{code}" for code in codes]
     procs = {}
@@ -139,10 +158,10 @@ def _unicode_type3_font(add):
         body = f"{width} 0 {box}\nd1\n".encode("latin-1")
         procs[name] = add(f"<< /Length {len(body)} >>\nstream\n".encode("latin-1") + body + b"\nendstream")
     differences = " ".join(f"{code} /{name}" for code, name in zip(codes, names))
-    entries = "\n".join(f"<{code:02X}> <{LIGATURES.get(ch, ch).encode('utf-16-be').hex().upper()}>"
+    entries = "\n".join(f"<{code:02X}> <{ligatures.get(ch, ch).encode('utf-16-be').hex().upper()}>"
                         for code, (ch, _, _) in zip(codes, metrics))
     cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
-            "/CMapName /KudosUni def /CMapType 2 def\n1 begincodespacerange <00> <FF> endcodespacerange\n"
+            f"/CMapName /{cmap_name} def /CMapType 2 def\n1 begincodespacerange <00> <FF> endcodespacerange\n"
             f"{len(codes)} beginbfchar\n{entries}\nendbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end\n")
     cmap_bytes = cmap.encode("latin-1")
     to_unicode = add(f"<< /Length {len(cmap_bytes)} >>\nstream\n".encode("latin-1") + cmap_bytes + b"\nendstream")
@@ -161,6 +180,17 @@ def uni_encode(txt):
 def uni_width(txt, size):
     """Advance of `txt` in the "U" font at `size` points."""
     widths = {ch: width for chars, width, _ in UNI_GROUPS for ch in chars}
+    return sum(widths[c] for c in txt) * size / 1000.0
+
+
+def v_encode(txt):
+    """Maps text to the "V" font's codes, as a PDF hex string."""
+    return "<" + "".join(f"{33 + V_CHARS.index(c):02X}" for c in txt) + ">"
+
+
+def v_width(txt, size):
+    """Advance of `txt` in the "V" font at `size` points."""
+    widths = {ch: width for chars, width, _ in V_GROUPS for ch in chars}
     return sum(widths[c] for c in txt) * size / 1000.0
 
 
@@ -183,6 +213,7 @@ def write_pdf(pages, path):
     font_ids["N"] = _type3_font(add, "40 0 460 700")     # ordinary glyph boxes, every advance 500/1000 em
     font_ids["M"] = _type3_font(add, "40 0 460 700", "-0.001 0 0 0.001 0 0")  # as N, FontMatrix mirrors x
     font_ids["U"] = _unicode_type3_font(add)              # Hebrew, Japanese, emoji (see UNI_GROUPS)
+    font_ids["V"] = _unicode_type3_font(add, V_GROUPS, {}, "KudosEuro")  # Polish, Greek, Cyrillic (see V_GROUPS)
     resources = "<< /Font << " + " ".join(f"/{k} {v} 0 R" for k, v in font_ids.items()) + " >> >>"
     pages_index = len(objs) + 1 + 2 * len(pages)
     kids = []

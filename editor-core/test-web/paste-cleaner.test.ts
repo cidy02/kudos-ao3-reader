@@ -27,9 +27,31 @@ for (const [file, want] of Object.entries(expected)) {
     assert.deepEqual(r.converted, want.converted);
     assert.deepEqual(r.styles, want.styles);
     assert.deepEqual(r.examples, want.examples);
-    assert.deepEqual(r.loss.dropped, want.dropped);
+    assert.deepEqual(JSON.parse(JSON.stringify(r.loss.dropped)), want.dropped); // as the bridge sends it
   });
 }
+
+test('pasted lines that read "br", "short" or "long" stay text, from plain text and from HTML', () => {
+  for (const w of ['br', 'short', 'long']) {
+    const t = pasteContent(null, `${w}\nmid\n${w}\n\nx\n${w}`, 'content')!;
+    assert.equal(t.kind, 'text');
+    const written = serializeDoc(schema.nodes.doc!.create(null, t.slice.content)).html;
+    assert.equal(written, `<p>${w}<br>mid<br>${w}</p>\n<p>x<br>${w}</p>`);
+    assert.equal(t.words, 5);
+    const h = paste(`<p>${w}<br>mid</p><div>${w}\n${w}</div><p>x</p><p>${w}</p>`);
+    assert.equal(h.kind, 'html');
+    assert.equal(h.html, `<p>${w}<br>mid</p>\n<div><p>${w}<br>${w}</p></div>\n<p>x</p>\n<p>${w}</p>`);
+  }
+});
+
+test('the paste report counts elements and attributes named like Object members', () => {
+  const r = paste('<p constructor="1" tostring="2">a</p><p constructor="3">b</p><constructor>c</constructor>');
+  assert.equal(r.loss.dropped.attributes.constructor, 2);
+  assert.equal(r.loss.dropped.attributes.tostring, 1);
+  assert.equal(r.loss.dropped.elements.constructor, 1);
+  assert.equal(r.loss.dropped.attributes.valueOf, undefined);
+  assert.deepEqual(r.examples, ['constructor ×2', '<constructor> ×1', 'tostring ×1']);
+});
 
 test('the case that matters most: italics and bold from Google Docs survive', () => {
   const r = paste(readFileSync(new URL('google-docs.html', fixtures), 'utf8'));

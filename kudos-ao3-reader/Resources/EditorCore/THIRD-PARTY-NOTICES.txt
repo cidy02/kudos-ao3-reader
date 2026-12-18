@@ -1,4 +1,4 @@
-editor.js 0.1.0+ec91236ae767 bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
+editor.js 0.1.0+0fdcacf38b78 bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
 editor-core's AO3 cleaning code is Kudos's own clean-room code: see editor-core/NOTICE in the Kudos repository.
 
 ==============================================================================

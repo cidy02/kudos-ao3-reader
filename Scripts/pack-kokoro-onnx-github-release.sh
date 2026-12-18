@@ -23,19 +23,54 @@
 #     Those files come from FluidInference/kokoro-82m-coreml (Apache-2.0).
 #
 # The zip is deterministic (stored entries, 1980-01-01 timestamps, sorted
-# names), so the SHA-256 printed at the end is the same on any machine and
-# must equal `KokoroModelPack.int8V10.expectedArchiveSHA256`. If it does not,
-# an input changed: stop and investigate before uploading anything.
+# names), so its bytes are the same on any machine. By default the script
+# compares the zip with what the app pins in KokoroModelConfiguration.swift
+# (`KokoroModelPack.int8V10`: `expectedArchiveSHA256` and `downloadByteCount`)
+# and fails on any difference: an input changed, so stop and investigate before
+# uploading anything. `--prepare` is for a deliberate new pack version: it skips
+# that comparison and prints the two values to pin (together with a new release
+# tag in `downloadURL`). `--expected` only prints the pinned values.
 #
 # Usage:
-#   Scripts/pack-kokoro-onnx-github-release.sh [/tmp/kokoro-onnx-v1_0-int8.zip]
+#   Scripts/pack-kokoro-onnx-github-release.sh [--prepare] [/tmp/kokoro-onnx-v1_0-int8.zip]
+#   Scripts/pack-kokoro-onnx-github-release.sh --expected
 #   gh release create kokoro-onnx-v1_0-1 /tmp/kokoro-onnx-v1_0-int8.zip \
 #     --repo cidy02/kudos-ao3-reader --title "Kokoro v1.0 ONNX voice pack" \
 #     --notes "Kokoro-82M v1.0 (Apache-2.0) int8 ONNX + Misaki lexicon + BART G2P for Kudos TTS on iOS 26."
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CONFIG="$ROOT/kudos-ao3-reader/Features/ReaderReadium/KokoroModelConfiguration.swift"
+
+# Prints "<sha256> <bytes>" as the app pins them for the Int8 pack.
+pinned_values() {
+  python3 -I - "$CONFIG" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+def int8_arm(var):
+    block = re.search(r"var " + var + r"\b[^{]*\{(.*?)\n    \}", text, re.S)
+    arm = block and re.search(r"case \.int8V10:\s*([^\n]+)", block.group(1))
+    if not arm:
+        sys.exit("pack-kokoro-onnx: cannot find the Int8 " + var + " in " + sys.argv[1])
+    return arm.group(1).strip()
+sha = int8_arm("expectedArchiveSHA256").strip('"')
+size = int8_arm("downloadByteCount").replace("_", "")
+if not re.fullmatch(r"[0-9a-f]{64}", sha) or not size.isdigit():
+    sys.exit("pack-kokoro-onnx: unexpected pinned values: " + sha + " " + size)
+print(sha, size)
+PY
+}
+
+MODE=check
+case "${1:-}" in
+  --expected) pinned_values; exit 0 ;;
+  --prepare) MODE=prepare; shift ;;
+  -*) echo "usage: $0 [--prepare] [out.zip] | --expected" >&2; exit 2 ;;
+esac
 OUT="${1:-${TMPDIR:-/tmp}/kokoro-onnx-v1_0-int8.zip}"
+if [ "$MODE" = check ]; then
+  PINNED="$(pinned_values)"
+fi
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/kokoro-onnx-pack.XXXXXX")"
 cleanup() { rm -rf "$WORKDIR"; }
 trap cleanup EXIT
@@ -69,5 +104,28 @@ fetch "https://raw.githubusercontent.com/FluidInference/FluidAudio/4dbf4f9f9a5ff
 
 python3 -I "$ROOT/Scripts/pack-kokoro-onnx-github-release.py" "$WORKDIR" "$OUT"
 
-shasum -a 256 "$OUT" 2>/dev/null || sha256sum "$OUT"
-ls -l "$OUT"
+ACTUAL_SHA="$(shasum -a 256 "$OUT" 2>/dev/null || sha256sum "$OUT")"
+ACTUAL_SHA="${ACTUAL_SHA%% *}"
+ACTUAL_BYTES="$(wc -c < "$OUT" | tr -d ' ')"
+echo "$OUT"
+echo "  sha256 $ACTUAL_SHA"
+echo "  bytes  $ACTUAL_BYTES"
+
+if [ "$MODE" = prepare ]; then
+  echo "Prepared a new pack. Pin these as KokoroModelPack.int8V10 in KokoroModelConfiguration.swift:"
+  echo "  expectedArchiveSHA256 = \"$ACTUAL_SHA\""
+  echo "  downloadByteCount     = $ACTUAL_BYTES"
+  echo "and give the upload a new release tag in downloadURL. Never replace the asset of an existing tag."
+  exit 0
+fi
+
+WANT_SHA="${PINNED%% *}"
+WANT_BYTES="${PINNED##* }"
+if [ "$ACTUAL_SHA" != "$WANT_SHA" ] || [ "$ACTUAL_BYTES" != "$WANT_BYTES" ]; then
+  echo "pack-kokoro-onnx: the zip does not match what the app pins:" >&2
+  echo "  pinned sha256 $WANT_SHA, bytes $WANT_BYTES" >&2
+  echo "  built  sha256 $ACTUAL_SHA, bytes $ACTUAL_BYTES" >&2
+  echo "An input or the packer changed. Do not upload it; use --prepare only for a deliberate new version." >&2
+  exit 1
+fi
+echo "Matches the pinned release (sha256 and size)."

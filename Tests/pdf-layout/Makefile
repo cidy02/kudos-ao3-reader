@@ -1,7 +1,8 @@
 # Kudos original code (clean-room). Uses PDFium's public API; contains no MuPDF code.
 #
 # Linux tests for KudosPDFLayout and KudosPDFParagraphs against PDFium's prebuilt Linux library.
-#   make test        fetch PDFium (pinned, checksum checked), build, run the C unit tests and the PDF harness
+#   make test        fetch PDFium (pinned, checksum checked), check the generated Unicode tables, build, run the C unit
+#                    tests (allocation failures forced through KPP_TESTING) and the PDF harness
 #   make update      rewrite expected/*.json from the current output (review the diff before committing)
 #   make libreoffice also check PDFs written by LibreOffice (skipped when soffice is missing)
 
@@ -22,7 +23,9 @@ HEADERS := $(SRC)/KudosPDFLayout.h $(SRC)/KudosPDFParagraphs.h
 .PHONY: test update libreoffice clean
 
 test: $(BUILD)/test_layout $(BUILD)/kpl_dump
-	$(BUILD)/test_layout
+	python3 -I gen_unicode_tables.py --check
+	python3 -I make_test_pdfs.py $(BUILD)/pdfs
+	$(BUILD)/test_layout $(BUILD)/pdfs
 	python3 -I run_tests.py $(BUILD)/kpl_dump $(BUILD)
 
 libreoffice: $(BUILD)/kpl_dump
@@ -38,7 +41,7 @@ $(PDFIUM)/lib/libpdfium.so:
 	tar -xzf $(BUILD)/pdfium-linux-x64.tgz -C $(PDFIUM)
 
 $(BUILD)/test_layout: test_layout.c $(CORE) $(HEADERS) $(PDFIUM)/lib/libpdfium.so
-	$(CC) $(CFLAGS) -o $@ test_layout.c $(CORE) $(LDFLAGS)
+	$(CC) $(CFLAGS) -DKPP_TESTING -o $@ test_layout.c $(CORE) $(LDFLAGS)
 
 $(BUILD)/kpl_dump: kpl_dump.c $(CORE) $(HEADERS) $(PDFIUM)/lib/libpdfium.so
 	$(CC) $(CFLAGS) -o $@ kpl_dump.c $(CORE) $(LDFLAGS)

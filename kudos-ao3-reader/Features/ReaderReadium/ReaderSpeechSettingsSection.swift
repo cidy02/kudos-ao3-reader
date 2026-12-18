@@ -30,6 +30,10 @@ struct ReaderSpeechSettingsSection: View {
     private var kokoroModelPackID = KokoroModelPack.defaultPack.rawValue
     @AppStorage(ReaderSpeechPreferences.kokoroExecutionProviderKey)
     private var kokoroExecutionProviderID = KokoroExecutionProvider.defaultProvider.rawValue
+    /// Set by the launch cleanup after it deletes an old sherpa-onnx pack;
+    /// observed here so the note appears as soon as the cleanup finishes.
+    @AppStorage(TTSDownloadManager.removedLegacyPackDefaultsKey)
+    private var removedLegacySherpaPack = false
 
     @State private var auditionController = ReaderSpeechController()
     @State private var selectedSample: AuditionSample = .narration
@@ -303,8 +307,10 @@ struct ReaderSpeechSettingsSection: View {
 
             // Model-pack and execution-provider choices are ONNX Runtime
             // concepts. On the Core ML line the stage placement is decided by
-            // measurement inside FluidAudio, so there is nothing to pick.
-            if !KokoroAnePlayback.supportsCoreML() {
+            // measurement inside FluidAudio, so there is nothing to pick. Once
+            // Core ML is abandoned after repeated crashes, iOS 27+ shows these
+            // too (`KokoroEngineChoice`).
+            if !usesCoreMLLine {
                 Picker("Kokoro model", selection: $kokoroModelPackID) {
                     ForEach(KokoroModelPack.allCases, id: \.rawValue) { pack in
                         Text(pack.displayName).tag(pack.rawValue)
@@ -341,7 +347,7 @@ struct ReaderSpeechSettingsSection: View {
 
             if isKokoroAwaitingVoicePack {
                 Label(
-                    KokoroAnePlayback.supportsCoreML()
+                    usesCoreMLLine
                         ? "Download the Kokoro Neural Engine pack to use Kokoro. "
                             + "Until then, you hear an Apple voice."
                         : "Download the Kokoro Voice Pack to use Kokoro. "
@@ -556,12 +562,14 @@ struct ReaderSpeechSettingsSection: View {
     }
 
     /// iOS 27+ runs Kokoro on Core ML; iOS 26.x runs it on ONNX Runtime because
-    /// of the libBNNS `SIGSEGV` (see `KokoroAnePlayback`). Only the pack the
-    /// device can actually use is offered — showing both would invite the user
-    /// to download ~180 MB that will never be loaded.
+    /// of the libBNNS `SIGSEGV` (see `KokoroAnePlayback`), and so does iOS 27+
+    /// once Core ML has been abandoned after repeated crashes
+    /// (`KokoroAneHealth`). Only the packs the device can actually use are
+    /// offered (`KokoroEngineChoice.usesCoreMLLine`) — showing both would
+    /// invite the user to download ~180 MB that will never be loaded.
     @ViewBuilder
     private var downloadSection: some View {
-        if KokoroAnePlayback.supportsCoreML() {
+        if usesCoreMLLine {
             coreMLDownloadSection
         } else {
             onnxDownloadSection
@@ -571,6 +579,11 @@ struct ReaderSpeechSettingsSection: View {
     @ViewBuilder
     private var coreMLDownloadSection: some View {
         Section {
+            if removedLegacySherpaPack,
+               !KokoroAneAvailability.isPackInstalled,
+               !isCoreMLInstallerBusy {
+                legacyPackRemovedNote
+            }
             coreMLPackStatusViews
         } header: {
             Text("Kokoro voice pack")
@@ -664,20 +677,16 @@ struct ReaderSpeechSettingsSection: View {
     @ViewBuilder
     private var onnxDownloadSection: some View {
         Section {
-            if UserDefaults.standard.bool(forKey: TTSDownloadManager.removedLegacyPackDefaultsKey),
+            // Hidden only while an Int8 download or install is actually
+            // running; a settled status for the pack does not hide it.
+            if removedLegacySherpaPack,
                !downloadManager.isModelDownloaded(for: .int8V10),
-               !isBusyWithSelectedPack {
-                Label(
-                    "Kokoro has a new voice engine. Your old Voice Pack no longer works and was "
-                        + "removed to free space. Download the new one to keep listening with Kokoro.",
-                    systemImage: "arrow.triangle.2.circlepath"
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondaryInk)
+               !downloadManager.isOperationActive(for: .int8V10) {
+                legacyPackRemovedNote
             }
             if selectedKokoroModelPack.requiresInt8SupportFiles,
                !downloadManager.isModelDownloaded(for: .int8V10),
-               !isBusyWithSelectedPack {
+               !downloadManager.isOperationActive(for: selectedKokoroModelPack) {
                 Label(
                     "Download the Int8 Voice Pack first. FP32 reuses its voices and other speech "
                         + "files, so it only downloads the larger model.",
@@ -708,6 +717,16 @@ struct ReaderSpeechSettingsSection: View {
                     + "service can receive your IP address and basic connection details."
             )
         }
+    }
+
+    private var legacyPackRemovedNote: some View {
+        Label(
+            "Kokoro has a new voice engine. Your old Voice Pack no longer works and was "
+                + "removed to free space. Download the new one to keep listening with Kokoro.",
+            systemImage: "arrow.triangle.2.circlepath"
+        )
+        .font(.footnote)
+        .foregroundStyle(.secondaryInk)
     }
 
     @ViewBuilder
@@ -810,16 +829,14 @@ struct ReaderSpeechSettingsSection: View {
     private func updateVoices() {
         switch effectiveEngineKind {
         case .kokoro:
-            if KokoroAnePlayback.supportsCoreML() {
-                if KokoroAneAvailability.isUsableForPlayback {
-                    if coreMLKokoroService == nil {
-                        coreMLKokoroService = CoreMLKokoroTTSService()
-                    }
-                    voices = coreMLKokoroService?.availableVoices ?? []
-                } else {
-                    voices = []
+            // The same decision playback makes (`KokoroEngineChoice`).
+            switch kokoroEngineChoice {
+            case .coreML:
+                if coreMLKokoroService == nil {
+                    coreMLKokoroService = CoreMLKokoroTTSService()
                 }
-            } else if let runtimeConfiguration = effectiveKokoroRuntimeConfiguration {
+                voices = coreMLKokoroService?.availableVoices ?? []
+            case .onnx(let runtimeConfiguration):
                 if cachedKokoroRuntimeConfiguration != runtimeConfiguration {
                     kokoroService = OnnxKokoroTTSService(
                         modelDirectory: downloadManager.modelDirectory(for: runtimeConfiguration.modelPack),
@@ -829,7 +846,7 @@ struct ReaderSpeechSettingsSection: View {
                     cachedKokoroRuntimeConfiguration = runtimeConfiguration
                 }
                 voices = kokoroService?.availableVoices ?? []
-            } else {
+            case .unavailable:
                 voices = []
             }
         case .system:
@@ -852,16 +869,26 @@ struct ReaderSpeechSettingsSection: View {
         }
     }
 
-    /// Whether *any* Kokoro engine can run: Core ML on iOS 27+, ONNX Runtime
-    /// on 26.x. `ReaderSpeechController` applies the same rule.
+    /// Whether *any* Kokoro engine can run, by the same decision
+    /// `ReaderSpeechController` makes.
     private var isAnyKokoroAvailable: Bool {
-        KokoroAnePlayback.supportsCoreML()
-            ? KokoroAneAvailability.isUsableForPlayback
-            : effectiveKokoroRuntimeConfiguration != nil
+        kokoroEngineChoice.isAvailable
+    }
+
+    private var isCoreMLInstallerBusy: Bool {
+        switch kokoroInstaller.status {
+        case .downloading, .installing: true
+        case .idle, .completed, .failed: false
+        }
+    }
+
+    /// Core ML is this device's Kokoro line: iOS 27+ and not abandoned.
+    private var usesCoreMLLine: Bool {
+        KokoroEngineChoice.currentUsesCoreMLLine
     }
 
     private var readAloudFooter: String {
-        if KokoroAnePlayback.supportsCoreML() {
+        if usesCoreMLLine {
             return "Automatic starts with an Apple voice, then uses Kokoro on the Neural Engine "
                 + "after you install its optional voice pack. Kudos doesn't send your reading, "
                 + "your library or any usage data."
@@ -938,8 +965,8 @@ struct ReaderSpeechSettingsSection: View {
             + "can receive your IP address and basic connection details under its privacy policy."
     }
 
-    private var effectiveKokoroRuntimeConfiguration: KokoroRuntimeConfiguration? {
-        KokoroRuntimeConfiguration.resolved(
+    private var kokoroEngineChoice: KokoroEngineChoice {
+        KokoroEngineChoice.current(
             requested: KokoroRuntimeConfiguration(
                 modelPack: selectedKokoroModelPack,
                 executionProvider: selectedKokoroExecutionProvider

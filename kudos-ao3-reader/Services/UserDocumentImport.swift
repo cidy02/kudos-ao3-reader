@@ -78,9 +78,16 @@ enum UserDocumentImport {
 
         // Convert the archived bytes so that an edit to the picked file cannot
         // leave the reader's EPUB and the original representing different inputs.
-        let conversion = try await Task.detached(priority: .userInitiated) {
+        // A detached task does not inherit cancellation, so a cancelled import is passed on to it: the PDF
+        // converter checks for it between OCR pages.
+        let converting = Task.detached(priority: .userInitiated) {
             try ImportedDocumentConverter.convert(fileAt: stagedSource)
-        }.value
+        }
+        let conversion = try await withTaskCancellationHandler {
+            try await converting.value
+        } onCancel: {
+            converting.cancel()
+        }
 
         switch conversion {
         case .alreadyEPUB:

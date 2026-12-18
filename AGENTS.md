@@ -101,6 +101,9 @@ branch, touch only its files, and never revert another agent's commits.**
   `Packages/FluidAudio`, which is gitignored like `Vendor/` (PDFium) — the repo
   tracks the pinned upstream revision plus `Scripts/fluidaudio-kudos.patch`,
   not the 6.4 MB tree. Without it the iOS target fails to resolve.
+  Each install is stamped with the commit and a hash of the script and patch;
+  when either changes, `Scripts/fetch-fluidaudio.sh --check` (run by
+  `verify.sh` and `build-unsigned-ipa.sh`) fails and says to re-run with `--force`.
 - **Verify before commit:** `Scripts/lint.sh` (SwiftLint gate) and `Scripts/test.sh`.
   Build **both** iOS (resolves the Readium SPM graph) and **macOS** (legacy reader,
   no Readium) before claiming a cross-platform change is done. Build with

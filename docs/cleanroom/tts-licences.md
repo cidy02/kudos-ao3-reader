@@ -7,7 +7,7 @@ read from the repositories' LICENSE files.
 | Part | Where Kudos gets it | Licence | Evidence |
 |---|---|---|---|
 | Kokoro-82M weights (v1.0) | kokoro-onnx GitHub release `model-files-v1.0`, repacked into the Kudos pack | Apache-2.0 | hexgrad/Kokoro-82M model card (`license: apache-2.0`); hexgrad/kokoro LICENSE (Apache-2.0); kokoro-onnx README |
-| Kokoro voices (voices-v1.0.bin, 28 English voices) | same release | Apache-2.0 (assumed from the repository licence) | The voices live in the Apache-2.0 hexgrad/Kokoro-82M repository; VOICES.md states no separate licence. Kokoro was trained on "permissive/non-copyrighted audio", including CC BY 3.0 and CC BY 4.0 sets, so no voice is a clone of a real person's licensed voice |
+| Kokoro voices (voices-v1.0.bin, 28 English voices) | same release | Apache-2.0 (assumed from the repository licence) | The voices live in the Apache-2.0 hexgrad/Kokoro-82M repository; VOICES.md states no separate licence. The model card says Kokoro was trained on "permissive/non-copyrighted audio", including CC BY 3.0 and CC BY 4.0 sets. Which speakers each voice was made from is not published, so speaker provenance is unverified (REVIEW-LATER) |
 | Kokoro Core ML graphs (iOS 27+ engine) | FluidInference/kokoro-82m-coreml, re-hosted as a Kudos GitHub release | Apache-2.0 | model card body "License: apache-2.0"; derived with permission from laishere/kokoro-coreml (Apache-2.0 LICENSE) |
 | English phonemizer code | FluidAudio (pinned, patched) | Apache-2.0 | FluidAudio LICENSE. The English frontend Kudos uses (Misaki lexicon + BART G2P) does not use eSpeak. The pinned sources also contain FluidAudio's LuxTTS engine, whose G2P code mirrors espeak's behaviour and whose lexicon was harvested from espeak-ng output; Kudos removes all LuxTTS code and data before building (see Excluded below) |
 | Other code FluidAudio compiles into the app | FluidAudio's FastClusterWrapper target, its VBx port, its NemoTextProcessing binary target | fastcluster BSD-2-Clause; VBx Apache-2.0; NemoTextProcessing Apache-2.0 (NeMo Text Processing Apache-2.0; rustfst, flate2 and other crates MIT OR Apache-2.0, taken as Apache-2.0) | FluidAudio's `ThirdPartyLicenses/` (fastcluster-LICENSE.md, vbx-LICENSE.md, NemoTextProcessing-LICENSE.md) at commit 4dbf4f9 |
@@ -52,3 +52,25 @@ espeak-ng-data.
 
 Decision (2026-12-14, best effort, owner asked for it): accept the voices, the lexicon and the G2P model as
 Apache-2.0 on the strength of the repository licences above. Open points are in REVIEW-LATER.md.
+
+## Pinned ONNX Runtime build (until the move to Microsoft's)
+
+The iOS app links ONNX Runtime through a third-party Swift package, pinned exactly so the binary cannot change under
+it. These are the values to check against if the pin is touched:
+
+- Package: `https://github.com/csukuangfj/onnxruntime-libs`, `exactVersion` 1.27.1 in `project.pbxproj`
+  (`XCRemoteSwiftPackageReference "onnxruntime-libs"`), resolved to revision
+  `1fbef5f2a1b5c2691fe9411243f3a8afe9a0b169` in `Package.resolved`; the app uses its product `OnnxRuntimeKit`.
+- Binary: the package's `OnnxruntimeIOS` binary target,
+  `https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.27.1/onnxruntime-ios-static-xcframework-1.27.1.xcframework.zip`,
+  SwiftPM checksum `985deaff345c7bcfbe4979b2daeec09d7a745b1e9cb73f37f4077364eb578e62`. SwiftPM refuses the download
+  if the checksum differs.
+- Provenance: built by that repository's CI from Microsoft's `v1.27.1` tag (see the ONNX Runtime row above). It is
+  not a Microsoft-published binary, and the repository has no LICENSE file of its own; ONNX Runtime's MIT licence and
+  the component list above come from Microsoft's tag.
+- Notices: `kudos-ao3-reader/Legal/ThirdPartyNotices.txt`, under ONNX Runtime, as described above. A new pin, from
+  this package or Microsoft's, needs the component list and those notices worked out again from its own tag.
+
+Microsoft's own Swift package (`microsoft/onnxruntime-swift-package-manager`) is the planned replacement, so that
+Microsoft publishes the binary. As of 2026-12-18 the newest release seen there was 1.24.2 (older than this pin), and no
+1.32.0 release was found; see REVIEW-LATER.md.

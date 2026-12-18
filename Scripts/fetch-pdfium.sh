@@ -23,7 +23,9 @@ BASE_URL="https://github.com/bblanchon/pdfium-binaries/releases/download/chromiu
 VENDOR="$ROOT/Vendor"
 OUT="$VENDOR/PDFium.xcframework"
 STAMP="$VENDOR/PDFium/VERSION"
-WORK="${PDFIUM_WORK_DIR:-$ROOT/build-pdfium}"
+# PDFIUM_WORK_DIR, when set, is only the parent folder: the script works in a new folder it makes inside it and
+# removes only that folder, never the parent or anything else in it.
+WORK_PARENT="${PDFIUM_WORK_DIR:-$ROOT/build-pdfium}"
 
 # package name, sha256
 PACKAGES="pdfium-ios-device-arm64.tgz ad59aa2301ce0d893b12007cbdb879b44f188d15ffeed147f6175cd2439b1819
@@ -57,7 +59,11 @@ sha256_of() {
     fi
 }
 
-rm -rf "$WORK"
+mkdir -p "$WORK_PARENT"
+WORK="$(mktemp -d "$WORK_PARENT/fetch-pdfium.XXXXXX")"
+cleanup() { rm -rf "$WORK"; }
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 mkdir -p "$WORK/download" "$WORK/extract" "$WORK/frameworks"
 
 echo "$PACKAGES" | while read -r name expected; do
@@ -229,5 +235,4 @@ rm -rf "$VENDOR/PDFium"
 copy_headers "$DEVICE" "$VENDOR/PDFium/include"
 copy_licences "$DEVICE" "$VENDOR/PDFium"
 echo "$TAG" > "$STAMP"
-rm -rf "$WORK"
 echo "fetch-pdfium: built Vendor/PDFium.xcframework ($TAG, PDFium $VERSION)"

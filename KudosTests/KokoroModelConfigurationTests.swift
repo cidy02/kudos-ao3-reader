@@ -159,31 +159,131 @@ struct KokoroModelConfigurationTests {
             "voices/af_heart.bin",
             "voices/bf_emma.bin"
         ])
-        #expect(KokoroRuntimeFingerprint.hasCompleteSupportFiles(in: temporaryRoot))
+        // Two voices of the pinned 28, and G2P bundles missing files: the
+        // fingerprint lists what is there, but the tree is not complete.
+        #expect(!KokoroRuntimeFingerprint.hasCompleteSupportFiles(in: temporaryRoot))
+    }
+
+    @MainActor
+    @Test func incompleteInt8PackIsNotReadySoItCanBeRepaired() throws {
+        let fileManager = FileManager.default
+        let temporaryRoot = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fileManager.removeItem(at: temporaryRoot) }
+        let manager = TTSDownloadManager(modelsRoot: temporaryRoot)
+        let directory = manager.modelDirectory(for: .int8V10)
+        try KokoroTestSupportTree.write(in: directory)
+        let model = directory.appendingPathComponent(KokoroModelPack.int8V10.modelFileName)
+        try Data("model".utf8).write(to: model)
+        #expect(manager.isModelDownloaded(for: .int8V10))
+
+        let voice = directory.appendingPathComponent("voices/bm_lewis.bin")
+        let encoderWeights = directory.appendingPathComponent("G2PEncoder.mlmodelc/weights/weight.bin")
+        let damages: [(String, () throws -> Void, () throws -> Void)] = [
+            ("a missing voice",
+             { try fileManager.removeItem(at: voice) },
+             { try Data(count: Int(KokoroRuntimeFingerprint.voiceByteCount)).write(to: voice) }),
+            ("a truncated voice",
+             { try Data(count: 1_024).write(to: voice) },
+             { try Data(count: Int(KokoroRuntimeFingerprint.voiceByteCount)).write(to: voice) }),
+            ("missing G2P weights",
+             { try fileManager.removeItem(at: encoderWeights) },
+             { try Data("w".utf8).write(to: encoderWeights) }),
+            ("an empty model",
+             { try Data().write(to: model) },
+             { try Data("model".utf8).write(to: model) })
+        ]
+        for (label, damage, repair) in damages {
+            try damage()
+            #expect(!manager.isModelDownloaded(for: .int8V10), "\(label) must not count as installed")
+            #expect(!TTSDownloadManager.hasRequiredFiles(for: .int8V10, in: directory), "\(label)")
+            manager.refreshStatus(for: .int8V10)
+            #expect(manager.status == .idle, "\(label) must leave the download offered")
+            try repair()
+            #expect(manager.isModelDownloaded(for: .int8V10), "repaired after \(label)")
+        }
     }
 
     @Test func legacySherpaPacksAreRemovedAndNewPacksKept() throws {
         let fileManager = FileManager.default
         let temporaryRoot = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fileManager.removeItem(at: temporaryRoot) }
-        let names = KokoroModelPack.legacySherpaDirectoryNames
-            + KokoroModelPack.allCases.map(\.modelDirectoryName)
-        for name in names {
+        // Literal names, not the production list: the test must fail if that
+        // list ever names the wrong folders.
+        let legacy = ["kokoro-int8-en-v0_19", "kokoro-en-v0_19"]
+        let kept = ["kokoro-onnx-v1_0", "kokoro-onnx-v1_0-fp32", "kokoro-ane", "kokoro-en-v0_19-notes"]
+        for name in legacy + kept {
             let directory = temporaryRoot.appendingPathComponent(name)
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data("x".utf8).write(to: directory.appendingPathComponent("file"))
         }
 
         #expect(TTSDownloadManager.removeLegacySherpaPacks(in: temporaryRoot))
-        for name in KokoroModelPack.legacySherpaDirectoryNames {
-            #expect(!fileManager.fileExists(atPath: temporaryRoot.appendingPathComponent(name).path))
-        }
-        for pack in KokoroModelPack.allCases {
-            #expect(fileManager.fileExists(
-                atPath: temporaryRoot.appendingPathComponent(pack.modelDirectoryName).path
-            ))
-        }
+        let remaining = try fileManager.contentsOfDirectory(atPath: temporaryRoot.path).sorted()
+        #expect(remaining == kept.sorted())
         #expect(!TTSDownloadManager.removeLegacySherpaPacks(in: temporaryRoot))
+    }
+
+    @Test func iOS27DeviceThatAbandonedCoreMLGetsTheOnnxPath() {
+        let iOS27 = KokoroAnePlayback.supportsCoreML(for: OperatingSystemVersion(
+            majorVersion: 27, minorVersion: 0, patchVersion: 0
+        ))
+        let iOS26 = KokoroAnePlayback.supportsCoreML(for: OperatingSystemVersion(
+            majorVersion: 26, minorVersion: 4, patchVersion: 0
+        ))
+        #expect(iOS27 && !iOS26)
+        let abandoned = KokoroAneHealth.tier(forStrikes: KokoroAneHealth.abandonThreshold) == .abandonCoreML
+        let oneStrike = KokoroAneHealth.tier(forStrikes: 1) == .abandonCoreML
+        #expect(abandoned && !oneStrike)
+        let int8 = KokoroRuntimeConfiguration(modelPack: .int8V10, executionProvider: .cpu)
+
+        // Upgraded to iOS 27 with the Core ML pack installed, then Core ML
+        // crashed twice: playback and Settings both move to ONNX, and Settings
+        // offers the Int8 pack (not only the Core ML download).
+        #expect(!KokoroEngineChoice.usesCoreMLLine(supportsCoreML: iOS27, hasAbandonedCoreML: abandoned))
+        #expect(KokoroEngineChoice.resolve(
+            supportsCoreML: iOS27, hasAbandonedCoreML: abandoned,
+            isCoreMLPackInstalled: true, onnxConfiguration: int8
+        ) == .onnx(int8))
+        #expect(KokoroEngineChoice.resolve(
+            supportsCoreML: iOS27, hasAbandonedCoreML: abandoned,
+            isCoreMLPackInstalled: true, onnxConfiguration: nil
+        ) == .unavailable)
+
+        // Still on the Core ML line after one crash.
+        #expect(KokoroEngineChoice.usesCoreMLLine(supportsCoreML: iOS27, hasAbandonedCoreML: oneStrike))
+        #expect(KokoroEngineChoice.resolve(
+            supportsCoreML: iOS27, hasAbandonedCoreML: oneStrike,
+            isCoreMLPackInstalled: true, onnxConfiguration: int8
+        ) == .coreML)
+        // Core ML line without its pack: an installed Int8 pack still plays.
+        #expect(KokoroEngineChoice.resolve(
+            supportsCoreML: iOS27, hasAbandonedCoreML: false,
+            isCoreMLPackInstalled: false, onnxConfiguration: int8
+        ) == .onnx(int8))
+        // iOS 26 never uses Core ML, even with its marker on disk.
+        #expect(!KokoroEngineChoice.usesCoreMLLine(supportsCoreML: iOS26, hasAbandonedCoreML: false))
+        #expect(KokoroEngineChoice.resolve(
+            supportsCoreML: iOS26, hasAbandonedCoreML: false,
+            isCoreMLPackInstalled: true, onnxConfiguration: nil
+        ) == .unavailable)
+        #expect(KokoroEngineChoice.onnx(int8).onnxConfiguration == int8)
+        #expect(!KokoroEngineChoice.unavailable.isAvailable)
+    }
+
+    @MainActor
+    @Test func onlyARunningOperationCountsAsBusy() {
+        let busy: [TTSDownloadManager.Status] = [
+            .downloading(progress: 0.5), .extracting, .installing, .verifying, .cancelling
+        ]
+        let settled: [TTSDownloadManager.Status] = [.idle, .completed, .failed(error: "x")]
+        for status in busy {
+            #expect(TTSDownloadManager.isOperationActive(status: status, statusPack: .int8V10, for: .int8V10))
+            #expect(!TTSDownloadManager.isOperationActive(status: status, statusPack: .fp32V10, for: .int8V10))
+            #expect(!TTSDownloadManager.isOperationActive(status: status, statusPack: nil, for: .int8V10))
+        }
+        for status in settled {
+            #expect(!TTSDownloadManager.isOperationActive(status: status, statusPack: .int8V10, for: .int8V10))
+        }
     }
 
     @Test func savedSherpaSpeakerNumbersMapToV10Voices() {

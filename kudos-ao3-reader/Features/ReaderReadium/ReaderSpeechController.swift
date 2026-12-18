@@ -583,29 +583,33 @@ final class ReaderSpeechController {
     private func preferredEngineKind() -> ReaderTTSEngineKind {
         ReaderTTSEngineKind.effective(
             requestedRawValue: ReaderSpeechPreferences.engineIdentifier,
-            modelDownloaded: coreMLKokoroIsUsable || resolvedKokoroRuntimeConfiguration() != nil
+            modelDownloaded: kokoroEngineChoice.isAvailable
         )
     }
 
-    /// Core ML Kokoro is eligible: the OS line is one where it is safe at
-    /// all (iOS 27+ — see `KokoroAnePlayback`), its pack is installed, and
-    /// synthesis has not repeatedly died on this device.
-    private var coreMLKokoroIsUsable: Bool {
-        KokoroAnePlayback.supportsCoreML()
-            && KokoroAneAvailability.isUsableForPlayback
-            && !KokoroAneHealth.hasAbandonedCoreML
-    }
-
-    /// Falls back to the installed Int8 pack when a requested FP32 benchmark
-    /// pack has not been developer-installed yet. The user's FP32 preference
-    /// remains intact, so it becomes active automatically once present.
-    private func resolvedKokoroRuntimeConfiguration() -> KokoroRuntimeConfiguration? {
-        KokoroRuntimeConfiguration.resolved(
+    /// The one engine decision Settings also uses (`KokoroEngineChoice`):
+    /// Core ML on iOS 27+ when its pack is installed and synthesis has not
+    /// repeatedly died here (see `KokoroAnePlayback`, `KokoroAneHealth`),
+    /// otherwise an installed ONNX Runtime pack. FP32 falls back to the
+    /// installed Int8 pack until it is present; the user's FP32 preference is
+    /// kept, so it becomes active automatically once installed.
+    private var kokoroEngineChoice: KokoroEngineChoice {
+        KokoroEngineChoice.current(
             requested: ReaderSpeechPreferences.kokoroRuntimeConfiguration,
             isModelDownloaded: { [downloadManager] pack in
                 downloadManager.isModelDownloaded(for: pack)
             }
         )
+    }
+
+    private var coreMLKokoroIsUsable: Bool {
+        kokoroEngineChoice == .coreML
+    }
+
+    /// Called only when Core ML is not the engine; nil when no ONNX pack is
+    /// installed.
+    private func resolvedKokoroRuntimeConfiguration() -> KokoroRuntimeConfiguration? {
+        kokoroEngineChoice.onnxConfiguration
     }
 
     /// Kokoro degrades **Core ML → ONNX Runtime → Apple**, never Core ML →

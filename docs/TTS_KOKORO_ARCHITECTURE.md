@@ -202,7 +202,10 @@ v1.0 voice of the same name (`"0"`, the v0.19 blend, becomes `af_heart`).
 tracks the pinned upstream revision plus a patch, not the 6.4 MB tree.
 Run `Scripts/fetch-fluidaudio.sh` on a fresh clone; the eight patches are
 documented in the generated `KUDOS_PATCHES.md`. Patch 8 adds the public
-`KokoroAneEnglishTextFrontend` the ONNX engine uses.
+`KokoroAneEnglishTextFrontend` the ONNX engine uses. Each install carries a
+stamp (commit plus a hash of the script and patch); a re-run without `--force`
+refuses a stale or unstamped tree, and `--check` is what `verify.sh` and
+`build-unsigned-ipa.sh` run before building.
 
 FluidAudio's LuxTTS engine is not built at all: the script deletes
 `Sources/FluidAudio/TTS/LuxTts` (its G2P was built to reproduce espeak-ng's

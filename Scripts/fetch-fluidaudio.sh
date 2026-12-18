@@ -11,7 +11,14 @@
 # and kudos-ao3-reader/Legal/ThirdPartyNotices.txt), which is one-way
 # compatible with this project's AGPL-3.0.
 #
-# Usage:  Scripts/fetch-fluidaudio.sh [--force]
+# Usage:  Scripts/fetch-fluidaudio.sh [--force | --check]
+#
+# Every install is stamped (Packages/FluidAudio/.kudos-fetch-stamp) with the
+# pinned upstream commit and a SHA-256 of this script plus the patch. A
+# re-run without --force exits 0 only when that stamp still matches and the
+# tree looks patched; a stale or missing stamp is an error that says to re-run
+# with --force, so a changed patch can never be skipped silently. `--check`
+# runs only that verification (build-unsigned-ipa.sh and verify.sh call it).
 set -eu
 
 REPO="https://github.com/FluidInference/FluidAudio.git"
@@ -24,14 +31,71 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$ROOT/Packages/FluidAudio"
 PATCH="$ROOT/Scripts/fluidaudio-kudos.patch"
 
-if [ "${1:-}" = "--force" ]; then
-  rm -rf "$DEST"
-elif [ -d "$DEST" ]; then
-  echo "Packages/FluidAudio already present. Re-run with --force to replace it."
-  exit 0
-fi
+STAMP="$DEST/.kudos-fetch-stamp"
+FRONTEND="Sources/FluidAudio/TTS/KokoroAne/G2P/English/KokoroAneEnglishTextFrontend.swift"
 
 [ -f "$PATCH" ] || { echo "missing $PATCH" >&2; exit 1; }
+
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$@" | awk '{print $1}'
+  else
+    sha256sum "$@" | awk '{print $1}'
+  fi
+}
+
+# The recipe is this script plus the patch: change either and every existing
+# install becomes stale.
+RECIPE="$(cat "$0" "$PATCH" | sha256_of)"
+EXPECTED_STAMP="commit=$COMMIT
+recipe=$RECIPE"
+
+# Prints why the tree at $DEST is not the one this recipe makes; prints
+# nothing when it is.
+install_problem() {
+  if [ ! -d "$DEST" ]; then
+    echo "Packages/FluidAudio is missing"
+  elif [ ! -f "$STAMP" ]; then
+    echo "Packages/FluidAudio has no fetch stamp (made by an older fetch script, or by hand)"
+  elif [ "$(cat "$STAMP")" != "$EXPECTED_STAMP" ]; then
+    echo "Packages/FluidAudio was made from a different commit, script or patch"
+  elif [ ! -f "$DEST/$FRONTEND" ]; then
+    echo "Packages/FluidAudio lacks the patched KokoroAneEnglishTextFrontend"
+  elif [ -e "$DEST/Sources/FluidAudio/TTS/LuxTts" ]; then
+    echo "Packages/FluidAudio still contains LuxTTS"
+  fi
+}
+
+case "${1:-}" in
+  --check)
+    PROBLEM="$(install_problem)"
+    if [ -n "$PROBLEM" ]; then
+      echo "fetch-fluidaudio: $PROBLEM." >&2
+      echo "                  Fix it with:  Scripts/fetch-fluidaudio.sh --force" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
+  --force)
+    rm -rf "$DEST"
+    ;;
+  "")
+    if [ -e "$DEST" ]; then
+      PROBLEM="$(install_problem)"
+      if [ -z "$PROBLEM" ]; then
+        echo "Packages/FluidAudio is already up to date."
+        exit 0
+      fi
+      echo "fetch-fluidaudio: $PROBLEM." >&2
+      echo "                  Re-run with --force to replace it." >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "usage: Scripts/fetch-fluidaudio.sh [--force | --check]" >&2
+    exit 2
+    ;;
+esac
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/fluidaudio.XXXXXX")"
 cleanup() { rm -rf "$WORKDIR"; }
@@ -67,6 +131,9 @@ rm -f  "$WORKDIR/FluidAudio/Documentation/TTS/LuxTts.md"
 
 echo "Applying Scripts/fluidaudio-kudos.patch…"
 git -C "$WORKDIR/FluidAudio" apply --verbose "$PATCH"
+
+[ -f "$WORKDIR/FluidAudio/$FRONTEND" ] || { echo "patch did not add $FRONTEND" >&2; exit 1; }
+[ ! -e "$WORKDIR/FluidAudio/Sources/FluidAudio/TTS/LuxTts" ] || { echo "LuxTTS was not removed" >&2; exit 1; }
 
 mkdir -p "$ROOT/Packages"
 mv "$WORKDIR/FluidAudio" "$DEST"
@@ -142,5 +209,9 @@ recovery; patch 6 is the Misaki \`the\`/\`to\` weak-form post-pass; patch 7
 is regular-inflection derivation; patch 8 exposes existing pieces and adds the G2P bracket hook.
 None of 5–8 change compute-unit routing.
 EOF
+
+# Written last, so an interrupted run leaves no stamp and the next run refuses
+# the half-made tree.
+printf '%s\n' "$EXPECTED_STAMP" > "$STAMP"
 
 echo "FluidAudio $VERSION ready at Packages/FluidAudio"

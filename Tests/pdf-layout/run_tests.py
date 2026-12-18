@@ -211,6 +211,27 @@ def check_line_joins(doc):
           f"line joins: words in capitals broken across lines joined wrongly {capitals}")
 
 
+def check_unicode_hyphen_joins(doc):
+    # Words broken across lines in Polish, Russian and Greek join as English ones do: small letters and capitals
+    # beyond Latin-1, a stammer keeps its hyphen whatever the case of its fragment ("Ł-" then "ładnie").
+    want = [
+        ["a mały chłopiec", "o starym małżeństwie rybaków"],
+        ["KOLOR BYŁ ŻÓŁTY JAK", "ja n-nie wiem", "tu jest Ł-ładnie,"],
+        ["в гавань ещё", "о ветре, хотя"],
+        ["ПИСЬМЕННОМУ РАЗРЕШЕНИЮ, но", "я н-не знаю", ": Н-нет, здесь"],
+        ["στο λιμάνι πριν", "τη θάλασσα και"],
+        ["Η ΕΙΣΟΔΟΣ ΧΩΡΙΣ", ": δ-δεν ξέρω", ": Ν-ναι, εδώ"],
+    ]
+    got = [block for page in doc["pages"] for block in texts(page)]
+    check(len(doc["pages"]) == 3 and [len(page["blocks"]) for page in doc["pages"]] == [2, 2, 2],
+          f"unicode hyphen joins: expected two paragraphs a page, got {got}")
+    for paragraph, wanted in zip(got, want):
+        for piece in wanted:
+            check(piece in paragraph, f"unicode hyphen joins: {piece!r} not in {paragraph!r}")
+        check("- " not in paragraph and "\n" not in paragraph,
+              f"unicode hyphen joins: a hyphen kept with a space or a line break kept in {paragraph!r}")
+
+
 def check_styles(doc):
     blocks = doc["pages"][0]["blocks"]
     check(len(blocks) == 3, "styles: expected 3 paragraphs")
@@ -683,6 +704,7 @@ CHECKS = {
     "edge_body_lines": check_edge_body_lines,
     "running_head_spacing": check_running_head_spacing,
     "wide_caesura_verse": check_wide_caesura_verse,
+    "unicode_hyphen_joins": check_unicode_hyphen_joins,
 }
 
 
@@ -711,11 +733,16 @@ def main():
     for name, check_case in CHECKS.items():
         check_case(outputs[name])
     check_req1_lines(outputs["req1_paragraph_lines_one_block.lines"])
+    # The first page's lines alone: the same as page 1 of all the lines, read without the pages after it.
+    lines = outputs["req1_paragraph_lines_one_block.lines"]
+    first = dump(tool, "firstlines", os.path.join(pdf_dir, "req1_paragraph_lines_one_block.pdf"))
+    check(first == dict(lines, pages=lines["pages"][:1]), "first page lines differ from page 1 of the lines")
+    check(dump(tool, "firstlines", os.path.join(pdf_dir, "not_a_pdf.pdf")) == {"error": 2}, "first lines error")
     check(dump(tool, "paragraphs", os.path.join(pdf_dir, "no_such_file.pdf")) == {"error": 1}, "missing file error")
     check(dump(tool, "paragraphs", os.path.join(pdf_dir, "not_a_pdf.pdf")) == {"error": 2}, "not-a-PDF error")
     for failure in failures:
         print("FAIL", failure)
-    print(f"{len(CHECKS) + 3} cases, {len(failures)} failures")
+    print(f"{len(CHECKS) + 4} cases, {len(failures)} failures")
     return 1 if failures else 0
 
 

@@ -226,4 +226,71 @@ nonisolated struct KokoroRuntimeConfiguration: Equatable, Sendable {
         currentKind != requestedKind || currentConfiguration != requestedConfiguration
     }
 }
+
+/// Which Kokoro engine runs, decided in one place for playback
+/// (`ReaderSpeechController`) and Settings (`ReaderSpeechSettingsSection`), so
+/// the two can never disagree.
+///
+/// Core ML runs only on its OS line (iOS 27+) with its pack installed and not
+/// abandoned after repeated crashes. Otherwise an installed ONNX Runtime pack
+/// runs, on any OS line. Settings offers the ONNX packs (Int8, FP32, the
+/// compute choice and the ONNX voice list) whenever Core ML is not the line
+/// this device uses, which includes iOS 27+ once Core ML is abandoned, so a
+/// device that cannot run Core ML always has a neural download to choose.
+nonisolated enum KokoroEngineChoice: Equatable, Sendable {
+    case coreML
+    case onnx(KokoroRuntimeConfiguration)
+    case unavailable
+
+    /// Core ML is the engine family for this device: its OS line, not abandoned.
+    /// Settings shows the Core ML pack when true and the ONNX packs when false.
+    static func usesCoreMLLine(supportsCoreML: Bool, hasAbandonedCoreML: Bool) -> Bool {
+        supportsCoreML && !hasAbandonedCoreML
+    }
+
+    static func resolve(
+        supportsCoreML: Bool,
+        hasAbandonedCoreML: Bool,
+        isCoreMLPackInstalled: Bool,
+        onnxConfiguration: KokoroRuntimeConfiguration?
+    ) -> Self {
+        if usesCoreMLLine(supportsCoreML: supportsCoreML, hasAbandonedCoreML: hasAbandonedCoreML),
+           isCoreMLPackInstalled {
+            return .coreML
+        }
+        if let onnxConfiguration { return .onnx(onnxConfiguration) }
+        return .unavailable
+    }
+
+    /// The live inputs: this OS, the Core ML pack marker and crash record, and
+    /// the requested ONNX configuration resolved against what is installed.
+    static func current(
+        requested: KokoroRuntimeConfiguration,
+        isModelDownloaded: (KokoroModelPack) -> Bool
+    ) -> Self {
+        resolve(
+            supportsCoreML: KokoroAnePlayback.supportsCoreML(),
+            hasAbandonedCoreML: KokoroAneHealth.hasAbandonedCoreML,
+            isCoreMLPackInstalled: KokoroAneAvailability.isUsableForPlayback,
+            onnxConfiguration: KokoroRuntimeConfiguration.resolved(
+                requested: requested,
+                isModelDownloaded: isModelDownloaded
+            )
+        )
+    }
+
+    static var currentUsesCoreMLLine: Bool {
+        usesCoreMLLine(
+            supportsCoreML: KokoroAnePlayback.supportsCoreML(),
+            hasAbandonedCoreML: KokoroAneHealth.hasAbandonedCoreML
+        )
+    }
+
+    var isAvailable: Bool { self != .unavailable }
+
+    var onnxConfiguration: KokoroRuntimeConfiguration? {
+        if case .onnx(let configuration) = self { return configuration }
+        return nil
+    }
+}
 #endif

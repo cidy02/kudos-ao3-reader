@@ -110,14 +110,15 @@ class Paragrapher {
   private newlines(t: N): void {
     const s = t.text;
     if (!s.includes('\n')) return;
-    const parts: (string | 'br' | 'short' | 'long')[] = [];
+    // Text slices stay strings; the commands between them are symbols, so a line that reads "br" stays text.
+    const parts: (string | Command)[] = [];
     let last = 0;
     let changed = false;
     for (const m of s.matchAll(NEWLINE_GROUP)) {
       const nl = countNewlines(m[0]);
       if (nl === 0) continue;
       parts.push(s.slice(last, m.index));
-      parts.push(nl === 1 ? 'br' : nl === 2 ? 'short' : 'long');
+      parts.push(nl === 1 ? BR : nl === 2 ? SHORT : LONG);
       last = m.index + m[0].length;
       changed = true;
       this.changes++;
@@ -127,13 +128,15 @@ class Paragrapher {
     const parent = t.parent!;
     if (isEl(parent, TEXT_ONLY)) {
       // The parser would read the markers back as text here.
-      t.text = parts.map((p) => (p === 'br' ? '<br>\n' : p === 'short' ? `<${MARK}>` : p === 'long' ? `<${MARK} long>` : p)).join('');
+      const literal = (p: string | Command): string =>
+        p === BR ? '<br>\n' : p === SHORT ? `<${MARK}>` : p === LONG ? `<${MARK} long>` : p;
+      t.text = parts.map(literal).join('');
       return;
     }
     const nodes: N[] = [];
     for (const p of parts) {
-      if (p === 'br') { nodes.push(N.element('br'), N.text('\n')); }
-      else if (p === 'short' || p === 'long') { const m = marker(p === 'long'); generated.add(m); nodes.push(m); }
+      if (p === BR) { nodes.push(N.element('br'), N.text('\n')); }
+      else if (p === SHORT || p === LONG) { const m = marker(p === LONG); generated.add(m); nodes.push(m); }
       else if (p !== '') nodes.push(N.text(p));
     }
     for (const n of nodes) t.insertBefore(n);
@@ -184,6 +187,12 @@ class Paragrapher {
 }
 
 const generated = new WeakSet<N>();
+
+/** What a run of newlines in text becomes: a line break, a boundary, or a boundary with an empty paragraph. */
+const BR = Symbol('br');
+const SHORT = Symbol('short');
+const LONG = Symbol('long');
+type Command = typeof BR | typeof SHORT | typeof LONG;
 
 /**
  * The open and close tags a copy of `e` adds when a split duplicates it: `all` counts every attribute, `kept` only those
