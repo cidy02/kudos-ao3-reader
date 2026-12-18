@@ -33,25 +33,62 @@ object ReaderContentText {
         var iterator: Content.Iterator? = null
         var initialized = false
         val filter = SpeechFilter(readAuthorNotes)
-        var chunks: Iterator<String> = emptyList<String>().iterator()
+        var units: Iterator<ReaderSpeechUnit> = emptyList<ReaderSpeechUnit>().iterator()
         return ReaderSpeechSource {
             withContext(Dispatchers.IO) {
                 if (!initialized) {
                     iterator = content()?.iterator()
                     initialized = true
                 }
-                while (!chunks.hasNext()) {
+                while (!units.hasNext()) {
                     val element = iterator?.nextOrNull() ?: return@withContext null
                     val text = (element as? Content.TextualElement)?.text ?: continue
                     val spoken = filter.paragraph(SpeechBlock(
                         text, (element as? Content.TextElement)?.role is Content.TextElement.Role.Quote
                     )) ?: continue
-                    chunks = splitIntoSpeakableChunks(spoken).iterator()
+                    val chunks = splitIntoSpeakableChunks(spoken)
+                    val locators = chunkLocators(element.locator, chunks)
+                    units = chunks.mapIndexed { index, chunk ->
+                        ReaderSpeechUnit(chunk, locators[index], startsParagraph = index == 0)
+                    }.iterator()
                 }
-                chunks.next()
+                units.next()
             }
         }
     }
+
+    /**
+     * Where each stretch of one paragraph is, for page-follow and the spoken-range mark
+     * (iOS `TTSSpeechUnit` narrows a sentence's locator to its `Locator.Text` the same way).
+     * One stretch keeps the paragraph's own locator. A later stretch is found in the
+     * paragraph's text with its whitespace ignored, after the stretch before it, and gets the
+     * text around it as `before`/`after`, which is how Readium's script finds a quote on the
+     * page. A stretch that is not found as written (a link said as its site) keeps the
+     * paragraph's locator: the mark then covers the paragraph, never another place.
+     */
+    internal fun chunkLocators(paragraph: Locator, chunks: List<String>): List<Locator> {
+        val whole = paragraph.text.highlight
+        if (chunks.size <= 1 || whole.isNullOrEmpty()) return chunks.map { paragraph }
+        var searchFrom = 0
+        return chunks.map { chunk ->
+            val words = chunk.split(WHITESPACE).filter { it.isNotEmpty() }
+            val match = words.takeIf { it.isNotEmpty() }
+                ?.joinToString("\\s+") { Regex.escape(it) }
+                ?.let { Regex(it).find(whole, searchFrom) }
+                ?: return@map paragraph
+            searchFrom = match.range.last + 1
+            paragraph.copy(text = Locator.Text(
+                before = (paragraph.text.before.orEmpty() + whole.substring(0, match.range.first))
+                    .takeLast(QUOTE_CONTEXT).takeUnless { it.isEmpty() },
+                highlight = match.value,
+                after = (whole.substring(match.range.last + 1) + paragraph.text.after.orEmpty())
+                    .take(QUOTE_CONTEXT).takeUnless { it.isEmpty() }
+            ))
+        }
+    }
+
+    /** Readium's own content iterator keeps up to 50 characters before an element. */
+    private const val QUOTE_CONTEXT = 50
 
     internal data class SpeechBlock(val text: String, val isQuote: Boolean = false)
 

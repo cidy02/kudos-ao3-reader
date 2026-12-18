@@ -10,6 +10,7 @@ import io.github.cidy02.kudos.reader.settings.ReaderSpeechPreferences
 import io.github.cidy02.kudos.reader.settings.ReaderTTSEngineKind
 import io.github.cidy02.kudos.reader.speech.kokoro.KokoroEngineSwitch
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -71,13 +72,15 @@ class AutomaticTTSService(
 
     override fun setPronunciationScope(fandom: String?, workID: String?) = kokoro.setPronunciationScope(fandom, workID)
 
-    override suspend fun speak(text: String) {
+    override suspend fun speak(text: String) = speak(text) {}
+
+    override suspend fun speak(text: String, onAudible: () -> Unit) {
         // A pack that is there but will not open reads with the device's voice: Read Aloud
         // skipped silently through the text (A49 F4).
         val engine = if (kokoroAllowed() && packInstalled() && kokoro.ensureReady()) kokoro else device
         if (owner !== engine) owner?.stop()
         owner = engine
-        engine.speak(text)
+        engine.speak(text, onAudible)
     }
     override fun pause() = active().pause()
     override fun resume() = active().resume()
@@ -127,6 +130,8 @@ class SystemTTSService(context: Context) : TTSService {
 
     /** The stretch being read: its id, and whether it ended (true) or was cut off (false). */
     @Volatile private var utterance: Pair<String, CompletableDeferred<Boolean>>? = null
+    /** The stretch whose start is the reading's first audio (`onAudible`), until it starts. */
+    private var audible: Pair<String, () -> Unit>? = null
     private val utterances = AtomicInteger()
     private val readings = AtomicInteger()
     /** A reading's start and a cancelled one's end, one at a time: skipping ahead runs both at once. */
@@ -155,7 +160,11 @@ class SystemTTSService(context: Context) : TTSService {
             }
         }
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) = Unit
+            // iOS `didStart`: the utterance is audible, the one place the device's voice commits.
+            override fun onStart(id: String) {
+                val heard = synchronized(handover) { audible?.takeIf { it.first == id }?.also { audible = null } }
+                heard?.second?.invoke()
+            }
             override fun onDone(id: String) = finish(id, true)
             @Suppress("OVERRIDE_DEPRECATION")
             override fun onError(id: String) = finish(id, true)
@@ -169,13 +178,18 @@ class SystemTTSService(context: Context) : TTSService {
         utterance?.takeIf { it.first == id }?.second?.complete(ended)
     }
 
-    override suspend fun speak(text: String) {
+    override suspend fun speak(text: String) = speak(text) {}
+
+    override suspend fun speak(text: String, onAudible: () -> Unit) {
         if (_status.value == SpeechStatus.UNAVAILABLE || _status.value == SpeechStatus.RESOLVING) return
         val chunks = TextChunker.chunk(text)
         val reading = synchronized(handover) {
             _status.value = SpeechStatus.PLAYING
             readings.incrementAndGet()
         }
+        // Once per reading: a stretch cut off by Pause is started again on Resume.
+        val heard = AtomicBoolean(false)
+        val announce: () -> Unit = { if (heard.compareAndSet(false, true)) onAudible() }
         var index = 0
         try {
             while (index < chunks.size) {
@@ -189,6 +203,7 @@ class SystemTTSService(context: Context) : TTSService {
                 val handed = synchronized(handover) {
                     _status.value == SpeechStatus.PLAYING && readings.get() == reading && run {
                         utterance = id to ended
+                        audible = if (heard.get()) null else id to announce
                         _spokenText.value = chunks[index]
                         engine.speak(chunks[index], TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS
                     }
@@ -202,6 +217,7 @@ class SystemTTSService(context: Context) : TTSService {
             synchronized(handover) {
                 if (readings.get() == reading) {
                     utterance = null
+                    audible = null
                     if (_status.value == SpeechStatus.PLAYING) _status.value = SpeechStatus.STOPPED
                 }
             }
@@ -230,6 +246,7 @@ class SystemTTSService(context: Context) : TTSService {
 
     /** The engine reports a stop as well; not every engine does it at once. */
     private fun cutOff() {
+        audible = null
         utterance?.second?.complete(false)
         engine.stop()
     }

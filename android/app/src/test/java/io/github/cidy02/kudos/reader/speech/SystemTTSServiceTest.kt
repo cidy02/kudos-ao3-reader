@@ -69,6 +69,39 @@ class SystemTTSServiceTest {
         assertEquals(listOf("First stretch.", "Second stretch.", "Second stretch."), shadow.spokenTextList)
     }
 
+    // READ-4: iOS SystemTTSService `handleUtteranceStarted`: the device's voice is heard when
+    // the engine starts the utterance (`didStart`), never when it is queued, and once a reading.
+    @Test fun theDeviceVoiceIsHeardWhenItsFirstStretchStartsAndOnlyOnce() = runBlocking {
+        ShadowTextToSpeech.addVoice(voice("local", Locale.getDefault()))
+        val service = SystemTTSService(ApplicationProvider.getApplicationContext())
+        val shadow = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        shadow.onInitListener.onInit(TextToSpeech.SUCCESS)
+        val heard = java.util.concurrent.atomic.AtomicInteger()
+        val reading = async(Dispatchers.Default) {
+            service.speak("First stretch.\n\nSecond stretch.") { heard.incrementAndGet() }
+        }
+        suspend fun waitFor(text: String) = withTimeout(5_000) {
+            while (shadow.lastSpokenText != text) kotlinx.coroutines.delay(10)
+        }
+        waitFor("First stretch.")
+        assertEquals(0, heard.get())
+        // Paused before it was heard: the stretch is read again, and its old id counts nothing.
+        service.pause()
+        shadow.clearLastSpokenText()
+        service.resume()
+        waitFor("First stretch.")
+        shadow.utteranceProgressListener.onStart("kudos-1")
+        assertEquals(0, heard.get())
+        shadow.utteranceProgressListener.onStart("kudos-2")
+        assertEquals(1, heard.get())
+        shadow.utteranceProgressListener.onDone("kudos-2")
+        waitFor("Second stretch.")
+        shadow.utteranceProgressListener.onStart("kudos-3")
+        shadow.utteranceProgressListener.onDone("kudos-3")
+        withTimeout(5_000) { reading.await() }
+        assertEquals(1, heard.get())
+    }
+
     @Test fun aPackThatWillNotOpenReadsWithTheDeviceVoice() = runBlocking {
         // A49 F4: the pack's files are here (says packInstalled) but Kokoro cannot open them.
         ShadowTextToSpeech.addVoice(voice("local", Locale.getDefault()))

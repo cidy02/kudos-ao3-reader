@@ -95,8 +95,39 @@ class ReadiumNavigatorController {
         }
     }
 
+    /**
+     * iOS `ReadiumBook.goForSpeech`: Read Aloud's page-follow. Unanimated, one seek to the
+     * spoken passage, never a page turn, so a passage already on the page does not move it.
+     */
+    fun goForSpeech(locator: Locator): Boolean = go(locator, animated = false)
+
+    /**
+     * iOS `ReadiumBook.applySpeechDecoration`: one transient mark on the stretch being heard,
+     * in its own group so speech can never replace the reader's saved highlights. Null clears it.
+     */
+    suspend fun applySpeechDecoration(locator: Locator?) {
+        val nav = navigator ?: return
+        val decorations = locator?.let {
+            listOf(Decoration(id = SPEECH_DECORATION_ID, locator = it, style = speechDecorationStyle()))
+        }.orEmpty()
+        withContext(Dispatchers.Main) {
+            nav.applyDecorations(decorations, group = DECORATION_GROUP_SPEECH)
+        }
+    }
+
     companion object {
         const val DECORATION_GROUP_HIGHLIGHTS = "highlights"
+        /** iOS `ReadiumBook.speechDecorationGroup`. */
+        const val DECORATION_GROUP_SPEECH = "kudos-tts"
+        private const val SPEECH_DECORATION_ID = "tts-current"
+
+        /**
+         * iOS draws `.highlight(tint: .systemYellow @ 0.55, isActive: true)`. Readium sets a
+         * highlight's own opacity on both platforms, so the tint here is iOS's yellow,
+         * #FFCC00, at that alpha.
+         */
+        internal fun speechDecorationStyle(): Decoration.Style =
+            Decoration.Style.Highlight(tint = Color.argb(140, 255, 204, 0), isActive = true)
 
         /**
          * Parse a stored locator only when it is an Android-compatible envelope.

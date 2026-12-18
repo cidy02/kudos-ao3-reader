@@ -498,29 +498,63 @@ private fun ReaderReading(
             val pageCount = viewport?.pageCount ?: 0
             val page = scrubValue?.let { ReaderProgressDisplay.scrubPage(it, pageCount) } ?: viewport?.page ?: 0
             val currentProgress = scrubValue ?: if (pageCount > 0) ReaderProgressDisplay.sliderValue(page, pageCount) else 0f
+            // iOS `handleSpeechSkipForward/Back` → `goToSpineChapterStart`: count from the voice
+            // while it plays, re-anchor speech, and leave the page alone. The voice moves it
+            // (`onAdvance`) and the chapter haptic plays once the new chapter is heard, so a
+            // skip onto a chapter with nothing to read never jumps the page there.
             val skipChapter by androidx.compose.runtime.rememberUpdatedState<(Boolean) -> Unit> { forward ->
-                val spine = state.viewport?.spineIndex ?: state.liveProgress?.spineIndex
-                val target = spine?.let {
-                    io.github.cidy02.kudos.reader.speech.ReaderSpeechSkip.target(
-                        positions, it, state.viewport?.page ?: 1, forward
-                    )
+                val origin = io.github.cidy02.kudos.reader.speech.ReaderSpeechSkip.origin(
+                    followsSpeech = speechController.status.value == SpeechStatus.PLAYING,
+                    speechSpineIndex = speechController.resumeLocator
+                        ?.let { ReadiumProgressAdapter.spineIndex(publication, it) }?.takeIf { it >= 0 },
+                    visibleSpineIndex = state.viewport?.spineIndex ?: state.liveProgress?.spineIndex,
+                    visiblePage = state.viewport?.page ?: 1
+                )
+                val target = origin?.let {
+                    io.github.cidy02.kudos.reader.speech.ReaderSpeechSkip.target(positions, it, forward)
                 }
-                if (target != null && navigatorController.go(target, animated = false)) {
+                if (target != null) {
                     speechController.beginSeeking()
                     scope.launch {
                         speechController.endSeeking(ReaderContentText.source(
                             publication, target, viewModel.readsAuthorNotes()
-                        ))
+                        ), chapterSkip = true)
                     }
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
             }
+            // Page-follow stands aside while the reader's hand is on the page: the slider, a
+            // hold-to-seek, or the drag that closes the reader (iOS `isLocatorIngestionBlocked`,
+            // `speechSeekHolding`).
+            val pagedReading by androidx.compose.runtime.rememberUpdatedState(!state.preferences.scroll)
+            fun speechFollowBlocked() = scrubOriginLocator != null || speechSeek.isHolding || dismissOffsetY > 0f
             DisposableEffect(speechController, publication) {
                 speechController.onSkipNext = { skipChapter(true) }
                 speechController.onSkipPrevious = { skipChapter(false) }
+                // iOS `attachReader`: the page follows the voice, the heard stretch is marked,
+                // and the voice's place is saved, each only once the engine's audio is heard.
+                speechController.attachReader(
+                    onAdvance = { locator ->
+                        if (!speechFollowBlocked()) navigatorController.goForSpeech(locator)
+                    },
+                    // The rest of a paragraph may be on the next page; scrolled, it is already
+                    // on screen, and a seek would move it.
+                    onStretch = { locator ->
+                        if (pagedReading && !speechFollowBlocked()) navigatorController.goForSpeech(locator)
+                    },
+                    onSpokenRange = { locator -> scope.launch { navigatorController.applySpeechDecoration(locator) } },
+                    onSessionEnded = { scope.launch { navigatorController.applySpeechDecoration(null) } },
+                    onSavePosition = { locator ->
+                        if (scrubOriginLocator == null) {
+                            val placed = ReadiumProgressAdapter.resolvedPositionLocator(locator, positions.flatten())
+                            viewModel.onProgress(ReadiumProgressAdapter.toReaderProgress(publication, placed))
+                        }
+                    },
+                    onChapterSkipCommitted = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+                )
                 onDispose {
                     speechController.onSkipNext = {}
                     speechController.onSkipPrevious = {}
+                    speechController.detachReader()
                 }
             }
             val chapterPositions = positions.getOrNull(viewport?.spineIndex ?: -1)
