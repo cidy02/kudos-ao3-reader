@@ -8,14 +8,20 @@ import io.github.cidy02.kudos.network.ao3.search.AO3ResultSummary
 import io.github.cidy02.kudos.network.ao3.search.AO3SearchPage
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
 import io.github.cidy02.kudos.network.ao3.search.KudosStringStore
+import io.github.cidy02.kudos.network.ao3.search.LoadedWorksRank
 import io.github.cidy02.kudos.network.ao3.search.LoadedWorksRanker
 import io.github.cidy02.kudos.network.ao3.search.LoadedWorksRanking
 import io.github.cidy02.kudos.works.CanonicalWork
+import java.text.NumberFormat
 import java.time.LocalDate
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal data class RankedSearchRow(val work: CanonicalWork, val signal: String?)
+
+/** The ranked rows and the grey line above them ("Ranked 12 loaded works by …"). */
+internal data class RankedSearchResults(val rows: List<RankedSearchRow>, val caption: String?)
 
 /** Reorders the works already on screen. A new page is just a new list passed in. */
 internal fun rankSearchWorks(
@@ -23,13 +29,57 @@ internal fun rankSearchWorks(
     settings: LoadedWorksRanking,
     previousKudos: Map<Long, Int> = emptyMap(),
     now: LocalDate = LocalDate.now()
-): List<RankedSearchRow> {
-    val ranked = LoadedWorksRanker.rank(works.map { it.remote }, settings, previousKudos, now)
+): List<RankedSearchRow> = rankSearchResults(works, settings, previousKudos, now).rows
+
+/**
+ * [rankSearchWorks] plus the caption iOS shows above ranked results: how many works the
+ * rank placed, and for Momentum how many of the loaded works were seen before.
+ */
+internal fun rankSearchResults(
+    works: List<CanonicalWork>,
+    settings: LoadedWorksRanking,
+    previousKudos: Map<Long, Int> = emptyMap(),
+    now: LocalDate = LocalDate.now()
+): RankedSearchResults {
+    val remote = works.map { it.remote }
+    val ranked = LoadedWorksRanker.rank(remote, settings, previousKudos, now)
     val byId = LinkedHashMap<Long, CanonicalWork>()
     for (work in works) byId.putIfAbsent(work.remote.id, work)
-    return ranked.map { entry ->
+    val rows = ranked.map { entry ->
         val signal = if (settings.isActive && settings.showsSignal) entry.signal else null
         RankedSearchRow(byId.getValue(entry.work.id), signal)
+    }
+    val caption = if (settings.isActive) {
+        RankedWorksCaptionCopy.line(
+            loaded = ranked.count { !it.isSetAside && it.score != null },
+            rank = settings.rank,
+            seenBeforeLine = LoadedWorksRanker.seenBeforeLine(remote, settings, previousKudos, now)
+        )
+    } else {
+        null
+    }
+    return RankedSearchResults(rows, caption)
+}
+
+/**
+ * iOS `ReaderResponseCopy.rankedWorksLine` (WorkSignal.swift). null while AO3's own order
+ * is on or nothing was ranked. Momentum appends "N of 40 seen before".
+ */
+internal object RankedWorksCaptionCopy {
+    fun line(loaded: Int, rank: LoadedWorksRank, seenBeforeLine: String?): String? {
+        if (rank == LoadedWorksRank.AO3_ORDER || loaded <= 0) return null
+        val noun = if (loaded == 1) "work" else "works"
+        val by = when (rank) {
+            LoadedWorksRank.AO3_ORDER -> return null
+            LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED -> "by kudos per hit against similar works"
+            LoadedWorksRank.SAVES_PER_KUDOS -> "by saves per kudos"
+            LoadedWorksRank.COMMENTS_PER_KUDOS -> "by comments per kudos"
+            LoadedWorksRank.MOMENTUM -> "by kudos growth since you last saw them"
+            LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS -> "by kudos per 1,000 words"
+        }
+        var line = "Ranked ${NumberFormat.getIntegerInstance(Locale.US).format(loaded)} loaded $noun $by"
+        if (!seenBeforeLine.isNullOrEmpty()) line += ". $seenBeforeLine"
+        return line
     }
 }
 

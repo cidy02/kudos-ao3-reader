@@ -1122,9 +1122,10 @@ private fun SearchResultsList(
 ) {
     val shown = works.withoutHiddenRemote(LocalWorkRowEnvironment.current, selecting)
     // Rank only what is shown: a hidden work must not move the visible ones.
-    val rows = remember(shown, filters.loadedWorksRanking, previousKudos) {
-        rankSearchWorks(shown, filters.loadedWorksRanking, previousKudos)
+    val ranked = remember(shown, filters.loadedWorksRanking, previousKudos) {
+        rankSearchResults(shown, filters.loadedWorksRanking, previousKudos)
     }
+    val rows = ranked.rows
     val listState = rememberLazyListState()
     val statusLine = rankStatus ?: (error as? AO3Error.RateLimited)?.displayMessage()
     LaunchedEffect(page.currentPage, rankedCount, statusLine != null) { listState.scrollToItem(0) }
@@ -1151,6 +1152,7 @@ private fun SearchResultsList(
                 )
             }
             if (works.isEmpty() && error == null) item { SearchEmpty(query = filters.query) }
+            ranked.caption?.let { caption -> item(key = "rankedWorksCaption") { RankedWorksCaption(caption) } }
             items(rows, key = { it.work.remote.id }) { row ->
                 val id = row.work.remote.id
                 AO3ResultWorkRow(
@@ -1174,6 +1176,19 @@ private fun SearchResultsList(
             }
         }
     }
+}
+
+/** The grey line above ranked results: what the order is, and for Momentum how many works were seen before. */
+@Composable
+private fun RankedWorksCaption(text: String) {
+    Text(
+        text = text,
+        color = LocalKudosTokens.current.secondaryInk,
+        fontSize = 13.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = SubjectMetrics.gutter)
+    )
 }
 
 private fun SavedWork.toRemoteSummary(): AO3WorkSummary {

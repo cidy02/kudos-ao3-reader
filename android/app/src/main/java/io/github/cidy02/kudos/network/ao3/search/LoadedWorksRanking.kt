@@ -20,12 +20,12 @@ enum class LoadedWorksRank(val storageKey: String, val title: String, val subtit
         "Against loaded works of similar length and age"
     ),
     SAVES_PER_KUDOS("savesPerKudos", "Saves per Kudos", "Public bookmarks \u00F7 kudos"),
-    COMMENTS_PER_KUDOS("commentsPerKudos", "Comments per Kudos", "Comments \u00F7 kudos"),
+    COMMENTS_PER_KUDOS("commentsPerKudos", "Comments per Kudos", "Comments, replies included, \u00F7 kudos"),
     MOMENTUM("momentum", "Momentum", "Kudos gained since you last saw each work"),
     KUDOS_PER_THOUSAND_WORDS(
         "kudosPerThousandWords",
         "Kudos per 1,000 Words",
-        "Kudos \u00F7 word count \u00D7 1,000"
+        "Kudos \u00F7 max(words, 1,000) \u00D7 1,000; favours short works"
     );
 
     companion object {
@@ -203,9 +203,30 @@ object SearchSortDirections {
 }
 
 object LoadedWorksRanker {
+    /**
+     * "Rank cautiously": a ratio is pulled toward the loaded median as if the work had
+     * this many more observations at exactly the median. Kudos per hit counts hits;
+     * saves and comments per kudos count kudos.
+     */
     const val CAUTIOUS_PSEUDO_HITS = 500.0
     const val MINIMUM_GROUP_SIZE = 3
+
+    /** "Thousands of kudos and almost no bookmarks": at least this many kudos with fewer than one bookmark per hundred. */
     const val UNUSUAL_KUDOS_FLOOR = 1_000
+
+    /**
+     * "More kudos than hits" needs at least this many hits, and kudos at least
+     * [UNUSUAL_KUDOS_MARGIN] above them. A smaller gap is downloads and apps, which add
+     * kudos and no hits.
+     */
+    const val UNUSUAL_HITS_FLOOR = 20
+    const val UNUSUAL_KUDOS_MARGIN = 20
+
+    /** Kudos per 1,000 words never divides by a shorter work than this. */
+    const val KUDOS_PER_THOUSAND_WORDS_FLOOR = 1_000
+
+    /** Momentum's growth is relative to the earlier kudos, and never to fewer than this. */
+    const val MOMENTUM_EARLIER_FLOOR = 20
 
     /**
      * Works with a figure come first, highest or lowest as asked; ties keep AO3's order.
@@ -235,7 +256,11 @@ object LoadedWorksRanker {
             val prior = priors[index]
             val shrunk = value?.let { own ->
                 if (settings.ranksCautiously && prior != null) {
-                    shrink(own, prior, figures[index].hits)
+                    val evidence = when (settings.rank) {
+                        LoadedWorksRank.SAVES_PER_KUDOS, LoadedWorksRank.COMMENTS_PER_KUDOS -> figures[index].kudos
+                        else -> figures[index].hits
+                    }
+                    shrink(own, prior, evidence)
                 } else {
                     own
                 }
@@ -252,7 +277,12 @@ object LoadedWorksRanker {
                 }
             } else {
                 score = shrunk
-                shown = value
+                // Momentum ranks by relative growth. The line still states the gain.
+                shown = if (settings.rank == LoadedWorksRank.MOMENTUM) {
+                    momentumGain(figures[index].kudos, previousKudos[works[index].id])
+                } else {
+                    value
+                }
             }
             IndexedRank(
                 index,
@@ -318,16 +348,30 @@ object LoadedWorksRanker {
         return if (days < 365) 0 else if (days < 3 * 365) 1 else 2
     }
 
+    /** Kudos clear hits by the margin, or thousands of kudos with almost no bookmarks. */
     fun isUnusual(figures: Figures): Boolean {
         val kudos = figures.kudos ?: return false
-        val hits = figures.hits
-        if (hits != null && kudos > hits) return true
+        if (kudosExceedHits(kudos, figures.hits)) return true
         val bookmarks = figures.bookmarks
-        if (kudos >= UNUSUAL_KUDOS_FLOOR && bookmarks != null && bookmarks * 100 < kudos) return true
+        // In Long: a bookmark count past Int.MAX_VALUE / 100 must not wrap negative.
+        if (kudos >= UNUSUAL_KUDOS_FLOOR && bookmarks != null && bookmarks.toLong() * 100 < kudos) return true
         return false
     }
 
-    /** A zero or unknown denominator is unranked, never infinite. */
+    /**
+     * `kudos >= hits + 20` with `hits >= 20`. The margin comes off kudos, after a guard,
+     * so a hit count near Int.MAX_VALUE cannot overflow the addition.
+     */
+    fun kudosExceedHits(kudos: Int, hits: Int?): Boolean {
+        if (hits == null || hits < UNUSUAL_HITS_FLOOR || kudos < UNUSUAL_KUDOS_MARGIN) return false
+        return kudos - UNUSUAL_KUDOS_MARGIN >= hits
+    }
+
+    /**
+     * The work's own ratio for [rank]. A zero or unknown denominator gives null, except
+     * kudos per 1,000 words, which floors the denominator at 1,000. Momentum is not
+     * computed here; see [momentum].
+     */
     fun rawFigure(rank: LoadedWorksRank, figures: Figures): Double? {
         fun ratio(numerator: Int?, denominator: Int?, scale: Double = 1.0): Double? {
             if (numerator == null || denominator == null || denominator <= 0) return null
@@ -338,17 +382,60 @@ object LoadedWorksRanker {
             LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED -> ratio(figures.kudos, figures.hits)
             LoadedWorksRank.SAVES_PER_KUDOS -> ratio(figures.bookmarks, figures.kudos)
             LoadedWorksRank.COMMENTS_PER_KUDOS -> ratio(figures.comments, figures.kudos)
-            LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS -> ratio(figures.kudos, figures.words, 1_000.0)
+            LoadedWorksRank.KUDOS_PER_THOUSAND_WORDS -> {
+                val kudos = figures.kudos ?: return null
+                val words = figures.words ?: return null
+                kudos.toDouble() / max(words, KUDOS_PER_THOUSAND_WORDS_FLOOR).toDouble() * 1_000
+            }
         }
     }
 
-    fun momentum(kudos: Int?, previous: Int?): Double? {
+    /**
+     * Kudos gained since the work was last seen. null when it has not been seen before;
+     * never negative (AO3 drops kudos from deleted accounts). A negative earlier count
+     * counts as zero, and the subtraction only runs when it fits.
+     */
+    fun momentumGain(kudos: Int?, previous: Int?): Double? {
         if (kudos == null || previous == null) return null
-        return max(0, kudos - previous).toDouble()
+        val earlier = max(previous, 0)
+        val gained = if (kudos >= earlier) kudos - earlier else 0
+        return gained.toDouble()
     }
 
-    fun shrink(value: Double, prior: Double, hits: Int?): Double {
-        val evidence = max(0, hits ?: 0).toDouble()
+    /**
+     * Growth relative to the earlier count, and never to fewer than
+     * [MOMENTUM_EARLIER_FLOOR] kudos. The absolute gain only re-sorts by size.
+     */
+    fun momentum(kudos: Int?, previous: Int?): Double? {
+        val gain = momentumGain(kudos, previous) ?: return null
+        previous ?: return null
+        return gain / max(previous, MOMENTUM_EARLIER_FLOOR).toDouble()
+    }
+
+    /** How many of the loaded works momentum can rank. Two pages is 40. */
+    fun seenBeforeLine(seenBefore: Int, loaded: Int): String = "$seenBefore of $loaded seen before"
+
+    /**
+     * Momentum only: "12 of 40 seen before", counting the works with a known kudos figure
+     * and an earlier sighting. null for every other rank, and while ranking is off.
+     */
+    fun seenBeforeLine(
+        works: List<AO3WorkSummary>,
+        settings: LoadedWorksRanking,
+        previousKudos: Map<Long, Int>,
+        now: LocalDate = LocalDate.now()
+    ): String? {
+        if (settings.rank != LoadedWorksRank.MOMENTUM) return null
+        val seenBefore = works.count { Figures(it, now).kudos != null && previousKudos[it.id] != null }
+        return seenBeforeLine(seenBefore, works.size)
+    }
+
+    /**
+     * The Bayesian pull: [count] of evidence at the work's own figure, plus
+     * [CAUTIOUS_PSEUDO_HITS] at the prior. Unknown evidence keeps the prior alone.
+     */
+    fun shrink(value: Double, prior: Double, count: Int?): Double {
+        val evidence = max(0, count ?: 0).toDouble()
         return (evidence * value + CAUTIOUS_PSEUDO_HITS * prior) / (evidence + CAUTIOUS_PSEUDO_HITS)
     }
 
@@ -365,7 +452,7 @@ object LoadedWorksRanker {
             LoadedWorksRank.AO3_ORDER -> null
             LoadedWorksRank.MOMENTUM -> {
                 if (!hasPrevious || shown == null) "First time in your results"
-                else if (shown > 0.0) "+${groupedInteger(shown.toInt())} kudos since you last saw it"
+                else if (shown > 0.0) "+${wholeNumber(shown)} kudos since you last saw it"
                 else "No new kudos since you last saw it"
             }
             LoadedWorksRank.KUDOS_PER_HIT_ADJUSTED,
@@ -411,6 +498,15 @@ object LoadedWorksRanker {
             val length = byLength[figure.lengthGroup].orEmpty()
             if (length.size >= MINIMUM_GROUP_SIZE) median(length) else overall
         }
+    }
+
+    /** "1,234": the gain stays a Double, so a count past Int.MAX_VALUE never turns back into an Int. */
+    private fun wholeNumber(value: Double): String {
+        val format = java.text.DecimalFormat("#,##0", java.text.DecimalFormatSymbols.getInstance(Locale.US)).apply {
+            maximumFractionDigits = 0
+            roundingMode = java.math.RoundingMode.HALF_EVEN
+        }
+        return format.format(value)
     }
 
     private fun decimal(value: Double): String {
