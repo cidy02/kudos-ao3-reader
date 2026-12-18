@@ -30,7 +30,9 @@ import java.nio.file.Path
 /** iOS `FakeSourceEditor` (KudosTests/WritingEditorTestDoubles.swift). */
 class FakeSourceEditor(override var text: String) : DraftSourceBridge {
     override var isFrozen = false
-    override var caretOffsetUTF16 = 0
+    /** The caret; a plain var would clash with [setCaretOffsetUTF16] on the JVM. */
+    var caret = 0
+    override val caretOffsetUTF16: Int get() = caret
     override var canUndo = false
     override var canRedo = false
     override var onEdit: (() -> Unit)? = null
@@ -52,7 +54,7 @@ class FakeSourceEditor(override var text: String) : DraftSourceBridge {
     override fun commitComposition() { commitCompositionCount += 1 }
 
     override fun setCaretOffsetUTF16(offset: Int) {
-        caretOffsetUTF16 = offset
+        caret = offset
         setCaretCalls += offset
     }
 
@@ -62,7 +64,7 @@ class FakeSourceEditor(override var text: String) : DraftSourceBridge {
         canRedo = false
         clearedUndoHistoryCount += 1
         replaceForHandoffCalls += value to caretOffset
-        if (caretOffset != null) caretOffsetUTF16 = caretOffset
+        if (caretOffset != null) caret = caretOffset
     }
 
     override fun restore(value: String) {

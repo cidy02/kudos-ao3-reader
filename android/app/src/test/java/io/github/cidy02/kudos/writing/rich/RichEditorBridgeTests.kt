@@ -286,7 +286,6 @@ class RichEditorBridgeFixtureDecodingTests {
         val known = list("commands").map { it.getValue("name").jsonPrimitive.content to it["attrs"] }
         for (tag in WritingMarkup.tags) {
             val command = WritingMarkup.richCommand(tag.element) ?: continue
-            if (command.name == "insertLineBreak") continue // iOS sends it from `AO3MarkupTag.richCommand` too.
             assertTrue("${tag.element} → ${command.name} ${command.attrs}",
                 known.any { (name, attrs) -> name == command.name && (attrs ?: JsonObject(emptyMap())) == command.attrs })
         }

@@ -263,6 +263,7 @@ class RichEditorHost(
     /** Re-sends the appearance when the platform's font scale or dark theme changes (N5, N13). */
     suspend fun updateAppearance(appearance: RichEditorAppearance) = pushAppearanceIfNeeded(appearance)
 
+    @SuppressLint("RequiresFeature") // Only reached through perform(), which checks supportsBridge (both features).
     private fun postToPage(json: String) {
         if (isTornDown) throw RichEditorBridgeError.BridgeUnavailable
         WebViewCompat.postWebMessage(webView, WebMessageCompat(json), Uri.parse(RichEditorAssets.ORIGIN))
@@ -275,6 +276,7 @@ class RichEditorHost(
         webChromeClient = WebChromeClient()
     }
 
+    @SuppressLint("RequiresFeature") // Gated on supportsBridge (both features) on the first line.
     private fun installBridge(view: WebView) {
         if (!supportsBridge) return
         runCatching {

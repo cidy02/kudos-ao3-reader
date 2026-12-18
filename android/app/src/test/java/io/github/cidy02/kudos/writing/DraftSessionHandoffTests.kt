@@ -52,7 +52,7 @@ class DraftSessionHandoffTests {
     @Test fun sourceToRichColdPathFreezesCheckpointsLoadsVerifiesActivatesAndFocuses() = runTest {
         val recovery = TestRecoveryStore("draft-handoff", "initial", "work:99")
         try {
-            val source = FakeSourceEditor("<p>Initial</p>").apply { caretOffsetUTF16 = 6 }
+            val source = FakeSourceEditor("<p>Initial</p>").apply { caret = 6 }
             val transport = FakeRichTransport()
             val checkpointedToForm = mutableListOf<String>()
             val session = draftSession("<p>Initial</p>", source, transport, recovery.sessionWriter,
