@@ -1,5 +1,6 @@
 package io.github.cidy02.kudos.library
 
+import io.github.cidy02.kudos.core.model.SavedWork
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,5 +39,29 @@ class LibrarySelectionTest {
     @Test
     fun clearEmptiesSelection() {
         assertTrue(LibrarySelection.clear().isEmpty())
+    }
+
+    /** iOS `T609ConcealedBulkTests.selectionKeepsOnlyUncoveredWorks`: covered works are drawn, never selected. */
+    @Test
+    fun selectionKeepsOnlyUncoveredWorks() {
+        val general = SavedWork(id = "general", title = "General", author = "A")
+        val obscured = SavedWork(id = "obscured", title = "Explicit", author = "A")
+        val hidden = SavedWork(id = "hidden", title = "Mature", author = "A")
+        val items = listOf(
+            LibraryDisplayItem(LibraryWorkListItem(general)),
+            LibraryDisplayItem(LibraryWorkListItem(obscured), LibraryPrivacyVisibility.Obscured),
+            LibraryDisplayItem(LibraryWorkListItem(hidden), LibraryPrivacyVisibility.Hidden)
+        )
+        assertEquals(setOf("general"), LibrarySelection.selectableIds(items))
+        assertEquals(3, LibrarySelection.selectableIds(items.map { it.copy(privacyVisibility = LibraryPrivacyVisibility.Visible) }).size)
+    }
+
+    /** iOS `libraryHeaderLink` / `WorkSelectionTitle.count` and the select-mode toolbar toggle. */
+    @Test
+    fun selectModeCopyMatchesIOS() {
+        assertEquals("1 of 2 selected", LibrarySelection.countLine(1, 2))
+        assertEquals("0 of 0 selected", LibrarySelection.countLine(0, 0))
+        assertEquals("Show Detailed List", LibrarySelection.listToggleTitle(showsList = false))
+        assertEquals("Show Carousels", LibrarySelection.listToggleTitle(showsList = true))
     }
 }

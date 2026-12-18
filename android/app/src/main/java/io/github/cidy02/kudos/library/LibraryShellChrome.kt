@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BarChart
@@ -47,6 +49,8 @@ class LibraryShellChrome {
     var allSelected by mutableStateOf(false)
     var showPrivacyToggle by mutableStateOf(false)
     var revealAll by mutableStateOf(false)
+    /** iOS `showingSelectionList`: select mode shows the detailed list instead of the carousels. */
+    var selectionShowsList by mutableStateOf(false)
     /** The top Reading Now work's hue (owner, 2026-10-03): Library's wash takes its colour. */
     var washHue by mutableStateOf<Double?>(null)
     /** iOS `showsSelect`: a visible, non-queue-only work exists. */
@@ -68,6 +72,7 @@ class LibraryShellChrome {
         allSelected = false
         showPrivacyToggle = false
         revealAll = false
+        selectionShowsList = false
         showsSelect = false
         showsFilters = false
         showsReadingInsights = false
@@ -82,6 +87,7 @@ class LibraryShellChrome {
         actions.onSelectAll = {}
         actions.onEnterSelect = {}
         actions.onTogglePrivacy = {}
+        actions.onToggleSelectionList = {}
         actions.onOpenReadingQueues = {}
         actions.onOpenReadingStatistics = {}
         actions.onOpenRecentlyDeleted = {}
@@ -97,6 +103,7 @@ class LibraryShellActions {
     var onSelectAll: () -> Unit = {}
     var onEnterSelect: () -> Unit = {}
     var onTogglePrivacy: () -> Unit = {}
+    var onToggleSelectionList: () -> Unit = {}
     var onOpenReadingQueues: () -> Unit = {}
     var onOpenReadingStatistics: () -> Unit = {}
     var onOpenRecentlyDeleted: () -> Unit = {}
@@ -130,6 +137,18 @@ fun LibraryToolbarActions(chrome: LibraryShellChrome) {
                         contentDescription = null
                     )
                 }
+            }
+            // iOS LibraryView toolbar: "Show Detailed List" / "Show Carousels" after the
+            // mature toggle (rectangle.grid.1x2 / list.bullet.rectangle).
+            ToolbarCircleButton(
+                onClick = { chrome.actions.onToggleSelectionList() },
+                accessibilityName = LibrarySelection.listToggleTitle(chrome.selectionShowsList)
+            ) {
+                Icon(
+                    imageVector = if (chrome.selectionShowsList) Icons.Filled.ViewAgenda
+                    else Icons.AutoMirrored.Filled.ViewList,
+                    contentDescription = null
+                )
             }
         }
     } else {

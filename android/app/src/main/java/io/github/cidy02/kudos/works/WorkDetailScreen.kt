@@ -55,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -248,6 +249,7 @@ fun WorkDetailScreen(
     val settings = settingsState?.value ?: KudosSettings.Defaults
 
     val allLocalWorks by remember(workRepository) { workRepository.observeLibraryWorks() }.collectAsState(initial = emptyList())
+    var exportingEpub by remember { mutableStateOf(false) }
     val reveal by privacyGate.state.collectAsState()
     val activity = androidx.activity.compose.LocalActivity.current as? androidx.fragment.app.FragmentActivity
     val seriesWorks = localSeriesWorks(state.local, allLocalWorks, settings.privacy, reveal)
@@ -1561,8 +1563,26 @@ fun WorkDetailScreen(
             }
         },
         onRetryLanding = { reloadLanding() },
-        onClose = onDismiss
+        onClose = onDismiss,
+        onExportEpub = { if (state.local?.hasEpub == true) exportingEpub = true }
     )
+
+    val exportTarget = state.local
+    if (exportingEpub && exportTarget != null) {
+        // iOS `WorkEPUBExportSheet(works: [work])`, rechecked live against the Library and Hide Mature.
+        val latestWorks by rememberUpdatedState(allLocalWorks)
+        val latestPrivacy by rememberUpdatedState(settings.privacy)
+        val latestReveal by rememberUpdatedState(reveal)
+        io.github.cidy02.kudos.library.WorkEpubExportSheet(
+            works = listOf(exportTarget),
+            isAvailable = { work -> latestWorks.any { it.id == work.id && !it.isDeleted } },
+            isConcealed = { work ->
+                io.github.cidy02.kudos.library.LibraryPrivacy.visibility(work, latestPrivacy, latestReveal) !=
+                    io.github.cidy02.kudos.library.LibraryPrivacyVisibility.Visible
+            },
+            onDismiss = { exportingEpub = false }
+        )
+    }
 }
 
 /** Ends a linked-chapter Read without opening the reader (iOS `openLinkedChapter`'s early returns). */
@@ -1637,7 +1657,8 @@ private fun WorkDetailContent(
     globalUseEmbeddedCoverArt: Boolean,
     onSetCoverArtPreference: (CoverArtPreference) -> Unit,
     onRetryLanding: () -> Unit = {},
-    onClose: () -> Unit = {}
+    onClose: () -> Unit = {},
+    onExportEpub: () -> Unit = {}
 ) {
     val tokens = LocalKudosTokens.current
     val context = LocalContext.current
@@ -1754,6 +1775,18 @@ private fun WorkDetailContent(
                             onToggleSaved()
                         }
                     )
+                    // iOS WorkDetailView's Library section: "Export EPUB…" for a saved work with
+                    // an EPUB, disabled while working; it opens the shared export sheet.
+                    if (local?.hasEpub == true) {
+                        DropdownMenuItem(
+                            text = { Text("Export EPUB…") },
+                            enabled = !busy,
+                            onClick = {
+                                menuExpanded = false
+                                onExportEpub()
+                            }
+                        )
+                    }
 
                     if (state.sourceUrl.isNotBlank()) {
                         HorizontalDivider()

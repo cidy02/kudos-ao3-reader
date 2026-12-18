@@ -101,6 +101,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -261,7 +262,7 @@ fun LibraryScreen(
     val activity = localContext as? androidx.fragment.app.FragmentActivity
     val scope = rememberCoroutineScope()
     var bulkDeletion by remember { mutableStateOf(emptyList<LibraryDisplayItem>()) }
-    var bulkExportError by remember { mutableStateOf<String?>(null) }
+    var exportWorks by remember { mutableStateOf<List<SavedWork>?>(null) }
     var confirmRemoveOne by remember { mutableStateOf<String?>(null) }
     var createCollectionName by remember { mutableStateOf<String?>(null) }
     var addToQueueWorkId by remember { mutableStateOf<String?>(null) }
@@ -279,9 +280,8 @@ fun LibraryScreen(
     var confirmRemoveFromQueues by remember { mutableStateOf<String?>(null) }
     var rebuildWork by remember { mutableStateOf<SavedWork?>(null) }
     if (libraryChrome != null && section == null) {
-        val selectableIds = remember(state.items) {
-            state.items.mapTo(linkedSetOf()) { it.item.work.id }
-        }
+        // iOS `selectableWorks`: what Hide Mature covers is drawn but never selected.
+        val selectableIds = remember(state.items) { LibrarySelection.selectableIds(state.items) }
         val allSelected = selectableIds.isNotEmpty() &&
             state.selectedWorkIds.containsAll(selectableIds)
         // The filter stays reachable during Select: a row it hides leaves the selection, as in
@@ -298,6 +298,7 @@ fun LibraryScreen(
             libraryChrome.hideTabBar = state.selectionMode
             libraryChrome.selectionTitle = selectionTitle
             libraryChrome.allSelected = allSelected
+            libraryChrome.selectionShowsList = state.selectionShowsList
             libraryChrome.showPrivacyToggle = state.showPrivacyToggle
             libraryChrome.revealAll = state.revealAllActive
             // iOS: Select while a visible, non-queue-only work exists; Filter while any work
@@ -318,6 +319,7 @@ fun LibraryScreen(
                 viewModel.setSelection(if (allSelected) emptySet() else selectableIds)
             }
             libraryChrome.actions.onEnterSelect = { viewModel.enterSelectionMode() }
+            libraryChrome.actions.onToggleSelectionList = viewModel::toggleSelectionList
             libraryChrome.actions.onTogglePrivacy = { viewModel.toggleRevealAll(activity) }
             libraryChrome.actions.onOpenReadingQueues = onOpenReadingQueues
             libraryChrome.actions.onOpenReadingStatistics = onOpenReadingStatistics
@@ -358,12 +360,15 @@ fun LibraryScreen(
         }
     }
 
-    bulkExportError?.let { message ->
-        AlertDialog(
-            onDismissRequest = { bulkExportError = null },
-            title = { Text("Export EPUBs") },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { bulkExportError = null }) { Text("OK") } }
+    exportWorks?.let { targets ->
+        // iOS `WorkEPUBExportSheet` from the bulk bar: the exact works captured when it opened,
+        // rechecked live against the Library and Hide Mature.
+        val latest by rememberUpdatedState(state)
+        WorkEpubExportSheet(
+            works = targets,
+            isAvailable = { work -> latest.collectionMembers.any { it.item.work.id == work.id && !it.item.work.isDeleted } },
+            isConcealed = { work -> latest.concealsWork(work) },
+            onDismiss = { exportWorks = null }
         )
     }
     if (bulkDeletion.isNotEmpty()) {
@@ -576,9 +581,7 @@ fun LibraryScreen(
         onToggleSelection = viewModel::toggleWorkSelection,
         onSetSelection = viewModel::setSelection,
         bulkActions = LibraryBulkActions(
-            onExport = { works ->
-                scope.launch { bulkExportError = shareLibraryEpubs(localContext, works) }
-            },
+            onExport = { works -> exportWorks = works },
             onAddToQueue = { bulkPicker = LibraryBulkPicker.Queue to it },
             onAddToCollection = { bulkPicker = LibraryBulkPicker.Collection to it },
             onWantToRead = viewModel::bulkSetWantToRead,
@@ -710,6 +713,9 @@ private fun LibraryContent(
 ) {
     val tokens = LocalKudosTokens.current
     val bottomPad = if (state.selectionMode) 88.dp else 12.dp
+    // iOS `allowsSelection`: only an uncovered work can be picked, on the carousels and the list.
+    val selectableIds = remember(state.items) { LibrarySelection.selectableIds(state.items) }
+    val showsSelectionList = state.selectionMode && state.selectionShowsList
     val cardActions = LibraryCardActions(
         onOpenWork = onOpenWork,
         onOpenReader = onOpenReader,
@@ -719,8 +725,10 @@ private fun LibraryContent(
         onDownloadAction = onDownloadAction,
         onToggleSavedForLater = onToggleSavedForLaterOne,
         onSelect = { id ->
-            if (!state.selectionMode) onEnterSelection()
-            onToggleSelection(id)
+            if (section != null || id in selectableIds) {
+                if (!state.selectionMode) onEnterSelection()
+                onToggleSelection(id)
+            }
         },
         onReveal = onRevealWork,
         onAddToQueue = onAddToQueue,
@@ -768,7 +776,7 @@ private fun LibraryContent(
             .background(if (tokens.theme == ReaderTheme.Light) tokens.cardFill else tokens.background)
     ) {
         KudosRefreshBox(onRefresh = {
-            val visible = if (state.selectionMode) state.items else
+            val visible = if (showsSelectionList) state.items else
                 (state.continueReading.take(ShelfLimit) + state.savedForLater.take(ShelfLimit) +
                     state.finished.take(ShelfLimit) + state.downloaded.take(ShelfLimit))
             onRefresh(visible.map { it.item.work })
@@ -806,9 +814,17 @@ private fun LibraryContent(
                 item(key = "all-works-link") {
                     LibraryAllWorksLink(headerFacts) { onOpenSection(LibrarySectionKind.AllWorks) }
                 }
+            } else if (!showsSelectionList) {
+                // iOS libraryHeaderLink in select mode: "N of M selected" over the carousels.
+                item(key = "selection-count") {
+                    LibrarySelectionCountLine(
+                        selected = state.selectedWorkIds.count { it in selectableIds },
+                        selectable = selectableIds.size
+                    )
+                }
             }
 
-            if (!state.selectionMode &&
+            if (!showsSelectionList &&
                 (state.topFandoms.isNotEmpty() || state.filters.hasActiveFilters)
             ) {
                 item {
@@ -825,7 +841,7 @@ private fun LibraryContent(
                 }
             }
 
-            if (state.selectionMode) {
+            if (showsSelectionList) {
                 items(state.items, key = { "sel-${it.item.work.id}" }) { display ->
                     LibrarySubjectLedgerRow(
                         display = display,
@@ -834,7 +850,7 @@ private fun LibraryContent(
                         onRemoveFromHistory = onRemoveFromHistory,
                         onRemoveFromAllQueues = onRemoveFromAllQueues,
                         selecting = true,
-                        selected = display.item.work.id in state.selectedWorkIds,
+                        selected = display.item.work.id in selectableIds && display.item.work.id in state.selectedWorkIds,
                         showsZeroStats = state.showsZeroStats,
                         shelfLedger = LibraryLedgerChrome.Plain
                     )
@@ -877,7 +893,11 @@ private fun LibraryContent(
                                 onSeeAll = { onOpenSection(kind) },
                                 actions = cardActions,
                                 onRemoveFromHistory = onRemoveFromHistory,
-                                onRemoveFromAllQueues = onRemoveFromAllQueues
+                                onRemoveFromAllQueues = onRemoveFromAllQueues,
+                                selecting = state.selectionMode,
+                                selectedIds = if (state.selectionMode) {
+                                    state.selectedWorkIds.intersect(selectableIds)
+                                } else emptySet()
                             )
                         }
                     }
@@ -992,7 +1012,9 @@ private fun LibraryDashboardWorkSection(
     onSeeAll: () -> Unit,
     actions: LibraryCardActions,
     onRemoveFromHistory: (String) -> Unit,
-    onRemoveFromAllQueues: (String) -> Unit
+    onRemoveFromAllQueues: (String) -> Unit,
+    selecting: Boolean = false,
+    selectedIds: Set<String> = emptySet()
 ) {
     val countText = if (shelf == LibraryShelf.Downloaded && items.isNotEmpty()) {
         val bytes = items.sumOf { downloadSizes[it.item.work.id] ?: 0L }
@@ -1007,6 +1029,8 @@ private fun LibraryDashboardWorkSection(
                 val work = display.item.work
                 LibrarySubjectWorkCard(
                     display, kind, actions,
+                    selected = work.id in selectedIds,
+                    selecting = selecting,
                     footerOverride = favouriteFooters[work.id].takeIf { work.isFinished || (work.readingProgressFraction() ?: 0.0) <= 0.0 },
                     modifier = if (isAccessibilityFontScale()) modifier else
                         modifier.width(120.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale),
@@ -1023,6 +1047,8 @@ private fun LibraryDashboardWorkSection(
                         actions = actions,
                         onRemoveFromHistory = onRemoveFromHistory,
                         onRemoveFromAllQueues = onRemoveFromAllQueues,
+                        selecting = selecting,
+                        selected = display.item.work.id in selectedIds,
                         showsZeroStats = showsZeroStats,
                         shelfLedger = LibraryLedgerChrome.Card
                     )
@@ -1290,10 +1316,19 @@ internal fun LibraryWorkMenu(
         canRebuild = expanded && actions.canRebuildFromOriginal(work)
         if (expanded) actions.isInSavedForLater?.let { inSavedForLater = it(work.id) }
     }
+    val menuContext = LocalContext.current
+    val canShare by workMenuCanShare(expanded && queueActions == null, work)
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (work.hasEpub || (actions.canReadWithoutCopy && work.hasAo3WorkId)) {
             ContextMenuItem(Icons.AutoMirrored.Outlined.MenuBook, "Read", {
                 onDismiss(); actions.onOpenReader(work.id)
+            })
+        }
+        // iOS WorkCardActions: a work menu's top row ends with Share (WorkShareLink: the AO3
+        // page, an http(s) source, then the EPUB on disk). A queue row has its own below.
+        if (queueActions == null && canShare) {
+            ContextMenuItem(Icons.Outlined.Share, "Share", {
+                onDismiss(); shareWorkFromMenu(menuContext, work)
             })
         }
         queueActions?.moveToTop?.let { move ->
@@ -1370,6 +1405,32 @@ internal fun LibraryWorkMenu(
         if (showDelete) ContextMenuItem(Icons.Outlined.Delete, "Delete", {
             onDismiss(); actions.onRemove(work.id)
         }, destructive = true)
+    }
+}
+
+/**
+ * Whether a work menu offers Share: iOS `WorkShareLink.url(for:) != nil`. The link checks are
+ * immediate; the readable-EPUB fallback is read off the main thread when the menu opens.
+ */
+@Composable
+internal fun workMenuCanShare(active: Boolean, work: SavedWork): androidx.compose.runtime.State<Boolean> {
+    val context = LocalContext.current
+    return produceState(
+        initialValue = !work.isDeleted && io.github.cidy02.kudos.reader.readerShareUrl(work) != null,
+        active, work.id, work.isDeleted, work.hasEpub, work.sourceUrl, work.ao3WorkID
+    ) {
+        value = !work.isDeleted && io.github.cidy02.kudos.reader.readerShareUrl(work) != null
+        if (!active || value || work.isDeleted) return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            io.github.cidy02.kudos.reader.ReaderWorkActions(context).shareIntent(work) != null
+        }
+    }
+}
+
+/** Opens the share sheet for [work]; a failure is said in a short toast, as iOS's ShareLink cannot fail. */
+internal fun shareWorkFromMenu(context: android.content.Context, work: SavedWork) {
+    io.github.cidy02.kudos.reader.ReaderWorkActions(context).share(work)?.let { message ->
+        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -2644,3 +2705,11 @@ private fun QueueShelfTile(
         )
     }
 }
+
+/** Whether Hide Mature covers [work] now, in either mode, unless it is revealed (iOS `gate.isConcealed`). */
+internal fun LibraryUiState.concealsWork(work: SavedWork): Boolean =
+    LibraryPrivacy.visibility(
+        work,
+        io.github.cidy02.kudos.core.model.PrivacySettings(hideMatureContent = hideMatureContent),
+        io.github.cidy02.kudos.app.PrivacyRevealState(revealAll = revealAllActive, revealedIds = revealedWorkIds)
+    ) != LibraryPrivacyVisibility.Visible

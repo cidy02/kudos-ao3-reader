@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -215,50 +216,7 @@ fun GeneratedCoverView(
                 }
             }
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val unit = size.width / 112f
-                if (unit <= 0f) return@Canvas
-                scale(scaleX = unit, scaleY = unit, pivot = Offset.Zero) {
-                    for (piece in art.groundRects) {
-                        when (piece) {
-                            is GroundPiece.Gradient -> drawRect(
-                                brush = piece.brush,
-                                topLeft = Offset.Zero,
-                                size = Size(112f, piece.height)
-                            )
-                            is GroundPiece.SolidRect -> drawRect(
-                                color = piece.color,
-                                topLeft = Offset(piece.left, piece.top),
-                                size = Size(piece.width, piece.height)
-                            )
-                            is GroundPiece.SolidPath -> drawPath(
-                                path = piece.path,
-                                color = piece.color
-                            )
-                        }
-                    }
-                    if (showsArt) {
-                        val motifInk = art.motifInk.copy(alpha = art.motifInk.alpha * artOpacity)
-                        withTransform({
-                            translate(left = art.centre.x, top = art.centre.y)
-                            rotate(degrees = recipe.rotation.toFloat(), pivot = Offset.Zero)
-                            scale(
-                                scaleX = recipe.scale.toFloat(),
-                                scaleY = recipe.scale.toFloat(),
-                                pivot = Offset.Zero
-                            )
-                            translate(left = -art.centre.x, top = -art.centre.y)
-                        }) {
-                            if (art.filled) {
-                                drawPath(art.motif, color = motifInk)
-                            } else {
-                                drawPath(art.motif, color = motifInk, style = art.motifStyle)
-                            }
-                        }
-                        art.ring?.let { ring ->
-                            drawPath(ring, color = art.ringInk.copy(alpha = art.ringInk.alpha * artOpacity), style = art.ringStyle)
-                        }
-                    }
-                }
+                drawCoverArt(art, recipe, showsArt, artOpacity)
             }
             if (showsWords) {
                 CoverWords(recipe = recipe, width = width)
@@ -269,6 +227,70 @@ fun GeneratedCoverView(
 
 internal fun artCacheKey(recipe: GeneratedCoverRecipe, width: Double, height: Double): String =
     "$recipe|$width|$height"
+
+/** The ground, motif and ring in the cover's 112-unit system, scaled to this scope's width. */
+private fun DrawScope.drawCoverArt(
+    art: PreparedArt,
+    recipe: GeneratedCoverRecipe,
+    showsArt: Boolean,
+    artOpacity: Float
+) {
+    val unit = size.width / 112f
+    if (unit <= 0f) return
+    scale(scaleX = unit, scaleY = unit, pivot = Offset.Zero) {
+        for (piece in art.groundRects) {
+            when (piece) {
+                is GroundPiece.Gradient -> drawRect(
+                    brush = piece.brush,
+                    topLeft = Offset.Zero,
+                    size = Size(112f, piece.height)
+                )
+                is GroundPiece.SolidRect -> drawRect(
+                    color = piece.color,
+                    topLeft = Offset(piece.left, piece.top),
+                    size = Size(piece.width, piece.height)
+                )
+                is GroundPiece.SolidPath -> drawPath(
+                    path = piece.path,
+                    color = piece.color
+                )
+            }
+        }
+        if (showsArt) {
+            val motifInk = art.motifInk.copy(alpha = art.motifInk.alpha * artOpacity)
+            withTransform({
+                translate(left = art.centre.x, top = art.centre.y)
+                rotate(degrees = recipe.rotation.toFloat(), pivot = Offset.Zero)
+                scale(
+                    scaleX = recipe.scale.toFloat(),
+                    scaleY = recipe.scale.toFloat(),
+                    pivot = Offset.Zero
+                )
+                translate(left = -art.centre.x, top = -art.centre.y)
+            }) {
+                if (art.filled) {
+                    drawPath(art.motif, color = motifInk)
+                } else {
+                    drawPath(art.motif, color = motifInk, style = art.motifStyle)
+                }
+            }
+            art.ring?.let { ring ->
+                drawPath(ring, color = art.ringInk.copy(alpha = art.ringInk.alpha * artOpacity), style = art.ringStyle)
+            }
+        }
+    }
+}
+
+/**
+ * Draws a generated cover's art (no words) into [this] scope, as [GeneratedCoverView] does for a cover
+ * [widthUnits] × [heightUnits] dp in size. The export renderer ([GeneratedCoverBitmap]) adds the words.
+ */
+internal fun DrawScope.drawGeneratedCoverArt(recipe: GeneratedCoverRecipe, widthUnits: Double, heightUnits: Double) {
+    val art = PreparedArtCache.getOrPut(artCacheKey(recipe, widthUnits, heightUnits)) {
+        prepareArt(recipe, widthUnits, heightUnits)
+    }
+    drawCoverArt(art, recipe, showsArt = true, artOpacity = 1f)
+}
 
 @Composable
 private fun CoverWords(recipe: GeneratedCoverRecipe, width: Dp) {

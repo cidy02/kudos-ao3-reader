@@ -19,10 +19,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.WorkDownloadAction
 import io.github.cidy02.kudos.core.model.WorkDownloadSemantics
 import io.github.cidy02.kudos.library.ReadingQueueRepository
+import io.github.cidy02.kudos.library.shareWorkFromMenu
+import io.github.cidy02.kudos.library.workMenuCanShare
 import io.github.cidy02.kudos.ui.components.DestructiveConfirmation
 import io.github.cidy02.kudos.works.DownloadQueue
 import io.github.cidy02.kudos.works.WorkImporter
@@ -86,6 +89,8 @@ fun HomeLocalWorkFrame(
             canRebuild = runCatching { workImporter.canRebuildFromOriginal(work) }.getOrDefault(false)
         }
     }
+    val context = LocalContext.current
+    val canShare by workMenuCanShare(menuOpen && !obscured, work)
     val ao3Id = WorkTags.ao3WorkIdFromUrl(work.sourceUrl)
     val downloadAction = WorkDownloadSemantics.action(
         hasEpub = work.hasEpub,
@@ -114,6 +119,13 @@ fun HomeLocalWorkFrame(
             MenuItem("Read") {
                 menuOpen = false
                 onOpen(work)
+            }
+            // iOS WorkCardActions: Share after Read when WorkShareLink has a link or an EPUB.
+            if (canShare) {
+                MenuItem("Share") {
+                    menuOpen = false
+                    shareWorkFromMenu(context, work)
+                }
             }
             if (ao3Id != null) {
                 MenuItem("Comments") {

@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -135,6 +136,27 @@ internal fun LibraryAllWorksLink(facts: LibraryHeaderFacts, onOpen: () -> Unit) 
         )
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = tokens.tertiaryInk)
     }
+}
+
+/**
+ * iOS `libraryHeaderLink` in Select: "N of M selected" in place of the All Works link, M being the
+ * works Select may act on (`WorkSelectionTitle.count`).
+ */
+@Composable
+internal fun LibrarySelectionCountLine(selected: Int, selectable: Int) {
+    val tokens = LocalKudosTokens.current
+    val label = LibrarySelection.countLine(selected, selectable)
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = tokens.primaryInk, fontWeight = FontWeight.SemiBold)) { append("$selected ") }
+            append("of $selectable selected")
+        },
+        color = tokens.secondaryInk,
+        fontSize = 15.sp,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp)
+            .wrapContentHeight(Alignment.CenterVertically)
+            .clearAndSetSemantics { contentDescription = label }
+    )
 }
 
 @Composable
