@@ -140,3 +140,18 @@ default job compiled, linted (0 errors), built the release and ran 5,080 tests, 
 `ActionParityFormsTest`, `CommentsViewModelDraftTest` and `OwnWorksScreenTest`, all on the known
 flaky list. Failed jobs were rerun. The third batch's run 50225253176 on 46b2d918 had one job pass
 in full and the other stop on a Maven Central 429 before its tests; it was rerun too.
+
+The rerun of 50432416177 passed both jobs.
+
+## DATA-6
+
+DATA-6 (87f938cf, cut from d9785f7e, so a clean merge): the editor's crash-recovery copies travel in
+backups and folder sync as iOS's typed `writingRecovery`; `documents` stays pass-through but merges
+file by file by `modifiedAt`. Own run 50530402983 on a7c79348 passed both jobs on attempt 3 (earlier
+attempts failed only on known flaky tests).
+
+Self-review notes from reading DATA-6.md: names are checked against iOS's 64-hex shape before any
+write, so an archive cannot write outside the recovery folder; apply never removes a copy (as on
+iOS), which means a clear on one device comes back from another, reported as a possible iOS-side
+design issue. Two Android choices differ from iOS: `mail/updates.json` keeps the newer file instead
+of merging choices (Android does not read it), and Replace still drops the old overlay's data files.
