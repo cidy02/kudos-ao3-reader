@@ -323,6 +323,10 @@ class SyncRepository(
                             archiveDate = SyncedSettingsPayload.archiveDate(manifest)
                         )
                     }
+                    // DATA-6: the same holds for writing recovery copies, which an older Android
+                    // carried as an unknown key. Applying them again changes nothing: a copy only
+                    // ever adds or replaces with a newer save.
+                    backupRepository.applyWritingRecovery(manifest.writingRecovery)
                     folderViewIsCurrent = true
                     // Files can land in the folder after the manifest that lists their work.
                     trackOriginals(manifest, importOriginals(syncDir, manifest))

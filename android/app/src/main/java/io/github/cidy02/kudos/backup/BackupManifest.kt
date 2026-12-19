@@ -58,7 +58,15 @@ data class KudosBackupManifest(
      */
     val insightsEventTombstones: List<BackupTombstone>? = null,
     val pronunciations: io.github.cidy02.kudos.reader.speech.PronunciationCorrections =
-        io.github.cidy02.kudos.reader.speech.PronunciationCorrections()
+        io.github.cidy02.kudos.reader.speech.PronunciationCorrections(),
+    /**
+     * DATA-6, iOS `writingRecovery`: the editor's recovery copies, omitted when there are none.
+     * Applied in every mode, adding or replacing only with a newer save of the same session, never
+     * removing by absence ([BackupRecoveryCopies]). iOS's `documents` stays an unknown key here: it
+     * rides the pass-through, folded by newer file ([foldNamedFiles]).
+     */
+    @Serializable(with = BackupRecoveryCopyListSerializer::class)
+    val writingRecovery: List<BackupRecoveryCopy>? = null
 )
 
 @Serializable

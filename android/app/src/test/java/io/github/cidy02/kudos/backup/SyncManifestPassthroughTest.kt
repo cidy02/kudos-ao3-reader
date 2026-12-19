@@ -552,7 +552,9 @@ class SyncManifestPassthroughTest {
             readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
 
-        assertEquals(malformed["writingRecovery"], written["writingRecovery"])
+        // DATA-6: `writingRecovery` is typed now. iOS reads a value that is not an array as absent
+        // (`try? decodeIfPresent`) and writes only the copies it holds, so nothing goes out.
+        assertNull(written["writingRecovery"])
         assertEquals(malformed["documents"], written["documents"])
         assertEquals(malformed["futureMalformed"], written["futureMalformed"])
         assertEquals(
@@ -623,9 +625,11 @@ class SyncManifestPassthroughTest {
         assertEquals(fixture["writingRecovery"], afterPersisted["writingRecovery"])
         assertEquals(fixture["documents"], afterPersisted["documents"])
 
-        // 3. When iOS intentionally removes writingRecovery in a newer manifest, Android does not resurrect it.
+        // 3. When iOS writes a newer manifest without writingRecovery, the copy this device restored
+        // stays and is written again: a recovery copy is never removed by absence (DATA-6, iOS
+        // `KudosBackupRecoveryCopy.apply`). An unknown key the newer manifest drops is not resurrected.
         val withoutRecovery = JsonObject(
-            fixture.filterKeys { it != "writingRecovery" } + mapOf(
+            fixture.filterKeys { it != "writingRecovery" && it != "futureManifestMeta" } + mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T12:05:00.000Z")
             )
         )
@@ -640,7 +644,8 @@ class SyncManifestPassthroughTest {
         val afterRemoval = Json.parseToJsonElement(
             readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
-        assertFalse("Removed top-level key must not be resurrected", "writingRecovery" in afterRemoval)
+        assertFalse("Removed top-level key must not be resurrected", "futureManifestMeta" in afterRemoval)
+        assertEquals(fixture["writingRecovery"], afterRemoval["writingRecovery"])
         assertEquals(fixture["documents"], afterRemoval["documents"])
 
         // 4. Disconnect keeps the on-device store. It is still the fallback for the next folder.
@@ -674,14 +679,16 @@ class SyncManifestPassthroughTest {
         )
 
         // Newer exportedAt makes this conflict the primary even though it does not hold the live name.
-        // Its writingRecovery wins. Its older keepScreenAwake stamp and older work stamp do not.
+        // Its unknown top-level value wins. Its older keepScreenAwake stamp and older work stamp do not.
+        // DATA-6: its recovery copy is restored and written beside the live manifest's.
         val conflictWorkId = "99999999-0000-4000-8000-000000000001"
         val liveWorkOne = fixture.getValue("works").jsonArray[0].jsonObject
         val conflictManifest = JsonObject(
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T12:30:00.000Z"),
-                "writingRecovery" to JsonPrimitive("from-conflict"),
+                "futureManifestMeta" to JsonPrimitive("from-conflict"),
+                "writingRecovery" to Json.parseToJsonElement(CONFLICT_RECOVERY_COPY_JSON),
                 "settings" to JsonObject(
                     mapOf(
                         "modifiedAt" to JsonObject(
@@ -728,7 +735,11 @@ class SyncManifestPassthroughTest {
             readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
         assertEquals(conflictManifest["conflictExtra"], afterConflict["conflictExtra"])
-        assertEquals(JsonPrimitive("from-conflict"), afterConflict["writingRecovery"])
+        assertEquals(JsonPrimitive("from-conflict"), afterConflict["futureManifestMeta"])
+        assertEquals(
+            JsonArray(fixture.getValue("writingRecovery").jsonArray + Json.parseToJsonElement(CONFLICT_RECOVERY_COPY_JSON).jsonArray),
+            afterConflict["writingRecovery"]
+        )
         assertEquals(
             fixture.getValue("settings").jsonObject["extras"],
             afterConflict.getValue("settings").jsonObject["extras"]
@@ -887,7 +898,7 @@ class SyncManifestPassthroughTest {
     fun usableBakWinsOverOlderStoreForEveryOpaqueLevel() = runTest {
         val old = iosT541ManifestJson()
         val new = JsonObject(old + mapOf(
-            "writingRecovery" to JsonPrimitive("new top level"),
+            "futureManifestMeta" to JsonPrimitive("new top level"),
             "settings" to JsonObject(old.getValue("settings").jsonObject + mapOf(
                 "extras" to JsonObject(old.getValue("settings").jsonObject.getValue("extras").jsonObject +
                     mapOf("readerHighlightColor" to JsonPrimitive("blue")))
@@ -905,7 +916,7 @@ class SyncManifestPassthroughTest {
         val written = Json.parseToJsonElement(
             readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
-        assertEquals(new["writingRecovery"], written["writingRecovery"])
+        assertEquals(new["futureManifestMeta"], written["futureManifestMeta"])
         assertEquals(new.getValue("settings").jsonObject["extras"], written.getValue("settings").jsonObject["extras"])
         assertEquals(new.getValue("works").jsonArray[0].jsonObject["authorIdentitiesJSON"],
             written.getValue("works").jsonArray[0].jsonObject["authorIdentitiesJSON"])
@@ -3220,6 +3231,7 @@ class SyncManifestPassthroughTest {
                     "fileName": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.s1.json",
                     "entry": {
                         "text": "Unpublished chapter draft",
+                        "originalDigest": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
                         "savedAt": "2026-06-26T10:30:00.000Z"
                     }
                 }
@@ -3296,6 +3308,12 @@ class SyncManifestPassthroughTest {
 
     companion object {
         private val FIXED_CLOCK: Instant = Instant.parse("2026-06-26T12:00:00Z")
+
+        /** A second session's copy (sorts after the fixture's `...s1.json`). */
+        private const val CONFLICT_RECOVERY_COPY_JSON = "[{\"fileName\":" +
+            "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.s2.json\"," +
+            "\"entry\":{\"originalDigest\":\"00\",\"savedAt\":\"2026-06-26T11:45:00.000Z\"," +
+            "\"text\":\"Conflict draft\"}}]"
         private const val WORK_ONE = "10000000-0000-4000-8000-000000000001"
         private const val WORK_TWO = "10000000-0000-4000-8000-000000000002"
         private const val COLLECTION_ONE = "20000000-0000-4000-8000-000000000001"

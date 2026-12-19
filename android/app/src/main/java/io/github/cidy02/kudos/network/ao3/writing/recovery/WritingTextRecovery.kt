@@ -9,6 +9,7 @@ import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.time.Clock
+import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +122,29 @@ class WritingTextRecovery(
         }
     }
 
+    /**
+     * DATA-6, iOS `KudosBackupRecoveryCopy.apply`: writes a copy that came from a backup or the sync
+     * folder under its own [fileName], whole and atomically, and dates the file [Entry.savedAt] (the
+     * editor lists a field's copies newest first by modification date). Nothing is pruned and no
+     * draft-saved event fires: the copy is not this device's editing. The caller checks the name.
+     */
+    internal fun writeRestoredCopy(fileName: String, entry: Entry) {
+        Files.createDirectories(directory)
+        val destination = directory.resolve(fileName)
+        require(destination.parent == directory) { "A recovery copy must live in the recovery folder." }
+        val temporary = Files.createTempFile(directory, ".writing-", ".tmp")
+        try {
+            FileOutputStream(temporary.toFile()).use { output ->
+                output.write(encode(entry))
+                output.fd.sync()
+            }
+            Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+        Files.setLastModifiedTime(destination, FileTime.from(savedAtInstant(entry.savedAt)))
+    }
+
     /** Keep the current file plus four newest others; metadata only, best-effort deletion. */
     fun prune(around: Path) {
         val name = around.fileName.toString()
@@ -192,6 +216,19 @@ class WritingTextRecovery(
             accountDigestByKeyDigest.clear()
             usernameByKeyDigest.clear()
         }
+
+        /**
+         * [Entry.savedAt] is Foundation's `Date` as `JSONEncoder` writes it: seconds since
+         * 2001-01-01. Rounded to the microsecond, so a time that came in as whole milliseconds
+         * reads back as exactly those milliseconds.
+         */
+        fun savedAtInstant(savedAt: Double): Instant {
+            val micros = Math.round((savedAt + foundationEpoch) * 1_000_000.0)
+            return Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L) * 1_000L)
+        }
+
+        fun savedAtValue(instant: Instant): Double =
+            (instant.epochSecond - foundationEpoch).toDouble() + instant.nano / 1e9
 
         fun digest(text: String): String = MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }

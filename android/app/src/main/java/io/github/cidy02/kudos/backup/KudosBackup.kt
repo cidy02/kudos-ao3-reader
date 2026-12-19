@@ -66,7 +66,9 @@ data class BackupLibrarySnapshot(
     val pronunciations: io.github.cidy02.kudos.reader.speech.PronunciationCorrections =
         io.github.cidy02.kudos.reader.speech.PronunciationCorrections(),
     /** Local capture warning only; never serialized into the manifest. */
-    val pronunciationsUnreadable: Boolean = false
+    val pronunciationsUnreadable: Boolean = false,
+    /** DATA-6: this device's writing recovery copies (iOS `KudosBackupRecoveryCopy.capture`). */
+    val writingRecovery: List<BackupRecoveryCopy> = emptyList()
 )
 
 enum class BackupImportMode {
