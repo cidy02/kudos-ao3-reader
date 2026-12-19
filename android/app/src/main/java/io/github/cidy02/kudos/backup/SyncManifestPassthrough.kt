@@ -464,8 +464,8 @@ internal val namedFileLists = listOf(
  * [primary]'s entries keep their order and a newer fallback file takes its place; a fallback name
  * [primary] lacks is appended. A tie keeps [primary]'s. An entry with no name or no date is kept
  * from [primary] as it was (an undated one loses to any dated file of its name) and never taken
- * from [fallback]: iOS refuses such an entry either way. When either side is not an array, [primary]'s value stands, as before.
- * Returns null when there is nothing to write.
+ * from [fallback]: iOS refuses such an entry either way. When either side is not an array,
+ * [primary]'s value stands, as before. Returns null when there is nothing to write.
  */
 internal fun foldNamedFiles(
     primary: JsonElement?,

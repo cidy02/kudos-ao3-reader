@@ -1425,6 +1425,31 @@ class SyncManifestPassthroughTest {
         assertEquals(fixture["writingRecovery"], written["writingRecovery"])
     }
 
+    /** DATA-6: a manifest this build wrote is skipped, so a copy cleared here stays cleared. */
+    @Test
+    fun ownManifestThisBuildWroteDoesNotBringBackAClearedRecoveryCopy() = runTest {
+        val fixture = iosT541ManifestJson()
+        writeChild(ensureKudosLibrary(), BackupPaths.MANIFEST, "application/json",
+            BackupJson.encodeToString(JsonObject.serializer(), fixture).toByteArray(Charsets.UTF_8))
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+        val recovery = io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery.inFilesDir(filesRoot)
+        val name = fixture.getValue("writingRecovery").jsonArray.single().jsonObject.getValue("fileName").jsonPrimitive.content
+        val copy = recovery.directory.resolve(name)
+        assertTrue(Files.exists(copy))
+
+        val ownBytes = readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!)
+        settingsRepository.updateSyncLastManifestDigest(BackupPaths.sha256(ownBytes))
+        Files.delete(copy)
+        clockInstant = FIXED_CLOCK.plusSeconds(30)
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        assertFalse(Files.exists(copy))
+        val written = Json.parseToJsonElement(
+            readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
+        ).jsonObject
+        assertNull(written["writingRecovery"])
+    }
+
     @Test
     fun autoSyncPausedBeforeExportGateDoesNotOverwriteLastManifestStore() = runTest {
         val folderFixture = iosT541ManifestJson()

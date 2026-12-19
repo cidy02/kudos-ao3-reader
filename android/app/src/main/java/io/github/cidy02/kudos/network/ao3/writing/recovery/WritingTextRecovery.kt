@@ -142,7 +142,8 @@ class WritingTextRecovery(
         } finally {
             Files.deleteIfExists(temporary)
         }
-        Files.setLastModifiedTime(destination, FileTime.from(savedAtInstant(entry.savedAt)))
+        // The text is safe on disk by now; a date that does not stick only changes the list order.
+        runCatching { Files.setLastModifiedTime(destination, FileTime.from(savedAtInstant(entry.savedAt))) }
     }
 
     /** Keep the current file plus four newest others; metadata only, best-effort deletion. */

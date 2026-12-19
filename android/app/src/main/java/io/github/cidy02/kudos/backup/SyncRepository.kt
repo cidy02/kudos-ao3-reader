@@ -40,6 +40,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 private const val SYNC_WORK_NAME = "FolderSyncWorker"
+
+/**
+ * DATA-6: the digest of the last manifest this build published, kept beside
+ * `nativeManifestDigest`. A folder manifest with this digest holds only recovery copies this
+ * device already had; one an older build wrote may hold copies it carried but never restored.
+ */
+internal const val WRITING_RECOVERY_MANIFEST_DIGEST = "writingRecoveryManifestDigest"
 private val SYNC_INTERVAL = 6L to TimeUnit.HOURS
 
 class SyncRepository(
@@ -324,9 +331,13 @@ class SyncRepository(
                         )
                     }
                     // DATA-6: the same holds for writing recovery copies, which an older Android
-                    // carried as an unknown key. Applying them again changes nothing: a copy only
-                    // ever adds or replaces with a newer save.
-                    backupRepository.applyWritingRecovery(manifest.writingRecovery)
+                    // carried as an unknown key. A manifest this build wrote holds only copies
+                    // this device had, so it is skipped, as iOS skips its own: applying it again
+                    // would bring back copies the reader has since cleared here.
+                    val ownRecovery = liveDigest != null && liveDigest == context
+                        .getSharedPreferences("pronunciation-sync", Context.MODE_PRIVATE)
+                        .getString(WRITING_RECOVERY_MANIFEST_DIGEST, null)
+                    if (!ownRecovery) backupRepository.applyWritingRecovery(manifest.writingRecovery)
                     folderViewIsCurrent = true
                     // Files can land in the folder after the manifest that lists their work.
                     trackOriginals(manifest, importOriginals(syncDir, manifest))
@@ -604,6 +615,8 @@ class SyncRepository(
                 // Written before the sync reports success, hence commit.
                 context.getSharedPreferences("pronunciation-sync", Context.MODE_PRIVATE).edit(commit = true) {
                     putString("nativeManifestDigest", BackupPaths.sha256(manifestBytes))
+                    // DATA-6: written by a build that carries writing recovery copies itself.
+                    putString(WRITING_RECOVERY_MANIFEST_DIGEST, BackupPaths.sha256(manifestBytes))
                 }
                 settingsRepository.updateSyncLastManifestDigest(
                     if (settled) BackupPaths.sha256(manifestBytes) else null
