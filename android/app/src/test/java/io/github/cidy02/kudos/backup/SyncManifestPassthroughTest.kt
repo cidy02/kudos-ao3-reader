@@ -1090,13 +1090,13 @@ class SyncManifestPassthroughTest {
         val older = JsonObject(
             mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T10:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("older-export")
+                "futureDrafts" to JsonPrimitive("older-export")
             )
         )
         val newer = JsonObject(
             mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("newer-export")
+                "futureDrafts" to JsonPrimitive("newer-export")
             )
         )
         val byExport = foldManifestCopies(
@@ -1105,17 +1105,17 @@ class SyncManifestPassthroughTest {
                 RawManifestCopy(newer, modifiedAtMillis = 1, liveName = false)
             )
         )
-        assertEquals(JsonPrimitive("newer-export"), byExport!!["writingRecovery"])
+        assertEquals(JsonPrimitive("newer-export"), byExport!!["futureDrafts"])
 
-        val live = JsonObject(mapOf("writingRecovery" to JsonPrimitive("live")))
-        val conflict = JsonObject(mapOf("writingRecovery" to JsonPrimitive("conflict")))
+        val live = JsonObject(mapOf("futureDrafts" to JsonPrimitive("live")))
+        val conflict = JsonObject(mapOf("futureDrafts" to JsonPrimitive("conflict")))
         val byMtime = foldManifestCopies(
             listOf(
                 RawManifestCopy(live, modifiedAtMillis = 1_000, liveName = true),
                 RawManifestCopy(conflict, modifiedAtMillis = 5_000, liveName = false)
             )
         )
-        assertEquals(JsonPrimitive("conflict"), byMtime!!["writingRecovery"])
+        assertEquals(JsonPrimitive("conflict"), byMtime!!["futureDrafts"])
 
         val byName = foldManifestCopies(
             listOf(
@@ -1123,7 +1123,7 @@ class SyncManifestPassthroughTest {
                 RawManifestCopy(live, modifiedAtMillis = 5_000, liveName = true)
             )
         )
-        assertEquals(JsonPrimitive("live"), byName!!["writingRecovery"])
+        assertEquals(JsonPrimitive("live"), byName!!["futureDrafts"])
     }
 
     @Test
@@ -1160,7 +1160,7 @@ class SyncManifestPassthroughTest {
             readDocument(library.findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
         // Folder A's synced pass-through data is folder-scoped: it stays out of an empty Folder B.
-        assertNull(written["writingRecovery"])
+        assertNull(written["futureDrafts"])
         assertNull(written.getValue("settings").jsonObject["extras"]?.jsonObject?.get("readerHighlightColor"))
         // DATA-2: the bylines are typed work data now, stored with the work, so like the title they
         // reach any folder the library syncs to (iOS keeps them on `SavedWork` too).
@@ -1214,7 +1214,7 @@ class SyncManifestPassthroughTest {
         val olderUtc = JsonObject(
             mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("older-utc"),
+                "futureDrafts" to JsonPrimitive("older-utc"),
                 "settings" to JsonObject(
                     mapOf(
                         "modifiedAt" to JsonObject(
@@ -1229,7 +1229,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 // 12:00-02:00 == 14:00Z, strictly newer than 12:00Z.
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00-02:00"),
-                "writingRecovery" to JsonPrimitive("newer-offset"),
+                "futureDrafts" to JsonPrimitive("newer-offset"),
                 "settings" to JsonObject(
                     mapOf(
                         "modifiedAt" to JsonObject(
@@ -1246,7 +1246,7 @@ class SyncManifestPassthroughTest {
                 RawManifestCopy(newerOffset, modifiedAtMillis = 1_000, liveName = false)
             )
         )!!
-        assertEquals(JsonPrimitive("newer-offset"), folded["writingRecovery"])
+        assertEquals(JsonPrimitive("newer-offset"), folded["futureDrafts"])
         assertEquals(
             JsonPrimitive(true),
             folded.getValue("settings").jsonObject.getValue("extras").jsonObject["keepScreenAwake"]
@@ -1348,7 +1348,7 @@ class SyncManifestPassthroughTest {
         val newerImport = JsonObject(
             base + mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("newer-draft"),
+                "futureDrafts" to JsonPrimitive("newer-draft"),
                 "settings" to JsonObject(
                     base.getValue("settings").jsonObject + mapOf(
                         "extras" to JsonObject(baseExtras + mapOf("readerHighlightColor" to JsonPrimitive("blue")))
@@ -1361,7 +1361,7 @@ class SyncManifestPassthroughTest {
         val olderImport = JsonObject(
             base + mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T08:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("older-draft"),
+                "futureDrafts" to JsonPrimitive("older-draft"),
                 "settings" to JsonObject(
                     base.getValue("settings").jsonObject + mapOf(
                         "extras" to JsonObject(baseExtras + mapOf("readerHighlightColor" to JsonPrimitive("yellow")))
@@ -1371,7 +1371,7 @@ class SyncManifestPassthroughTest {
         )
         backupRepository.importV2ZipBytes(zipManifest(olderImport), mode = BackupImportMode.MERGE)
         val afterOlder = exportedManifest()
-        assertEquals(JsonPrimitive("newer-draft"), afterOlder["writingRecovery"])
+        assertEquals(JsonPrimitive("newer-draft"), afterOlder["futureDrafts"])
         assertEquals(
             JsonPrimitive("blue"),
             afterOlder.getValue("settings").jsonObject.getValue("extras").jsonObject["readerHighlightColor"]
@@ -1380,26 +1380,49 @@ class SyncManifestPassthroughTest {
         val tiedImport = JsonObject(
             base + mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("tied-draft")
+                "futureDrafts" to JsonPrimitive("tied-draft")
             )
         )
         backupRepository.importV2ZipBytes(zipManifest(tiedImport), mode = BackupImportMode.MERGE)
-        assertEquals(JsonPrimitive("tied-draft"), exportedManifest()["writingRecovery"])
+        assertEquals(JsonPrimitive("tied-draft"), exportedManifest()["futureDrafts"])
 
         val undatedImport = JsonObject(
             base + mapOf(
                 "exportedAt" to JsonPrimitive(""),
-                "writingRecovery" to JsonPrimitive("undated-draft")
+                "futureDrafts" to JsonPrimitive("undated-draft")
             )
         )
         backupRepository.importV2ZipBytes(zipManifest(undatedImport), mode = BackupImportMode.MERGE)
-        assertEquals(JsonPrimitive("undated-draft"), exportedManifest()["writingRecovery"])
+        assertEquals(JsonPrimitive("undated-draft"), exportedManifest()["futureDrafts"])
 
         val missingKeyResult = mergeImportedManifestJson(
-            incoming = JsonObject(mapOf("writingRecovery" to JsonPrimitive("missing-key-draft"))),
+            incoming = JsonObject(mapOf("futureDrafts" to JsonPrimitive("missing-key-draft"))),
             existing = newerImport
         )
-        assertEquals(JsonPrimitive("missing-key-draft"), missingKeyResult["writingRecovery"])
+        assertEquals(JsonPrimitive("missing-key-draft"), missingKeyResult["futureDrafts"])
+    }
+
+    /**
+     * DATA-6: an older Android carried `writingRecovery` as an unknown key, so the folder can hold
+     * the manifest this device last wrote with copies it never restored. The own-manifest shortcut
+     * skips the import; the copies are still applied (adding a copy twice changes nothing).
+     */
+    @Test
+    fun ownManifestFromAnOlderBuildStillRestoresItsRecoveryCopies() = runTest {
+        val fixture = iosT541ManifestJson()
+        val bytes = BackupJson.encodeToString(JsonObject.serializer(), fixture).toByteArray(Charsets.UTF_8)
+        writeChild(ensureKudosLibrary(), BackupPaths.MANIFEST, "application/json", bytes)
+        settingsRepository.updateSyncLastManifestDigest(BackupPaths.sha256(bytes))
+
+        assertTrue(syncRepository.runSync() is SyncResult.Success)
+
+        val recovery = io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery.inFilesDir(filesRoot)
+        val name = fixture.getValue("writingRecovery").jsonArray.single().jsonObject.getValue("fileName").jsonPrimitive.content
+        assertEquals("Unpublished chapter draft", recovery.load(recovery.directory.resolve(name))?.text)
+        val written = Json.parseToJsonElement(
+            readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
+        ).jsonObject
+        assertEquals(fixture["writingRecovery"], written["writingRecovery"])
     }
 
     @Test
@@ -1411,7 +1434,7 @@ class SyncManifestPassthroughTest {
         settingsRepository.updateSyncLastManifestDigest(BackupPaths.sha256(folderBytes))
 
         val replacedFixture = JsonObject(
-            folderFixture + mapOf("writingRecovery" to JsonPrimitive("from-replace"))
+            folderFixture + mapOf("futureDrafts" to JsonPrimitive("from-replace"))
         )
         SyncLastManifestStore(filesRoot).save(replacedFixture)
 
@@ -1446,7 +1469,7 @@ class SyncManifestPassthroughTest {
         assertTrue(result is SyncResult.Success)
         assertEquals(
             JsonPrimitive("from-replace"),
-            SyncLastManifestStore(filesRoot).load()!!["writingRecovery"]
+            SyncLastManifestStore(filesRoot).load()!!["futureDrafts"]
         )
     }
 
@@ -1481,8 +1504,11 @@ class SyncManifestPassthroughTest {
         val written = Json.parseToJsonElement(
             readDocument(otherKudos.findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
-        assertFalse("writingRecovery" in written)
+        assertFalse("futureDrafts" in written)
         assertFalse("documents" in written)
+        // DATA-6: the writing recovery copy Folder A brought is on this device now, and like every
+        // other copy here it goes to the new folder (iOS captures its own recovery folder).
+        assertEquals(oldFixture["writingRecovery"], written["writingRecovery"])
         // DATA-5: the extras this device holds are its own settings and go out; the old folder's
         // pass-through extras do not.
         val newFolderExtras = written.getValue("settings").jsonObject["extras"]?.jsonObject.orEmpty()
@@ -1598,7 +1624,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T16:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("folder-b-only")
+                "futureDrafts" to JsonPrimitive("folder-b-only")
             )
         )
         writeChild(
@@ -1623,7 +1649,7 @@ class SyncManifestPassthroughTest {
         val afterB = Json.parseToJsonElement(
             readDocument(otherKudos.findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
-        assertEquals(JsonPrimitive("folder-b-only"), afterB["writingRecovery"])
+        assertEquals(JsonPrimitive("folder-b-only"), afterB["futureDrafts"])
         assertEquals(folderFixture["documents"], afterB["documents"])
         assertEquals(
             JsonPrimitive("[{\"username\":\"carol\"}]"),
@@ -1650,7 +1676,7 @@ class SyncManifestPassthroughTest {
                     mapOf(
                         "version" to JsonPrimitive(8),
                         "exportedAt" to JsonPrimitive("2026-06-26T11:00:00.000Z"),
-                        "writingRecovery" to JsonPrimitive("folder-b")
+                        "futureDrafts" to JsonPrimitive("folder-b")
                     )
                 )
             ).toByteArray(Charsets.UTF_8)
@@ -1698,7 +1724,7 @@ class SyncManifestPassthroughTest {
         val folderManifest = JsonObject(
             base + mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T18:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("folder-draft"),
+                "futureDrafts" to JsonPrimitive("folder-draft"),
                 "documents" to folderDocuments,
                 "settings" to JsonObject(
                     baseSettings + mapOf(
@@ -1722,7 +1748,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T08:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("old-draft"),
+                "futureDrafts" to JsonPrimitive("old-draft"),
                 "importOnly" to JsonPrimitive("kept"),
                 "documents" to JsonArray(
                     listOf(JsonObject(mapOf("name" to JsonPrimitive("old-doc"))))
@@ -1742,7 +1768,7 @@ class SyncManifestPassthroughTest {
         val synced = Json.parseToJsonElement(
             readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
-        assertEquals(JsonPrimitive("folder-draft"), synced["writingRecovery"])
+        assertEquals(JsonPrimitive("folder-draft"), synced["futureDrafts"])
         assertEquals(
             "folder-doc",
             synced.getValue("documents").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content
@@ -1758,7 +1784,7 @@ class SyncManifestPassthroughTest {
     @Test
     fun pendingImportSurvivesDisconnectAndFoldsUntagged() = runTest {
         val folderManifest = JsonObject(
-            iosT541ManifestJson() + mapOf("writingRecovery" to JsonPrimitive("from-folder"))
+            iosT541ManifestJson() + mapOf("futureDrafts" to JsonPrimitive("from-folder"))
         )
         writeChild(
             ensureKudosLibrary(),
@@ -1775,7 +1801,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T14:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("from-import"),
+                "futureDrafts" to JsonPrimitive("from-import"),
                 "importOnly" to JsonPrimitive("kept")
             )
         )
@@ -1800,7 +1826,7 @@ class SyncManifestPassthroughTest {
         val synced = Json.parseToJsonElement(
             readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
-        assertEquals(JsonPrimitive("from-import"), synced["writingRecovery"])
+        assertEquals(JsonPrimitive("from-import"), synced["futureDrafts"])
         assertEquals(JsonPrimitive("kept"), synced["importOnly"])
     }
 
@@ -1874,12 +1900,12 @@ class SyncManifestPassthroughTest {
         try {
             val store = SyncLastManifestStore(dir)
             store.save(
-                JsonObject(mapOf("writingRecovery" to JsonPrimitive("first"))),
+                JsonObject(mapOf("futureDrafts" to JsonPrimitive("first"))),
                 folderUri = "content://folder-a"
             )
-            store.save(JsonObject(mapOf("writingRecovery" to JsonPrimitive("second"))))
+            store.save(JsonObject(mapOf("futureDrafts" to JsonPrimitive("second"))))
             assertTrue(store.belongsToFolder("content://folder-a"))
-            assertEquals(JsonPrimitive("second"), store.load()!!["writingRecovery"])
+            assertEquals(JsonPrimitive("second"), store.load()!!["futureDrafts"])
         } finally {
             dir.toFile().deleteRecursively()
         }
@@ -1904,13 +1930,13 @@ class SyncManifestPassthroughTest {
         try {
             val store = SyncLastManifestStore(dir)
             store.save(
-                JsonObject(mapOf("writingRecovery" to JsonPrimitive("folder-a-body"))),
+                JsonObject(mapOf("futureDrafts" to JsonPrimitive("folder-a-body"))),
                 folderUri = "content://folder-a"
             )
             SyncLastManifestStore.beforeFilePublish = { throw java.io.IOException("simulated crash before publish") }
             val thrown = try {
                 store.save(
-                    JsonObject(mapOf("writingRecovery" to JsonPrimitive("disconnected-body"))),
+                    JsonObject(mapOf("futureDrafts" to JsonPrimitive("disconnected-body"))),
                     clearStaleFolderTag = true
                 )
                 false
@@ -1919,14 +1945,14 @@ class SyncManifestPassthroughTest {
             }
             assertTrue(thrown)
             // One file, so the failed publish cannot leave the old body untagged or a new body tagged.
-            assertEquals(JsonPrimitive("folder-a-body"), store.load()!!["writingRecovery"])
+            assertEquals(JsonPrimitive("folder-a-body"), store.load()!!["futureDrafts"])
             assertTrue(store.belongsToFolder("content://folder-a"))
             SyncLastManifestStore.beforeFilePublish = null
             store.save(
-                JsonObject(mapOf("writingRecovery" to JsonPrimitive("disconnected-body"))),
+                JsonObject(mapOf("futureDrafts" to JsonPrimitive("disconnected-body"))),
                 clearStaleFolderTag = true
             )
-            assertEquals(JsonPrimitive("disconnected-body"), store.load()!!["writingRecovery"])
+            assertEquals(JsonPrimitive("disconnected-body"), store.load()!!["futureDrafts"])
             assertNull(store.taggedFolderUri())
         } finally {
             SyncLastManifestStore.beforeFilePublish = null
@@ -1938,10 +1964,10 @@ class SyncManifestPassthroughTest {
     fun legacyFileAndFolderPairIsReadAndFolderFileDeletedAfterSingleFileSave() = runTest {
         val dir = Files.createTempDirectory("kudos-a541-legacy-pair")
         try {
-            Files.write(dir.resolve("sync-last-manifest.json"), "{\"writingRecovery\":\"legacy\"}".toByteArray())
+            Files.write(dir.resolve("sync-last-manifest.json"), "{\"futureDrafts\":\"legacy\"}".toByteArray())
             Files.write(dir.resolve("sync-last-manifest.json.folder"), "content://folder-a".toByteArray())
             val store = SyncLastManifestStore(dir)
-            assertEquals(JsonPrimitive("legacy"), store.load()!!["writingRecovery"])
+            assertEquals(JsonPrimitive("legacy"), store.load()!!["futureDrafts"])
             assertTrue(store.belongsToFolder("content://folder-a"))
 
             SyncLastManifestStore.beforeFilePublish = { throw java.io.IOException("simulated crash") }
@@ -1992,7 +2018,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("backup-two-draft")
+                "futureDrafts" to JsonPrimitive("backup-two-draft")
             )
         )
         backupRepository.importV2ZipBytes(zipManifest(backupTwo), mode = BackupImportMode.MERGE)
@@ -2013,7 +2039,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T10:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("folder-a-unsynced")
+                "futureDrafts" to JsonPrimitive("folder-a-unsynced")
             )
         )
         backupRepository.importV2ZipBytes(zipManifest(connectedAImport), mode = BackupImportMode.MERGE)
@@ -2027,7 +2053,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("disconnected-draft"),
+                "futureDrafts" to JsonPrimitive("disconnected-draft"),
                 "works" to JsonArray(
                     listOf(
                         JsonObject(
@@ -2057,7 +2083,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T11:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("folder-b-older")
+                "futureDrafts" to JsonPrimitive("folder-b-older")
             )
         )
         writeChild(
@@ -2082,7 +2108,7 @@ class SyncManifestPassthroughTest {
         val syncedB = Json.parseToJsonElement(
             readDocument(otherKudos.findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
-        assertEquals(JsonPrimitive("disconnected-draft"), syncedB["writingRecovery"])
+        assertEquals(JsonPrimitive("disconnected-draft"), syncedB["futureDrafts"])
         assertEquals(
             JsonPrimitive("[{\"username\":\"dana\"}]"),
             workJson(syncedB, extraWorkId)["authorIdentitiesJSON"]
@@ -2105,7 +2131,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T13:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("disconnected-replace")
+                "futureDrafts" to JsonPrimitive("disconnected-replace")
             )
         )
         backupRepository.importV2ZipBytes(zipManifest(replacement), mode = BackupImportMode.REPLACE_LIBRARY)
@@ -2124,7 +2150,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("backup-two-draft")
+                "futureDrafts" to JsonPrimitive("backup-two-draft")
             )
         )
         backupRepository.importV2ZipBytes(zipManifest(backupTwo), mode = BackupImportMode.MERGE)
@@ -2136,7 +2162,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T11:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("folder-without-backup-one")
+                "futureDrafts" to JsonPrimitive("folder-without-backup-one")
             )
         )
         writeChild(
@@ -2181,7 +2207,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("backup-two-draft")
+                "futureDrafts" to JsonPrimitive("backup-two-draft")
             )
         )
         assertPendingBodySurvivesUntilSave(pendingFile, workId) {
@@ -2197,7 +2223,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T13:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("disconnected-replace")
+                "futureDrafts" to JsonPrimitive("disconnected-replace")
             )
         )
         backupRepository.importV2ZipBytes(zipManifest(replacement), mode = BackupImportMode.REPLACE_LIBRARY)
@@ -2285,7 +2311,7 @@ class SyncManifestPassthroughTest {
     @Test
     fun aSyncThatFailsItsFinalFolderCheckLeavesTheRawCacheAlone() = runTest {
         val fixture = iosT541ManifestJson()
-        SyncLastManifestStore(filesRoot).save(JsonObject(mapOf("writingRecovery" to JsonPrimitive("cached"))))
+        SyncLastManifestStore(filesRoot).save(JsonObject(mapOf("futureDrafts" to JsonPrimitive("cached"))))
         writeChild(
             ensureKudosLibrary(), BackupPaths.MANIFEST, "application/json",
             BackupJson.encodeToString(JsonObject.serializer(), fixture).toByteArray()
@@ -2297,7 +2323,7 @@ class SyncManifestPassthroughTest {
             }
         )
         assertTrue(failing.runSync() is SyncResult.Error)
-        assertEquals(JsonPrimitive("cached"), SyncLastManifestStore(filesRoot).load()!!["writingRecovery"])
+        assertEquals(JsonPrimitive("cached"), SyncLastManifestStore(filesRoot).load()!!["futureDrafts"])
     }
 
     private val emptyReplacement = JsonObject(
@@ -2560,7 +2586,7 @@ class SyncManifestPassthroughTest {
             mapOf(
                 "version" to JsonPrimitive(8),
                 "exportedAt" to JsonPrimitive("2026-06-26T14:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("local-pending-draft"),
+                "futureDrafts" to JsonPrimitive("local-pending-draft"),
                 "pendingOnlyKey" to JsonPrimitive("kept-across-legacy-zip"),
                 "works" to JsonArray(
                     listOf(
@@ -2587,7 +2613,7 @@ class SyncManifestPassthroughTest {
         val legacyZipManifest = JsonObject(
             iosT541ManifestJson() + mapOf(
                 "exportedAt" to JsonPrimitive("2026-06-26T12:00:00.000Z"),
-                "writingRecovery" to JsonPrimitive("older-legacy-zip-draft")
+                "futureDrafts" to JsonPrimitive("older-legacy-zip-draft")
             )
         )
         writeChild(root, "Kudos.kudosbackup", "application/zip", zipManifest(legacyZipManifest))
@@ -2605,7 +2631,7 @@ class SyncManifestPassthroughTest {
         val synced = Json.parseToJsonElement(
             readDocument(requireKudosLibrary().findFile(BackupPaths.MANIFEST)!!).toString(Charsets.UTF_8)
         ).jsonObject
-        assertEquals(JsonPrimitive("local-pending-draft"), synced["writingRecovery"])
+        assertEquals(JsonPrimitive("local-pending-draft"), synced["futureDrafts"])
         assertEquals(JsonPrimitive("kept-across-legacy-zip"), synced["pendingOnlyKey"])
         assertEquals(
             JsonPrimitive("[{\"username\":\"eve\"}]"),
