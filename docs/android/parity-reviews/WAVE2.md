@@ -106,3 +106,31 @@ limit with CJK or emoji; copies deleted as soon as the share sheet completes), F
 can overflow on `bookmarks * 100`; Momentum subtitle still describes the old absolute gain; the
 seen-before count includes set-aside works), SHELL-7 (the Face ID line is chosen by the device name
 "iPhone", so Touch ID iPhones are told Face ID and iPads are told nothing).
+
+## Fourth batch: WRITE-4, READ-9, DATA-11
+
+Cut from 46b2d918. The three agents were stopped by a usage limit after pushing their code, notes
+and CI fixes but before reporting; I read their notes and last runs. Last runs: WRITE-4 50234323018
+(only `ActionParityFormsTest`, `RemoteWorkActionsTest`, `WritingWorkActionsScreenTest` and
+`CoverArtBackupTest`; the writing test timed out at 15 s in one job and passed in the other),
+READ-9 50228008845 (only `LargeTextScreensTest`), DATA-11 50232962306 (only
+`LibraryHistoryScreenTest` and `CoverArtBackupTest`). All on the known flaky list.
+
+Shared files: WRITE-4 and DATA-11 both edit `SettingsHubScreen.kt` and `SettingsScreen.kt`
+(WRITE-4 adds the Writing section's Rich Text toggle; DATA-11 changes the Account, Privacy and About
+pages and a row's chevron); READ-9 and DATA-11 both edit `AppNavHost.kt`. The hunks are separate
+and git merged them cleanly.
+
+- WRITE-4 (e580c83e): Android `DraftSession`, the Rich Text WebView host and bridge v1 behind the
+  beta toggle (off by default). Not done: the HTML mirror and caret, annotations (WRITE-6), the
+  Format panel and keys bar (WRITE-5), native-feel items, journal persistence, paste as HTML.
+- READ-9 (128fbab1): end-of-chapter and end-of-work cards. **Differs from iOS in placement:** iOS
+  now injects the chapter card into the page's HTML (`ReaderChapterEndHTML`); Android draws both
+  cards in the bottom chrome so saved positions stay exact. Reversal in READ-9.md.
+- DATA-11 (3a13c799): Privacy "Data on this device" panel and clear rows, AO3 Account identity
+  rows, About as iOS `AboutView`.
+
+Possible iOS bugs they report: WRITE-4 (`writeSwitchCheckMismatch` pruning can delete the live
+session copy when four or more copies exist), READ-9 (`ReaderChapterEndCard.swift` is dead code with
+a stale comment), DATA-11 ("Clear Reading History" can move a queued, undownloaded work to Recently
+Deleted, because `isProtected` leaves out Want to Read; Android spares queued works).
