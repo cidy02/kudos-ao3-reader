@@ -134,3 +134,9 @@ Possible iOS bugs they report: WRITE-4 (`writeSwitchCheckMismatch` pruning can d
 session copy when four or more copies exist), READ-9 (`ReaderChapterEndCard.swift` is dead code with
 a stale comment), DATA-11 ("Clear Reading History" can move a queued, undownloaded work to Recently
 Deleted, because `isProtected` leaves out Want to Read; Android spares queued works).
+
+Combined run 50432416177 on 62dd22c2 (all fourth-batch packages): Kokoro job passed in full;
+default job compiled, linted (0 errors), built the release and ran 5,080 tests, failing only on
+`ActionParityFormsTest`, `CommentsViewModelDraftTest` and `OwnWorksScreenTest`, all on the known
+flaky list. Failed jobs were rerun. The third batch's run 50225253176 on 46b2d918 had one job pass
+in full and the other stop on a Maven Central 429 before its tests; it was rerun too.
