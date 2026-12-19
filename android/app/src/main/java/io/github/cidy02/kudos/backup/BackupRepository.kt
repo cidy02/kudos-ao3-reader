@@ -45,7 +45,12 @@ class BackupRepository(
     private val appVersion: String = "0.1.0",
     private val pronunciationStore: io.github.cidy02.kudos.reader.speech.KokoroPronunciationStore =
         io.github.cidy02.kudos.reader.speech.KokoroPronunciationStore(workFileStore.worksDirectory.parent.toFile()),
-    private val cacheDirectory: File? = null
+    private val cacheDirectory: File? = null,
+    /** DATA-6: the editor's recovery folder (`filesDir/WritingTextRecovery`), carried as `writingRecovery`. */
+    private val writingRecovery: io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery =
+        io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery.inFilesDir(
+            workFileStore.worksDirectory.parent ?: workFileStore.worksDirectory
+        )
 ) {
     private val lastImportedManifestStore = SyncLastManifestStore(
         workFileStore.worksDirectory.parent ?: workFileStore.worksDirectory
@@ -69,7 +74,8 @@ class BackupRepository(
     val metadataCheck = SyncMetadataCheck(now = clock) {
         persistenceGate.withLock {
             withContext(Dispatchers.IO) {
-                val manifest = captureLibrarySnapshot().toV2Manifest(exportedAt = clock(), appVersion = appVersion)
+                val manifest = captureLibrarySnapshot(includeWritingRecovery = false)
+                    .toV2Manifest(exportedAt = clock(), appVersion = appVersion)
                 BackupValidator.validateManifest(manifest, now = clock())
             }
         }
@@ -261,7 +267,9 @@ class BackupRepository(
         withContext(Dispatchers.IO) {
             val pack = open()
             prepareForImport(mode)
-            val current = captureLibrarySnapshot(pack.fontFilesByFileName.keys, pack.fontFilesByFileName)
+            val current = captureLibrarySnapshot(
+                pack.fontFilesByFileName.keys, pack.fontFilesByFileName, includeWritingRecovery = false
+            )
             val merge = mergePackage(current, pack, mode)
             withOverlaysAside(mode) {
                 applyMergeResultLocked(
@@ -291,7 +299,9 @@ class BackupRepository(
         withContext(Dispatchers.IO) {
             BackupFontValidator.validate(pack.fontFilesByFileName, cacheDirectory)
             prepareForImport(mode)
-            val current = captureLibrarySnapshot(pack.fontFilesByFileName.keys, pack.fontFilesByFileName)
+            val current = captureLibrarySnapshot(
+                pack.fontFilesByFileName.keys, pack.fontFilesByFileName, includeWritingRecovery = false
+            )
             val merge = mergePackage(current, pack, mode, normalizeQueuePreservation)
             withOverlaysAside(mode) {
                 applyMergeResultLocked(merge, pack.originalFilesByName, settingsFromSync = fromSync)
@@ -579,7 +589,7 @@ class BackupRepository(
     }
 
     suspend fun previewImport(pack: KudosBackupPackage): BackupImportPreview {
-        val current = captureLibrarySnapshot()
+        val current = captureLibrarySnapshot(includeWritingRecovery = false)
         return BackupMergeService.preview(current, pack)
     }
 
@@ -590,9 +600,15 @@ class BackupRepository(
         return "Kudos-before-replace-$stamp.kudosbackup"
     }
 
+    /**
+     * [includeWritingRecovery] reads every recovery copy in full (iOS `makeContents` does so for
+     * each export). Only a snapshot that becomes a manifest needs them; a merge's view of the
+     * library does not.
+     */
     suspend fun captureLibrarySnapshot(
         incomingFontFileNames: Set<String> = emptySet(),
-        incomingFontFiles: Map<String, ByteArray> = emptyMap()
+        incomingFontFiles: Map<String, ByteArray> = emptyMap(),
+        includeWritingRecovery: Boolean = true
     ): BackupLibrarySnapshot = withContext(Dispatchers.IO) {
         val stored = captureStoredRows()
         val works = stored.works
@@ -623,7 +639,8 @@ class BackupRepository(
             originalWorkIds = originalWorkIds,
             conversionRecordWorkIds = conversionRecordWorkIds,
             epubWorkIds = epubWorkIds,
-            fontFilesByFileName = fontFiles
+            fontFilesByFileName = fontFiles,
+            writingRecovery = if (includeWritingRecovery) BackupRecoveryCopies.capture(writingRecovery) else emptyList()
         )
     }
 
@@ -715,7 +732,32 @@ class BackupRepository(
         return restorePronunciations(summary, merge, settingsFromSync)
     }
 
-    private fun restorePronunciations(
+    /**
+     * DATA-6, iOS `KudosBackupRecoveryCopy.apply`, in every mode, Replace included: unpublished
+     * writing is not library content, and each copy only ever adds or replaces with a newer save.
+     * A failure loses no library data and is not reported (iOS logs it).
+     */
+    internal suspend fun applyWritingRecovery(copies: List<BackupRecoveryCopy>?) {
+        if (copies.isNullOrEmpty()) return
+        try {
+            BackupRecoveryCopies.apply(copies, writingRecovery, now = clock())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Each copy is already tried on its own; this is the folder itself failing.
+        }
+    }
+
+    private suspend fun restorePronunciations(
+        summary: BackupRestoreSummary,
+        merge: BackupMergeResult,
+        fromSync: Boolean
+    ): BackupRestoreSummary {
+        applyWritingRecovery(merge.sourceManifest.writingRecovery)
+        return restorePronunciationsOnly(summary, merge, fromSync)
+    }
+
+    private fun restorePronunciationsOnly(
         summary: BackupRestoreSummary,
         merge: BackupMergeResult,
         fromSync: Boolean

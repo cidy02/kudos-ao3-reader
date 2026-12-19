@@ -427,11 +427,92 @@ internal fun mergeFallbackManifestJson(
         }
     }
 
+    // DATA-6: writing recovery copies and iOS's data files are files, not records. Each copy
+    // keeps the newer file of its name, so a conflict copy or an older import cannot take a
+    // newer draft or scan away, and neither side's files are dropped for being absent.
+    namedFileLists.forEach { list ->
+        foldNamedFiles(primary[list.key], fallback[list.key], list, now)?.let { merged[list.key] = it }
+    }
+
     // Includes known objects the primary omitted, so a partial conflict cannot drop settings.
     fallback.forEach { (key, value) ->
         if (key !in merged) merged[key] = value
     }
     return JsonObject(merged)
+}
+
+/**
+ * A manifest list of whole files (iOS `BackupAppState.swift`): one entry per file name, the newer
+ * file wins, nothing is removed by absence.
+ */
+internal class NamedFileList(val key: String, private val nameKey: String, private val dateOf: (JsonObject) -> JsonElement?) {
+    fun name(entry: JsonObject): String? = entry.text(nameKey)?.takeIf { it.isNotEmpty() }
+    fun date(entry: JsonObject, now: Instant): Instant? =
+        (dateOf(entry) as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.let { BackupValidator.parseClampedOptionalInstant(it, now) }
+}
+
+/** `writingRecovery` by `fileName` and `entry.savedAt`; `documents` by `name` and `modifiedAt`. */
+internal val namedFileLists = listOf(
+    NamedFileList("writingRecovery", "fileName") { (it["entry"] as? JsonObject)?.get("savedAt") },
+    NamedFileList("documents", "name") { it["modifiedAt"] }
+)
+
+/**
+ * Folds [fallback]'s files under [primary]'s, by name: iOS `KudosBackupDocument.apply` and
+ * `KudosBackupRecoveryCopy.apply` write an incoming file only when it is newer than the one there.
+ * [primary]'s entries keep their order and a newer fallback file takes its place; a fallback name
+ * [primary] lacks is appended. A tie keeps [primary]'s. An entry with no name or no date is kept
+ * from [primary] as it was (an undated one loses to any dated file of its name) and never taken
+ * from [fallback]: iOS refuses such an entry either way. When either side is not an array,
+ * [primary]'s value stands, as before. Returns null when there is nothing to write.
+ */
+internal fun foldNamedFiles(
+    primary: JsonElement?,
+    fallback: JsonElement?,
+    list: NamedFileList,
+    now: Instant = Instant.now()
+): JsonElement? {
+    val primaryArray = primary as? JsonArray
+    val fallbackArray = fallback as? JsonArray
+    if (primaryArray == null || fallbackArray == null) {
+        return if (primary == null || primary is JsonNull) fallback ?: primary else primary
+    }
+    fun newer(candidate: JsonObject, current: JsonObject): Boolean {
+        val candidateDate = list.date(candidate, now) ?: return false
+        val currentDate = list.date(current, now) ?: return true
+        return candidateDate > currentDate
+    }
+    // The newest file of each name on one side; the first of equals stands. A fallback file must
+    // be dated to be taken at all: iOS refuses an entry without its date.
+    fun newestByName(array: JsonArray, datedOnly: Boolean): LinkedHashMap<String, JsonObject> {
+        val byName = LinkedHashMap<String, JsonObject>()
+        array.forEach { element ->
+            val entry = element as? JsonObject ?: return@forEach
+            val name = list.name(entry) ?: return@forEach
+            if (datedOnly && list.date(entry, now) == null) return@forEach
+            val held = byName[name]
+            if (held == null || newer(entry, held)) byName[name] = entry
+        }
+        return byName
+    }
+    val primaryByName = newestByName(primaryArray, datedOnly = false)
+    val fallbackByName = newestByName(fallbackArray, datedOnly = true)
+    val emitted = HashSet<String>()
+    val result = ArrayList<JsonElement>(primaryArray.size + fallbackByName.size)
+    primaryArray.forEach { element ->
+        val name = (element as? JsonObject)?.let(list::name)
+        if (name == null) {
+            result += element
+            return@forEach
+        }
+        if (!emitted.add(name)) return@forEach
+        val own = primaryByName.getValue(name)
+        val other = fallbackByName[name]
+        result += if (other != null && newer(other, own)) other else own
+    }
+    fallbackByName.forEach { (name, entry) -> if (emitted.add(name)) result += entry }
+    return JsonArray(result)
 }
 
 private enum class StampWinner { PRIMARY, FALLBACK, TIE }

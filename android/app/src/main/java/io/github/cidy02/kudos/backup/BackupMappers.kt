@@ -40,6 +40,8 @@ fun BackupLibrarySnapshot.toV2Manifest(
     return KudosBackupManifest(
         version = BackupVersion.CURRENT,
         pronunciations = pronunciations,
+        // iOS writes the key only when there is a copy.
+        writingRecovery = writingRecovery.takeIf { it.isNotEmpty() },
         exportedAt = BackupValidator.formatInstant(exportedAt),
         exportedBy = BackupExportedBy(
             platform = "android",
