@@ -154,6 +154,11 @@ apply in every mode at 5199, `clampedArchiveDate`), `Services/FolderSyncService.
   Android copy should be listed. The other way round, the iPhone's copy should show in Android's
   sheet for the same account, work and field.
 - A Replace on Android, then a sync, keeps the drafts on both phones.
+- Side effect to look at: Android still shows the Writing tab when recovery copies exist for
+  the signed-in account (`WritingTabVisibility`, `hasLocalDrafts`; the audit lists that
+  difference from iOS). A copy restored from an iPhone, with that account's digest, can therefore
+  make the tab appear. A restored copy fires no draft-saved event (iOS `apply` posts none), so
+  the tab may show only after the next check.
 
 ## CI
 
