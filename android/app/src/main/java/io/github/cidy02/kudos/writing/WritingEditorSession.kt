@@ -4,19 +4,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.cidy02.kudos.network.ao3.writing.WritingWordCount
-import io.github.cidy02.kudos.network.ao3.writing.recovery.WritingCheckpointScheduler
 import io.github.cidy02.kudos.network.ao3.writing.recovery.WritingRecoveryWriter
 import io.github.cidy02.kudos.network.ao3.writing.recovery.WritingTextRecovery
+import io.github.cidy02.kudos.writing.rich.DraftFieldVariant
+import io.github.cidy02.kudos.writing.rich.RichEditorBridgeTransport
+import io.github.cidy02.kudos.writing.rich.RichEditorPrewarmableHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** One field session, confined to main. No auth, repository or network client. */
+/**
+ * One field session, confined to main. No auth, repository or network client.
+ *
+ * The checkpoint, revision and Rich Text hand-off logic is [draft] (a port of iOS `DraftSession`); this class keeps
+ * the E1 recovery sheet, Preview and the API the writing screens and their tests already use.
+ */
 class WritingEditorSession(
     val editor: WritingNativeTextField,
     private val original: String,
@@ -26,21 +32,20 @@ class WritingEditorSession(
     field: String,
     private val scope: CoroutineScope,
     clock: () -> Long,
-    private val onCheckpoint: (String) -> Unit = {},
+    onCheckpoint: (String) -> Unit = {},
     // Test seams exercise the actual scheduling/count fencing without disk/thread timing.
-    private val count: suspend (String) -> Int = { withContext(Dispatchers.Default) { WritingWordCount.count(it) } },
+    count: suspend (String) -> Int = { withContext(Dispatchers.Default) { WritingWordCount.count(it) } },
     write: (suspend (String, Int) -> Unit)? = null,
+    /** Makes the Rich Text page host on first use (§9.3: the screen claims a pre-warmed one). Null: HTML only. */
+    richTransportFactory: (() -> RichEditorBridgeTransport)? = null,
+    isRichPreloadEnabled: Boolean = false,
 ) {
     val key = store.fileURL(account, target, field)
     val recoveryURL = store.sessionURL(key)
     private val writer = WritingRecoveryWriter(store, recoveryURL, original)
     private val save: suspend (String, Int) -> Unit = write ?: { value, sequence -> writer.write(value, sequence); Unit }
-    private val writes = mutableListOf<Job>()
-    private var countedCheckpoint = 0
     private var previewGeneration = 0
     private var finished = false
-    var wordCount: Int? by mutableStateOf(null)
-        private set
     var error: String? by mutableStateOf(null)
     var recoveries: List<WritingTextRecovery.Copy> by mutableStateOf(emptyList())
         private set
@@ -52,16 +57,37 @@ class WritingEditorSession(
         private set
     var previewState: WritingBufferPreview.State? by mutableStateOf(null)
         private set
-    var checkpointText = original
+    /** The Rich Text page host once the session has made it, for the screen to show. */
+    var richTransport: RichEditorBridgeTransport? by mutableStateOf(null)
         private set
 
-    val scheduler = WritingCheckpointScheduler(scope, clock) { checkpoint() }
+    val draft = DraftSession(
+        initialText = original,
+        fieldVariant = DraftFieldVariant.from(field),
+        source = editor,
+        scope = scope,
+        clock = clock,
+        recoveryWriter = object : DraftRecoveryWriter {
+            override suspend fun write(text: String, sequence: Int): Boolean { save(text, sequence); return true }
+            override suspend fun writeSwitchCheckMismatch(leavingText: String, candidateText: String) =
+                writer.writeSwitchCheckMismatch(leavingText, candidateText)
+        },
+        makeRichTransport = richTransportFactory?.let { factory -> { factory().also { richTransport = it } } },
+        isRichPreloadEnabled = isRichPreloadEnabled,
+        onCheckpointText = onCheckpoint,
+        count = count,
+        errorText = { message(it) },
+    )
+
+    val scheduler = requireNotNull(draft.scheduler)
+    val wordCount: Int? get() = draft.wordCount
+    val checkpointText: String get() = draft.text
+    val isRichMode: Boolean get() = draft.owner == DraftEditorMode.Rich
 
     internal val opening: Job
 
     init {
-        editor.onEdited = scheduler::noteEdit
-        recount(original, 0)
+        draft.onRecoveryError = { error = it }
         opening = scope.launch {
             try {
                 recoveries = store.copiesOnOpen(key, recoveryURL, original)
@@ -73,30 +99,7 @@ class WritingEditorSession(
         }
     }
 
-    private fun checkpoint() {
-        val value = editor.takeCheckpoint() ?: return
-        checkpointText = value
-        onCheckpoint(value)
-        val sequence = scheduler.checkpointCount
-        writes.removeAll { it.isCompleted }
-        writes += scope.launch {
-            try { save(value, sequence) } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                this@WritingEditorSession.error = "Local recovery could not be saved: ${message(error)}"
-            }
-        }
-        recount(value, sequence)
-    }
-
-    internal suspend fun awaitWrites() { writes.toList().joinAll() }
-
-    private fun recount(value: String, sequence: Int) {
-        countedCheckpoint = sequence
-        scope.launch {
-            val result = count(value)
-            if (countedCheckpoint == sequence) wordCount = result
-        }
-    }
+    internal suspend fun awaitWrites() { draft.waitForPendingRecoveryWrites() }
 
     fun selectRecovery(copy: WritingTextRecovery.Copy?): Job {
         selectedRecovery = copy
@@ -108,10 +111,10 @@ class WritingEditorSession(
         }
     }
 
+    /** Restore is always in HTML mode, as one undoable edit, then an immediate checkpoint (D7, §8.5). */
     fun restore() {
         val copy = selectedRecovery ?: return
-        editor.setText(copy.entry.text)
-        scheduler.fireNow()
+        draft.restoreRecoveryCopy(copy.entry.text)
         keepFormText()
     }
 
@@ -131,9 +134,11 @@ class WritingEditorSession(
         }
     }
 
+    /** Preview renders the HTML buffer; it is off in Rich Text and during a hand-off, as on iOS. */
     fun togglePreview() {
         previewGeneration++
         if (isPreviewing) { isPreviewing = false; return }
+        if (draft.state != DraftSessionState.SourceOwned) return
         editor.commitComposition()
         editor.endEditing()
         val value = editor.takeText()
@@ -146,24 +151,47 @@ class WritingEditorSession(
         }
     }
 
+    /** Done in HTML mode: the instant synchronous checkpoint (E1). */
     fun done(): String {
-        editor.commitComposition()
-        scheduler.fireNow()
+        draft.commitSynchronouslyIfSource()
         editor.endEditing() // The keyboard leaves with the editor; it stayed up over the form.
         return checkpointText
     }
 
-    /** Departure flushes before detaching, and queued writes outlive Compose disposal. */
+    /**
+     * Done for either mode (iOS `closeEditor`): Rich Text commits its composition and snapshots the page first;
+     * HTML takes the synchronous path.
+     */
+    suspend fun commitForDone(): String {
+        if (draft.owner == DraftEditorMode.Rich) {
+            val value = draft.commit()
+            editor.endEditing()
+            return value
+        }
+        return done()
+    }
+
+    /** Departure flushes before detaching, and queued writes outlive Compose disposal (iOS `teardownEditor`). */
     fun finish() {
         if (finished) return
         finished = true
-        editor.commitComposition()
-        scheduler.fireNow()
-        scheduler.cancel()
-        editor.onEdited = null
         previewGeneration++
-        scope.launch { writes.toList().joinAll(); scope.cancel() }
+        val host = richTransport as? RichEditorPrewarmableHost
+        if (draft.owner == DraftEditorMode.Rich) {
+            scope.launch {
+                draft.commit()
+                draft.waitForPendingRecoveryWrites()
+                draft.teardown()
+                host?.teardown()
+                scope.cancel()
+            }
+        } else {
+            draft.commitSynchronouslyIfSource()
+            draft.teardown()
+            host?.teardown()
+            scope.launch { draft.waitForPendingRecoveryWrites(); scope.cancel() }
+        }
     }
 
-    private fun message(error: Exception): String = error.localizedMessage ?: "The operation could not be completed."
+    private fun message(error: Throwable): String = error.localizedMessage ?: "The operation could not be completed."
 }

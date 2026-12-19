@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
@@ -58,7 +59,9 @@ import io.github.cidy02.kudos.core.model.LibraryPageArrangement
 import io.github.cidy02.kudos.core.model.MatureContentMode
 import io.github.cidy02.kudos.core.model.ReaderMode
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.SubjectFormRow
 import io.github.cidy02.kudos.ui.subject.SubjectMetrics
+import io.github.cidy02.kudos.ui.subject.SubjectToggle
 import io.github.cidy02.kudos.ui.subject.SubjectRowSeparator
 import io.github.cidy02.kudos.ui.subject.isAccessibilityFontScale
 import kotlinx.coroutines.flow.flowOf
@@ -103,6 +106,9 @@ fun SettingsHubScreen(
     fontName: String = "System",
     onReportBug: (() -> Unit)? = null,
     listeningSummary: String = "Automatic",
+    /** iOS hub's Writing section toggle; null leaves the section out. */
+    richTextEditorEnabled: Boolean = false,
+    onRichTextEditorChange: ((Boolean) -> Unit)? = null,
     onOpenBackup: () -> Unit
 ) {
     val authState by (authRepository?.state ?: flowOf(AO3AuthState.SignedOut))
@@ -187,9 +193,36 @@ fun SettingsHubScreen(
                 }
             }
         }
-        if (sections.isEmpty()) item { SettingsFootnote("No results") }
+        val showsWriting = onRichTextEditorChange != null &&
+            (query.isEmpty() || settingsHubWritingSearchTerms.any { it.contains(query, ignoreCase = true) })
+        if (showsWriting && onRichTextEditorChange != null) item(key = "Writing") {
+            SettingsSection(label = "Writing", footnote = null) {
+                SubjectFormRow(
+                    "Rich Text editor (beta)",
+                    leadingIcon = Icons.Outlined.Edit,
+                    labelSpokenByControl = true,
+                    trailing = {
+                        SubjectToggle(
+                            checked = richTextEditorEnabled,
+                            onCheckedChange = onRichTextEditorChange,
+                            contentDescription = "Rich Text editor (beta)"
+                        )
+                    }
+                )
+            }
+        }
+        if (sections.isEmpty() && !showsWriting) item { SettingsFootnote("No results") }
     }
 }
+
+/**
+ * iOS `SettingsHubView.showsWritingSection`'s search terms. Only the Rich Text row of iOS's Writing section is here;
+ * Start Writing and the daily goal rows belong to the Writing packages.
+ */
+internal val settingsHubWritingSearchTerms = listOf(
+    "Writing", "Start Writing", "Daily Writing Goal", "goal", "daily", "words", "draft", "document",
+    "Rich Text editor (beta)", "rich text", "editor", "beta", "experimental",
+)
 
 internal fun settingsThemeTitle(storageValue: String): String =
     if (storageValue == "oled") "OLED" else storageValue.replaceFirstChar { it.uppercase() }

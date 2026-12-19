@@ -52,6 +52,13 @@ class WritingCheckpointScheduler(
         checkpoint()
     }
 
+    /** An explicit checkpoint the caller performs itself: no timer fires for it. iOS `consumeSequenceForManualCheckpoint`. */
+    fun consumeSequenceForManualCheckpoint(): Int {
+        cancel()
+        checkpointCount += 1
+        return checkpointCount
+    }
+
     fun cancel() {
         timer?.cancel()
         timer = null

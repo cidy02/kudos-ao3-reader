@@ -300,6 +300,17 @@ class SettingsRepository(
         edit { it[Keys.LastSeenChangelogVersion] = currentVersion }
     }
 
+    /**
+     * iOS `RichEditorFeatureFlag` ("Rich Text editor (beta)", `experimentalRichTextEditorEnabled`): device-local, off
+     * by default, outside [KudosSettings], backups and sync, as iOS keeps it in `UserDefaults.standard` alone.
+     */
+    val experimentalRichTextEditorEnabled: Flow<Boolean> =
+        dataStore.data.map { it[Keys.ExperimentalRichTextEditorEnabled] ?: false }
+
+    suspend fun setExperimentalRichTextEditorEnabled(enabled: Boolean) {
+        edit { it[Keys.ExperimentalRichTextEditorEnabled] = enabled }
+    }
+
     suspend fun snapshot(): KudosSettings {
         return settings.first()
     }
@@ -895,6 +906,8 @@ class SettingsRepository(
         )
         /** Device-local first-launch flag; not included in backup-compatible settings. */
         val LastSeenChangelogVersion = stringPreferencesKey("lastSeenChangelogVersion")
+        /** Device-local Rich Text beta flag (iOS `RichEditorFeatureFlag.storageKey`); not in backup or sync. */
+        val ExperimentalRichTextEditorEnabled = booleanPreferencesKey("experimentalRichTextEditorEnabled")
         val HasCompletedOnboarding = booleanPreferencesKey("hasCompletedOnboarding")
         val HasConfiguredSyncFolder = booleanPreferencesKey("hasConfiguredSyncFolder")
         val HasPermanentlyDismissedSyncFolderOnboarding = booleanPreferencesKey("hasPermanentlyDismissedSyncFolderOnboarding")

@@ -191,6 +191,7 @@ internal fun WritingWorkFormContent(model: WritingWorkFormState, account: String
         WorkFormTagChoices(form, tags, model::toggleTag) { choosingTags = null }
         return
     }
+    RichEditorPrewarmEffect() // iOS `.richEditorPrewarm` on this form (§9.3).
     BackHandler(onBack = onClose)
     // No button until there is a form, as a value the shell sees change: a button that tested
     // for the form inside its own content stayed empty when the form arrived after the screen.

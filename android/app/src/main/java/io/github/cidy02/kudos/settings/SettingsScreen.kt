@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -66,11 +68,17 @@ fun SettingsScreen(
             val importedFonts by remember(customFontRepository) { customFontRepository.observeImported() }
                 .collectAsState(initial = emptyList())
             val speech by repository.speechPreferences.collectAsState(initial = ReaderSpeechPreferences())
+            val richTextEditorEnabled by repository.experimentalRichTextEditorEnabled.collectAsState(initial = false)
+            val richEditorScope = rememberCoroutineScope()
             SettingsHubScreen(
                 navController, settings, authRepository,
                 fontName = io.github.cidy02.kudos.core.model.ReaderFontCatalog.name(settings.reader.readerFontId, importedFonts),
                 onReportBug = onReportBug,
                 listeningSummary = ReaderTTSEngineKind.from(speech.engine)?.displayName ?: "Automatic",
+                richTextEditorEnabled = richTextEditorEnabled,
+                onRichTextEditorChange = { enabled ->
+                    richEditorScope.launch { repository.setExperimentalRichTextEditorEnabled(enabled) }
+                },
                 onOpenBackup = onOpenBackup
             )
         }
