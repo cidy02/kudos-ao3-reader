@@ -271,7 +271,6 @@ class BackupRepository(
                 pack.fontFilesByFileName.keys, pack.fontFilesByFileName, includeWritingRecovery = false
             )
             val merge = mergePackage(current, pack, mode)
-            val overlaysBefore = overlaysBeforeReplace(mode)
             withOverlaysAside(mode) {
                 applyMergeResultLocked(
                     merge, pack.originalFilesByName, fromSync = replacePassthroughStore,
@@ -282,7 +281,7 @@ class BackupRepository(
                     failedOriginalIds = summary.failedOriginalIds + pack.unreadableOriginalIds
                 )
                 recordAfterCommit(withReadFailures) {
-                    recordImportedManifest(pack.rawManifestJson, mode, replacePassthroughStore, folderUri, overlaysBefore)
+                    recordImportedManifest(pack.rawManifestJson, mode, replacePassthroughStore, folderUri)
                 }
             }
         }
@@ -304,13 +303,10 @@ class BackupRepository(
                 pack.fontFilesByFileName.keys, pack.fontFilesByFileName, includeWritingRecovery = false
             )
             val merge = mergePackage(current, pack, mode, normalizeQueuePreservation)
-            val overlaysBefore = overlaysBeforeReplace(mode)
             withOverlaysAside(mode) {
                 applyMergeResultLocked(merge, pack.originalFilesByName, settingsFromSync = fromSync)
             }.let { summary ->
-                recordAfterCommit(summary) {
-                    recordImportedManifest(pack.rawManifestJson, mode, overlaysBefore = overlaysBefore)
-                }
+                recordAfterCommit(summary) { recordImportedManifest(pack.rawManifestJson, mode) }
             }
         }
     }
@@ -356,20 +352,11 @@ class BackupRepository(
         }
     }
 
-    /** The two overlays as they were before a Replace sets them aside (DATA-6 keeps their data files). */
-    private class OverlaysBefore(val last: JsonObject?, val pending: JsonObject?)
-
-    private fun overlaysBeforeReplace(mode: BackupImportMode): OverlaysBefore? =
-        if (mode != BackupImportMode.REPLACE_LIBRARY) null else runCatching {
-            OverlaysBefore(lastImportedManifestStore.load(), pendingImportManifestStore.load())
-        }.getOrNull()
-
     private suspend fun recordImportedManifest(
         rawJson: JsonObject?,
         mode: BackupImportMode,
         replacePassthroughStore: Boolean = false,
-        folderUri: String? = null,
-        overlaysBefore: OverlaysBefore? = null
+        folderUri: String? = null
     ) {
         val connectedFolderUri = folderUri ?: settingsRepository.settings.first().sync.folderUri
         // A folder's Kudos.kudosbackup: the sync saves its cache itself, after it publishes.
@@ -379,13 +366,8 @@ class BackupRepository(
         // tagged, and a tag left by an older build is dropped in the same save (data kept).
         if (mode == BackupImportMode.REPLACE_LIBRARY) {
             if (rawJson != null) {
-                val now = clock()
-                lastImportedManifestStore.save(
-                    carryDocumentsAcrossReplace(rawJson, overlaysBefore?.last, now), folderUri = keepFolderTag
-                )
-                pendingImportManifestStore.save(
-                    carryDocumentsAcrossReplace(rawJson, overlaysBefore?.pending, now), clearStaleFolderTag = true
-                )
+                lastImportedManifestStore.save(rawJson, folderUri = keepFolderTag)
+                pendingImportManifestStore.save(rawJson, clearStaleFolderTag = true)
             } else {
                 lastImportedManifestStore.clear()
                 pendingImportManifestStore.clear()

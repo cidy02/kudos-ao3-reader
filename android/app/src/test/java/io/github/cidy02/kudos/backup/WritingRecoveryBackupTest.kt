@@ -315,25 +315,6 @@ class WritingRecoveryBackupTest {
         assertEquals(JsonPrimitive("2026-06-26T12:00:00.000Z"), merged["exportedAt"])
     }
 
-    @Test fun replaceKeepsTheOverlaysDataFiles() {
-        val incoming = JsonObject(mapOf(
-            "version" to JsonPrimitive(8),
-            "documents" to JsonArray(listOf(document("subscriptionScan/a.json", "2026-06-26T08:00:00.000Z", data = "incoming")))
-        ))
-        val previous = JsonObject(mapOf(
-            "futureKey" to JsonPrimitive("dropped by Replace"),
-            "documents" to JsonArray(listOf(document("mail/updates.json", "2026-06-26T10:00:00.000Z", data = "kept")))
-        ))
-        val result = carryDocumentsAcrossReplace(incoming, previous)
-        assertEquals(
-            listOf("incoming", "kept"),
-            result.getValue("documents").jsonArray.map { it.jsonObject["data"]?.jsonPrimitive?.content }
-        )
-        assertFalse("futureKey" in result)
-        assertEquals(incoming, carryDocumentsAcrossReplace(incoming, null))
-        assertEquals(incoming, carryDocumentsAcrossReplace(incoming, JsonObject(emptyMap())))
-    }
-
     @Test fun savedAtSurvivesTheManifestsMilliseconds() {
         val instant = Instant.parse("2026-06-26T10:30:00.123Z")
         assertEquals(instant, WritingTextRecovery.savedAtInstant(WritingTextRecovery.savedAtValue(instant)))

@@ -40,7 +40,7 @@ import org.robolectric.annotation.Config
 /**
  * DATA-6 through the backup repository: an iOS-made archive with writing recovery copies restores
  * on Android in every mode and goes back out; a copy this device saved is exported; a malicious
- * file name is refused; iOS's data files ride the pass-through and survive a Replace. Mirrors the
+ * file name is refused; iOS's data files ride the pass-through, folded by newer file. Mirrors the
  * restore half of iOS `CompleteSnapshotSyncTests` (`KudosBackupRecoveryCopy.apply` /
  * `KudosBackupDocument.apply` run on every mode, `KudosBackup.swift` restore).
  */
@@ -161,14 +161,23 @@ class WritingRecoveryBackupRoundTripTest {
         assertNull(manifestOf(repository.exportV2ZipBytes())["writingRecovery"])
     }
 
-    @Test fun replaceKeepsTheDataFilesAnEarlierImportCarried() = runTest {
+    /**
+     * Replace still sets the old overlay's data files aside with the library it described (A-541);
+     * the recovery copies, which are this device's files, stay.
+     */
+    @Test fun replaceKeepsRecoveryCopiesAndTakesOnlyTheIncomingDataFiles() = runTest {
         repository.importV2ZipBytes(zip(iosManifest()), BackupImportMode.MERGE)
         val second = """{"version":8,"exportedAt":"2026-06-26T12:00:00.000Z","works":[],
             "documents":[{"data":"e30=","modifiedAt":"2026-06-26T11:50:00.000Z","name":"subscriptionScan/a.json"}]}"""
         repository.importV2ZipBytes(zip(second), BackupImportMode.REPLACE_LIBRARY)
-        val names = manifestOf(repository.exportV2ZipBytes()).getValue("documents").jsonArray
-            .map { it.jsonObject["name"]?.jsonPrimitive?.content }
-        assertEquals(listOf("subscriptionScan/a.json", "mail/updates.json"), names)
+        val outgoing = manifestOf(repository.exportV2ZipBytes())
+        assertEquals(
+            listOf("subscriptionScan/a.json"),
+            outgoing.getValue("documents").jsonArray.map { it.jsonObject["name"]?.jsonPrimitive?.content }
+        )
+        assertEquals(listOf(sessionName), outgoing.getValue("writingRecovery").jsonArray.map {
+            it.jsonObject["fileName"]?.jsonPrimitive?.content
+        })
     }
 
     @Test fun aMergeImportKeepsTheNewerOfTwoDataFiles() = runTest {

@@ -462,9 +462,9 @@ internal val namedFileLists = listOf(
  * Folds [fallback]'s files under [primary]'s, by name: iOS `KudosBackupDocument.apply` and
  * `KudosBackupRecoveryCopy.apply` write an incoming file only when it is newer than the one there.
  * [primary]'s entries keep their order and a newer fallback file takes its place; a fallback name
- * [primary] lacks is appended. A tie keeps [primary]'s. An entry with no date loses to one with a
- * date. An entry with no name is kept from [primary] as it was and dropped from [fallback] (iOS
- * refuses it either way). When either side is not an array, [primary]'s value stands, as before.
+ * [primary] lacks is appended. A tie keeps [primary]'s. An entry with no name or no date is kept
+ * from [primary] as it was (an undated one loses to any dated file of its name) and never taken
+ * from [fallback]: iOS refuses such an entry either way. When either side is not an array, [primary]'s value stands, as before.
  * Returns null when there is nothing to write.
  */
 internal fun foldNamedFiles(
@@ -483,19 +483,21 @@ internal fun foldNamedFiles(
         val currentDate = list.date(current, now) ?: return true
         return candidateDate > currentDate
     }
-    // The newest file of each name on one side; the first of equals stands.
-    fun newestByName(array: JsonArray): LinkedHashMap<String, JsonObject> {
+    // The newest file of each name on one side; the first of equals stands. A fallback file must
+    // be dated to be taken at all: iOS refuses an entry without its date.
+    fun newestByName(array: JsonArray, datedOnly: Boolean): LinkedHashMap<String, JsonObject> {
         val byName = LinkedHashMap<String, JsonObject>()
         array.forEach { element ->
             val entry = element as? JsonObject ?: return@forEach
             val name = list.name(entry) ?: return@forEach
+            if (datedOnly && list.date(entry, now) == null) return@forEach
             val held = byName[name]
             if (held == null || newer(entry, held)) byName[name] = entry
         }
         return byName
     }
-    val primaryByName = newestByName(primaryArray)
-    val fallbackByName = newestByName(fallbackArray)
+    val primaryByName = newestByName(primaryArray, datedOnly = false)
+    val fallbackByName = newestByName(fallbackArray, datedOnly = true)
     val emitted = HashSet<String>()
     val result = ArrayList<JsonElement>(primaryArray.size + fallbackByName.size)
     primaryArray.forEach { element ->
@@ -511,18 +513,6 @@ internal fun foldNamedFiles(
     }
     fallbackByName.forEach { (name, entry) -> if (emitted.add(name)) result += entry }
     return JsonArray(result)
-}
-
-/**
- * DATA-6: Replace sets the pass-through overlay aside with the library it described, but iOS's
- * data files are not library content (iOS writes them in every mode, newer file wins, and never
- * removes one). The files the overlay held stay, folded under the incoming manifest's.
- */
-internal fun carryDocumentsAcrossReplace(incoming: JsonObject, previous: JsonObject?, now: Instant = Instant.now()): JsonObject {
-    val documents = namedFileLists.first { it.key == "documents" }
-    val kept = previous?.get(documents.key) ?: return incoming
-    val folded = foldNamedFiles(incoming[documents.key], kept, documents, now) ?: return incoming
-    return JsonObject(incoming + (documents.key to folded))
 }
 
 private enum class StampWinner { PRIMARY, FALLBACK, TIE }
