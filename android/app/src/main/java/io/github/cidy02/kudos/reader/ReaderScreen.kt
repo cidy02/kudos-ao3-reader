@@ -163,7 +163,9 @@ fun ReaderScreen(
     customFontRepository: io.github.cidy02.kudos.files.CustomFontRepository? = null,
     openPublication: (suspend (java.io.File) -> ReadiumOpenResult)? = null,
     ttsService: TTSService? = null,
-    initialChromeVisible: Boolean = false
+    initialChromeVisible: Boolean = false,
+    /** The end card's "Up next" Start: opens that local work in a reader (iOS `.reader(next)`). */
+    onOpenWork: (String) -> Unit = {}
 ) {
     val closeReader: () -> Unit = {
         viewModel.cancelPendingLaunch()
@@ -222,7 +224,7 @@ fun ReaderScreen(
             is ReaderUiState.Reading -> ReaderReading(
                 state, viewModel, closeReader, onOpenComments, onOpenWorkDetail, settings,
                 onOpenLink, settingsRepository, customFontRepository, orientationLock,
-                openPublication, ttsService, initialChromeVisible
+                openPublication, ttsService, initialChromeVisible, onOpenWork
             )
         }
     }
@@ -243,7 +245,8 @@ private fun ReaderReading(
     orientationLock: ReaderOrientationLockState,
     openPublication: (suspend (java.io.File) -> ReadiumOpenResult)? = null,
     ttsService: TTSService? = null,
-    initialChromeVisible: Boolean = false
+    initialChromeVisible: Boolean = false,
+    onOpenWork: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val workActions = remember(context) { ReaderWorkActions(context) }
@@ -331,6 +334,7 @@ private fun ReaderReading(
     }
     val writeMessage by viewModel.writeMessage.collectAsState()
     val kudosWorking by viewModel.kudosWorking.collectAsState()
+    val endCard by viewModel.endCard.collectAsState()
 
     LaunchedEffect(speechStatus, state.preferences.speechRate) {
         if (speechStatus == SpeechStatus.PLAYING) {
@@ -875,9 +879,136 @@ private fun ReaderReading(
                         val showsMiniPlayer = speechStatus == SpeechStatus.PLAYING ||
                             speechStatus == SpeechStatus.PAUSED ||
                             (showTtsControls && speechStatus == SpeechStatus.MODEL_NOT_DOWNLOADED)
-                        // Chrome down + speech: the same transport in its own surface, without progress.
+                        // READ-9: at the end of the work, or on a chapter's last page, the end card
+                        // takes the position card's place while the chrome is up (iOS
+                        // `bottomChromeLayer`). Read from the navigator's own viewport, never from a
+                        // scrub preview, and not while the slider is held, so the thumb never
+                        // vanishes under a finger. Nothing here moves the page or a saved position.
+                        val endChrome = if (scrubOriginLocator != null) null else readerEndChrome(
+                            viewport = state.viewport,
+                            spineCount = publication.readingOrder.size,
+                            sections = sections
+                        )
+                        val showsEndCard = chromeVisible && endChrome != null && !fanMenuOpen
+                        val compactHeight = LocalConfiguration.current.screenHeightDp < 480
+                        val ao3Id = state.endOfWork.workId
+                        val commentsTarget = sections.commentsChapter(state.liveProgress?.spineIndex)
                         AnimatedVisibility(
-                            visible = chromeVisible || showsMiniPlayer,
+                            visible = showsEndCard,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            when (val end = endChrome) {
+                                is ReaderEndChrome.WorkEnd -> {
+                                    val copyBehind = ReaderChapterEndFacts.isCopyBehind(
+                                        state.work.postedChapterCount, sections.storyChapterCount
+                                    )
+                                    val isAO3Bookmarked = viewModel.isBookmarkedOnAO3(endCard)
+                                    val pageBookmarked = readerIsBookmarked(state.bookmarks, state.liveProgress)
+                                    // iOS draws the page's own colour behind this card, so the
+                                    // closing lines never show through around it.
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(state.preferences.pageBackgroundColor
+                                                ?: state.preferences.theme.backgroundColor())
+                                            .padding(top = 18.dp)
+                                            .navigationBarsPadding()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    ) {
+                                        ReaderEndCard(
+                                            title = state.work.title,
+                                            isComplete = state.work.isComplete,
+                                            log = endCard.log,
+                                            isFinished = state.finished,
+                                            showsAO3Actions = ao3Id != null,
+                                            kudosGiven = state.work.hasGivenKudos,
+                                            kudosEnabled = !kudosWorking && !state.work.hasGivenKudos,
+                                            isBookmarked = if (ao3Id != null) isAO3Bookmarked else pageBookmarked,
+                                            bookmarkEnabled = if (ao3Id != null) !endCard.ao3Working
+                                                else readerHasBookmarkPosition(state.liveProgress),
+                                            upNext = endCard.upNext,
+                                            latestChapterLine = if (state.work.isComplete) null
+                                                else ReaderChapterEndFacts.latestChapterLine(
+                                                    postedChapters = state.work.postedChapterCount,
+                                                    totalChapters = io.github.cidy02.kudos.ui.components.ChapterBarModel
+                                                        .totalChapterCount(state.work.chapters),
+                                                    updated = state.work.dateUpdated,
+                                                    copyBehind = copyBehind
+                                                ),
+                                            copyBehind = !state.work.isComplete && copyBehind,
+                                            maxHeight = if (compactHeight) 260.dp else 520.dp,
+                                            offersSubscribe = !state.work.isComplete,
+                                            isSubscribed = viewModel.knownSubscribed(endCard) == true,
+                                            subscribeEnabled = !endCard.ao3Working,
+                                            onSubscribe = viewModel::toggleSubscribeFromEndCard,
+                                            onKudos = viewModel::giveKudos,
+                                            onComment = { ao3Id?.let { onOpenComments(it, commentsTarget) } },
+                                            onBookmark = {
+                                                if (ao3Id != null) {
+                                                    viewModel.startBookmarkFromEndCard()
+                                                } else {
+                                                    val progress = state.liveProgress ?: return@ReaderEndCard
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    viewModel.toggleBookmarkAtProgress(
+                                                        progress = progress,
+                                                        locatorString = progress.locatorJson.orEmpty(),
+                                                        chapterTitle = progressLabel
+                                                    )
+                                                }
+                                            },
+                                            onStartNextWork = { next -> onOpenWork(next.id) }
+                                        )
+                                    }
+                                }
+                                is ReaderEndChrome.ChapterEnd -> {
+                                    val facts = end.facts
+                                    val nextSection = sections.getOrNull(facts.nextSpineIndex)
+                                    val endNote = rememberChapterEndNote(publication, facts.spineIndex)
+                                    ReaderChapterEndCard(
+                                        chapter = facts.storyChapter,
+                                        nextChapterTitle = ReaderChapterEndFacts.nextChapterTitle(
+                                            facts.nextStoryChapter, nextSection?.title.orEmpty()
+                                        ),
+                                        nextChapterTime = ReaderChapterEndFacts.nextChapterTime(
+                                            chapterWordCounts = ReaderChapterEndFacts.chapterWordCounts(
+                                                state.work.chapterWordCountsJSON
+                                            ),
+                                            storyChapterTotal = sections.storyChapterCount,
+                                            nextStoryChapter = facts.nextStoryChapter
+                                        ),
+                                        endNote = endNote,
+                                        footer = ReaderChapterEndFacts.footer(
+                                            chapter = facts.storyChapter,
+                                            totalChapters = io.github.cidy02.kudos.ui.components.ChapterBarModel
+                                                .totalChapterCount(state.work.chapters),
+                                            postedChapters = state.work.postedChapterCount
+                                        ),
+                                        showsAO3Actions = ao3Id != null,
+                                        kudosGiven = state.work.hasGivenKudos,
+                                        kudosEnabled = !kudosWorking && !state.work.hasGivenKudos,
+                                        maxHeight = if (compactHeight) 260.dp else 420.dp,
+                                        onNextChapter = {
+                                            publication.readingOrder.getOrNull(facts.nextSpineIndex)?.let { link ->
+                                                navigatorController.go(link, animated = true)
+                                            }
+                                        },
+                                        onComment = { ao3Id?.let { onOpenComments(it, facts.storyChapter) } },
+                                        onKudos = viewModel::giveKudos,
+                                        modifier = Modifier
+                                            .navigationBarsPadding()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
+                                null -> Unit
+                            }
+                        }
+                        // Chrome down + speech: the same transport in its own surface, without progress.
+                        // With the end card up, speech keeps its transport below the card (iOS keeps
+                        // Read Aloud's bar under the end card's stack).
+                        AnimatedVisibility(
+                            visible = (chromeVisible && !showsEndCard) || showsMiniPlayer,
                             enter = fadeIn() + slideInVertically { it },
                             exit = fadeOut() + slideOutVertically { it },
                             modifier = Modifier.fillMaxWidth()
@@ -897,7 +1028,7 @@ private fun ReaderReading(
                                     viewModel.setScrubbing(false)
                                 },
                                 showsMiniPlayer = showsMiniPlayer,
-                                showsPosition = chromeVisible,
+                                showsPosition = chromeVisible && !showsEndCard,
                                 onPlayerBackgroundTap = if (chromeVisible) null else ({ chromeVisible = true }),
                                 speechStatus = speechStatus,
                                 speechDownloadProgress = downloadProgress,
@@ -958,6 +1089,20 @@ private fun ReaderReading(
             }
 
             // Sheets & Dialogs
+            // READ-9: the end card's Bookmark opens AO3's bookmark form over the reader (iOS
+            // `ReaderEndCard` -> `AO3BookmarkForm`). It saves to AO3 only on Save.
+            endCard.bookmarkComposer?.takeIf { it.ready }?.let { composer ->
+                io.github.cidy02.kudos.works.detail.WorkDetailBookmarkForm(
+                    input = composer.input,
+                    isEdit = composer.isEdit,
+                    working = composer.saving,
+                    error = composer.error,
+                    onChange = viewModel::updateBookmarkInput,
+                    onSave = viewModel::saveBookmarkFromEndCard,
+                    onClose = viewModel::closeBookmarkComposer,
+                    registerShellChrome = false
+                )
+            }
             if (showSearchSheet) {
                 val currentLocator = state.liveProgress?.locatorJson
                     ?.let(ReadiumNavigatorController::locatorFromJson) ?: initialLocator

@@ -33,3 +33,37 @@ sealed interface ReaderUiState {
         val colorBarAnnotationId: String? = null
     ) : ReaderUiState
 }
+
+/**
+ * What the end-of-work card shows beyond the work itself (iOS `ReadiumReaderView.endCardLog`,
+ * `AO3WorkActionsModel`'s work-page states). Transient: never stored or backed up.
+ */
+data class ReaderEndCardState(
+    /** Logged time and reading days, read once on arrival at the end (never while the card draws). */
+    val log: ReaderEndOfWorkFacts.ReadingLog = ReaderEndOfWorkFacts.ReadingLog(),
+    val upNext: ReaderEndOfWorkFacts.UpNext? = null,
+    /** AO3's Subscribe state for this work, known only for [statesGeneration]'s session. */
+    val subscribed: Boolean? = null,
+    /** AO3's bookmark form for this work, known only for [statesGeneration]'s session. */
+    val bookmark: io.github.cidy02.kudos.network.ao3.writes.AO3BookmarkState? = null,
+    val statesGeneration: Int? = null,
+    /** A bookmark saved from this reader, in this session (iOS `bookmarkedWorkID`). */
+    val bookmarkedGeneration: Int? = null,
+    val hasBookmarked: Boolean = false,
+    /** A subscribe or bookmark write is running (iOS `ao3Actions.isWorking`). */
+    val ao3Working: Boolean = false,
+    val bookmarkComposer: ReaderBookmarkComposer? = null
+)
+
+/** The AO3 bookmark composer opened from the end card (iOS `startBookmark`). */
+data class ReaderBookmarkComposer(
+    val input: io.github.cidy02.kudos.network.ao3.writes.AO3BookmarkInput =
+        io.github.cidy02.kudos.network.ao3.writes.AO3BookmarkInput(),
+    /** The saved bookmark the composer shows; a save sends nothing unless AO3 still shows it. */
+    val expected: io.github.cidy02.kudos.network.ao3.writes.AO3ExistingBookmark? = null,
+    val isEdit: Boolean = false,
+    /** Save is offered only after a successful lookup for this session. */
+    val ready: Boolean = false,
+    val saving: Boolean = false,
+    val error: String? = null
+)

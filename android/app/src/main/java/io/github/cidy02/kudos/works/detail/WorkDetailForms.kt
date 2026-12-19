@@ -133,10 +133,13 @@ internal fun WorkDetailBookmarkForm(
     error: String?,
     onChange: (AO3BookmarkInput) -> Unit,
     onSave: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    /** False over the reader, which has no shell row to register (READ-9's end card). */
+    registerShellChrome: Boolean = true
 ) {
     val close = { if (!working) onClose() }
     DetailForm(if (isEdit) "Edit Bookmark on AO3" else "Bookmark on AO3", close, allowDismiss = !working,
+        registerShellChrome = registerShellChrome,
         leading = { FormToolbarAction("Cancel", !working, close) }, actions = {
         if (working) CircularProgressIndicator(color = LocalKudosTokens.current.scopePalette.controlInk,
             trackColor = LocalKudosTokens.current.separator, modifier = Modifier.size(20.dp))

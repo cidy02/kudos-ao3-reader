@@ -30,12 +30,31 @@ data class EndOfWorkActions(
 
         fun isAtEndOfPublication(viewport: ReaderViewport?, spineCount: Int): Boolean {
             if (viewport == null || spineCount <= 0 || viewport.spineIndex != spineCount - 1) return false
+            return isAtEndOfResource(viewport)
+        }
+
+        /**
+         * iOS `ReadiumReaderCompletion.endingSpineIndex`: the spine item whose trailing edge is on
+         * screen (its last page in paged mode, its bottom in scrolled mode), or null. The
+         * end-of-chapter card keys off this; it never moves or saves a position.
+         */
+        fun endingSpineIndex(viewport: ReaderViewport?): Int? =
+            viewport?.takeIf { it.spineIndex >= 0 && isAtEndOfResource(it, CHAPTER_END_TOLERANCE) }?.spineIndex
+
+        /**
+         * iOS `ReadiumReaderCompletion.chapterEndTolerance`: a fractional scroll offset against
+         * whole-pixel sizes can leave the true bottom just under the end (0.999667). Only the
+         * chapter card allows it; the publication's auto-finish keeps the exact rule.
+         */
+        const val CHAPTER_END_TOLERANCE = 0.0005
+
+        private fun isAtEndOfResource(viewport: ReaderViewport, tolerance: Double = 0.0): Boolean {
             if (viewport.scrollOffset != null) {
                 val extent = viewport.scrollExtent ?: return false
                 val range = viewport.scrollRange ?: return false
                 return viewport.scrollOffset.isFinite() && viewport.scrollOffset >= 0 &&
                     extent.isFinite() && extent > 0 && range.isFinite() && range > 0 &&
-                    viewport.scrollOffset + extent >= range
+                    viewport.scrollOffset + extent >= range * (1.0 - tolerance)
             }
             return viewport.pageCount > 0 && viewport.page == viewport.pageCount
         }
