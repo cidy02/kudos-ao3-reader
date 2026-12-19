@@ -90,7 +90,7 @@ class PrivacyDataScreenTest {
             }
         }
         await("Privacy")
-        reach("Search history")
+        reach("Search History")
         await("0") // Empty collections/searches; actual measurement has finished.
     }
 
@@ -103,7 +103,7 @@ class PrivacyDataScreenTest {
     private fun click(text: String) { reach(text); compose.onNodeWithText(text).performClick() }
 
     private fun assertSectionsAndCopy() {
-        for (heading in listOf("Stored on this device", "Clear", "AO3 session", "Read Aloud downloads")) {
+        for (heading in listOf("Stored on This Device", "Clear", "AO3 Session", "Read Aloud Downloads")) {
             reach(heading.uppercase()); compose.onNodeWithText(heading.uppercase()).assertExists()
         }
         // Independent literals pin the Swift wording rather than sharing the screen's constants.
@@ -118,7 +118,7 @@ class PrivacyDataScreenTest {
         )) {
             reach(text); compose.onNodeWithText(text).assertExists()
         }
-        for (label in listOf("Free up space", "Clear reading positions", "Clear reading history", "Clear browse cache")) {
+        for (label in listOf("Free Up Space", "Clear Reading Positions", "Clear Reading History", "Clear Browse Cache")) {
             reach(label); compose.onNodeWithText(label).assertExists()
         }
     }
@@ -139,23 +139,23 @@ class PrivacyDataScreenTest {
 
     @Test fun emptyStorageHidesOnlyConditionalRowsAndIncludesAllFourSectionsAndVerbatimCopy() {
         show()
-        for (label in listOf("Downloaded works", "Draft recovery", "Caches", "Reading positions", "Local collections", "Saved searches", "Search history")) {
+        for (label in listOf("Downloaded Works", "Draft Recovery", "Caches", "Reading Positions", "Local Collections", "Saved Searches", "Search History")) {
             reach(label); compose.onNodeWithText(label).assertExists()
         }
-        compose.onAllNodesWithText("Works you're reading").assertCountEquals(0)
-        compose.onAllNodesWithText("Original files kept").assertCountEquals(0)
-        compose.onAllNodesWithText("Imported fonts").assertCountEquals(0)
-        reach("Downloaded works")
-        for (label in listOf("Downloaded works", "Draft recovery", "Caches")) {
+        compose.onAllNodesWithText("Works You're Reading").assertCountEquals(0)
+        compose.onAllNodesWithText("Original Files Kept").assertCountEquals(0)
+        compose.onAllNodesWithText("Imported Fonts").assertCountEquals(0)
+        reach("Downloaded Works")
+        for (label in listOf("Downloaded Works", "Draft Recovery", "Caches")) {
             compose.onNode(hasText("0 bytes") and hasAnyAncestor(hasTestTag("privacy-$label")),
                 useUnmergedTree = true).assertExists()
         }
         assertSectionsAndCopy()
-        reach("Clear reading history")
-        compose.onNodeWithTag("privacy-Clear reading history").assertIsNotEnabled()
-        reach("AO3 account")
+        reach("Clear Reading History")
+        compose.onNodeWithTag("privacy-Clear Reading History").assertIsNotEnabled()
+        reach("AO3 Account")
         compose.onNodeWithText("Not signed in").assertExists()
-        compose.onAllNodesWithText("Remove AO3 session").assertCountEquals(0)
+        compose.onAllNodesWithText("Remove AO3 Session").assertCountEquals(0)
         assertTrue(chrome.mounted)
     }
 
@@ -163,29 +163,29 @@ class PrivacyDataScreenTest {
         signedIn()
         show()
         assertSectionsAndCopy()
-        reach("Signed in")
+        reach("Signed In")
         compose.onNodeWithText("Reader").assertExists()
-        click("Remove AO3 session")
+        click("Remove AO3 Session")
         compose.onNodeWithText("Log out of AO3?").assertExists()
         compose.onNodeWithText("You will be signed out of AO3 on this device. Your Library, downloads, and queues stay.").assertExists()
         assertNotNull(store.session)
         assertFalse(cookies.cleared)
         compose.onNodeWithText("Cancel").performClick()
         assertNotNull(store.session)
-        click("Remove AO3 session")
+        click("Remove AO3 Session")
         compose.onNodeWithText("Log Out").performClick()
         compose.waitForIdle()
         compose.waitUntil(15_000) { store.session == null && cookies.cleared }
         await("Not signed in")
         await(PrivacyCopy.session + " Logged out of AO3.")
-        compose.onAllNodesWithText("Remove AO3 session").assertCountEquals(0)
+        compose.onAllNodesWithText("Remove AO3 Session").assertCountEquals(0)
     }
 
     @Test fun expiredNoticeIsAppendedToTheSessionFootnote() = runBlocking<Unit> {
         signedIn()
         auth.sessionDidExpire()
         show()
-        reach("AO3 account")
+        reach("AO3 Account")
         compose.onNodeWithText("Not signed in").assertExists()
         reach(PrivacyCopy.session + " Your AO3 session expired. Please log in again.")
         compose.onNodeWithText(PrivacyCopy.session + " Your AO3 session expired. Please log in again.").assertExists()
@@ -195,14 +195,14 @@ class PrivacyDataScreenTest {
         signedIn()
         store.failDelete = true
         show()
-        click("Remove AO3 session")
+        click("Remove AO3 Session")
         compose.onNodeWithText("Log Out").performClick()
         await("Not signed in")
         val expected = PrivacyCopy.session + " Signed out here, but this device couldn't fully remove the saved AO3 session. It won't be restored automatically — we'll keep retrying."
         reach(expected); await(expected)
         assertTrue(store.removalPending)
         assertTrue(cookies.cleared)
-        compose.onAllNodesWithText("Remove AO3 session").assertCountEquals(0)
+        compose.onAllNodesWithText("Remove AO3 Session").assertCountEquals(0)
     }
 
     @Test fun clearRowsRetainTheirEffectsAndRescanDiskAndCounts() = runBlocking<Unit> {
@@ -218,8 +218,8 @@ class PrivacyDataScreenTest {
         works.createCollection("Measured collection")
         SavedSearchRepository(database.savedSearchDao()).save("Measured search", AO3SearchFilters(query = "city"))
         cache.save(mapOf("TV" to FandomCatalogCache.Entry(listOf(AO3Fandom("Doctor Who", 42)), 1)))
-        reach("Clear reading positions"); await("3 works")
-        click("Clear reading positions")
+        reach("Clear Reading Positions"); await("3 works")
+        click("Clear Reading Positions")
         compose.onNodeWithText("Clear Reading Positions?").assertExists()
         compose.onNodeWithText("Clears your place in every work. Your works and their order in Continue Reading stay the same.").assertExists()
         compose.onNodeWithText("Clear 3 Positions").performClick()
@@ -227,10 +227,10 @@ class PrivacyDataScreenTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithText("0 works").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(positioned.lastReadDate, works.getWork(positioned.id)!!.lastReadDate)
         assertEquals(0, works.getWork(positioned.id)!!.lastSpineIndex)
-        reach("Saved searches")
+        reach("Saved Searches")
         compose.waitUntil(15_000) { compose.onAllNodesWithText("1").fetchSemanticsNodes().size == 2 }
         compose.onAllNodesWithText("1").assertCountEquals(2)
-        click("Free up space")
+        click("Free Up Space")
         compose.onNodeWithText("Free Up Space?").assertExists()
         compose.onNodeWithText("Removes the copies of works you've finished reading and didn't download, favourite or queue. Kudos gets them again from AO3 if you open them.").assertExists()
         compose.onNodeWithText("Free 1 File").performClick()
@@ -238,13 +238,13 @@ class PrivacyDataScreenTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithText("0 files").fetchSemanticsNodes().isNotEmpty() }
         assertFalse(files.workEpubExists(positioned.id))
         assertTrue(files.workEpubExists(kept.id))
-        reach("Downloaded works")
+        reach("Downloaded Works")
         compose.waitUntil(15_000) {
-            compose.onAllNodes(hasText("0 files") and hasAnyAncestor(hasTestTag("privacy-Free up space")),
+            compose.onAllNodes(hasText("0 files") and hasAnyAncestor(hasTestTag("privacy-Free Up Space")),
                 useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodesWithText("Works you're reading").fetchSemanticsNodes().isEmpty()
+                compose.onAllNodesWithText("Works You're Reading").fetchSemanticsNodes().isEmpty()
         }
-        click("Clear reading history")
+        click("Clear Reading History")
         compose.onNodeWithText("Clear Reading History?").assertExists()
         compose.onNodeWithText("Moves works that only remain in your reading history to Recently Deleted for 90 days. Your saved and downloaded works stay where they are, and you can download these works from AO3 again.").assertExists()
         compose.onNodeWithText("Clear 2 Works").performClick()
@@ -256,11 +256,11 @@ class PrivacyDataScreenTest {
         assertTrue(works.getWork(history.id)!!.isDeleted)
         assertTrue(works.getWork(positioned.id)!!.isDeleted)
         assertFalse(works.getWork(kept.id)!!.isDeleted)
-        click("Clear browse cache")
+        click("Clear Browse Cache")
         compose.onNodeWithText("Clear Browse Cache?").assertExists()
         compose.onNodeWithText("Removes saved fandom and category lists. Your reading, saved works, and downloads stay untouched; Browse rebuilds the lists next time you open it.").assertExists()
         compose.onNodeWithText("Clear " + LocalStorageFootprint.formatted(scanner.measure().cacheBytes)).performClick()
-        await("Browse cache cleared")
+        await("Browse Cache Cleared")
         assertTrue(cache.load().isEmpty())
         reach("Caches"); await("0 bytes")
     }
@@ -279,9 +279,9 @@ class PrivacyDataScreenTest {
         cache.save(mapOf("TV" to FandomCatalogCache.Entry(listOf(AO3Fandom("Doctor Who", 42)), 1)))
         val defaults = KudosSettings.Defaults
         show(defaults.copy(app = defaults.app.copy(confirmBeforeDelete = false)))
-        for ((label, title) in listOf("Free up space" to "Free Up Space?",
-            "Clear reading positions" to "Clear Reading Positions?",
-            "Clear reading history" to "Clear Reading History?", "Clear browse cache" to "Clear Browse Cache?")) {
+        for ((label, title) in listOf("Free Up Space" to "Free Up Space?",
+            "Clear Reading Positions" to "Clear Reading Positions?",
+            "Clear Reading History" to "Clear Reading History?", "Clear Browse Cache" to "Clear Browse Cache?")) {
             click(label)
             compose.onNodeWithText(title).assertExists()
             compose.onNodeWithText("Cancel").performClick()
@@ -299,13 +299,13 @@ class PrivacyDataScreenTest {
         Files.createDirectories(root.resolve("fonts"))
         Files.write(root.resolve("fonts/added.ttf"), ByteArray(8192))
         // Storage is a snapshot until the explicit pull, not a filesystem observer.
-        reach("Downloaded works")
-        compose.onAllNodesWithText("Imported fonts").assertCountEquals(0)
+        reach("Downloaded Works")
+        compose.onAllNodesWithText("Imported Fonts").assertCountEquals(0)
         compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(0)
         compose.onNodeWithTag("privacy-refresh").performTouchInput { swipeDown() }
-        await("Imported fonts")
+        await("Imported Fonts")
         val expected = LocalStorageFootprint.formatted(scanner.measure().importedFontBytes)
-        compose.onNode(hasText(expected) and hasAnyAncestor(hasTestTag("privacy-Imported fonts")),
+        compose.onNode(hasText(expected) and hasAnyAncestor(hasTestTag("privacy-Imported Fonts")),
             useUnmergedTree = true).assertExists()
     }
 
@@ -313,7 +313,7 @@ class PrivacyDataScreenTest {
         show()
         for (mode in listOf(KudosThemeMode.Light, KudosThemeMode.Dark, KudosThemeMode.Sepia, KudosThemeMode.Oled)) {
             compose.runOnIdle { theme.value = mode; scale.value = 2f }
-            for (text in listOf(PrivacyCopy.promiseTitle, "Downloaded works", "Clear reading positions", "AO3 account", PrivacyCopy.voice)) {
+            for (text in listOf(PrivacyCopy.promiseTitle, "Downloaded Works", "Clear Reading Positions", "AO3 Account", PrivacyCopy.voice)) {
                 reach(text)
                 compose.waitForIdle()
                 val layouts = mutableListOf<TextLayoutResult>()

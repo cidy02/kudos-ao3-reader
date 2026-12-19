@@ -235,6 +235,8 @@ internal fun SettingsValueRow(
     icon: ImageVector? = null,
     tile: Color? = null,
     actionInk: Boolean = false,
+    /** False for a row that acts rather than opens a page (iOS's form `Button`): no chevron. */
+    showsDisclosure: Boolean = true,
     onClick: (() -> Unit)? = null
 ) {
     val tokens = LocalKudosTokens.current
@@ -267,7 +269,7 @@ internal fun SettingsValueRow(
                         fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.End)
                 }
             }
-            if (onClick != null) {
+            if (onClick != null && showsDisclosure) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
                     tint = tokens.tertiaryInk, modifier = Modifier.size(16.dp)

@@ -30,11 +30,11 @@ data class LocalStorageFootprint(
             draftRecoveryBytes + cacheBytes
 
     fun sizeRows(): List<Pair<String, Long>> = buildList {
-        add("Downloaded works" to downloadedWorkBytes)
-        if (readingCopyBytes > 0) add("Works you're reading" to readingCopyBytes)
-        if (preservedOriginalBytes > 0) add("Original files kept" to preservedOriginalBytes)
-        if (importedFontBytes > 0) add("Imported fonts" to importedFontBytes)
-        add("Draft recovery" to draftRecoveryBytes)
+        add("Downloaded Works" to downloadedWorkBytes)
+        if (readingCopyBytes > 0) add("Works You're Reading" to readingCopyBytes)
+        if (preservedOriginalBytes > 0) add("Original Files Kept" to preservedOriginalBytes)
+        if (importedFontBytes > 0) add("Imported Fonts" to importedFontBytes)
+        add("Draft Recovery" to draftRecoveryBytes)
         add("Caches" to cacheBytes)
     }
 
@@ -84,6 +84,29 @@ class LocalDataFootprintScanner(
             localCollections = database.collectionDao().getAll().size,
             savedSearches = database.savedSearchDao().getAll().size
         )
+    }
+
+    /**
+     * The Browse cache alone, for Settings › Privacy's Browse cache row (iOS
+     * `SettingsPrivacyPage.measureCache`): the same file [measure] counts as `cacheBytes`.
+     */
+    suspend fun cacheBytes(): Long = withContext(Dispatchers.IO) {
+        fileSize(cacheRoot.resolve("fandom-catalog.json"))
+    }
+
+    /**
+     * The disk space of these works' local copies, or null when any of them cannot be measured
+     * (iOS `SettingsPrivacyPage.allocatedBytes(for:)`, which gives up rather than undercount).
+     */
+    suspend fun copyBytes(workIds: List<String>): Long? = withContext(Dispatchers.IO) {
+        val fileStore = WorkFileStore(filesRoot)
+        var total = 0L
+        for (id in workIds) {
+            val path = fileStore.workEpubPath(id)
+            if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) return@withContext null
+            total += fileSize(path)
+        }
+        total
     }
 
     private fun directorySize(directory: Path): Long {

@@ -162,10 +162,30 @@ class WorkRepository(
         observeLibraryWorks().map { works -> works.filter(::isHistoryOnly) }
 
     /** Moves those works to Recently Deleted for [RECOVERY_WINDOW]. Returns how many. */
-    suspend fun softDeleteHistoryOnly(): Int {
+    suspend fun softDeleteHistoryOnly(): Int = softDeleteHistoryOnlyWorks().size
+
+    /**
+     * [softDeleteHistoryOnly], returning the ids it moved so the clear can be undone
+     * (iOS `WorkActionUndo.softDelete`'s `.softDelete(workIDs:)` record).
+     */
+    suspend fun softDeleteHistoryOnlyWorks(): List<String> {
         val history = decorate(workDao.getAll().map { it.toDomain() }).filter(::isHistoryOnly)
-        for (work in history) softDelete(work.id)
-        return history.size
+        return history.mapNotNull { work -> softDelete(work.id)?.id }
+    }
+
+    /**
+     * iOS `WorkActionUndo.undoSoftDelete`: restores those of [workIds] that are still in Recently
+     * Deleted, and nothing else, so an Undo never revives a work that was restored, or purged, in
+     * the meantime. Returns true when at least one work came back.
+     */
+    suspend fun undoSoftDelete(workIds: List<String>): Boolean {
+        var restoredAny = false
+        for (id in workIds.distinct()) {
+            val work = getWork(id) ?: continue
+            if (!work.isDeleted) continue
+            if (restoreFromRecentlyDeleted(id) != null) restoredAny = true
+        }
+        return restoredAny
     }
 
     /** iOS `LocalDataClearing.hasReadingPosition`: either reader's resume point, or the Mac's percent. */

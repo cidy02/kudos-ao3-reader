@@ -26,7 +26,9 @@ class SettingsStringsTest {
     @Test
     fun everyOldSettingsControlIsStillDrawn() {
         val files = File("src/main/java/io/github/cidy02/kudos/settings").listFiles { f -> f.extension == "kt" }!!.toList() +
-            File("src/main/java/io/github/cidy02/kudos/backup/BackupScreen.kt")
+            File("src/main/java/io/github/cidy02/kudos/backup/BackupScreen.kt") +
+            // Settings › About is the About screen itself (DATA-11), which draws "Source on GitHub".
+            File("src/main/java/io/github/cidy02/kudos/account/AboutScreen.kt")
         val source = files.joinToString("\n") { it.readText() }
         val missing = restored.filterNot { source.contains(it, ignoreCase = true) }
         assertTrue("Settings lost: $missing", missing.isEmpty())
