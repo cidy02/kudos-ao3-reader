@@ -162,4 +162,18 @@ apply in every mode at 5199, `clampedArchiveDate`), `Services/FolderSyncService.
 
 ## CI
 
-Recorded below after the final run.
+Run 50530402983 on `a7c79348`, the last commit that touches `android/`; the later commits change
+only this note.
+
+- Attempt 1: "Build and unit tests" (`./gradlew build`: compile, unit tests, lint) passed. The
+  Kokoro v1.0 job ran 5105 tests, 10 skipped, with 1 failure, `OwnWorksScreenTest`.
+- Attempt 2: the Kokoro job failed on `CoverArtBackupTest`, `ActionParityFormsTest` and
+  `RemoteWorkActionsTest`.
+- Attempt 3: both jobs passed.
+
+Every failed test is on the known flaky list and outside this package.
+
+An earlier run on `94ef1eb8` (50527763507) failed three `SyncManifestPassthroughTest` cases. Two
+came from carrying data files across a Replace, now reverted (decision 3). The third came from
+taking an undated fallback file, which is now never taken. `CoverArtBackupTest` also failed there,
+and it is on the flaky list.
