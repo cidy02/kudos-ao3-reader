@@ -448,6 +448,14 @@ def check_kashida_strokes(doc):
     check(got == want, f"kashida strokes: {got}")
 
 
+def check_astral_beside_dropped_glyphs(doc):
+    # Lines only, as for the kashida strokes.
+    got = [line for text in texts(doc["pages"][0]) for line in text.split("\n")]
+    want = [logical for _, logical in m.ASTRAL_BESIDE_DROPPED] + [m.ASTRAL_AFTER_MADE_UP_SPACE]
+    check(got == want, f"astral beside dropped glyphs: {[ascii(line) for line in got]}")
+    check(not any("\ufffd" in line for line in got), "astral beside dropped glyphs: replacement characters")
+
+
 def check_c1_controls(doc):
     got = texts(doc["pages"][0])
     check(got == ["\u201cabc\u2014def\u2026\u201d \u2018ghi\u2019 jk\u2013lm"], f"C1 controls: {got}")
@@ -658,6 +666,7 @@ CHECKS = {
     "large_glyphs_inline": check_large_glyphs_inline,
     "kashida_strokes": check_kashida_strokes,
     "c1_controls": check_c1_controls,
+    "astral_beside_dropped_glyphs": check_astral_beside_dropped_glyphs,
     "lam_alef": check_lam_alef,
     "centered_stanza": check_centered_stanza,
     "edge_blank_scene_break": check_edge_blank,

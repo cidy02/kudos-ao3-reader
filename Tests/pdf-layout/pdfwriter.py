@@ -124,10 +124,13 @@ UNI_GROUPS = [
     ("\x81\x85\x91\x92\x93\x94\x96\x97", 500, "40 0 460 700"),
     # An ellipsis glyph inked as thinly as a stroke and mapped to the C1 code U+0085 (see LIGATURES).
     ("\ue004", 1000, "60 0 940 60"),
+    # A stroke on the baseline, as a kashida's, mapped to a character above U+FFFF (see LIGATURES).
+    ("\ue005", 500, "0 0 500 60"),
 ]
-# Stand-ins for ligature glyphs (lam-alef, a Latin "fi", a stroke and an ellipsis), and the text their one code maps
-# to, in reading order.
-LIGATURES = {"\ue000": "\u0644\u0627", "\ue001": "fi", "\ue002": "~~", "\ue003": "...", "\ue004": "\x85"}
+# Stand-ins for ligature glyphs (lam-alef, a Latin "fi", a stroke and an ellipsis, an ellipsis mapped to a C1 code,
+# a stroke mapped to an emoji), and the text their one code maps to, in reading order.
+LIGATURES = {"\ue000": "\u0644\u0627", "\ue001": "fi", "\ue002": "~~", "\ue003": "...", "\ue004": "\x85",
+             "\ue005": "\U0001f30a"}
 UNI_CHARS = "".join(group[0] for group in UNI_GROUPS)
 
 # A second such font, "V", for Polish, Greek and Cyrillic text (letters and the punctuation that text uses): the "U"

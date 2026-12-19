@@ -891,6 +891,35 @@ def case_kashida_strokes():
     return [Page(content)]
 
 
+# Characters above U+FFFF (two UTF-16 halves in PDFium's text) beside the glyphs the layout drops or makes up as it
+# reads: a kashida stroke and a control character inside Arabic words, an unused C1 code, a space PDFium makes up
+# between two words, and a stroke glyph that maps to an emoji between two Arabic letters (a character above U+FFFF
+# is never taken for a kashida). Each pair: the line as drawn (logical order; visual_rtl mirrors Arabic lines) and
+# the text expected back. No half of a pair may come back alone as U+FFFD.
+ASTRAL_BESIDE_DROPPED = [("\u0633\u0644\u0627~\u0645 \U0001f600 \u0645\u0646",
+                          "\u0633\u0644\u0627\u0645 \U0001f600 \u0645\u0646"),
+                         ("\u0633\u0644\u0627~\U0001f600\u0645 \u0645\u0646",
+                          "\u0633\u0644\u0627~\U0001f600\u0645 \u0645\u0646"),
+                         ("\u0633\u0644\u0627\u0003\U0001f600\u0645 \u0645\u0646",
+                          "\u0633\u0644\u0627\U0001f600\u0645 \u0645\u0646"),
+                         ("\u0633\u0644\u0627\ue005\u0645 \u0645\u0646",
+                          "\u0633\u0644\u0627\U0001f30a\u0645 \u0645\u0646"),
+                         # (U+0081's blank advance still makes a gap, so a space.)
+                         ("abc\x81\U0001f600 def", "abc \U0001f600 def")]
+ASTRAL_AFTER_MADE_UP_SPACE = "abc \U0001f600def"
+
+
+def case_astral_beside_dropped_glyphs():
+    content = ""
+    y = TOP
+    for drawn, _ in ASTRAL_BESIDE_DROPPED:
+        content += u_text(visual_rtl(drawn) if drawn[0] != "a" else drawn, 300, y)
+        y -= 40
+    # Two words with a gap and no space between them, the second opening with an emoji: PDFium makes up the space.
+    content += u_text("abc", 300, y) + u_text("\U0001f600def", 300 + uni_width("abc", 12) + 5, y)
+    return [Page(content)]
+
+
 def case_c1_controls():
     # A font whose map gives C1 control codes for quotes, dashes and an ellipsis (U+0093 for a left double quote, as a
     # Windows code page reads): they read as those marks; U+0081, which Windows leaves unused, is dropped (it ends the
@@ -1590,6 +1619,7 @@ CASES = {
     "kashida_strokes": case_kashida_strokes,
     "lam_alef": case_lam_alef,
     "c1_controls": case_c1_controls,
+    "astral_beside_dropped_glyphs": case_astral_beside_dropped_glyphs,
     "centered_stanza": case_centered_stanza,
     "indent_only_dialogue": case_indent_only_dialogue,
     "turned_page_order": case_turned_page_order,

@@ -31,6 +31,40 @@
 #pragma clang diagnostic pop
 #endif
 
+// MARK: - Allocation
+
+#ifdef KPP_TESTING
+// Tests only: Tests/pdf-layout builds its unit tests with KPP_TESTING defined, so they can make any one allocation
+// fail, in this file or in KudosPDFParagraphs.c, which counts through kpl_test_allocation_fails too. Every
+// allocation adds one to kpp_test_allocations; the one that brings it to kpp_test_fail_at (when that is not 0) fails.
+extern size_t kpp_test_allocations;
+extern size_t kpp_test_fail_at;
+int kpl_test_allocation_fails(void);
+size_t kpp_test_allocations = 0;
+size_t kpp_test_fail_at = 0;
+
+int kpl_test_allocation_fails(void) {
+    kpp_test_allocations++;
+    return kpp_test_fail_at != 0 && kpp_test_allocations == kpp_test_fail_at;
+}
+
+static void *kpl_malloc(size_t size) {
+    return kpl_test_allocation_fails() ? NULL : malloc(size);
+}
+
+static void *kpl_calloc(size_t count, size_t size) {
+    return kpl_test_allocation_fails() ? NULL : calloc(count, size);
+}
+
+static void *kpl_realloc(void *buffer, size_t size) {
+    return kpl_test_allocation_fails() ? NULL : realloc(buffer, size);
+}
+#else
+#define kpl_malloc malloc
+#define kpl_calloc calloc
+#define kpl_realloc realloc
+#endif
+
 // MARK: - Small helpers
 
 int kpl_is_whitespace(uint32_t code) {
@@ -110,7 +144,7 @@ static int kpl_reserve(void **buffer, size_t *capacity, size_t needed, size_t el
     while (newCapacity < needed) {
         newCapacity *= 2;
     }
-    void *grown = realloc(*buffer, newCapacity * elementSize);
+    void *grown = kpl_realloc(*buffer, newCapacity * elementSize);
     if (grown == NULL) {
         return 0;
     }
@@ -239,7 +273,7 @@ KPLDocument *kpl_document_open(const char *path, KPLError *error) {
         }
         return NULL;
     }
-    KPLDocument *document = calloc(1, sizeof(KPLDocument));
+    KPLDocument *document = kpl_calloc(1, sizeof(KPLDocument));
     if (document == NULL) {
         if (error != NULL) {
             *error = KPL_ERR_MEMORY;
@@ -407,7 +441,7 @@ KPLError kpl_page_append_char(KPLPage *page, const KPLChar *ch) {
     size_t count = page->charCount;
     if (count == 0 || (count >= 64 && (count & (count - 1)) == 0)) {
         size_t newCapacity = count < 64 ? 64 : count * 2;
-        KPLChar *grown = realloc(page->chars, newCapacity * sizeof(KPLChar));
+        KPLChar *grown = kpl_realloc(page->chars, newCapacity * sizeof(KPLChar));
         if (grown == NULL) {
             return KPL_ERR_MEMORY;
         }
@@ -417,6 +451,8 @@ KPLError kpl_page_append_char(KPLPage *page, const KPLChar *ch) {
     return KPL_OK;
 }
 
+/// The index of the page's font with this name, flags and weight, added when it is new. Returns -1 when memory runs
+/// out (and only then).
 static int kpl_find_or_add_font(KPLPage *page, size_t *fontCapacity, const char *name, int pdfFlags, int weight) {
     for (size_t index = 0; index < page->fontCount; index++) {
         KPLFont *font = &page->fonts[index];
@@ -428,7 +464,7 @@ static int kpl_find_or_add_font(KPLPage *page, size_t *fontCapacity, const char 
         return -1;
     }
     size_t length = strlen(name);
-    char *copy = malloc(length + 1);
+    char *copy = kpl_malloc(length + 1);
     if (copy == NULL) {
         return -1;
     }
@@ -643,7 +679,11 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
     float lastRight = 0.0f;
     char nameBuffer[256];
 
-    for (int index = 0; index < count; index++) {
+    // `step` is how many of PDFium's indices the character read at `index` takes: 2 for a joined surrogate pair (see
+    // below), else 1. Every path through the loop, `continue` included, moves on by it.
+    int step = 1;
+    for (int index = 0; index < count; index += step) {
+        step = 1;
         KPLChar ch;
         memset(&ch, 0, sizeof(ch));
         ch.font = -1;
@@ -651,14 +691,13 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
         // A character above U+FFFF (an emoji, a mathematical letter) comes from PDFium as two indices holding its
         // UTF-16 surrogate halves at the same origin: high then low, or low then high inside a right-to-left run
         // (PDFium reverses such runs unit by unit). Join them into one character with the first index's geometry,
-        // and skip the second index below. A lone half stays U+FFFD.
-        int joinedLowSurrogate = 0;
+        // and step over the second index. A lone half stays U+FFFD.
         if (unicode >= 0xD800 && unicode <= 0xDBFF && index + 1 < count
             && FPDFText_IsGenerated(text, index + 1) != 1) {
             unsigned int low = FPDFText_GetUnicode(text, index + 1);
             if (low >= 0xDC00 && low <= 0xDFFF) {
                 unicode = 0x10000u + ((unicode - 0xD800u) << 10) + (low - 0xDC00u);
-                joinedLowSurrogate = 1;
+                step = 2;
             }
         } else if (unicode >= 0xDC00 && unicode <= 0xDFFF && index + 1 < count
                    && FPDFText_IsGenerated(text, index + 1) != 1) {
@@ -668,7 +707,7 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
                 && FPDFText_GetCharOrigin(text, index + 1, &highX, &highY)
                 && fabs(lowX - highX) <= 0.01 && fabs(lowY - highY) <= 0.01) {
                 unicode = 0x10000u + ((high - 0xD800u) << 10) + (unicode - 0xDC00u);
-                joinedLowSurrogate = 1;
+                step = 2;
             }
         }
         if (unicode < 0x20 && FPDFText_IsHyphen(text, index) == 1) {
@@ -726,18 +765,22 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
                 nameBuffer[0] = '\0';
                 if (length > sizeof(nameBuffer)) {
                     // Name too long for the buffer: flags were not filled in; read them with a bigger buffer.
-                    char *big = malloc(length);
-                    if (big != NULL) {
-                        FPDFText_GetFontInfo(text, index, big, length, &pdfFlags);
-                        size_t copyLength = sizeof(nameBuffer) - 1;
-                        memcpy(nameBuffer, big, copyLength);
-                        nameBuffer[copyLength] = '\0';
-                        free(big);
+                    char *big = kpl_malloc(length);
+                    if (big == NULL) {
+                        return KPL_ERR_MEMORY;  // the page fails rather than lose its font's style
                     }
+                    FPDFText_GetFontInfo(text, index, big, length, &pdfFlags);
+                    size_t copyLength = sizeof(nameBuffer) - 1;
+                    memcpy(nameBuffer, big, copyLength);
+                    nameBuffer[copyLength] = '\0';
+                    free(big);
                 }
             }
             int weight = FPDFText_GetFontWeight(text, index);
             objectFont = kpl_find_or_add_font(page, &fontCapacity, nameBuffer, pdfFlags, weight);
+            if (objectFont < 0) {
+                return KPL_ERR_MEMORY;
+            }
             if (object != NULL) {
                 int mode = FPDFTextObj_GetTextRenderMode(object);
                 objectDrawnBold = (mode == FPDF_TEXTRENDERMODE_FILL_STROKE
@@ -855,9 +898,6 @@ static KPLError kpl_read_chars(KPLPage *page, FPDF_TEXTPAGE text, const KPLAffin
         lastBaseline = ch.baseline;
         lastRight = ch.box.x1;
         page->chars[page->charCount++] = ch;
-        if (joinedLowSurrogate) {
-            index++;  // the low surrogate half was joined into this character
-        }
     }
     kpl_unreverse_ligatures(page);
     kpl_drop_stray_spaces(page);
@@ -1147,10 +1187,10 @@ static KPLError kpl_page_merge_side(KPLPage *page, KPLPage *side, int sideFirst)
     size_t lineCount = page->lineCount + side->lineCount;
     size_t blockCount = page->blockCount + side->blockCount;
     size_t fontCount = page->fontCount + side->fontCount;
-    KPLChar *chars = malloc(charCount * sizeof(KPLChar));
-    KPLLine *lines = malloc((lineCount + 1) * sizeof(KPLLine));
-    KPLBlock *blocks = malloc((blockCount + 1) * sizeof(KPLBlock));
-    KPLFont *fonts = malloc((fontCount + 1) * sizeof(KPLFont));
+    KPLChar *chars = kpl_malloc(charCount * sizeof(KPLChar));
+    KPLLine *lines = kpl_malloc((lineCount + 1) * sizeof(KPLLine));
+    KPLBlock *blocks = kpl_malloc((blockCount + 1) * sizeof(KPLBlock));
+    KPLFont *fonts = kpl_malloc((fontCount + 1) * sizeof(KPLFont));
     if (chars == NULL || lines == NULL || blocks == NULL || fonts == NULL) {
         free(chars);
         free(lines);
@@ -1266,7 +1306,7 @@ static void kpl_load_page_into(KPLDocument *document, size_t pageIndex, KPLPage 
         }
         error = kpl_read_chars(page, text, &toPage);
         if (error == KPL_OK && sideTurns >= 0) {
-            side = calloc(1, sizeof(KPLPage));
+            side = kpl_calloc(1, sizeof(KPLPage));
             if (side == NULL) {
                 error = KPL_ERR_MEMORY;
             } else {
@@ -1308,7 +1348,8 @@ static void kpl_load_page_into(KPLDocument *document, size_t pageIndex, KPLPage 
     }
     kpl_page_free(side);
     if (error != KPL_OK) {
-        // An unreadable page is an empty page that says why.
+        // An unreadable page is an empty page that says why. For KPL_ERR_MEMORY that is only for this file's callers
+        // (kpl_document_load_page, the pitch estimate), which fail instead of handing such a page on.
         kpl_page_clear(page, error);
     }
 }
@@ -1730,23 +1771,23 @@ static int kpl_compare_size_weights(const void *a, const void *b) {
 
 /// Fills in the body type size (the size that covers the middle of the page's text, by width) and the text measure
 /// (the 10th percentile of where the page's runs start and the 90th of where they end, from at least six runs). Each
-/// stays 0 when the page has too little text, or memory is short, to tell.
-static void kpl_body_metrics(KPLGutterContext *context) {
+/// stays 0 when the page has too little text to tell. Returns 0 when memory runs out.
+static int kpl_body_metrics(KPLGutterContext *context) {
     const KPLRunIndex *index = &context->runs;
     context->bodySize = 0.0f;
     context->bodyLeft = 0.0f;
     context->bodyRight = 0.0f;
     if (index->count == 0) {
-        return;
+        return 1;
     }
-    KPLSizeWeight *weights = malloc(index->count * sizeof(KPLSizeWeight));
-    float *starts = malloc(index->count * sizeof(float));
-    float *ends = malloc(index->count * sizeof(float));
+    KPLSizeWeight *weights = kpl_malloc(index->count * sizeof(KPLSizeWeight));
+    float *starts = kpl_malloc(index->count * sizeof(float));
+    float *ends = kpl_malloc(index->count * sizeof(float));
     if (weights == NULL || starts == NULL || ends == NULL) {
         free(weights);
         free(starts);
         free(ends);
-        return;
+        return 0;
     }
     double total = 0.0;
     size_t n = 0;
@@ -1784,6 +1825,7 @@ static void kpl_body_metrics(KPLGutterContext *context) {
     free(weights);
     free(starts);
     free(ends);
+    return 1;
 }
 
 /// The horizontal extent of the text that starts at stream index `at` (the character after a wide gap) and goes on
@@ -2983,21 +3025,19 @@ static KPLError kpl_build_lines(KPLPage *page) {
     KPLLineList lines = { NULL, 0, 0 };
     size_t room = page->charCount + 1;
     KPLLineWork work;
-    work.scratch = malloc(room * sizeof(float));
-    work.gaps = malloc(room * sizeof(float));
-    work.classes = malloc(room);
-    work.spare = malloc(room * sizeof(KPLChar));
+    work.scratch = kpl_malloc(room * sizeof(float));
+    work.gaps = kpl_malloc(room * sizeof(float));
+    work.classes = kpl_malloc(room);
+    work.spare = kpl_malloc(room * sizeof(KPLChar));
     // aheadRtl[i]: the first letter of a strong direction at or after character i, before the next line break,
     // is right-to-left. A right-to-left line may open with a dash, digits or a Latin word ("- " before a line of
     // dialogue, "12" before an Arabic sentence); its direction is that of the letters that follow.
-    unsigned char *aheadRtl = malloc(room);
+    unsigned char *aheadRtl = kpl_malloc(room);
     KPLGutterContext gutters = { { NULL, 0 }, page->chars, page->charCount, page->pageBox, 0.0f, 0.0f, 0.0f };
     int ok = work.scratch != NULL && work.gaps != NULL && work.classes != NULL && work.spare != NULL
         && aheadRtl != NULL;
     ok = ok && kpl_build_run_index(page, &gutters.runs);
-    if (ok) {
-        kpl_body_metrics(&gutters);
-    }
+    ok = ok && kpl_body_metrics(&gutters);
     // Room for every input char plus one inserted space per input char.
     ok = ok && kpl_reserve((void **)&out.chars, &out.capacity, page->charCount * 2 + 1, sizeof(KPLChar));
     if (!ok) {
@@ -3577,8 +3617,8 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
     if (page->lineCount == 0) {
         return KPL_OK;
     }
-    float *scratch = malloc(page->lineCount * sizeof(float));
-    KPLBlock *blocks = malloc(page->lineCount * sizeof(KPLBlock));
+    float *scratch = kpl_malloc(page->lineCount * sizeof(float));
+    KPLBlock *blocks = kpl_malloc(page->lineCount * sizeof(KPLBlock));
     if (scratch == NULL || blocks == NULL) {
         free(scratch);
         free(blocks);
@@ -3781,8 +3821,8 @@ static KPLError kpl_build_blocks(KPLPage *page, float documentPitch) {
 
 /// Rebuilds the page's characters so that line `order[i]` comes i-th, each line's characters still together.
 static KPLError kpl_reorder_lines(KPLPage *page, const size_t *order) {
-    KPLChar *chars = malloc((page->charCount + 1) * sizeof(KPLChar));
-    KPLLine *lines = malloc((page->lineCount + 1) * sizeof(KPLLine));
+    KPLChar *chars = kpl_malloc((page->charCount + 1) * sizeof(KPLChar));
+    KPLLine *lines = kpl_malloc((page->lineCount + 1) * sizeof(KPLLine));
     if (chars == NULL || lines == NULL) {
         free(chars);
         free(lines);
@@ -3815,7 +3855,7 @@ static KPLError kpl_restore_turned_order(KPLPage *page) {
     if (page->lineCount < 2) {
         return KPL_OK;
     }
-    size_t *order = malloc(page->lineCount * sizeof(size_t));
+    size_t *order = kpl_malloc(page->lineCount * sizeof(size_t));
     if (order == NULL) {
         return KPL_ERR_MEMORY;
     }
@@ -3874,8 +3914,8 @@ static KPLError kpl_join_drop_caps(KPLPage *page) {
     if (lineCount < 2) {
         return KPL_OK;
     }
-    size_t *capOf = malloc(lineCount * sizeof(size_t));      // line -> the drop cap line joined to it, or SIZE_MAX
-    unsigned char *joined = calloc(lineCount, 1);              // line is a drop cap joined elsewhere
+    size_t *capOf = kpl_malloc(lineCount * sizeof(size_t));      // line -> the drop cap line joined to it, or SIZE_MAX
+    unsigned char *joined = kpl_calloc(lineCount, 1);              // line is a drop cap joined elsewhere
     if (capOf == NULL || joined == NULL) {
         free(capOf);
         free(joined);
@@ -3931,8 +3971,8 @@ static KPLError kpl_join_drop_caps(KPLPage *page) {
     KPLError error = KPL_OK;
     if (joinCount > 0) {
         // Each joined cap may bring one space with it.
-        KPLChar *chars = malloc((page->charCount + joinCount + 1) * sizeof(KPLChar));
-        KPLLine *lines = malloc(lineCount * sizeof(KPLLine));
+        KPLChar *chars = kpl_malloc((page->charCount + joinCount + 1) * sizeof(KPLChar));
+        KPLLine *lines = kpl_malloc(lineCount * sizeof(KPLLine));
         if (chars == NULL || lines == NULL) {
             free(chars);
             free(lines);
@@ -4020,17 +4060,23 @@ KPLError kpl_build_layout(KPLPage *page, float documentPitch) {
 
 // MARK: - Document pitch and page loading
 
-float kpl_document_line_pitch(KPLDocument *document) {
+/// Estimates the document's in-paragraph line pitch (see kpl_document_line_pitch) into `*pitch`, once. Returns
+/// KPL_ERR_MEMORY, with `*pitch` 0 and nothing cached (the next call estimates again), when memory runs out: an
+/// estimate from fewer pages than were sampled would lay every page out differently. A sample page that cannot be
+/// read for any other reason is passed over.
+static KPLError kpl_estimate_line_pitch(KPLDocument *document, float *pitch) {
+    *pitch = 0.0f;
     if (document == NULL) {
-        return 0.0f;
+        return KPL_OK;
     }
     if (document->linePitch >= 0.0f) {
-        return document->linePitch;
+        *pitch = document->linePitch;
+        return KPL_OK;
     }
-    document->linePitch = 0.0f;
     size_t pageCount = document->pageCount;
     if (pageCount == 0) {
-        return 0.0f;
+        document->linePitch = 0.0f;
+        return KPL_OK;
     }
     // Up to 12 pages spread over the document, so front matter cannot dominate.
     const size_t maxSamples = 12;
@@ -4038,26 +4084,42 @@ float kpl_document_line_pitch(KPLDocument *document) {
     float *ratios = NULL;
     size_t ratioCount = 0;
     size_t ratioCapacity = 0;
-    for (size_t sample = 0; sample < samples; sample++) {
+    KPLError error = KPL_OK;
+    for (size_t sample = 0; sample < samples && error == KPL_OK; sample++) {
         size_t pageIndex = samples == 1 ? 0 : (sample * (pageCount - 1)) / (samples - 1);
-        KPLPage *page = calloc(1, sizeof(KPLPage));
+        KPLPage *page = kpl_calloc(1, sizeof(KPLPage));
         if (page == NULL) {
+            error = KPL_ERR_MEMORY;
             break;
         }
         kpl_load_page_into(document, pageIndex, page, 0.0f);
-        if (page->lineCount > 1
-            && kpl_reserve((void **)&ratios, &ratioCapacity, ratioCount + page->lineCount, sizeof(float))) {
-            ratioCount += kpl_collect_pitch_ratios(page, ratios + ratioCount, page->lineCount);
+        if (page->error == KPL_ERR_MEMORY) {
+            error = KPL_ERR_MEMORY;
+        } else if (page->lineCount > 1) {
+            if (kpl_reserve((void **)&ratios, &ratioCapacity, ratioCount + page->lineCount, sizeof(float))) {
+                ratioCount += kpl_collect_pitch_ratios(page, ratios + ratioCount, page->lineCount);
+            } else {
+                error = KPL_ERR_MEMORY;
+            }
         }
         kpl_page_free(page);
     }
-    document->linePitch = kpl_cluster_pitch(ratios, ratioCount);
+    if (error == KPL_OK) {
+        document->linePitch = kpl_cluster_pitch(ratios, ratioCount);
+        *pitch = document->linePitch;
+    }
     free(ratios);
-    return document->linePitch;
+    return error;
+}
+
+float kpl_document_line_pitch(KPLDocument *document) {
+    float pitch = 0.0f;
+    kpl_estimate_line_pitch(document, &pitch);
+    return pitch;
 }
 
 KPLPage *kpl_document_load_page(KPLDocument *document, size_t pageIndex) {
-    KPLPage *page = calloc(1, sizeof(KPLPage));
+    KPLPage *page = kpl_calloc(1, sizeof(KPLPage));
     if (page == NULL) {
         return NULL;
     }
@@ -4065,7 +4127,16 @@ KPLPage *kpl_document_load_page(KPLDocument *document, size_t pageIndex) {
         page->error = KPL_ERR_ARGUMENT;
         return page;
     }
-    float pitch = kpl_document_line_pitch(document);
+    float pitch = 0.0f;
+    if (kpl_estimate_line_pitch(document, &pitch) != KPL_OK) {
+        kpl_page_free(page);
+        return NULL;
+    }
     kpl_load_page_into(document, pageIndex, page, pitch);
+    if (page->error == KPL_ERR_MEMORY) {
+        // Memory ran out while the page was read or laid out: no page at all, never one emptied for that reason.
+        kpl_page_free(page);
+        return NULL;
+    }
     return page;
 }

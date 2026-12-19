@@ -54,7 +54,7 @@ typedef enum {
     KPL_ERR_PASSWORD = 3,  // needs a password
     KPL_ERR_SECURITY = 4,  // unsupported encryption
     KPL_ERR_PAGE = 5,      // a page could not be loaded (the page comes back empty)
-    KPL_ERR_MEMORY = 6,
+    KPL_ERR_MEMORY = 6,    // memory ran out: the call fails (a page that ran out is never handed on as empty)
     KPL_ERR_ARGUMENT = 7,
     KPL_ERR_UNKNOWN = 8
 } KPLError;
@@ -142,12 +142,15 @@ KPLDocument *kpl_document_open(const char *path, KPLError *error);
 /// Number of pages.
 size_t kpl_document_page_count(const KPLDocument *document);
 
-/// Reads one page. Always returns a page (never NULL unless out of memory); a page PDFium cannot read comes back
-/// empty with `error` set, so one bad page never fails the document. Free with kpl_page_free.
+/// Reads one page. A page PDFium cannot read comes back empty with `error` set, so one bad page never fails the
+/// document. Returns NULL when memory runs out while the page is read or laid out, or while the document's line
+/// pitch is estimated first (see kpl_document_line_pitch): never a page emptied or cut short for that, so a caller
+/// must fail rather than go on without the page. Free with kpl_page_free.
 KPLPage *kpl_document_load_page(KPLDocument *document, size_t pageIndex);
 
 /// The ratio of line pitch to font size that this document uses inside a paragraph, estimated from a sample of its
-/// pages. Line and block building uses it on pages that have too few lines to measure their own.
+/// pages. Line and block building uses it on pages that have too few lines to measure their own. 0 when it cannot be
+/// told, and when memory runs out (an estimate that ran out is not kept: the next call estimates again).
 float kpl_document_line_pitch(KPLDocument *document);
 
 void kpl_document_close(KPLDocument *document);

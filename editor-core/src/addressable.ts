@@ -54,9 +54,22 @@ const RELATIVE = new RegExp(
     `(?:\\?([^#]*))?(?:#(${FRAGMENT}))?$`,
 );
 
-const DEFAULT_PORTS: Record<string, number> = {
+/**
+ * A frozen copy of `o` without a prototype, so that a lookup by an untrusted name (a URL's scheme) sees only the
+ * table's own entries: `constructor`, `__proto__` or `toString` read as unknown, not as members of Object.prototype.
+ */
+const table = <T>(o: Record<string, T>): Readonly<Record<string, T>> =>
+  Object.freeze(Object.assign(Object.create(null) as Record<string, T>, o));
+
+/** The table's own entry for `key`, or null (never an inherited member). */
+const own = <T>(t: Readonly<Record<string, T>>, key: string): T | null => (Object.hasOwn(t, key) ? t[key]! : null);
+
+const DEFAULT_PORTS = table<number>({
   http: 80, https: 443, ftp: 21, ws: 80, wss: 443, ldap: 389, ldaps: 636,
-};
+});
+
+/** Ruby uri's default port for a (lower-case) scheme, or null for a scheme it has none for. Exported for the tests. */
+export const rubyDefaultPort = (scheme: string): number | null => own(DEFAULT_PORTS, scheme);
 
 type RubyUri = {
   scheme: string | null;
@@ -70,7 +83,7 @@ type RubyUri = {
   fragment: string | null;
 };
 
-const defaultPort = (u: RubyUri): number | null => (u.scheme === null ? null : DEFAULT_PORTS[u.scheme] ?? null);
+const defaultPort = (u: RubyUri): number | null => (u.scheme === null ? null : rubyDefaultPort(u.scheme));
 
 const toPort = (v: string | null | undefined): number | null => (v === undefined || v === null || v === '' ? null : parseInt(v, 10));
 
@@ -272,7 +285,13 @@ const N_RESERVED_AND_UNRESERVED = not(`:/?#[]@${SUB_DELIMS}${UNRESERVED}`);
 const QUERY_OK = /[a-zA-Z0-9\-._~!$'()*+,=:@/?%]/;
 
 const IP_BASED = new Set(['http', 'https', 'ftp', 'tftp', 'telnet', 'ssh', 'svn+ssh', 'git']);
-const PORTS: Record<string, number> = { http: 80, https: 443, ftp: 21, tftp: 69, sftp: 22, ssh: 22, 'svn+ssh': 22, telnet: 23, nntp: 119, gopher: 70, wais: 210, ldap: 389, prospero: 1525 };
+const PORTS = table<number>({
+  http: 80, https: 443, ftp: 21, tftp: 69, sftp: 22, ssh: 22, 'svn+ssh': 22, telnet: 23, nntp: 119, gopher: 70,
+  wais: 210, ldap: 389, prospero: 1525,
+});
+
+/** Addressable's default port for a normalized scheme, or null for a scheme it has none for. Exported for the tests. */
+export const addressableDefaultPort = (scheme: string): number | null => own(PORTS, scheme);
 
 const NORMPATH = /^(?!\/)[^/:]*:/;
 const encoder = new TextEncoder();
@@ -514,7 +533,7 @@ export function normalizeUrl(text: string): string {
     let a = '';
     if (user !== null) a += (password === null ? user : `${user}:${password}`) + '@';
     a += normalizedHost(u);
-    const port = u.port !== null && scheme !== null && PORTS[scheme] === u.port ? null : u.port;
+    const port = u.port !== null && scheme !== null && addressableDefaultPort(scheme) === u.port ? null : u.port;
     if (port !== null) a += `:${port}`;
     authority = a;
   }

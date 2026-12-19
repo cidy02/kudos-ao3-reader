@@ -3303,7 +3303,7 @@ kudos-mail-core/Cargo.lock changes.
    in the app next to it; when editor.js is rebuilt, copy that file here
    again (every line indented by three spaces).
 
-   editor.js 0.1.0+ec91236ae767 bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
+   editor.js 0.1.0+d52e17c09ad5 bundles editor-core (AGPL-3.0-only, part of Kudos) and the packages below.
    editor-core's AO3 cleaning code is Kudos's own clean-room code: see editor-core/NOTICE in the Kudos repository.
 
    ==============================================================================

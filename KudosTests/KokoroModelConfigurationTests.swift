@@ -5,6 +5,25 @@ import Testing
 
 @Suite("Kokoro model configuration")
 struct KokoroModelConfigurationTests {
+    /// The pronunciation editor converts respellings with whichever pack is installed: an iOS 26 reader with only
+    /// the ONNX pack is not told to download the Core ML pack.
+    @Test func respellingsUseTheCoreMLPackOrAnInstalledOnnxPack() {
+        let int8 = URL(fileURLWithPath: "/packs/int8", isDirectory: true)
+        let fp32 = URL(fileURLWithPath: "/packs/fp32", isDirectory: true)
+        #expect(KokoroRespellingSource.current(isCoreMLPackInstalled: true, installedOnnxDirectory: { _ in int8 })
+            == .coreML)
+        #expect(KokoroRespellingSource.current(
+            isCoreMLPackInstalled: false,
+            installedOnnxDirectory: { $0 == .int8V10 ? int8 : fp32 }
+        ) == .onnx(int8))
+        #expect(KokoroRespellingSource.current(
+            isCoreMLPackInstalled: false,
+            installedOnnxDirectory: { $0 == .fp32V10 ? fp32 : nil }
+        ) == .onnx(fp32))
+        #expect(KokoroRespellingSource.current(isCoreMLPackInstalled: false, installedOnnxDirectory: { _ in nil })
+            == nil)
+    }
+
     @Test func unknownPersistedValuesUseSafeDefaults() {
         #expect(KokoroModelPack.resolving(nil) == .int8V10)
         #expect(KokoroModelPack.resolving("removed-pack") == .int8V10)

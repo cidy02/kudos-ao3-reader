@@ -7,6 +7,7 @@
 
 #include "KudosKokoroOnnx.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,24 +96,28 @@ void KudosKokoroOnnxDestroy(KudosKokoroOnnx *handle) {
     free(handle);
 }
 
-/// The element type of input `index`. Fails if the input is not a tensor.
-static int kudos_input_element_type(
+/// The element type of input `index` (or of output `index` when `isOutput`). Fails if it is not a tensor.
+static int kudos_element_type(
     const OrtApi *api,
     const OrtSession *session,
     size_t index,
+    int isOutput,
     ONNXTensorElementDataType *out,
     char *error,
     size_t capacity
 ) {
     OrtTypeInfo *typeInfo = NULL;
-    if (kudos_check(api, api->SessionGetInputTypeInfo(session, index, &typeInfo), error, capacity)) {
+    OrtStatus *status = isOutput ? api->SessionGetOutputTypeInfo(session, index, &typeInfo)
+                                 : api->SessionGetInputTypeInfo(session, index, &typeInfo);
+    if (kudos_check(api, status, error, capacity)) {
         return 1;
     }
     // Borrowed from `typeInfo`: not released separately.
     const OrtTensorTypeAndShapeInfo *tensorInfo = NULL;
     int failed = kudos_check(api, api->CastTypeInfoToTensorInfo(typeInfo, &tensorInfo), error, capacity);
     if (!failed && tensorInfo == NULL) {
-        kudos_set_error(error, capacity, "Kokoro model input is not a tensor");
+        kudos_set_error(error, capacity, isOutput ? "Kokoro model output is not a tensor"
+                                                  : "Kokoro model input is not a tensor");
         failed = 1;
     }
     if (!failed) {
@@ -168,14 +173,14 @@ static int kudos_read_names(KudosKokoroOnnx *handle, char *error, size_t capacit
     }
 
     ONNXTensorElementDataType tokensType = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
-    if (kudos_input_element_type(api, handle->session, tokensIndex, &tokensType, error, capacity)) {
+    if (kudos_element_type(api, handle->session, tokensIndex, 0, &tokensType, error, capacity)) {
         return 1;
     }
     if (tokensType != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64) {
         kudos_set_error(error, capacity, "Kokoro model token input is not int64");
         return 1;
     }
-    if (kudos_input_element_type(api, handle->session, speedIndex, &handle->speedType, error, capacity)) {
+    if (kudos_element_type(api, handle->session, speedIndex, 0, &handle->speedType, error, capacity)) {
         return 1;
     }
     switch (handle->speedType) {
@@ -188,6 +193,17 @@ static int kudos_read_names(KudosKokoroOnnx *handle, char *error, size_t capacit
             kudos_set_error(error, capacity,
                             "Kokoro model speed input is not float, double, int32 or int64");
             return 1;
+    }
+
+    // The run copies output 0 out as float32 samples, so a model whose first output is anything else (a
+    // side-loaded export with float16 or int16 audio) is refused here rather than read past its end.
+    ONNXTensorElementDataType outputType = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+    if (kudos_element_type(api, handle->session, 0, 1, &outputType, error, capacity)) {
+        return 1;
+    }
+    if (outputType != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+        kudos_set_error(error, capacity, "Kokoro model audio output is not float32");
+        return 1;
     }
 
     char *output = NULL;
@@ -355,11 +371,22 @@ int KudosKokoroOnnxRun(
         OrtTensorTypeAndShapeInfo *info = NULL;
         size_t count = 0;
         float *data = NULL;
+        ONNXTensorElementDataType outputType = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
         failed = kudos_check(api, api->GetTensorTypeAndShape(output, &info), error, errorCapacity);
         if (!failed) {
             failed = kudos_check(api, api->GetTensorShapeElementCount(info, &count), error,
-                                 errorCapacity);
+                                 errorCapacity)
+                || kudos_check(api, api->GetTensorElementType(info, &outputType), error, errorCapacity);
             api->ReleaseTensorTypeAndShapeInfo(info);
+        }
+        // Checked again on the value itself: the samples are copied as count float32 values.
+        if (!failed && outputType != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) {
+            kudos_set_error(error, errorCapacity, "Kokoro model audio output is not float32");
+            failed = 1;
+        }
+        if (!failed && count > SIZE_MAX / sizeof(float)) {
+            kudos_set_error(error, errorCapacity, "Kokoro model returned too many audio samples");
+            failed = 1;
         }
         if (!failed) {
             failed = kudos_check(api, api->GetTensorMutableData(output, (void **)&data), error,

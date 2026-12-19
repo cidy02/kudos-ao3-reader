@@ -30,10 +30,12 @@ The code each writer produced (`.agents/skills/ao3-ground-truth/SKILL.md` refers
 
 Only these five editor-core files were rewritten clean-room. The rest of `editor-core/src/` (load, build, serializer,
 editor, paste cleaner, bridge) was not part of the rewrite. Fixes made later to the clean-room files in nineteen rounds
-of adversarial review (2026-12-14 to 2026-12-17) and one outside review (2026-12-18), in the PDF layout files and in
-`clean.ts`, `sanitize.ts`, `paragraph-maker.ts` and `addressable.ts`, were made under the same rules (never open MuPDF,
-the old port or otwarchive); every fixer whose reads are recorded kept to them, and the round 3 and round 20 PDF fixers'
-full reads are not recorded. Who made each change and what they read is in `review-rounds-record.md`.
+of adversarial review (2026-12-14 to 2026-12-17) and two outside reviews (GPT Astra, 2026-12-18; Gemini Carbon,
+2026-12-19), in the PDF layout files, in `clean.ts`, `sanitize.ts`, `paragraph-maker.ts` and `addressable.ts`, and in
+`AO3WordCounter.swift` (round 1: a corrected spec path in its header comment, no code), were made under the same rules
+(never open MuPDF, the old port or otwarchive); every fixer whose reads are recorded kept to them, and the round 3 and
+round 20 PDF fixers' full reads and the round 1 word counter edit's reads are not recorded. Who made each change and
+what they read is in `review-rounds-record.md`.
 
 Two Xcode project changes were written as patches and then applied to `AO3_App_OpenSource.xcodeproj` in commit
 5806d2a75; the patches stay here as the record of what changed:

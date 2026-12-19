@@ -103,7 +103,10 @@ static int dump_layout(const char *path) {
     for (size_t pageIndex = 0; pageIndex < pageCount; pageIndex++) {
         KPLPage *page = kpl_document_load_page(document, pageIndex);
         if (page == NULL) {
-            continue;
+            // Memory ran out: no page to show, and the pages after it would stand in the wrong places.
+            fprintf(stderr, "page %zu: out of memory\n", pageIndex + 1);
+            kpl_document_close(document);
+            return 1;
         }
         printf("  {\"error\": %d, \"pageBox\": ", (int)page->error);
         put_rect(page->pageBox);

@@ -472,11 +472,21 @@ struct ReaderPronunciationEditor: View {
     @State private var preview: String?
     @State private var saveFailed = false
 
-    /// Respelling needs the real G2P, which lives behind the voice pack. Ask
-    /// the availability flag rather than the installer: `readyManager()` seeds
-    /// the cache from GitHub, and a settings text field must never start a
-    /// 180MB download as a side effect of typing.
-    private var canRespell: Bool { KokoroAneAvailability.isPackInstalled }
+    /// Respelling needs the real G2P, which lives behind a voice pack: the Core ML pack, or on a device that reads
+    /// with the ONNX engine, an installed ONNX pack (it carries the same lexicon and G2P model). Ask the
+    /// availability flag rather than the installer: `readyManager()` seeds the cache from GitHub, and a settings text
+    /// field must never start a 180MB download as a side effect of typing.
+    private var respellingSource: KokoroRespellingSource? {
+        KokoroRespellingSource.current(
+            isCoreMLPackInstalled: KokoroAneAvailability.isPackInstalled,
+            installedOnnxDirectory: { pack in
+                let manager = TTSDownloadManager.shared
+                return manager.isModelDownloaded(for: pack) ? manager.modelDirectory(for: pack) : nil
+            }
+        )
+    }
+
+    private var canRespell: Bool { respellingSource != nil }
 
     /// What gets stored: pasted phonemes as-is, otherwise the respelling's
     /// conversion, otherwise the raw text so nothing is silently discarded.
@@ -553,17 +563,42 @@ struct ReaderPronunciationEditor: View {
     /// it is a handful of lexicon lookups, and the model is never invoked.
     private func updatePreview() async {
         let trimmed = ipa.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canRespell, !trimmed.isEmpty, !KokoroRespelling.looksLikeIPA(trimmed) else {
+        guard let source = respellingSource, !trimmed.isEmpty, !KokoroRespelling.looksLikeIPA(trimmed) else {
             preview = nil
             return
         }
-        guard let manager = try? await CoreMLKokoroPackInstaller.shared.readyManager() else {
-            preview = nil
-            return
+        switch source {
+        case .coreML:
+            guard let manager = try? await CoreMLKokoroPackInstaller.shared.readyManager() else {
+                preview = nil
+                return
+            }
+            preview = try? await KokoroRespelling.ipa(forRespelling: trimmed) { syllable in
+                try? await manager.phonemes(for: syllable)
+            }
+        case .onnx(let directory):
+            preview = try? await KokoroRespelling.ipa(forRespelling: trimmed) { syllable in
+                await KokoroOnnxRespeller.shared.phonemes(for: syllable, modelDirectory: directory)
+            }
         }
-        preview = try? await KokoroRespelling.ipa(forRespelling: trimmed) { syllable in
-            try? await manager.phonemes(for: syllable)
+    }
+}
+
+/// Which installed pack turns respellings into phonemes: the Core ML pack when it is installed, otherwise an
+/// installed ONNX pack (Int8 first, then FP32), otherwise none, and the editor asks for phonemes instead.
+nonisolated enum KokoroRespellingSource: Equatable, Sendable {
+    case coreML
+    case onnx(URL)
+
+    static func current(
+        isCoreMLPackInstalled: Bool,
+        installedOnnxDirectory: (KokoroModelPack) -> URL?
+    ) -> Self? {
+        if isCoreMLPackInstalled { return .coreML }
+        for pack in [KokoroModelPack.int8V10, .fp32V10] {
+            if let directory = installedOnnxDirectory(pack) { return .onnx(directory) }
         }
+        return nil
     }
 }
 #endif

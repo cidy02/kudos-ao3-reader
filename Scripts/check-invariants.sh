@@ -188,6 +188,13 @@ if git -C "$ROOT" ls-files --error-unmatch "Config/LocalSigning.xcconfig" >/dev/
     "This file is gitignored on purpose — it holds the local (possibly paid) signing team ID. Untrack it: git rm --cached Config/LocalSigning.xcconfig."
 fi
 
+# The app's notices copy the editor bundle's own notices file (section 17, with the bundle's build id). Rebuilding
+# editor.js changes that file, so a copy left behind would name a bundle the app no longer ships.
+if ! python3 -I "$ROOT/Scripts/generate-mail-notices.py" --check-editor; then
+  fail "ThirdPartyNotices.txt's writing-editor section is stale" \
+    "Run python3 -I Scripts/generate-mail-notices.py --write-editor after rebuilding editor.js (REVIEW-LATER item 28)."
+fi
+
 if [ "$FAIL" -ne 0 ]; then
   echo "check-invariants: FAILED"
   exit 1

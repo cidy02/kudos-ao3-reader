@@ -10,11 +10,14 @@ Usage (from the repository root):
     python3 -I Scripts/generate-mail-notices.py            # print the section
     python3 -I Scripts/generate-mail-notices.py --write    # replace it in place
     python3 -I Scripts/generate-mail-notices.py --check    # exit 1 if stale
+    python3 -I Scripts/generate-mail-notices.py --check-editor   # section 17 only, no cargo
+    python3 -I Scripts/generate-mail-notices.py --write-editor   # section 17 only, no cargo
 
 --write and --check also keep the writing-editor section (17) in step: its
 body is an exact copy of kudos-ao3-reader/Resources/EditorCore/
 THIRD-PARTY-NOTICES.txt, indented by three spaces, which changes whenever
-editor.js is rebuilt.
+editor.js is rebuilt. --check-editor and --write-editor do only that, without cargo or the network, so
+Scripts/check-invariants.sh can run --check-editor on every verify.
 
 How it works:
   * The crate list is `cargo tree -p kudos-mail-ffi -e normal,no-proc-macro
@@ -422,6 +425,20 @@ def sync_editor(text):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("--write-editor", "--check-editor"):
+        with open(NOTICES, encoding="utf-8") as f:
+            current = f.read()
+        updated = sync_editor(current)
+        if sys.argv[1] == "--check-editor":
+            if updated != current:
+                print("ThirdPartyNotices.txt's writing-editor section (17) does not match "
+                      "kudos-ao3-reader/Resources/EditorCore/THIRD-PARTY-NOTICES.txt (editor.js was rebuilt); run "
+                      "Scripts/generate-mail-notices.py --write-editor", file=sys.stderr)
+                sys.exit(1)
+            return
+        with open(NOTICES, "w", encoding="utf-8") as f:
+            f.write(updated)
+        return
     section = build()
     if len(sys.argv) > 1 and sys.argv[1] in ("--write", "--check"):
         with open(NOTICES, encoding="utf-8") as f:

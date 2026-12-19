@@ -71,12 +71,25 @@ const ELEMENT_ATTRIBUTES: Record<string, string[]> = {
   ul: ['type'],
 };
 
-const MEDIA_ATTRIBUTES: Record<string, string[]> = {
+/**
+ * A frozen copy of `o` without a prototype, so that a lookup by an untrusted name (an element or variant name) sees
+ * only the table's own entries: `constructor`, `__proto__` or `toString` read as unknown, not as Object members.
+ */
+const table = <T>(o: Record<string, T>): Readonly<Record<string, T>> =>
+  Object.freeze(Object.assign(Object.create(null) as Record<string, T>, o));
+
+const MEDIA_ATTRIBUTES = table<string[]>({
   audio: ['class', 'controls', 'crossorigin', 'dir', 'loop', 'muted', 'preload', 'src', 'title'],
-  video: ['class', 'controls', 'crossorigin', 'dir', 'height', 'loop', 'muted', 'playsinline', 'poster', 'preload', 'src', 'title', 'width'],
+  video: [
+    'class', 'controls', 'crossorigin', 'dir', 'height', 'loop', 'muted', 'playsinline', 'poster', 'preload', 'src',
+    'title', 'width',
+  ],
   source: ['src', 'type'],
   track: ['default', 'kind', 'label', 'src', 'srclang'],
-};
+});
+
+/** Whether `name` (lower case) is one of the media elements of D.3 (own entries only). Exported for the tests. */
+export const isMediaElement = (name: string): boolean => Object.hasOwn(MEDIA_ATTRIBUTES, name);
 
 const WEB = ['http', 'https'];
 const PROTOCOLS: Record<string, Record<string, string[]>> = {
@@ -129,7 +142,7 @@ const MEDIA_ADD: Record<string, [string, string][]> = {
   video: [['controls', 'controls'], ['playsinline', 'playsinline'], ['crossorigin', 'anonymous'], ['preload', 'metadata']],
 };
 
-const CONFIGS: Record<Variant, Config> = {
+const CONFIGS: Readonly<Record<Variant, Config>> = table<Config>({
   content: makeConfig({
     elements: [...ELEMENTS, 'audio', 'video', 'source', 'track'],
     all: ['align', 'dir', 'lang', 'title', 'class'],
@@ -157,14 +170,20 @@ const CONFIGS: Record<Variant, Config> = {
     removeContents: REMOVE_CONTENTS,
     whitespace: WHITESPACE,
   }),
-};
+});
+
+/** The configuration of a variant; anything else, a name such as `constructor` included, is refused. */
+function configFor(variant: Variant): Config {
+  if (!Object.hasOwn(CONFIGS, variant)) throw new TypeError(`unknown variant: ${String(variant)}`);
+  return CONFIGS[variant];
+}
 
 /**
  * Whether the variant's allowlist can keep attribute `attr` (lower case) on element `tag`: an upper bound on what
  * survives (protocol checks and transformers may still drop it). The paragraph stage uses it to size its splits.
  */
 export function keepsAttribute(variant: Variant): (tag: string, attr: string) => boolean {
-  const c = CONFIGS[variant];
+  const c = configFor(variant);
   return (tag, attr) => (c.attributes.get(tag) ?? c.all).has(attr) || (c.addAttributes.get(tag) ?? []).some(([k]) => k === attr);
 }
 
@@ -257,7 +276,7 @@ function isColonReference(s: string, i: number): boolean {
   while (s.charCodeAt(i) === 0x30) i++;
   return hex ? s[i] === '3' && (s[i + 1] === 'a' || s[i + 1] === 'A') : s[i] === '5' && s[i + 1] === '8';
 }
-const UNSAFE_ESCAPES: Record<string, string> = { ' ': '%20', '"': '%22' };
+const UNSAFE_ESCAPES = table<string>({ ' ': '%20', '"': '%22' });
 
 type Env = { node: N; name: string; allowlisted: boolean };
 type Transformer = (env: Env) => void;
@@ -441,7 +460,7 @@ function embedTransformer(allowlist: () => Set<N>, report: SanitizeReport | unde
 const OWN_NAME_VALUES = ['default', 'loop', 'muted'];
 
 const mediaTransformer: Transformer = ({ node, name }) => {
-  if (node.kind !== Kind.Element || !(name in MEDIA_ATTRIBUTES)) return;
+  if (node.kind !== Kind.Element || !isMediaElement(name)) return;
   const src = name === 'audio' || name === 'video' ? node.attr('src') : undefined;
   if (src !== undefined && src !== '') {
     const url = /^http/.test(src) ? src : 'https://' + src;
@@ -471,7 +490,7 @@ export function sanitizeHtml(variant: Variant, html: string, appUrl: string, rep
   if (variant !== 'summary') transformers.push(classTransformer(report));
   transformers.push(detailsTransformer, imageTransformer(appUrl, report));
   if (variant === 'content') transformers.push(embedTransformer(() => sanitizer!.allowlist, report), mediaTransformer);
-  sanitizer = new Sanitizer(CONFIGS[variant], transformers, report);
+  sanitizer = new Sanitizer(configFor(variant), transformers, report);
   sanitizer.run(frag);
   return childrenToHtml(frag, true);
 }

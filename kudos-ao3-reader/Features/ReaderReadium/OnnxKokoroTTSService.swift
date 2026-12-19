@@ -152,19 +152,18 @@ public final class OnnxKokoroTTSService: TTSService {
         }
 
         status = .playing
-        let speed = currentSpeed
         let voice = currentVoice
         let engineRef = kokoro
 
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
 
-            let synthesis = SynthesisRequest(
-                engine: engineRef,
-                voice: voice,
-                speed: speed,
-                sampleRate: sampleRate
-            )
+            // The speed is read again for every chunk, as the Core ML engine reads it for every utterance, so a
+            // rate change mid-chapter reaches the next sentence generated (and its pauses, which `enqueue`
+            // scales by the same live speed) instead of waiting for the next chapter.
+            func synthesis() -> SynthesisRequest {
+                SynthesisRequest(engine: engineRef, voice: voice, speed: self.currentSpeed, sampleRate: sampleRate)
+            }
             var primed: [GeneratedTextChunk] = []
             var nextStartIndex = 0
             var sourceExhausted = false
@@ -186,7 +185,7 @@ public final class OnnxKokoroTTSService: TTSService {
                 guard !Task.isCancelled, self.playbackGeneration == generation, self.status != .stopped else { return }
 
                 guard let next = await Self.generateNextAudibleChunk(
-                    request: synthesis,
+                    request: synthesis(),
                     chunks: chunks,
                     startingAt: nextStartIndex
                 ) else {
@@ -250,7 +249,7 @@ public final class OnnxKokoroTTSService: TTSService {
                     requiredFollowingAudioSeconds: Self.requiredFollowingAudioSeconds
                    ) {
                     guard let next = await Self.generateNextAudibleChunk(
-                        request: synthesis,
+                        request: synthesis(),
                         chunks: chunks,
                         startingAt: nextStartIndex
                     ) else {
@@ -943,6 +942,35 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
             }
         guard let session else { return nil }
 
+        guard let frontend = await makeFrontend(
+            vocab: vocab,
+            modelDirectory: modelDirectory,
+            onGuessedWord: onGuessedWord
+        ) else {
+            KudosKokoroOnnxDestroy(session.handle)
+            return nil
+        }
+
+        return OnnxKokoroEngine(
+            handle: session.handle,
+            usedProvider: session.provider,
+            vocab: vocab,
+            frontend: frontend,
+            voicesDirectory: modelDirectory.appendingPathComponent(
+                KokoroRuntimeFingerprint.voicesDirectoryName,
+                isDirectory: true
+            )
+        )
+    }
+
+    /// The English text frontend over a pack's lexicon and G2P files: the BART G2P model guesses words no lexicon
+    /// knows unless the crash marker turned it off, and with it bracketed by that marker. Nil when even the lexicon
+    /// does not load.
+    static func makeFrontend(
+        vocab: KokoroAneVocab,
+        modelDirectory: URL,
+        onGuessedWord: (@Sendable (String) -> Void)?
+    ) async -> KokoroAneEnglishTextFrontend? {
         let frontend = KokoroAneEnglishTextFrontend(
             vocab: vocab,
             lexiconDirectory: modelDirectory
@@ -976,21 +1004,24 @@ nonisolated final class OnnxKokoroEngine: @unchecked Sendable {
                 try await frontend.prepare()
             } catch {
                 Log.tts.error("Kokoro lexicon failed to load: \(error.localizedDescription, privacy: .public)")
-                KudosKokoroOnnxDestroy(session.handle)
                 return nil
             }
         }
+        return frontend
+    }
 
-        return OnnxKokoroEngine(
-            handle: session.handle,
-            usedProvider: session.provider,
-            vocab: vocab,
-            frontend: frontend,
-            voicesDirectory: modelDirectory.appendingPathComponent(
-                KokoroRuntimeFingerprint.voicesDirectoryName,
-                isDirectory: true
-            )
-        )
+    /// A frontend for the pronunciation editor's respellings, read from an installed ONNX pack without opening an
+    /// ONNX Runtime session. Its guesses are not reported as guessed words: a syllable such as "nee" is not a word
+    /// from a book.
+    static func loadRespellingFrontend(modelDirectory: URL) async -> KokoroAneEnglishTextFrontend? {
+        let vocab: KokoroAneVocab
+        do {
+            vocab = try KokoroAneVocab.load(from: modelDirectory.appendingPathComponent("vocab.json"))
+        } catch {
+            Log.tts.error("Kokoro vocab failed to load: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        return await makeFrontend(vocab: vocab, modelDirectory: modelDirectory, onGuessedWord: nil)
     }
 
     /// Core ML first when asked for, CPU when that fails — as before.
@@ -1361,4 +1392,25 @@ nonisolated enum KokoroOnnxG2PHealth: Sendable {
         }
     }
 }
+/// Turns the pronunciation editor's syllables into phonemes on a device that reads with the ONNX engine (iOS 26, or
+/// iOS 27 after the Core ML engine was given up), where the Core ML pack and its manager are not installed. One
+/// frontend is kept per pack folder, so typing does not reload the lexicon on every keystroke.
+actor KokoroOnnxRespeller {
+    static let shared = KokoroOnnxRespeller()
+
+    private var directory: URL?
+    private var frontend: KokoroAneEnglishTextFrontend?
+
+    func phonemes(for syllable: String, modelDirectory: URL) async -> String? {
+        if directory != modelDirectory || frontend == nil {
+            directory = modelDirectory
+            frontend = await OnnxKokoroEngine.loadRespellingFrontend(modelDirectory: modelDirectory)
+        }
+        guard let frontend else { return nil }
+        let ipa = try? await frontend.phonemes(for: syllable)
+        guard let ipa, !ipa.isEmpty else { return nil }
+        return ipa
+    }
+}
+
 #endif

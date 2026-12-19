@@ -6,6 +6,8 @@ import { EditorState } from 'prosemirror-state';
 import { activate, load, parse, sanitizeValue, schema, serialize, serializeDoc, snapshot, lint, FIELD_LIMITS } from '../src/index.ts';
 import { docArb } from './arb.ts';
 import { paragraphStage } from '../src/clean.ts';
+import { addressableDefaultPort, joinUrl, normalizeUrl, rubyDefaultPort } from '../src/addressable.ts';
+import { isMediaElement } from '../src/sanitize.ts';
 
 const n = schema.nodes;
 const m = schema.marks;
@@ -155,6 +157,33 @@ test('loss report: elements and attributes named like Object members are counted
   // a name never dropped reads as absent, not as an inherited member
   const clean = lint('<p>fine</p>', 'content');
   for (const a of names) assert.equal(clean.dropped.elements[a], undefined, a);
+});
+
+test('lookup tables: names like Object members are unknown schemes, media elements and variants', () => {
+  const names = ['constructor', '__proto__', 'toString', 'tostring', 'hasOwnProperty', 'valueOf', 'valueof'];
+  for (const a of names) {
+    // a scheme with no default port in either URL library, like any unknown scheme
+    assert.equal(rubyDefaultPort(a), null, a);
+    assert.equal(addressableDefaultPort(a), null, a);
+    assert.equal(isMediaElement(a), false, a);
+    // not a variant: refused like any other unknown name, before any cleaning is attempted
+    const refused = { name: 'TypeError', message: `unknown variant: ${a}` };
+    assert.throws(() => sanitizeValue(a as 'content', '<p>x</p>'), refused);
+  }
+  assert.throws(() => sanitizeValue('nope' as 'content', 'x'), { name: 'TypeError', message: /^unknown variant/ });
+  // the known entries still read as before
+  assert.equal(rubyDefaultPort('https'), 443);
+  assert.equal(rubyDefaultPort('ldaps'), 636);
+  assert.equal(addressableDefaultPort('svn+ssh'), 22);
+  assert.equal(addressableDefaultPort('ws'), null, 'Addressable has no default port for ws');
+  for (const t of ['audio', 'video', 'source', 'track']) assert.equal(isMediaElement(t), true, t);
+  assert.equal(isMediaElement('img'), false);
+  // through the public functions: a scheme named like an Object member keeps its explicit port, as an unknown one does
+  assert.equal(joinUrl('constructor://h:80/a/b', '../c'), 'constructor://h:80/c');
+  assert.equal(joinUrl('constructor://h/a/b', '//o/p'), 'constructor://o/p');
+  assert.equal(normalizeUrl('constructor://H:80/'), 'constructor://h:80/');
+  assert.equal(normalizeUrl('http://H:80/'), 'http://h/');
+  assert.equal(sanitizeValue('content', '<constructor loop="x">z</constructor>'), '<p>z</p>');
 });
 
 test('plain-text lines that read "br", "short" or "long" stay text at the start, middle and end', () => {

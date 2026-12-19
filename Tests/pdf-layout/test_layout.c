@@ -1023,7 +1023,8 @@ static void test_right_to_left_prefix_hyphen_number(void) {
 
 // MARK: - Memory running out, long spaced passages
 
-// Defined in KudosPDFParagraphs.c when it is built with KPP_TESTING (see its Allocation section).
+// Defined when KudosPDFLayout.c and KudosPDFParagraphs.c are built with KPP_TESTING (see their Allocation sections):
+// the count of allocations made in either file, the one to fail, and kpp_spaced_run_length's steps.
 extern size_t kpp_test_allocations;
 extern size_t kpp_test_fail_at;
 extern size_t kpp_test_run_steps;
@@ -1047,8 +1048,9 @@ static size_t scene_break_count(const KPPDocument *document) {
 
 typedef KPPDocument *(*OpenDocument)(const char *path, KPLError *error);
 
-/// Opens `path` once to count the paragraph code's allocations, then once for each of them with that one failing:
-/// every such run must give NULL with KPL_ERR_MEMORY, never a document with pages missing, cut short or moved.
+/// Opens `path` once to count the allocations the layout and paragraph code make for it, then once for each of them
+/// with that one failing: every such run must give NULL with KPL_ERR_MEMORY, never a document with pages missing, cut
+/// short, emptied or moved.
 static void sweep_allocation_failures(const char *directory, const char *name, OpenDocument open, const char *mode) {
     char path[1024];
     snprintf(path, sizeof(path), "%s/%s.pdf", directory, name);
@@ -1081,14 +1083,174 @@ static void sweep_allocation_failures(const char *directory, const char *name, O
 }
 
 static void test_allocation_failures_fail_the_document(const char *directory) {
+    // Between them these reach every allocation in both files that a PDF can: a side group merged into its page
+    // (half_sideways), a turned page's lines put back in order (turned_page_order), drop caps joined to their lines
+    // (drop_cap), glyphs put back into their gaps and characters above U+FFFF (astral_and_fallback_glyphs), vector
+    // rules, fonts, and a page PDFium cannot read beside pages it can (bad_page).
     static const char *const names[] = {"line_joins", "drawn_rule_scene_break", "gap_scene_break",
                                         "indent_only_scene_break", "styled_runs", "bad_page",
-                                        "unicode_hyphen_joins"};
+                                        "unicode_hyphen_joins", "half_sideways", "turned_page_order", "drop_cap",
+                                        "astral_and_fallback_glyphs"};
     for (size_t index = 0; index < sizeof(names) / sizeof(names[0]); index++) {
         sweep_allocation_failures(directory, names[index], kpp_styled_paragraphs, "paragraphs");
     }
-    sweep_allocation_failures(directory, "line_joins", kpp_lines, "lines");
-    sweep_allocation_failures(directory, "line_joins", kpp_first_page_lines, "first page lines");
+    static const char *const lineNames[] = {"line_joins", "bad_page", "half_sideways"};
+    for (size_t index = 0; index < sizeof(lineNames) / sizeof(lineNames[0]); index++) {
+        sweep_allocation_failures(directory, lineNames[index], kpp_lines, "lines");
+        sweep_allocation_failures(directory, lineNames[index], kpp_first_page_lines, "first page lines");
+    }
+}
+
+/// A hand-built page of four prose lines, its characters added with allocation failures held off.
+static KPLPage *prose_page_by_hand(void) {
+    size_t failAt = kpp_test_fail_at;
+    kpp_test_fail_at = 0;
+    KPLPage *page = new_page();
+    float baseline = 100.0f;
+    for (int line = 0; line < 4; line++) {
+        add_text(page, kProse[line], 72.0f, baseline, 12.0f, 0);
+        baseline += 14.0f;
+    }
+    kpp_test_fail_at = failAt;
+    return page;
+}
+
+static void test_layout_allocation_failures_fail_the_page(void) {
+    // Each allocation kpl_build_layout makes counts with the paragraph code's (KPP_TESTING), and failing any one of
+    // them fails the layout with KPL_ERR_MEMORY: none is passed over with a page laid out on less. (The sweeps over
+    // PDFs below reach the allocations that pages built by hand do not, such as the body metrics', fonts' and the
+    // line-pitch estimate's.)
+    kpp_test_fail_at = 0;
+    KPLPage *page = prose_page_by_hand();
+    kpp_test_allocations = 0;
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK && page->blockCount == 1, "layout by hand: no block");
+    size_t total = kpp_test_allocations;
+    kpl_page_free(page);
+    CHECK(total >= 5, "layout by hand: only %zu allocations counted", total);
+    size_t wrong = 0;
+    size_t firstWrong = 0;
+    for (size_t at = 1; at <= total; at++) {
+        page = prose_page_by_hand();
+        kpp_test_allocations = 0;
+        kpp_test_fail_at = at;
+        KPLError error = kpl_build_layout(page, 0.0f);
+        kpp_test_fail_at = 0;
+        if (error != KPL_ERR_MEMORY) {
+            wrong++;
+            firstWrong = firstWrong != 0 ? firstWrong : at;
+        }
+        kpl_page_free(page);
+    }
+    CHECK(wrong == 0, "layout by hand: %zu of %zu failed allocations did not fail it (first: allocation %zu)", wrong,
+          total, firstWrong);
+}
+
+static void test_page_out_of_memory_fails_the_builder(void) {
+    // A page whose layout ran out of memory comes with no text: it fails the builder and kpp_page_lines, so it can
+    // never stand in a document as an empty page (which the converter would OCR as if the page had no text layer).
+    KPLPage *page = new_page();
+    add_text(page, "the boats came in late", 72.0f, 100.0f, 12.0f, 0);
+    CHECK(kpl_build_layout(page, 0.0f) == KPL_OK, "build failed");
+    KPLPage failed;
+    memset(&failed, 0, sizeof(failed));
+    failed.pageBox = page->pageBox;
+    failed.error = KPL_ERR_MEMORY;
+    KPPBuilder *builder = kpp_builder_new();
+    CHECK(kpp_builder_add_page(builder, page) == KPL_OK, "first page not added");
+    CHECK(kpp_builder_add_page(builder, &failed) == KPL_ERR_MEMORY, "a page out of memory was added");
+    CHECK(kpp_builder_add_page(builder, page) == KPL_ERR_MEMORY, "the builder took a page after one out of memory");
+    KPPDocument *document = kpp_builder_finish(builder);
+    CHECK(document == NULL, "a page out of memory left a document of %zu pages",
+          document != NULL ? document->pageCount : 0);
+    kpp_document_free(document);
+    KPPPage lines;
+    CHECK(kpp_page_lines(&failed, &lines) == KPL_ERR_MEMORY && lines.count == 0, "lines of a page out of memory");
+    free(lines.blocks);  // left empty: nothing else to free
+    // A page that could not be read for any other reason keeps its slot, empty, with its error.
+    KPLPage unreadable;
+    memset(&unreadable, 0, sizeof(unreadable));
+    unreadable.pageBox = page->pageBox;
+    unreadable.error = KPL_ERR_PAGE;
+    builder = kpp_builder_new();
+    CHECK(kpp_builder_add_page(builder, &unreadable) == KPL_OK && kpp_builder_add_page(builder, page) == KPL_OK,
+          "unreadable page not added");
+    document = kpp_builder_finish(builder);
+    CHECK(document != NULL && document->pageCount == 2 && document->pages[0].count == 0
+          && document->pages[0].error == KPL_ERR_PAGE && document->pages[1].count == 1,
+          "unreadable page: slot not kept");
+    kpp_document_free(document);
+    kpl_page_free(page);
+}
+
+static void test_unreadable_page_keeps_its_slot(const char *directory) {
+    // bad_page's second page points at contents that do not exist (PDFium reads it as a page with nothing on it): in
+    // every entry point it is an empty page that says no memory ran out, and the pages after it stay in their slots.
+    // (A page with a page error keeps its slot the same way: see test_page_out_of_memory_fails_the_builder.)
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/bad_page.pdf", directory);
+    OpenDocument opens[] = { kpp_styled_paragraphs, kpp_lines };
+    for (size_t index = 0; index < 2; index++) {
+        KPLError error = KPL_OK;
+        KPPDocument *document = opens[index](path, &error);
+        CHECK(document != NULL && document->pageCount == 4, "bad page %zu: no document of 4 pages", index);
+        if (document != NULL && document->pageCount == 4) {
+            CHECK(document->pages[1].count == 0 && document->pages[1].error != KPL_ERR_MEMORY,
+                  "bad page %zu: page 2 is %zu blocks, error %d", index, document->pages[1].count,
+                  (int)document->pages[1].error);
+            CHECK(document->pages[0].count > 0 && document->pages[2].count > 0 && document->pages[3].count > 0,
+                  "bad page %zu: pages lost", index);
+        }
+        kpp_document_free(document);
+    }
+}
+
+static void test_page_loading_fails_on_memory(const char *directory) {
+    // kpl_document_load_page gives NULL whenever memory runs out reading or laying out the page, or estimating the
+    // document's line pitch first, never a page emptied with KPL_ERR_MEMORY. A pitch estimate that ran out is not
+    // kept: the next call estimates again.
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/line_joins.pdf", directory);
+    kpp_test_fail_at = 0;
+    KPLError error = KPL_OK;
+    KPLDocument *document = kpl_document_open(path, &error);
+    CHECK(document != NULL, "line_joins: not opened (error %d)", (int)error);
+    if (document == NULL) {
+        return;
+    }
+    kpp_test_allocations = 0;
+    float pitch = kpl_document_line_pitch(document);
+    size_t pitchAllocations = kpp_test_allocations;
+    KPLPage *page = kpl_document_load_page(document, 0);
+    size_t pageAllocations = kpp_test_allocations - pitchAllocations;
+    CHECK(pitch > 0.0f && page != NULL && page->error == KPL_OK && page->blockCount > 0, "line_joins: page 1 empty");
+    kpl_page_free(page);
+    kpl_document_close(document);
+    size_t wrong = 0;
+    for (size_t at = 1; at <= pitchAllocations + pageAllocations; at++) {
+        document = kpl_document_open(path, &error);
+        if (document == NULL) {
+            wrong++;
+            continue;
+        }
+        kpp_test_allocations = 0;
+        kpp_test_fail_at = at;
+        page = kpl_document_load_page(document, 0);
+        kpp_test_fail_at = 0;
+        if (page != NULL) {
+            wrong++;
+        }
+        kpl_page_free(page);
+        if (at <= pitchAllocations) {
+            // The estimate failed: it is made again, whole, for the next page.
+            page = kpl_document_load_page(document, 0);
+            if (page == NULL || page->blockCount == 0 || kpl_document_line_pitch(document) != pitch) {
+                wrong++;
+            }
+            kpl_page_free(page);
+        }
+        kpl_document_close(document);
+    }
+    CHECK(wrong == 0, "page loading: %zu wrong of %zu failed allocations", wrong, pitchAllocations + pageAllocations);
 }
 
 /// One paragraph of `lines` lines of prose at 10 pt, its first line indented, from `baseline` down. Returns the
@@ -1114,7 +1276,12 @@ static float add_paragraph(KPLPage *page, size_t lines, float baseline, size_t s
 /// A page of `count` three-line paragraphs set one under another with 10 pt between each two (`spaced`: wider than
 /// three quarters of a line, narrower than a full line step, as a passage set with space after its paragraphs) or
 /// with no space between them at all (the first-line indent alone marks them).
+/// Built with allocation failures held off and the count left as it was, so a sweep over a book of such pages fails
+/// the paragraph code's allocations alone.
 static KPLPage *indented_page(size_t count, int spaced) {
+    size_t allocations = kpp_test_allocations;
+    size_t failAt = kpp_test_fail_at;
+    kpp_test_fail_at = 0;
     KPLPage *page = new_page();
     float baseline = 80.0f;
     for (size_t index = 0; index < count; index++) {
@@ -1123,6 +1290,8 @@ static KPLPage *indented_page(size_t count, int spaced) {
     if (kpl_build_layout(page, 0.0f) != KPL_OK) {
         abort();
     }
+    kpp_test_allocations = allocations;
+    kpp_test_fail_at = failAt;
     return page;
 }
 
@@ -1220,8 +1389,13 @@ int main(int argc, char **argv) {
     test_right_to_left_prefix_hyphen_number();
     test_long_spaced_passage_stays_linear();
     test_builder_failure_is_sticky();
+    test_layout_allocation_failures_fail_the_page();
+    test_page_out_of_memory_fails_the_builder();
     if (argc > 1) {
-        test_allocation_failures_fail_the_document(argv[1]);   // the directory make_test_pdfs.py wrote
+        // The directory make_test_pdfs.py wrote.
+        test_unreadable_page_keeps_its_slot(argv[1]);
+        test_page_loading_fails_on_memory(argv[1]);
+        test_allocation_failures_fail_the_document(argv[1]);
     }
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

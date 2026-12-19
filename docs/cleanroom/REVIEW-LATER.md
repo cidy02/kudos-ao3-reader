@@ -545,3 +545,53 @@ pinned ONNX Runtime build is recorded in `tts-licences.md`. Left open:
 116. Existing checkouts: a `Packages/FluidAudio` fetched before round 20 has no stamp, so the next `verify.sh` or IPA
      build stops with a message to run `Scripts/fetch-fluidaudio.sh --force` once.
 117. The round 20 PDF fixer kept to the PDF reading rules by its own report, but its full read list was not saved.
+
+### Outside review: Gemini Carbon (2026-12-19)
+Gemini Carbon reviewed `15010da4d..4735dc64c` (verdict HOLD: 1 P1, 8 P2). It found no GPL, AGPL or LGPL code compiled,
+linked, fetched or bundled, judged the MPL-2.0 handling of Eigen and uniffi sound, and confirmed 18 of the 19 round 20
+fixes. Fixed in round 21, each with a test that fails without it where one could be written: memory running out
+anywhere in `KudosPDFLayout.c` (fonts, body metrics, the line pitch estimate, page loading) now fails the document in
+every entry point instead of leaving an empty page for OCR to fill, and the allocation sweep test now fails every
+allocation in both PDF files (round 20's fix covered only the paragraph builder); surrogate pairs are stepped over in
+one place in `kpl_read_chars` (the fixer showed that no stray U+FFFD could appear, because a joined pair can reach
+none of the early exits, and kept the change as hardening; its new test passes with or without it); the ONNX glue
+refuses a model whose audio output is not float32, when the model loads and again on each run, and checks the sample
+count before copying (new `Tests/kokoro-onnx`, run on Linux against Microsoft's ONNX Runtime 1.27.1 release); the
+ONNX engine reads the speed for every chunk, as the Core ML engine does, so a rate change reaches the next sentence;
+the port, media, variant and escape tables in `addressable.ts` and `sanitize.ts` have no prototype, so names such as
+"constructor" are unknown (the fixer found this changed no output through the public functions: a latent bug); the
+pronunciation editor converts respellings with an installed ONNX pack on a device that reads with the ONNX engine,
+instead of asking for the Core ML pack; section 17 of `ThirdPartyNotices.txt` names the current editor bundle, and
+`Scripts/check-invariants.sh` now runs `generate-mail-notices.py --check-editor` (no cargo needed), so a rebuilt
+`editor.js` can no longer leave it stale (item 28's editor half; the KudosMail half still needs cargo); and round 1's
+comment-only edit to `AO3WordCounter.swift` is now in `README.md` and `review-rounds-record.md`. Left open:
+
+118. ONNX Runtime from Microsoft (Carbon's finding 2, item 112): Carbon agrees the pinned third-party build is
+     acceptable to land, being pinned by commit and checksum. Its migration plan, for the owner to choose, since it
+     touches Android and the published app: (A) if Microsoft publishes a 1.32.0 tag of
+     `microsoft/onnxruntime-swift-package-manager`, pin it exactly (product `onnxruntime`); (B) otherwise add a
+     `Scripts/fetch-onnxruntime.sh` that downloads Microsoft's official `onnxruntime-c` iOS xcframework, checks its
+     SHA-256, and serves it to Xcode as a local package; (C) or put both apps on the newest version Microsoft
+     publishes for both. In every case `KudosKokoroOnnx.c` should accept both `<onnxruntime/onnxruntime_c_api.h>` and
+     `<onnxruntime_c_api.h>`, `Tests/kokoro-onnx` should run against the new version, and the component list in
+     `tts-licences.md` and the ONNX Runtime notices in `ThirdPartyNotices.txt` must be worked out again from that tag's
+     `cmake/deps.txt`. Not done; the pin was left as it is on purpose.
+119. Shared voice pack (Carbon confirms item 113): the model, the 28 voices and the token table are the same on both
+     platforms; the folder name, the manifest, the lexicon (iOS `us_lexicon_cache.json`, Android Misaki's
+     `us_gold`/`us_silver`) and the G2P model (Core ML on iOS, ONNX on Android) differ. Carbon's shared design: one
+     layout `kokoro-v1_0-onnx-en/` with `manifest.json`, one lexicon (after a check of Misaki's `us_gold`/`us_silver`
+     for eSpeak-derived entries), and either the ONNX mini-BART G2P on both platforms or a small per-platform G2P
+     companion download. Not done; it needs a new published release and both apps changed together.
+120. Eigen's source: the MPL-2.0 offer in `ThirdPartyNotices.txt` points at `github.com/eigen-mirror/eigen`, which
+     Carbon reports is deprecated. Mirroring the exact Eigen source ONNX Runtime builds (commit 1d8b82b0 with ORT's
+     `cmake/patches/eigen`) as a tarball in a Kudos-controlled release would keep the offer working. Needs a release
+     upload, so it is the owner's step.
+121. The Int8 model file is checked for completeness after install, not hashed again (the zip is hashed on download):
+     a model replaced on disk later is not caught by a digest, though the ONNX glue now refuses one whose output type
+     is wrong. Carbon's note; not changed.
+122. `Tests/kokoro-onnx/run.sh` needs a Linux ONNX Runtime release and the `onnx` Python package, so it is not part of
+     `verify.sh`; it was run on the cloud machine with Microsoft's 1.27.1 Linux release.
+123. The round 21 Swift changes (live speed, the respelling frontend and `KokoroRespellingSource`, the bridge's
+     memory errors) were syntax-checked only; they need the Mac build and unit tests.
+124. A PDF page that PDFium itself cannot load could not be produced from a test PDF (PDFium falls back to a Letter page
+     for broken page boxes), so the rule that such a page keeps its own empty slot is tested with a hand-built page.

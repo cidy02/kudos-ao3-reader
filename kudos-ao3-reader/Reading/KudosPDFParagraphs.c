@@ -16,31 +16,24 @@ const char *const KPPSceneBreakMarker = "* * *";
 // MARK: - Allocation
 
 #ifdef KPP_TESTING
-// Tests only: Tests/pdf-layout builds its unit tests with KPP_TESTING defined, so they can make any one of this file's
-// allocations fail. Every allocation adds one to kpp_test_allocations; the one that brings it to kpp_test_fail_at
-// (when that is not 0) fails. kpp_test_run_steps counts the steps kpp_spaced_run_length takes.
-extern size_t kpp_test_allocations;
-extern size_t kpp_test_fail_at;
+// Tests only: Tests/pdf-layout builds its unit tests with KPP_TESTING defined, so they can make any one allocation
+// fail, in this file or in KudosPDFLayout.c. Both count through kpl_test_allocation_fails (defined in
+// KudosPDFLayout.c), which adds one to kpp_test_allocations and fails the allocation that brings it to
+// kpp_test_fail_at (when that is not 0). kpp_test_run_steps counts the steps kpp_spaced_run_length takes.
 extern size_t kpp_test_run_steps;
-size_t kpp_test_allocations = 0;
-size_t kpp_test_fail_at = 0;
+int kpl_test_allocation_fails(void);
 size_t kpp_test_run_steps = 0;
 
-static int kpp_test_allocation_fails(void) {
-    kpp_test_allocations++;
-    return kpp_test_fail_at != 0 && kpp_test_allocations == kpp_test_fail_at;
-}
-
 static void *kpp_malloc(size_t size) {
-    return kpp_test_allocation_fails() ? NULL : malloc(size);
+    return kpl_test_allocation_fails() ? NULL : malloc(size);
 }
 
 static void *kpp_calloc(size_t count, size_t size) {
-    return kpp_test_allocation_fails() ? NULL : calloc(count, size);
+    return kpl_test_allocation_fails() ? NULL : calloc(count, size);
 }
 
 static void *kpp_realloc(void *buffer, size_t size) {
-    return kpp_test_allocation_fails() ? NULL : realloc(buffer, size);
+    return kpl_test_allocation_fails() ? NULL : realloc(buffer, size);
 }
 #else
 #define kpp_malloc malloc
@@ -2069,6 +2062,11 @@ KPLError kpp_builder_add_page(KPPBuilder *builder, const KPLPage *page) {
     if (builder->failed) {
         return KPL_ERR_MEMORY;
     }
+    if (page->error == KPL_ERR_MEMORY) {
+        // Memory ran out while the page was laid out: an empty page would stand in for one that has text.
+        builder->failed = 1;
+        return KPL_ERR_MEMORY;
+    }
     if (!kpp_reserve((void **)&builder->pages, &builder->pageCapacity, builder->pageCount + 1, sizeof(KPPPage))) {
         builder->failed = 1;
         return KPL_ERR_MEMORY;
@@ -2282,12 +2280,10 @@ KPPDocument *kpp_styled_paragraphs(const char *path, KPLError *error) {
     for (size_t pageIndex = 0; pageIndex < pageCount && added == KPL_OK; pageIndex++) {
         KPLPage *page = kpl_document_load_page(pdf, pageIndex);
         if (page == NULL) {
-            // The page could not even be allocated: it keeps its slot, empty, with the error.
-            KPLPage empty;
-            memset(&empty, 0, sizeof(empty));
-            empty.error = KPL_ERR_MEMORY;
-            added = kpp_builder_add_page(builder, &empty);
-            continue;
+            // Memory ran out while the page was read or laid out: the document fails, as for a failed add.
+            builder->failed = 1;
+            added = KPL_ERR_MEMORY;
+            break;
         }
         added = kpp_builder_add_page(builder, page);
         kpl_page_free(page);
@@ -2303,6 +2299,9 @@ KPPDocument *kpp_styled_paragraphs(const char *path, KPLError *error) {
 
 KPLError kpp_page_lines(const KPLPage *page, KPPPage *out) {
     memset(out, 0, sizeof(*out));
+    if (page->error == KPL_ERR_MEMORY) {
+        return KPL_ERR_MEMORY;  // as kpp_builder_add_page: no empty page standing in for one that has text
+    }
     out->error = page->error;
     for (size_t blockIndex = 0; blockIndex < page->blockCount; blockIndex++) {
         const KPLBlock *block = &page->blocks[blockIndex];
@@ -2356,8 +2355,8 @@ static KPPDocument *kpp_lines_of_pages(const char *path, size_t maxPages, KPLErr
     for (size_t pageIndex = 0; pageIndex < pageCount && ok; pageIndex++) {
         KPLPage *page = kpl_document_load_page(pdf, pageIndex);
         if (page == NULL) {
-            document->pages[pageIndex].error = KPL_ERR_MEMORY;  // its slot stays, empty, with the error
-            continue;
+            ok = 0;  // memory ran out while the page was read or laid out: the document fails
+            break;
         }
         ok = kpp_page_lines(page, &document->pages[pageIndex]) == KPL_OK;
         kpl_page_free(page);

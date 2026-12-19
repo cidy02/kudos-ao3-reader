@@ -50,7 +50,9 @@ static NSArray<NSValue *> *KudosRanges(const KPPRange *ranges, size_t count) {
 }
 
 /// Runs `open` on the file and hands back the C document, or NULL when the path is empty or unreadable, with why in
-/// `outError` (KPL_ERR_MEMORY when memory ran out while the pages were laid out).
+/// `outError`: KPL_ERR_MEMORY when memory ran out while any page was read or laid out. The C code then gives no
+/// document at all; a page that still says it ran out fails the document here too, so no caller is ever handed a
+/// document with such a page standing empty.
 static KPPDocument *KudosOpen(NSString *path, KPPDocument *(*open)(const char *, KPLError *), KPLError *outError) {
     *outError = KPL_ERR_FILE;
     if (path.length == 0) {
@@ -62,9 +64,16 @@ static KPPDocument *KudosOpen(NSString *path, KPPDocument *(*open)(const char *,
     }
     KPLError error = KPL_OK;
     KPPDocument *document = open(fileSystemPath, &error);
+    for (size_t pageIndex = 0; document != NULL && pageIndex < document->pageCount; pageIndex++) {
+        if (document->pages[pageIndex].error == KPL_ERR_MEMORY) {
+            kpp_document_free(document);
+            document = NULL;
+            error = KPL_ERR_MEMORY;
+        }
+    }
     if (document == NULL) {
         *outError = error != KPL_OK ? error : KPL_ERR_UNKNOWN;
-        NSLog(@"KudosPDFText: could not open PDF (error %d)", (int)*outError);
+        NSLog(@"KudosPDFText: could not read PDF (error %d)", (int)*outError);
     } else {
         *outError = KPL_OK;
     }

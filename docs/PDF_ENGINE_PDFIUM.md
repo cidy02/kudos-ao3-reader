@@ -29,7 +29,9 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
 - **Characters above U+FFFF** (emoji, mathematical letters) come from PDFium as two indices holding UTF-16
   surrogate halves at one origin: high then low, or low then high inside right-to-left text, where PDFium reverses
   the run unit by unit. Either order is joined into one character (low then high only at one origin); a lone half
-  becomes U+FFFD.
+  becomes U+FFFD. Reading moves past both halves of a joined pair whatever becomes of the character, so a glyph dropped
+  or made up beside it (a kashida stroke, a control character, a space PDFium makes up) never leaves a half behind. A
+  character above U+FFFF is never taken for a kashida stroke, whatever its glyph's shape.
 - **Control characters and kashida.** C0 controls other than tab, line feed and carriage return, and DEL, are dropped as
   they are read; none belong in a book's text. A C1 control (U+0080 to U+009F) is read as the Windows-1252 character
   with that code, since a font whose text map was written from that code page gives curly quotes, dashes and the
@@ -337,16 +339,25 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
 
 ## Errors and entry points
 
-- A page PDFium cannot read keeps its own slot as an empty page with its error (`KPPPage.error`); the converter OCRs
-  it like any page without text.
-- When memory runs out while pages are turned into paragraphs or lines (`kpp_styled_paragraphs`, `kpp_lines`,
-  `kpp_first_page_lines`), the call returns NULL with `KPL_ERR_MEMORY`, never a document with a page cut short or later
-  pages in the wrong slots. A `KPPBuilder` whose add failed stays failed: later adds fail too and
-  `kpp_builder_finish` frees it and returns NULL. The bridge's `readStyledParagraphsPerPage(forPDFAtPath:)` throws
+- A page PDFium cannot read keeps its own slot as an empty page with its error (`KPPPage.error`, never
+  `KPL_ERR_MEMORY`); the converter OCRs it like any page without text.
+- Memory running out is never such a page error. When any allocation fails while a page is read or laid out
+  (`KudosPDFLayout.c`), or while the document's line pitch is estimated first, `kpl_document_load_page` returns NULL
+  instead of an emptied page; a failed estimate is not kept, so the next call makes it again. Every allocation in
+  `KudosPDFLayout.c` is checked: none is passed over with a page laid out on less, or read without its fonts.
+- When memory runs out while pages are read, laid out, or turned into paragraphs or lines (`kpp_styled_paragraphs`,
+  `kpp_lines`, `kpp_first_page_lines`), the call returns NULL with `KPL_ERR_MEMORY`, never a document with a page
+  emptied or cut short, or later pages in the wrong slots. A `KPPBuilder` whose add failed stays failed: later adds
+  fail too and `kpp_builder_finish` frees it and returns NULL; a page handed to it (or to `kpp_page_lines`) whose own
+  error is `KPL_ERR_MEMORY` fails it the same way. The bridge's `readStyledParagraphsPerPage(forPDFAtPath:)` throws
   that as `KudosPDFTextErrorOutOfMemory` in `KudosPDFTextErrorDomain` (other codes are the other `KPLError` values),
   and `PDFWorkConverter` fails the import on it instead of falling back to OCR, which would import a short book as a
-  whole one. The C unit tests are built with `KPP_TESTING`, which lets them fail each allocation in
-  `KudosPDFParagraphs.c` in turn and check that every one fails the document.
+  whole one; the bridge's other entry points (`paragraphsPerPage`, `styledParagraphsPerPage`, `linesPerPage`,
+  `linesOfFirstPage`) return nil, never some of the pages. The bridge also fails any document that still holds a page
+  marked `KPL_ERR_MEMORY`. The C unit tests are built with `KPP_TESTING`, which routes every allocation in both
+  `KudosPDFLayout.c` and `KudosPDFParagraphs.c` through one counter, so they can fail each allocation of both files in
+  turn and check that every one fails the document (in all three entry points), the page load, or the layout of a
+  page built by hand. Without `KPP_TESTING` the allocation wrappers are the C library's own functions.
 - `kpp_first_page_lines` (bridge: `linesOfFirstPage(forPDFAtPath:)`) gives the first page's lines alone, as
   `kpp_lines` would, for the metadata page `PDFWorkConverter` parses; it lays out no other page (the line-pitch
   estimate every page's layout uses still samples up to 12 pages).

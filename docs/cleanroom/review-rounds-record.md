@@ -1,16 +1,16 @@
 # Adversarial review rounds: who changed the clean-room files, and what they had seen
 
 After the clean-room writers finished (2026-12-13), the branch `claude/rd-license-cleanroom` went through rounds of
-review from 2026-12-14 to 2026-12-18: adversarial rounds 1 and 2 on 2026-12-14, rounds 3 to 15 on 2026-12-16 and
+review from 2026-12-14 to 2026-12-19: adversarial rounds 1 and 2 on 2026-12-14, rounds 3 to 15 on 2026-12-16 and
 rounds 16 to 19 on 2026-12-17, at the owner's request ("you can use adversarial review subagents with fresh context to
-find bugs and inaccuracies in your code. until you can't find any other"), then round 20 on 2026-12-18, an outside
-review by another model family (GPT Astra), also at the owner's request.
+find bugs and inaccuracies in your code. until you can't find any other"), then two outside reviews by other model
+families, also at the owner's request: round 20 on 2026-12-18 (GPT Astra) and round 21 on 2026-12-19 (Gemini Carbon).
 
 Reviewers were always separate fresh-context sessions, which reported findings and edited nothing. Who then fixed the
 findings differed by round, and each row below says which:
 
-- Separate fresh-context fixer sessions fixed rounds 1 to 3, the round 4 and 5 PDF findings, and the round 20 editor
-  and PDF findings.
+- Separate fresh-context fixer sessions fixed rounds 1 to 3, the round 4 and 5 PDF findings, and the round 20 and 21
+  editor and PDF findings.
 - The coordinating session (the license thread) fixed every other row, as marked. It was never the original writer of
   any clean-room file and worked under the same reading rules as the writers.
 
@@ -28,13 +28,15 @@ Every reviewer and fixer prompt carried the same rules as the writers had:
 - Read Aloud: never read eSpeak or espeak-ng source.
 - Never open archiveofourown.org.
 
-Each fixer reported what it read, except the round 3 and round 20 PDF fixers (see their rows). The last column
+Each fixer reported what it read, except the round 3 and round 20 PDF fixers and the round 1 word counter edit (see
+their rows). The last column
 separates clean-room files from supporting files changed in the same round. Summary:
 
 | Round | Area | Fixer read | Files changed (clean-room; supporting) |
 |---|---|---|---|
 | 1 | PDF | spec, `PDF_ENGINE_PDFIUM.md`, current `KudosPDFLayout.*`, `KudosPDFParagraphs.*`, `KudosPDFText.*`, `Tests/pdf-layout`, the reviewer's repro PDFs | `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` |
 | 1 | Editor | spec, goldens, current `editor-core/src`, otwarchive's LICENSE file | clean-room: `clean.ts`, `sanitize.ts`, `paragraph-maker.ts`; supporting: `ruby.ts` |
+| 1 | Word counter | not recorded (most likely the coordinating session, with the round's path and index corrections in the docs); the round 21 outside review found the edit, and who made it and what they read were not kept; the edit corrected the spec path in the file's header comment and changed no code | clean-room: `AO3WordCounter.swift` (header comment only); supporting: `docs/cleanroom/wordcounter-tools/check.py` (usage text and a missing-file message) |
 | 2 | PDF | spec, `PDF_ENGINE_PDFIUM.md`, current layout files (and this branch's own earlier versions of them, to build a "before" binary), `Tests/pdf-layout`, the reviewer's repros | `KudosPDFLayout.c/.h` |
 | 2 | Editor | current `editor-core/src` files it changed, `docs/cleanroom` records, headings of section 6 of `docs/audits/editor-clean-room-record.md` on `claude/rd-license-editor` | clean-room: `paragraph-maker.ts`, `addressable.ts` (one regex); supporting: new `scan.ts`, `html5.ts` |
 | 3 | PDF | same rules; the session hit a usage limit before reporting, so its read list is not recorded. Its edits were checked afterwards by the coordinating session (tests, sanitizers, the reviewer's repros) | `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c` |
@@ -63,10 +65,13 @@ separates clean-room files from supporting files changed in the same round. Summ
 | 20 | Editor | a fresh-context fixer session (outside review by GPT Astra): the editor spec (the only file it opened outside `editor-core`), current `editor-core/src`, the goldens and tests | clean-room: `paragraph-maker.ts` (marker symbols), `sanitize.ts` (own-property attribute counts); supporting: `golden.test.ts`, `unit.test.ts`, `paste-cleaner.test.ts`, the regenerated bundle |
 | 20 | PDF | a fresh-context fixer session (outside review by GPT Astra), with the PDF rules in its prompt; it reported keeping them, but its full read list was not saved | clean-room: `KudosPDFParagraphs.c/.h` (out-of-memory failures, generated Unicode tables, spaced runs, first-page lines), `KudosPDFText.h/.m` (bridge errors); supporting: `PDFWorkConverter.swift`, `PDF_ENGINE_PDFIUM.md`, `Tests/pdf-layout` (new `gen_unicode_tables.py`) |
 | 20 | Other | the coordinating session: the fetch and pack scripts, the Read Aloud Swift files and tests, OCR cancellation in `PDFWorkConverter.swift` and `UserDocumentImport.swift`, `editor-core/NOTICE`, `tts-licences.md`, `REVIEW-LATER.md`, this record | none (no clean-room file) |
+| 21 | PDF | a fresh-context fixer session (outside review by Gemini Carbon): `pdf-pdfium-spec.md` (searched only), `PDF_ENGINE_PDFIUM.md`, current `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c/.h`, `KudosPDFText.h/.m`, `PDFWorkConverter.swift` (two parts), `Tests/pdf-layout` sources, `fpdf_text.h` (searched), its own probe PDFs and the sanitizer scripts. It ran `git diff --stat` and one `git diff` filtered to long added lines over `kudos-ao3-reader/Reading` and `docs`, both against this branch's last commit (no pre-branch text; the filtered one printed nothing) | clean-room: `KudosPDFLayout.c/.h` (every allocation counted by the test hook; memory failures fail the page and its load; surrogate pairs stepped in one place), `KudosPDFParagraphs.c/.h` (memory failures fail every entry point), `KudosPDFText.h/.m` (a page out of memory fails the document); supporting: `PDF_ENGINE_PDFIUM.md`, `Tests/pdf-layout` |
+| 21 | Editor | a fresh-context fixer session (outside review by Gemini Carbon): current `addressable.ts`, `sanitize.ts`, `clean.ts`, `words/index.ts`, `paragraph-maker.ts`, parts of `load.ts`, `unit.test.ts`, `scan.test.ts`, `scripts/bundle.ts`, and searches of `src/bridge`, `src/index.ts`, `build.ts`, `editor/verify.ts`; it did not open the spec | clean-room: `addressable.ts` (port tables), `sanitize.ts` (media, variant and escape tables); supporting: `unit.test.ts`, the regenerated bundle |
+| 21 | Other | the coordinating session: `KudosKokoroOnnx.c` and its new Linux test, the ONNX engine's live speed and respelling frontend, the pronunciation editor, the notices sync check, this record, `README.md`, `REVIEW-LATER.md` | none (no clean-room file) |
 
 None of the fixers whose reads are recorded opened MuPDF, otwarchive code, the pre-branch versions of the rewritten
 files, or AO3; the round 3 and round 20 PDF fixers had the same rules in their prompts, but their full reads are not
-recorded.
+recorded, and neither are the reads for the round 1 word counter comment edit.
 
 Findings that were left open are in `REVIEW-LATER.md` ("From the adversarial review", and "Outside review: GPT Astra"
-for round 20).
+for round 20, "Outside review: Gemini Carbon" for round 21).
