@@ -948,6 +948,56 @@ class ReadingQueueRepository(
         }
     }
 
+    /**
+     * iOS `WorkActionUndo.removeFromQueue`: takes [workIds] out of [queueId] (the works stay) and
+     * returns what Undo needs to put each membership back exactly, state and origin included.
+     * Null when none of them was in the queue.
+     */
+    suspend fun removeWorksWithUndo(queueId: String, workIds: List<String>): QueueRemovalUndo? {
+        val queue = queueDao.getQueueById(queueId) ?: return null
+        if (queue.kindRaw == ReadingQueueKind.SMART) return null
+        val snapshots = mutableListOf<ReadingQueueMembership>()
+        val prior = mutableMapOf<String, Pair<String?, Instant?>>()
+        for (workId in workIds.distinct()) {
+            val membership = queueDao.getMembershipForWork(queueId, workId)?.toDomain() ?: continue
+            workDao.getById(workId)?.let { prior[workId] = it.epubPreservationStatusRaw to it.preservedAt }
+            snapshots += membership
+        }
+        if (snapshots.isEmpty()) return null
+        for (membership in snapshots) removeWork(queueId, membership.workID)
+        return QueueRemovalUndo(queueId, ReadingQueue(queue.id, queue.name, queue.kindRaw).displayName, snapshots, prior)
+    }
+
+    /**
+     * iOS `WorkActionUndo.undoQueueRemoval`: each membership comes back under its own id with its
+     * stored state, order, note and origin; its tombstone is retracted. A work that rejoined the
+     * queue meanwhile, or a queue or work since deleted, is left alone. Returns true when any came back.
+     */
+    suspend fun undoQueueRemoval(undo: QueueRemovalUndo): Boolean {
+        var changed = false
+        database.withTransaction {
+            val queue = queueDao.getQueueById(undo.queueId) ?: return@withTransaction
+            if (queue.isDeleted || queue.kindRaw == ReadingQueueKind.SMART) return@withTransaction
+            val now = clock()
+            for (snapshot in undo.memberships) {
+                val work = workDao.getById(snapshot.workID) ?: continue
+                if (work.isDeleted) continue
+                if (queueDao.getMembershipForWork(undo.queueId, snapshot.workID) != null) continue
+                queueDao.upsertMembership(snapshot.copy(lastModifiedAt = now).toEntity())
+                tombstoneDao.deleteByRecord(snapshot.id, SyncTombstoneRecordType.READING_QUEUE_MEMBERSHIP)
+                normalizeWork(snapshot.workID, now, markModified = true)
+                val prior = undo.priorPreservation[snapshot.workID]
+                val normalized = workDao.getById(snapshot.workID)
+                if (prior != null && normalized != null && normalized.epubPreservationStatusRaw == prior.first) {
+                    workDao.upsert(normalized.copy(preservedAt = prior.second))
+                }
+                changed = true
+            }
+            if (changed) touchQueueMembershipChanged(undo.queueId, now)
+        }
+        return changed
+    }
+
     /** LIB-5 Sort New: the engine that applies and undoes one-at-a-time decisions. */
     internal val sortNew: QueueSortNewEngine by lazy { QueueSortNewEngine(database, this, clock) }
 
@@ -1178,4 +1228,16 @@ data class QueueMembershipOrigin(
         /** iOS `ReadingQueueMembershipOrigin(kind: .manual)`. */
         val manual = QueueMembershipOrigin("manual")
     }
+}
+
+/** What [ReadingQueueRepository.undoQueueRemoval] needs (iOS `WorkUndoRecord.QueueRemoval`). */
+data class QueueRemovalUndo(
+    val queueId: String,
+    val queueName: String,
+    val memberships: List<ReadingQueueMembership>,
+    val priorPreservation: Map<String, Pair<String?, Instant?>>
+) {
+    /** iOS `WorkActionUndo.queueRemovalMessage` for one queue, no work sent to Recently Deleted. */
+    val message: String
+        get() = if (memberships.size == 1) "Removed from $queueName." else "Removed ${memberships.size} works from $queueName."
 }

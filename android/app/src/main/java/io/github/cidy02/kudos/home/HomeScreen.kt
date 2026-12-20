@@ -145,7 +145,10 @@ fun HomeScreen(
     suspend fun reloadQueues() {
         val repo = queueRepository ?: return
         try {
-            queues = HomeQueuePreview.load(repo.listQueues()) { queueId ->
+            queues = HomeQueuePreview.load(
+                repo.listQueues(),
+                membershipsFor = { queueId -> repo.listWorks(queueId).map { it.membership } }
+            ) { queueId ->
                 repo.listWorks(queueId).mapNotNull { it.work }
             }
         } catch (cancelled: CancellationException) {
