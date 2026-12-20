@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -85,6 +87,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.cidy02.kudos.ui.subject.KudosTokens
 import io.github.cidy02.kudos.ui.subject.LocalKudosTokens
+import io.github.cidy02.kudos.ui.subject.SubjectSegmentedControl
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
 import kotlinx.coroutines.launch
 import org.readium.r2.shared.publication.Publication
@@ -164,9 +167,27 @@ internal fun ReaderSearchContent(
     dismiss: () -> Unit,
     onSelectHit: (ReaderSearchHit) -> Unit,
     onBookmarkHit: (ReaderSearchHit) -> Unit,
-    onLoadMore: (Int) -> Unit
+    onLoadMore: (Int) -> Unit,
+    initialScope: ReaderSearchCopy.Scope = ReaderSearchCopy.Scope.WholeWork
 ) {
     val focus = remember { FocusRequester() }
+    // iOS opens on Whole Work, and only offers the picker when the reader has a live chapter.
+    var scope by remember { mutableStateOf(initialScope) }
+    val showsScope = currentSpineIndex != null
+    val activeScope = if (showsScope) scope else ReaderSearchCopy.Scope.WholeWork
+    // "This Chapter" has hits on the way but they haven't landed as the first group yet.
+    val currentChapterPending = ReaderSearchGrouping.isCurrentChapterPending(
+        groups, state.isSearchingCurrentChapter, currentSpineIndex
+    )
+    val visibleGroups = ReaderSearchGrouping.visibleGroups(groups, activeScope, currentSpineIndex)
+    // This Chapter draws no rows near the end of what is loaded, so nothing scrolls into view to
+    // ask for the next page: ask from here until the chapter's hits arrive (iOS
+    // `continueThisChapterSearchIfNeeded`).
+    LaunchedEffect(activeScope, currentChapterPending, state.isLoadingMore, state.hits.size) {
+        if (ReaderSearchCopy.shouldContinuePaging(activeScope, currentChapterPending, state.isLoadingMore)) {
+            state.hits.lastOrNull()?.let { onLoadMore(it.id) }
+        }
+    }
         CompositionLocalProvider(LocalKudosTokens provides tokens, LocalContentColor provides tokens.primaryInk) {
             LaunchedEffect(focus) { focus.requestFocus() }
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).navigationBarsPadding()) {
@@ -196,7 +217,8 @@ internal fun ReaderSearchContent(
                         imeAction = ImeAction.Search
                     ),
                     keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                    modifier = Modifier.semantics { contentDescription = "Find in Work" }.padding(horizontal = 16.dp).padding(bottom = 12.dp)
+                    modifier = Modifier.semantics { contentDescription = ReaderSearchCopy.SEARCH_FIELD_ACCESSIBILITY_LABEL }
+                        .padding(horizontal = 16.dp).padding(bottom = 12.dp)
                         .fillMaxWidth().focusRequester(focus),
                     decorationBox = { field ->
                         Row(
@@ -207,7 +229,7 @@ internal fun ReaderSearchContent(
                         ) {
                             Icon(Icons.Filled.Search, contentDescription = null, tint = tokens.secondaryInk)
                             Box(Modifier.weight(1f)) {
-                                if (query.isEmpty()) Text("Find in Work", color = tokens.secondaryInk)
+                                if (query.isEmpty()) Text(ReaderSearchCopy.SEARCH_FIELD_ACCESSIBILITY_LABEL, color = tokens.secondaryInk)
                                 field()
                             }
                             if (query.isNotEmpty()) {
@@ -221,6 +243,16 @@ internal fun ReaderSearchContent(
                         }
                     }
                 )
+                if (showsScope) {
+                    SubjectSegmentedControl(
+                        options = ReaderSearchCopy.Scope.entries,
+                        selected = scope,
+                        onSelect = { scope = it },
+                        title = { ReaderSearchCopy.scopeTitle(it, state.hits.size, state.hasMore) },
+                        contentDescription = ReaderSearchCopy.SCOPE_ACCESSIBILITY_LABEL,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                    )
+                }
                 when (state.phase) {
                     ReaderSearchPhase.Idle -> SearchEmptyState("Find in Work", "")
                     ReaderSearchPhase.Searching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -231,9 +263,16 @@ internal fun ReaderSearchContent(
                         if (state.hits.isEmpty()) {
                             // iOS uses ContentUnavailableView.search(text: query), a system-provided string.
                             SearchEmptyState("No Results for “$query”", "Check the spelling or try a new search.")
+                        } else if (ReaderSearchGrouping.showsEmptyThisChapter(activeScope, currentChapterPending, visibleGroups)) {
+                            SearchEmptyState(
+                                ReaderSearchCopy.EMPTY_THIS_CHAPTER_TITLE,
+                                ReaderSearchCopy.emptyThisChapterMessage(state.hits.size),
+                                actionTitle = ReaderSearchCopy.SHOW_WHOLE_WORK_ACTION_TITLE,
+                                onAction = { scope = ReaderSearchCopy.Scope.WholeWork }
+                            )
                         } else {
                             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
-                                if (state.isSearchingCurrentChapter && groups.firstOrNull()?.spineIndex != currentSpineIndex) {
+                                if (currentChapterPending) {
                                     item(key = "pending") {
                                         SearchGroupTitle("This Chapter")
                                         Row(
@@ -246,8 +285,10 @@ internal fun ReaderSearchContent(
                                         }
                                     }
                                 }
-                                groups.forEach { group ->
-                                    item(key = "group:${group.spineIndex}") { SearchGroupTitle(group.title) }
+                                visibleGroups.forEach { group ->
+                                    item(key = "group:${group.spineIndex}") {
+                                        SearchGroupTitle(ReaderSearchCopy.sectionHeaderTitle(group.title, group.results.size))
+                                    }
                                     items(group.results, key = { it.id }) { hit ->
                                         LaunchedEffect(hit.id) { onLoadMore(hit.id) }
                                         SearchResultRow(
@@ -276,7 +317,13 @@ internal fun ReaderSearchContent(
 }
 
 @Composable
-private fun SearchEmptyState(title: String, message: String, failed: Boolean = false) {
+private fun SearchEmptyState(
+    title: String,
+    message: String,
+    failed: Boolean = false,
+    actionTitle: String? = null,
+    onAction: (() -> Unit)? = null
+) {
     val tokens = LocalKudosTokens.current
     Column(
         Modifier.fillMaxSize().padding(24.dp),
@@ -290,6 +337,19 @@ private fun SearchEmptyState(title: String, message: String, failed: Boolean = f
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         if (message.isNotEmpty()) {
             Text(message, color = tokens.secondaryInk, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+        }
+        if (actionTitle != null && onAction != null) {
+            // iOS `.buttonStyle(.accentProminent)`: a filled capsule in the reader's accent.
+            Button(
+                onClick = onAction,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tokens.scopePalette.tint,
+                    contentColor = tokens.scopePalette.labelOnTint
+                ),
+                modifier = Modifier.padding(top = 16.dp)
+            ) {
+                Text(actionTitle, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

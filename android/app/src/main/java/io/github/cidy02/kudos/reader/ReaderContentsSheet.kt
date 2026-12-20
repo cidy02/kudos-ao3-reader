@@ -2,7 +2,13 @@ package io.github.cidy02.kudos.reader
 
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.foundation.background
@@ -59,31 +65,119 @@ import io.github.cidy02.kudos.ui.subject.SubjectSegmentedControl
 import io.github.cidy02.kudos.ui.subject.ToolbarCircleButton
 import kotlin.math.roundToInt
 
+/** The Contents sheet's segments (iOS `ReaderContentsSegment`). */
+enum class ReaderContentsSegment(val title: String) {
+    CHAPTERS("Contents"),
+    BOOKMARKS("Bookmarks"),
+    NOTES("Highlights")
+}
+
+/** Copy for the Contents sheet, ported from iOS `ReaderContentsLabels`. */
+object ReaderContentsLabels {
+    data class ChapterRowPresentation(
+        val number: String,
+        val isCurrent: Boolean,
+        val state: String,
+        val accessibilityLabel: String
+    )
+
+    /** "Bookmarks · 3"; Contents, and an empty list, carry no count. */
+    fun segmentTitle(segment: ReaderContentsSegment, count: Int): String =
+        if (segment == ReaderContentsSegment.CHAPTERS || count <= 0) segment.title else "${segment.title} · $count"
+
+    /** "22% of the work · about 4 hr 10 min left", or the percent alone with no honest estimate. */
+    fun progress(percent: Int, remainingPositions: Int?): String {
+        val place = "$percent% of the work"
+        // Under half a minute rounds to "0 min": say nothing rather than "about 0 min left".
+        if (remainingPositions == null || ReaderTimeEstimate.minutesForPositions(remainingPositions) <= 0) return place
+        return "$place · about ${ReaderTimeEstimate.workRemainingLabel(remainingPositions)}"
+    }
+
+    fun chapterRow(
+        section: ReaderSection,
+        currentSpineIndex: Int?,
+        currentChapterProgression: Double?,
+        storyChapterWords: List<Int>?
+    ): ChapterRowPresentation {
+        val isCurrent = currentSpineIndex != null && section.spineIndex == currentSpineIndex
+        val storyIndex = section.storyChapterIndex
+        val number = if (section.kind == ReaderSectionKind.CHAPTER && storyIndex != null) "$storyIndex" else ""
+        val state = when {
+            isCurrent -> {
+                val percent = currentChapterProgression?.takeIf { it.isFinite() }
+                    ?.let { (it * 100).roundToInt().coerceIn(0, 100) } ?: 0
+                "$percent% · reading"
+            }
+            currentSpineIndex == null -> ""
+            section.spineIndex < currentSpineIndex -> if (section.kind == ReaderSectionKind.CHAPTER) "read" else ""
+            else -> {
+                val words = storyIndex?.takeIf { section.kind == ReaderSectionKind.CHAPTER }
+                    ?.let { storyChapterWords?.getOrNull(it - 1) }
+                if (words != null && words > 0) {
+                    val minutes = maxOf(1, (words / ReaderTimeEstimate.READING_WORDS_PER_MINUTE).roundToInt())
+                    ReaderTimeEstimate.durationLabel(minutes)
+                } else ""
+            }
+        }
+        val accessibilityLabel = buildList {
+            if (number.isNotEmpty()) add(number)
+            add(section.title)
+            if (state.isNotEmpty()) add(state)
+        }.joinToString(", ")
+        return ChapterRowPresentation(number, isCurrent, state, accessibilityLabel)
+    }
+}
+
 /**
  * Contents sheet matching iOS `ReaderContentsSheet.swift`:
  * Segmented control for Contents, Bookmarks, and Highlights.
  * Highlights display with a quote bar in their saved highlight swatch color.
+ *
+ * Chapter rows are the reader's [ReaderSection]s, as on iOS: story chapters are numbered,
+ * the current one is tinted and says how far into it the reader is, earlier chapters say
+ * "read" and later ones how long they take. `.other` sections are not listed.
  */
 @Composable
 fun ReaderContentsSheet(
-    entries: List<ReaderTocEntry>,
+    sections: List<ReaderSection>,
     bookmarks: List<ReadingAnnotation>,
     highlights: List<ReadingAnnotation>,
     initialTab: Int = 0,
-    onSelectEntry: (ReaderTocEntry) -> Unit,
+    onSelectSection: (ReaderSection) -> Unit,
     onSelectAnnotation: (ReadingAnnotation) -> Unit,
     onDeleteAnnotation: (ReadingAnnotation) -> Unit,
-    onBookmarkEntry: ((ReaderTocEntry) -> Unit)? = null,
-    onAddNoteToEntry: ((ReaderTocEntry) -> Unit)? = null,
+    onBookmarkSection: ((ReaderSection) -> Unit)? = null,
+    onAddNoteToSection: ((ReaderSection) -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** Closes the sheet: the tick its sibling sheets have beside their titles. */
     onDone: (() -> Unit)? = null,
-    /** Where in the work a chapter starts, as a whole percent (iOS `chapterStartPercent`). */
-    startPercent: (ReaderTocEntry) -> Int? = { null }
+    /**
+     * Where in the work a chapter starts, as a whole percent (iOS `chapterStartPercent`). As on
+     * iOS it is only the readiness signal for Bookmark and Add Note: both anchor to the
+     * chapter's first position, which arrives after the section list does.
+     */
+    startPercent: (ReaderSection) -> Int? = { null },
+    /** The sheet's title: the work's, as iOS's navigation title. */
+    title: String = "Contents",
+    /** The reader's live spine item (iOS `currentSpineIndex ?? work.lastSpineIndex`). */
+    currentSpineIndex: Int? = null,
+    /** How far into the current chapter the reader is, 0…1. */
+    currentChapterProgression: Double? = null,
+    /** Story chapters' word counts, in reading order (iOS `chapterLengths?.words`). */
+    storyChapterWords: List<Int>? = null,
+    /** "x% of the work · about N min left" under the segments, when the place is known. */
+    progressLabel: String? = null
 ) {
     val tokens = LocalKudosTokens.current
     var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
-    val tabs = listOf("Contents", "Bookmarks", "Highlights")
+    val segments = ReaderContentsSegment.entries
+    fun count(segment: ReaderContentsSegment) = when (segment) {
+        ReaderContentsSegment.CHAPTERS -> 0
+        ReaderContentsSegment.BOOKMARKS -> bookmarks.size
+        ReaderContentsSegment.NOTES -> highlights.size
+    }
+    // `.other` sections have no heading of their own and aren't part of the story (iOS).
+    val rows = remember(sections) { sections.filter { it.kind != ReaderSectionKind.OTHER } }
 
     Column(
         modifier = modifier
@@ -97,8 +191,8 @@ fun ReaderContentsSheet(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Contents", color = tokens.primaryInk, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f))
+            Text(title.ifBlank { "Contents" }, color = tokens.primaryInk, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (onDone != null) {
                 ToolbarCircleButton(onClick = onDone, accessibilityName = "Done") {
                     Icon(Icons.Filled.Check, contentDescription = null, tint = tokens.accentInk)
@@ -108,18 +202,26 @@ fun ReaderContentsSheet(
         // The app's segmented control, as iOS draws it and as every other choice of this kind
         // in the app. It was Material's row of tabs, on a strip of another colour.
         SubjectSegmentedControl(
-            options = tabs.indices.toList(),
+            options = segments.indices.toList(),
             selected = selectedTab,
             onSelect = { selectedTab = it },
-            title = { tabs[it] },
-            contentDescription = "Section",
+            title = { ReaderContentsLabels.segmentTitle(segments[it], count(segments[it])) },
+            contentDescription = "Contents sections",
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
+        if (progressLabel != null) {
+            Text(
+                progressLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.secondaryInk,
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+            )
+        }
 
         when (selectedTab) {
             0 -> {
                 // Chapters
-                if (entries.isEmpty()) {
+                if (rows.isEmpty()) {
                     SheetEmptyState(
                         icon = Icons.Filled.Bookmark,
                         title = "No Chapters",
@@ -129,58 +231,33 @@ fun ReaderContentsSheet(
                     LazyColumn(
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
-                        itemsIndexed(entries, key = { _, entry -> "${entry.depth}:${entry.href}:${entry.title}" }) { index, entry ->
-                            val percent = startPercent(entry)
+                        itemsIndexed(rows, key = { _, section -> section.spineIndex }) { index, section ->
+                            val presentation = ReaderContentsLabels.chapterRow(
+                                section, currentSpineIndex, currentChapterProgression, storyChapterWords
+                            )
+                            val ready = startPercent(section) != null
                             val actions = buildList {
                                 add(SwipeAction("Go", Icons.AutoMirrored.Filled.ArrowForward, tokens.scopePalette.tint) {
-                                    onSelectEntry(entry)
+                                    onSelectSection(section)
                                 })
-                                if (percent != null) {
-                                    if (onBookmarkEntry != null) add(SwipeAction("Bookmark", Icons.Filled.Bookmark, Color(0xFFFF9500)) {
-                                        onBookmarkEntry(entry)
+                                if (ready) {
+                                    if (onBookmarkSection != null) add(SwipeAction("Bookmark", Icons.Filled.Bookmark, Color(0xFFFF9500)) {
+                                        onBookmarkSection(section)
                                     })
-                                    if (onAddNoteToEntry != null) add(SwipeAction("Add Note", Icons.Filled.BorderColor, Color.Gray) {
-                                        onAddNoteToEntry(entry)
+                                    if (onAddNoteToSection != null) add(SwipeAction("Add Note", Icons.Filled.BorderColor, Color.Gray) {
+                                        onAddNoteToSection(section)
                                     })
                                 }
                             }
                             SwipeActionRow(leading = emptyList(), trailing = actions) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(tokens.background)
-                                        .clickable { onSelectEntry(entry) }
-                                        // TalkBack can't swipe a row open: the same actions are in its
-                                        // actions menu, as iOS's swipe actions are in VoiceOver's rotor.
-                                        .semantics {
-                                            customActions = actions.map { CustomAccessibilityAction(it.label) { it.onClick(); true } }
-                                        }
-                                        .padding(
-                                            start = (20 + entry.depth * 16).dp,
-                                            end = 20.dp,
-                                            top = 12.dp,
-                                            bottom = 12.dp
-                                        ),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = entry.title,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = tokens.primaryInk,
-                                        maxLines = if (isAccessibilityFontScale()) 5 else 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (percent != null) Text(
-                                        text = "$percent%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = tokens.secondaryInk
-                                    )
-                                }
+                                ChapterRow(
+                                    section = section,
+                                    presentation = presentation,
+                                    actions = actions,
+                                    onSelect = { onSelectSection(section) }
+                                )
                             }
-                            if (index < entries.lastIndex) HorizontalDivider(Modifier.testTag("Contents separator").padding(start = 20.dp), thickness = 0.5.dp, color = tokens.separator)
+                            if (index < rows.lastIndex) HorizontalDivider(Modifier.testTag("Contents separator").padding(start = 20.dp), thickness = 0.5.dp, color = tokens.separator)
                         }
                     }
                 }
@@ -228,6 +305,75 @@ fun ReaderContentsSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * One Contents row (iOS `chapterRowContent`): a number column, the title (semibold in the
+ * accent ink on the current chapter) and the state on the trailing edge. At an accessibility
+ * text size the state moves under the title. TalkBack hears the one combined label.
+ */
+@Composable
+private fun ChapterRow(
+    section: ReaderSection,
+    presentation: ReaderContentsLabels.ChapterRowPresentation,
+    actions: List<SwipeAction>,
+    onSelect: () -> Unit
+) {
+    val tokens = LocalKudosTokens.current
+    val large = isAccessibilityFontScale()
+    val fill = if (presentation.isCurrent) tokens.accent.copy(alpha = 0.08f).compositeOver(tokens.background)
+        else tokens.background
+    val numberStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+    val titleStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontWeight = if (presentation.isCurrent) FontWeight.SemiBold else FontWeight.Normal
+    )
+    val titleColor = if (presentation.isCurrent) tokens.accentInk else tokens.primaryInk
+    val stateStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+    val rowModifier = Modifier
+        .fillMaxWidth()
+        .background(fill)
+        .clickable(onClick = onSelect)
+        // One spoken label, as iOS's `.accessibilityElement(children: .ignore)`. TalkBack can't
+        // swipe a row open: the same actions are in its actions menu, as iOS's swipe actions
+        // are in VoiceOver's rotor.
+        .clearAndSetSemantics {
+            contentDescription = presentation.accessibilityLabel
+            role = Role.Button
+            onClick { onSelect(); true }
+            customActions = actions.map { CustomAccessibilityAction(it.label) { it.onClick(); true } }
+        }
+    if (large) {
+        Column(
+            modifier = rowModifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (presentation.number.isNotEmpty()) {
+                    Text(presentation.number, style = numberStyle, color = tokens.secondaryInk,
+                        modifier = Modifier.alignByBaseline())
+                }
+                Text(section.title, style = titleStyle, color = titleColor, maxLines = 5,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
+            }
+            if (presentation.state.isNotEmpty()) {
+                Text(presentation.state, style = stateStyle, color = tokens.secondaryInk)
+            }
+        }
+    } else {
+        Row(
+            modifier = rowModifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(presentation.number, style = numberStyle, color = tokens.secondaryInk,
+                modifier = Modifier.widthIn(min = 26.dp).alignByBaseline())
+            Text(section.title, style = titleStyle, color = titleColor, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alignByBaseline())
+            if (presentation.state.isNotEmpty()) {
+                Text(presentation.state, style = stateStyle, color = tokens.secondaryInk,
+                    modifier = Modifier.padding(start = 8.dp).alignByBaseline())
             }
         }
     }

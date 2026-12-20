@@ -161,15 +161,15 @@ class Brief3gxParityTest {
             manifest = org.readium.r2.shared.publication.Manifest(metadata = org.readium.r2.shared.publication.Metadata()))
         show { io.github.cidy02.kudos.reader.ReaderSearchSheet(publication, emptyList(), null,
             LocalKudosTokens.current, {}, {}, {}) }
-        compose.onNodeWithContentDescription("Find in Work").performTextInput("lantern")
-        compose.onNodeWithContentDescription("Find in Work").assert(hasSetTextAction()).assertTextEquals("lantern")
+        compose.onNodeWithContentDescription("Find in this work").performTextInput("lantern")
+        compose.onNodeWithContentDescription("Find in this work").assert(hasSetTextAction()).assertTextEquals("lantern")
     }
 
     @Test fun bookmarkListIncludesTheSavedPassageAndNote() {
         val mark = ReadingAnnotation(workID = "book", kindRaw = "bookmark", chapterTitle = "Chapter", progression = 0.42,
             selectedText = "A passage worth keeping", note = "My note about this page")
-        show { ReaderContentsSheet(emptyList(), listOf(mark), emptyList(), onSelectEntry = {}, onSelectAnnotation = {}, onDeleteAnnotation = {}) }
-        compose.onNodeWithText("Bookmarks").performClick()
+        show { ReaderContentsSheet(emptyList(), listOf(mark), emptyList(), onSelectSection = {}, onSelectAnnotation = {}, onDeleteAnnotation = {}) }
+        compose.onNodeWithText("Bookmarks · 1").performClick()
         compose.onNodeWithText(mark.note).assertExists()
         compose.onNodeWithText(mark.selectedText).assertExists()
         val chapter = compose.onNodeWithText("Chapter", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -189,7 +189,7 @@ class Brief3gxParityTest {
         val mark = ReadingAnnotation(workID = "book", kindRaw = "highlight", chapterTitle = "First line\nSecond line",
             selectedText = "Passage", note = "Note one\nNote two\nNote three")
         show { ReaderContentsSheet(emptyList(), emptyList(), listOf(mark), initialTab = 2,
-            onSelectEntry = {}, onSelectAnnotation = {}, onDeleteAnnotation = {}) }
+            onSelectSection = {}, onSelectAnnotation = {}, onDeleteAnnotation = {}) }
         fun lines(text: String): Int {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(text, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }

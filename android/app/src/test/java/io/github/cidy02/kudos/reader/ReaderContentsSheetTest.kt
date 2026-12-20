@@ -6,6 +6,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performTouchInput
@@ -29,31 +31,34 @@ import org.robolectric.annotation.Config
 class ReaderContentsSheetTest {
     @get:Rule val compose = createComposeRule()
 
+    private val ready = ReaderSection("ch1.xhtml", "Chapter 1: The Arcade", ReaderSectionKind.CHAPTER, 0, 1)
+    private val pending = ReaderSection("ch2.xhtml", "Chapter 2: Nine Minutes", ReaderSectionKind.CHAPTER, 1, 2)
+
     @Test fun chapterActionsAreRevealedBySwipeAndNeedAKnownPosition() {
-        val ready = ReaderTocEntry("Chapter 1: The Arcade", "ch1.xhtml")
-        val pending = ReaderTocEntry("Chapter 2: Nine Minutes", "ch2.xhtml")
-        val selected = mutableListOf<ReaderTocEntry>()
-        val bookmarked = mutableListOf<ReaderTocEntry>()
-        val noted = mutableListOf<ReaderTocEntry>()
+        val selected = mutableListOf<ReaderSection>()
+        val bookmarked = mutableListOf<ReaderSection>()
+        val noted = mutableListOf<ReaderSection>()
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                     ReaderContentsSheet(listOf(ready, pending), emptyList(), emptyList(),
-                        onSelectEntry = { selected += it }, onSelectAnnotation = {}, onDeleteAnnotation = {},
-                        onBookmarkEntry = { bookmarked += it }, onAddNoteToEntry = { noted += it },
+                        onSelectSection = { selected += it }, onSelectAnnotation = {}, onDeleteAnnotation = {},
+                        onBookmarkSection = { bookmarked += it }, onAddNoteToSection = { noted += it },
                         startPercent = { if (it == ready) 0 else null })
                 }
             }
         }
+        val readyRow = "1, ${ready.title}"
+        val pendingRow = "2, ${pending.title}"
         compose.onNodeWithText("Bookmark").assertDoesNotExist()
         compose.onNodeWithText("Add Note").assertDoesNotExist()
-        compose.onNodeWithText(ready.title).performTouchInput { swipeLeft() }
+        compose.onNodeWithContentDescription(readyRow).performTouchInput { swipeLeft() }
         compose.onNodeWithText("Bookmark").assertIsDisplayed().performClick()
         assertEquals(listOf(ready), bookmarked)
-        compose.onNodeWithText(ready.title).performTouchInput { swipeLeft() }
+        compose.onNodeWithContentDescription(readyRow).performTouchInput { swipeLeft() }
         compose.onNodeWithText("Add Note").performClick()
         assertEquals(listOf(ready), noted)
-        compose.onNodeWithText(pending.title).performTouchInput { swipeLeft() }
+        compose.onNodeWithContentDescription(pendingRow).performTouchInput { swipeLeft() }
         compose.onNodeWithText("Bookmark").assertDoesNotExist()
         compose.onNodeWithText("Add Note").assertDoesNotExist()
         compose.onNodeWithText("Go").performClick()
@@ -62,45 +67,85 @@ class ReaderContentsSheetTest {
 
     /** A86: TalkBack can't swipe a row open, so the row offers the same actions in its menu. */
     @Test fun chapterActionsAreInTalkBacksActionsMenu() {
-        val ready = ReaderTocEntry("Chapter 1: The Arcade", "ch1.xhtml")
-        val pending = ReaderTocEntry("Chapter 2: Nine Minutes", "ch2.xhtml")
-        val bookmarked = mutableListOf<ReaderTocEntry>()
+        val bookmarked = mutableListOf<ReaderSection>()
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
                 ReaderContentsSheet(listOf(ready, pending), emptyList(), emptyList(),
-                    onSelectEntry = {}, onSelectAnnotation = {}, onDeleteAnnotation = {},
-                    onBookmarkEntry = { bookmarked += it }, onAddNoteToEntry = {},
+                    onSelectSection = {}, onSelectAnnotation = {}, onDeleteAnnotation = {},
+                    onBookmarkSection = { bookmarked += it }, onAddNoteToSection = {},
                     startPercent = { if (it == ready) 0 else null })
             }
         }
-        fun actions(title: String) = compose.onNodeWithText(title).fetchSemanticsNode()
+        fun actions(label: String) = compose.onNodeWithContentDescription(label).fetchSemanticsNode()
             .config.getOrNull(SemanticsActions.CustomActions).orEmpty()
-        assertEquals(listOf("Go", "Bookmark", "Add Note"), actions(ready.title).map { it.label })
-        assertEquals(listOf("Go"), actions(pending.title).map { it.label })
-        compose.runOnIdle { actions(ready.title).first { it.label == "Bookmark" }.action() }
+        assertEquals(listOf("Go", "Bookmark", "Add Note"), actions("1, ${ready.title}").map { it.label })
+        assertEquals(listOf("Go"), actions("2, ${pending.title}").map { it.label })
+        compose.runOnIdle { actions("1, ${ready.title}").first { it.label == "Bookmark" }.action() }
         assertEquals(listOf(ready), bookmarked)
     }
 
-    @Test fun theSheetHasATitleADoneAndEachChaptersStart() {
+    /**
+     * READ-11 (iOS board 28): numbered story chapters, the current one's place, "read" before it
+     * and time estimates after it; front matter unnumbered and `.other` not listed. The start
+     * percent is only the actions' readiness signal now, as on iOS, and is not drawn.
+     */
+    @Test fun theSheetHasATitleADoneAndEachChaptersPlace() {
         var done = 0
+        var selected: ReaderSection? = null
+        val sections = listOf(
+            ReaderSection("pre.xhtml", "Preface", ReaderSectionKind.PREFACE, 0, null),
+            ReaderSection("ch1.xhtml", "Instruments", ReaderSectionKind.CHAPTER, 1, 1),
+            ReaderSection("ch2.xhtml", "The Salt Road", ReaderSectionKind.CHAPTER, 2, 2),
+            ReaderSection("ch3.xhtml", "White Ground", ReaderSectionKind.CHAPTER, 3, 3),
+            ReaderSection("misc.xhtml", "Section 5", ReaderSectionKind.OTHER, 4, null)
+        )
         compose.setContent {
             KudosTheme(KudosThemeMode.Light) {
                 ReaderContentsSheet(
-                    entries = listOf(ReaderTocEntry("Chapter 1: The Arcade", "OEBPS/ch1.xhtml"),
-                        ReaderTocEntry("Chapter 2: Nine Minutes", "OEBPS/ch2.xhtml#start")),
+                    sections = sections,
                     bookmarks = emptyList(), highlights = emptyList(),
-                    onSelectEntry = {}, onSelectAnnotation = {}, onDeleteAnnotation = {},
+                    onSelectSection = { selected = it }, onSelectAnnotation = {}, onDeleteAnnotation = {},
                     onDone = { done++ },
-                    startPercent = { mapOf("ch1.xhtml" to 0, "ch2.xhtml" to 50)[ReaderSectionBuilder.hrefKey(it.href)] }
+                    startPercent = { 50 },
+                    title = "The Lantern Keeper",
+                    currentSpineIndex = 2,
+                    currentChapterProgression = 0.22,
+                    storyChapterWords = listOf(1000, 1000, 3600),
+                    progressLabel = ReaderContentsLabels.progress(22, 273)
                 )
             }
         }
-        compose.onNodeWithText("0%").assertExists()
-        compose.onNodeWithText("50%").assertExists()
+        compose.onNodeWithText("The Lantern Keeper").assertExists()
+        compose.onNodeWithText("22% of the work · about 4 hr 10 min left").assertExists()
+        compose.onNodeWithContentDescription("Preface").assertExists()
+        compose.onNodeWithContentDescription("1, Instruments, read").assertExists()
+        compose.onNodeWithContentDescription("2, The Salt Road, 22% · reading").assertExists()
+        compose.onNodeWithContentDescription("3, White Ground, 18 min").assertExists().performClick()
+        compose.runOnIdle { assertEquals(sections[3], selected) }
+        compose.onNodeWithContentDescription("Section 5", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("50%").assertDoesNotExist()
         compose.onNodeWithContentDescription("Done").performClick()
         assertEquals(1, done)
         compose.onNodeWithText("Bookmarks").performClick()
         compose.onNodeWithText("No Bookmarks Yet").assertExists()
+    }
+
+    /** iOS `ReaderContentsLabels.segmentTitle`: the mark lists carry their counts. */
+    @Test fun segmentTitlesCountTheMarks() {
+        val mark = io.github.cidy02.kudos.core.model.ReadingAnnotation(workID = "book", kindRaw = "bookmark",
+            chapterTitle = "Chapter", progression = 0.42)
+        val highlight = io.github.cidy02.kudos.core.model.ReadingAnnotation(workID = "book", kindRaw = "highlight",
+            chapterTitle = "Chapter", selectedText = "Passage")
+        compose.setContent {
+            KudosTheme(KudosThemeMode.Light) {
+                ReaderContentsSheet(listOf(ready), listOf(mark), listOf(highlight, highlight.copy(id = "second")),
+                    onSelectSection = {}, onSelectAnnotation = {}, onDeleteAnnotation = {}, title = "A Work")
+            }
+        }
+        compose.onNodeWithText("Contents").assertExists()
+        compose.onNodeWithText("Bookmarks · 1").assertExists()
+        compose.onNodeWithText("Highlights · 2").performClick()
+        compose.onAllNodesWithText("Passage").assertCountEquals(2)
     }
 
     @Test fun aFileStartsWhereItsFirstPositionDoes() {

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
@@ -115,16 +116,18 @@ internal fun readerFanPills(
     onFind: () -> Unit,
     onComments: (Long, Int?) -> Unit,
     onSettings: () -> Unit,
-    onRebuild: (() -> Unit)? = null
+    onRebuild: (() -> Unit)? = null,
+    /** This work's bookmarks plus highlights (iOS `bookmarksPillTitle`). */
+    bookmarkCount: Int = 0
 ): List<ReaderFanMenuPill> = buildList {
     add(ReaderFanMenuPill(
         id = "contents",
-        title = percent?.let { "Contents · $it%" } ?: "Contents",
+        title = ReaderMenuCopy.contentsRowTitle(percent),
         icon = Icons.AutoMirrored.Filled.List,
         action = { onContents(0) }
     ))
     add(ReaderFanMenuPill(
-        id = "bookmarks", title = "Bookmarks & Highlights", icon = Icons.Filled.Bookmark,
+        id = "bookmarks", title = ReaderMenuCopy.bookmarksRowTitle(bookmarkCount), icon = Icons.Filled.Bookmark,
         action = { onContents(1) }
     ))
     add(ReaderFanMenuPill(
@@ -378,6 +381,10 @@ private fun FanMenuPillItem(
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.Normal,
                 color = if (pill.isEnabled) tokens.primaryInk else tokens.secondaryInk,
+                // iOS: one line, set down to 0.8 of its size before it would wrap, so a counted
+                // "Bookmarks & Highlights · 12" stays whole. At an accessibility size it wraps.
+                maxLines = if (large) Int.MAX_VALUE else 1,
+                autoSize = if (large) null else TextAutoSize.StepBased(minFontSize = 12.4.sp, maxFontSize = 15.5.sp),
                 modifier = Modifier.weight(1f)
             )
             Icon(

@@ -369,7 +369,7 @@ class Brief3hbContentTest {
         show {
             if (display) ReaderDisplaySheet(ReaderPreferences(), settings, keepScreenAwake = false,
                 onFontSizeChange = {}, onThemeChange = {}, listeningContent = { frame -> frame {} })
-            else ReaderContentsSheet(emptyList(), emptyList(), emptyList(), onSelectEntry = {},
+            else ReaderContentsSheet(emptyList(), emptyList(), emptyList(), onSelectSection = {},
                 onSelectAnnotation = {}, onDeleteAnnotation = {}, onDone = {})
         }
         for (theme in themes) {
@@ -383,9 +383,9 @@ class Brief3hbContentTest {
         }
     }
     @Test fun contentsChaptersHaveDividersBetweenRowsAndKeepNavigation() {
-        val entries = (1..3).map { ReaderTocEntry("Chapter $it", "$it.xhtml") }
-        var selected: ReaderTocEntry? = null
-        show { ReaderContentsSheet(entries, emptyList(), emptyList(), onSelectEntry = { selected = it },
+        val entries = (1..3).map { ReaderSection("$it.xhtml", "Chapter $it", ReaderSectionKind.CHAPTER, it - 1, it) }
+        var selected: ReaderSection? = null
+        show { ReaderContentsSheet(entries, emptyList(), emptyList(), onSelectSection = { selected = it },
             onSelectAnnotation = {}, onDeleteAnnotation = {}) }
         val separators = compose.onAllNodesWithTag("Contents separator", useUnmergedTree = true)
         separators.assertCountEquals(2)
@@ -397,7 +397,7 @@ class Brief3hbContentTest {
                     kotlin.math.abs(painted.green - tokens.background.green) > 0.005f ||
                     kotlin.math.abs(painted.blue - tokens.background.blue) > 0.005f)
         }
-        compose.onNodeWithText("Chapter 2").performClick()
+        compose.onNodeWithContentDescription("2, Chapter 2").performClick()
         compose.runOnIdle { assertEquals(entries[1], selected) }
     }
     @Test fun findAndNoteFieldsAreFocusedWhenTheirContentFirstAppears() {
