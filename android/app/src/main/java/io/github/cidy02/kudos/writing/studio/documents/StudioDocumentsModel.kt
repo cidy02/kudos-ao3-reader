@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.cidy02.kudos.network.ao3.AO3Result
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRepository
+import io.github.cidy02.kudos.network.ao3.author.AO3AuthorRoute
 import io.github.cidy02.kudos.network.ao3.search.AO3WorkSummary
 import io.github.cidy02.kudos.network.ao3.writing.AO3DraftsPage
 import io.github.cidy02.kudos.network.ao3.writing.DraftExpiry
@@ -57,6 +59,18 @@ object StudioDocumentsLoader {
 fun interface StudioPostedWorksSource {
     /** The account's posted works (the profile's first works page). */
     suspend fun load(username: String, bypassCache: Boolean): AO3Result<List<AO3WorkSummary>>
+}
+
+/**
+ * The app's [StudioPostedWorksSource]: the first page of the account's works (iOS `AO3AuthorProfileModel.works`), read
+ * through the page cache. iOS reads the profile header first; Android reads only the works page it lists.
+ */
+class AppStudioPostedWorksSource(private val authorRepository: AO3AuthorRepository) : StudioPostedWorksSource {
+    override suspend fun load(username: String, bypassCache: Boolean): AO3Result<List<AO3WorkSummary>> =
+        when (val result = authorRepository.loadWorks(AO3AuthorRoute(username), bypassCache = bypassCache)) {
+            is AO3Result.Success -> AO3Result.Success(result.value.works)
+            is AO3Result.Failure -> result
+        }
 }
 
 /**
@@ -195,6 +209,19 @@ object StudioWorkItemRegistry {
 
     fun clear() {
         items = emptyMap()
+    }
+
+    /** After process death the registry is empty: a manuscript's folder is read back from the store alone. */
+    suspend fun fallbackItem(itemID: String, store: WritingDocumentStore): StudioWorkItem? {
+        val workID = localWorkID(itemID) ?: return null
+        return runCatchingNonCancel {
+            StudioWorkItem(
+                id = itemID,
+                localWork = store.openWork(workID),
+                localChapters = store.listChapters(workID),
+                storyNotes = store.listStoryNotes(workID),
+            )
+        }
     }
 
     /** The id of a manuscript's row (`local:<UUID>`), or null for an AO3-only row. */

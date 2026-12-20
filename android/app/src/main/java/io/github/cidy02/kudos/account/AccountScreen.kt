@@ -195,6 +195,8 @@ fun AccountScreen(
      * error's text when the store refuses, else null. Null leaves the signed-out card out.
      */
     onStartWritingLocally: (suspend () -> String?)? = null,
+    /** iOS Account › Drafts on This Device (WRITE-8): shown while the Rich Text beta is on; null leaves it out. */
+    onOpenLocalDrafts: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     viewModel: AccountViewModel = viewModel(
         factory = AccountViewModel.factory(
@@ -212,6 +214,8 @@ fun AccountScreen(
     val generation by authRepository.generation.collectAsState()
     val settingsState by (settingsRepository?.settings ?: kotlinx.coroutines.flow.flowOf(null))
         .collectAsState(initial = null)
+    val richTextEnabled by (settingsRepository?.experimentalRichTextEditorEnabled ?: kotlinx.coroutines.flow.flowOf(false))
+        .collectAsState(initial = false)
     val profileScope = rememberCoroutineScope()
     val signedIn = state.authState is AO3AuthState.SignedIn
     val username = (state.authState as? AO3AuthState.SignedIn)?.username
@@ -367,6 +371,7 @@ fun AccountScreen(
                 item(key = "account-kudos-group") {
                     AccountKudosSection(
                         palette = accountPalette,
+                        onOpenLocalDrafts = onOpenLocalDrafts?.takeIf { richTextEnabled },
                         onOpenSettings = onOpenSettings,
                         onOpenBackup = onOpenBackup,
                         onOpenAbout = onOpenAbout
@@ -1090,10 +1095,11 @@ internal fun AccountAO3Section(
     }
 }
 
-/** iOS `accountKudosSection`: Settings, Backup & Sync, About. */
+/** iOS `accountKudosSection`: Drafts on This Device (Rich Text beta on), Settings, Backup & Sync, About. */
 @Composable
 internal fun AccountKudosSection(
     palette: SubjectPalette,
+    onOpenLocalDrafts: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenAbout: () -> Unit
@@ -1101,6 +1107,16 @@ internal fun AccountKudosSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionRuleHeader(title = "Kudos", gutter = 0.dp)
         Column(Modifier.fillMaxWidth().subjectPanel()) {
+            if (onOpenLocalDrafts != null) {
+                AccountPanelNavRow(
+                    title = "Drafts on This Device",
+                    icon = Icons.Outlined.Drafts,
+                    palette = palette,
+                    testTag = "account.localDrafts",
+                    onClick = onOpenLocalDrafts
+                )
+                SubjectRowSeparator()
+            }
             AccountPanelNavRow(
                 title = "Settings",
                 icon = Icons.Outlined.Settings,

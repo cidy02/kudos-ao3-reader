@@ -44,7 +44,8 @@ enum class AccountSheetRoute(val route: String) {
     NativeLogin(Routes.NativeLogin),
     BugReport(Routes.BugReport),
     QueueStorage(Routes.QueueStorage),
-    AvailabilitySweep(Routes.AvailabilitySweep)
+    AvailabilitySweep(Routes.AvailabilitySweep),
+    LocalDrafts(Routes.LocalDrafts)
 }
 
 enum class WritingRoute {
@@ -199,6 +200,13 @@ object Routes {
         append("&chapterId=").append(encode(chapterId.orEmpty()))
         append("&title=").append(encode(title))
     }
+    /** Documents' work folder (iOS `StudioWorkFilesView`), by its catalog id (`local:<UUID>` or `ao3:<id>`). */
+    const val StudioWorkFiles = "writing-work-files?item={item}"
+    fun studioWorkFiles(itemID: String): String = "writing-work-files?item=" + encode(itemID)
+    /** The manuscript store's 30-day bin (iOS `StudioFilesRecentlyDeletedView`), apart from Library's [RecentlyDeleted]. */
+    const val StudioRecentlyDeleted = "writing-recently-deleted"
+    /** Account › Drafts on This Device (iOS `LocalDraftsView`), shown while the Rich Text beta is on. */
+    const val LocalDrafts = "writing-local-drafts"
     const val Settings = "settings"
     const val Backup = "backup"
     const val QueueStorage = "queue_storage"
@@ -494,6 +502,9 @@ object Routes {
             WritingChapterDraftDemo -> "Edit chapter"
             WritingEditorDemo, WritingEditorFixture -> "Chapter text"
             LocalDocument -> "Document"
+            StudioWorkFiles -> "Work Files"
+            StudioRecentlyDeleted -> "Recently Deleted"
+            LocalDrafts -> "Drafts on This Device"
             AO3CollectionItems -> "Collection items"
             AO3ChallengeSettings -> "Challenge"
             AO3ChallengeAssignments -> "Assignments"

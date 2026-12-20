@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.writing.studio.files
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -145,7 +146,7 @@ fun StudioWorkFilesScreen(
 
     KudosRefreshBox(onRefresh = {
         controller.reloadLocal()
-        controller.loadAO3Chapters()
+        controller.loadAO3Chapters(force = true)
     }) {
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -171,7 +172,7 @@ fun StudioWorkFilesScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(error, color = tokens.secondaryInk, fontSize = 13.sp, lineHeight = 18.sp)
-                            KudosButton("Try Again", onClick = { scope.launch { controller.loadAO3Chapters() } },
+                            KudosButton("Try Again", onClick = { scope.launch { controller.loadAO3Chapters(force = true) } },
                                 variant = KudosButtonVariant.Secondary)
                         }
                         else -> Column {
@@ -465,6 +466,7 @@ private fun StoryNoteRow(note: WritingStoryNote, onEdit: () -> Unit, onTogglePin
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: () -> Unit): Modifier =
     this.then(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick))
+
 
 @Composable
 private fun WorkDetailsRow(subtitle: String, enabled: Boolean, spoken: String?, onClick: () -> Unit) {

@@ -15,10 +15,31 @@ import io.github.cidy02.kudos.writing.store.WritingWork
 import io.github.cidy02.kudos.writing.studio.documents.StudioAddChapterOutcome
 import io.github.cidy02.kudos.writing.studio.documents.StudioAddChapterPlanner
 import io.github.cidy02.kudos.writing.studio.documents.StudioWorkItem
+import io.github.cidy02.kudos.writing.studio.StudioAO3Load
+import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+
+/**
+ * iOS `StudioAO3LoadCache`'s chapter half: a posted work's chapter index per account scope, process-wide, so opening
+ * Work Files again inside 15 minutes reads AO3 once. A failure keeps the chapters that were listed.
+ */
+object StudioWorkChaptersCache {
+    data class Entry(val chapters: List<AO3ChapterRef>, val error: String?, val loadedAt: Instant)
+
+    private val entries = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+    fun get(key: String): Entry? = entries[key]
+
+    fun put(key: String, entry: Entry) {
+        entries[key] = entry
+    }
+
+    fun clear() = entries.clear()
+}
 
 /** Where an action in Work Files sends the writer. */
 sealed interface StudioWorkFilesRoute {
@@ -41,6 +62,9 @@ class StudioWorkFilesController(
     private val isSignedIn: () -> Boolean,
     private val loadAO3Chapters: (suspend (Long) -> AO3Result<List<AO3ChapterRef>>)?,
     private val onChanged: () -> Unit = {},
+    /** The signed-in account's scope (username and session), keying [StudioWorkChaptersCache]; null skips the cache. */
+    private val sessionKey: () -> String? = { null },
+    private val clock: () -> Instant = { Instant.now() },
 ) {
     private val initial = initialWork
 
@@ -103,7 +127,7 @@ class StudioWorkFilesController(
      * iOS `loadAO3Chapters`: a posted work's chapter index, signed in. A failure with nothing listed shows its message;
      * a failure with chapters on screen keeps them.
      */
-    suspend fun loadAO3Chapters() {
+    suspend fun loadAO3Chapters(force: Boolean = false) {
         val work = currentWork
         val ao3WorkID = work.ao3WorkID
         val load = loadAO3Chapters
@@ -115,6 +139,17 @@ class StudioWorkFilesController(
         }
         ao3LoadID += 1
         val loadID = ao3LoadID
+        val cacheKey = sessionKey()?.let { "$it|$ao3WorkID" }
+        // iOS `StudioAO3LoadCache.chapters`: show the last read at once; read AO3 again only when forced or stale.
+        cacheKey?.let(StudioWorkChaptersCache::get)?.let { cached ->
+            ao3Chapters = cached.chapters
+            ao3ChaptersError = if (cached.chapters.isEmpty()) cached.error else null
+            if (!force && Duration.between(cached.loadedAt, clock()) < StudioAO3Load.FRESHNESS_WINDOW &&
+                !cached.loadedAt.isAfter(clock())) {
+                isLoadingAO3Chapters = false
+                return
+            }
+        }
         isLoadingAO3Chapters = ao3Chapters.isEmpty()
         try {
             val result = load(ao3WorkID)
@@ -125,6 +160,10 @@ class StudioWorkFilesController(
                     ao3ChaptersError = null
                 }
                 is AO3Result.Failure -> if (ao3Chapters.isEmpty()) ao3ChaptersError = result.error.displayMessage()
+            }
+            if (cacheKey != null) {
+                StudioWorkChaptersCache.put(cacheKey, StudioWorkChaptersCache.Entry(ao3Chapters,
+                    (result as? AO3Result.Failure)?.error?.displayMessage(), clock()))
             }
         } finally {
             if (loadID == ao3LoadID) isLoadingAO3Chapters = false
