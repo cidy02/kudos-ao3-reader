@@ -120,49 +120,85 @@ public final class OnnxKokoroTTSService: TTSService {
         // Creating the ONNX session takes long enough on a cold start (and twice
         // that after a failed provider) to freeze transport and reader dismissal if
         // it ran on the main actor, so it runs on `synthesisQueue`.
-        let loaded = await loadEngineIfNeeded()
-        // Stop, reader close or a newer `speak` landed during the load: do not
-        // touch the audio session or the engine for a request nobody owns.
-        guard !Task.isCancelled, playbackGeneration == generation else { return false }
-        guard loaded, let kokoro else {
-            Log.tts.error("Kokoro engine unavailable — model missing or failed to load")
-            status = .unavailable
-            return false
-        }
-
-        // The reader's pronunciation overrides can change between calls; the
-        // frontend rebuilds its word map only when they actually did.
-        let (lexicon, revision) = pronunciations.resolved()
-        if revision != lexiconRevision {
-            await kokoro.frontend.setCustomLexicon(lexicon)
-            lexiconRevision = revision
+        #if DEBUG
+        // A test that supplies samples never loads the pack or the audio graph.
+        // The playback loop below is still the production one, including the
+        // per-chunk speed read.
+        let seamed = testSynthesize != nil
+        #else
+        let seamed = false
+        #endif
+        let loadedEngine: OnnxKokoroEngine?
+        if seamed {
+            loadedEngine = nil
+        } else {
+            let loaded = await loadEngineIfNeeded()
+            // Stop, reader close or a newer `speak` landed during the load: do not
+            // touch the audio session or the engine for a request nobody owns.
             guard !Task.isCancelled, playbackGeneration == generation else { return false }
+            guard loaded, let kokoro else {
+                Log.tts.error("Kokoro engine unavailable — model missing or failed to load")
+                status = .unavailable
+                return false
+            }
+
+            // The reader's pronunciation overrides can change between calls; the
+            // frontend rebuilds its word map only when they actually did.
+            let (lexicon, revision) = pronunciations.resolved()
+            if revision != lexiconRevision {
+                await kokoro.frontend.setCustomLexicon(lexicon)
+                lexiconRevision = revision
+                guard !Task.isCancelled, playbackGeneration == generation else { return false }
+            }
+            loadedEngine = kokoro
         }
 
-        try activateAudioSession()
         let sampleRate = OnnxKokoroEngine.sampleRate
-        configureEngineGraph(sampleRate: sampleRate)
+        if !seamed {
+            try activateAudioSession()
+            configureEngineGraph(sampleRate: sampleRate)
 
-        do {
-            try engine.start()
-        } catch {
-            Log.tts.error("AVAudioEngine.start failed: \(error.localizedDescription, privacy: .public)")
-            status = .unavailable
-            throw error
+            do {
+                try engine.start()
+            } catch {
+                Log.tts.error("AVAudioEngine.start failed: \(error.localizedDescription, privacy: .public)")
+                status = .unavailable
+                throw error
+            }
         }
 
         status = .playing
         let voice = currentVoice
-        let engineRef = kokoro
+        #if DEBUG
+        let testSamples = testSynthesize
+        #endif
 
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
 
-            // The speed is read again for every chunk, as the Core ML engine reads it for every utterance, so a
-            // rate change mid-chapter reaches the next sentence generated (and its pauses, which `enqueue`
-            // scales by the same live speed) instead of waiting for the next chapter.
-            func synthesis() -> SynthesisRequest {
-                SynthesisRequest(engine: engineRef, voice: voice, speed: self.currentSpeed, sampleRate: sampleRate)
+            // Speed is an argument because this nested function is nonisolated: under
+            // the project's default actor isolation it does not inherit the task, so
+            // it cannot read `currentSpeed`. Each call site below reads the property
+            // on this main-actor loop, at dispatch, the way the Core ML loop reads it
+            // per utterance. A rate change mid-chapter then reaches the next sentence
+            // (and its pause, which `enqueue` scales by the same live speed).
+            func synthesis(speed: Float) -> SynthesisRequest {
+                #if DEBUG
+                SynthesisRequest(
+                    engine: loadedEngine,
+                    voice: voice,
+                    speed: speed,
+                    sampleRate: sampleRate,
+                    testSamples: testSamples
+                )
+                #else
+                SynthesisRequest(
+                    engine: loadedEngine,
+                    voice: voice,
+                    speed: speed,
+                    sampleRate: sampleRate
+                )
+                #endif
             }
             var primed: [GeneratedTextChunk] = []
             var nextStartIndex = 0
@@ -185,7 +221,7 @@ public final class OnnxKokoroTTSService: TTSService {
                 guard !Task.isCancelled, self.playbackGeneration == generation, self.status != .stopped else { return }
 
                 guard let next = await Self.generateNextAudibleChunk(
-                    request: synthesis(),
+                    request: synthesis(speed: self.currentSpeed),
                     chunks: chunks,
                     startingAt: nextStartIndex
                 ) else {
@@ -249,7 +285,7 @@ public final class OnnxKokoroTTSService: TTSService {
                     requiredFollowingAudioSeconds: Self.requiredFollowingAudioSeconds
                    ) {
                     guard let next = await Self.generateNextAudibleChunk(
-                        request: synthesis(),
+                        request: synthesis(speed: self.currentSpeed),
                         chunks: chunks,
                         startingAt: nextStartIndex
                     ) else {
@@ -332,6 +368,9 @@ public final class OnnxKokoroTTSService: TTSService {
     func pauseForTests() {
         status = .paused
     }
+    /// Replaces the ONNX run. The float is the speed the chunk was dispatched
+    /// with (`request.speed`, the same value `synthesize` receives). Nil in the app.
+    var testSynthesize: (@Sendable (_ speed: Float, _ text: String) async -> [Float])?
     #endif
 
     public func stop() {
@@ -450,10 +489,15 @@ public final class OnnxKokoroTTSService: TTSService {
     }
 
     private nonisolated struct SynthesisRequest: Sendable {
-        let engine: OnnxKokoroEngine
+        /// Nil only for the test seam, which never loads a session. The app
+        /// always passes the engine `speak` just loaded.
+        let engine: OnnxKokoroEngine?
         let voice: String
         let speed: Float
         let sampleRate: Double
+        #if DEBUG
+        let testSamples: (@Sendable (_ speed: Float, _ text: String) async -> [Float])?
+        #endif
     }
 
     private struct GeneratedTextChunk: Sendable {
@@ -762,9 +806,20 @@ private extension OnnxKokoroTTSService {
     ) async -> GeneratedChunk {
         let cancellation = KokoroSynthesisCancellation()
         return await withTaskCancellationHandler {
+            #if DEBUG
+            // Same `request.speed` the ONNX run below is given. A once-per-chapter
+            // capture shows up here as a stale float on the second chunk.
+            if let testSamples = request.testSamples {
+                guard !cancellation.isCancelled else { return .empty }
+                let samples = await testSamples(request.speed, text)
+                guard !cancellation.isCancelled else { return .empty }
+                return GeneratedChunk(samples: samples, energyEnvelope: [])
+            }
+            #endif
+            guard let engine = request.engine else { return .empty }
             let startedAt = Date()
             // Text → IPA → token ids, split where one run would be too long.
-            let pieces = await request.engine.tokenPieces(for: text)
+            let pieces = await engine.tokenPieces(for: text)
             guard !cancellation.isCancelled, !pieces.isEmpty else { return .empty }
 
             // Synthesis and the per-chunk analysis (diagnostics, energy
@@ -780,7 +835,7 @@ private extension OnnxKokoroTTSService {
                         }
                         let audio: [Float]
                         do {
-                            audio = try request.engine.synthesize(
+                            audio = try engine.synthesize(
                                 tokens: tokens,
                                 voice: request.voice,
                                 speed: request.speed
