@@ -111,13 +111,20 @@ class MergeRulesAlignmentTest {
 
     // MARK: - X-2b, X-2d
 
-    /** iOS `apply`: `work.workTagsFetched = work.workTagsFetched || archived.workTagsFetched`. */
+    /**
+     * iOS `apply`: `work.workTagsFetched = work.workTagsFetched || archived.workTagsFetched` and
+     * `work.lastUpdateCheck = newest(work.lastUpdateCheck, archived.lastUpdateCheck)`.
+     */
     @Test
-    fun workTagsFetchedIsNeverClearedByAWinningArchive() {
-        val archived = work().copy(workTagsFetched = false, lastModifiedAt = T1).toBackupWork()
+    fun workTagsFetchedIsNeverClearedAndTheUpdateCheckNeverGoesBack() {
+        val archived = work().copy(workTagsFetched = false, lastUpdateCheck = T0, lastModifiedAt = T1).toBackupWork()
         for (mode in listOf(BackupImportMode.RECONCILE, BackupImportMode.REPLACE_LIBRARY)) {
-            assertTrue(mode.name, mergedWork(work().copy(workTagsFetched = true), archived, mode).workTagsFetched)
+            val merged = mergedWork(work().copy(workTagsFetched = true, lastUpdateCheck = T1), archived, mode)
+            assertTrue(mode.name, merged.workTagsFetched)
+            assertEquals(mode.name, T1, merged.lastUpdateCheck)
         }
+        val older = work().copy(lastUpdateCheck = T1, lastModifiedAt = T0).toBackupWork()
+        assertEquals(T1, mergedWork(work().copy(lastUpdateCheck = T0, lastModifiedAt = T1), older).lastUpdateCheck)
     }
 
     /** iOS `apply`: `work.ao3WorkID ?? archived.ao3WorkID ?? WorkTags.ao3WorkID(from: archived.sourceURL)`. */

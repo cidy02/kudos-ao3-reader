@@ -947,7 +947,6 @@ object BackupMergeService {
                 createdAt = minNullableInstant(existing.createdAt, restored.createdAt),
                 lastModifiedAt = maxInstant(existing.lastModifiedAt, incomingModifiedAt)
                     ?: incomingModifiedAt,
-                lastUpdateCheck = restored.lastUpdateCheck ?: existing.lastUpdateCheck,
                 hasGivenKudos = existing.hasGivenKudos || restored.hasGivenKudos,
                 freedAt = existing.freedAt,
                 authorIdentitiesJSON = existing.authorIdentitiesJSON,
@@ -970,7 +969,6 @@ object BackupMergeService {
                 hasEpub = existing.hasEpub || restored.hasEpub,
                 isQueuedForLater = existing.isQueuedForLater || restored.isQueuedForLater,
                 createdAt = minNullableInstant(existing.createdAt, restored.createdAt),
-                lastUpdateCheck = existing.lastUpdateCheck ?: restored.lastUpdateCheck,
                 workWarnings = mergeStringLists(existing.workWarnings, restored.workWarnings),
                 workCategories = mergeStringLists(existing.workCategories, restored.workCategories),
                 workTags = mergeStringLists(existing.workTags, restored.workTags),
@@ -1053,7 +1051,7 @@ object BackupMergeService {
      * - X-2: text fields follow `mergedText` (blank incoming never overwrites) and counters
      *   `mergedPositive` (zero or negative incoming never overwrites); `seriesPosition` is a guarded
      *   max and `knownChapterCount` fills an unknown or zero count;
-     * - X-2b: `workTagsFetched` is ORed whoever wins;
+     * - X-2b: `workTagsFetched` is ORed whoever wins, and `lastUpdateCheck` is the newer of the two;
      * - X-2d: `ao3WorkID` and `ao3SeriesID` are local-first (`work.ao3WorkID ?? archived.ao3WorkID ??
      *   from the URL`; [restored] carries the archive's value or the one read from its URL);
      * - X-2f: `epubDigest` is never taken from the archive. It names the bytes on this disk, and
@@ -1097,6 +1095,8 @@ object BackupMergeService {
         ao3SeriesID = existing.ao3SeriesID ?: archived.ao3SeriesID,
         ao3WorkID = existing.ao3WorkID ?: restored.ao3WorkID,
         workTagsFetched = existing.workTagsFetched || restored.workTagsFetched,
+        // iOS `newest(work.lastUpdateCheck, archived.lastUpdateCheck)`, whoever wins.
+        lastUpdateCheck = maxInstant(existing.lastUpdateCheck, restored.lastUpdateCheck),
         epubDigest = existing.epubDigest
     )
 
@@ -1807,7 +1807,6 @@ object BackupMergeService {
                             existing.lastOpenedAt == null || opened.isAfter(existing.lastOpenedAt))
                     ) opened else existing.lastOpenedAt
                 )
-                names += archived.name
                 updated += 1
             }
         }
