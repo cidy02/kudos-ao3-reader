@@ -922,8 +922,10 @@ fun AuthorProfileScreen(
                                 subtitle = subtitle.takeIf { postingLine == null },
                                 palette = palette,
                                 gutter = 0.dp,
-                                trailing = if (postingLine == null) null else @Composable {
-                                    YourWorksPostingLines(postingLine, YourWorksFacts.subtitleBelowPostingLine(subtitle, postingLine))
+                                trailing = postingLine?.let { line ->
+                                    val below = YourWorksFacts.subtitleBelowPostingLine(subtitle, line)
+                                    val lines: @Composable () -> Unit = { YourWorksPostingLines(line, below) }
+                                    lines
                                 }
                             )
                             if (h.pseuds.size > 1) {
