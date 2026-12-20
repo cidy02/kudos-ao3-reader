@@ -84,6 +84,65 @@ struct ReaderEndStateTests {
         #expect(state.presented == nil)
     }
 
+    /// The swipe must not claim a chapter end while the card setting is off, and
+    /// must still claim The End. Deleting the `chapterCards` / `.publication`
+    /// check in `consumesForwardTurn` makes one of these fail. `endSwipe` calls
+    /// this with `requireUnpresented: true`; the edge-tap path calls it with false.
+    @Test func settingOffLeavesTheChapterTurnAndTheEndStillTakesIt() throws {
+        let chapter = try firstChapter()
+        let off = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: nil, chapterCards: false, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
+        let on = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: nil, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
+        let end = ReaderEndState.consumesForwardTurn(
+            boundary: .publication, presented: nil, chapterCards: false, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
+        let swipeWhileUp = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: chapter, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        )
+        let keyWhileUp = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: chapter, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: false
+        )
+        let locked = ReaderEndState.consumesForwardTurn(
+            boundary: chapter, presented: nil, chapterCards: true, allowsCard: false,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: false
+        )
+        #expect(!off && on && end && !swipeWhileUp && keyWhileUp && !locked)
+        #expect(!ReaderEndState.consumesForwardTurn(
+            boundary: nil, presented: nil, chapterCards: true, allowsCard: true,
+            hasPresentedFirstPage: true, chromeBlocks: false, editingSlider: false,
+            requireUnpresented: true
+        ))
+    }
+
+    /// Relock drops a presented card. Deleting `applyAllowsCard`'s dismiss leaves
+    /// it up. The reader's `onChange(of: allowsEndCard)` calls this.
+    @Test func relockDismissesAPresentedCard() throws {
+        var state = ReaderEndState()
+        let chapter = try firstChapter()
+        state.arrive(at: chapter)
+        _ = state.handle(.tab, chapterCards: true)
+        #expect(state.presented == chapter)
+        state.applyAllowsCard(true)
+        #expect(state.presented == chapter)
+        state.applyAllowsCard(false)
+        #expect(state.presented == nil)
+        #expect(state.boundary == chapter)
+    }
+
     @Test func forwardFollowsBookDirectionAndUpOnlyCountsInScrollMode() {
         let left = CGSize(width: -100, height: 5)
         let up = CGSize(width: 5, height: -100)

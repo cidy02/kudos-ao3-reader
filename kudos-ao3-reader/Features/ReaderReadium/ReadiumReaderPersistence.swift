@@ -68,15 +68,19 @@ enum ReadiumReaderPersistence {
     }
 
     /// The locator the previous `openBook` stored for `workFileURL`, before
-    /// `book.open` cleared the presented page. Nil once a spread is on screen
-    /// (the live locator wins) and nil for a different EPUB.
+    /// `book.open` cleared the presented page. A spread that is actually on
+    /// screen wins (`liveLocator`). A cancelled open can leave the presented
+    /// flag set with no locator; the stored resume is then the page. Nil for
+    /// a different EPUB.
     static func inFlightResumeLocator(
         hasPresentedFirstPage: Bool,
+        liveLocator: Locator?,
         reloadFileURL: URL?,
         workFileURL: URL,
         reloadLocator: Locator?
     ) -> Locator? {
-        guard !hasPresentedFirstPage, reloadFileURL == workFileURL else { return nil }
+        if hasPresentedFirstPage, liveLocator != nil { return nil }
+        guard reloadFileURL == workFileURL else { return nil }
         return reloadLocator
     }
 

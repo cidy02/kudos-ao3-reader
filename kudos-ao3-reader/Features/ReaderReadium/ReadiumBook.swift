@@ -63,6 +63,13 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     /// Bumped on every `open` so a stale first-page safety timeout from a prior
     /// open (font reload / re-open) cannot lift the skeleton early.
     private var firstPagePresentationGeneration = 0
+    /// Bumped at the start of every `open`. An open that is no longer the latest,
+    /// or that was cancelled before the new spread exists, must not keep writing
+    /// and must not leave the presented page cleared.
+    private var openGeneration = 0
+    /// Forward edge tap or key. The view sets this to the same end-card decision
+    /// as the swipe. Nil turns the page.
+    var consumeForwardPageTurn: (() -> Bool)?
     /// Flat table of contents (falls back to the reading order / spine).
     private(set) var toc: [ReadiumShared.Link] = []
     /// The full spine, in reading order — kept so synthesized `ReaderSection`s
@@ -667,6 +674,19 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
     func open(fileURL: URL, initialLocator: Locator?, fallbackSpineIndex: Int? = nil,
               config: EPUBNavigatorViewController.Configuration,
               hideTrailingEndNotes: Bool = false) async {
+        if Task.isCancelled { return }
+        openGeneration &+= 1
+        let snapshot = OpenSnapshot(
+            generation: openGeneration,
+            openingFileURL: openingFileURL,
+            hasPresentedFirstPage: hasPresentedFirstPage,
+            hasPresentedReadablePage: hasPresentedReadablePage,
+            phase: phase,
+            currentLocator: currentLocator,
+            navigator: navigator,
+            publication: publication,
+            endCard: endCard
+        )
         if openingFileURL != fileURL {
             openingFileURL = fileURL
             hasPresentedReadablePage = false
@@ -692,12 +712,16 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
         isDismissInteractionActive = false
         isDismissExitLatched = false
         #if DEBUG
+        // The hold returns with the cleared state still in place. A cancelled
+        // open restores only after the hold releases it back to this function.
         if let hold = Self.openHoldForTests, await hold(self, fileURL) { return }
         #endif
+        if stopOpenIfSupersededOrCancelled(snapshot) { return }
         do {
             let publication = try await ReadiumPublicationLoader.openEPUB(
                 at: fileURL, hideTrailingEndNotes: hideTrailingEndNotes
             )
+            if stopOpenIfSupersededOrCancelled(snapshot) { return }
             // A saved locator is already in this chapter's coordinates. Do not scale it:
             // the native card is not part of the resource, and positions written while the
             // old in-book card was showing were normalised before they were stored.
@@ -705,6 +729,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             if initial == nil, let index = fallbackSpineIndex,
                publication.readingOrder.indices.contains(index) {
                 initial = await publication.locate(publication.readingOrder[index])
+                if stopOpenIfSupersededOrCancelled(snapshot) { return }
             }
             let navigator = try EPUBNavigatorViewController(
                 publication: publication,
@@ -727,6 +752,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
                 )
             }
             let tocLinks = await (try? publication.tableOfContents().get()) ?? []
+            if stopOpenIfSupersededOrCancelled(snapshot) { return }
             self.navigator = navigator
             self.publication = publication
             // Seed with the navigator's opening preferences so closing an unchanged
@@ -744,6 +770,7 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             // The first viewport can already be a chapter end while positions load.
             sections = Self.buildSections(toc: toc, readingOrder: readingOrder)
             positionsByReadingOrder = await (try? publication.positionsByReadingOrder().get()) ?? []
+            if stopOpenIfSupersededOrCancelled(snapshot) { return }
             // Seed locator for chapter/percent; page line waits for swipe-scale measure.
             // Do **not** set `hasPresentedFirstPage` here — seeding is not a rendered
             // spread. Readium still shows its centered activity indicator until the
@@ -763,11 +790,50 @@ final class ReadiumBook: NSObject, EPUBNavigatorDelegate {
             #endif
             Log.epub.info("Opened EPUB (Readium): \(self.toc.count) TOC entries")
         } catch {
+            // A cancelled recreate is not a broken book. Setting the page presented
+            // here, with no locator, is what lets the next toggle treat the deep
+            // link as a first open.
+            if stopOpenIfSupersededOrCancelled(snapshot, forceCancel: error is CancellationError) {
+                return
+            }
             // Nothing to wait for — drop the skeleton so the failure UI can show.
             hasPresentedFirstPage = true
             phase = .failed(error.localizedDescription)
             Log.epub.error("Couldn't open EPUB (Readium): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Page that was on screen when `open` started. Restored if that open is
+    /// cancelled before a newer one owns the book.
+    private struct OpenSnapshot {
+        var generation: Int
+        var openingFileURL: URL?
+        var hasPresentedFirstPage: Bool
+        var hasPresentedReadablePage: Bool
+        var phase: Phase
+        var currentLocator: Locator?
+        var navigator: EPUBNavigatorViewController?
+        var publication: Publication?
+        var endCard: ReaderEndState
+    }
+
+    /// True when this open must stop. A newer open owns the book and is left
+    /// untouched. A cancelled open that is still the latest one puts the page
+    /// it cleared back, so the reader is not left half-reset.
+    private func stopOpenIfSupersededOrCancelled(
+        _ snapshot: OpenSnapshot, forceCancel: Bool = false
+    ) -> Bool {
+        guard snapshot.generation == openGeneration else { return true }
+        guard Task.isCancelled || forceCancel else { return false }
+        openingFileURL = snapshot.openingFileURL
+        hasPresentedFirstPage = snapshot.hasPresentedFirstPage
+        hasPresentedReadablePage = snapshot.hasPresentedReadablePage
+        phase = snapshot.phase
+        currentLocator = snapshot.currentLocator
+        navigator = snapshot.navigator
+        publication = snapshot.publication
+        endCard = snapshot.endCard
+        return true
     }
 
     /// If Readium never delivers `locationDidChange` (corrupt resource, stuck
@@ -2155,6 +2221,9 @@ extension ReadiumBook {
             },
             onEndUserTurn: { [weak self] token, moved in
                 self?.endExplicitUserTurn(token, moved: moved)
+            },
+            consumeForward: { [weak self] in
+                self?.consumeForwardPageTurn?() ?? false
             }
         )
     }

@@ -185,10 +185,22 @@ enum ReaderChapterEndFacts {
     }
 
     /// Range of the last `<aside class="…author-note…">` open tag, up to but not including `>`.
+    /// An aside inside `<!-- -->` is not an element (SwiftSoup drops it), so it cannot be the one
+    /// `convertedTrailingNote` returns.
     private nonisolated static func lastAuthorNoteAsideOpenTag(in xhtml: String) -> Range<String.Index>? {
         var search = xhtml.startIndex..<xhtml.endIndex
         var last: Range<String.Index>?
-        while let start = xhtml.range(of: "<aside", options: [.caseInsensitive], range: search) {
+        while search.lowerBound < xhtml.endIndex {
+            let comment = xhtml.range(of: "<!--", range: search)
+            let aside = xhtml.range(of: "<aside", options: [.caseInsensitive], range: search)
+            if let comment, aside == nil || comment.lowerBound < aside?.lowerBound ?? comment.lowerBound {
+                guard let end = xhtml.range(of: "-->", range: comment.upperBound..<xhtml.endIndex) else {
+                    break
+                }
+                search = end.upperBound..<xhtml.endIndex
+                continue
+            }
+            guard let start = aside else { break }
             let nameEnd = start.upperBound
             if nameEnd < xhtml.endIndex {
                 let next = xhtml[nameEnd]
@@ -250,8 +262,11 @@ enum ReaderChapterEndFacts {
             while valueStart < source.endIndex, source[valueStart].isWhitespace {
                 valueStart = source.index(after: valueStart)
             }
+            // `class=foo` with no quotes is not this attribute (it may be text inside an
+            // earlier one, such as `data-note="class=foo"`). Keep scanning for a real class.
             guard valueStart < source.endIndex, source[valueStart] == "\"" || source[valueStart] == "'" else {
-                return false
+                cursor = valueStart
+                continue
             }
             let quote = source[valueStart]
             let tokensStart = source.index(after: valueStart)

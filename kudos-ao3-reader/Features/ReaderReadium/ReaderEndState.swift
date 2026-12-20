@@ -112,4 +112,32 @@ struct ReaderEndState: Equatable {
     static func allowsQueuedWork(_ next: SavedWork, gate: PrivacyGate, hideMature: Bool) -> Bool {
         !gate.isConcealed(next, enabled: hideMature)
     }
+
+    /// A forward swipe, edge tap or key opens the card instead of turning, when a
+    /// card applies. The chapter card is the setting: off, the turn goes to the
+    /// next spine item (Slide, Curl, and an `.other` item between chapters).
+    /// The End and caught-up still take the turn. `requireUnpresented` is the
+    /// swipe, which only claims the gesture that opens the card; a key or edge
+    /// tap also continues a card that is already up.
+    static func consumesForwardTurn(
+        boundary: Boundary?,
+        presented: Boundary?,
+        chapterCards: Bool,
+        allowsCard: Bool,
+        hasPresentedFirstPage: Bool,
+        chromeBlocks: Bool,
+        editingSlider: Bool,
+        requireUnpresented: Bool
+    ) -> Bool {
+        guard hasPresentedFirstPage, let boundary, allowsCard,
+              !chromeBlocks, !editingSlider else { return false }
+        if requireUnpresented, presented != nil { return false }
+        if boundary == .publication { return true }
+        return chapterCards
+    }
+
+    /// Privacy relock. The card's title, note and counts must not stay presented.
+    mutating func applyAllowsCard(_ allowsCard: Bool) {
+        if !allowsCard { dismiss() }
+    }
 }

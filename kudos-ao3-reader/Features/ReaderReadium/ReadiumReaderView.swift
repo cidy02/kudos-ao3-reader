@@ -1400,13 +1400,17 @@ struct ReadiumReaderView: View {
             surface: dismissSurface, reduceMotion: reduceMotion,
             onGeometryChange: { book.updatePageBoxGeometry(size: $0, safeInsets: $1, regions: $2) }
         ) {
+            let endCardOnScreen = book.endCard.presented != nil && allowsEndCard
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .blur(radius: book.endCard.presented != nil && !reduceTransparency ? 3 : 0)
-                .opacity(book.endCard.presented != nil && !reduceTransparency ? 0.78 : 1)
-                .allowsHitTesting(book.endCard.presented == nil)
+                .blur(radius: endCardOnScreen && !reduceTransparency ? 3 : 0)
+                .opacity(endCardOnScreen && !reduceTransparency ? 0.78 : 1)
+                .allowsHitTesting(!endCardOnScreen)
                 .overlay(alignment: .top) { cutoutTapStrip }
                 .overlay { endCardBackdrop }
+                .onChange(of: allowsEndCard) { _, allowed in
+                    book.endCard.applyAllowsCard(allowed)
+                }
                 .animation(unlessReduced: .easeOut(duration: 0.2), value: book.endCard.presented)
                 .onChange(of: tabLineHeight, initial: true) { _, height in
                     book.setEndTabHeight(dynamicTypeSize.isAccessibilitySize ? max(44, ceil(height * 3)) : 44)
@@ -1588,8 +1592,16 @@ struct ReadiumReaderView: View {
     }
 
     private var endSwipe: (() -> Void)? {
-        guard book.hasPresentedFirstPage, book.endCard.boundary != nil, book.endCard.presented == nil,
-              !hasChromeBlockingOverlay, !isEditingSlider, allowsEndCard else { return nil }
+        guard ReaderEndState.consumesForwardTurn(
+            boundary: book.endCard.boundary,
+            presented: book.endCard.presented,
+            chapterCards: chapterCards,
+            allowsCard: allowsEndCard,
+            hasPresentedFirstPage: book.hasPresentedFirstPage,
+            chromeBlocks: hasChromeBlockingOverlay,
+            editingSlider: isEditingSlider,
+            requireUnpresented: true
+        ) else { return nil }
         return { handleEndInput(.forward) }
     }
 
@@ -1604,7 +1616,7 @@ struct ReadiumReaderView: View {
 
     @ViewBuilder
     private var endCardBackdrop: some View {
-        if book.endCard.presented != nil {
+        if book.endCard.presented != nil, allowsEndCard {
             SwiftUI.Color.black.opacity(reduceTransparency ? 0.35 : 0.001)
                 .contentShape(Rectangle())
                 .onTapGesture { book.toggleChrome() }
@@ -1671,9 +1683,6 @@ struct ReadiumReaderView: View {
                 }
             }
             .readerPaperInk(readerPageColors)
-            .onChange(of: allowsEndCard) { _, allowed in
-                if !allowed { book.endCard.dismiss() }
-            }
             .accentTint(themeManager.effectiveTint, on: themeManager.readerChromeTheme)
             .padding(.leading, layoutDirection == .leftToRight ? left : right)
             .padding(.trailing, layoutDirection == .leftToRight ? right : left)
@@ -2129,15 +2138,17 @@ struct ReadiumReaderView: View {
         // A recreate already has a page: flush that locator before beginSession
         // reseeds from disk, and do not reopen a comment deep link.
         let book = book
+        let liveLocator = book.locatorForSameFileReload(of: work.fileURL)
         let inFlightLocator = ReadiumReaderPersistence.inFlightResumeLocator(
             hasPresentedFirstPage: book.hasPresentedFirstPage,
+            liveLocator: liveLocator,
             reloadFileURL: reloadAnchorFileURL,
             workFileURL: work.fileURL,
             reloadLocator: reloadAnchorLocator
         )
         let resume = ReadiumReaderPersistence.resumeForBookReload(
             hasPresentedFirstPage: book.hasPresentedFirstPage,
-            liveLocator: book.locatorForSameFileReload(of: work.fileURL),
+            liveLocator: liveLocator,
             inFlightLocator: inFlightLocator,
             savedLocatorString: work.readiumLocator,
             initialSpineIndex: initialSpineIndex,
@@ -2157,6 +2168,23 @@ struct ReadiumReaderView: View {
             in: context
         )
         book.onUserPageTurn = { hideControlsAfterTurn() }
+        // Edge taps and keys use the same card decision as the swipe. The closure
+        // is read at the turn, so a setting or privacy change applies before the
+        // reload that hides or shows the note finishes.
+        book.consumeForwardPageTurn = {
+            guard ReaderEndState.consumesForwardTurn(
+                boundary: book.endCard.boundary,
+                presented: book.endCard.presented,
+                chapterCards: chapterCards,
+                allowsCard: allowsEndCard,
+                hasPresentedFirstPage: book.hasPresentedFirstPage,
+                chromeBlocks: hasChromeBlockingOverlay,
+                editingSlider: isEditingSlider,
+                requireUnpresented: false
+            ) else { return false }
+            handleEndInput(.forward)
+            return true
+        }
         book.onLocatorSettled = { locator in
             guard let string = locator.persistenceString else { return }
             initialPositionPersistence.observeSettledLocator(string)

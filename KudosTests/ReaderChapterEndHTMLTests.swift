@@ -4,6 +4,7 @@ import Testing
 #if os(iOS)
 import ReadiumNavigator
 import ReadiumShared
+import UIKit
 #endif
 @testable import Kudos
 
@@ -506,6 +507,7 @@ struct ReaderChapterEndHTMLTests {
         let page = try makePage(href: "ch5.xhtml", progression: 0.55, position: 12, total: 0.4)
         let kept = try #require(ReadiumReaderPersistence.inFlightResumeLocator(
             hasPresentedFirstPage: false,
+            liveLocator: nil,
             reloadFileURL: file,
             workFileURL: file,
             reloadLocator: page
@@ -515,18 +517,34 @@ struct ReaderChapterEndHTMLTests {
         #expect(kept.locations.totalProgression == 0.4)
         #expect(ReadiumReaderPersistence.inFlightResumeLocator(
             hasPresentedFirstPage: false,
+            liveLocator: nil,
             reloadFileURL: file,
             workFileURL: other,
             reloadLocator: page
         ) == nil)
+        // A spread on screen wins. Deleting the live-locator check in
+        // `inFlightResumeLocator` makes this return the stored page.
         #expect(ReadiumReaderPersistence.inFlightResumeLocator(
             hasPresentedFirstPage: true,
+            liveLocator: page,
             reloadFileURL: file,
             workFileURL: file,
             reloadLocator: page
         ) == nil)
+        // A cancelled open can leave the presented flag set and the locator nil.
+        // The stored resume is still the page. Deleting the `liveLocator != nil`
+        // half of that check makes this nil and the next toggle loses the page.
+        let halfReset = try #require(ReadiumReaderPersistence.inFlightResumeLocator(
+            hasPresentedFirstPage: true,
+            liveLocator: nil,
+            reloadFileURL: file,
+            workFileURL: file,
+            reloadLocator: page
+        ))
+        #expect(halfReset.locations.position == 12)
         #expect(ReadiumReaderPersistence.inFlightResumeLocator(
             hasPresentedFirstPage: false,
+            liveLocator: nil,
             reloadFileURL: nil,
             workFileURL: file,
             reloadLocator: page
@@ -675,6 +693,164 @@ struct ReaderChapterEndHTMLTests {
         #expect(!note.contains("Opening in header."))
         let shown = try await ReadiumPublicationLoader.openEPUB(at: file)
         #expect(try await resourceString(shown, spineIndex: 1) == chapter)
+    }
+
+    /// A comment is not an element, and `class=foo` inside an earlier attribute is not
+    /// the class list. Deleting the comment skip in `lastAuthorNoteAsideOpenTag`, or
+    /// the continue in `tagHasClass`, leaves the real aside unmarked.
+    /// `servedChapterXHTML` calls `markingTrailingAside`; `openEPUB` calls that.
+    @Test func convertedTrailingAsideSkipsCommentsAndUnquotedClassText() async throws {
+        let chapter = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch 1</title></head><body>
+        <!-- <aside class="author-note"><p>Earlier fake.</p></aside> -->
+        <p>Prose.</p>
+        <aside data-note="class=foo" class="author-note"><p>Real closing.</p></aside>
+        <!-- <aside class="author-note"><p>Commented closing.</p></aside> -->
+        </body></html>
+        """
+        let following = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ch 2</title></head><body><p>Next.</p></body></html>
+        """
+        let marked = ReaderChapterEndFacts.servedChapterXHTML(chapter, hideTrailingEndNote: true)
+        let marker = "\(ReaderChapterEndFacts.trailingEndNoteMarker)=\"\""
+        #expect(marked.contains(
+            "data-note=\"class=foo\" class=\"author-note\" \(marker)>"
+        ))
+        #expect(marked.components(separatedBy: marker).count == 2)
+        let comment = try #require(marked.range(of: "<!-- <aside class=\"author-note\"><p>Commented closing.</p></aside> -->"))
+        let markerAt = try #require(marked.range(of: marker))
+        #expect(markerAt.upperBound < comment.lowerBound)
+        #expect(!marked[comment].contains(marker))
+        #expect(ReaderChapterEndFacts.servedChapterXHTML(marked, hideTrailingEndNote: true) == marked)
+        #expect(ReaderChapterEndFacts.servedChapterXHTML(chapter, hideTrailingEndNote: false) == chapter)
+
+        let file = try makeTwoChapterFixtureEPUB(ch1XHTML: chapter, ch2XHTML: following)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let hidden = try await ReadiumPublicationLoader.openEPUB(at: file, hideTrailingEndNotes: true)
+        let served = try await resourceString(hidden, spineIndex: 1)
+        #expect(served.contains("data-note=\"class=foo\" class=\"author-note\" \(marker)>"))
+        #expect(served.components(separatedBy: marker).count == 2)
+        let note = try #require(await ReadiumPublicationLoader.endNote(in: hidden, spineIndex: 1))
+        #expect(note.contains("Real closing."))
+        #expect(!note.contains("Commented closing."))
+        #expect(!note.contains("Earlier fake."))
+    }
+
+    /// `book.open` clears the presented page before its first await. A cancel
+    /// there used to leave the flag false and the locator nil, so the next toggle
+    /// reopened `initialSpineIndex`. Deleting the restore in
+    /// `stopOpenIfSupersededOrCancelled` leaves the flag false.
+    @Test func cancelledOpenRestoresThePresentedPage() async throws {
+        let book = ReadiumBook()
+        let file = URL(fileURLWithPath: "/tmp/kudos-endcard-cancel.epub")
+        let page = try makePage(href: "ch5.xhtml", progression: 0.42, position: 18, total: 0.44)
+        book.seedChaptersForTests([[page]], current: page, presentedFileURL: file)
+        let hold = EndCardOpenHold()
+        ReadiumBook.openHoldForTests = { _, _ in
+            hold.entered = true
+            return await withCheckedContinuation { hold.release = $0 }
+        }
+        defer {
+            ReadiumBook.openHoldForTests = nil
+            hold.release?.resume(returning: true)
+            hold.release = nil
+        }
+        let config = EPUBNavigatorViewController.Configuration(
+            preferences: EPUBPreferences(fontSize: 1.0, scroll: false)
+        )
+        let task = Task { @MainActor in
+            await book.open(fileURL: file, initialLocator: page, config: config)
+        }
+        for _ in 0..<100 where !hold.entered {
+            await Task.yield()
+        }
+        try #require(hold.entered)
+        #expect(!book.hasPresentedFirstPage)
+        #expect(book.currentLocator == nil)
+        task.cancel()
+        let release = try #require(hold.release)
+        hold.release = nil
+        release.resume(returning: false)
+        await task.value
+        #expect(book.hasPresentedFirstPage)
+        #expect(book.phase == .loading)
+        #expect(book.currentLocator?.locations.position == 18)
+        #expect(book.currentLocator?.locations.progression == 0.42)
+        #expect(book.currentLocator?.locations.totalProgression == 0.44)
+    }
+
+    /// A newer open owns the book. The cancelled one must not put its page back
+    /// on top. Deleting the generation check in `stopOpenIfSupersededOrCancelled`
+    /// lets the first open continue and mark the page presented with no locator.
+    @Test func supersededOpenDoesNotRestoreOverTheNewerOne() async throws {
+        let book = ReadiumBook()
+        let file = URL(fileURLWithPath: "/tmp/kudos-endcard-cancel.epub")
+        let page = try makePage(href: "ch5.xhtml", progression: 0.42, position: 18, total: 0.44)
+        book.seedChaptersForTests([[page]], current: page, presentedFileURL: file)
+        let hold = EndCardOpenHold()
+        ReadiumBook.openHoldForTests = { _, _ in
+            hold.entered = true
+            return await withCheckedContinuation { hold.release = $0 }
+        }
+        defer {
+            ReadiumBook.openHoldForTests = nil
+            hold.release?.resume(returning: true)
+            hold.release = nil
+        }
+        let config = EPUBNavigatorViewController.Configuration(
+            preferences: EPUBPreferences(fontSize: 1.0, scroll: false)
+        )
+        let task = Task { @MainActor in
+            await book.open(fileURL: file, initialLocator: page, config: config)
+        }
+        for _ in 0..<100 where !hold.entered {
+            await Task.yield()
+        }
+        try #require(hold.entered)
+        ReadiumBook.openHoldForTests = { _, _ in true }
+        await book.open(fileURL: file, initialLocator: nil, config: config)
+        let release = try #require(hold.release)
+        hold.release = nil
+        release.resume(returning: false)
+        await task.value
+        #expect(!book.hasPresentedFirstPage)
+        #expect(book.currentLocator == nil)
+    }
+
+    /// Right arrow and down arrow are forward in a left-to-right book, so they
+    /// open the card instead of turning. Left arrow still turns. Deleting the
+    /// `consumeForward` check in `goForward` or `goRight` moves the spy.
+    /// `bindPageTurns` passes the book's closure; `open` calls `bindPageTurns`.
+    @Test func forwardKeyOpensTheEndCardInsteadOfTurning() async {
+        let book = ReadiumBook()
+        let ltr = EndTurnSpyNavigator(progression: .ltr)
+        var consumed = 0
+        book.consumeForwardPageTurn = { consumed += 1; return true }
+        book.bindPageTurns(to: ltr)
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowDown)))
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowLeft)))
+        #expect(consumed == 2)
+        #expect(ltr.forwardCalls == 0)
+        #expect(ltr.backwardCalls == 1)
+
+        let passed = EndTurnSpyNavigator(progression: .ltr)
+        book.consumeForwardPageTurn = { false }
+        book.bindPageTurns(to: passed)
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(passed.forwardCalls == 1)
+
+        let rtl = EndTurnSpyNavigator(progression: .rtl)
+        var rtlConsumed = 0
+        book.consumeForwardPageTurn = { rtlConsumed += 1; return true }
+        book.bindPageTurns(to: rtl)
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowLeft)))
+        #expect(await book.pageTurns.dispatchKeyEventForTesting(KeyEvent(phase: .down, key: .arrowRight)))
+        #expect(rtlConsumed == 1)
+        #expect(rtl.forwardCalls == 0)
+        #expect(rtl.backwardCalls == 1)
     }
 
     /// `openBook`'s recreate order: `resumeForBookReload`, then `beginSession`
@@ -854,3 +1030,38 @@ struct ReaderChapterEndHTMLTests {
     }
     #endif
 }
+
+#if os(iOS)
+private final class EndCardOpenHold {
+    var entered = false
+    var release: CheckedContinuation<Bool, Never>?
+}
+
+private final class EndTurnSpyNavigator: @preconcurrency VisualNavigator {
+    let publication = Publication(manifest: Manifest())
+    let view: UIView! = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    var presentation: VisualNavigatorPresentation
+    var currentLocation: Locator?
+    var forwardCalls = 0
+    var backwardCalls = 0
+
+    init(progression: ReadiumNavigator.ReadingProgression) {
+        presentation = VisualNavigatorPresentation(
+            readingProgression: progression, scroll: false, axis: .horizontal
+        )
+    }
+
+    func addObserver(_ observer: any InputObserving) -> InputObservableToken { InputObservableToken() }
+    func removeObserver(_ token: InputObservableToken) {}
+    func go(to locator: Locator, options: NavigatorGoOptions) async -> Bool { false }
+    func go(to link: ReadiumShared.Link, options: NavigatorGoOptions) async -> Bool { false }
+    func goForward(options: NavigatorGoOptions) async -> Bool {
+        forwardCalls += 1
+        return true
+    }
+    func goBackward(options: NavigatorGoOptions) async -> Bool {
+        backwardCalls += 1
+        return true
+    }
+}
+#endif
