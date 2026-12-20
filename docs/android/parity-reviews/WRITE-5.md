@@ -81,8 +81,9 @@ Under `android/app/src/test/java/io/github/cidy02/kudos/writing/editor/`:
   New Story Note; New Chapter and the Delete alert; Done saves then closes; accessibility size.
 - `LocalDocumentRouteTest.kt` (JVM): the route's chrome, tab bar and encoded arguments.
 
-The JVM tests (37) were run locally against the real store, bridge, controller, DraftSession and recovery code
-(JDK 21, with Compose state and `android.util.Log` stubbed). The Robolectric tests run only on CI.
+44 tests in all. The 37 in the first three files were also run locally against the real store, bridge, controller,
+DraftSession and recovery code (JDK 21, with Compose state and `android.util.Log` stubbed); the screen and route tests
+run only on CI.
 
 Not ported here: `EditorChromeTests` Format panel, keys bar and input accessory cases (not built, see below);
 `ChapterEditorRoutePrivacyTests` (needs Studio Overview and Documents, WRITE-7/8, and the privacy target);
@@ -161,4 +162,16 @@ tracker half is covered; the undo half is WRITE-4's `DraftSession` test).
 
 ## CI
 
-See the final run below.
+Final run: Android workflow run 50573046341 on 96705201 (the last commit that touches `android/`): **passed**,
+both jobs, on its third attempt. 5,149 tests per job, every WRITE-5 test passing in each attempt; lint 0 errors.
+
+- Attempt 1: the default job failed only on `OwnWorksScreenTest.aSavedBulkEditReadsTheListAgainFromAO3` and
+  `CommentsViewModelDraftTest.allCommentsChosenWhileChapterCommentsLoadIsNotReplacedByTheChapter` (both on the known
+  flaky list, outside this package; the Kokoro job passed).
+- Attempt 2: failed only on `CommentsViewModelDraftTest` (same test) and
+  `ActionParityFormsTest.queuePickerTogglesAllMembersAndCreatesWithoutClosing` (known flaky list).
+- Attempt 3: `./gradlew build` successful.
+
+The run before it (50570526581, 0d239cdf) failed on two of this package's own screen tests, fixed in 96705201: the
+New Story Note dialog inside the notes sheet never let Compose idle under Robolectric (now an inline form), and the
+Done test waited without idling the main looper.
