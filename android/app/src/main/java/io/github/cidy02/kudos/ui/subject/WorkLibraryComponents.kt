@@ -393,6 +393,12 @@ fun SwipeActionRow(
             offset.snapTo((offset.value + delta).coerceIn(-trailingPx, leadingPx))
         }
     }
+    // A side whose actions went away (selection began, a write started) closes instead of
+    // showing an empty gap beside the row.
+    androidx.compose.runtime.LaunchedEffect(leadingPx, trailingPx) {
+        val bounded = offset.value.coerceIn(-trailingPx, leadingPx)
+        if (bounded != offset.value) offset.animateTo(bounded, tween(160))
+    }
     Box(
         modifier
             .fillMaxWidth()

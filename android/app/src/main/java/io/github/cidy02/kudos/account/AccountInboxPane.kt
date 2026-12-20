@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -360,6 +361,7 @@ fun AccountInboxPane(
                         SwipeActionRow(
                             leading = swipes.leading.map { it.toSwipeAction(accent, destructive, reply, toggleRead, askDelete) },
                             trailing = swipes.trailing.map { it.toSwipeAction(accent, destructive, reply, toggleRead, askDelete) },
+                            modifier = Modifier.testTag("Inbox row ${item.id}"),
                             shape = inboxSegmentShape(isFirst, isLast)
                         ) {
                         InboxItemCard(
