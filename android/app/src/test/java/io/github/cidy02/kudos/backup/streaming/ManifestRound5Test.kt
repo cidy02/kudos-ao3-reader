@@ -173,8 +173,9 @@ class ManifestRound5Test {
                 Triple(d.getElementName(i), d.getElementDescriptor(i).serialName, d.isElementOptional(i))
             }
         // Raw JSON payloads the shapes leave out (ManifestTokenizer already checked their syntax):
-        // libraryPageArrangement, and DATA-5's settings modifiedAt/extras and pronunciation stamps.
-        val jsonPayloads = setOf("libraryPageArrangement", "modifiedAt", "extras", "stamps")
+        // libraryPageArrangement, READ-10's readerPageTurn, and DATA-5's settings modifiedAt/extras
+        // and pronunciation stamps.
+        val jsonPayloads = setOf("libraryPageArrangement", "readerPageTurn", "modifiedAt", "extras", "stamps")
         assertEquals(
             fields(production).filterNot { it.first in jsonPayloads },
             fields(shape)

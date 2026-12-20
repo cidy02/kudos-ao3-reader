@@ -1,6 +1,7 @@
 package io.github.cidy02.kudos.reader.settings
 
 import androidx.compose.ui.graphics.Color
+import io.github.cidy02.kudos.core.model.ReaderPageTurnStyle
 
 /**
  * Engine-agnostic declaration of an imported custom font file on disk.
@@ -49,5 +50,7 @@ data class ReaderPreferences(
     /** Settings › Listening's Engine: a [ReaderTTSEngineKind.rawValue], or "" for Automatic. */
     val speechEngine: String = ReaderSpeechPreferences.AUTOMATIC_ENGINE,
     /** Registered custom font declarations from disk. */
-    val fontDeclarations: List<CustomFontDeclaration> = emptyList()
+    val fontDeclarations: List<CustomFontDeclaration> = emptyList(),
+    /** iOS `ReaderPageTurnStyle`: how an edge tap or key turns a page in paged mode (READ-10). */
+    val pageTurn: ReaderPageTurnStyle = ReaderPageTurnStyle.Default
 )

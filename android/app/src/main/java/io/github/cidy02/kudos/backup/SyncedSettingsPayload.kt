@@ -60,6 +60,15 @@ internal object SyncedSettingsPayload {
             null -> absent += "useEmbeddedCoverArt"
             else -> named["useEmbeddedCoverArt"] = embedded
         }
+        // READ-10, iOS `applyNamedByRecency`: absent or null leaves the page turn (a reset only on
+        // the sender's own stamp); a string this build does not know stays in the archive but is
+        // not written; a present value that is not a string is unreadable, never a reset.
+        when (val turn = raw.readerPageTurn) {
+            null, JsonNull -> absent += SyncedSettings.READER_PAGE_TURN
+            else -> io.github.cidy02.kudos.core.model.ReaderPageTurnStyle
+                .knownStyle(pageTurnText(turn))
+                ?.let { named[SyncedSettings.READER_PAGE_TURN] = it.storageValue }
+        }
         val (extras, extrasFailed) = SyncedSettings.decodeExtras(raw.extras?.takeIf { it != JsonNull })
         return SyncedSettings.Incoming(
             named = named,

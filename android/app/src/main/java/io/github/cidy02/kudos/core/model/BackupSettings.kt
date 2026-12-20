@@ -27,6 +27,8 @@ data class BackupSettings(
     val libraryPageArrangement: LibraryPageArrangement? = null,
     /** Null when absent in older archives: a restore then leaves the local preference untouched. */
     val useEmbeddedCoverArt: Boolean? = null,
+    /** iOS `readerPageTurn`: the raw stored string, null when never chosen (left out of a backup). */
+    val readerPageTurn: String? = null,
     /**
      * iOS `modifiedAt` (T-541): this device's real edit time for each synced setting, filled by
      * a capture. Not read back from an archive here: a restore reads the manifest's own copy.
@@ -50,7 +52,8 @@ data class BackupSettings(
                 readerMargin = readerMargin,
                 readerJustify = readerJustify,
                 readerTheme = ReaderThemeSetting.fromStorage(readerTheme),
-                matchAppReaderTheme = matchAppReaderTheme
+                matchAppReaderTheme = matchAppReaderTheme,
+                readerPageTurn = readerPageTurn
             ),
             app = AppSettings(
                 confirmBeforeDelete = confirmBeforeDelete,
@@ -101,7 +104,8 @@ data class BackupSettings(
                     settings.app.autoPreserveSmallSeriesOnSaveForLater,
                 autoPreserveSeriesWorkThreshold = settings.app.autoPreserveSeriesWorkThreshold,
                 libraryPageArrangement = settings.app.libraryPageArrangement,
-                useEmbeddedCoverArt = settings.app.backupUseEmbeddedCoverArt
+                useEmbeddedCoverArt = settings.app.backupUseEmbeddedCoverArt,
+                readerPageTurn = settings.reader.readerPageTurn
             )
         }
     }

@@ -57,14 +57,18 @@ object SyncedSettings {
         "autoPreserveSeriesWorkThreshold" to Storage.INT,
         LIBRARY_PAGE_ARRANGEMENT to Storage.STRING,
         "workSymbolPlacement" to Storage.STRING,
-        "useEmbeddedCoverArt" to Storage.BOOLEAN
+        "useEmbeddedCoverArt" to Storage.BOOLEAN,
+        // READ-10: iOS `ReaderPageTurnStyle.storageKey`, one of iOS's T-541 named fields.
+        READER_PAGE_TURN to Storage.STRING
     )
 
     /** iOS `privacyGateKeys`: watched and stamped, but a restore may only tighten them. */
     val privacyGateKeys = listOf("confirmBeforeDelete", "hideMatureContent", "requireBiometricToReveal", "matureContentMode")
 
     /** Named settings a copy may omit; absent with the sender's own stamp is a reset there. */
-    val optionalNamedKeys = setOf("accentColorHex", LIBRARY_PAGE_ARRANGEMENT, "workSymbolPlacement", "useEmbeddedCoverArt")
+    val optionalNamedKeys = setOf(
+        "accentColorHex", LIBRARY_PAGE_ARRANGEMENT, "workSymbolPlacement", "useEmbeddedCoverArt", READER_PAGE_TURN
+    )
 
     /** iOS `extraKeys` that this build holds in its settings DataStore. */
     val extraKeys: Map<String, Extra> = linkedMapOf(
@@ -98,6 +102,7 @@ object SyncedSettings {
     fun namedField(key: String): String = if (key == LIBRARY_PAGE_ARRANGEMENT) "libraryPageArrangement" else key
 
     const val LIBRARY_PAGE_ARRANGEMENT = "library.page.arrangement"
+    const val READER_PAGE_TURN = "readerPageTurn"
 
     /** iOS `KudosBackupContents.maxFutureTimestampSkew`. */
     private const val MAX_FUTURE_SKEW_HOURS = 24L

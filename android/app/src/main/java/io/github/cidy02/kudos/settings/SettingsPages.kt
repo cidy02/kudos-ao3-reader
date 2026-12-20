@@ -456,14 +456,15 @@ fun SettingsReaderPage(repository: SettingsRepository, settings: KudosSettings) 
     val scope = rememberCoroutineScope()
     SettingsPage(title = "Reader") {
         item {
-            // iOS `ReaderSettingsSection`: Layout, Two-page spread on a wide screen, Keep screen
-            // awake. Bold and Justify are in Customize Theme on both apps (owner Q29, 2026-10-20);
+            // iOS `ReaderSettingsSection`: Layout, Page Turn, Two-page spread on a wide screen, Keep
+            // screen awake. Bold and Justify are in Customize Theme on both apps (owner Q29, 2026-10-20);
             // here Justify did nothing with Customize off (A66 #14).
             val wide = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
             SettingsSection(
                 label = "Reading",
-                footnote = if (wide) "On a wide screen, Paged mode can show two pages side by side."
-                    else "Choose whether you turn pages or scroll while reading."
+                // iOS `readingSectionFooter`: the spread line, then "Page Turn applies in Paged mode."
+                footnote = (if (wide) "On a wide screen, Paged mode can show two pages side by side."
+                    else "Choose whether you turn pages or scroll while reading.") + " " + PAGE_TURN_FOOTNOTE
             ) {
                 SubjectSegmentedControl(
                     options = ReaderMode.entries,
@@ -471,6 +472,13 @@ fun SettingsReaderPage(repository: SettingsRepository, settings: KudosSettings) 
                     onSelect = { mode -> scope.launch { repository.updateReaderMode(mode) } },
                     title = { mode -> if (mode == ReaderMode.Scroll) "Scrolled" else "Paged" },
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                )
+                SubjectRowSeparator()
+                // READ-10: iOS `ReaderLayoutSection` puts Page Turn under Layout.
+                ReaderPageTurnRow(
+                    selected = settings.reader.pageTurnStyle,
+                    paged = settings.reader.readerMode == ReaderMode.Paged,
+                    onSelect = { style -> scope.launch { repository.updateReaderPageTurn(style) } }
                 )
                 SubjectRowSeparator()
                 if (wide) {

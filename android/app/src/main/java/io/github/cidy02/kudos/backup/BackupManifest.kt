@@ -514,6 +514,12 @@ data class BackupSettingsPayload(
     /** iOS `useEmbeddedCoverArt`: absent in older archives so restore leaves local preference untouched. */
     val useEmbeddedCoverArt: Boolean? = null,
     /**
+     * iOS `readerPageTurn` (T-541, READ-10): the raw stored page-turn string, absent when never
+     * chosen. Raw JSON because iOS decodes it with `try?`: a value that is not a string reads as
+     * absent there instead of failing the whole settings object.
+     */
+    val readerPageTurn: JsonElement? = null,
+    /**
      * iOS `modifiedAt` (T-541): when each setting last changed on the writing device, by key
      * (or `["key","entry"]` for one entry of a map setting). Raw JSON: read entry by entry
      * (`SyncedSettings.decodeStamps`), so one unreadable stamp drops only itself.

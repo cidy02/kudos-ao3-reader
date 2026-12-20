@@ -20,6 +20,13 @@ import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import io.github.cidy02.kudos.reader.settings.CustomFontDeclaration
 import io.github.cidy02.kudos.reader.ReaderViewport
+import io.github.cidy02.kudos.core.model.ReaderPageTurnStyle
+import io.github.cidy02.kudos.reader.ReaderTurnAutoHide
+import io.github.cidy02.kudos.reader.settings.ReaderPageTurnPolicy
+import io.github.cidy02.kudos.ui.subject.systemAnimationsEnabled
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,7 +98,13 @@ fun ReadiumNavigatorHost(
     fontDeclarations: List<CustomFontDeclaration> = emptyList(),
     /** Fired once the fragment is attached and ready for decorations/go(). */
     onNavigatorReady: (() -> Unit)? = null,
-    onFixPronunciationSelection: (() -> Unit) -> Unit = { complete -> complete() }
+    onFixPronunciationSelection: (() -> Unit) -> Unit = { complete -> complete() },
+    /** READ-10: Settings' Page Turn, read at each edge tap or key. */
+    pageTurnStyle: ReaderPageTurnStyle = ReaderPageTurnStyle.Default,
+    /** READ-10: turn attribution for the chrome's auto-hide (iOS `ReadiumBook`). */
+    turnAutoHide: ReaderTurnAutoHide? = null,
+    /** READ-10: false where Readium could not move (the publication's first or last page). */
+    canTurn: (forward: Boolean) -> Boolean = { true }
 ) {
     val activity = LocalContext.current.findFragmentActivity() ?: return
     val containerId = remember { View.generateViewId() }
@@ -107,6 +120,14 @@ fun ReadiumNavigatorHost(
     val currentOnViewportChanged by rememberUpdatedState(onViewportChanged)
     val scope = rememberCoroutineScope()
     var viewportJob by remember(publication) { mutableStateOf<Job?>(null) }
+    // READ-10: read at the moment of each turn, as iOS refreshes the adapter before each.
+    val animationsEnabled = systemAnimationsEnabled()
+    val currentTransition by rememberUpdatedState(
+        ReaderPageTurnPolicy.transition(pageTurnStyle, preferences.scroll ?: false, reduceMotion = !animationsEnabled)
+    )
+    val currentTurnAutoHide by rememberUpdatedState(turnAutoHide)
+    val currentCanTurn by rememberUpdatedState(canTurn)
+    val pageHolder = remember { arrayOfNulls<ReaderPageFade>(1) }
 
     val listener = remember(publication) {
         object : EpubNavigatorFragment.Listener {
@@ -175,6 +196,7 @@ fun ReadiumNavigatorHost(
                         FrameLayout.LayoutParams.MATCH_PARENT
                     )
                 )
+                pageHolder[0] = ReaderPageFade(this)
             }
         }
     )
@@ -190,6 +212,7 @@ fun ReadiumNavigatorHost(
         }
         onDispose {
             viewportJob?.cancel()
+            pageHolder[0]?.finish()
             currentController?.attach(null)
             val fragment = fm.findFragmentByTag(FRAGMENT_TAG)
             if (fragment != null && !fm.isDestroyed) {
@@ -227,23 +250,63 @@ fun ReadiumNavigatorHost(
         navigator.addDecorationListener(
             ReadiumNavigatorController.DECORATION_GROUP_HIGHLIGHTS, highlightListener
         )
+        // READ-10 (iOS `ReadiumPageTurnController.bind`): Readium's directional adapter first, so
+        // an edge tap or key turns the page and never reaches the chrome toggle after it.
+        val pageTurns = ReadiumPageTurnBinding(
+            navigator = navigator,
+            turns = currentTurnAutoHide ?: ReaderTurnAutoHide(),
+            transition = { currentTransition },
+            canTurn = { forward -> currentCanTurn(forward) },
+            fade = { move -> fadeTurn(navigator, pageHolder[0], containerId, scope, move) }
+        )
+        navigator.addInputListener(pageTurns.listener)
         navigator.addInputListener(tapListener)
         try {
             navigator.currentLocator.collect { currentOnLocatorChanged(it) }
         } finally {
             navigator.removeDecorationListener(highlightListener)
+            navigator.removeInputListener(pageTurns.listener)
             navigator.removeInputListener(tapListener)
+            pageHolder[0]?.finish()
             currentController?.attach(null)
         }
     }
 
     // Apply preference changes after the fragment exists.
     LaunchedEffect(preferences) {
+        // iOS: a relayout drops a turn under way, so it never reads as the reader's.
+        currentTurnAutoHide?.invalidatePendingTurnAttribution()
         currentOnViewportChanged(null)
         (activity.supportFragmentManager.findFragmentByTag(FRAGMENT_TAG) as? EpubNavigatorFragment)
             ?.submitPreferences(preferences)
     }
 }
+
+/**
+ * READ-10 Fast Fade: a picture of the page over the navigator while it turns without animation,
+ * faded out once the navigator reports the new page's location (or after a short wait).
+ */
+@OptIn(ExperimentalReadiumApi::class)
+private fun fadeTurn(
+    navigator: EpubNavigatorFragment,
+    fader: ReaderPageFade?,
+    containerId: Int,
+    scope: kotlinx.coroutines.CoroutineScope,
+    move: () -> Boolean
+): Boolean {
+    fader ?: return move()
+    val source = fader.container.findViewById<View>(containerId) ?: return move()
+    return fader.crossFade(source, move) { onLanded ->
+        scope.launch {
+            withTimeoutOrNull(ReaderPageFade.LANDING_TIMEOUT_MILLIS) { navigator.currentLocator.drop(1).first() }
+            // One more frame for the web view to draw the page it has scrolled to.
+            delay(FADE_PAINT_DELAY_MILLIS)
+            onLanded()
+        }
+    }
+}
+
+private const val FADE_PAINT_DELAY_MILLIS = 32L
 
 /** Same scrolling element/axes used by Readium's bundled scrollToPosition. No network. */
 internal val SCROLL_EXTENT_SCRIPT = """

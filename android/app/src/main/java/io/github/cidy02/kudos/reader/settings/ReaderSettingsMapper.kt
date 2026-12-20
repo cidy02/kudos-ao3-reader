@@ -46,7 +46,8 @@ class ReaderSettingsMapper(private val baseFontPt: Double = DEFAULT_BASE_FONT_PT
             fontFamily = fontFamily(reader.readerFontId, fontDeclarations),
             // iOS always applies font, bold, text size and its comfortable layout defaults.
             publisherStyles = false,
-            fontDeclarations = fontDeclarations
+            fontDeclarations = fontDeclarations,
+            pageTurn = reader.pageTurnStyle
         )
     }
 

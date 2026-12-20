@@ -496,6 +496,11 @@ class SettingsRepository(
         edit { it[Keys.ReaderTwoPage] = twoPage }
     }
 
+    /** iOS `@AppStorage(ReaderPageTurnStyle.storageKey)`: synced and backed up as `readerPageTurn`. */
+    suspend fun updateReaderPageTurn(style: io.github.cidy02.kudos.core.model.ReaderPageTurnStyle) {
+        edit { it[Keys.ReaderPageTurn] = style.storageValue }
+    }
+
     suspend fun updateReaderLetterSpacing(em: Double) {
         edit { it[Keys.ReaderLetterSpacing] = em }
     }
@@ -749,6 +754,9 @@ class SettingsRepository(
             }
             // Absent key in older backups leaves the local cover preference untouched.
             settings.app.backupUseEmbeddedCoverArt?.let { prefs[Keys.UseEmbeddedCoverArt] = it }
+            // iOS: absent leaves the local page turn; an unknown string is not written.
+            io.github.cidy02.kudos.core.model.ReaderPageTurnStyle.knownStyle(settings.reader.readerPageTurn)
+                ?.let { prefs[Keys.ReaderPageTurn] = it.storageValue }
         }
     }
 
@@ -810,7 +818,9 @@ class SettingsRepository(
                     preferences[Keys.ReaderCustomPaperHex]
                 ),
                 keepScreenAwake = preferences[Keys.KeepScreenAwake]
-                    ?: defaults.reader.keepScreenAwake
+                    ?: defaults.reader.keepScreenAwake,
+                // iOS `capture`: an empty string is no choice.
+                readerPageTurn = preferences[Keys.ReaderPageTurn]?.takeIf { it.isNotEmpty() }
             ),
             app = AppSettings(
                 confirmBeforeDelete = preferences[Keys.ConfirmBeforeDelete]
@@ -876,6 +886,7 @@ class SettingsRepository(
         val ReaderFontId = stringPreferencesKey("readerFontID")
         val ReaderMode = stringPreferencesKey("readerMode")
         val ReaderTwoPage = booleanPreferencesKey("readerTwoPage")
+        val ReaderPageTurn = stringPreferencesKey(io.github.cidy02.kudos.core.model.ReaderPageTurnStyle.STORAGE_KEY)
         val ReaderCustomize = booleanPreferencesKey("readerCustomize")
         val ReaderBoldText = booleanPreferencesKey("readerBoldText")
         val ReaderFontPt = doublePreferencesKey("readerFontPt")
