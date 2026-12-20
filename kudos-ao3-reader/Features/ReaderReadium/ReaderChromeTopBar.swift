@@ -75,25 +75,26 @@ struct ReaderChromeTopBar: View {
 enum ReaderPhoneChrome: Equatable {
     /// Close and the work's title over an empty track (`States-Loading`).
     case opening
-    /// The menu above; Contents, Bookmark and Read Aloud beside the slider.
+    /// The menu above; Contents, Bookmark and Read Aloud below the slider.
     case reading
-    /// The menu above; the end card in place of the position bar.
+    /// The menu above; controls merged into the open end card.
     case end
 
     /// The opening pill (with Close) wins until the first page shows: a reload (a new font)
     /// keeps the last end flag until Readium reports a viewport.
-    static func resolve(hasPresentedFirstPage: Bool, isAtPublicationEnd: Bool) -> Self {
+    static func resolve(hasPresentedFirstPage: Bool, endCardPresented: Bool) -> Self {
         guard hasPresentedFirstPage else { return .opening }
-        return isAtPublicationEnd ? .end : .reading
+        return endCardPresented ? .end : .reading
     }
 
     /// The position bar's buttons, from the reader's own group items: the only way to make them.
-    /// The Duo bars hold these buttons themselves; the iPhone's bar has them only while reading.
+    /// The Duo bars hold these buttons themselves. The merged strip omits the page bookmark.
     /// `items` is read only then (building them reads the work's files).
     func cardActions(
         layout: ReaderChromeLayout, items: @autoclosure () -> [ReaderDuoGroupItem]
     ) -> ReaderPositionCardActions {
-        ReaderPositionCardActions(layout == .standard && self == .reading ? items() : [])
+        guard layout == .standard, self != .opening else { return ReaderPositionCardActions([]) }
+        return ReaderPositionCardActions(items().filter { self != .end || $0.id != "bookmark" })
     }
 
     /// The iPhone's top-right menu: the reader's rows plus Work Details (the removed title
@@ -117,8 +118,8 @@ enum ReaderPhoneChrome: Equatable {
     }
 }
 
-/// The iPhone board's buttons beside the compact bar's slider (T-627): Contents and Bookmark
-/// before it, Read Aloud after. Each is the reader's existing item, as in the Duo group; the
+/// The compact bar's buttons below the slider: Contents and Bookmark on the leading side,
+/// Read Aloud on the trailing side. Each is the reader's existing item, as in the Duo group; the
 /// Duo bars hold these themselves, so their card has none. Made only by
 /// `ReaderPhoneChrome.cardActions`, so the reader cannot hand the bar a blank set by mistake.
 struct ReaderPositionCardActions {

@@ -1,31 +1,9 @@
+#if os(iOS)
 import SwiftUI
 
-/// The last page of a chapter (Reader-ChapterEnd, T-554): the author's end note cut to four
-/// lines with More, the next chapter as the one filled button, Comment on this chapter, and
-/// Kudos. Swiping on still turns to the next chapter, so nothing here blocks reading.
-///
-/// It sits in the reader's bottom chrome (like `ReaderEndCard`), so it never moves the page or
-/// the saved position; it shows and hides with the chrome. Kudos is per work on AO3, so once
-/// given the button reads "Kudos given". With no end note the note card is absent.
-struct ReaderChapterEndCard: View {
-    let chapter: Int
-    let nextChapterTitle: String
-    /// "About 15 min", or nil when the work has no usable per-chapter counts.
-    var nextChapterTime: String?
-    var endNote: String?
-    let footer: String
-    /// Comment and Kudos exist only for a work that has an AO3 page.
-    var showsAO3Actions: Bool = true
-    var kudosGiven: Bool = false
-    var kudosEnabled: Bool = true
-    /// Cap on the card's height; taller content scrolls inside it.
-    var maxHeight: CGFloat = 420
-    var onNextChapter: () -> Void = {}
-    var onComment: () -> Void = {}
-    var onKudos: () -> Void = {}
-
-    @Environment(\.accentFill) private var fill
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+/// Only the note is specific to chapter ends. It expands inside the same scrolling panel.
+struct ReaderChapterEndNote: View {
+    let note: String
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var noteExpanded = false
     @State private var noteIsTruncated = false
@@ -33,56 +11,6 @@ struct ReaderChapterEndCard: View {
     @State private var fullNoteHeight: CGFloat = 0
 
     var body: some View {
-        // The card is taller than the page's spare room at the largest text sizes, so it
-        // scrolls inside itself rather than clipping its buttons.
-        ReaderContentCappedScroll(maxHeight: maxHeight) { content }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: 480)
-        .frame(maxWidth: .infinity)
-        .background(
-            .regularMaterial,
-            in: RoundedRectangle(cornerRadius: SubjectMetrics.cornerRadius, style: .continuous)
-        )
-        .shadow(color: Color.black.opacity(0.12), radius: 18, x: 0, y: 6)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(ReaderChapterEndFacts.heading(chapter: chapter))
-    }
-
-    private var content: some View {
-        VStack(spacing: 14) {
-            headingRule
-            if let endNote, !endNote.isEmpty {
-                noteCard(endNote)
-            }
-            nextChapterButton
-            if showsAO3Actions {
-                actions
-            }
-            Text(footer)
-                .font(.footnote)
-                .foregroundStyle(.secondaryInk)
-                .multilineTextAlignment(.center)
-        }
-    }
-
-    private var headingRule: some View {
-        HStack(spacing: 12) {
-            Rectangle().fill(.separator).frame(height: 0.5)
-            Text(ReaderChapterEndFacts.heading(chapter: chapter))
-                .font(.caption.weight(.semibold))
-                .textCase(.uppercase)
-                .tracking(0.8)
-                .foregroundStyle(.secondaryInk)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Rectangle().fill(.separator).frame(height: 0.5)
-        }
-        .padding(.horizontal, 14)
-    }
-
-    private func noteCard(_ note: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(ReaderEndCopy.authorNoteHeading)
                 .font(.footnote.weight(.semibold))
@@ -90,11 +18,11 @@ struct ReaderChapterEndCard: View {
             Text(note)
                 .font(.subheadline)
                 .foregroundStyle(.primary)
-                .lineLimit(noteExpanded ? nil : 4)
+                .lineLimit(noteExpanded ? nil : 3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { clampedNoteHeight = $0 }
-                // An unclamped twin, never drawn, tells whether four lines cut the note short.
+                // An unclamped twin, never drawn, tells whether three lines cut the note short.
                 .background(
                     Text(note)
                         .font(.subheadline)
@@ -132,59 +60,129 @@ struct ReaderChapterEndCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    private var nextChapterButton: some View {
-        Button(action: onNextChapter) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(nextChapterTitle)
-                        .font(.headline)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                        .truncationMode(.tail)
-                    if let nextChapterTime {
-                        Text(nextChapterTime)
-                            .font(.footnote)
-                            .opacity(0.86)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 14, weight: .bold))
+struct ReaderEndTab: View {
+    let heading: String
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                Text(heading)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.up")
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .frame(minHeight: 56)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.accentInk)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(ThemeManager.label(on: fill))
-        .background(fill, in: SubjectMetrics.controlShape(dynamicTypeSize))
-        .minimumHitTarget()
-        .accessibilityLabel(
-            [nextChapterTitle, nextChapterTime].compactMap { $0 }.joined(separator: ", ")
-        )
-        .accessibilityHint("Goes to the next chapter")
-    }
-
-    private var actions: some View {
-        let laidOut = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 10))
-        return laidOut {
-            ReaderEndSecondaryButton(
-                title: "Comment on Ch \(chapter)",
-                systemImage: "bubble.left",
-                label: "Comment on chapter \(chapter)",
-                action: onComment
-            )
-            ReaderEndSecondaryButton(
-                title: ReaderEndCopy.kudosButtonTitle(given: kudosGiven),
-                systemImage: kudosGiven ? "heart.fill" : "heart",
-                label: ReaderEndCopy.kudosButtonTitle(given: kudosGiven),
-                isEnabled: kudosEnabled && !kudosGiven,
-                isSelected: kudosGiven,
-                action: onKudos
-            )
-        }
+        .accessibilityLabel(heading)
+        .accessibilityHint("Opens the end card")
+        .simultaneousGesture(DragGesture().onEnded { value in
+            if -value.translation.height > max(20, abs(value.translation.width)) { open() }
+        })
     }
 }
+
+/// The bottom strip shares both the glass and the scroll view with the end card.
+/// Only drags starting at the top can dismiss, so scrolling back up from More is safe.
+struct ReaderEndPanel<Controls: View>: View {
+    let card: ReaderEndCard
+    let showsControls: Bool
+    let maxHeight: CGFloat
+    let rightToLeft: Bool
+    let scrolling: Bool
+    let close: () -> Void
+    let toggleControls: () -> Void
+    let forward: () -> Void
+    @ViewBuilder let controls: () -> Controls
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var atTop = true
+    @State private var startedAtTop: Bool?
+    @State private var contentHeight: CGFloat = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(.secondaryInk)
+                .frame(width: 38, height: 5)
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .contentShape(Rectangle())
+                .gesture(DragGesture().onEnded { drag in
+                    if drag.translation.height > 24 { close() }
+                })
+                .accessibilityHidden(true)
+
+            if dynamicTypeSize.isAccessibilitySize || verticalSizeClass == .compact {
+                scroll.frame(height: maxHeight - 26)
+            } else {
+                // An expanded note or long queue title can exceed even a portrait phone.
+                scroll.frame(height: min(maxHeight - 26, contentHeight > 0 ? contentHeight : maxHeight - 26))
+            }
+        }
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: ReaderPositionCard.compactCornerRadius))
+        .contentShape(Rectangle())
+        .background { Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape, close)
+        .accessibilityAction(named: showsControls ? "Hide reader controls" : "Show reader controls", toggleControls)
+        .accessibilityAction(named: "Close end card", close)
+        .animation(reduceMotion ? nil : .snappy, value: showsControls)
+    }
+
+    private var scroll: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                card
+                    .padding(.horizontal, 18)
+                    .accessibilityElement(children: .contain)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(panelDrag)
+                if showsControls {
+                    VStack(spacing: 4) {
+                        Divider()
+                        controls()
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(1)
+                    .transition(.opacity)
+                }
+            }
+            .padding(.bottom, showsControls ? 8 : 18)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y <= -geometry.contentInsets.top + 1
+        } action: { _, new in atTop = new }
+        .animation(reduceMotion ? nil : ReaderChromeAutoHide.fade, value: showsControls)
+    }
+
+    private var panelDrag: some Gesture {
+        DragGesture()
+            .onChanged { _ in
+                if startedAtTop == nil { startedAtTop = atTop }
+            }
+            .onEnded { drag in
+                defer { startedAtTop = nil }
+                let offset = drag.translation
+                if startedAtTop == true, offset.height > max(40, abs(offset.width)) {
+                    close()
+                } else if ReaderEndState.isForward(
+                    offset, rightToLeft: rightToLeft, scrolling: scrolling && contentHeight <= maxHeight - 26
+                ) {
+                    forward()
+                }
+            }
+    }
+}
+#endif

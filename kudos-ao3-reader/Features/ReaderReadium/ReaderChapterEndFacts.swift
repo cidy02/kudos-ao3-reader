@@ -56,14 +56,13 @@ enum ReaderChapterEndFacts {
         return estimate.prefix(1).uppercased() + estimate.dropFirst()
     }
 
-    /// "Chapter 7 of 20 · 12 posted · or keep swiping to read on". "Posted" appears only for
-    /// a work still in progress (total known and larger than the posted count).
+    /// "Chapter 7 of 20 · 12 posted". "Posted" appears only for
+    /// a work still in progress (total unknown or larger than the posted count).
     static func footer(chapter: Int, totalChapters: Int?, postedChapters: Int) -> String {
         var parts = [totalChapters.map { "Chapter \(chapter) of \($0)" } ?? "Chapter \(chapter)"]
-        if let totalChapters, postedChapters > 0, postedChapters < totalChapters {
+        if postedChapters > 0, totalChapters.map({ postedChapters < $0 }) ?? true {
             parts.append("\(postedChapters) posted")
         }
-        parts.append("or keep swiping to read on")
         return parts.joined(separator: " · ")
     }
 
@@ -90,33 +89,17 @@ enum ReaderChapterEndFacts {
     /// Largest chapter source the optional note preview will parse.
     nonisolated static let maxNoteSourceBytes = 2_000_000
 
-    /// The extracted author's end note plus which markup produced it, so the in-chapter
-    /// card hides only the matching block instead of an opening author note.
-    nonisolated struct EndNoteMatch: Equatable, Sendable {
-        let text: String
-        let isConvertedAside: Bool
-    }
-
     /// The author's end note from one chapter's XHTML, or nil when the chapter has none (the
     /// card then leaves the note out). Same AO3 markers the word counter strips as apparatus.
     nonisolated static func endNote(fromChapterXHTML xhtml: String) -> String? {
-        endNoteMatch(fromChapterXHTML: xhtml)?.text
-    }
-
-    /// Extracts the author's end note and whether it came from a converted work's trailing
-    /// `<aside class="author-note">` rather than an AO3 end-notes block.
-    nonisolated static func endNoteMatch(fromChapterXHTML xhtml: String) -> EndNoteMatch? {
         guard !xhtml.isEmpty, xhtml.utf8.count <= maxNoteSourceBytes,
               let doc = try? SwiftSoup.parse(xhtml) else { return nil }
         let selector = "[id^=endnotes], div.end.notes, div.endnotes"
         let container: Element
-        let isConvertedAside: Bool
         if let ao3 = try? doc.select(selector).first() {
             container = ao3
-            isConvertedAside = false
         } else if let converted = convertedTrailingNote(in: doc) {
             container = converted
-            isConvertedAside = true
         } else {
             return nil
         }
@@ -129,7 +112,7 @@ enum ReaderChapterEndFacts {
         guard !cleaned.isEmpty, !["notes", "end notes", "endnotes"].contains(heading) else {
             return nil
         }
-        return EndNoteMatch(text: cleaned, isConvertedAside: isConvertedAside)
+        return cleaned
     }
 
     /// A converted (imported) work's author note sits in `<aside class="author-note">`. Only one

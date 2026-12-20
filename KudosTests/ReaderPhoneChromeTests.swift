@@ -56,13 +56,13 @@ struct ReaderPhoneChromeTests {
     /// A reload at the end keeps the old end flag until Readium reports a viewport, so the opening
     /// pill (with Close) must win until the first page shows (T-627 review 3).
     @Test func theOpeningPillWinsUntilTheFirstPageShowsEvenOverAStaleEndFlag() {
-        #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: false, isAtPublicationEnd: false) == .opening)
-        #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: false, isAtPublicationEnd: true) == .opening)
-        #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: true, isAtPublicationEnd: false) == .reading)
-        #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: true, isAtPublicationEnd: true) == .end)
+        #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: false, endCardPresented: false) == .opening)
+        #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: false, endCardPresented: true) == .opening)
+        #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: true, endCardPresented: false) == .reading)
+        #expect(ReaderPhoneChrome.resolve(hasPresentedFirstPage: true, endCardPresented: true) == .end)
     }
 
-    /// Reading on the iPhone: Contents and Bookmark before the slider, Read Aloud after it.
+    /// Reading on the iPhone, below the slider: Contents and Bookmark on the left, Read Aloud on the right.
     /// The top-right menu is the standalone one, so it also holds Themes & Settings and those
     /// three. Deleting `ReaderPhoneChrome.more`'s menu (or putting Themes back on a separate
     /// `Aa` by hiding `settings`) fails this.
@@ -75,12 +75,11 @@ struct ReaderPhoneChromeTests {
         #expect(Self.ids(menu).isSuperset(of: ReaderFanMenu.groupItemIDs))
     }
 
-    /// The bar has buttons only on the iPhone while reading: not on the opening pill, not under the
-    /// end card, never on the Duo bars (which hold them themselves).
-    @Test func theCardHasButtonsOnlyOnTheIPhoneWhileReading() {
-        for state in [ReaderPhoneChrome.opening, .end] {
-            #expect(state.cardActions(layout: .standard, items: Self.groupItems).isEmpty, "\(state)")
-        }
+    @Test func mergedControlsOmitOnlyThePageBookmark() {
+        #expect(ReaderPhoneChrome.opening.cardActions(layout: .standard, items: Self.groupItems).isEmpty)
+        let merged = ReaderPhoneChrome.end.cardActions(layout: .standard, items: Self.groupItems)
+        #expect(merged.leading.map(\.id) == ["contents"])
+        #expect(merged.trailing.map(\.id) == ["readAloud"])
         for layout in [ReaderChromeLayout.rail(.right), .rail(.left), .foldTopBar] {
             #expect(ReaderPhoneChrome.reading.cardActions(layout: layout, items: Self.groupItems).isEmpty, "\(layout)")
         }
@@ -253,17 +252,15 @@ extension ReaderPhoneChromeTests {
     /// T-640: `SweepSurface.visitAccessibility` skips nodes with `alpha == 0` or `accessibilityElementsHidden`,
     /// which masked the fact that hidden reader bars stayed mounted in the UIKit/system accessibility tree
     /// (`describe-ui`). Walking the raw tree without those skips fails if `ReaderChromeFadePresence` is removed
-    /// from `topBarLayer`, `phoneFanLayer`, or `bottomChromeLayer` (`positionCard` / `endOfWorkCard`).
+    /// from `topBarLayer`, `phoneFanLayer`, or `bottomChromeLayer` (`positionCard`).
     @Test func hiddenReaderBarsLeaveTheUIKitAccessibilityTreeAfterFade() async throws {
         try await Self.withHeldReader { host, book, _ in
             guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
             let href = try #require(AnyURL(string: "OEBPS/chapter1.xhtml"))
-            book.adoptChapterEndCorrectedLocator(
-                Locator(
-                    href: href, mediaType: .xhtml,
-                    locations: .init(progression: 0.5, totalProgression: 0.4, position: 2)
-                )
-            )
+            book.seedChaptersForTests([], current: Locator(
+                href: href, mediaType: .xhtml,
+                locations: .init(progression: 0.5, totalProgression: 0.4, position: 2)
+            ))
             book.goToFirstChapterEndForDebug()
             try #require(book.hasPresentedFirstPage && !book.isAtPublicationEnd)
 
@@ -301,7 +298,7 @@ extension ReaderPhoneChromeTests {
             #expect(!hiddenRaw.contains { $0.hasPrefix("Contents") }, "Hidden reading bar leaked Contents")
             #expect(!hiddenRaw.contains(ConcealedWorkSweepFixture.title), "Hidden reading bar leaked work title")
 
-            // End-of-work card also unmounts when chrome hides.
+            // Arrival still has a regular position bar. The tab stays after the bar unmounts.
             book.goToPublicationEndForDebug()
             let endShown = try await host.read(until: "Close reader", alsoContaining: "More", attempts: 20)
             try #require(endShown.accessibility.contains("Close reader") && endShown.accessibility.contains("More"))
@@ -394,6 +391,10 @@ extension ReaderPhoneChromeTests {
             let settings = try await host.activate("Themes & Settings")
             try #require(settings)
             try await host.waitForSheetDepth(1)
+            let layout = try await host.read(
+                until: "Card at chapter ends", attempts: 12, minimumSheetDepth: 1, scrolling: true
+            )
+            #expect(layout.accessibility.contains("Card at chapter ends"))
         }
     }
 
@@ -465,11 +466,74 @@ extension ReaderPhoneChromeTests {
         #expect(book.navigator == nil)
     }
 
+    @Test func theHostedEndTabOpensOnePanelAndOnlyItsControlsFoldAway() async throws {
+        var gate: PrivacyGate?
+        try await Self.withHeldReader(screen: .linkedReader, seed: {
+            $0.work.isComplete = true
+            gate = $0.gate
+        }) { host, book, _ in
+            guard host.window.traitCollection.userInterfaceIdiom == .phone else { return }
+            let href = try #require(AnyURL(string: "OEBPS/dusk.xhtml"))
+            let place = Locator(
+                href: href, mediaType: .xhtml, locations: .init(progression: 0.95, totalProgression: 0.95, position: 1)
+            )
+            book.seedChaptersForTests([[place]], current: place, visualPage: 18, visualPageCount: 18)
+            book.goToPublicationEndForDebug()
+            let arrival = try await host.read(until: "The End", alsoContaining: "Add bookmark", attempts: 16)
+            try #require(arrival.buttons["The End"] != nil)
+            #expect(arrival.buttons["Bookmark on AO3"] == nil)
+            try Self.expectFullWidthSlider(in: arrival, merged: false)
+
+            let tapped = try await host.activate("The End")
+            try #require(tapped)
+            let panel = try await host.read(until: "Bookmark on AO3", alsoContaining: "Last page", attempts: 16)
+            try #require(panel.accessibility.contains("Bookmark on AO3"))
+            #expect(panel.accessibility.contains("Last page · The End"))
+            #expect(!panel.accessibility.contains("Add bookmark"))
+            try Self.expectFullWidthSlider(in: panel, merged: true)
+
+            book.toggleChrome()
+            let folded = try await host.read(until: "Bookmark on AO3", attempts: 12)
+            #expect(folded.accessibility.contains("Give Kudos"))
+            #expect(folded.accessibility.contains("Comment"))
+            #expect(!folded.accessibility.contains("Seek within chapter"))
+            book.toggleChrome()
+            let expanded = try await host.read(until: "Seek within chapter", attempts: 12)
+            #expect(expanded.accessibility.contains("Seek within chapter"))
+            #expect(expanded.accessibility.contains("Bookmark on AO3"))
+            #expect(expanded.contains(ConcealedWorkSweepFixture.title))
+
+            let privacy = try #require(gate)
+            privacy.handleScenePhase(.background)
+            let covered = try await host.read(until: "Hidden mature work", attempts: 16)
+            try #require(covered.contains("Hidden mature work"))
+            #expect(!covered.contains(ConcealedWorkSweepFixture.title))
+            #expect(!covered.contains("Last page"))
+            #expect(!covered.contains("Bookmark on AO3"))
+            #expect(!covered.contains("Seek within chapter"))
+        }
+    }
+
+    private static func expectFullWidthSlider(in surface: SweepSurface, merged: Bool) throws {
+        let label = try #require(surface.named.keys.first { $0.hasPrefix("Contents") })
+        let contents = try #require(surface.named[label]?.first?.accessibilityFrame)
+        let seek = try #require(surface.named["Seek within chapter"]?.first?.accessibilityFrame)
+        let speech = try #require(surface.named["Read aloud"]?.first?.accessibilityFrame)
+        #expect(seek.midY < contents.minY && seek.midY < speech.minY)
+        #expect(seek.minX < contents.midX && seek.maxX > speech.midX)
+        if !merged {
+            let bookmark = try #require(surface.named["Add bookmark"]?.first?.accessibilityFrame)
+            #expect(contents.midX < bookmark.midX && bookmark.midX < speech.midX)
+            #expect(seek.midY < bookmark.minY)
+        }
+    }
+
     /// The real reader at the end of a work read on two evenings: its end card says so, from the log the
     /// reader reads on arrival (T-627 review 5). The book is put at the end by its own debug path, with
     /// nothing loaded.
     @Test func theHostedReaderAtTheEndSaysOverTwoEvenings() async throws {
         try await Self.withHeldReader(seed: { fixture in
+            fixture.work.isComplete = true
             let context = fixture.container.mainContext
             let start = try #require(DateComponents(
                 calendar: Calendar(identifier: .gregorian), timeZone: .gmt, year: 2026, month: 1, day: 3, hour: 20
@@ -488,6 +552,8 @@ extension ReaderPhoneChromeTests {
             ReadingLogService.pauseSession(for: fixture.work, now: start)
         }) { host, book, _ in
             book.goToPublicationEndForDebug()
+            let opened = try await host.activate("The End")
+            try #require(opened)
             let evenings = "over 2 evenings"
             let end = try await host.read(until: evenings, attempts: 12)
             #expect(end.accessibility.contains { SweepSurface.matches(evenings, in: $0) })

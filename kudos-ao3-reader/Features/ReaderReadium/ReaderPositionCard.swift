@@ -38,7 +38,14 @@ struct ReaderPositionCard: View {
     let onEditingChanged: (Bool) -> Void
     /// Non-nil draws the compact bar instead of the three-line card.
     let compact: ReaderPositionCardCompact?
-    /// The compact bar's buttons beside the slider (iPhone only); nil when there are none.
+    enum Display: Equatable {
+        case bar
+        case merged(ReaderEndState.Kind)
+        case speech
+    }
+
+    let display: Display
+    /// The compact bar's buttons below the slider (iPhone only).
     let actions: ReaderPositionCardActions?
     /// Disabled on a committed turn that will hide the controls, so the page digit
     /// and remaining time update in lockstep with the slider before the fade.
@@ -56,6 +63,7 @@ struct ReaderPositionCard: View {
         scrubValuesEmphasized: Bool = false,
         compact: ReaderPositionCardCompact? = nil,
         actions: ReaderPositionCardActions,
+        display: Display = .bar,
         animatesNumericChanges: Bool = true,
         onEditingChanged: @escaping (Bool) -> Void
     ) {
@@ -70,7 +78,8 @@ struct ReaderPositionCard: View {
         self.scrubValuesEmphasized = scrubValuesEmphasized
         self.onEditingChanged = onEditingChanged
         self.compact = compact
-        self.actions = actions.isEmpty ? nil : actions
+        self.display = display
+        self.actions = actions.isEmpty || display == .speech ? nil : actions
         self.animatesNumericChanges = animatesNumericChanges
     }
 
@@ -99,6 +108,20 @@ struct ReaderPositionCard: View {
     }
 
     var body: some View {
+        if display == .bar {
+            contents.glassEffect(
+                .regular,
+                in: RoundedRectangle(
+                    cornerRadius: compact == nil ? SubjectMetrics.cornerRadius : Self.compactCornerRadius,
+                    style: .continuous
+                )
+            )
+        } else {
+            contents
+        }
+    }
+
+    private var contents: some View {
         VStack(spacing: 0) {
             Group {
                 if let compact {
@@ -117,17 +140,9 @@ struct ReaderPositionCard: View {
                 }
             }
         }
-        .glassEffect(
-            .regular,
-            in: RoundedRectangle(
-                cornerRadius: compact == nil ? SubjectMetrics.cornerRadius : Self.compactCornerRadius,
-                style: .continuous
-            )
-        )
     }
 
-    /// The Duo boards' bar radius (26 pt), against the iPhone card's 16 pt.
-    static var compactCornerRadius: CGFloat { 26 }
+    static var compactCornerRadius: CGFloat { 32 }
 
     private var standardBody: some View {
         VStack(spacing: 8) {
@@ -175,24 +190,33 @@ struct ReaderPositionCard: View {
     }
 
     private func compactBody(_ compact: ReaderPositionCardCompact) -> some View {
-        VStack(spacing: actions == nil ? 8 : 2) {
-            compactTitleRow(compact)
-                // With buttons the card's own inset is the buttons'; the text keeps the Duo bar's.
-                .padding(.horizontal, actions == nil ? 0 : 10)
+        VStack(spacing: 2) {
+            if display == .bar {
+                compactTitleRow(compact)
+                    .padding(.horizontal, 10)
+            }
+            scrubSlider
+                .disabled(!sliderEnabled)
+                .animation(nil, value: sliderValue)
+                .accessibilityLabel("Seek within chapter")
+                .accessibilityValue(pageAccessibilityLabel)
+                .padding(.horizontal, display == .speech ? 0 : 10)
 
             if let actions, !dynamicTypeSize.isAccessibilitySize {
-                HStack(spacing: 4) {
-                    ForEach(actions.leading) { actionButton($0) }
-                    VStack(spacing: 6) {
-                        compactSliderAndLine
+                HStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ForEach(actions.leading) { actionButton($0) }
                     }
-                    .padding(.horizontal, 6)
-                    ForEach(actions.trailing) { actionButton($0) }
+                    .frame(width: CGFloat(actions.leading.count) * 44, alignment: .leading)
+                    compactPositionLine
+                    HStack(spacing: 0) {
+                        ForEach(actions.trailing) { actionButton($0) }
+                    }
+                    // Balance the two leading buttons so the page text stays on the card's axis.
+                    .frame(width: CGFloat(actions.leading.count) * 44, alignment: .trailing)
                 }
             } else {
-                VStack(spacing: actions == nil ? 8 : 6) {
-                    compactSliderAndLine
-                }
+                compactPositionLine
                 if let actions {
                     // At the accessibility sizes three 44 pt buttons left the slider a sliver
                     // and wrapped its page line word by word: the buttons get their own row.
@@ -205,21 +229,9 @@ struct ReaderPositionCard: View {
                 }
             }
         }
-        .padding(.horizontal, actions == nil ? 18 : 8)
-        .padding(.top, 10)
-        .padding(.bottom, actions == nil ? 10 : 6)
-    }
-
-    @ViewBuilder
-    private var compactSliderAndLine: some View {
-        scrubSlider
-            .disabled(!sliderEnabled)
-            .animation(nil, value: sliderValue)
-            .accessibilityLabel("Seek within chapter")
-            .accessibilityValue(pageAccessibilityLabel)
-
-        compactPositionLine
-            .animation(nil, value: page)
+        .padding(.horizontal, display == .speech ? 0 : 8)
+        .padding(.top, display == .bar ? 10 : 0)
+        .padding(.bottom, display == .bar ? 8 : 0)
     }
 
     /// One of the reader's own buttons, drawn as the Duo group draws it but without its glass:
@@ -229,7 +241,7 @@ struct ReaderPositionCard: View {
             Image(systemName: item.systemImage)
                 .font(.system(size: 20, weight: .regular))
                 .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(item.isOn ? ink : Color.primary)
+                .foregroundStyle(ink)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
@@ -248,7 +260,7 @@ struct ReaderPositionCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(compact.title)
                     .font(.subheadline.weight(.semibold))
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(compact.chapter)
                     .font(.footnote)
                     .foregroundStyle(.secondaryInk)
@@ -276,21 +288,29 @@ struct ReaderPositionCard: View {
         let pageReady = page >= 1 && pageCount >= 1
         let digit = Text(pageReady ? "\(page)" : "…")
             .foregroundStyle(scrubValuesEmphasized ? AnyShapeStyle(ink) : AnyShapeStyle(.secondaryInk))
-        let page = pageReady ? Text("Page ") + digit + Text(" of \(pageCount)") : Text("Page ") + digit
-        let line = chapterRemainingMinutes.map { minutes in
-            page + Text(" · ")
-                + Text(ReaderTimeEstimate.durationLabel(minutes: minutes))
-                    .foregroundStyle(scrubValuesEmphasized ? AnyShapeStyle(ink) : AnyShapeStyle(.secondaryInk))
-                + Text(" left")
-        } ?? page
+        let page = pageReady ? Text("Page \(digit) of \(pageCount)") : Text("Page \(digit)")
+        let line: Text
+        if case let .merged(kind) = display, !scrubValuesEmphasized {
+            if case .chapter = kind {
+                line = Text("\(page) · \(kind.heading)")
+            } else {
+                line = Text("Last page · \(kind.heading)")
+            }
+        } else if let minutes = chapterRemainingMinutes {
+            let duration = Text(ReaderTimeEstimate.durationLabel(minutes: minutes))
+                .foregroundStyle(scrubValuesEmphasized ? AnyShapeStyle(ink) : AnyShapeStyle(.secondaryInk))
+            line = Text("\(page) · \(duration) left")
+        } else {
+            line = page
+        }
         return line
             .font(.caption)
             .monospacedDigit()
             .foregroundStyle(.secondaryInk)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, alignment: .center)
-            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-            .minimumScaleFactor(0.75)
+            .fixedSize(horizontal: false, vertical: true)
+            .animation(nil, value: pageReady)
     }
 
     @ViewBuilder
