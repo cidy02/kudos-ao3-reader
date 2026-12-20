@@ -188,4 +188,14 @@ No fixture exists for X-2, X-2b, X-2d, X-3, X-5b, X-7, X-12 or X-16, and adding 
 
 ## CI
 
-See the final section below (filled in after the last run).
+- Run 50569662280 on `50025841`: cancelled by the next push.
+- Run 50570027406 on `4062768d`: compile error (a leftover `names +=` in `mergeSavedSearches`).
+- Run 50570856991 on `b884e3ff`: compiled; 5121 tests, 3 real failures fixed in `a8c1d117`
+  (`MergeRulesAlignmentTest` used a negative counter the validator rejects;
+  `BackupMergeParityTest.absentSoftDeletedCollectionStillRespectsTombstonesExceptInReplace` and
+  `BackupTrustPhase2Test.replaceCancelsOnlyItsOwnOmissionNotAnArchivedOrPreviouslyStoredDeletion`
+  pinned the old X-6 and X-7 rules), plus known flakes not from this package (`CoverArtBackupTest`,
+  `LibraryHistoryScreenTest`, `SettingsA66ParityTest`).
+- **Final run 50572953277 on `a8c1d117`: success** (both jobs: `./gradlew build` with lint and unit
+  tests, and the Kokoro v1.0 variant). No rerun was needed. This note was committed after it (docs
+  only, no Android CI run).
