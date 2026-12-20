@@ -51,6 +51,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import io.github.cidy02.kudos.app.PrivacyGate
@@ -60,6 +66,7 @@ import io.github.cidy02.kudos.core.model.KudosSettings
 import io.github.cidy02.kudos.core.model.PrivacySettings
 import io.github.cidy02.kudos.core.model.ReadingQueue
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
+import io.github.cidy02.kudos.core.model.ReadingQueueMembership
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.data.preferences.SettingsRepository
 import io.github.cidy02.kudos.ui.components.KudosRefreshBox
@@ -110,6 +117,10 @@ fun QueuePageScreen(
     val scope = rememberCoroutineScope()
     var queue by remember(queueId) { mutableStateOf<ReadingQueue?>(null) }
     var works by remember(queueId) { mutableStateOf<List<SavedWork>>(emptyList()) }
+    // LIB-5: each work with its membership, in the queue's order (iOS `orderedMemberships`).
+    var members by remember(queueId) { mutableStateOf<List<Pair<ReadingQueueMembership, SavedWork>>>(emptyList()) }
+    var finishedExpanded by rememberSaveable(queueId) { mutableStateOf(false) }
+    var sortNewIds by remember(queueId) { mutableStateOf<List<String>?>(null) }
     var tags by remember(queueId) { mutableStateOf<List<String>>(emptyList()) }
     var bytes by remember(queueId) { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var userTags by remember(queueId) { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
@@ -156,6 +167,7 @@ fun QueuePageScreen(
         }
         queue = loaded.queue
         works = loaded.works
+        members = loaded.members
         tags = loaded.tags
         bytes = loaded.bytes
         userTags = loaded.userTags
@@ -208,8 +220,20 @@ fun QueuePageScreen(
         quick.matches(work, work.id in preservedIds) &&
             (onlyTag == null || onlyTag in userTags[work.id].orEmpty())
     }
-    val dragLive = ReadingQueueFacts.isDragLive(reordering && !hidesMature, selecting, narrowed)
-    val shown = if (reordering && !hidesMature) works else filtered
+    // LIB-5, iOS ReadingQueueBrowser: the page in four sections. Reorder works on In line only,
+    // over the whole queue; Select keeps the filtered sections.
+    val memberById = members.associateBy { it.second.id }
+    val pageMembers = members.filter { !isHiddenMature(it.second, shownSettings, reveal) }
+    val fullPartition = ReadingQueueSections.partition(pageMembers)
+    val actionableInLine = fullPartition.inLineAll.map { it.work }.filter { !isObscuredMature(it, shownSettings, reveal) }
+    val inLineIds = actionableInLine.map { it.id }
+    val positions = ReadingQueueSections.inLinePositions(actionableInLine)
+    val canReorder = inLineIds.size > 1 && !narrowed && !hidesMature
+    val dragLive = canReorder && ReadingQueueFacts.isDragLive(reordering, selecting, narrowed)
+    val showsWholeQueue = reordering && !selecting && !hidesMature
+    val partition = if (showsWholeQueue) fullPartition else ReadingQueueSections.partition(filtered.mapNotNull { memberById[it.id] })
+    val shown = if (showsWholeQueue) fullPartition.orderedWorks else filtered
+    LaunchedEffect(canReorder) { if (reordering && !canReorder) reordering = false }
     // A selection acts on what is on screen (iOS `selectedWorks`, L3 B2 #1): a work the quick
     // filter hides leaves it, so Remove never takes a work unseen (audit A5-6).
     val shownIds = shown.mapTo(linkedSetOf()) { it.id }
@@ -217,7 +241,6 @@ fun QueuePageScreen(
         val seen = LibrarySelection.visible(selected, shownIds)
         if (seen.size != selected.size) selected = seen
     }
-    val (upNext, inLine) = if (dragLive) null to shown else ReadingQueueFacts.upNext(filtered)
     val preservedBytes = preservedIds.sumOf { bytes[it] ?: 0L }
     val reorderLabel = when {
         narrowed -> "Clear Filters to Reorder"
@@ -243,18 +266,78 @@ fun QueuePageScreen(
         }
     }
 
-    fun queueActions(work: SavedWork): QueueItemMenuActions {
-        val index = works.indexOfFirst { it.id == work.id }
-        fun moveTo(target: Int) {
-            val next = moveWorkToIndex(works, index, target) ?: return
-            works = next
-            scope.launch { repository.updateSortOrder(queueId, next.map { it.id }) }
+    val haptics = io.github.cidy02.kudos.ui.components.rememberKudosHaptics()
+    val toasts = io.github.cidy02.kudos.ui.components.LocalActionToastCenter.current
+    fun allowsRowActions(work: SavedWork) =
+        !isHiddenMature(work, shownSettings, reveal) && !isObscuredMature(work, shownSettings, reveal)
+
+    /** iOS `moveWork(_:toIndex:requireDragLive: false)`: In line works in their own slots. */
+    fun moveInLine(work: SavedWork, requestedIndex: Int) {
+        val eligible = inLineIds
+        val index = eligible.indexOf(work.id)
+        val target = ReadingQueueSections.moveTarget(index, requestedIndex, eligible.size) ?: return
+        val order = eligible.toMutableList().apply { removeAt(index); add(target, work.id) }
+        scope.launch {
+            repository.reorderInLine(queueId, order, eligible)
+            reload += 1
         }
+    }
+
+    /** iOS `sortAllIntoLine`: the actionable New works, to the end of In line. */
+    fun sortAllIntoLine(entries: List<ReadingQueueSectionEntry>) {
+        scope.launch {
+            val targets = repository.sortNew.actionableMemberships(entries.map { it.membership.id }, queueId, ::allowsRowActions)
+            if (targets.isEmpty()) return@launch
+            haptics.selection()
+            repository.sortIntoLine(queueId, targets.map { it.id })
+            reload += 1
+        }
+    }
+
+    /** iOS: the New banner's Sort opens Sort New over the queue page. */
+    fun openSortNew(entries: List<ReadingQueueSectionEntry>) {
+        scope.launch {
+            val targets = repository.sortNew.actionableMemberships(entries.map { it.membership.id }, queueId, ::allowsRowActions)
+            if (targets.isNotEmpty()) sortNewIds = targets.map { it.id }
+        }
+    }
+
+    /** iOS `WorkActionUndo.removeFromQueue` with the toast's Undo (SHELL-3's centre). */
+    fun removeWithUndo(ids: Collection<String>) {
+        scope.launch {
+            val undo = repository.removeWorksWithUndo(queueId, ids.toList())
+            reload += 1
+            if (undo != null) toasts?.showUndo(undo.message) {
+                scope.launch { repository.undoQueueRemoval(undo); reload += 1 }
+            }
+        }
+    }
+
+    /** iOS `queueMenu(for:)`: Sort into line for New, the four moves for In line. */
+    fun queueActions(entry: ReadingQueueSectionEntry?, work: SavedWork): QueueItemMenuActions {
+        val inLineIndex = if (entry?.section == ReadingQueueSectionKind.InLine) inLineIds.indexOf(work.id).takeIf { it >= 0 } else null
+        val (up, down) = ReadingQueueSections.moveStepAvailability(inLineIndex, inLineIds.size)
+        val inLine = entry?.section == ReadingQueueSectionKind.InLine
         return QueueItemMenuActions(
-            moveToTop = if (index > 0) ({ moveTo(0) }) else null,
-            moveToBottom = if (index in 0 until works.lastIndex) ({ moveTo(works.lastIndex) }) else null,
+            sortIntoLine = if (entry?.section == ReadingQueueSectionKind.New) ({ sortAllIntoLine(listOf(entry)) }) else null,
+            moveToTop = if (inLine) ({ moveInLine(work, 0) }) else null,
+            moveUp = if (up) ({ moveInLine(work, (inLineIndex ?: 0) - 1) }) else null,
+            moveDown = if (down) ({ moveInLine(work, (inLineIndex ?: 0) + 1) }) else null,
+            moveToBottom = if (inLine) ({ moveInLine(work, inLineIds.size - 1) }) else null,
             share = if (shareActions.shareIntent(work) != null) ({ shareActions.share(work) }) else null
         )
+    }
+
+    /** iOS row swipes: Sort into line on a New work, Read Next on an In line one. */
+    @Composable
+    fun leadingSwipes(entry: ReadingQueueSectionEntry): List<SwipeAction> = when (entry.section) {
+        ReadingQueueSectionKind.New -> listOf(SwipeAction(
+            "Sort into line", Icons.AutoMirrored.Outlined.PlaylistAdd, palette.tint
+        ) { sortAllIntoLine(listOf(entry)) })
+        ReadingQueueSectionKind.InLine -> listOf(SwipeAction(
+            "Read Next", Icons.Filled.VerticalAlignTop, palette.tint
+        ) { moveInLine(entry.work, 0) })
+        else -> emptyList()
     }
 
     ProvidePushedShellChrome(
@@ -283,7 +366,7 @@ fun QueuePageScreen(
                     filtersActive = filtersActive,
                     badge = filterBadge,
                     custom = current.kindRaw == ReadingQueueKind.CUSTOM,
-                    canReorder = works.size > 1 && !narrowed && !hidesMature,
+                    canReorder = canReorder,
                     reorderLabel = reorderLabel,
                     showMatureToggle = shownSettings.privacy.hideMatureContent,
                     matureRevealed = reveal.revealAll,
@@ -306,6 +389,8 @@ fun QueuePageScreen(
                         selected = if (shown.all { it.id in selected } && shown.isNotEmpty()) {
                             emptySet()
                         } else {
+                            // iOS `toggleSelectAll` opens Finished so every selected work is seen.
+                            if (partition.finished.isNotEmpty()) finishedExpanded = true
                             shown.map { it.id }.toSet()
                         }
                     },
@@ -419,77 +504,75 @@ fun QueuePageScreen(
                         action = "Clear Filters",
                         onAction = { filters = LibraryFilterState(); sort = LibrarySort.Natural; filterText = ""; quick = QueueQuickFilter.All; onlyTag = null }
                     )
-                    dragLive -> {
-                        SectionRuleHeader("Queue", count = shown.size, modifier = Modifier.padding(top = 16.dp))
-                        shown.forEach { work ->
-                            key(work.id) {
-                                WorkRow(
-                                    work = work,
-                                    downloadQueue = downloadQueue,
-                                    actions = workActions,
-                                    queueActions = queueActions(work),
-                                    detailed = displayMode == QueueDisplayMode.Detailed, expandAll = expandAll,
-                                    onRemove = { removeOne = work },
-                                    obscured = isObscuredMature(work, shownSettings, reveal),
-                                    selecting = selecting,
-                                    selected = work.id in selected,
-                                    drag = true,
-                                    onClick = { activate(work) },
-                                    onStep = { delta ->
-                                        val index = works.indexOfFirst { it.id == work.id }
-                                        val next = moveWork(works, index, delta) ?: return@WorkRow
-                                        works = next
-                                        scope.launch { repository.updateSortOrder(queueId, next.map { it.id }) }
-                                    }
-                                )
-                            }
-                        }
-                    }
                     else -> {
-                        upNext?.let { work ->
-                            SectionRuleHeader("Up Next", modifier = Modifier.padding(top = 16.dp))
+                        // LIB-5, iOS ReadingQueueBrowser `detailedList` / `compactGrid`: New, Up next,
+                        // In line, Waiting, Finished. Only In line is numbered and reorderable.
+                        val obscured = { work: SavedWork -> isObscuredMature(work, shownSettings, reveal) }
+                        val upNextEntry = if (dragLive) null else partition.inLineAll.firstOrNull { !obscured(it.work) }
+                        val inLineEntries = partition.inLineAll.filter { it.id != upNextEntry?.id }
+                        val grid = displayMode == QueueDisplayMode.Compact && !dragLive
+                        val entryRow: @Composable (ReadingQueueSectionEntry, Boolean) -> Unit = { entry, drag ->
+                            val work = entry.work
                             key(work.id) {
-                                WorkRow(
-                                    work = work,
-                                    downloadQueue = downloadQueue,
-                                    actions = workActions,
-                                    queueActions = queueActions(work),
-                                    detailed = displayMode == QueueDisplayMode.Detailed, expandAll = expandAll,
-                                    onRemove = { removeOne = work },
-                                    obscured = isObscuredMature(work, shownSettings, reveal),
-                                    selecting = selecting,
-                                    selected = work.id in selected,
-                                    drag = false,
-                                    onClick = { activate(work) },
-                                    onStep = {}
-                                )
+                                Column {
+                                    WorkRow(
+                                        work = work,
+                                        downloadQueue = downloadQueue,
+                                        actions = workActions,
+                                        queueActions = queueActions(entry, work),
+                                        detailed = displayMode == QueueDisplayMode.Detailed, expandAll = expandAll,
+                                        onRemove = { removeOne = work },
+                                        obscured = obscured(work),
+                                        selecting = selecting,
+                                        selected = work.id in selected,
+                                        drag = drag,
+                                        onClick = { activate(work) },
+                                        onStep = { delta ->
+                                            moveInLine(work, inLineIds.indexOf(work.id) + delta)
+                                        },
+                                        // iOS: Up next swipes only to Remove.
+                                        leading = if (entry.id == upNextEntry?.id) emptyList() else leadingSwipes(entry),
+                                        position = if (entry.section == ReadingQueueSectionKind.InLine && !obscured(work)) positions[work.id] else null,
+                                        onSortIntoLine = if (entry.section == ReadingQueueSectionKind.New && !selecting && !reordering && !obscured(work)) {
+                                            { sortAllIntoLine(listOf(entry)) }
+                                        } else null
+                                    )
+                                    if (!obscured(work)) QueueAnnotationLine(
+                                        entry.hasNewChapter, entry.originDisplayLine,
+                                        Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp)
+                                    )
+                                }
                             }
                         }
-                        if (inLine.isNotEmpty()) {
-                            SectionRuleHeader("In Line", count = inLine.size, modifier = Modifier.padding(top = 8.dp))
-                            if (displayMode == QueueDisplayMode.Compact) {
+                        val sectionEntries: @Composable (List<ReadingQueueSectionEntry>, Boolean) -> Unit = { entries, drag ->
+                            if (grid) {
                                 Column(Modifier.padding(horizontal = 12.dp)) {
-                                    inLine.chunked(2).forEach { row ->
+                                    entries.chunked(2).forEach { row ->
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            row.forEach { work ->
+                                            row.forEach { entry ->
+                                                val work = entry.work
                                                 key(work.id) {
-                                                    Box(Modifier.weight(1f)) {
+                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                         val downloadFraction = rememberWorkDownloadFraction(work, downloadQueue)
                                                         QueueWorkItem(
-                                                            work, workActions, selecting || reordering,
-                                                            isObscuredMature(work, shownSettings, reveal),
+                                                            work, workActions, selecting || reordering, obscured(work),
                                                             onClick = { activate(work) }, onRemove = { removeOne = work },
-                                                            queueActions = queueActions(work)
+                                                            queueActions = queueActions(entry, work),
+                                                            leading = leadingSwipes(entry),
+                                                            onSortIntoLine = if (entry.section == ReadingQueueSectionKind.New && !obscured(work)) {
+                                                                { sortAllIntoLine(listOf(entry)) }
+                                                            } else null
                                                         ) { _ ->
                                                             SubjectWorkCoverCard(
                                                                 work = work,
                                                                 modifier = Modifier.fillMaxWidth(),
-                                                                obscured = isObscuredMature(work, shownSettings, reveal),
+                                                                obscured = obscured(work),
                                                                 downloadFraction = downloadFraction,
                                                                 isSelecting = selecting,
                                                                 isSelected = work.id in selected
                                                             )
                                                         }
+                                                        if (!obscured(work)) QueueAnnotationLine(entry.hasNewChapter, entry.originDisplayLine)
                                                     }
                                                 }
                                             }
@@ -498,25 +581,41 @@ fun QueuePageScreen(
                                     }
                                 }
                             } else {
-                                inLine.forEach { work ->
-                                    key(work.id) {
-                                        WorkRow(
-                                            work = work,
-                                            downloadQueue = downloadQueue,
-                                            actions = workActions,
-                                            queueActions = queueActions(work),
-                                            detailed = displayMode == QueueDisplayMode.Detailed, expandAll = expandAll,
-                                            onRemove = { removeOne = work },
-                                            obscured = isObscuredMature(work, shownSettings, reveal),
-                                            selecting = selecting,
-                                            selected = work.id in selected,
-                                            drag = false,
-                                            onClick = { activate(work) },
-                                            onStep = {}
-                                        )
-                                    }
-                                }
+                                entries.forEach { entryRow(it, drag) }
                             }
+                        }
+                        if (partition.new.isNotEmpty()) {
+                            val actionableNew = partition.new.filter { !obscured(it.work) }
+                            QueueNewSectionBanner(
+                                entries = actionableNew,
+                                palette = palette,
+                                canSort = actionableNew.isNotEmpty() && !selecting && !reordering,
+                                onSort = { openSortNew(actionableNew) },
+                                onSortAllIntoLine = { sortAllIntoLine(actionableNew) },
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                            sectionEntries(partition.new, false)
+                        }
+                        upNextEntry?.let { entry ->
+                            SectionRuleHeader("Up Next", modifier = Modifier.padding(top = 16.dp))
+                            entryRow(entry, false)
+                        }
+                        if (inLineEntries.isNotEmpty()) {
+                            QueueSectionTitle(ReadingQueueSectionKind.InLine.title, Modifier.padding(top = 6.dp))
+                            sectionEntries(inLineEntries, dragLive)
+                        }
+                        if (partition.waiting.isNotEmpty()) {
+                            QueueWaitingHeader(Modifier.padding(top = 6.dp))
+                            sectionEntries(partition.waiting, false)
+                        }
+                        if (partition.finished.isNotEmpty()) {
+                            QueueFinishedHeader(
+                                count = partition.finished.count { !obscured(it.work) },
+                                expanded = finishedExpanded,
+                                onToggle = { haptics.selection(); finishedExpanded = !finishedExpanded },
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            if (finishedExpanded) sectionEntries(partition.finished, false)
                         }
                     }
                 }
@@ -537,11 +636,31 @@ fun QueuePageScreen(
                 downloadQueue = downloadQueue,
                 palette = palette,
                 currentQueueId = queueId,
-                onRemove = { selected.forEach { repository.removeWork(queueId, it) } },
+                // iOS `bulkRemove`: one Undo toast for the whole removal (SHELL-3).
+                onRemove = {
+                    val undo = repository.removeWorksWithUndo(queueId, selected.toList())
+                    if (undo != null) toasts?.showUndo(undo.message) {
+                        scope.launch { repository.undoQueueRemoval(undo); reload += 1 }
+                    }
+                },
                 onChanged = { reload += 1 },
                 onDone = { selecting = false; selected = emptySet(); reload += 1 }
             )
         }
+    }
+
+    val sortingQueue = queue
+    val sortIds = sortNewIds
+    if (sortIds != null && sortingQueue != null) {
+        QueueSortNewScreen(
+            repository = repository,
+            queue = sortingQueue,
+            membershipIds = sortIds,
+            palette = palette,
+            isVisible = ::allowsRowActions,
+            privacyKey = shownSettings.privacy to reveal,
+            onDismiss = { sortNewIds = null; reload += 1 }
+        )
     }
 
     if (showFilters) {
@@ -574,7 +693,10 @@ fun QueuePageScreen(
                     showAdd = false
                     // On the end of the queue, in the order the picker showed them (iOS `append`).
                     scope.launch {
-                        chosen.forEach { repository.addWork(current.id, it.id) }
+                        // iOS `addWorksSheet`: picked works enter as New, by hand (LIB-5).
+                        chosen.forEach {
+                            repository.addWork(current.id, it.id, state = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW, origin = QueueMembershipOrigin.manual)
+                        }
                         reload += 1
                     }
                 }
@@ -628,7 +750,7 @@ fun QueuePageScreen(
             text = { Text("This work will leave this queue. It will stay in your Library.") },
             confirmButton = { TextButton(onClick = {
                 removeOne = null
-                scope.launch { repository.removeWork(queueId, work.id); reload += 1 }
+                removeWithUndo(listOf(work.id))
             }) { Text("Remove", color = LocalKudosTokens.current.destructive) } },
             dismissButton = { TextButton(onClick = { removeOne = null }) { Text("Cancel") } }
         )
@@ -643,12 +765,9 @@ fun QueuePageScreen(
                 TextButton(onClick = {
                     val ids = selected
                     showRemove = false
-                    scope.launch {
-                        ids.forEach { repository.removeWork(queueId, it) }
-                        selected = emptySet()
-                        selecting = false
-                        reload += 1
-                    }
+                    removeWithUndo(ids)
+                    selected = emptySet()
+                    selecting = false
                 }) { Text("Remove", color = LocalKudosTokens.current.destructive) }
             },
             dismissButton = { TextButton(onClick = { showRemove = false }) { Text("Cancel") } }
@@ -768,9 +887,17 @@ private fun WorkRow(
     selected: Boolean,
     drag: Boolean,
     onClick: () -> Unit,
-    onStep: (Int) -> Unit
+    onStep: (Int) -> Unit,
+    leading: List<SwipeAction>? = null,
+    /** iOS: an In line row's place, spoken as "Position N". */
+    position: Int? = null,
+    onSortIntoLine: (() -> Unit)? = null
 ) {
-    QueueWorkItem(work, actions, selecting || drag, obscured, onClick, onRemove, queueActions) { openMenu ->
+    QueueWorkItem(
+        work, actions, selecting || drag, obscured, onClick, onRemove, queueActions,
+        leading = leading, onSortIntoLine = onSortIntoLine,
+        modifier = if (position != null) Modifier.semantics { stateDescription = "Position $position" } else Modifier
+    ) { openMenu ->
         if (detailed && !drag) io.github.cidy02.kudos.ui.components.SensitiveWorkRow(
             work = work, onOpenWork = { onClick() }, onLongClick = openMenu,
             expandAll = expandAll, selecting = selecting, selected = selected, obscured = obscured,
@@ -800,12 +927,21 @@ private fun QueueWorkItem(
     onClick: () -> Unit,
     onRemove: () -> Unit,
     queueActions: QueueItemMenuActions? = null,
+    /** LIB-5: the queue's own leading swipes (Sort into line, Read Next); null keeps the Library's. */
+    leading: List<SwipeAction>? = null,
+    /** iOS `SortIntoLineAccessibilityModifier`: a TalkBack action on a New row. */
+    onSortIntoLine: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     content: @Composable (() -> Unit) -> Unit
 ) {
     var menuOpen by remember(work.id) { mutableStateOf(false) }
+    val sortAction = onSortIntoLine?.takeIf { !editing && !obscured }
     val row = @Composable {
-        Box(Modifier.combinedClickable(onClick = onClick,
-            onLongClick = { if (!editing && !obscured) menuOpen = true })) {
+        Box(modifier.combinedClickable(onClick = onClick,
+            onLongClick = { if (!editing && !obscured) menuOpen = true })
+            .then(if (sortAction != null) Modifier.semantics {
+                customActions = listOf(CustomAccessibilityAction("Sort into line") { sortAction(); true })
+            } else Modifier)) {
             content { if (!editing && !obscured) menuOpen = true }
             if (actions != null) LibraryWorkMenu(
                 menuOpen, { menuOpen = false }, work, actions,
@@ -816,7 +952,7 @@ private fun QueueWorkItem(
     }
     if (editing || obscured || actions == null) row()
     else SwipeActionRow(
-        leading = leadingSwipeActions(work, LibrarySectionKind.ReadingNow, actions),
+        leading = leading ?: leadingSwipeActions(work, LibrarySectionKind.ReadingNow, actions),
         trailing = listOf(SwipeAction("Remove", Icons.Outlined.RemoveCircleOutline,
             androidx.compose.material3.MaterialTheme.colorScheme.error, onRemove)),
         content = row
@@ -857,15 +993,6 @@ private fun toggleId(selected: Set<String>, id: String): Set<String> {
     return if (id in selected) selected - id else selected + id
 }
 
-private fun moveWork(works: List<SavedWork>, index: Int, delta: Int): List<SavedWork>? {
-    val target = index + delta
-    if (target !in works.indices) return null
-    val next = works.toMutableList()
-    val item = next.removeAt(index)
-    next.add(target, item)
-    return next
-}
-
 internal fun moveWorkToIndex(works: List<SavedWork>, index: Int, target: Int): List<SavedWork>? {
     if (index !in works.indices || target !in works.indices || index == target) return null
     val next = works.toMutableList()
@@ -876,6 +1003,7 @@ internal fun moveWorkToIndex(works: List<SavedWork>, index: Int, target: Int): L
 
 private data class PageLoad(
     val queue: ReadingQueue?,
+    val members: List<Pair<ReadingQueueMembership, SavedWork>>,
     val works: List<SavedWork>,
     val tags: List<String>,
     val bytes: Map<String, Long>,
@@ -889,17 +1017,14 @@ private suspend fun loadPage(
 ): PageLoad {
     val queue = repository.getQueue(queueId)
     val items = if (queue == null) emptyList() else repository.listWorks(queueId)
-    val works = items.mapNotNull { item -> item.work?.let { item to it } }
-        .sortedWith(
-            compareBy<Pair<QueueMembershipItem, SavedWork>> { it.first.membership.sortOrderInQueue }
-                .thenByDescending { it.first.membership.queuedAt }
-        )
-        .map { it.second }
+    val members = ReadingQueueSections.ordered(items.mapNotNull { item -> item.work?.let { item.membership to it } })
+    val works = members.map { it.second }
     val sizes = withContext(Dispatchers.IO) {
         works.associate { work -> work.id to runCatching { epubBytes(work.id) }.getOrDefault(0L) }
     }
     return PageLoad(
         queue = queue,
+        members = members,
         works = works,
         tags = if (queue == null) emptyList() else repository.tagsForQueue(queueId).map { it.name },
         bytes = sizes,

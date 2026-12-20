@@ -619,7 +619,10 @@ fun WorkDetailScreen(
     suspend fun addToQueue(work: SavedWork, queue: ReadingQueue) {
         workingQueueId = queue.id
         try {
-            readingQueueRepository.addWork(queue.id, work.id, enqueueMissingEpub = false)
+            readingQueueRepository.addWork(
+                queue.id, work.id, enqueueMissingEpub = false,
+                origin = io.github.cidy02.kudos.library.QueueMembershipOrigin.manual
+            )
             selectedQueueIds = selectedQueueIds + queue.id
             if (queue.keepsWorksOffline != false && !work.ao3Unavailable) {
                 workImporter.preserveQueuedWork(workRepository.getWork(work.id) ?: work,

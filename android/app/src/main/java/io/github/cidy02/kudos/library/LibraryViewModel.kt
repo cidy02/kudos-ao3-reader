@@ -359,7 +359,8 @@ class LibraryViewModel(
             bulkWantToReadLock.withLock {
                 for (id in ids) {
                     if (!queued) repo.removeFromSavedForLater(id)
-                    else if (!repo.isInSavedForLater(id)) repo.addToSavedForLater(id)
+                    // iOS bulk Save for Later enters works as New (LIB-5).
+                    else if (!repo.isInSavedForLater(id)) repo.addToSavedForLater(id, state = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW)
                 }
                 queueRefreshTick.update { it + 1 }
             }
@@ -372,7 +373,7 @@ class LibraryViewModel(
         if (ids.isEmpty()) return
         viewModelScope.launch {
             for (id in ids) {
-                runCatching { queues.addWork(queueId, id) }
+                runCatching { queues.addWork(queueId, id, state = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW, origin = QueueMembershipOrigin.manual) }
             }
             queueRefreshTick.update { it + 1 }
             exitSelectionMode()
@@ -479,7 +480,7 @@ class LibraryViewModel(
     fun addToQueue(workId: String, queueId: String) {
         val queues = queueRepository ?: return
         viewModelScope.launch {
-            runCatching { queues.addWork(queueId, workId) }
+            runCatching { queues.addWork(queueId, workId, origin = QueueMembershipOrigin.manual) }
             queueRefreshTick.update { it + 1 }
         }
     }

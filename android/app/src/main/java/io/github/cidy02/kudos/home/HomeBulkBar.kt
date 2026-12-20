@@ -92,7 +92,7 @@ fun HomeBulkBar(
                     Action("Save for Later") {
                         menuOpen = false
                         scope.launch {
-                            selectedWorks.forEach { queueRepository?.addToSavedForLater(it.id) }
+                            selectedWorks.forEach { queueRepository?.addToSavedForLater(it.id, state = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW) }
                             controller.onChanged()
                         }
                     }
@@ -105,6 +105,7 @@ fun HomeBulkBar(
                     }
                     Action("Add to Queue") {
                         menuOpen = false
+                        controller.queueTargetsAreBulk = true
                         controller.queueTargets = selectedWorks
                     }
                     Action("Add to Collection") {

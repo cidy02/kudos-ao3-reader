@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import io.github.cidy02.kudos.core.model.ReadingQueue
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
 import io.github.cidy02.kudos.core.model.ReadingQueueMembership
+import io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.Tag
 import io.github.cidy02.kudos.core.model.WorkCollection
@@ -93,17 +94,35 @@ class ReadingQueueRepository(
         }
     }
 
+    /**
+     * iOS `ReadingQueueService.add`. [state] is iOS `ReadingQueueMembershipState` (`inLine` for a
+     * single add, `new` for a bulk add or the picker, LIB-5); an existing membership keeps its own
+     * state (a repeat add never demotes In line to New). A state other than `inLine` is recorded
+     * (`stateWasRecorded`), as iOS's initializer does, so sync carries it.
+     */
     suspend fun addWork(
         queueId: String,
         workId: String,
-        enqueueMissingEpub: Boolean = true
+        enqueueMissingEpub: Boolean = true,
+        state: String = ReadingQueueMembershipStates.IN_LINE,
+        origin: QueueMembershipOrigin? = null
     ): ReadingQueueMembership {
         val queue = queueDao.getQueueById(queueId)
             ?: error("Queue not found: $queueId")
         require(!queue.isDeleted) { "Cannot add works to a deleted queue." }
+        val entryState = ReadingQueueMembershipStates.state(state)
+        // iOS `refusedSmartMembership`: a smart queue's works come from its rules, never a row.
+        if (queue.kindRaw == ReadingQueueKind.SMART) {
+            return ReadingQueueMembership(
+                id = uuidFactory(), queueID = queueId, workID = workId, stateRaw = entryState,
+                stateWasRecorded = entryState != ReadingQueueMembershipStates.IN_LINE,
+                originKindRaw = origin?.kind, originSearchID = origin?.searchID, originLabel = origin?.cleanLabel
+            )
+        }
 
         reviveWorkIfNeeded(workId)
         val now = clock()
+        backfillKnownChapterCount(workId)
         queueDao.getMembershipForWork(queueId, workId)?.let {
             normalizeWork(workId, now)
             return it.toDomain()
@@ -118,7 +137,12 @@ class ReadingQueueRepository(
             workID = workId,
             queuedAt = now,
             lastModifiedAt = now,
-            sortOrderInQueue = nextOrder
+            sortOrderInQueue = nextOrder,
+            stateRaw = entryState,
+            stateWasRecorded = entryState != ReadingQueueMembershipStates.IN_LINE,
+            originKindRaw = origin?.kind,
+            originSearchID = origin?.searchID,
+            originLabel = origin?.cleanLabel
         )
         queueDao.upsertMembership(membership.toEntity())
         touchQueueMembershipChanged(queueId, now)
@@ -137,11 +161,25 @@ class ReadingQueueRepository(
      * already) and then leaves [fromQueueId]; a work that could not join stays where it was.
      * Returns the ids that moved.
      */
-    suspend fun moveWorks(fromQueueId: String, toQueueId: String, workIds: List<String>): List<String> {
+    suspend fun moveWorks(
+        fromQueueId: String,
+        toQueueId: String,
+        workIds: List<String>,
+        state: String? = null,
+        origin: QueueMembershipOrigin? = null
+    ): List<String> {
         if (fromQueueId == toQueueId) return emptyList()
         val moved = mutableListOf<String>()
         for (id in workIds) {
-            if (runCatching { addWork(toQueueId, id) }.isFailure) continue
+            // iOS `ReadingQueueService.move`: a work keeps its state and origin unless the
+            // caller names them (the bulk picker enters works as New, by hand).
+            val source = queueDao.getMembershipForWork(fromQueueId, id)?.toDomain()
+            val entryState = state ?: source?.stateRaw ?: ReadingQueueMembershipStates.IN_LINE
+            val entryOrigin = origin ?: source?.let {
+                ReadingQueueMembershipStates.normalizedOrigin(it.originKindRaw, it.originSearchID, it.originLabel)
+                    ?.let { (kind, searchID, label) -> QueueMembershipOrigin(kind, searchID, label) }
+            }
+            if (runCatching { addWork(toQueueId, id, state = entryState, origin = entryOrigin) }.isFailure) continue
             removeWork(fromQueueId, id)
             moved += id
         }
@@ -308,11 +346,14 @@ class ReadingQueueRepository(
             queueDao.upsertQueue(created.toEntity())
             if (tagNames.isNotEmpty()) replaceQueueTags(created.id, tagNames)
 
-            val seeds = LinkedHashMap<String, SavedWork>()
+            // iOS `seedFromSavedForLater` copies each membership's state and origin, in the
+            // queue's order; works picked in the sheet then enter as New, by hand (LIB-5).
+            val seeds = LinkedHashMap<String, Pair<SavedWork, ReadingQueueMembership?>>()
             if (seedFromSavedForLater) {
                 queueDao.getActiveQueueByKind(ReadingQueueKind.SAVED_FOR_LATER)?.let { source ->
-                    for (item in listWorks(source.id)) {
-                        item.work?.let { seeds.putIfAbsent(it.id, it) }
+                    val items = listWorks(source.id).mapNotNull { item -> item.work?.let { item.membership to it } }
+                    for ((membership, work) in ReadingQueueSections.ordered(items)) {
+                        seeds.putIfAbsent(work.id, work to membership)
                     }
                 }
             }
@@ -321,11 +362,23 @@ class ReadingQueueRepository(
                 for (id in seedWorkIds) {
                     val work = libraryById[id]?.toDomain()
                         ?.takeIf { !it.isDeleted && !it.isQueueOnlyWork }
-                    if (work != null) seeds.putIfAbsent(work.id, work)
+                    if (work != null) seeds.putIfAbsent(work.id, work to null)
                 }
             }
-            seededWorks = seeds.values.toList()
-            for (work in seededWorks) addWork(created.id, work.id, enqueueMissingEpub = false)
+            seededWorks = seeds.values.map { it.first }
+            for ((work, from) in seeds.values) {
+                if (from != null) {
+                    val origin = ReadingQueueMembershipStates.normalizedOrigin(
+                        from.originKindRaw, from.originSearchID, from.originLabel
+                    )?.let { (kind, searchID, label) -> QueueMembershipOrigin(kind, searchID, label) }
+                    addWork(created.id, work.id, enqueueMissingEpub = false, state = from.stateRaw, origin = origin)
+                } else {
+                    addWork(
+                        created.id, work.id, enqueueMissingEpub = false,
+                        state = ReadingQueueMembershipStates.NEW, origin = QueueMembershipOrigin.manual
+                    )
+                }
+            }
             getQueue(created.id) ?: created
         }
         if (seededWorks.isNotEmpty() && KeepOffline.queueKeeps(queue.keepsWorksOffline)) {
@@ -634,9 +687,66 @@ class ReadingQueueRepository(
         queueDao.upsertQueue(queue.copy(dateUpdated = now))
     }
 
-    suspend fun addToSavedForLater(workId: String, enqueueMissingEpub: Boolean = true): ReadingQueueMembership {
+    /** iOS `addToSavedForLater`: one work from a menu is In line; a bulk save passes `new`. */
+    suspend fun addToSavedForLater(
+        workId: String,
+        enqueueMissingEpub: Boolean = true,
+        state: String = ReadingQueueMembershipStates.IN_LINE,
+        origin: QueueMembershipOrigin? = QueueMembershipOrigin.manual
+    ): ReadingQueueMembership {
         val queue = ensureSavedForLaterQueue()
-        return addWork(queue.id, workId, enqueueMissingEpub)
+        return addWork(queue.id, workId, enqueueMissingEpub, state, origin)
+    }
+
+    /**
+     * iOS `ReadingQueueService.sortIntoLine` (T-528): New memberships move into In line at the end
+     * of the reader's order, in the order given. Each is recorded (`stateWasRecorded`) and stamped
+     * so the sort syncs. Returns the memberships as written. A smart queue, a membership of another
+     * queue and one already In line are left alone.
+     */
+    suspend fun sortIntoLine(queueId: String, membershipIds: List<String>): List<ReadingQueueMembership> {
+        val written = mutableListOf<ReadingQueueMembership>()
+        database.withTransaction {
+            val queue = queueDao.getQueueById(queueId) ?: return@withTransaction
+            if (queue.isDeleted || queue.kindRaw == ReadingQueueKind.SMART) return@withTransaction
+            val all = queueDao.getMembershipsForQueue(queueId)
+            val byId = all.associateBy { it.id }
+            val candidates = membershipIds.distinct().mapNotNull { byId[it] }.filter {
+                ReadingQueueMembershipStates.state(it.stateRaw) != ReadingQueueMembershipStates.IN_LINE
+            }
+            if (candidates.isEmpty()) return@withTransaction
+            val now = clock()
+            var next = (all.maxOfOrNull { it.sortOrderInQueue } ?: -1) + 1
+            for (membership in candidates) {
+                val updated = membership.copy(
+                    stateRaw = ReadingQueueMembershipStates.IN_LINE,
+                    stateWasRecorded = true,
+                    sortOrderInQueue = next,
+                    lastModifiedAt = now
+                )
+                next += 1
+                queueDao.upsertMembership(updated)
+                written += updated.toDomain()
+            }
+            touchQueueMembershipChanged(queueId, now)
+        }
+        return written
+    }
+
+    /**
+     * iOS `ReadingQueueService.reorderInLine`: [requested] is a new order of the In line works
+     * ([inLineIds]); they take the slots In line already holds and every other work keeps its
+     * place. Returns false when [requested] is not a permutation of [inLineIds] or a work is gone.
+     */
+    suspend fun reorderInLine(queueId: String, requested: List<String>, inLineIds: List<String>): Boolean {
+        val queue = queueDao.getQueueById(queueId) ?: return false
+        if (queue.isDeleted || queue.kindRaw == ReadingQueueKind.SMART) return false
+        val items = listWorks(queueId).mapNotNull { item -> item.work?.let { item.membership to it } }
+        val allIds = ReadingQueueSections.ordered(items).map { it.second.id }
+        val full = ReadingQueueSections.reorderTargets(requested, allIds, inLineIds) ?: return false
+        if (full == allIds) return true
+        updateSortOrder(queueId, full)
+        return true
     }
 
     suspend fun isInSavedForLater(workId: String): Boolean {
@@ -838,6 +948,74 @@ class ReadingQueueRepository(
         }
     }
 
+    /**
+     * iOS `WorkActionUndo.removeFromQueue`: takes [workIds] out of [queueId] (the works stay) and
+     * returns what Undo needs to put each membership back exactly, state and origin included.
+     * Null when none of them was in the queue.
+     */
+    suspend fun removeWorksWithUndo(queueId: String, workIds: List<String>): QueueRemovalUndo? {
+        val queue = queueDao.getQueueById(queueId) ?: return null
+        if (queue.kindRaw == ReadingQueueKind.SMART) return null
+        val snapshots = mutableListOf<ReadingQueueMembership>()
+        val prior = mutableMapOf<String, Pair<String?, Instant?>>()
+        for (workId in workIds.distinct()) {
+            val membership = queueDao.getMembershipForWork(queueId, workId)?.toDomain() ?: continue
+            workDao.getById(workId)?.let { prior[workId] = it.epubPreservationStatusRaw to it.preservedAt }
+            snapshots += membership
+        }
+        if (snapshots.isEmpty()) return null
+        for (membership in snapshots) removeWork(queueId, membership.workID)
+        return QueueRemovalUndo(queueId, ReadingQueue(queue.id, queue.name, queue.kindRaw).displayName, snapshots, prior)
+    }
+
+    /**
+     * iOS `WorkActionUndo.undoQueueRemoval`: each membership comes back under its own id with its
+     * stored state, order, note and origin; its tombstone is retracted. A work that rejoined the
+     * queue meanwhile, or a queue or work since deleted, is left alone. Returns true when any came back.
+     */
+    suspend fun undoQueueRemoval(undo: QueueRemovalUndo): Boolean {
+        var changed = false
+        database.withTransaction {
+            val queue = queueDao.getQueueById(undo.queueId) ?: return@withTransaction
+            if (queue.isDeleted || queue.kindRaw == ReadingQueueKind.SMART) return@withTransaction
+            val now = clock()
+            for (snapshot in undo.memberships) {
+                val work = workDao.getById(snapshot.workID) ?: continue
+                if (work.isDeleted) continue
+                if (queueDao.getMembershipForWork(undo.queueId, snapshot.workID) != null) continue
+                queueDao.upsertMembership(snapshot.copy(lastModifiedAt = now).toEntity())
+                tombstoneDao.deleteByRecord(snapshot.id, SyncTombstoneRecordType.READING_QUEUE_MEMBERSHIP)
+                normalizeWork(snapshot.workID, now, markModified = true)
+                val prior = undo.priorPreservation[snapshot.workID]
+                val normalized = workDao.getById(snapshot.workID)
+                if (prior != null && normalized != null && normalized.epubPreservationStatusRaw == prior.first) {
+                    workDao.upsert(normalized.copy(preservedAt = prior.second))
+                }
+                changed = true
+            }
+            if (changed) touchQueueMembershipChanged(undo.queueId, now)
+        }
+        return changed
+    }
+
+    /** LIB-5 Sort New: the engine that applies and undoes one-at-a-time decisions. */
+    internal val sortNew: QueueSortNewEngine by lazy { QueueSortNewEngine(database, this, clock) }
+
+    internal suspend fun normalizeQueuedWork(workId: String, now: Instant, markModified: Boolean) =
+        normalizeWork(workId, now, markModified)
+
+    internal suspend fun stampMembershipChanged(queueId: String, now: Instant) =
+        touchQueueMembershipChanged(queueId, now)
+
+    /** iOS `ReadingQueueService.backfillKnownChapterCount`: a queued work starts its update baseline. */
+    private suspend fun backfillKnownChapterCount(workId: String) {
+        val entity = workDao.getById(workId) ?: return
+        val work = entity.toDomain()
+        if ((work.knownChapterCount ?: 0) == 0 && work.postedChapterCount > 0) {
+            workDao.upsert(entity.copy(knownChapterCount = work.postedChapterCount))
+        }
+    }
+
     private suspend fun touchQueueMembershipChanged(queueId: String, now: Instant) {
         val queue = queueDao.getQueueById(queueId) ?: return
         queueDao.upsertQueue(
@@ -854,7 +1032,9 @@ class ReadingQueueRepository(
         seriesRepository: AO3SeriesRepository,
         workImporter: WorkImporter,
         pauseMillis: Long = 2000L,
-        progress: ((SeriesPreservationResult) -> Unit)? = null
+        progress: ((SeriesPreservationResult) -> Unit)? = null,
+        state: String = ReadingQueueMembershipStates.NEW,
+        origin: QueueMembershipOrigin? = QueueMembershipOrigin.manual
     ): SeriesPreservationResult {
         if (seriesUrl.isBlank()) return SeriesPreservationResult()
 
@@ -874,7 +1054,9 @@ class ReadingQueueRepository(
             targetQueues = targetQueues,
             workImporter = workImporter,
             pauseMillis = pauseMillis,
-            progress = progress
+            progress = progress,
+            state = state,
+            origin = origin
         )
     }
 
@@ -883,7 +1065,10 @@ class ReadingQueueRepository(
         targetQueues: List<ReadingQueue>?,
         workImporter: WorkImporter,
         pauseMillis: Long = 2000L,
-        progress: ((SeriesPreservationResult) -> Unit)? = null
+        progress: ((SeriesPreservationResult) -> Unit)? = null,
+        // iOS callers preserve a series as New works, entered by hand (LIB-5).
+        state: String = ReadingQueueMembershipStates.NEW,
+        origin: QueueMembershipOrigin? = QueueMembershipOrigin.manual
     ): SeriesPreservationResult {
         val result = SeriesPreservationResult(total = summaries.size)
         // Room reads/writes suspend too: Cancel can arrive during a local lookup or queue add.
@@ -927,7 +1112,7 @@ class ReadingQueueRepository(
 
                     if (existing.epubPreservationStatusRaw == "preserved") {
                         for (queue in queues) {
-                            addWork(queue.id, existing.id, enqueueMissingEpub = false)
+                            addWork(queue.id, existing.id, enqueueMissingEpub = false, state = state, origin = origin)
                         }
                         result.alreadyPreserved += 1
                         progress?.invoke(result.copy())
@@ -963,7 +1148,7 @@ class ReadingQueueRepository(
                             // ReadingQueueService.swift:725–732: membership first, then await this EPUB.
                             // Avoid addWork's background enqueue: Cancel owns this batch alone.
                             for (queue in queues) {
-                                addWork(queue.id, saved.id, enqueueMissingEpub = false)
+                                addWork(queue.id, saved.id, enqueueMissingEpub = false, state = state, origin = origin)
                             }
                             // Re-read after the memberships; a row removed meanwhile is a failure, not a crash.
                             val queued = workDao.getById(saved.id)?.toDomain() ?: saved
@@ -1026,3 +1211,33 @@ data class QueueEdit(
     val notes: String? = null,
     val tagNames: List<String> = emptyList()
 )
+
+/**
+ * iOS `ReadingQueueMembershipOrigin` (kind, saved search id, label), how a work entered a queue.
+ * Stored on the membership as `originKindRaw` / `originSearchID` / `originLabel`.
+ */
+data class QueueMembershipOrigin(
+    val kind: String,
+    val searchID: String? = null,
+    val label: String? = null
+) {
+    /** iOS trims the label; blank is none. */
+    val cleanLabel: String? get() = label?.trim()?.takeIf { it.isNotEmpty() }
+
+    companion object {
+        /** iOS `ReadingQueueMembershipOrigin(kind: .manual)`. */
+        val manual = QueueMembershipOrigin("manual")
+    }
+}
+
+/** What [ReadingQueueRepository.undoQueueRemoval] needs (iOS `WorkUndoRecord.QueueRemoval`). */
+data class QueueRemovalUndo(
+    val queueId: String,
+    val queueName: String,
+    val memberships: List<ReadingQueueMembership>,
+    val priorPreservation: Map<String, Pair<String?, Instant?>>
+) {
+    /** iOS `WorkActionUndo.queueRemovalMessage` for one queue, no work sent to Recently Deleted. */
+    val message: String
+        get() = if (memberships.size == 1) "Removed from $queueName." else "Removed ${memberships.size} works from $queueName."
+}

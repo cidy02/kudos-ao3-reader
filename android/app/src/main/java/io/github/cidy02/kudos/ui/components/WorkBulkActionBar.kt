@@ -223,7 +223,8 @@ fun WorkBulkActionBar(
     if (showingAddToQueue) {
         io.github.cidy02.kudos.library.QueueMembershipDialog(
             works = selectedWorks, repository = queueRepository, importer = workImporter,
-            onDismiss = { showingAddToQueue = false }
+            onDismiss = { showingAddToQueue = false },
+            entryState = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW
         )
     }
 

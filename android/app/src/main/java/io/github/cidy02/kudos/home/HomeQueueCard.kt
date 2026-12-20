@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.cidy02.kudos.core.model.ReadingQueue
 import io.github.cidy02.kudos.core.model.ReadingQueueKind
+import io.github.cidy02.kudos.core.model.ReadingQueueMembership
+import io.github.cidy02.kudos.library.ReadingQueueSections
 import io.github.cidy02.kudos.core.model.SavedWork
 import io.github.cidy02.kudos.core.model.publicationProgress
 import io.github.cidy02.kudos.library.LibraryPrivacyVisibility
@@ -47,18 +49,25 @@ import kotlin.math.roundToInt
 
 internal data class HomeQueuePreview(
     val rows: List<Pair<ReadingQueue, List<SavedWork>>> = emptyList(),
-    val total: Int = 0
+    val total: Int = 0,
+    /** LIB-5: each row's memberships by work id, for iOS's sections (New, Waiting). */
+    val memberships: Map<String, Map<String, ReadingQueueMembership>> = emptyMap()
 ) {
     companion object {
         suspend fun load(
             queues: List<ReadingQueue>,
+            membershipsFor: (suspend (String) -> List<ReadingQueueMembership>)? = null,
             worksFor: suspend (String) -> List<SavedWork>
         ): HomeQueuePreview {
             val custom = queues.filter { it.kindRaw == ReadingQueueKind.CUSTOM && !it.isDeleted }
                 .sortedBy { it.sortOrder }
+            val shown = custom.take(HomeBoardCopy.queueRowLimit)
             return HomeQueuePreview(
-                rows = custom.take(HomeBoardCopy.queueRowLimit).map { it to worksFor(it.id) },
-                total = custom.size
+                rows = shown.map { it to worksFor(it.id) },
+                total = custom.size,
+                memberships = if (membershipsFor == null) emptyMap() else shown.associate { queue ->
+                    queue.id to membershipsFor(queue.id).associateBy { it.workID }
+                }
             )
         }
     }
@@ -92,6 +101,7 @@ internal fun HomeQueuesSection(
                         HomeQueueCard(
                             queue = queue,
                             works = works,
+                            memberships = preview.memberships[queue.id].orEmpty(),
                             visibility = visibility,
                             onOpen = { onOpenQueue(queue.id) },
                             onStart = onStart,
@@ -114,6 +124,7 @@ internal fun HomeQueuesSection(
 private fun HomeQueueCard(
     queue: ReadingQueue,
     works: List<SavedWork>,
+    memberships: Map<String, ReadingQueueMembership>,
     visibility: (SavedWork) -> LibraryPrivacyVisibility,
     onOpen: () -> Unit,
     onStart: (SavedWork) -> Unit,
@@ -124,8 +135,14 @@ private fun HomeQueueCard(
     val tokens = LocalKudosTokens.current
     val large = isAccessibilityFontScale()
     val visible = works.filter { visibility(it) == LibraryPrivacyVisibility.Visible }
-    val upNext = ReadingQueueFacts.nextUpPosition(visible)?.let { visible[it - 1] }
-    val backs = visible.asSequence().filterNot { it.isFinished }.take(CoverStackLayout.maxBacks).toList()
+    // LIB-5, iOS `HomeQueueRow.resolveState`: up next is the lead of In line, never a New or
+    // Waiting work. A work with no membership row read (older callers) counts as In line.
+    val members = visible.map { work ->
+        (memberships[work.id] ?: ReadingQueueMembership(queueID = queue.id, workID = work.id)) to work
+    }.let { if (memberships.isEmpty()) it else ReadingQueueSections.ordered(it) }
+    val partition = ReadingQueueSections.partition(members)
+    val upNext = partition.upNext?.work
+    val backs = (listOfNotNull(upNext) + partition.inLineRest.map { it.work }).take(CoverStackLayout.maxBacks)
     val palette = queuePalette(tokens.theme, queue)
     val progress = remember(works) { ReadingQueueFacts.progress(works) }
     val fills = remember(works) {
@@ -172,7 +189,7 @@ private fun HomeQueueCard(
                         upNext != null -> upNext.title
                         works.isEmpty() -> "Empty queue"
                         visible.isEmpty() -> "Works hidden"
-                        else -> "All finished"
+                        else -> ReadingQueueSections.homeEmptyLabel(partition)
                     }
                     Text(
                         title, color = if (upNext == null) tokens.secondaryInk else tokens.primaryInk,

@@ -51,6 +51,9 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -351,7 +354,8 @@ fun LibraryScreen(
                 works = works,
                 repository = queueRepository, importer = workImporter,
                 onChanged = { scope.launch { viewModel.refresh() } },
-                onDismiss = { bulkPicker = null }
+                onDismiss = { bulkPicker = null },
+                entryState = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW
             )
             LibraryBulkPicker.Collection -> io.github.cidy02.kudos.ui.components.AddSelectionToCollectionDialog(
                 selectedWorks = works, workRepository = workRepository,
@@ -1331,6 +1335,11 @@ internal fun LibraryWorkMenu(
                 onDismiss(); shareWorkFromMenu(menuContext, work)
             })
         }
+        queueActions?.sortIntoLine?.let { sort ->
+            ContextMenuItem(Icons.AutoMirrored.Outlined.PlaylistAdd, "Sort into line", {
+                onDismiss(); sort()
+            })
+        }
         queueActions?.moveToTop?.let { move ->
             ContextMenuItem(Icons.Filled.KeyboardArrowUp, "To Top", {
                 onDismiss(); move()
@@ -1347,6 +1356,16 @@ internal fun LibraryWorkMenu(
             })
         }
         if (queueActions != null) HorizontalDivider()
+        // iOS: Move Up / Move Down in their own section after the top row.
+        if (queueActions?.moveUp != null || queueActions?.moveDown != null) {
+            queueActions.moveUp?.let { move ->
+                ContextMenuItem(Icons.Filled.ArrowUpward, "Move Up", { onDismiss(); move() })
+            }
+            queueActions.moveDown?.let { move ->
+                ContextMenuItem(Icons.Filled.ArrowDownward, "Move Down", { onDismiss(); move() })
+            }
+            HorizontalDivider()
+        }
         if (ao3Id != null) {
             ContextMenuItem(Icons.Outlined.Info, "Comments", {
                 onDismiss(); actions.onOpenComments(ao3Id)
@@ -1434,10 +1453,14 @@ internal fun shareWorkFromMenu(context: android.content.Context, work: SavedWork
     }
 }
 
+/** iOS `QueueItemMenuActions`: a queue row's own menu entries (LIB-5 adds Sort into line, Move Up/Down). */
 internal data class QueueItemMenuActions(
     val moveToTop: (() -> Unit)?,
     val moveToBottom: (() -> Unit)?,
-    val share: (() -> Unit)?
+    val share: (() -> Unit)?,
+    val sortIntoLine: (() -> Unit)? = null,
+    val moveUp: (() -> Unit)? = null,
+    val moveDown: (() -> Unit)? = null
 )
 
 private val LibrarySectionKind.emptyStateIcon: ImageVector
