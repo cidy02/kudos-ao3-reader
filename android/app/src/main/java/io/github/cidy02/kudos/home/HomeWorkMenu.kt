@@ -37,6 +37,8 @@ import kotlinx.coroutines.launch
 /** Dialog targets shared by the long-press menu and the select-mode bulk bar. */
 class HomeWorkController {
     var queueTargets by mutableStateOf<List<SavedWork>>(emptyList())
+    /** iOS `AddToQueueView`: the bulk picker enters works as New, a work's own menu In line (LIB-5). */
+    var queueTargetsAreBulk by mutableStateOf(false)
     var collectionTargets by mutableStateOf<List<SavedWork>>(emptyList())
     var tagTargets by mutableStateOf<List<SavedWork>>(emptyList())
     var deleteTargets by mutableStateOf<List<SavedWork>>(emptyList())
@@ -167,6 +169,7 @@ fun HomeLocalWorkFrame(
             }
             MenuItem("Add to Queue") {
                 menuOpen = false
+                controller.queueTargetsAreBulk = false
                 controller.queueTargets = listOf(work)
             }
             MenuItem(if (work.isFinished) "Mark as Still Reading" else "Mark as Finished") {
@@ -236,7 +239,12 @@ fun HomeWorkDialogs(
         io.github.cidy02.kudos.library.QueueMembershipDialog(
             works = controller.queueTargets, repository = queueRepository, importer = workImporter,
             onChanged = { scope.launch { controller.onChanged() } },
-            onDismiss = { controller.queueTargets = emptyList() })
+            onDismiss = { controller.queueTargets = emptyList() },
+            entryState = if (controller.queueTargetsAreBulk) {
+                io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW
+            } else {
+                io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.IN_LINE
+            })
     }
     if (controller.collectionTargets.isNotEmpty()) {
         io.github.cidy02.kudos.ui.components.AddSelectionToCollectionDialog(

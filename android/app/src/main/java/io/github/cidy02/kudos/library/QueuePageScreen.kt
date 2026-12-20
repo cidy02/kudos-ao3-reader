@@ -574,7 +574,10 @@ fun QueuePageScreen(
                     showAdd = false
                     // On the end of the queue, in the order the picker showed them (iOS `append`).
                     scope.launch {
-                        chosen.forEach { repository.addWork(current.id, it.id) }
+                        // iOS `addWorksSheet`: picked works enter as New, by hand (LIB-5).
+                        chosen.forEach {
+                            repository.addWork(current.id, it.id, state = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW, origin = QueueMembershipOrigin.manual)
+                        }
                         reload += 1
                     }
                 }

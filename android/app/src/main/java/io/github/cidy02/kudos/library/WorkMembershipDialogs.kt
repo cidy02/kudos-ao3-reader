@@ -216,6 +216,11 @@ internal fun QueueMembershipDialog(
     importer: io.github.cidy02.kudos.works.WorkImporter? = null,
     onChanged: () -> Unit = {},
     onDismiss: () -> Unit,
+    /**
+     * iOS `AddToQueueView.entryState`: one work from its menu enters In line; the bulk picker's
+     * works enter as New (LIB-5). Either way by hand.
+     */
+    entryState: String = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.IN_LINE,
     seriesRepository: io.github.cidy02.kudos.network.ao3.series.AO3SeriesRepository =
         (androidx.compose.ui.platform.LocalContext.current.applicationContext as? io.github.cidy02.kudos.KudosApplication)
             ?.container?.seriesRepository ?: remember { io.github.cidy02.kudos.network.ao3.series.AO3SeriesRepository() }
@@ -269,13 +274,13 @@ internal fun QueueMembershipDialog(
         onCreate = { change {
             val queue = repository!!.createQueue(name.trim())
             name = ""
-            works.forEach { repository.addWork(queue.id, it.id) }
+            works.forEach { repository.addWork(queue.id, it.id, state = entryState, origin = QueueMembershipOrigin.manual) }
         } },
         onAdd = { queue -> change {
             val remove = queue.id in members
             works.forEach { work ->
                 if (remove) repository!!.removeWork(queue.id, work.id)
-                else repository!!.addWork(queue.id, work.id)
+                else repository!!.addWork(queue.id, work.id, state = entryState, origin = QueueMembershipOrigin.manual)
             }
         } },
         onIncludeSeries = { includeSeries = it },

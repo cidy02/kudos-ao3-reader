@@ -351,7 +351,8 @@ fun LibraryScreen(
                 works = works,
                 repository = queueRepository, importer = workImporter,
                 onChanged = { scope.launch { viewModel.refresh() } },
-                onDismiss = { bulkPicker = null }
+                onDismiss = { bulkPicker = null },
+                entryState = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW
             )
             LibraryBulkPicker.Collection -> io.github.cidy02.kudos.ui.components.AddSelectionToCollectionDialog(
                 selectedWorks = works, workRepository = workRepository,

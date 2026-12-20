@@ -175,7 +175,7 @@ internal fun ScopedSelectionBar(
                             add(item(if (allLater) "Remove from Saved for Later" else "Save for Later", laterLoaded) {
                                 act { selectedWorks.forEach {
                                     if (allLater) queueRepository.removeFromSavedForLater(it.id)
-                                    else queueRepository.addToSavedForLater(it.id)
+                                    else queueRepository.addToSavedForLater(it.id, state = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW)
                                 } }
                             })
                             add(item("Add to Queue") { addingToQueue = true })
@@ -220,7 +220,8 @@ internal fun ScopedSelectionBar(
     }
     if (addingToQueue) {
         QueueMembershipDialog(works = selectedWorks, repository = queueRepository, importer = workImporter,
-            onChanged = onChanged, onDismiss = { addingToQueue = false })
+            onChanged = onChanged, onDismiss = { addingToQueue = false },
+            entryState = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW)
     }
 
     if (movingToQueue) {
@@ -234,10 +235,13 @@ internal fun ScopedSelectionBar(
                 scope.launch {
                     val ids = selectedWorks.map { it.id }
                     if (currentQueueId != null) {
-                        queueRepository?.moveWorks(currentQueueId, queue.id, ids)
+                        // iOS `prepareBulkMove`: moved works enter as New, by hand (LIB-5).
+                        queueRepository?.moveWorks(currentQueueId, queue.id, ids, io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW, QueueMembershipOrigin.manual)
                     } else {
                         // From a collection: the works join the queue, then leave this collection.
-                        ids.forEach { runCatching { queueRepository?.addWork(queue.id, it) } }
+                        ids.forEach {
+                            runCatching { queueRepository?.addWork(queue.id, it, state = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW, origin = QueueMembershipOrigin.manual) }
+                        }
                         onRemove()
                     }
                     // The moved rows have left this list; the selection went with them.

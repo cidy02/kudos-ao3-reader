@@ -213,7 +213,8 @@ fun RemoteWorkSelectionActions(
         } }
     )
     if (queueWorks.isNotEmpty()) QueueMembershipDialog(queueWorks, queues, importer,
-        onDismiss = { queueWorks = emptyList() })
+        onDismiss = { queueWorks = emptyList() },
+        entryState = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW)
     if (collectionWorks.isNotEmpty()) AddSelectionToCollectionDialog(collectionWorks, importer.workRepository,
         onAdded = {}, onDismiss = { collectionWorks = emptyList() })
     error?.let { message ->
@@ -260,7 +261,8 @@ object RemoteWorkBulkActions {
     ): Result = apply(works) { summary ->
         val result = importer.saveMetadataOnly(summary, markSaved = false, isQueuedForLater = true, enrichMetadata = false)
         if (result is WorkImportResult.Success) {
-            queues.addToSavedForLater(result.work.id)
+            // iOS `bulkSaveForLaterRemote`: New, by hand when no origin is known (LIB-5).
+            queues.addToSavedForLater(result.work.id, state = io.github.cidy02.kudos.core.model.ReadingQueueMembershipStates.NEW)
         }
         result
     }
