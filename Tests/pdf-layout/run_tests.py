@@ -322,8 +322,9 @@ def check_mirrored_type3_negative_size(doc):
 
 
 def check_rtl_line_openers(doc):
+    # Each line is its own paragraph (the fixture steps a blank line). The line itself is not split or reordered.
     expected = ["- " + m.HEB_A, "12 " + m.ARABIC, "Lantern " + m.HEB_B, "- " + m.HEB_B]
-    check(texts(doc["pages"][0]) == ["\n".join(expected)],
+    check(texts(doc["pages"][0]) == expected,
           "rtl openers: a right-to-left line opening with a dash, digits or a Latin word was split or reordered")
 
 

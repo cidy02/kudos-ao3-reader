@@ -4,10 +4,45 @@
    "error": 0,
    "blocks": [
     {
-     "text": "سلام 😀 من\nسلا~😀م من\nسلا😀م من\nسلا🌊م من\nabc 😀 def\nabc 😀def",
+     "text": "سلام 😀 من",
      "italic": [],
      "bold": [],
      "centered": false,
+     "larger": false
+    },
+    {
+     "text": "سلا~😀م من",
+     "italic": [],
+     "bold": [],
+     "centered": true,
+     "larger": false
+    },
+    {
+     "text": "سلا😀م من",
+     "italic": [],
+     "bold": [],
+     "centered": true,
+     "larger": false
+    },
+    {
+     "text": "سلا🌊م من",
+     "italic": [],
+     "bold": [],
+     "centered": true,
+     "larger": false
+    },
+    {
+     "text": "abc 😀 def",
+     "italic": [],
+     "bold": [],
+     "centered": true,
+     "larger": false
+    },
+    {
+     "text": "abc 😀def",
+     "italic": [],
+     "bold": [],
+     "centered": true,
      "larger": false
     }
    ]

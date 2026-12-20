@@ -404,6 +404,29 @@ struct PDFStyledTextTests {
         #expect(HTMLWorkSanitizer.inlineXHTML(for: repaired[0][0]) == "She kept the <em>secret</em> close.")
     }
 
+    /// A page number on the first line is peeled before any header pass (one page). The italic range moves
+    /// with the words that stay. `PDFWorkConverter.convert` calls `PDFParagraphRepair.repair`.
+    @Test func barePageNumberLineJoinedToTheParagraphShiftsTheStylesUnderIt() {
+        let prefix = "1\n"
+        let secretAt = (prefix + "She kept the ").utf16.count
+        let pages: [[PDFStyledBlock]] = [[
+            PDFStyledBlock(
+                text: prefix + "She kept the secret close.",
+                italicRanges: [NSRange(location: secretAt, length: 6)]
+            ),
+            PDFStyledBlock(text: "More.")
+        ]]
+        let repaired = PDFParagraphRepair.repair(pages)
+        #expect(repaired == [[
+            PDFStyledBlock(
+                text: "She kept the secret close.",
+                italicRanges: [NSRange(location: secretAt - prefix.utf16.count, length: 6)]
+            ),
+            PDFStyledBlock(text: "More.")
+        ]])
+        #expect(HTMLWorkSanitizer.inlineXHTML(for: repaired[0][0]) == "She kept the <em>secret</em> close.")
+    }
+
     @Test func inlineXHTMLHandlesOverlappingStylesAstralUnicodeAndAuthorNotes() {
         let crossing = PDFStyledBlock(
             text: "aaa bbb ccc",

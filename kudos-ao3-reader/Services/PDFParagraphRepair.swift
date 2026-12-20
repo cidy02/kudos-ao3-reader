@@ -213,11 +213,13 @@ nonisolated enum PDFParagraphRepair {
     /// non-empty block of a page, never mid-page, and scene-break separators are
     /// never removed regardless of how often they land on a page edge. A sentence
     /// that repeats there is a refrain, not a footer. The first copy of a repeated
-    /// chapter heading stays; later copies are the running header. A block that repeats
-    /// in full still comes off whole, including a print header of several lines. When
-    /// the extractor left a header on the first line of a paragraph that does not
-    /// itself repeat (one block, lines joined by newlines), only that line is removed
-    /// and the paragraph stays. The same applies to a footer on the block's last line.
+    /// chapter heading stays on each pass; later copies are the running header. A block
+    /// that repeats in full still comes off whole, including a print header of several
+    /// lines. When the extractor left a header on the first line of a paragraph that
+    /// does not itself repeat (one block, lines joined by newlines), only that line is
+    /// removed and the paragraph stays. The same applies to a footer on the block's
+    /// last line, and to a bare page number on either edge line. A line that remains
+    /// after that peel and itself repeats is dropped too.
     static func withoutRunningHeadersAndFooters(_ pages: [[String]]) -> [[String]] {
         withoutRunningHeadersAndFooters(pages.map { $0.map { PDFStyledBlock(text: $0) } })
             .map { $0.map(\.text) }
@@ -232,8 +234,26 @@ nonisolated enum PDFParagraphRepair {
         // a page number.
         let withoutPageNumbers: [[PDFStyledBlock]] = pages.map { page in
             guard let edges = edgeIndices(of: page) else { return page }
-            return page.enumerated().compactMap { index, block -> PDFStyledBlock? in
-                guard index == edges.first || index == edges.last else { return block }
+            return page.enumerated().compactMap { index, original -> PDFStyledBlock? in
+                guard index == edges.first || index == edges.last else { return original }
+                var block = original
+                let atFirst = index == edges.first
+                let atLast = index == edges.last
+                // A page number glued onto the first or last line of a paragraph is still a page number.
+                if atFirst, block.text.contains("\n") {
+                    let line = edgeLine(of: block, atTop: true)
+                    if isBarePageNumber(line) {
+                        guard let stripped = block.removingEdgeLine(line, atTop: true) else { return nil }
+                        block = stripped
+                    }
+                }
+                if atLast, block.text.contains("\n") {
+                    let line = edgeLine(of: block, atTop: false)
+                    if isBarePageNumber(line) {
+                        guard let stripped = block.removingEdgeLine(line, atTop: false) else { return nil }
+                        block = stripped
+                    }
+                }
                 let trimmed = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty { return block }
                 return isBarePageNumber(trimmed) ? nil : block
@@ -245,9 +265,11 @@ nonisolated enum PDFParagraphRepair {
         // Peel repeated edge chrome up to two passes so stacked headers/footers (e.g. a
         // browser print header emitted immediately above a footer at the end of each page)
         // both come off while repeated story sentences ending in terminal punctuation stay.
+        // Each pass keeps the first remaining copy of a chapter heading. A heading that
+        // pass 1 left under a stacked header is that pass's kept copy, not a second one.
         var current = withoutPageNumbers
-        var keptHeading: Set<String> = []
         for _ in 0..<2 {
+            var keptHeading: Set<String> = []
             // One pass per page: a line that is both the header and the footer counts once.
             var edgeCounts: [String: Int] = [:]
             var nonEmptyPageCount = 0
@@ -313,19 +335,34 @@ nonisolated enum PDFParagraphRepair {
                     if dropEdge(trimmed, repeated: repeated, keptHeading: &keptHeading) {
                         continue
                     }
+                    // Only a line this pass actually peeled may expose another repeated line.
+                    // Calling dropEdge again on a line it just kept (the first chapter heading)
+                    // would delete that copy.
+                    var peeled = false
                     if atFirst, block.text.contains("\n"),
                        dropEdge(edgeLine(of: block, atTop: true), repeated: repeated, keptHeading: &keptHeading) {
                         guard let stripped = block.removingEdgeLine(edgeLine(of: block, atTop: true), atTop: true) else {
                             continue
                         }
-                        block = stripped
+                        if stripped.text != block.text {
+                            block = stripped
+                            peeled = true
+                        }
                     }
                     if atLast, block.text.contains("\n"),
                        dropEdge(edgeLine(of: block, atTop: false), repeated: repeated, keptHeading: &keptHeading) {
                         guard let stripped = block.removingEdgeLine(edgeLine(of: block, atTop: false), atTop: false) else {
                             continue
                         }
-                        block = stripped
+                        if stripped.text != block.text {
+                            block = stripped
+                            peeled = true
+                        }
+                    }
+                    if peeled, !block.text.contains("\n"),
+                       dropEdge(block.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                repeated: repeated, keptHeading: &keptHeading) {
+                        continue
                     }
                 }
                 kept.append(block)

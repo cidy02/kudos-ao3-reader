@@ -4,7 +4,28 @@
    "error": 0,
    "blocks": [
     {
-     "text": "- שלום אמר האיש לשכנו\n12 سلام من البحر\nLantern והוא ענה לו בשמחה\n- והוא ענה לו בשמחה",
+     "text": "- שלום אמר האיש לשכנו",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "12 سلام من البحر",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "Lantern והוא ענה לו בשמחה",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "- והוא ענה לו בשמחה",
      "italic": [],
      "bold": [],
      "centered": false,

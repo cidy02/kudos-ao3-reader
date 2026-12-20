@@ -1,16 +1,17 @@
 # Adversarial review rounds: who changed the clean-room files, and what they had seen
 
 After the clean-room writers finished (2026-12-13), the branch `claude/rd-license-cleanroom` went through rounds of
-review from 2026-12-14 to 2026-12-19: adversarial rounds 1 and 2 on 2026-12-14, rounds 3 to 15 on 2026-12-16 and
+review from 2026-12-14 to 2026-12-20: adversarial rounds 1 and 2 on 2026-12-14, rounds 3 to 15 on 2026-12-16 and
 rounds 16 to 19 on 2026-12-17, at the owner's request ("you can use adversarial review subagents with fresh context to
 find bugs and inaccuracies in your code. until you can't find any other"), then two outside reviews by other model
-families, also at the owner's request: round 20 on 2026-12-18 (GPT Astra) and round 21 on 2026-12-19 (Gemini Carbon).
+families, also at the owner's request: round 20 on 2026-12-18 (GPT Astra) and round 21 on 2026-12-19 (Gemini Carbon),
+then round 22 on 2026-12-20, which fixed PDF line-pitch and running-header findings from that outside review.
 
 Reviewers were always separate fresh-context sessions, which reported findings and edited nothing. Who then fixed the
 findings differed by round, and each row below says which:
 
-- Separate fresh-context fixer sessions fixed rounds 1 to 3, the round 4 and 5 PDF findings, and the round 20 and 21
-  editor and PDF findings.
+- Separate fresh-context fixer sessions fixed rounds 1 to 3, the round 4 and 5 PDF findings, the round 20 and 21
+  editor and PDF findings, and the round 22 PDF findings.
 - The coordinating session (the license thread) fixed every other row, as marked. It was never the original writer of
   any clean-room file and worked under the same reading rules as the writers.
 
@@ -68,6 +69,7 @@ separates clean-room files from supporting files changed in the same round. Summ
 | 21 | PDF | a fresh-context fixer session (outside review by Gemini Carbon): `pdf-pdfium-spec.md` (searched only), `PDF_ENGINE_PDFIUM.md`, current `KudosPDFLayout.c/.h`, `KudosPDFParagraphs.c/.h`, `KudosPDFText.h/.m`, `PDFWorkConverter.swift` (two parts), `Tests/pdf-layout` sources, `fpdf_text.h` (searched), its own probe PDFs and the sanitizer scripts. It ran `git diff --stat` and one `git diff` filtered to long added lines over `kudos-ao3-reader/Reading` and `docs`, both against this branch's last commit (no pre-branch text; the filtered one printed nothing) | clean-room: `KudosPDFLayout.c/.h` (every allocation counted by the test hook; memory failures fail the page and its load; surrogate pairs stepped in one place), `KudosPDFParagraphs.c/.h` (memory failures fail every entry point), `KudosPDFText.h/.m` (a page out of memory fails the document); supporting: `PDF_ENGINE_PDFIUM.md`, `Tests/pdf-layout` |
 | 21 | Editor | a fresh-context fixer session (outside review by Gemini Carbon): current `addressable.ts`, `sanitize.ts`, `clean.ts`, `words/index.ts`, `paragraph-maker.ts`, parts of `load.ts`, `unit.test.ts`, `scan.test.ts`, `scripts/bundle.ts`, and searches of `src/bridge`, `src/index.ts`, `build.ts`, `editor/verify.ts`; it did not open the spec | clean-room: `addressable.ts` (port tables), `sanitize.ts` (media, variant and escape tables); supporting: `unit.test.ts`, the regenerated bundle |
 | 21 | Other | the coordinating session: `KudosKokoroOnnx.c` and its new Linux test, the ONNX engine's live speed and respelling frontend, the pronunciation editor, the notices sync check, this record, `README.md`, `REVIEW-LATER.md` | none (no clean-room file) |
+| 22 | PDF | a fresh-context fixer session (Grok 4.7, 2026-12-20), the same writer for `57816e4e3`, `06bf2db4d` and this commit. For `57816e4e3` it read current `KudosPDFLayout.c`, `PDFParagraphRepair.swift`, `PDFConversionQualityTests.swift`, `PDFParagraphRepairTests.swift` and `PDFStyledTextTests.swift`. For `06bf2db4d` it read current `PDFParagraphRepair.swift` and `docs/PDF_ENGINE_PDFIUM.md`. This commit also read current `KudosPDFLayout.c` (`kpl_cluster_pitch`, `kpl_build_blocks`, `kpl_estimate_line_pitch`), `PDFParagraphRepair.swift`, `PDFWorkConverter.swift` (the heading path), `PlainTextWorkConverter.swift` (`isChapterHeading`), the PDF tests it edited, `docs/PDF_ENGINE_PDFIUM.md`, `Tests/pdf-layout` (`run_tests.py`, `make_test_pdfs.py`, `expected/rtl_line_openers.json`, `expected/rtl_mixed_spacing.json`, `expected/kashida_strokes.json`, `expected/astral_beside_dropped_glyphs.json`; `lam_alef` was already one block per line), this record, `docs/cleanroom/README.md` and `editor-core/NOTICE`. It did not open pre-branch versions of the rewritten files, MuPDF, eSpeak NG or otwarchive. | clean-room: `KudosPDFLayout.c` (a gap of 2.5 sizes or more is not the line pitch when no wrapped pair exists; a tighter pair of at most 1.6 sizes still is); supporting: `PDFParagraphRepair.swift` (a bare page number on an edge line, a remaining repeated line after a peel, a chapter heading kept again on the next pass), `docs/PDF_ENGINE_PDFIUM.md`, `Tests/pdf-layout`, the PDF tests |
 
 None of the fixers whose reads are recorded opened MuPDF, otwarchive code, the pre-branch versions of the rewritten
 files, or AO3; the round 3 and round 20 PDF fixers had the same rules in their prompts, but their full reads are not

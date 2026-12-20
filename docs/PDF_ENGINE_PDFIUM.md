@@ -21,8 +21,8 @@ own clean-room code, written from `docs/cleanroom/specs/pdf-pdfium-spec.md` with
 - `Reading/KudosPDFText.m` / `KudosPDFText.h`: the Objective-C bridge the Swift converter calls.
 
 `Services/PDFParagraphRepair.swift` still joins paragraphs split across pages, as before. A repeated edge
-block comes off whole, including one of several lines. A repeated line is dropped on its own only when the
-rest of that block does not repeat.
+block comes off whole, including one of several lines. A repeated line is dropped on its own when the rest of
+that block does not repeat; a line that remains after that peel and itself repeats is dropped too.
 
 ## Scripts, direction and odd glyphs
 
@@ -312,12 +312,14 @@ How `KudosPDFLayout.c` treats text that is not plain left-to-right Latin:
   would. Set ragged, a quote's lines and the next paragraph's first line can end anywhere, so this is only reliable on
   justified pages (see REVIEW-LATER).
 - **Blank lines and line pitch.** The in-paragraph pitch is the lowest well-populated cluster of baseline steps (a
-  paragraph gap is larger and rarer than a line gap). A sample of eight pairs or fewer whose populated cluster is a
-  blank line (2.5 sizes or more, and at least 1.8 times a tighter pair) keeps that tighter pair as the line pitch:
-  one wrapped line and two paragraph gaps must not be read as double spacing. A double-spaced book has no tighter
-  pair, and a longer sample is left alone, so one close heading does not set the pitch of every page. Where every
-  gap is that blank line, a short running head stays in the paragraph under it; `PDFParagraphRepair` drops that
-  line when it repeats and the rest of the block does not. A block that repeats in full still comes off whole.
+  paragraph gap is larger and rarer than a line gap). When that cluster is a blank line (2.5 sizes or more), a tighter
+  pair of at most 1.6 sizes is the line pitch, so one wrapped line and two paragraph gaps are not read as double
+  spacing. When there is no such pair, the pitch is left unknown and the page uses ordinary single spacing: a blank
+  line starts a new block, and a bare page number is not joined onto the line above it. Double spacing, about 2.0 to
+  2.3 sizes, is under 2.5 and stays the pitch. `PDFParagraphRepair` peels a bare page number from the first or last
+  line of an edge block, and a repeated header or footer line when the rest of the block does not repeat. A line that
+  remains after that peel and itself repeats is dropped too. A block that repeats in full still comes off whole. The
+  first copy of a repeated chapter heading is kept on each pass.
 - **Small caps.** A line's leading is compared with its largest character size (`KPLLine.maxSize`), and a type-size
   change needs both the median and the largest sizes to differ, so small caps lines stay one paragraph.
 - **Rotated text.** Each character's direction comes from its text matrix (`FPDFText_GetMatrix`) mapped to the page. A

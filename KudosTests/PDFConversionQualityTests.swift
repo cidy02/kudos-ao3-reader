@@ -190,7 +190,9 @@ struct PDFConversionQualityTests {
         let url = try makePDF(pages: pages)
         defer { try? FileManager.default.removeItem(at: url) }
 
-        let body = bodies(try PDFWorkConverter.convert(fileAt: url, fallbackTitle: "Short"))
+        let result = try PDFWorkConverter.convert(fileAt: url, fallbackTitle: "Short")
+        let body = bodies(result)
+        let heading = "Chapter 1: Paper Water"
         #expect(body.contains("The harbor bell struck twice"))
         #expect(body.contains("found the red notebook still dry"))
         #expect(body.contains("the iron gate stood unlocked"))
@@ -198,6 +200,17 @@ struct PDFConversionQualityTests {
         #expect(!body.contains("<p>1</p>"))
         #expect(!body.contains("<p>2</p>"))
         #expect(!body.contains("<p>3</p>"))
+        // The number is gone from the prose, not only as a paragraph of its own. The chapter
+        // heading is its own block: the chapter title, or a paragraph that is only the heading.
+        #expect(!body.contains("stairs. 1"))
+        #expect(!body.contains("stairs.<br/>1"))
+        #expect(!body.contains("waited. 2"))
+        #expect(!body.contains("waited.<br/>2"))
+        #expect(!body.contains("unlocked. 3"))
+        #expect(!body.contains("unlocked.<br/>3"))
+        #expect(!body.contains(heading + "<br/>"))
+        #expect(!body.contains(heading + " The harbor"))
+        #expect(result.chapters.contains { $0.title == heading } || body.contains("<p>\(heading)</p>"))
     }
 
     // MARK: - Scene breaks

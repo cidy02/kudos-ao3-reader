@@ -570,4 +570,60 @@ struct PDFParagraphRepairTests {
             ["Page two prose ends here."]
         ])
     }
+
+    /// A bare page number on the first or last line of an edge block is not a whole-block number, and the
+    /// numbers differ, so the repeated-header pass cannot be what removes them. `PDFWorkConverter.convert`
+    /// calls `PDFParagraphRepair.repair`.
+    @Test func barePageNumberOnTheEdgeLineOfABlockIsPeeled() {
+        #expect(PDFParagraphRepair.repair([
+            ["The harbor was quiet.", "Short line.\n1"],
+            ["The road stayed dark.", "Another short line.\n2"]
+        ]) == [
+            ["The harbor was quiet.", "Short line."],
+            ["The road stayed dark.", "Another short line."]
+        ])
+        #expect(PDFParagraphRepair.repair([
+            ["3\nThe gate stood open."],
+            ["4\nThe road stayed dark."]
+        ]) == [
+            ["The gate stood open."],
+            ["The road stayed dark."]
+        ])
+    }
+
+    /// Both lines repeat, the pair does not. Peeling the first line leaves the footer with no newline; that
+    /// remaining line is still chrome. `PDFWorkConverter.convert` calls `PDFParagraphRepair.repair`.
+    @Test func twoLineEdgeBlockDropsBothRepeatedLines() {
+        #expect(PDFParagraphRepair.repair([
+            ["Book Title\nAuthor Name"],
+            ["Book Title", "Page two prose opens here.", "Author Name"],
+            ["Book Title", "Page three prose opens here.", "Author Name"],
+            ["Book Title", "Page four prose opens here.", "Author Name"]
+        ]) == [
+            [],
+            ["Page two prose opens here."],
+            ["Page three prose opens here."],
+            ["Page four prose opens here."]
+        ])
+    }
+
+    /// Pass 1 keeps page 1's heading and peels the stacked header above the later copies. Pass 2 sees the
+    /// heading on the edge again. That first copy stays. `PDFWorkConverter.convert` calls this repair.
+    @Test func repeatedChapterHeadingKeptOnTheFirstPassStaysAfterTheNextPass() {
+        #expect(PDFParagraphRepair.repair([
+            ["Chapter 1", "Page one prose."],
+            ["Chapter 1", "Page two prose."],
+            ["Chapter 1", "Page three prose."],
+            ["Printed by the browser", "Chapter 1", "Page four prose."],
+            ["Printed by the browser", "Chapter 1", "Page five prose."],
+            ["Printed by the browser", "Chapter 1", "Page six prose."]
+        ]) == [
+            ["Chapter 1", "Page one prose."],
+            ["Page two prose."],
+            ["Page three prose."],
+            ["Page four prose."],
+            ["Page five prose."],
+            ["Page six prose."]
+        ])
+    }
 }

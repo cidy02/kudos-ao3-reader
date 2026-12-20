@@ -11,7 +11,28 @@
      "larger": false
     },
     {
-     "text": "سلام123من\nabcשלוםdef\nhello שלום world\nשלום... והוא ענה לו בשמחה",
+     "text": "سلام123من",
+     "italic": [],
+     "bold": [],
+     "centered": true,
+     "larger": false
+    },
+    {
+     "text": "abcשלוםdef",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "hello שלום world",
+     "italic": [],
+     "bold": [],
+     "centered": false,
+     "larger": false
+    },
+    {
+     "text": "שלום... והוא ענה לו בשמחה",
      "italic": [],
      "bold": [],
      "centered": false,
