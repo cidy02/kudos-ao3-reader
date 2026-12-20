@@ -229,3 +229,9 @@ Possible iOS bugs reported: WRITE-7 (local data size leaves out `Writing/day-log
 back makes old Studio data look fresh), LIB-5 (a work in progress marked finished never leaves In
 line; the bulk add enters even one work as New), READ-10 (the Page Turn hint and footer word the
 same rule two ways).
+
+Combined run 50619591712 on 7171e085: Kokoro job passed in full; the default job compiled, linted
+(0 errors), built the release and ran 5,272 tests, failing only on LIB-5's
+`QueueSectionsScreenTest.sortOpensSortNewAndKeepSortsTheWork` (the swipe hint checked a frame too
+early). LIB-5 a5d7d209 makes that test wait for the hint, and is merged here. None of the three
+tests TEST-FLAKES fixed failed.
