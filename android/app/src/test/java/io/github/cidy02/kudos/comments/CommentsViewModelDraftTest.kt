@@ -356,14 +356,23 @@ class CommentsViewModelDraftTest {
     fun allCommentsChosenWhileChapterCommentsLoadIsNotReplacedByTheChapter() = runTest(testDispatcher) {
         val urls = mutableListOf<String>()
         val basic = success(writeResource("ao3/comments/comments_basic.html"))
+        // The thread's answer is held back until the reader has chosen. Without the gate the thread was
+        // answered at once and parsed on Dispatchers.Default: when the parse finished while runCurrent()
+        // was still draining, its continuation ran in the same call and asked for the chapter too, so the
+        // check below saw two reads (TEST-FLAKES.md).
+        val threadAnswered = kotlinx.coroutines.CompletableDeferred<Unit>()
         val repo = AO3CommentRepository(
             publicClient = FakePublicClient(basic),
-            authenticatedClient = FakeAuthenticatedClient(listOf(success(threadPage()), basic, basic), emptyList(), "alice", urls)
+            authenticatedClient = FakeAuthenticatedClient(listOf(success(threadPage()), basic, basic), emptyList(), "alice", urls,
+                holdFirstGet = threadAnswered)
         )
         val viewModel = CommentsViewModel(repo, target, draftStore, inboxComment, 3) { "alice" }
-        testDispatcher.scheduler.runCurrent() // the thread has been asked for and is being read
+        testDispatcher.scheduler.runCurrent() // the thread has been asked for and is still being read
         assertEquals(1, urls.size)
+        assertEquals(CommentsUiState.Loading, viewModel.state.value)
         viewModel.setScope(CommentScope.All)
+        // The thread's answer now arrives: the cancelled Chapter Comments read must not go on to the chapter.
+        threadAnswered.complete(Unit)
         settle(viewModel, urls, 2)
         Thread.sleep(150); testDispatcher.scheduler.advanceUntilIdle()
 
@@ -436,14 +445,23 @@ class CommentsViewModelDraftTest {
     fun aPageChosenWhileChapterCommentsLoadIsNotOverwrittenByThem() = runTest(testDispatcher) {
         val urls = mutableListOf<String>()
         val basic = success(writeResource("ao3/comments/comments_basic.html"))
+        // The thread's answer is held back until the reader has chosen. Without the gate the thread was
+        // answered at once and parsed on Dispatchers.Default: when the parse finished while runCurrent()
+        // was still draining, its continuation ran in the same call and asked for the chapter too, so the
+        // check below saw two reads (TEST-FLAKES.md).
+        val threadAnswered = kotlinx.coroutines.CompletableDeferred<Unit>()
         val repo = AO3CommentRepository(
             publicClient = FakePublicClient(basic),
-            authenticatedClient = FakeAuthenticatedClient(listOf(success(threadPage()), basic, basic), emptyList(), "alice", urls)
+            authenticatedClient = FakeAuthenticatedClient(listOf(success(threadPage()), basic, basic), emptyList(), "alice", urls,
+                holdFirstGet = threadAnswered)
         )
         val viewModel = CommentsViewModel(repo, target, draftStore, inboxComment, 3) { "alice" }
-        testDispatcher.scheduler.runCurrent() // the thread has been asked for and is being read
+        testDispatcher.scheduler.runCurrent() // the thread has been asked for and is still being read
         assertEquals(1, urls.size)
+        assertEquals(CommentsUiState.Loading, viewModel.state.value)
         viewModel.load(1) // what a page tap or a pull to refresh does
+        // The thread's answer now arrives: the cancelled Chapter Comments read must not go on to the chapter.
+        threadAnswered.complete(Unit)
         settle(viewModel, urls, 2)
         Thread.sleep(150); testDispatcher.scheduler.advanceUntilIdle()
         assertEquals(2, urls.size)
@@ -542,10 +560,17 @@ private class FakeAuthenticatedClient(
     private val getResults: List<AO3Result<AO3HttpResponse>>,
     private val postResults: List<AO3Result<AO3HttpResponse>>,
     private val username: String? = null,
-    private val urls: MutableList<String> = mutableListOf()
+    private val urls: MutableList<String> = mutableListOf(),
+    /** When set, the first read is answered only once this completes (a read still in flight). */
+    private val holdFirstGet: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 ) : AO3AuthenticatedClient {
     private val gets = ArrayDeque(getResults)
     override fun username(): String? = username
-    override suspend fun getAuthenticated(url: String): AO3Result<AO3HttpResponse> { urls += url; return gets.removeFirst() }
+    override suspend fun getAuthenticated(url: String): AO3Result<AO3HttpResponse> {
+        urls += url
+        val result = gets.removeFirst()
+        if (urls.size == 1) holdFirstGet?.await()
+        return result
+    }
     override suspend fun postAuthenticated(url: String, formFields: List<Pair<String, String>>, headers: Map<String, String>): AO3Result<AO3HttpResponse> = TODO()
 }

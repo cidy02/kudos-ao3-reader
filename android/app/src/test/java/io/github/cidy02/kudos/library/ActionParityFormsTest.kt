@@ -73,17 +73,37 @@ class ActionParityFormsTest {
         compose.waitForIdle()
     }
 
+    /**
+     * The picker is busy from a tap until the change and the reload after it have finished: its field
+     * and rows are disabled, and a tap on a row then does nothing. The rows are drawn before the
+     * first reload finishes, and the database shows a change before the reload after it does; Room
+     * runs both off the main thread, where the test rule's idling does not see them. So each tap waits
+     * for the form to be idle again (its field enabled), not only for the row or the stored change: a
+     * tap that landed while busy was dropped, and the wait after it timed out (CI, TEST-FLAKES.md).
+     */
+    private fun awaitQueueFormIdle() {
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(hasSetTextAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+    }
+
     @Test fun queuePickerTogglesAllMembersAndCreatesWithoutClosing() {
         val queue = runBlocking { queues.createQueue("To read", keepsWorksOffline = false).also { queues.addWork(it.id, first.id) } }
         var closed = false
         show { QueueMembershipDialog(listOf(first, second), queues, onDismiss = { closed = true }) }
         compose.waitUntil(15_000) { compose.onAllNodesWithText("To read").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("To read").performClick()
+        awaitQueueFormIdle()
+        // Only the first work is in the queue, so it is not checked: the check is what every selected work has.
+        compose.onNodeWithContentDescription("In this queue", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("To read").assertIsEnabled().performClick()
         await { queues.listWorks(queue.id).size == 2 }
-        compose.onNodeWithText("To read").performClick()
+        awaitQueueFormIdle()
+        compose.onNodeWithContentDescription("In this queue", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("To read").assertIsEnabled().performClick()
         await { queues.listWorks(queue.id).isEmpty() }
-        // The form is busy (its field disabled) until the membership change settles.
-        compose.waitUntil(15_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        awaitQueueFormIdle()
+        compose.onNodeWithContentDescription("In this queue", useUnmergedTree = true).assertDoesNotExist()
         compose.onNode(hasSetTextAction()).performTextInput("Another queue")
         compose.onNodeWithText("Add", useUnmergedTree = true).performClick()
         await { queues.listQueues().any { it.name == "Another queue" && queues.listWorks(it.id).size == 2 } }
